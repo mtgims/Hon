@@ -7,12 +7,30 @@ limits, the network, pages and errors.
 
 ```dart
 final cache = ExtensionCache();                     // one per app
+final storage = FileStorage(dir);                   // one per app; flush() before quitting
 final manifest = await Extension.readManifest(code);  // checks it; do this at install
-final ext = Extension(code: code, manifest: manifest, cache: cache, settings: userSettings);
+final ext = Extension(
+  code: code, manifest: manifest, cache: cache, storage: storage,
+  settings: userSettings,         // never holds password settings
+  secrets: fromKeyring,           // password settings, by key
+  cookies: savedJar,              // what onCookies last gave
+  onCookies: (jar) => saveToKeyring(jar),
+);
 final page = await ext.call('search', [query, cursor]);
 ext.stop();            // interrupt now
 await ext.dispose();
 ```
+
+Signing in, from the app's side:
+- `ext.hosts`, `ext.secretKeys` and `ext.loginCookies` come from the manifest.
+- `ext.addCookies(url, cookies)` stores what a web-page sign-in (or the user pasting their
+  cookies) produced, each as `{name, value, domain?, path?, secure?, expires?}`.
+- `ext.signedIn` is true once every `login.cookies` cookie is set for one of `hosts`.
+- `ext.clearCookies()` signs out.
+- Changing `settings`, `secrets` or the cookies restarts the engine.
+
+The cookie jar holds sign-ins, so keep what `onCookies` gives with the other credentials (the
+OS keyring), not in settings or exports.
 
 The engine starts on the first call and shuts down after two idle minutes. A call fails with
 `ExtensionException`, whose `code` is one of:
@@ -45,8 +63,12 @@ Everything outside the script goes through `host`:
 | `await host.fetch(url, options?)` | a response: `status`, `ok`, `url` (after redirects), `headers`. Its page stays in the app until you ask for it |
 | `await response.text()` / `await response.json()` | the body |
 | `await host.select(response, selector, fields?)` | elements of the page. The app parses it, so the text never enters JS. `response.select(selector, fields?)` does the same. An HTML string works in place of the response |
-| `host.settings` | the user's settings, with the defaults filled in |
+| `host.settings` | the user's settings, with the defaults filled in. Password settings are placeholders, see below |
 | `await host.cache.get(key)` / `await host.cache.set(key, value, seconds)` | an in-memory cache that outlives the engine (until the app quits) |
+| `await host.storage.get(key)` / `.set(key, value)` / `.remove(key)` / `.keys()` | JSON values kept on the device, across restarts (5 MB per extension) |
+| `await host.cookies.get(url)` | `{name: value}` of the cookies a request to `url` would send |
+| `await host.cookies.set(url, cookie)` | stores `{name, value, domain?, path?, secure?, maxAge? (s), expires? (ms)}` as if `url` had set it |
+| `await host.cookies.clear(url?)` | removes the cookies for `url`'s host, or all of them |
 | `await host.sleep(ms)` | |
 | `host.log(...)` | debug output |
 | `throw host.error(code, message)` | an error the app can act on, for example `host.error('login', 'Sign in to see favorites')` |
@@ -60,6 +82,7 @@ Everything outside the script goes through `host`:
 HTTP errors are responses, not exceptions. Failures throw with a `code`:
 - `network`, `timeout` or `tooLarge` (bodies are capped at 16 MB);
 - `badUrl` (only http and https can be fetched);
+- `secretHost`: a secret was headed somewhere other than HTTPS to `hosts`;
 - `pageGone`: the app keeps your last 8 pages, so read what you need before fetching more.
 
 **`select` fields** pick strings out of each match. For example,
@@ -72,9 +95,112 @@ HTTP errors are responses, not exceptions. Failures throw with a `code`:
 Without fields, each match comes back as `{ text, html, attrs }`.
 
 **Cookies** that sites set are kept per extension and sent back automatically, including
-across redirects. For now they last until the app quits.
+across redirects (a POST becomes a GET on 301, 302 and 303, as in browsers). They are kept on
+the device, so they survive restarts.
+
+### Signing in and secrets
+
+An extension that signs in declares where:
+
+```js
+manifest: {
+  hosts: ['example.com'],          // and its subdomains
+  login: { url: 'https://example.com/login', cookies: ['session_id', 'member_id'] },
+  settings: [{ key: 'apiKey', type: 'password', label: 'API key' }],
+}
+```
+
+- `login.url` is the page the app opens for the user to sign in (optional; it must be HTTPS
+  and on one of `hosts`). `login.cookies` names the cookies that hold the sign-in: once they
+  are all set, the user counts as signed in. Users can also paste them by hand.
+- `type: 'password'` settings are secrets. The app keeps them with the user's other
+  credentials, not with the settings.
+
+Your script never sees a secret. `host.settings.apiKey` and `host.cookies.get(url).session_id`
+are placeholders such as `__secret_k3v…_0__`. Put them anywhere in a request (URL, query,
+header, `json`, `form`, `multipart` or `body`), and the app fills in the real value, but only
+over HTTPS to one of `hosts`. Anywhere else, the request fails with `secretHost` before it is
+sent. In addition:
+- Sign-in cookies only travel over HTTPS.
+- A redirect that leaves `hosts` drops the headers that held secrets. If the body held one,
+  the redirect fails with `secretHost`.
+- A placeholder can go into `host.cookies.set` only as one of the `login.cookies` (for example
+  to sign in with a member id and password hash the user entered as password settings).
+- Secret values that come back in a response (a page that echoes your search, for instance)
+  are replaced by their placeholders. This skips sign-in cookies shorter than 16 characters,
+  such as account ids, since pages show those anyway.
+
+A password setting the user left empty is `''`.
 
 **Rate limits** in the manifest apply to that host and its subdomains, and the app enforces
 them whatever the script does. At most 4 requests run at once per host.
 
-Keep state in `host.cache`, not in globals: the engine may restart between calls.
+Keep state in `host.cache` or `host.storage`, not in globals: the engine may restart between
+calls. `host.storage.set` fails with `storageFull` past the limit.
+
+### Types
+
+`types/host.d.ts` describes `host` and the manifest for TypeScript (`"lib": ["ES2023"]`). Bundle
+to one plain script, for example `esbuild src/main.ts --bundle --format=iife --target=es2023`.
+
+### Self-tests
+
+```js
+var extension = {
+  /* … */
+  tests: {
+    async 'search finds something'() {
+      var page = await this.search({ text: 'test' });
+      if (!page.items.length) throw new Error('no results');
+    },
+  },
+};
+```
+
+The app runs them when the user asks (`ext.selfTest()`, which gives one `SelfTestResult` per
+test). A test passes unless it throws. They reach the live site, so keep them few and light.
+
+### Developing
+
+Apps can load an extension from a file or a link and reload it on every save
+(`watchExtension(source)` gives the code now and after each change). Plain HTTP works from this
+device and the local network, so a phone can load straight from your computer:
+`python3 -m http.server` in your build folder, then `http://192.168.x.y:8000/main.js`.
+
+### Publishing
+
+A repo is a folder you upload anywhere that serves files over HTTPS (GitHub Pages, a raw
+GitHub link, any static host). It holds the extensions and an `index.json` listing them. Sign
+it, so users only ever run code you published:
+
+```sh
+dart run extension_engine:repo keygen ~/repo-key.txt   # once; keep it private, back it up
+dart run extension_engine:repo build site/ --key ~/repo-key.txt --name "My extensions"
+dart run extension_engine:repo check https://you.github.io/extensions/
+```
+
+Run these from this package's folder (`dart pub get` first) until it is published.
+`build` reads every `.js` file under the folder, checks its manifest, and writes `index.json`
+(with each file's SHA-256) and `index.json.sig`. An OpenSSL Ed25519 key works too
+(`openssl genpkey -algorithm ed25519`).
+
+Users add the repo's link and see the key's fingerprint. The app pins the key from then on: an
+index signed by another key, or no longer signed, is refused. That keeps whoever controls the
+host from swapping your code. To change keys, sign one index with the old key that lists both
+in `keys`; once users have it, sign with the new one. Raise `manifest.version` to ship an
+update. Unsigned repos work too, and the app says what that means.
+
+```json
+{
+  "name": "My extensions",
+  "keys": ["<base64 public key>"],
+  "extensions": [
+    { "id": "example.site", "name": "Example", "version": "1.2.0", "url": "example.js", "sha256": "…" }
+  ]
+}
+```
+
+From the app's side: `RepoClient().fetch(url, pinned: savedKeys)` gives the `Repo`, then
+`download(entry)` gives the checked code and manifest. `compareVersions` finds updates, and
+`keyFingerprint` shows a key.
+

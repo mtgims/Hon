@@ -1,0 +1,141 @@
+// Types for the `host` object extensions get. The app's own protocol (what `extension` must
+// provide) has its own file; this one covers the shared toolkit underneath.
+// The runtime is QuickJS-ng: ES2023, no DOM, no Node, no fetch. Set "lib": ["ES2023"].
+
+declare namespace ExtensionHost {
+  type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+  interface FetchOptions {
+    method?: string;
+    headers?: Record<string, string>;
+    /** Added to the URL. Arrays repeat the key; null values are left out. */
+    query?: Record<string, string | number | boolean | null | Array<string | number | boolean>>;
+    /** Milliseconds, 1000 to 120000. Default 15000. */
+    timeout?: number;
+    /** false leaves the cookie jar out of this request. */
+    cookies?: boolean;
+    /** 'manual' returns 3xx responses instead of following them. */
+    redirect?: 'follow' | 'manual';
+    /** One body at most. */
+    body?: string;
+    json?: Json;
+    form?: Record<string, string | number | boolean | null | Array<string | number | boolean>>;
+    multipart?: Record<string, string>;
+  }
+
+  /** Strings picked from each match: 'sel' (text), 'sel@attr', ['sel'] (all hits), '' (the match). */
+  type Fields = Record<string, string | [string]>;
+
+  type Picked<F extends Fields> = { [K in keyof F]: F[K] extends [string] ? string[] : string | null };
+
+  interface Element {
+    text: string;
+    html: string;
+    attrs: Record<string, string>;
+  }
+
+  interface Response {
+    status: number;
+    /** status is 2xx */
+    ok: boolean;
+    /** The final URL, after redirects. */
+    url: string;
+    /** Lowercase names; repeated headers joined with ", ". No set-cookie. */
+    headers: Record<string, string>;
+    text(): Promise<string>;
+    json<T = any>(): Promise<T>;
+    select(selector: string): Promise<Element[]>;
+    select<F extends Fields>(selector: string, fields: F): Promise<Picked<F>[]>;
+  }
+
+  interface Cookie {
+    name: string;
+    value: string;
+    /** Defaults to the URL's host only. */
+    domain?: string;
+    path?: string;
+    secure?: boolean;
+    /** Seconds from now. */
+    maxAge?: number;
+    /** Milliseconds since 1970. */
+    expires?: number;
+  }
+
+  /** Error codes the host uses; extensions add their own through host.error. */
+  type ErrorCode =
+    | 'network' | 'timeout' | 'tooLarge' | 'badUrl' | 'badHeader' | 'badSelector' | 'badTarget'
+    | 'pageGone' | 'badJson' | 'secretHost' | 'badCookie' | 'storageFull' | 'badKey';
+
+  interface HostError extends Error {
+    code: ErrorCode | (string & {});
+  }
+
+  interface Host {
+    /** HTTP errors come back as responses; failures throw a HostError. */
+    fetch(url: string, options?: FetchOptions): Promise<Response>;
+    /** Parses in the app; pass a response (its page never enters JS) or an HTML string. */
+    select(from: Response | string, selector: string): Promise<Element[]>;
+    select<F extends Fields>(from: Response | string, selector: string, fields: F): Promise<Picked<F>[]>;
+    /** The user's settings with defaults filled in. Password settings are placeholders. */
+    settings: Record<string, any>;
+    /** In memory, shared across engine restarts, gone when the app quits. */
+    cache: {
+      get<T = Json>(key: string): Promise<T | null>;
+      set(key: string, value: Json, seconds?: number): Promise<void>;
+    };
+    /** Kept on the device. 5 MB per extension. */
+    storage: {
+      get<T = Json>(key: string): Promise<T | null>;
+      /** null removes the key. */
+      set(key: string, value: Json): Promise<void>;
+      remove(key: string): Promise<void>;
+      keys(): Promise<string[]>;
+    };
+    cookies: {
+      /** Sign-in cookies (manifest.login.cookies) come back as placeholders. */
+      get(url: string): Promise<Record<string, string>>;
+      set(url: string, cookie: Cookie): Promise<void>;
+      /** For url's host, or every cookie. */
+      clear(url?: string): Promise<void>;
+    };
+    sleep(ms: number): Promise<void>;
+    log(...args: unknown[]): void;
+    /** `throw host.error('login', 'Sign in to see favorites')` */
+    error(code: string, message?: string): HostError;
+  }
+
+  interface Setting {
+    key: string;
+    label?: string;
+    help?: string;
+    /** 'password' settings are secrets: kept in the keyring, placeholders in scripts. */
+    type: 'text' | 'password' | 'toggle' | 'number' | 'select' | 'multiselect';
+    default?: Json;
+    options?: Array<{ value: string; label: string }>;
+  }
+
+  interface Manifest {
+    /** Lowercase letters, digits, dots, dashes; never changes. */
+    id: string;
+    name: string;
+    /** 1.2.3 */
+    version: string;
+    description?: string;
+    settings?: Setting[];
+    /** The site's documented limits, for a host and its subdomains. */
+    rateLimits?: Array<{ host: string; requests: number; seconds: number }>;
+    /** Hosts (and subdomains) that may receive secrets and sign-in cookies, over HTTPS. */
+    hosts?: string[];
+    login?: {
+      /** The sign-in page the app opens; HTTPS, on one of hosts. */
+      url?: string;
+      /** The cookies that hold the sign-in. */
+      cookies: string[];
+    };
+  }
+
+  /** Run on request; each passes unless it throws. */
+  type Tests = Record<string, (this: any) => unknown | Promise<unknown>>;
+}
+
+declare const host: ExtensionHost.Host;

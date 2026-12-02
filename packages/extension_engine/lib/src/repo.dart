@@ -1,0 +1,243 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+import 'ed25519.dart';
+import 'extension.dart';
+import 'net.dart';
+
+class RepoException implements Exception {
+  final String code;
+  final String message;
+  RepoException(this.code, this.message);
+
+  static const network = 'network',
+      badIndex = 'badIndex',
+      badSignature = 'badSignature',
+      keyChanged = 'keyChanged',
+      unsigned = 'unsigned',
+      badUrl = 'badUrl',
+      hashMismatch = 'hashMismatch',
+      badExtension = 'badExtension';
+
+  @override
+  String toString() => message;
+}
+
+/// One extension a repo offers. [entry] is the raw JSON, for fields an app defines.
+class RepoEntry {
+  final String id, name, version;
+  final String? description;
+  final Uri url;
+
+  /// Hex SHA-256 of the file. Always there in a signed repo.
+  final String? sha256;
+  final Map<String, Object?> entry;
+  RepoEntry(this.id, this.name, this.version, this.description, this.url, this.sha256, this.entry);
+}
+
+class Repo {
+  /// Where index.json is.
+  final Uri url;
+  final String name;
+
+  /// The public keys (base64, raw Ed25519) the index says may sign it, and one of them did.
+  /// Empty for an unsigned repo. Pin them when the user adds the repo.
+  final List<String> keys;
+  final List<RepoEntry> extensions;
+  Repo(this.url, this.name, this.keys, this.extensions);
+
+  bool get signed => keys.isNotEmpty;
+}
+
+/// What a repo download gives: checked code and its manifest.
+class DownloadedExtension {
+  final String code;
+  final Map<String, Object?> manifest;
+  final String sha256;
+  DownloadedExtension(this.code, this.manifest, this.sha256);
+}
+
+/// Reads extension repos: an `index.json` and, when signed, `index.json.sig` next to it
+/// (base64 of an Ed25519 signature of the index's exact bytes).
+///
+/// Trust works like SSH: the app shows a new repo's key fingerprint, pins [Repo.keys] when the
+/// user adds it, and passes them back as `pinned` on every later fetch. From then on only an
+/// index signed by a pinned key is accepted, so whoever controls the web host cannot swap the
+/// code. A signed index may list new keys; once accepted, pin those (that is how a key is
+/// replaced). Unsigned repos work too; the app should say what that means.
+class RepoClient {
+  final NetConfig net;
+  final int maxIndex, maxFile;
+  RepoClient({this.net = const NetConfig(), this.maxIndex = 2 << 20, this.maxFile = 8 << 20});
+
+  /// [url] is the index, or the folder that holds `index.json`.
+  Future<Repo> fetch(String url, {List<String>? pinned}) async {
+    final indexUrl = indexUri(url);
+    final bytes = await _get(indexUrl, maxIndex);
+    Uint8List? sig;
+    try {
+      sig = base64.decode(utf8.decode(await _get(indexUrl.replace(path: '${indexUrl.path}.sig'), 4096)).trim());
+    } on RepoException catch (e) {
+      if (e.code != 'missing') rethrow;
+    } on FormatException {
+      throw RepoException(RepoException.badSignature, 'The repo signature is unreadable');
+    }
+
+    final Map<String, Object?> j;
+    try {
+      j = (jsonDecode(utf8.decode(bytes)) as Map).cast();
+    } catch (_) {
+      throw RepoException(RepoException.badIndex, 'The repo index is not valid JSON');
+    }
+    final keys = [for (final k in (j['keys'] as List?) ?? const []) '$k'];
+    if (sig == null) {
+      if (pinned != null && pinned.isNotEmpty) {
+        throw RepoException(RepoException.unsigned, 'This repo was signed and now is not, so it was not used');
+      }
+      if (keys.isNotEmpty) throw RepoException(RepoException.badSignature, 'The repo lists keys but has no index.json.sig');
+    } else {
+      final trusted = pinned != null && pinned.isNotEmpty ? pinned : keys;
+      if (keys.isEmpty) throw RepoException(RepoException.badIndex, 'A signed repo must list its keys');
+      if (!trusted.any((k) => _verify(k, bytes, sig!))) {
+        throw pinned != null && pinned.isNotEmpty
+            ? RepoException(RepoException.keyChanged, 'This repo is no longer signed by the key you trusted, so it was not used')
+            : RepoException(RepoException.badSignature, 'The repo signature does not match its keys');
+      }
+    }
+
+    final entries = <RepoEntry>[];
+    for (final e in (j['extensions'] as List?) ?? const []) {
+      if (e is! Map) continue;
+      final m = e.cast<String, Object?>();
+      final id = m['id'], version = m['version'], file = m['url'], hash = m['sha256'];
+      if (id is! String || version is! String || file is! String) {
+        throw RepoException(RepoException.badIndex, 'Every extension in the index needs id, version and url');
+      }
+      if (sig != null && (hash is! String || !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hash))) {
+        throw RepoException(RepoException.badIndex, 'A signed repo must give the sha256 of $id');
+      }
+      final fileUrl = indexUrl.resolve(file);
+      _checkUrl(fileUrl, from: indexUrl);
+      entries.add(RepoEntry(id, '${m['name'] ?? id}', version, m['description'] as String?, fileUrl,
+          (hash as String?)?.toLowerCase(), m));
+    }
+    return Repo(indexUrl, '${j['name'] ?? indexUrl.host}', sig == null ? const [] : keys, entries);
+  }
+
+  /// Downloads [entry] and checks it against the index: its hash, and that its manifest has
+  /// the id and version the index promised.
+  Future<DownloadedExtension> download(RepoEntry entry) async {
+    final bytes = await _get(entry.url, maxFile);
+    final hash = sha256.convert(bytes).toString();
+    if (entry.sha256 != null && hash != entry.sha256) {
+      throw RepoException(RepoException.hashMismatch, '${entry.name} does not match the repo index, so it was not installed');
+    }
+    final String code;
+    try {
+      code = utf8.decode(bytes);
+    } on FormatException {
+      throw RepoException(RepoException.badExtension, '${entry.name} is not a text file');
+    }
+    final Map<String, Object?> manifest;
+    try {
+      manifest = await Extension.readManifest(code);
+    } on ExtensionException catch (e) {
+      throw RepoException(RepoException.badExtension, e.message);
+    }
+    if (manifest['id'] != entry.id || manifest['version'] != entry.version) {
+      throw RepoException(RepoException.badExtension,
+          '${entry.name} is ${manifest['id']} ${manifest['version']}, but the index says ${entry.id} ${entry.version}');
+    }
+    return DownloadedExtension(code, manifest, hash);
+  }
+
+  static Uri indexUri(String url) {
+    var u = Uri.tryParse(url.trim());
+    if (u == null || !u.hasScheme) throw RepoException(RepoException.badUrl, 'Not a link: $url');
+    if (!u.path.endsWith('.json')) u = u.replace(path: '${u.path.endsWith('/') ? u.path : '${u.path}/'}index.json');
+    _checkUrl(u);
+    return u;
+  }
+
+  /// HTTPS, or plain HTTP to this device (for development), or a file when the index is one.
+  static void _checkUrl(Uri u, {Uri? from}) {
+    final local = const {'localhost', '127.0.0.1', '::1', '[::1]'}.contains(u.host);
+    final ok = u.isScheme('https') || (u.isScheme('http') && local) || (u.isScheme('file') && (from == null || from.isScheme('file')));
+    if (!ok) throw RepoException(RepoException.badUrl, 'Repos must use https: $u');
+  }
+
+  Future<Uint8List> _get(Uri u, int max) async {
+    if (u.isScheme('file')) {
+      final f = File.fromUri(u);
+      if (!await f.exists()) throw RepoException('missing', 'Not found: $u');
+      if (await f.length() > max) throw RepoException(RepoException.badIndex, '$u is too large');
+      return f.readAsBytes();
+    }
+    final client = netClient(net);
+    try {
+      final req = await client.getUrl(u).timeout(const Duration(seconds: 30));
+      req.headers.set(HttpHeaders.userAgentHeader, net.userAgent);
+      final res = await req.close().timeout(const Duration(seconds: 30));
+      if (res.statusCode == 404) {
+        await res.drain<void>().catchError((_) {});
+        throw RepoException('missing', 'Not found: $u');
+      }
+      if (res.statusCode != 200) {
+        await res.drain<void>().catchError((_) {});
+        throw RepoException(RepoException.network, '${u.host} answered ${res.statusCode} for $u');
+      }
+      final out = BytesBuilder(copy: false);
+      await for (final chunk in res.timeout(const Duration(seconds: 30))) {
+        out.add(chunk);
+        if (out.length > max) throw RepoException(RepoException.badIndex, '$u is too large');
+      }
+      return out.takeBytes();
+    } on RepoException {
+      rethrow;
+    } on Exception catch (e) {
+      throw RepoException(RepoException.network, 'Could not download $u: $e');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static bool _verify(String key, List<int> message, List<int> sig) {
+    try {
+      return ed25519Verify(base64.decode(key), message, sig);
+    } on FormatException {
+      return false;
+    }
+  }
+}
+
+/// A short, readable form of a repo key, for the user to compare: `ab12 cd34 …`.
+String keyFingerprint(String key) {
+  final hex = sha256.convert(base64.decode(key)).toString().substring(0, 24);
+  return [for (var i = 0; i < hex.length; i += 4) hex.substring(i, i + 4)].join(' ');
+}
+
+/// Compares `1.2.3` style versions (a `-pre` suffix sorts before the release).
+int compareVersions(String a, String b) {
+  (List<int>, String) parts(String v) {
+    final dash = v.indexOf('-');
+    final core = dash < 0 ? v : v.substring(0, dash);
+    final nums = [for (final p in core.split('.')) int.tryParse(p) ?? 0];
+    while (nums.length < 3) {
+      nums.add(0);
+    }
+    return (nums, dash < 0 ? '' : v.substring(dash + 1));
+  }
+
+  final (na, pa) = parts(a);
+  final (nb, pb) = parts(b);
+  for (var i = 0; i < 3; i++) {
+    if (na[i] != nb[i]) return na[i].compareTo(nb[i]);
+  }
+  if (pa == pb) return 0;
+  if (pa.isEmpty) return 1;
+  if (pb.isEmpty) return -1;
+  return pa.compareTo(pb);
+}

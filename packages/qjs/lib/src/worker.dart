@@ -15,8 +15,14 @@ typedef JsHostHandler = Future<Object?> Function(String op, List<Object?> args);
 /// parsed documents) never has to cross isolates. Ops it doesn't handle go to the
 /// [JsHostHandler]. One instance lives as long as the worker, across engine restarts. Extend it.
 abstract class JsLocalHost {
+  void Function(Object? message)? _post;
+
   bool handles(String op);
   Future<Object?> run(String op, List<Object?> args);
+
+  /// Sends [message] (anything an isolate can send) to the worker's `onLocalMessage`, on the
+  /// isolate that spawned it. Dropped before the worker has started.
+  void post(Object? message) => _post?.call(message);
 
   /// Called when the worker is disposed. Close whatever keeps the isolate alive (sockets,
   /// timers), or the isolate cannot exit.
@@ -115,13 +121,14 @@ class JsWorker {
   final Pointer<Int32> _stop;
   final JsHostHandler? _host;
   final void Function(String line)? _log;
+  final void Function(Object? message)? _onLocal;
   final _pending = <int, Completer<Object?>>{};
   final _exited = Completer<void>();
   int _next = 0;
   int _stops = 0;
   bool _disposed = false;
 
-  JsWorker._(this._to, this._from, this._exit, this._stop, this._host, this._log) {
+  JsWorker._(this._to, this._from, this._exit, this._stop, this._host, this._log, this._onLocal) {
     _exit.listen((_) {
       if (!_exited.isCompleted) _exited.complete();
       if (_disposed) return;
@@ -146,6 +153,7 @@ class JsWorker {
       JsHostHandler? host,
       JsLocalHostFactory? local,
       Object? localConfig,
+      void Function(Object? message)? onLocalMessage,
       void Function(String line)? onLog}) async {
     final stop = calloc<Int32>();
     final from = ReceivePort(), exit = ReceivePort();
@@ -176,7 +184,7 @@ class JsWorker {
     }
     try {
       final to = await boot.future;
-      w = JsWorker._(to, from, exit, stop, host, onLog);
+      w = JsWorker._(to, from, exit, stop, host, onLog, onLocalMessage);
       return w;
     } catch (_) {
       iso.kill(priority: Isolate.immediate);
@@ -259,6 +267,8 @@ class JsWorker {
         final c = _pending.remove(m[1]);
         if (c == null) return;
         m[2] == true ? c.complete(m[3]) : c.completeError(JsException(JsStatus.values[m[3] as int], m[4] as String));
+      case 'local':
+        _onLocal?.call(m[1]);
       case 'reset':
         // Only what the old engine had received; later calls belong to the new one.
         final seen = m[3] as int;
@@ -398,6 +408,9 @@ void _main(_Boot boot) {
     return;
   }
   out.send(inbox.sendPort);
+  local?._post = (m) {
+    if (!closed) out.send(['local', m]);
+  };
 
   inbox.listen((m) {
     final l = m as List;

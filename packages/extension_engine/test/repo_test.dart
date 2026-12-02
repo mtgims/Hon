@@ -1,0 +1,166 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:extension_engine/extension_engine.dart';
+import 'package:extension_engine/src/ed25519.dart';
+import 'package:test/test.dart';
+
+List<int> hex(String h) => [for (var i = 0; i < h.length; i += 2) int.parse(h.substring(i, i + 2), radix: 16)];
+
+String ext(String id, String version) =>
+    "var extension = { manifest: { id: '$id', name: 'N $id', version: '$version' }, hi() { return 1; } };";
+
+/// Files the test server serves, by path.
+final files = <String, List<int>>{};
+
+final seed = List<int>.generate(32, (i) => i * 7 + 1);
+final otherSeed = List<int>.generate(32, (i) => 255 - i);
+String pub(List<int> s) => base64.encode(ed25519PublicKey(s));
+
+/// Puts a repo at /[dir]/ with the given extensions, signed by [signer] unless null.
+void publish(String dir, Map<String, String> code, {List<int>? signer, List<String>? keys, Map<String, String>? claim}) {
+  files.removeWhere((k, _) => k.startsWith('/$dir/'));
+  final entries = [
+    for (final MapEntry(key: name, value: js) in code.entries)
+      {
+        'id': claim?[name] ?? name,
+        'name': name,
+        'version': RegExp(r"version: '([^']+)'").firstMatch(js)![1],
+        'url': 'files/$name.js',
+        'sha256': sha256.convert(utf8.encode(js)).toString(),
+      },
+  ];
+  for (final MapEntry(key: name, value: js) in code.entries) {
+    files['/$dir/files/$name.js'] = utf8.encode(js);
+  }
+  final index = utf8.encode(jsonEncode({
+    'name': 'Repo $dir',
+    if (signer != null) 'keys': keys ?? [pub(signer)],
+    'extensions': entries,
+  }));
+  files['/$dir/index.json'] = index;
+  if (signer != null) files['/$dir/index.json.sig'] = utf8.encode(base64.encode(ed25519Sign(signer, index)));
+}
+
+void main() {
+  late HttpServer server;
+  late String base;
+  final client = RepoClient();
+  setUpAll(() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((r) async {
+      final body = files[r.uri.path];
+      if (body == null) r.response.statusCode = 404;
+      if (body != null) r.response.add(body);
+      await r.response.close();
+    });
+    base = 'http://127.0.0.1:${server.port}';
+  });
+  tearDownAll(() => server.close(force: true));
+  setUp(files.clear);
+
+  Matcher fails(String code) => throwsA(isA<RepoException>().having((e) => e.code, 'code', code));
+
+  test('Ed25519 matches RFC 8032', () {
+    // Test 1 and test 2 of section 7.1.
+    final s1 = hex('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60');
+    expect(ed25519PublicKey(s1), hex('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a'));
+    expect(ed25519Sign(s1, []), hex('e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b'));
+    final s2 = hex('4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb');
+    final sig2 = ed25519Sign(s2, [0x72]);
+    expect(sig2, hex('92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00'));
+    expect(ed25519Verify(ed25519PublicKey(s2), [0x72], sig2), isTrue);
+    expect(ed25519Verify(ed25519PublicKey(s2), [0x73], sig2), isFalse);
+  });
+
+  test('a signed repo: the index, its keys and a checked download', () async {
+    publish('a', {'one.site': ext('one.site', '1.0.0'), 'two.site': ext('two.site', '2.1.0')}, signer: seed);
+    final repo = await client.fetch('$base/a/');
+    expect(repo.name, 'Repo a');
+    expect(repo.url.toString(), '$base/a/index.json');
+    expect(repo.signed, isTrue);
+    expect(repo.keys, [pub(seed)]);
+    expect(repo.extensions.map((e) => '${e.id} ${e.version}'), ['one.site 1.0.0', 'two.site 2.1.0']);
+    expect(repo.extensions.first.url.toString(), '$base/a/files/one.site.js');
+    final d = await client.download(repo.extensions.first);
+    expect(d.manifest['id'], 'one.site');
+    expect(d.code, ext('one.site', '1.0.0'));
+    expect((await client.fetch('$base/a/index.json', pinned: [pub(seed)])).extensions, hasLength(2));
+  });
+
+  test('pinned keys: a new key, a dropped signature or a changed index are refused', () async {
+    publish('b', {'one.site': ext('one.site', '1.0.0')}, signer: seed);
+    final pinned = (await client.fetch('$base/b')).keys;
+
+    publish('b', {'one.site': ext('one.site', '1.0.1')}, signer: otherSeed);
+    await expectLater(client.fetch('$base/b', pinned: pinned), fails('keyChanged'));
+    publish('b', {'one.site': ext('one.site', '1.0.1')});
+    await expectLater(client.fetch('$base/b', pinned: pinned), fails('unsigned'));
+
+    publish('b', {'one.site': ext('one.site', '1.0.1')}, signer: seed);
+    files['/b/index.json'] = utf8.encode(utf8.decode(files['/b/index.json']!).replaceFirst('Repo b', 'Repo B'));
+    await expectLater(client.fetch('$base/b'), fails('badSignature'));
+  });
+
+  test('a key is replaced by an index the old key signs', () async {
+    publish('c', {'one.site': ext('one.site', '1.0.0')}, signer: seed);
+    final old = (await client.fetch('$base/c')).keys;
+    publish('c', {'one.site': ext('one.site', '1.1.0')}, signer: seed, keys: [pub(seed), pub(otherSeed)]);
+    final moved = await client.fetch('$base/c', pinned: old);
+    expect(moved.keys, [pub(seed), pub(otherSeed)]);
+    publish('c', {'one.site': ext('one.site', '1.2.0')}, signer: otherSeed, keys: [pub(otherSeed)]);
+    expect((await client.fetch('$base/c', pinned: moved.keys)).extensions.single.version, '1.2.0');
+  });
+
+  test('downloads must match the index', () async {
+    publish('d', {'one.site': ext('one.site', '1.0.0'), 'liar': ext('other.site', '1.0.0')}, signer: seed);
+    final repo = await client.fetch('$base/d');
+    files['/d/files/one.site.js'] = utf8.encode(ext('one.site', '6.6.6'));
+    await expectLater(client.download(repo.extensions[0]), fails('hashMismatch'));
+    await expectLater(client.download(repo.extensions[1]), fails('badExtension'));
+  });
+
+  test('unsigned repos work, and need no hashes', () async {
+    publish('e', {'one.site': ext('one.site', '1.0.0')});
+    final repo = await client.fetch('$base/e');
+    expect(repo.signed, isFalse);
+    expect(repo.keys, isEmpty);
+    expect((await client.download(repo.extensions.single)).manifest['version'], '1.0.0');
+    files['/e/index.json'] = utf8.encode(jsonEncode({'extensions': [{'id': 'x.y', 'version': '1.0.0', 'url': 'x.js'}]}));
+    expect((await client.fetch('$base/e')).extensions.single.sha256, isNull);
+    files['/e/index.json'] = utf8.encode(jsonEncode({'keys': [pub(seed)], 'extensions': []}));
+    await expectLater(client.fetch('$base/e'), fails('badSignature'));
+  });
+
+  test('links: https, or http only to this device', () async {
+    expect(() => RepoClient.indexUri('http://example.com/repo'), throwsA(isA<RepoException>()));
+    expect(RepoClient.indexUri('https://example.com/repo').toString(), 'https://example.com/repo/index.json');
+    expect(RepoClient.indexUri('https://example.com/x/repo.json').toString(), 'https://example.com/x/repo.json');
+    expect(RepoClient.indexUri('http://localhost:8000/').toString(), 'http://localhost:8000/index.json');
+    files['/f/index.json'] = utf8.encode(jsonEncode({'extensions': [{'id': 'x.y', 'version': '1.0.0', 'url': 'http://example.com/x.js'}]}));
+    await expectLater(client.fetch('$base/f'), fails('badUrl'));
+    await expectLater(client.fetch('$base/nothing/'), throwsA(isA<RepoException>()));
+  });
+
+  test('a repo in a folder', () async {
+    final dir = await Directory.systemTemp.createTemp('repo');
+    addTearDown(() => dir.delete(recursive: true));
+    publish('g', {'one.site': ext('one.site', '1.0.0')}, signer: seed);
+    for (final MapEntry(:key, :value) in files.entries) {
+      File('${dir.path}${key.substring(2)}')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(value);
+    }
+    final repo = await client.fetch(dir.uri.toString(), pinned: [pub(seed)]);
+    expect((await client.download(repo.extensions.single)).manifest['id'], 'one.site');
+  });
+
+  test('versions and fingerprints', () {
+    expect(compareVersions('1.2.10', '1.2.9'), 1);
+    expect(compareVersions('1.0.0', '1.0.0'), 0);
+    expect(compareVersions('1.0.0-beta', '1.0.0'), -1);
+    expect(compareVersions('2.0', '1.9.9'), 1);
+    expect(keyFingerprint(pub(seed)), matches(RegExp(r'^([0-9a-f]{4} ){5}[0-9a-f]{4}$')));
+  });
+}

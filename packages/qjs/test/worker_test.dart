@@ -60,7 +60,9 @@ class DoubleHost extends JsLocalHost {
   Future<Object?> run(String op, List<Object?> args) async {
     if (op == 'localBoom') throw JsHostError('nope', 'local failure');
     await Future.delayed(const Duration(milliseconds: 5));
-    return (args.first as num) * factor;
+    final r = (args.first as num) * factor;
+    post({'doubled': r});
+    return r;
   }
 }
 
@@ -169,10 +171,16 @@ void main() {
   });
 
   test('a local host answers inside the worker, the rest goes to the main host', () async {
+    final posted = <Object?>[];
     final l = await JsWorker.spawn(ext,
-        host: host, local: DoubleHost.create, localConfig: 3, setup: [('setup.js', 'var fromSetup = 1;')]);
+        host: host,
+        local: DoubleHost.create,
+        localConfig: 3,
+        setup: [('setup.js', 'var fromSetup = 1;')],
+        onLocalMessage: posted.add);
     addTearDown(l.dispose);
     expect(await l.call('extension.local', [7]), [21, 'main']);
+    expect(posted, [{'doubled': 21}]);
     expect(await l.call('extension.localFails'), ['nope', 'local failure']);
     expect(await l.call('extension.setupRan'), 'number');
     l.stop();

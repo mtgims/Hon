@@ -34,6 +34,9 @@ Future<void> serve(HttpRequest r) async {
       res.headers.add('set-cookie', 'pref=dark; Path=/; Max-Age=3600');
       res.statusCode = 302;
       res.headers.set('location', '/echo');
+    case '/moved':
+      res.statusCode = int.parse(r.uri.queryParameters['code']!);
+      res.headers.set('location', '/echo');
     case '/logout':
       res.headers.add('set-cookie', 'session=; Path=/; Max-Age=0');
     case '/missing':
@@ -76,6 +79,7 @@ var extension = {
       : kind === 'multipart' ? { multipart: { f: 'v' } } : { body: 'raw', method: 'PUT' };
     return (await host.fetch(base + '/echo', o)).json();
   },
+  async moved(base, code) { return (await host.fetch(base + '/moved', { query: { code: code }, form: { a: 1 } })).json(); },
   async login(base) {
     var r = await host.fetch(base + '/login');
     return { url: r.url, after: await r.json() };
@@ -103,6 +107,12 @@ var extension = {
   },
   async sleepy(ms) { await host.sleep(ms); return 'awake'; },
   async talk() { host.log('hello', 1); return true; },
+  tests: {
+    async 'lists items'() { var r = await this.selectString(); if (r.length !== 2) throw new Error('got ' + r.length); },
+    'fails plainly'() { throw host.error('broken', 'The site changed'); },
+    'runs away'() { for (;;) {} },
+    async 'still works after a runaway'() { await host.sleep(1); },
+  },
 };
 ''';
 
@@ -176,6 +186,15 @@ void main() {
     expect(await e.call('cookie', [base, true]), contains('session=abc123'));
     expect(await e.call('cookie', [base, false]), isNull);
     expect(await e.call('logout', [base]), 'pref=dark');
+  });
+
+  test('redirects of a POST: 301, 302 and 303 become a GET, 307 and 308 keep the body', () async {
+    for (final c in [301, 302, 303]) {
+      expect(await e.call('moved', [base, c]), allOf(containsPair('method', 'GET'), containsPair('body', '')), reason: '$c');
+    }
+    for (final c in [307, 308]) {
+      expect(await e.call('moved', [base, c]), allOf(containsPair('method', 'POST'), containsPair('body', 'a=1')), reason: '$c');
+    }
   });
 
   test('HTTP errors are responses, not exceptions; charsets', () async {
@@ -262,6 +281,19 @@ void main() {
     expect(await e.call('sleepy', [10]), 'awake');
     expect(await e.call('talk'), true);
     expect(logs, ['hello 1']);
+  });
+
+  test('self-tests run one by one and report each failure', () async {
+    final r = await e.selfTest();
+    expect(r.map((t) => t.name), ['lists items', 'fails plainly', 'runs away', 'still works after a runaway']);
+    expect(r.map((t) => t.passed), [true, false, false, true]);
+    expect(r[1].error!.code, 'broken');
+    expect(r[1].error!.message, 'The site changed');
+    expect(r[2].error!.code, 'timeout');
+    expect((await e.selfTest(only: ['lists items'])).single.passed, isTrue);
+    final none = Extension(code: 'var extension = {manifest: {}};', manifest: e.manifest, cache: cache);
+    addTearDown(none.dispose);
+    expect(await none.selfTest(), isEmpty);
   });
 
   test('idle shutdown', () async {

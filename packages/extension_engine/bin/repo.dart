@@ -1,0 +1,162 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+import 'package:extension_engine/extension_engine.dart';
+import 'package:extension_engine/src/ed25519.dart';
+
+const usage = '''
+Builds, signs and checks extension repos.
+
+  dart run extension_engine:repo keygen <key file>
+      Makes a signing key. Keep it private and backed up: losing it means users must
+      re-add your repo. An OpenSSL Ed25519 key (openssl genpkey -algorithm ed25519) works too.
+
+  dart run extension_engine:repo build <folder> [--key <key file>] [--name <repo name>]
+      Writes <folder>/index.json for every .js extension under <folder>, and signs it into
+      index.json.sig when given a key. Upload the folder as it is.
+
+  dart run extension_engine:repo check <repo link or folder> [--pin <public key>]
+      Downloads and checks a repo the way the app does.
+''';
+
+Future<void> main(List<String> args) async {
+  try {
+    exitCode = await run(args);
+  } on RepoException catch (e) {
+    stderr.writeln(e.message);
+    exitCode = 1;
+  } on FormatException catch (e) {
+    stderr.writeln(e.message);
+    exitCode = 1;
+  }
+  // readManifest's worker isolates are gone by now, but don't wait on stray handles.
+  exit(exitCode);
+}
+
+Future<int> run(List<String> args) async {
+  String? option(String name) {
+    final i = args.indexOf(name);
+    if (i < 0) return null;
+    if (i + 1 >= args.length) throw FormatException('$name needs a value');
+    final v = args[i + 1];
+    args = [...args.take(i), ...args.skip(i + 2)];
+    return v;
+  }
+
+  if (args.isEmpty) {
+    stdout.write(usage);
+    return 64;
+  }
+  final command = args.first;
+  args = args.skip(1).toList();
+  switch (command) {
+    case 'keygen':
+      if (args.length != 1) break;
+      final f = File(args.single);
+      if (f.existsSync()) throw FormatException('${f.path} already exists');
+      final seed = List<int>.generate(32, (_) => _random.nextInt(256));
+      f.writeAsStringSync('${base64.encode(seed)}\n');
+      if (!Platform.isWindows) await Process.run('chmod', ['600', f.path]);
+      final pub = base64.encode(ed25519PublicKey(seed));
+      stdout.writeln('Private key: ${f.path}\nPublic key: $pub\nFingerprint: ${keyFingerprint(pub)}');
+      return 0;
+    case 'build':
+      final keyFile = option('--key'), name = option('--name');
+      if (args.length != 1) break;
+      return build(Directory(args.single), keyFile == null ? null : readKey(File(keyFile)), name);
+    case 'check':
+      final pin = option('--pin');
+      if (args.length != 1) break;
+      return check(args.single, pin);
+  }
+  stderr.write(usage);
+  return 64;
+}
+
+final _random = Random.secure();
+
+/// A key file from keygen (base64 of the 32-byte seed) or an OpenSSL PEM (PKCS #8) Ed25519 key.
+List<int> readKey(File f) {
+  final text = f.readAsStringSync().trim();
+  if (text.startsWith('-----')) {
+    final der = base64.decode(text.split('\n').where((l) => !l.startsWith('-----')).join());
+    const prefix = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+    if (der.length != 48 || !List.generate(16, (i) => der[i] == prefix[i]).every((x) => x)) {
+      throw FormatException('${f.path} is not an Ed25519 private key');
+    }
+    return der.sublist(16);
+  }
+  final seed = base64.decode(text);
+  if (seed.length != 32) throw FormatException('${f.path} is not a key made by keygen');
+  return seed;
+}
+
+Future<int> build(Directory dir, List<int>? seed, String? name) async {
+  final root = dir.absolute.uri;
+  final files = dir
+      .listSync(recursive: true)
+      .whereType<File>()
+      .where((f) => f.path.endsWith('.js'))
+      .toList()
+    ..sort((a, b) => a.path.compareTo(b.path));
+  if (files.isEmpty) throw FormatException('No .js files in ${dir.path}');
+  final entries = <Map<String, Object?>>[];
+  final ids = <String>{};
+  for (final f in files) {
+    final bytes = f.readAsBytesSync();
+    final Map<String, Object?> m;
+    try {
+      m = await Extension.readManifest(utf8.decode(bytes));
+    } on ExtensionException catch (e) {
+      throw FormatException('${f.path}: ${e.message}');
+    }
+    if (!ids.add(m['id'] as String)) throw FormatException('${f.path}: another file already has the id ${m['id']}');
+    entries.add({
+      'id': m['id'],
+      'name': m['name'],
+      'version': m['version'],
+      if (m['description'] != null) 'description': m['description'],
+      'url': f.absolute.uri.path.substring(root.path.length),
+      'sha256': sha256.convert(bytes).toString(),
+    });
+    stdout.writeln('${m['id']} ${m['version']}');
+  }
+  final pub = seed == null ? null : base64.encode(ed25519PublicKey(seed));
+  final index = utf8.encode('${const JsonEncoder.withIndent('  ').convert({
+        'name': name ?? 'Extensions',
+        if (pub != null) 'keys': [pub],
+        'extensions': entries,
+      })}\n');
+  File.fromUri(root.resolve('index.json')).writeAsBytesSync(index);
+  final sigFile = File.fromUri(root.resolve('index.json.sig'));
+  if (seed != null) {
+    sigFile.writeAsStringSync('${base64.encode(ed25519Sign(seed, index))}\n');
+    stdout.writeln('Signed by $pub (${keyFingerprint(pub!)})');
+  } else {
+    if (sigFile.existsSync()) sigFile.deleteSync();
+    stdout.writeln('Not signed: users will be warned that anyone who controls the host can change the code');
+  }
+  return 0;
+}
+
+Future<int> check(String where, String? pin) async {
+  final local = Directory(where);
+  final url = local.existsSync() ? local.absolute.uri.toString() : where;
+  final client = RepoClient();
+  final repo = await client.fetch(url, pinned: pin == null ? null : [pin]);
+  stdout.writeln('${repo.name}: ${repo.extensions.length} extensions, '
+      '${repo.signed ? 'signed by ${repo.keys.map(keyFingerprint).join(', ')}' : 'not signed'}');
+  var bad = 0;
+  for (final e in repo.extensions) {
+    try {
+      await client.download(e);
+      stdout.writeln('  ok  ${e.id} ${e.version}');
+    } on RepoException catch (x) {
+      bad++;
+      stdout.writeln('  bad ${e.id}: ${x.message}');
+    }
+  }
+  return bad == 0 ? 0 : 1;
+}

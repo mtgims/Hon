@@ -9,6 +9,8 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:qjs/qjs.dart';
 
+import 'credentials.dart';
+
 /// A request budget for one site and its subdomains.
 class RateLimit {
   final String host;
@@ -46,6 +48,9 @@ class NetConfig {
   /// Fetched pages kept for `select` and `text()`; older ones are dropped.
   final int keepPages;
 
+  /// Extra certificate authorities to trust (PEM), on top of the system's.
+  final List<int>? trustedCertificates;
+
   const NetConfig({
     this.userAgent = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
     this.proxy,
@@ -53,38 +58,64 @@ class NetConfig {
     this.perHost = 4,
     this.maxBody = 16 << 20,
     this.keepPages = 8,
+    this.trustedCertificates,
   });
 
   NetConfig copyWith({List<RateLimit>? rateLimits}) => NetConfig(
-      userAgent: userAgent, proxy: proxy, rateLimits: rateLimits ?? this.rateLimits, perHost: perHost, maxBody: maxBody, keepPages: keepPages);
+      userAgent: userAgent,
+      proxy: proxy,
+      rateLimits: rateLimits ?? this.rateLimits,
+      perHost: perHost,
+      maxBody: maxBody,
+      keepPages: keepPages,
+      trustedCertificates: trustedCertificates);
+}
+
+/// An [HttpClient] with [c]'s proxy and certificates. The caller sets the user agent.
+HttpClient netClient(NetConfig c) {
+  final pem = c.trustedCertificates;
+  final client = HttpClient(
+      context: pem == null || pem.isEmpty ? null : (SecurityContext(withTrustedRoots: true)..setTrustedCertificatesBytes(pem)))
+    ..userAgent = null
+    ..autoUncompress = true
+    ..connectionTimeout = const Duration(seconds: 20);
+  final proxy = c.proxy;
+  if (proxy != null && proxy.isNotEmpty) client.findProxy = (_) => 'PROXY $proxy';
+  return client;
+}
+
+/// What one extension's network side starts with.
+class NetSetup {
+  final NetConfig config;
+  final List<Map<String, Object?>> cookies;
+  final Credentials credentials;
+  NetSetup(this.config, this.cookies, this.credentials);
 }
 
 /// The ops that touch the network or pages. Runs inside the extension's worker isolate, so
 /// page text and parsed documents stay there; JS only gets what it selects.
 class NetHost extends JsLocalHost {
   final NetConfig config;
+  final Credentials creds;
   final HttpClient _client;
-  final _jar = CookieJar();
+  final CookieJar _jar;
   final _pages = <int, _Page>{};
   final _strings = <({String html, dom.Document doc})>[];
   final _hosts = <String, _HostQueue>{};
   int _nextPage = 1;
 
-  NetHost(this.config) : _client = HttpClient() {
-    _client
-      ..userAgent = null
-      ..autoUncompress = true
-      ..connectionTimeout = const Duration(seconds: 20);
-    final proxy = config.proxy;
-    if (proxy != null && proxy.isNotEmpty) _client.findProxy = (_) => 'PROXY $proxy';
-  }
+  NetHost(NetSetup setup)
+      : config = setup.config,
+        creds = setup.credentials,
+        _jar = CookieJar.fromJson(setup.cookies),
+        _client = netClient(setup.config);
 
-  static JsLocalHost create(Object? config) => NetHost(config as NetConfig);
+  static JsLocalHost create(Object? setup) => NetHost(setup as NetSetup);
 
   @override
   void close() => _client.close(force: true);
 
-  static const _ops = {'fetch', 'body', 'json', 'select', 'sleep', 'release'};
+  static const _ops = {'fetch', 'body', 'json', 'select', 'sleep', 'release', 'cookieGet', 'cookieSet', 'cookieClear'};
 
   @override
   bool handles(String op) => _ops.contains(op);
@@ -110,32 +141,71 @@ class NetHost extends JsLocalHost {
       case 'sleep':
         await Future<void>.delayed(Duration(milliseconds: ((args.firstOrNull as num?) ?? 0).toInt().clamp(0, 60000)));
         return null;
+      case 'cookieGet':
+        return cookies(_cookieUri(args[0]));
+      case 'cookieSet':
+        final uri = _cookieUri(args[0]);
+        final c = args.elementAtOrNull(1);
+        if (c is! Map) throw JsHostError('badCookie', 'cookies.set needs a cookie object');
+        final value = '${c['value'] ?? ''}';
+        if (creds.mentions(value)) {
+          // Only into a sign-in cookie, which scripts can't read back.
+          final domain = '${c['domain'] ?? uri.host}'.replaceFirst(RegExp(r'^\.'), '');
+          if (!creds.allows(uri) || !creds.isLoginCookie('${c['name']}', domain)) {
+            throw JsHostError('secretHost',
+                'Secrets can only go into the sign-in cookies (${creds.loginCookies.join(', ')}) of ${creds.hosts.join(', ')}, over HTTPS');
+          }
+        }
+        try {
+          _changed(_jar.put(uri, {...c, 'value': creds.fill(value, (n) => _jar.loginValue(n, uri.host, creds))}));
+        } on FormatException catch (e) {
+          throw JsHostError('badCookie', e.message);
+        }
+        return null;
+      case 'cookieClear':
+        final url = args.elementAtOrNull(0);
+        _changed(_jar.clear(url == null ? null : _cookieUri(url)));
+        return null;
     }
     throw JsHostError('unknownOp', 'Unknown host call $op');
   }
 
   Future<Map<String, Object?>> fetch(String url, Map<Object?, Object?> options) async {
-    final parsed = Uri.tryParse(url);
-    if (parsed == null || !(parsed.isScheme('http') || parsed.isScheme('https')) || parsed.host.isEmpty) {
+    // Placeholders are URL-safe, so the host can be read before they are filled in.
+    final target = Uri.tryParse(url);
+    if (target == null || !(target.isScheme('http') || target.isScheme('https')) || target.host.isEmpty) {
       throw JsHostError('badUrl', 'Only http and https links can be fetched: $url');
     }
-    var uri = parsed;
+    var inHead = false, inBody = false;
+    String fill(String s, {bool body = false, bool encode = false}) {
+      if (!creds.mentions(s)) return s;
+      body ? inBody = true : inHead = true;
+      return creds.fill(s, (name) => _jar.loginValue(name, target.host, creds), encode: encode);
+    }
+
+    var uri = Uri.parse(fill(url, encode: true));
     final query = options['query'];
     if (query is Map && query.isNotEmpty) {
       uri = uri.replace(queryParameters: {
         ...uri.queryParametersAll,
         for (final e in query.entries)
-          if (e.value != null) '${e.key}': e.value is List ? [for (final v in e.value as List) '$v'] : ['${e.value}'],
+          if (e.value != null)
+            fill('${e.key}'): e.value is List ? [for (final v in e.value as List) fill('$v')] : [fill('${e.value}')],
       });
     }
     final headers = <String, String>{'user-agent': config.userAgent};
+    final secretHeaders = <String>{};
     if (options['headers'] case final Map h) {
       for (final e in h.entries) {
-        headers['${e.key}'.toLowerCase()] = '${e.value}';
+        final name = '${e.key}'.toLowerCase(), raw = '${e.value}', value = fill(raw);
+        if (value != raw) secretHeaders.add(name);
+        if (value.contains('\r') || value.contains('\n')) throw JsHostError('badHeader', 'Header $name has a line break');
+        headers[name] = value;
       }
     }
-    final (body, contentType) = _body(options);
+    final (body, contentType) = _body(options, (s) => fill(s, body: true));
     if (contentType != null) headers.putIfAbsent('content-type', () => contentType);
+    if ((inHead || inBody) && !creds.allows(uri)) throw _refused(uri);
     var method = ('${options['method'] ?? (body != null ? 'POST' : 'GET')}').toUpperCase();
     final timeout = Duration(milliseconds: ((options['timeout'] as num?) ?? 15000).toInt().clamp(1000, 120000));
     final useJar = options['cookies'] != false;
@@ -145,28 +215,75 @@ class NetHost extends JsLocalHost {
     for (var hops = 0;; hops++) {
       final res = await _limited(uri.host, () => _send(method, uri, headers, sendBody, useJar, timeout));
       final location = res.headers.value(HttpHeaders.locationHeader);
-      if (follow && res.isRedirect && location != null && hops < 10) {
+      if (follow && const {301, 302, 303, 307, 308}.contains(res.statusCode) && location != null && hops < 10) {
         await res.drain<void>().catchError((_) {});
         uri = uri.resolve(location);
-        if (res.statusCode == 303 || ((res.statusCode == 301 || res.statusCode == 302) && method == 'POST')) {
+        if ((res.statusCode == 303 && method != 'HEAD') || ((res.statusCode == 301 || res.statusCode == 302) && method == 'POST')) {
           method = 'GET';
           sendBody = null;
           headers.remove('content-type');
         }
+        if (!creds.allows(uri)) {
+          // Like a browser dropping Authorization on a cross-site redirect.
+          secretHeaders.forEach(headers.remove);
+          secretHeaders.clear();
+          if (sendBody != null && inBody) throw _refused(uri);
+        }
         continue;
       }
       final bytes = await _readBody(res, timeout);
-      final id = _keep(_Page(_decode(bytes, res.headers.contentType)));
+      final secrets = _secretValues();
+      final id = _keep(_Page(creds.mask(_decode(bytes, res.headers.contentType), secrets)));
       return {
         'status': res.statusCode,
-        'url': uri.toString(),
+        'url': creds.mask(uri.toString(), secrets),
         'headers': {
           for (final n in _headerNames(res.headers))
-            if (n != 'set-cookie') n: res.headers[n]!.join(', '),
+            if (n != 'set-cookie') n: creds.mask(res.headers[n]!.join(', '), secrets),
         },
         'page': id,
       };
     }
+  }
+
+  JsHostError _refused(Uri uri) => JsHostError(
+      'secretHost',
+      creds.hosts.isEmpty
+          ? 'This extension declares no hosts to sign in to, so it cannot send secrets'
+          : 'Secrets are only sent over HTTPS to ${creds.hosts.join(', ')}, not to ${uri.scheme}://${uri.host}');
+
+  /// Secret values the script must not see, with the placeholders it knows them by. Short
+  /// sign-in cookies (account ids) are left alone, since pages show them anyway.
+  List<(String, String)> _secretValues() => [
+        for (final (i, v) in creds.values.indexed)
+          if (v.length >= 6) (v, creds.placeholder(i)),
+        for (final c in _jar.all)
+          if (c.value.length >= 16 && creds.isLoginCookie(c.name, c.domain))
+            (c.value, creds.cookiePlaceholder(creds.loginCookies.indexOf(c.name))),
+      ];
+
+  /// What `host.cookies.get(url)` returns: the cookies a request to [uri] would send, with
+  /// sign-in cookies as placeholders.
+  Map<String, String> cookies(Uri uri) {
+    final secrets = _secretValues();
+    return {
+      for (final c in _jar.matching(uri).reversed)
+        c.name: creds.isLoginCookie(c.name, c.domain)
+            ? creds.cookiePlaceholder(creds.loginCookies.indexOf(c.name))
+            : creds.mask(c.value, secrets),
+    };
+  }
+
+  Uri _cookieUri(Object? url) {
+    final u = Uri.tryParse('$url');
+    if (u == null || !(u.isScheme('http') || u.isScheme('https')) || u.host.isEmpty) {
+      throw JsHostError('badUrl', 'Cookies belong to an http or https link, not $url');
+    }
+    return u;
+  }
+
+  void _changed(bool changed) {
+    if (changed) post(['cookies', _jar.toJson()]);
   }
 
   Future<HttpClientResponse> _send(
@@ -176,7 +293,13 @@ class NetHost extends JsLocalHost {
       req.followRedirects = false;
       headers.forEach(req.headers.set);
       if (useJar) {
-        final cookies = _jar.header(uri);
+        final cookies = [
+          for (final c in _jar.matching(uri))
+            // Sign-in cookies only travel encrypted; a value holding a placeholder came from
+            // a script trying to get it filled in, so it never goes out.
+            if (!creds.mentions(c.value) && (uri.isScheme('https') || !creds.isLoginCookie(c.name, c.domain)))
+              '${c.name}=${c.value}',
+        ].join('; ');
         if (cookies.isNotEmpty) {
           final own = headers['cookie'];
           req.headers.set(HttpHeaders.cookieHeader, own == null ? cookies : '$own; $cookies');
@@ -187,7 +310,7 @@ class NetHost extends JsLocalHost {
         req.add(body);
       }
       final res = await req.close().timeout(timeout);
-      if (useJar) _jar.save(uri, res.headers[HttpHeaders.setCookieHeader] ?? const []);
+      if (useJar) _changed(_jar.save(uri, res.headers[HttpHeaders.setCookieHeader] ?? const []));
       return res;
     } on TimeoutException {
       throw JsHostError('timeout', '${uri.host} did not answer in ${timeout.inSeconds} s');
@@ -233,10 +356,19 @@ class NetHost extends JsLocalHost {
     }
   }
 
-  static (List<int>?, String?) _body(Map<Object?, Object?> o) {
-    if (o.containsKey('json')) return (utf8.encode(jsonEncode(o['json'])), 'application/json');
-    if (o['form'] case final Map form) return (utf8.encode(encodeForm(form)), 'application/x-www-form-urlencoded');
-    if (o['multipart'] case final Map parts) {
+  static (List<int>?, String?) _body(Map<Object?, Object?> o, String Function(String) fill) {
+    Object? deep(Object? v) => switch (v) {
+          String s => fill(s),
+          List l => [for (final x in l) deep(x)],
+          Map m => {for (final e in m.entries) fill('${e.key}'): deep(e.value)},
+          _ => v,
+        };
+    if (o.containsKey('json')) return (utf8.encode(jsonEncode(deep(o['json']))), 'application/json');
+    if (o['form'] case final Map form) {
+      return (utf8.encode(encodeForm(deep(form) as Map)), 'application/x-www-form-urlencoded');
+    }
+    if (o['multipart'] case final Map raw) {
+      final parts = deep(raw) as Map;
       final boundary = 'ext${Random().nextInt(1 << 32).toRadixString(16)}${DateTime.now().microsecondsSinceEpoch}';
       final b = StringBuffer();
       for (final e in parts.entries) {
@@ -245,7 +377,7 @@ class NetHost extends JsLocalHost {
       b.write('--$boundary--\r\n');
       return (utf8.encode(b.toString()), 'multipart/form-data; boundary=$boundary');
     }
-    if (o['body'] case final String s) return (utf8.encode(s), null);
+    if (o['body'] case final String s) return (utf8.encode(fill(s)), null);
     return (null, null);
   }
 
@@ -381,11 +513,38 @@ class _HostQueue {
   }
 }
 
-/// Cookies the sites set, per extension, kept in memory for the life of the worker.
+/// Cookies the sites set, per extension. The worker keeps the live one; the app keeps a copy
+/// ([toJson]) to restore it on the next start.
 class CookieJar {
-  final _cookies = <String, _Cookie>{};
+  final int maxCookies, maxPerDomain;
+  final _cookies = <String, StoredCookie>{};
 
-  void save(Uri uri, List<String> setCookie) {
+  CookieJar({this.maxCookies = 600, this.maxPerDomain = 60});
+
+  factory CookieJar.fromJson(Object? json) {
+    final jar = CookieJar();
+    if (json is List) {
+      for (final j in json) {
+        final c = StoredCookie.fromJson(j);
+        if (c != null) jar._store(c);
+      }
+    }
+    return jar;
+  }
+
+  List<Map<String, Object?>> toJson() {
+    _dropExpired();
+    return [for (final c in _cookies.values) c.toJson()];
+  }
+
+  Iterable<StoredCookie> get all {
+    _dropExpired();
+    return _cookies.values;
+  }
+
+  /// Stores the `Set-Cookie` headers of a response from [uri]. Whether anything changed.
+  bool save(Uri uri, List<String> setCookie) {
+    var changed = false;
     for (final raw in setCookie) {
       final Cookie c;
       try {
@@ -393,37 +552,116 @@ class CookieJar {
       } catch (_) {
         continue;
       }
-      final host = uri.host.toLowerCase();
-      var domain = (c.domain ?? '').toLowerCase();
-      if (domain.startsWith('.')) domain = domain.substring(1);
-      final hostOnly = domain.isEmpty;
-      if (hostOnly) {
-        domain = host;
-      } else if (!(host == domain || host.endsWith('.$domain'))) {
-        continue;
-      }
-      final path = (c.path?.startsWith('/') ?? false) ? c.path! : _defaultPath(uri);
       final expires = c.maxAge != null ? DateTime.now().add(Duration(seconds: c.maxAge!)) : c.expires;
-      final key = '$domain|$path|${c.name}';
-      if (expires != null && !expires.isAfter(DateTime.now())) {
-        _cookies.remove(key);
-        continue;
-      }
-      _cookies[key] = _Cookie(c.name, c.value, domain, hostOnly, path, c.secure, expires);
+      final made = _make(uri, c.name, c.value, c.domain, c.path, c.secure, expires);
+      if (made != null) changed = _store(made) || changed;
     }
+    return changed;
   }
 
-  String header(Uri uri) {
-    final host = uri.host.toLowerCase(), now = DateTime.now();
-    final path = uri.path.isEmpty ? '/' : uri.path;
-    _cookies.removeWhere((_, c) => c.expires != null && !c.expires!.isAfter(now));
-    final hits = _cookies.values.where((c) =>
-        (c.hostOnly ? host == c.domain : (host == c.domain || host.endsWith('.${c.domain}'))) &&
-        (path == c.path || path.startsWith(c.path.endsWith('/') ? c.path : '${c.path}/')) &&
-        (!c.secure || uri.isScheme('https')));
-    final sorted = hits.toList()..sort((a, b) => b.path.length.compareTo(a.path.length));
-    return sorted.map((c) => '${c.name}=${c.value}').join('; ');
+  /// Stores one cookie given as `{name, value, domain?, path?, secure?, expires? (ms since
+  /// 1970), maxAge? (s)}`, as if [uri] had set it. Throws [FormatException] when it is not
+  /// a cookie [uri] could set.
+  bool put(Uri uri, Map<Object?, Object?> c) {
+    final name = '${c['name'] ?? ''}', value = '${c['value'] ?? ''}';
+    if (!RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$").hasMatch(name)) throw FormatException('Bad cookie name "$name"');
+    if (RegExp(r'[;\r\n]').hasMatch(value)) throw const FormatException('A cookie value cannot hold ; or line breaks');
+    final maxAge = c['maxAge'], expires = c['expires'];
+    final made = _make(
+        uri,
+        name,
+        value,
+        c['domain'] as String?,
+        c['path'] as String?,
+        c['secure'] == true,
+        maxAge is num
+            ? DateTime.now().add(Duration(seconds: maxAge.toInt()))
+            : expires is num
+                ? DateTime.fromMillisecondsSinceEpoch(expires.toInt())
+                : null);
+    if (made == null) throw FormatException('${uri.host} cannot set a cookie for ${c['domain']}');
+    return _store(made);
   }
+
+  /// Removes every cookie, or those a request to [uri]'s host would carry.
+  bool clear([Uri? uri]) {
+    final before = _cookies.length;
+    if (uri == null) {
+      _cookies.clear();
+    } else {
+      final host = uri.host.toLowerCase();
+      _cookies.removeWhere((_, c) => c.domainMatches(host));
+    }
+    return _cookies.length != before;
+  }
+
+  /// The cookies a request to [uri] carries, longest path first.
+  List<StoredCookie> matching(Uri uri) {
+    final host = uri.host.toLowerCase();
+    final path = uri.path.isEmpty ? '/' : uri.path;
+    final hits = all
+        .where((c) =>
+            c.domainMatches(host) &&
+            (path == c.path || path.startsWith(c.path.endsWith('/') ? c.path : '${c.path}/')) &&
+            (!c.secure || uri.isScheme('https')))
+        .toList();
+    return hits..sort((a, b) => b.path.length.compareTo(a.path.length));
+  }
+
+  String header(Uri uri) => matching(uri).map((c) => '${c.name}=${c.value}').join('; ');
+
+  /// The sign-in cookie [name] as a request to [host] should see it: the one set for that
+  /// host, else one set for any host the extension signs in to.
+  String? loginValue(String name, String host, Credentials creds) {
+    final h = host.toLowerCase();
+    StoredCookie? best;
+    for (final c in all) {
+      if (c.name != name || !creds.covers(c.domain)) continue;
+      if (c.domainMatches(h)) return c.value;
+      best ??= c;
+    }
+    return best?.value;
+  }
+
+  StoredCookie? _make(Uri uri, String name, String value, String? domainAttr, String? pathAttr, bool secure, DateTime? expires) {
+    final host = uri.host.toLowerCase();
+    var domain = (domainAttr ?? '').toLowerCase();
+    if (domain.startsWith('.')) domain = domain.substring(1);
+    final hostOnly = domain.isEmpty;
+    if (hostOnly) {
+      domain = host;
+    } else if (host != domain && (_isIp(host) || !domain.contains('.') || !host.endsWith('.$domain'))) {
+      return null;
+    }
+    final path = (pathAttr?.startsWith('/') ?? false) ? pathAttr! : _defaultPath(uri);
+    return StoredCookie(name, value, domain, hostOnly, path, secure, expires);
+  }
+
+  bool _store(StoredCookie c) {
+    final old = _cookies.remove(c.key);
+    if (c.expired) return old != null;
+    _cookies[c.key] = c;
+    final same = _cookies.values.where((x) => x.domain == c.domain).toList();
+    for (var i = 0; i < same.length - maxPerDomain; i++) {
+      _cookies.remove(same[i].key);
+    }
+    while (_cookies.length > maxCookies) {
+      _cookies.remove(_cookies.keys.first);
+    }
+    return old == null ||
+        old.value != c.value ||
+        old.secure != c.secure ||
+        old.hostOnly != c.hostOnly ||
+        (old.expires == null) != (c.expires == null) ||
+        (old.expires != null && old.expires!.difference(c.expires!).abs() > const Duration(days: 1));
+  }
+
+  void _dropExpired() {
+    final now = DateTime.now();
+    _cookies.removeWhere((_, c) => c.expires != null && !c.expires!.isAfter(now));
+  }
+
+  static bool _isIp(String h) => RegExp(r'^[\d.]+$').hasMatch(h) || h.contains(':');
 
   static String _defaultPath(Uri uri) {
     final p = uri.path;
@@ -432,9 +670,34 @@ class CookieJar {
   }
 }
 
-class _Cookie {
+class StoredCookie {
   final String name, value, domain, path;
   final bool hostOnly, secure;
+
+  /// Null for a session cookie; those are kept too, as an app has no session to end.
   final DateTime? expires;
-  _Cookie(this.name, this.value, this.domain, this.hostOnly, this.path, this.secure, this.expires);
+  StoredCookie(this.name, this.value, this.domain, this.hostOnly, this.path, this.secure, this.expires);
+
+  String get key => '$domain|$path|$name';
+  bool get expired => expires != null && !expires!.isAfter(DateTime.now());
+
+  bool domainMatches(String host) => hostOnly ? host == domain : (host == domain || host.endsWith('.$domain'));
+
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'value': value,
+        'domain': domain,
+        'path': path,
+        if (hostOnly) 'hostOnly': true,
+        if (secure) 'secure': true,
+        if (expires != null) 'expires': expires!.millisecondsSinceEpoch,
+      };
+
+  static StoredCookie? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final name = j['name'], value = j['value'], domain = j['domain'], path = j['path'], expires = j['expires'];
+    if (name is! String || value is! String || domain is! String || domain.isEmpty) return null;
+    return StoredCookie(name, value, domain.toLowerCase(), j['hostOnly'] == true, path is String && path.startsWith('/') ? path : '/',
+        j['secure'] == true, expires is num ? DateTime.fromMillisecondsSinceEpoch(expires.toInt()) : null);
+  }
 }

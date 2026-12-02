@@ -3,7 +3,9 @@ import 'dart:convert';
 
 import 'package:qjs/qjs.dart';
 
+import 'credentials.dart';
 import 'net.dart';
+import 'storage.dart';
 
 /// Why an extension call failed. [code] is one of the fixed ones below or whatever the
 /// extension passed to `host.error(code, message)` (for example `login`).
@@ -19,6 +21,16 @@ class ExtensionException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// How one of an extension's `tests` went.
+class SelfTestResult {
+  final String name;
+  final ExtensionException? error;
+  final Duration took;
+  SelfTestResult(this.name, this.error, this.took);
+
+  bool get passed => error == null;
 }
 
 /// The `host.cache` of every extension, shared so it outlives engines (each extension sees
@@ -77,14 +89,33 @@ const _hostJs = r'''
       get: function (key) { return op('cacheGet', [String(key)]); },
       set: function (key, value, seconds) { return op('cacheSet', [String(key), value === undefined ? null : value, seconds || 600]); },
     },
+    storage: {
+      get: function (key) { return op('storageGet', [String(key)]); },
+      set: function (key, value) { return op('storageSet', [String(key), value === undefined ? null : value]); },
+      remove: function (key) { return op('storageSet', [String(key), null]); },
+      keys: function () { return op('storageKeys', []); },
+    },
+    cookies: {
+      get: function (url) { return op('cookieGet', [String(url)]); },
+      set: function (url, cookie) { return op('cookieSet', [String(url), cookie]); },
+      clear: function (url) { return op('cookieClear', url === undefined ? [] : [String(url)]); },
+    },
     sleep: function (ms) { return op('sleep', [ms]); },
     log: __qjs.log,
     error: error,
+  };
+  globalThis.__selfTest = {
+    names: function () {
+      var t = typeof extension === 'object' && extension !== null ? extension.tests : null;
+      return t && typeof t === 'object' ? Object.keys(t).filter(function (k) { return typeof t[k] === 'function'; }) : [];
+    },
+    run: function (name) { return Promise.resolve(extension.tests[name].call(extension)).then(function () { return null; }); },
   };
 })();
 ''';
 
 final _idPattern = RegExp(r'^[a-z0-9][a-z0-9._-]{1,99}$');
+final _hostPattern = RegExp(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$');
 final _methodPattern = RegExp(r'^[A-Za-z_$][\w$]*$');
 
 /// One installed extension: a JavaScript file that sets a global `extension` object. The
@@ -99,9 +130,21 @@ class Extension {
   final Duration callTimeout;
   final Duration idleTimeout;
   final void Function(String line)? onLog;
+
+  /// Called with the whole cookie jar ([cookies]) whenever it changes, to keep it for the next
+  /// start. It holds sign-ins, so keep it where credentials go.
+  final void Function(List<Map<String, Object?>> cookies)? onCookies;
+  final ExtensionStorage storage;
   Map<String, Object?> _settings;
+  Map<String, String> _secrets;
+  CookieJar _jar;
+  final String _nonce = Credentials.newNonce();
+  Map<String, Object?>? _stored;
+  final _storedSizes = <String, int>{};
+  Future<void>? _loadingStore;
 
   JsWorker? _worker;
+  int _gen = 0;
   Future<JsWorker>? _starting;
   Timer? _idle;
   int _inFlight = 0;
@@ -112,44 +155,133 @@ class Extension {
     required this.manifest,
     required this.cache,
     Map<String, Object?> settings = const {},
+    Map<String, String> secrets = const {},
+    List<Map<String, Object?>> cookies = const [],
+    ExtensionStorage? storage,
     this.net = const NetConfig(),
     this.limits = const JsLimits(),
     this.callTimeout = const Duration(seconds: 60),
     this.idleTimeout = const Duration(minutes: 2),
     this.onLog,
-  }) : _settings = settings;
+    this.onCookies,
+  })  : _settings = settings,
+        _secrets = secrets,
+        _jar = CookieJar.fromJson(cookies),
+        storage = storage ?? MemoryStorage();
 
   String get id => manifest['id'] as String;
   String get name => '${manifest['name'] ?? id}';
   bool get running => _worker != null;
 
-  /// The user's settings with the manifest's defaults filled in, as JS sees them.
-  Map<String, Object?> get settings => {
-        for (final s in (manifest['settings'] as List?) ?? const [])
-          if (s is Map && s['key'] is String && s.containsKey('default')) s['key'] as String: s['default'],
-        ..._settings,
-      };
+  /// Hosts (and their subdomains) that may receive secrets and sign-in cookies, over HTTPS.
+  List<String> get hosts => hostsOf(manifest);
+
+  /// Keys of the password settings. Their values live in [secrets], never in [settings].
+  List<String> get secretKeys => secretKeysOf(manifest);
+
+  List<String> get loginCookies => [for (final c in ((manifest['login'] as Map?)?['cookies'] as List?) ?? const []) '$c'];
+
+  /// The user's settings with the manifest's defaults filled in, without password settings.
+  Map<String, Object?> get settings {
+    final secret = secretKeys.toSet();
+    return {
+      for (final s in (manifest['settings'] as List?) ?? const [])
+        if (s is Map && s['key'] is String && s.containsKey('default') && !secret.contains(s['key'])) s['key'] as String: s['default'],
+      for (final e in _settings.entries)
+        if (!secret.contains(e.key)) e.key: e.value,
+    };
+  }
 
   /// Takes effect from the next call (a running engine is stopped).
   set settings(Map<String, Object?> value) {
     _settings = value;
+    _restart();
+  }
+
+  /// Values of the password settings, by key. Scripts see placeholders for them, which only
+  /// requests over HTTPS to [hosts] get filled in.
+  Map<String, String> get secrets => {..._secrets};
+
+  set secrets(Map<String, String> value) {
+    _secrets = value;
+    _restart();
+  }
+
+  /// The cookie jar, as [onCookies] gets it.
+  List<Map<String, Object?>> get cookies => _jar.toJson();
+
+  /// Whether every cookie of the manifest's `login.cookies` is set for one of [hosts].
+  bool get signedIn {
+    final creds = _credentials();
+    final names = loginCookies;
+    if (names.isEmpty) return false;
+    final present = {for (final c in _jar.all) if (creds.isLoginCookie(c.name, c.domain)) c.name};
+    return names.every(present.contains);
+  }
+
+  /// Adds cookies as if [url] had set them, each as `{name, value, domain?, path?, secure?,
+  /// expires? (ms since 1970), maxAge? (s)}`: what a web-page sign-in or a pasted cookie
+  /// gives. Throws [FormatException] for a cookie [url] could not set. The engine restarts.
+  void addCookies(String url, List<Map<String, Object?>> cookies) {
+    final uri = Uri.parse(url);
+    var changed = false;
+    for (final c in cookies) {
+      changed = _jar.put(uri, c) || changed;
+    }
+    if (changed) _cookiesChanged();
+  }
+
+  /// Removes every cookie, or those a request to [url] would carry: signing out.
+  void clearCookies([String? url]) {
+    if (_jar.clear(url == null ? null : Uri.parse(url))) _cookiesChanged();
+  }
+
+  void _cookiesChanged() {
+    _restart();
+    onCookies?.call(_jar.toJson());
+  }
+
+  void _restart() {
+    _gen++;
     unawaited(shutdown());
   }
 
   /// Calls `extension[method](...args)` and returns its JSON result.
   Future<Object?> call(String method, [List<Object?> args = const []]) async {
     if (!_methodPattern.hasMatch(method)) throw ArgumentError.value(method, 'method');
+    return _run('extension.$method', args);
+  }
+
+  Future<Object?> _run(String path, List<Object?> args) async {
     _idle?.cancel();
     _inFlight++;
     try {
       final w = await _start();
-      return await w.call('extension.$method', args, callTimeout);
+      return await w.call(path, args, callTimeout);
     } on JsException catch (e) {
       throw _wrap(e);
     } finally {
       _inFlight--;
       _scheduleIdle();
     }
+  }
+
+  /// Runs the extension's `tests` one after another (all, or those named in [only]). A test
+  /// passes unless it throws. They usually reach the live site, so run them when the user
+  /// asks, not on their own.
+  Future<List<SelfTestResult>> selfTest({Iterable<String>? only}) async {
+    final names = [for (final n in (await _run('__selfTest.names', const []) as List)) '$n'];
+    final results = <SelfTestResult>[];
+    for (final name in names.where((n) => only == null || only.contains(n))) {
+      final sw = Stopwatch()..start();
+      try {
+        await _run('__selfTest.run', [name]);
+        results.add(SelfTestResult(name, null, sw.elapsed));
+      } on ExtensionException catch (e) {
+        results.add(SelfTestResult(name, e, sw.elapsed));
+      }
+    }
+    return results;
   }
 
   /// Interrupts every call now. The engine stays up for the next one.
@@ -178,7 +310,19 @@ class Extension {
     if (_disposed) throw StateError('Extension disposed');
     final w = _worker;
     if (w != null && !w.closed) return Future.value(w);
-    return _starting ??= _spawn(code, manifest, settings, net, limits, _host, onLog).then((w) {
+    final starting = _starting;
+    if (starting != null) return starting;
+    final gen = ++_gen;
+    final creds = _credentials();
+    final shown = {
+      ...settings,
+      for (final (i, k) in secretKeys.indexed) k: (_secrets[k] ?? '').isEmpty ? '' : creds.placeholder(i),
+    };
+    return _starting = _spawn(code, manifest, shown, NetSetup(net, _jar.toJson(), creds), limits, _host, onLog, (m) {
+      if (gen != _gen || m is! List || m.firstOrNull != 'cookies') return;
+      _jar = CookieJar.fromJson(m[1]);
+      onCookies?.call(_jar.toJson());
+    }).then((w) {
       _worker = w;
       _starting = null;
       return w;
@@ -188,8 +332,36 @@ class Extension {
     });
   }
 
+  Credentials _credentials() => Credentials(
+      nonce: _nonce,
+      hosts: hosts,
+      values: [for (final k in secretKeys) _secrets[k] ?? ''],
+      loginCookies: loginCookies);
+
   Future<Object?> _host(String op, List<Object?> args) async {
     switch (op) {
+      case 'storageGet':
+        return (await _store())['${args[0]}'];
+      case 'storageKeys':
+        return [...(await _store()).keys];
+      case 'storageSet':
+        final values = await _store();
+        final key = '${args[0]}', value = args.elementAtOrNull(1);
+        if (key.isEmpty || key.length > 200) throw JsHostError('badKey', 'Storage keys are 1 to 200 characters');
+        final size = value == null ? 0 : key.length + jsonEncode(value).length;
+        final total = _storedSizes.values.fold(0, (a, b) => a + b) - (_storedSizes[key] ?? 0) + size;
+        if (total > storage.maxBytes) {
+          throw JsHostError('storageFull', 'Storage is full (${storage.maxBytes >> 10} KB per extension)');
+        }
+        if (value == null) {
+          if (values.remove(key) == null) return null;
+          _storedSizes.remove(key);
+        } else {
+          values[key] = value;
+          _storedSizes[key] = size;
+        }
+        await storage.write(id, values);
+        return null;
       case 'cacheGet':
         return cache.get('$id\n${args[0]}');
       case 'cacheSet':
@@ -200,24 +372,39 @@ class Extension {
     throw JsHostError('unknownOp', 'Unknown host call $op');
   }
 
+  Future<Map<String, Object?>> _store() async {
+    if (_stored == null) {
+      await (_loadingStore ??= () async {
+        final values = await storage.read(id);
+        _storedSizes
+          ..clear()
+          ..addAll({for (final e in values.entries) e.key: e.key.length + jsonEncode(e.value).length});
+        _stored = values;
+      }());
+    }
+    return _stored!;
+  }
+
   void _scheduleIdle() {
     _idle?.cancel();
     if (_inFlight > 0 || _worker == null) return;
     _idle = Timer(idleTimeout, () => unawaited(shutdown()));
   }
 
-  static Future<JsWorker> _spawn(String code, Map<String, Object?> manifest, Map<String, Object?> settings, NetConfig net,
-      JsLimits limits, JsHostHandler? host, void Function(String)? onLog) {
+  static Future<JsWorker> _spawn(String code, Map<String, Object?> manifest, Map<String, Object?> settings, NetSetup net,
+      JsLimits limits, JsHostHandler? host, void Function(String)? onLog, [void Function(Object?)? onLocal]) {
     final limitsFromManifest = [
       for (final r in (manifest['rateLimits'] as List?) ?? const []) ?RateLimit.fromJson(r),
     ];
+    final config = net.config.copyWith(rateLimits: [...limitsFromManifest, ...net.config.rateLimits]);
     return JsWorker.spawn(code,
         name: '${manifest['id'] ?? 'extension'}.js',
         setup: [('<host>', _hostJs), ('<settings>', 'host.settings = ${jsonEncode(settings)};')],
         limits: limits,
         host: host,
         local: NetHost.create,
-        localConfig: net.copyWith(rateLimits: [...limitsFromManifest, ...net.rateLimits]),
+        localConfig: NetSetup(config, net.cookies, net.credentials),
+        onLocalMessage: onLocal,
         onLog: onLog);
   }
 
@@ -225,7 +412,8 @@ class Extension {
   static Future<Map<String, Object?>> readManifest(String code) async {
     JsWorker? w;
     try {
-      w = await _spawn(code, const {}, const {}, const NetConfig(), const JsLimits(slice: Duration(seconds: 2)), null, null);
+      w = await _spawn(code, const {}, const {}, NetSetup(const NetConfig(), const [], Credentials(nonce: '')),
+          const JsLimits(slice: Duration(seconds: 2)), null, null);
       final m = await w.eval('typeof extension === "object" && extension !== null ? extension.manifest : null');
       return checkManifest(m);
     } on JsException catch (e) {
@@ -250,8 +438,40 @@ class Extension {
     if (limits != null && (limits is! List || limits.any((r) => RateLimit.fromJson(r) == null))) {
       bad('manifest.rateLimits entries need host, requests and seconds');
     }
+    final hosts = man['hosts'];
+    if (hosts != null && (hosts is! List || hosts.any((h) => h is! String || !_hostPattern.hasMatch(h)))) {
+      bad('manifest.hosts must be lowercase host names, such as example.com');
+    }
+    final settings = man['settings'];
+    if (settings != null && (settings is! List || settings.any((s) => s is! Map || s['key'] is! String))) {
+      bad('every entry of manifest.settings needs a key');
+    }
+    final login = man['login'];
+    if (login != null) {
+      if (login is! Map) bad('manifest.login must be an object');
+      final cookies = (login as Map)['cookies'];
+      if (cookies is! List || cookies.isEmpty || cookies.any((c) => c is! String || c.isEmpty)) {
+        bad('manifest.login.cookies must name the cookies that hold the sign-in');
+      }
+      final url = login['url'];
+      if (url != null) {
+        final u = url is String ? Uri.tryParse(url) : null;
+        final creds = Credentials(nonce: '', hosts: hostsOf(man));
+        if (u == null || !creds.allows(u)) bad('manifest.login.url must be an https link to one of manifest.hosts');
+      }
+    }
+    if ((login != null || secretKeysOf(man).isNotEmpty) && hostsOf(man).isEmpty) {
+      bad('an extension that signs in or has password settings must list its manifest.hosts');
+    }
     return man;
   }
+
+  static List<String> hostsOf(Map<String, Object?> manifest) => [for (final h in (manifest['hosts'] as List?) ?? const []) '$h'];
+
+  static List<String> secretKeysOf(Map<String, Object?> manifest) => [
+        for (final s in (manifest['settings'] as List?) ?? const [])
+          if (s is Map && s['type'] == 'password' && s['key'] is String) s['key'] as String,
+      ];
 
   static ExtensionException _wrap(JsException e) {
     final first = e.message.split('\n').first;

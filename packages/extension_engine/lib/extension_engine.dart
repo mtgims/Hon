@@ -1,4 +1,7 @@
 export 'package:qjs/qjs.dart' show JsLimits;
 
-export 'src/extension.dart' show Extension, ExtensionCache, ExtensionException;
-export 'src/net.dart' show CookieJar, NetConfig, RateLimit;
+export 'src/extension.dart' show Extension, ExtensionCache, ExtensionException, SelfTestResult;
+export 'src/net.dart' show CookieJar, NetConfig, RateLimit, StoredCookie;
+export 'src/storage.dart' show ExtensionStorage, FileStorage, MemoryStorage;
+export 'src/repo.dart' show DownloadedExtension, Repo, RepoClient, RepoEntry, RepoException, compareVersions, keyFingerprint;
+export 'src/dev.dart' show devUri, isLocalHost, watchExtension;
