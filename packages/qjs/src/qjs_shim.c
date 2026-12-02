@@ -1,0 +1,323 @@
+// A narrow C API over QuickJS-ng for Dart FFI. C never calls into Dart: scripts post messages
+// to an outbox that Dart drains after each call, and the interrupt check runs here, against a
+// deadline and a stop flag any thread may set.
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "quickjs.h"
+
+#if defined(_WIN32)
+#include <windows.h>
+#define QJS_API __declspec(dllexport)
+#else
+#include <time.h>
+#define QJS_API __attribute__((visibility("default")))
+#endif
+
+enum {
+  QJS_OK = 0,
+  QJS_ERROR = 1,       // the script threw; the result holds "Name: message\nstack"
+  QJS_TIMEOUT = 2,     // the slice ran past its budget
+  QJS_STOPPED = 3,     // the stop flag was set
+  QJS_OUT_OF_MEMORY = 4,
+};
+
+#define MAX_OUTBOX (64 << 20)
+
+typedef struct {
+  JSRuntime *rt;
+  JSContext *ctx;
+  // Written by any thread, read by the interrupt handler. An aligned 32-bit store is atomic on
+  // every platform we build for, and a late read only delays the stop by one poll. It points
+  // at own_stop unless the owner supplies memory that outlives the engine.
+  volatile int32_t *stop;
+  int32_t own_stop;
+  int64_t budget_ns;
+  int64_t deadline_ns;
+  int32_t cut;  // QJS_TIMEOUT or QJS_STOPPED when the last slice was interrupted
+  uint8_t *out;
+  size_t out_len, out_cap;
+  int32_t out_count;
+} QjsEngine;
+
+static int64_t now_ns(void) {
+#if defined(_WIN32)
+  static LARGE_INTEGER freq;
+  LARGE_INTEGER t;
+  if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&t);
+  return (int64_t)((double)t.QuadPart * 1e9 / (double)freq.QuadPart);
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+#endif
+}
+
+// QuickJS polls this every few thousand operations, inside regex matching too.
+static int interrupt_handler(JSContext *ctx, void *opaque) {
+  QjsEngine *e = opaque;
+  (void)ctx;
+  if (*e->stop) {
+    e->cut = QJS_STOPPED;
+    return 1;
+  }
+  if (e->deadline_ns && now_ns() > e->deadline_ns) {
+    e->cut = QJS_TIMEOUT;
+    return 1;
+  }
+  return 0;
+}
+
+// Every entry starts a slice: a fresh deadline, and the current thread's stack, since a Dart
+// isolate may run on a different OS thread each time.
+static void begin(QjsEngine *e) {
+  JS_UpdateStackTop(e->rt);
+  e->cut = 0;
+  e->deadline_ns = e->budget_ns ? now_ns() + e->budget_ns : 0;
+}
+
+static JSValue js_send(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv) {
+  QjsEngine *e = JS_GetContextOpaque(ctx);
+  size_t len;
+  const char *s;
+  (void)this_val;
+  if (argc < 1) return JS_ThrowTypeError(ctx, "send needs a string");
+  s = JS_ToCStringLen(ctx, &len, argv[0]);
+  if (!s) return JS_EXCEPTION;
+  if (e->out_len + len + 4 > MAX_OUTBOX) {
+    JS_FreeCString(ctx, s);
+    return JS_ThrowRangeError(ctx, "too many unanswered messages");
+  }
+  if (e->out_len + len + 4 > e->out_cap) {
+    size_t cap = e->out_cap ? e->out_cap : 4096;
+    uint8_t *p;
+    while (cap < e->out_len + len + 4) cap *= 2;
+    p = realloc(e->out, cap);
+    if (!p) {
+      JS_FreeCString(ctx, s);
+      return JS_ThrowOutOfMemory(ctx);
+    }
+    e->out = p;
+    e->out_cap = cap;
+  }
+  // Little-endian length prefix, then the UTF-8 bytes.
+  e->out[e->out_len++] = (uint8_t)(len & 0xff);
+  e->out[e->out_len++] = (uint8_t)((len >> 8) & 0xff);
+  e->out[e->out_len++] = (uint8_t)((len >> 16) & 0xff);
+  e->out[e->out_len++] = (uint8_t)((len >> 24) & 0xff);
+  memcpy(e->out + e->out_len, s, len);
+  e->out_len += len;
+  e->out_count++;
+  JS_FreeCString(ctx, s);
+  return JS_UNDEFINED;
+}
+
+static char *copy_out(const char *s, size_t len, int64_t *out_len) {
+  char *p = malloc(len + 1);
+  if (!p) return NULL;
+  memcpy(p, s, len);
+  p[len] = 0;
+  *out_len = (int64_t)len;
+  return p;
+}
+
+static char *string_of(JSContext *ctx, JSValueConst v, int64_t *out_len) {
+  size_t len;
+  const char *s = JS_ToCStringLen(ctx, &len, v);
+  char *p;
+  if (!s) {
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return copy_out("(unprintable value)", 19, out_len);
+  }
+  p = copy_out(s, len, out_len);
+  JS_FreeCString(ctx, s);
+  return p;
+}
+
+// Turns the pending exception into a status and a message.
+static int32_t failure(QjsEngine *e, char **result, int64_t *result_len) {
+  JSContext *ctx = e->ctx;
+  JSValue ex = JS_GetException(ctx);
+  int32_t status = QJS_ERROR;
+  char *msg = string_of(ctx, ex, result_len);
+  if (e->cut) {
+    status = e->cut;
+  } else if (msg && strstr(msg, "out of memory")) {
+    status = QJS_OUT_OF_MEMORY;
+  }
+  if (status == QJS_ERROR && JS_IsError(ex)) {
+    JSValue stack = JS_GetPropertyStr(ctx, ex, "stack");
+    if (JS_IsString(stack)) {
+      int64_t slen;
+      char *st = string_of(ctx, stack, &slen);
+      if (st && msg) {
+        char *both = malloc((size_t)(*result_len + slen + 2));
+        if (both) {
+          memcpy(both, msg, (size_t)*result_len);
+          both[*result_len] = '\n';
+          memcpy(both + *result_len + 1, st, (size_t)slen + 1);
+          free(msg);
+          msg = both;
+          *result_len += slen + 1;
+        }
+      }
+      free(st);
+    }
+    JS_FreeValue(ctx, stack);
+  }
+  JS_FreeValue(ctx, ex);
+  *result = msg;
+  return status;
+}
+
+// The value as JSON; undefined and functions become "null".
+static int32_t success(QjsEngine *e, JSValue v, char **result, int64_t *result_len) {
+  JSContext *ctx = e->ctx;
+  JSValue json = JS_JSONStringify(ctx, v, JS_UNDEFINED, JS_UNDEFINED);
+  JS_FreeValue(ctx, v);
+  if (JS_IsException(json)) return failure(e, result, result_len);
+  if (JS_IsUndefined(json)) {
+    *result = copy_out("null", 4, result_len);
+  } else {
+    *result = string_of(ctx, json, result_len);
+  }
+  JS_FreeValue(ctx, json);
+  return QJS_OK;
+}
+
+QJS_API const char *qjs_version(void) { return JS_GetVersion(); }
+
+QJS_API QjsEngine *qjs_new(int64_t memory_limit, int64_t stack_size) {
+  QjsEngine *e = calloc(1, sizeof(QjsEngine));
+  JSValue global;
+  if (!e) return NULL;
+  e->stop = &e->own_stop;
+  e->rt = JS_NewRuntime();
+  if (!e->rt) {
+    free(e);
+    return NULL;
+  }
+  if (memory_limit > 0) JS_SetMemoryLimit(e->rt, (size_t)memory_limit);
+  if (stack_size > 0) JS_SetMaxStackSize(e->rt, (size_t)stack_size);
+  // Atomics.wait would block where no interrupt can reach it.
+  JS_SetCanBlock(e->rt, false);
+  JS_SetInterruptHandler(e->rt, interrupt_handler, e);
+  e->ctx = JS_NewContext(e->rt);
+  if (!e->ctx) {
+    JS_FreeRuntime(e->rt);
+    free(e);
+    return NULL;
+  }
+  JS_SetContextOpaque(e->ctx, e);
+  global = JS_GetGlobalObject(e->ctx);
+  JS_SetPropertyStr(e->ctx, global, "__qjs_send", JS_NewCFunction(e->ctx, js_send, "__qjs_send", 1));
+  JS_FreeValue(e->ctx, global);
+  return e;
+}
+
+QJS_API void qjs_free(QjsEngine *e) {
+  if (!e) return;
+  JS_UpdateStackTop(e->rt);
+  JS_FreeContext(e->ctx);
+  JS_FreeRuntime(e->rt);
+  free(e->out);
+  free(e);
+}
+
+// Makes the engine watch flag (owned by the caller, which must keep it alive until qjs_free).
+QJS_API void qjs_use_stop_flag(QjsEngine *e, int32_t *flag) { e->stop = flag ? flag : &e->own_stop; }
+
+// Budget for each slice of work (one eval, call or round of jobs); 0 = unlimited.
+QJS_API void qjs_set_budget(QjsEngine *e, int64_t ms) { e->budget_ns = ms > 0 ? ms * 1000000 : 0; }
+
+QJS_API int32_t qjs_eval(QjsEngine *e, const char *code, int64_t len, const char *filename,
+                         char **result, int64_t *result_len) {
+  JSValue v;
+  begin(e);
+  v = JS_Eval(e->ctx, code, (size_t)len, filename, JS_EVAL_TYPE_GLOBAL);
+  if (JS_IsException(v)) return failure(e, result, result_len);
+  return success(e, v, result, result_len);
+}
+
+// Calls globalThis[name](...args), where args_json is a JSON array.
+QJS_API int32_t qjs_call(QjsEngine *e, const char *name, const char *args_json, int64_t args_len,
+                         char **result, int64_t *result_len) {
+  JSContext *ctx = e->ctx;
+  JSValue global, fn, args, v = JS_UNDEFINED;
+  JSValue argv[32];
+  int64_t n = 0, i;
+  begin(e);
+  global = JS_GetGlobalObject(ctx);
+  fn = JS_GetPropertyStr(ctx, global, name);
+  args = JS_ParseJSON(ctx, args_json, (size_t)args_len, "<args>");
+  if (JS_IsException(args)) goto fail;
+  if (!JS_IsFunction(ctx, fn)) {
+    JS_ThrowTypeError(ctx, "%s is not a function", name);
+    goto fail;
+  }
+  if (JS_IsArray(args)) {
+    if (JS_GetLength(ctx, args, &n) < 0) goto fail;
+    if (n > 32) {
+      JS_ThrowRangeError(ctx, "too many arguments");
+      goto fail;
+    }
+  }
+  for (i = 0; i < n; i++) argv[i] = JS_GetPropertyInt64(ctx, args, i);
+  v = JS_Call(ctx, fn, global, (int)n, argv);
+  for (i = 0; i < n; i++) JS_FreeValue(ctx, argv[i]);
+  JS_FreeValue(ctx, args);
+  JS_FreeValue(ctx, fn);
+  JS_FreeValue(ctx, global);
+  if (JS_IsException(v)) return failure(e, result, result_len);
+  return success(e, v, result, result_len);
+fail:
+  JS_FreeValue(ctx, args);
+  JS_FreeValue(ctx, fn);
+  JS_FreeValue(ctx, global);
+  return failure(e, result, result_len);
+}
+
+// Runs queued promise jobs until none is left, in one slice. Exceptions inside promise
+// reactions reject their promises as usual; only an interrupt or running out of memory ends
+// the slice early.
+QJS_API int32_t qjs_run_jobs(QjsEngine *e, char **result, int64_t *result_len) {
+  JSContext *pctx;
+  begin(e);
+  for (;;) {
+    int r = JS_ExecutePendingJob(e->rt, &pctx);
+    if (r == 0) break;
+    if (r < 0) return failure(e, result, result_len);
+  }
+  *result = NULL;
+  *result_len = 0;
+  return QJS_OK;
+}
+
+QJS_API int32_t qjs_jobs_pending(QjsEngine *e) { return JS_IsJobPending(e->rt) ? 1 : 0; }
+
+// Hands the outbox to the caller (free it with qjs_free_buffer) and starts a new one.
+QJS_API int32_t qjs_take_messages(QjsEngine *e, uint8_t **buf, int64_t *len) {
+  int32_t n = e->out_count;
+  *buf = e->out;
+  *len = (int64_t)e->out_len;
+  e->out = NULL;
+  e->out_len = e->out_cap = 0;
+  e->out_count = 0;
+  return n;
+}
+
+QJS_API void qjs_free_buffer(void *p) { free(p); }
+
+QJS_API int64_t qjs_memory_used(QjsEngine *e) {
+  JSMemoryUsage u;
+  JS_ComputeMemoryUsage(e->rt, &u);
+  return u.memory_used_size;
+}
+
+QJS_API void qjs_gc(QjsEngine *e) {
+  JS_UpdateStackTop(e->rt);
+  JS_RunGC(e->rt);
+}

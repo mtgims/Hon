@@ -1,0 +1,15 @@
+name: extension_engine
+description: Runs JavaScript extensions in a sandbox, with a host API for fetching and reading web pages.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  html: ^0.15.7
+  qjs:
+    path: ../qjs
+
+dev_dependencies:
+  test: ^1.25.0

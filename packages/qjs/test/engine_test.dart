@@ -1,0 +1,135 @@
+import 'dart:ffi';
+import 'dart:isolate';
+
+import 'package:ffi/ffi.dart';
+import 'package:qjs/qjs.dart';
+import 'package:test/test.dart';
+
+void main() {
+  late JsEngine js;
+  setUp(() => js = JsEngine(limits: const JsLimits(slice: Duration(milliseconds: 500))));
+  tearDown(() => js.dispose());
+
+  Matcher fails(JsStatus s) => throwsA(isA<JsException>().having((e) => e.status, 'status', s));
+
+  test('version and values', () {
+    expect(JsEngine.version, startsWith('0.18'));
+    expect(js.eval('1 + 2'), 3);
+    expect(js.eval('({a: [1, "x", null], b: true})'), {'a': [1, 'x', null], 'b': true});
+    expect(js.eval('undefined'), null);
+    expect(js.eval('"héllo ✓ 日本"'), 'héllo ✓ 日本');
+    expect(js.eval('[1, 2, 3].at(-1) + Object.hasOwn({x: 1}, "x")'), 4);
+  });
+
+  test('errors carry message and stack', () {
+    expect(
+        () => js.eval('function f() { throw new TypeError("nope"); }\nf();', name: 'ext.js'),
+        throwsA(isA<JsException>()
+            .having((e) => e.status, 'status', JsStatus.error)
+            .having((e) => e.message, 'message', allOf(contains('TypeError: nope'), contains('ext.js')))));
+    expect(() => js.eval('{'), fails(JsStatus.error));
+  });
+
+  test('global functions take JSON arguments', () {
+    js.eval('function add(a, b) { return {sum: a.n + b}; }');
+    expect(js.call('add', [{'n': 2}, 3]), {'sum': 5});
+    expect(() => js.call('missing', []), fails(JsStatus.error));
+  });
+
+  test('no file, process or OS access', () {
+    expect(js.eval('typeof std + typeof os + typeof require + typeof fetch + typeof XMLHttpRequest'),
+        'undefinedundefinedundefinedundefinedundefined');
+  });
+
+  test('a runaway loop stops at the budget and the engine keeps working', () {
+    final sw = Stopwatch()..start();
+    expect(() => js.eval('while (true) {}'), fails(JsStatus.timeout));
+    expect(sw.elapsedMilliseconds, inInclusiveRange(450, 900));
+    expect(js.eval('6 * 7'), 42);
+  });
+
+  test('catastrophic regex backtracking is interrupted too', () {
+    final sw = Stopwatch()..start();
+    expect(() => js.eval("/(a+)+b/.test('${'a' * 40}')"), fails(JsStatus.timeout));
+    expect(sw.elapsedMilliseconds, lessThan(1500));
+  });
+
+  test('memory limit', () {
+    final small = JsEngine(limits: const JsLimits(memory: 16 << 20));
+    addTearDown(small.dispose);
+    expect(() => small.eval('var a = []; for (;;) a.push(new Array(100000).fill(1.5));'), fails(JsStatus.outOfMemory));
+    expect(small.eval('a = null; 6 * 7'), 42);
+  });
+
+  test('deep recursion is a RangeError, not a crash', () {
+    expect(
+        () => js.eval('function f(n) { return f(n + 1) + 1; } f(0)'),
+        throwsA(isA<JsException>().having((e) => e.message, 'message', contains('Maximum call stack size exceeded'))));
+    expect(js.eval('6 * 7'), 42);
+  });
+
+  test('deep recursion in a background isolate', () async {
+    final r = await Isolate.run(() {
+      final e = JsEngine();
+      try {
+        e.eval('function f(n) { return f(n + 1) + 1; } f(0)');
+        return 'no error';
+      } on JsException catch (x) {
+        return '${x.message.split('\n').first} / ${e.eval('6 * 7')}';
+      } finally {
+        e.dispose();
+      }
+    });
+    expect(r, 'RangeError: Maximum call stack size exceeded / 42');
+  });
+
+  test('Atomics.wait cannot block', () {
+    expect(() => js.eval('Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000)'), fails(JsStatus.error));
+  });
+
+  test('another isolate can stop a script', () async {
+    final flag = calloc<Int32>();
+    addTearDown(() => calloc.free(flag));
+    final address = flag.address;
+    final done = Isolate.run(() {
+      final e = JsEngine(limits: const JsLimits(slice: Duration(seconds: 30)), stopFlag: Pointer.fromAddress(address));
+      final sw = Stopwatch()..start();
+      try {
+        e.eval('for (;;) {}');
+        return 'finished?';
+      } on JsException catch (x) {
+        return '${x.status.name} after ${sw.elapsedMilliseconds ~/ 100 * 100} ms';
+      } finally {
+        e.dispose();
+      }
+    });
+    await Future.delayed(const Duration(milliseconds: 300));
+    flag.value = 1;
+    expect(await done.timeout(const Duration(seconds: 5)), 'stopped after 300 ms');
+  });
+
+  test('messages and promise jobs', () {
+    js.eval('var got = []; async function go(x) { __qjs_send("a" + x); await null; __qjs_send("b ✓"); got.push(x); }');
+    js.call('go', [1]);
+    expect(js.takeMessages(), ['a1']);
+    expect(js.jobsPending, isTrue);
+    js.runJobs();
+    expect(js.takeMessages(), ['b ✓']);
+    expect(js.eval('got'), [1]);
+    expect(js.takeMessages(), isEmpty);
+  });
+
+  test('a runaway promise job is cut off', () {
+    js.eval('Promise.resolve().then(function () { for (;;) {} })');
+    expect(js.runJobs, fails(JsStatus.timeout));
+    expect(js.eval('6 * 7'), 42);
+  });
+
+  test('memory accounting', () {
+    final before = js.memoryUsed;
+    js.eval('var big = new Array(200000).fill("x")');
+    expect(js.memoryUsed, greaterThan(before + 1000000));
+    js.eval('big = null');
+    js.gc();
+  });
+}

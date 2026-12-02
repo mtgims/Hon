@@ -1,0 +1,151 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+import 'bindings.dart';
+
+enum JsStatus { ok, error, timeout, stopped, outOfMemory }
+
+class JsException implements Exception {
+  final JsStatus status;
+  final String message;
+
+  /// The `code` property of the error the script threw, if any.
+  final String? code;
+  JsException(this.status, this.message, {this.code});
+
+  /// The engine may hold half-finished work (promises that will never settle).
+  bool get fatal => status != JsStatus.error;
+
+  @override
+  String toString() => switch (status) {
+        JsStatus.timeout => 'Script took too long',
+        JsStatus.stopped => 'Script stopped',
+        JsStatus.outOfMemory => 'Script ran out of memory',
+        _ => message,
+      };
+}
+
+class JsLimits {
+  /// Heap limit for the scripts.
+  final int memory;
+
+  /// Native stack the scripts may use; deep recursion past it throws a RangeError.
+  final int stack;
+
+  /// Longest a script may run without giving control back (one eval, call or round of
+  /// promise jobs). Time spent waiting for the host does not count.
+  final Duration slice;
+
+  const JsLimits({this.memory = 64 << 20, this.stack = 256 << 10, this.slice = const Duration(seconds: 2)});
+}
+
+/// One QuickJS-ng runtime and context. Synchronous: use it from one isolate at a time
+/// (see JsWorker for running it in the background).
+class JsEngine {
+  Pointer<QjsEngineRef> _e;
+  final _out = calloc<Pointer<Utf8>>();
+  final _outLen = calloc<Int64>();
+
+  JsEngine({JsLimits limits = const JsLimits(), Pointer<Int32>? stopFlag})
+      : _e = qjsNew(limits.memory, limits.stack) {
+    if (_e == nullptr) throw StateError('Could not start the JavaScript engine');
+    qjsSetBudget(_e, limits.slice.inMilliseconds);
+    if (stopFlag != null) qjsUseStopFlag(_e, stopFlag);
+  }
+
+  static String get version => qjsVersion().toDartString();
+
+  bool get disposed => _e == nullptr;
+
+  Pointer<QjsEngineRef> get _live => _e == nullptr ? throw StateError('Engine disposed') : _e;
+
+  set slice(Duration d) => qjsSetBudget(_live, d.inMilliseconds);
+
+  /// Evaluates a script; returns its completion value decoded from JSON.
+  Object? eval(String code, {String name = '<eval>'}) {
+    final src = _cString(code), file = name.toNativeUtf8();
+    try {
+      return _result(qjsEval(_live, src.$1, src.$2, file, _out, _outLen));
+    } finally {
+      calloc.free(src.$1);
+      calloc.free(file);
+    }
+  }
+
+  /// Calls the global function [name] with JSON-encodable [args].
+  Object? call(String name, List<Object?> args) => callJson(name, jsonEncode(args));
+
+  Object? callJson(String name, String argsJson) {
+    final n = name.toNativeUtf8(), a = _cString(argsJson);
+    try {
+      return _result(qjsCall(_live, n, a.$1, a.$2, _out, _outLen));
+    } finally {
+      calloc.free(n);
+      calloc.free(a.$1);
+    }
+  }
+
+  /// Runs queued promise jobs until none is left.
+  void runJobs() => _result(qjsRunJobs(_live, _out, _outLen));
+
+  bool get jobsPending => qjsJobsPending(_live) != 0;
+
+  /// Strings the scripts passed to `__qjs_send` since the last call, in order.
+  List<String> takeMessages() {
+    final buf = calloc<Pointer<Uint8>>(), len = calloc<Int64>();
+    try {
+      final n = qjsTakeMessages(_live, buf, len);
+      if (n == 0) return const [];
+      final bytes = buf.value.asTypedList(len.value);
+      final out = <String>[];
+      var i = 0;
+      final view = ByteData.sublistView(bytes);
+      while (i + 4 <= bytes.length) {
+        final l = view.getUint32(i, Endian.little);
+        out.add(utf8.decode(Uint8List.sublistView(bytes, i + 4, i + 4 + l), allowMalformed: true));
+        i += 4 + l;
+      }
+      qjsFreeBuffer(buf.value.cast());
+      return out;
+    } finally {
+      calloc.free(buf);
+      calloc.free(len);
+    }
+  }
+
+  int get memoryUsed => qjsMemoryUsed(_live);
+
+  void gc() => qjsGc(_live);
+
+  void dispose() {
+    if (_e == nullptr) return;
+    qjsFree(_e);
+    _e = nullptr;
+    calloc.free(_out);
+    calloc.free(_outLen);
+  }
+
+  Object? _result(int status) {
+    final p = _out.value;
+    String? text;
+    if (p != nullptr) {
+      text = utf8.decode(p.cast<Uint8>().asTypedList(_outLen.value), allowMalformed: true);
+      qjsFreeBuffer(p.cast());
+      _out.value = nullptr;
+    }
+    if (status == 0) return text == null ? null : jsonDecode(text);
+    throw JsException(JsStatus.values[status.clamp(1, JsStatus.values.length - 1)], text ?? 'Unknown error');
+  }
+
+  /// UTF-8 with a terminating zero, which QuickJS needs even when given the length.
+  static (Pointer<Utf8>, int) _cString(String s) {
+    final bytes = utf8.encode(s);
+    final p = calloc<Uint8>(bytes.length + 1);
+    p.asTypedList(bytes.length).setAll(0, bytes);
+    p[bytes.length] = 0;
+    return (p.cast(), bytes.length);
+  }
+}

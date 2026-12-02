@@ -61,6 +61,12 @@ jobs:
       - run: flutter --disable-analytics && flutter pub get
       - name: Updater tests (including the Windows helper)
         run: flutter test test/updates_test.dart --reporter expanded
+      - name: Script engine tests (QuickJS-ng built with MSVC)
+        working-directory: packages/qjs
+        run: dart pub get && dart test --reporter expanded
+      - name: Extension engine tests
+        working-directory: packages/extension_engine
+        run: dart pub get && dart test --reporter expanded
 
   windows-update-test:
     if: github.ref == 'refs/heads/test-builds'
@@ -126,6 +132,12 @@ jobs:
           git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter --disable-analytics && flutter pub get
+      - name: Script engine tests (QuickJS-ng built with Apple clang)
+        working-directory: packages/qjs
+        run: dart pub get && dart test --reporter expanded
+      - name: Extension engine tests
+        working-directory: packages/extension_engine
+        run: dart pub get && dart test --reporter expanded
       - run: flutter build ios --release --no-codesign --dart-define=HON_UPDATES=true
       - name: Package
         run: |

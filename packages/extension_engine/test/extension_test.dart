@@ -1,0 +1,289 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:extension_engine/extension_engine.dart';
+import 'package:test/test.dart';
+
+late HttpServer server;
+late String base;
+final hits = <String, List<DateTime>>{};
+
+String listing(int n) => '<html><body><h1>Results</h1>${[
+      for (var i = 0; i < n; i++)
+        '<div class="gallery"><a href="/g/$i/"><img src="/t/$i.jpg"></a><div class="caption"> Title $i </div>'
+            '<span class="tag">a$i</span><span class="tag">b$i</span></div>'
+    ].join()}</body></html>';
+
+Future<void> serve(HttpRequest r) async {
+  hits.putIfAbsent(r.uri.path, () => []).add(DateTime.now());
+  final res = r.response;
+  switch (r.uri.path) {
+    case '/list':
+      res.headers.contentType = ContentType.html;
+      res.write(listing(int.parse(r.uri.queryParameters['n'] ?? '3')));
+    case '/json':
+      res.headers.contentType = ContentType.json;
+      res.write(jsonEncode({'q': r.uri.queryParametersAll, 'ua': r.headers.value('user-agent')}));
+    case '/echo':
+      final body = await utf8.decodeStream(r);
+      res.headers.contentType = ContentType.json;
+      res.write(jsonEncode({'method': r.method, 'type': r.headers.contentType?.mimeType, 'body': body, 'cookie': r.headers.value('cookie')}));
+    case '/login':
+      res.headers.add('set-cookie', 'session=abc123; Path=/; HttpOnly');
+      res.headers.add('set-cookie', 'pref=dark; Path=/; Max-Age=3600');
+      res.statusCode = 302;
+      res.headers.set('location', '/echo');
+    case '/logout':
+      res.headers.add('set-cookie', 'session=; Path=/; Max-Age=0');
+    case '/missing':
+      res.statusCode = 404;
+      res.write('nope');
+    case '/slow':
+      await Future.delayed(const Duration(seconds: 3));
+      res.write('late');
+    case '/big':
+      res.add(List.filled(3 << 20, 65));
+    case '/latin1':
+      res.headers.contentType = ContentType('text', 'plain', charset: 'iso-8859-1');
+      res.add(latin1.encode('café'));
+    case '/limited':
+      res.write('ok');
+  }
+  await res.close();
+}
+
+const ext = r'''
+var extension = {
+  manifest: {
+    id: 'test.site', name: 'Test site', version: '1.0.0',
+    settings: [{ key: 'lang', type: 'text', default: 'en' }, { key: 'nsfw', type: 'toggle', default: false }],
+    rateLimits: [{ host: 'limited.test', requests: 1, seconds: 0.2 }],
+  },
+  async list(base, n) {
+    var r = await host.fetch(base + '/list', { query: { n: n } });
+    var items = await host.select(r, 'div.gallery', { id: 'a@href', title: '.caption', tags: ['.tag'], thumb: 'img@src' });
+    var heading = await r.select('h1');
+    return { status: r.status, ok: r.ok, type: r.headers['content-type'], heading: heading[0].text, items: items };
+  },
+  async json(base) {
+    var r = await host.fetch(base + '/json?x=1', { query: { tags: ['a', 'b'], skip: null } });
+    return r.json();
+  },
+  async text(url) { var r = await host.fetch(url); return [r.status, r.ok, await r.text()]; },
+  async post(base, kind) {
+    var o = kind === 'json' ? { json: { a: 1 } } : kind === 'form' ? { form: { q: 'a b', t: ['x', 'y'] } }
+      : kind === 'multipart' ? { multipart: { f: 'v' } } : { body: 'raw', method: 'PUT' };
+    return (await host.fetch(base + '/echo', o)).json();
+  },
+  async login(base) {
+    var r = await host.fetch(base + '/login');
+    return { url: r.url, after: await r.json() };
+  },
+  async cookie(base, jar) { return (await (await host.fetch(base + '/echo', { cookies: jar })).json()).cookie; },
+  async logout(base) { await host.fetch(base + '/logout'); return this.cookie(base); },
+  async fail(url, opts) { try { await host.fetch(url, opts); return 'no error'; } catch (e) { return [e.code, e.message]; } },
+  async gone(base) {
+    var first = await host.fetch(base + '/list');
+    for (var i = 0; i < 9; i++) await host.fetch(base + '/json');
+    try { await first.text(); } catch (e) { return e.code; }
+  },
+  async selectString() { return host.select('<ul><li>a</li><li>b</li></ul>', 'li', { t: '' }); },
+  async badSelector() { try { await host.select('<p>', 'p[[', {}); } catch (e) { return e.code; } },
+  async cache(k, v) { if (v !== undefined) await host.cache.set(k, v, 60); return host.cache.get(k); },
+  settings() { return host.settings; },
+  needsLogin() { throw host.error('login', 'Sign in to see favorites'); },
+  broken() { return undefinedThing.x; },
+  spin() { for (;;) {} },
+  async limited(base, n) {
+    var url = base.replace('127.0.0.1', 'limited.test') + '/limited';
+    var all = [];
+    for (var i = 0; i < n; i++) all.push(host.fetch(url).then(function (r) { return r.status; }, function (e) { return e.code; }));
+    return Promise.all(all);
+  },
+  async sleepy(ms) { await host.sleep(ms); return 'awake'; },
+  async talk() { host.log('hello', 1); return true; },
+};
+''';
+
+void main() {
+  setUpAll(() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen(serve);
+    base = 'http://127.0.0.1:${server.port}';
+  });
+  tearDownAll(() => server.close(force: true));
+
+  late Extension e;
+  late ExtensionCache cache;
+  final logs = <String>[];
+  setUp(() async {
+    hits.clear();
+    logs.clear();
+    cache = ExtensionCache();
+    e = Extension(
+        code: ext,
+        manifest: await Extension.readManifest(ext),
+        cache: cache,
+        settings: {'nsfw': true},
+        limits: const JsLimits(slice: Duration(milliseconds: 500)),
+        onLog: logs.add);
+  });
+  tearDown(() => e.dispose());
+
+  Matcher code(String c) => throwsA(isA<ExtensionException>().having((x) => x.code, 'code', c));
+
+  test('manifest', () async {
+    expect(e.id, 'test.site');
+    expect(e.name, 'Test site');
+    await expectLater(Extension.readManifest('var x = 1;'), code('load'));
+    await expectLater(Extension.readManifest('var extension = {manifest: {id: "Bad Id", name: "x", version: "1.0.0"}};'), code('load'));
+    await expectLater(Extension.readManifest('var extension = ;'), code('load'));
+    await expectLater(Extension.readManifest('for (;;) {}'), code('load'));
+  });
+
+  test('fetch a page and select from it without sending it to JS', () async {
+    final r = await e.call('list', [base, 3]) as Map;
+    expect(r['status'], 200);
+    expect(r['ok'], true);
+    expect(r['type'], startsWith('text/html'));
+    expect(r['heading'], 'Results');
+    expect(r['items'], [
+      for (var i = 0; i < 3; i++) {'id': '/g/$i/', 'title': 'Title $i', 'tags': ['a$i', 'b$i'], 'thumb': '/t/$i.jpg'},
+    ]);
+  });
+
+  test('query parameters, json() and the user agent', () async {
+    final r = await e.call('json', [base]) as Map;
+    expect(r['q'], {'x': ['1'], 'tags': ['a', 'b']});
+    expect(r['ua'], contains('Mozilla'));
+  });
+
+  test('request bodies', () async {
+    expect(await e.call('post', [base, 'json']), containsPair('body', '{"a":1}'));
+    expect(await e.call('post', [base, 'json']), containsPair('type', 'application/json'));
+    expect(await e.call('post', [base, 'form']), containsPair('body', 'q=a+b&t=x&t=y'));
+    final m = await e.call('post', [base, 'multipart']) as Map;
+    expect(m['type'], 'multipart/form-data');
+    expect(m['body'], contains('name="f"\r\n\r\nv\r\n'));
+    expect(await e.call('post', [base, 'raw']), allOf(containsPair('method', 'PUT'), containsPair('body', 'raw')));
+  });
+
+  test('cookies survive redirects and later requests, and can be turned off', () async {
+    final r = await e.call('login', [base]) as Map;
+    expect(r['url'], '$base/echo');
+    expect((r['after'] as Map)['cookie'], allOf(contains('session=abc123'), contains('pref=dark')));
+    expect(await e.call('cookie', [base, true]), contains('session=abc123'));
+    expect(await e.call('cookie', [base, false]), isNull);
+    expect(await e.call('logout', [base]), 'pref=dark');
+  });
+
+  test('HTTP errors are responses, not exceptions; charsets', () async {
+    expect(await e.call('text', ['$base/missing']), [404, false, 'nope']);
+    expect(await e.call('text', ['$base/latin1']), [200, true, 'café']);
+  });
+
+  test('network failures have codes', () async {
+    expect(await e.call('fail', ['file:///etc/passwd']), ['badUrl', contains('Only http')]);
+    expect(await e.call('fail', ['$base/slow', {'timeout': 1000}]), ['timeout', contains('did not answer')]);
+    expect((await e.call('fail', ['http://127.0.0.1:1/']) as List).first, 'network');
+  });
+
+  test('size limit', () async {
+    final small = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(maxBody: 1 << 20));
+    addTearDown(small.dispose);
+    expect(await small.call('fail', ['$base/big']), ['tooLarge', contains('1 MB')]);
+  });
+
+  test('old pages are dropped', () async {
+    expect(await e.call('gone', [base]), 'pageGone');
+  });
+
+  test('select on strings and bad selectors', () async {
+    expect(await e.call('selectString'), [{'t': 'a'}, {'t': 'b'}]);
+    expect(await e.call('badSelector'), 'badSelector');
+  });
+
+  test('rate limits from the manifest are enforced', () async {
+    final limited = Extension(
+        code: ext,
+        manifest: e.manifest,
+        cache: cache,
+        // limited.test resolves to the local server through the proxy setting.
+        net: NetConfig(proxy: '127.0.0.1:${server.port}'));
+    addTearDown(limited.dispose);
+    final sw = Stopwatch()..start();
+    expect(await limited.call('limited', ['http://127.0.0.1', 4]), [200, 200, 200, 200]);
+    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(580));
+    final times = hits['/limited']!;
+    for (var i = 1; i < times.length; i++) {
+      expect(times[i].difference(times[i - 1]).inMilliseconds, greaterThanOrEqualTo(180));
+    }
+  });
+
+  test('cache is per extension and outlives the engine', () async {
+    expect(await e.call('cache', ['k', {'v': 1}]), {'v': 1});
+    await e.shutdown();
+    expect(e.running, isFalse);
+    expect(await e.call('cache', ['k']), {'v': 1});
+    final other = Extension(
+        code: ext.replaceFirst("id: 'test.site'", "id: 'other.site'"),
+        manifest: {...e.manifest, 'id': 'other.site'},
+        cache: cache);
+    addTearDown(other.dispose);
+    expect(await other.call('cache', ['k']), isNull);
+  });
+
+  test('settings with defaults; changing them restarts the engine', () async {
+    expect(await e.call('settings'), {'lang': 'en', 'nsfw': true});
+    e.settings = {'lang': 'ja'};
+    expect(await e.call('settings'), {'lang': 'ja', 'nsfw': false});
+  });
+
+  test('typed errors', () async {
+    await expectLater(e.call('needsLogin'), throwsA(isA<ExtensionException>()
+        .having((x) => x.code, 'code', 'login')
+        .having((x) => x.message, 'message', 'Sign in to see favorites')));
+    await expectLater(e.call('broken'), throwsA(isA<ExtensionException>()
+        .having((x) => x.code, 'code', 'script')
+        .having((x) => x.message, 'message', contains('undefinedThing'))
+        .having((x) => x.details, 'details', contains('test.site.js'))));
+    await expectLater(e.call('spin'), code('timeout'));
+    await expectLater(e.call('nope'), code('script'));
+    expect(() => e.call('a.b'), throwsArgumentError);
+    expect(await e.call('settings'), isA<Map>());
+  });
+
+  test('stop, sleep and log', () async {
+    final f = expectLater(e.call('sleepy', [5000]), code('stopped'));
+    await Future.delayed(const Duration(milliseconds: 100));
+    e.stop();
+    await f;
+    expect(await e.call('sleepy', [10]), 'awake');
+    expect(await e.call('talk'), true);
+    expect(logs, ['hello 1']);
+  });
+
+  test('idle shutdown', () async {
+    final quick = Extension(code: ext, manifest: e.manifest, cache: cache, idleTimeout: const Duration(milliseconds: 100));
+    addTearDown(quick.dispose);
+    await quick.call('settings');
+    expect(quick.running, isTrue);
+    await Future.delayed(const Duration(milliseconds: 300));
+    expect(quick.running, isFalse);
+    expect(await quick.call('settings'), isA<Map>());
+  });
+
+  test('concurrent first calls share one engine', () async {
+    final r = await Future.wait([for (var i = 0; i < 5; i++) e.call('sleepy', [20])]);
+    expect(r, List.filled(5, 'awake'));
+  });
+
+  test('a big listing parses in the worker', () async {
+    final sw = Stopwatch()..start();
+    final r = await e.call('list', [base, 2400]) as Map;
+    expect((r['items'] as List).length, 2400);
+    // ignore: avoid_print
+    print('2400-item listing: fetch + select ${sw.elapsedMilliseconds} ms');
+  });
+}

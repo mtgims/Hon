@@ -1,0 +1,194 @@
+import 'dart:async';
+
+import 'package:qjs/qjs.dart';
+import 'package:test/test.dart';
+
+const ext = r'''
+var calls = 0;
+var extension = {
+  name: 'demo',
+  hello: function (who) { calls++; return 'hi ' + who + ' from ' + this.name; },
+  sum: async function (a, b) {
+    var x = await __qjs.op('echo', [a]);
+    var y = await __qjs.op('echo', [b]);
+    return x + y;
+  },
+  slow: async function (ms, v) { await __qjs.op('sleep', [ms]); return v; },
+  hostFails: async function () {
+    try { await __qjs.op('boom', []); } catch (e) { return 'caught ' + e.message; }
+  },
+  spin: function () { for (;;) {} },
+  spinLater: async function () { await __qjs.op('sleep', [20]); for (;;) {} },
+  hog: function () { var a = []; for (;;) a.push(new Array(100000).fill(1.5)); },
+  cyclic: function () { var o = {}; o.self = o; return o; },
+  throws: async function () { await null; throw new RangeError('bad page'); },
+  count: function () { return calls; },
+  talk: function () { __qjs.log('one', 2, {}); return true; },
+  coded: async function () { var e = new Error('sign in first'); e.code = 'login'; throw e; },
+  hostCode: async function () { try { await __qjs.op('locked', []); } catch (e) { return [e.code, e.message]; } },
+  local: async function (x) { return [await __qjs.op('double', [x]), await __qjs.op('echo', ['main'])]; },
+  localFails: async function () { try { await __qjs.op('localBoom', []); } catch (e) { return [e.code, e.message]; } },
+  setupRan: function () { return typeof fromSetup; },
+};
+''';
+
+Future<Object?> host(String op, List<Object?> args) async {
+  switch (op) {
+    case 'echo':
+      return args.first;
+    case 'sleep':
+      await Future.delayed(Duration(milliseconds: (args.first as num).toInt()));
+      return null;
+    case 'never':
+      return Completer<Object?>().future;
+    case 'locked':
+      throw JsHostError('login', 'needs an account');
+    default:
+      throw StateError('no such op: $op');
+  }
+}
+
+class DoubleHost extends JsLocalHost {
+  final int factor;
+  DoubleHost(this.factor);
+  static JsLocalHost create(Object? config) => DoubleHost(config as int);
+
+  @override
+  bool handles(String op) => op == 'double' || op == 'localBoom';
+
+  @override
+  Future<Object?> run(String op, List<Object?> args) async {
+    if (op == 'localBoom') throw JsHostError('nope', 'local failure');
+    await Future.delayed(const Duration(milliseconds: 5));
+    return (args.first as num) * factor;
+  }
+}
+
+void main() {
+  late JsWorker w;
+  final logs = <String>[];
+  setUp(() async {
+    logs.clear();
+    w = await JsWorker.spawn(ext,
+        name: 'demo.js', host: host, onLog: logs.add, limits: const JsLimits(memory: 32 << 20, slice: Duration(milliseconds: 400)));
+  });
+  tearDown(() => w.dispose());
+
+  Matcher fails(JsStatus s, [String? text]) => throwsA(isA<JsException>()
+      .having((e) => e.status, 'status', s)
+      .having((e) => e.message, 'message', text == null ? anything : contains(text)));
+
+  test('calls, this, async and host ops', () async {
+    expect(await w.call('extension.hello', ['you']), 'hi you from demo');
+    expect(await w.call('extension.sum', [2, 40]), 42);
+    expect(await w.call('extension.hostFails'), 'caught no such op: boom');
+    expect(await w.eval('1 + 1'), 2);
+    expect(await w.memoryUsed(), greaterThan(0));
+  });
+
+  test('overlapping calls each get their own answer', () async {
+    final r = await Future.wait([
+      w.call('extension.slow', [60, 'a']),
+      w.call('extension.slow', [10, 'b']),
+      w.call('extension.sum', [1, 2]),
+      w.call('extension.slow', [30, 'c']),
+    ]);
+    expect(r, ['a', 'b', 3, 'c']);
+  });
+
+  test('script errors stay errors and keep the engine', () async {
+    await w.call('extension.hello', ['x']);
+    await expectLater(w.call('extension.throws'), fails(JsStatus.error, 'RangeError: bad page'));
+    await expectLater(w.call('extension.nope'), fails(JsStatus.error, 'extension.nope is not a function'));
+    await expectLater(w.call('extension.cyclic'), fails(JsStatus.error, 'circular'));
+    expect(await w.call('extension.count'), 1);
+  });
+
+  test('a runaway call restarts the engine and fails the calls in flight', () async {
+    await w.call('extension.hello', ['x']);
+    final waiting = expectLater(w.call('extension.slow', [300, 'late']), fails(JsStatus.timeout));
+    final sw = Stopwatch()..start();
+    await expectLater(w.call('extension.spin'), fails(JsStatus.timeout));
+    expect(sw.elapsedMilliseconds, lessThan(1000));
+    await waiting;
+    expect(await w.call('extension.count'), 0, reason: 'fresh engine');
+    expect(await w.call('extension.hello', ['again']), 'hi again from demo');
+  });
+
+  test('a runaway after an await is caught too', () async {
+    await expectLater(w.call('extension.spinLater'), fails(JsStatus.timeout));
+    expect(await w.call('extension.sum', [1, 1]), 2);
+  });
+
+  test('running out of memory', () async {
+    await expectLater(w.call('extension.hog'), fails(JsStatus.outOfMemory));
+    expect(await w.call('extension.sum', [1, 1]), 2);
+  });
+
+  test('stop interrupts a running script and abandons waiting ones', () async {
+    final long = await JsWorker.spawn(ext, host: host, limits: const JsLimits(slice: Duration(seconds: 30)));
+    addTearDown(long.dispose);
+    final spinning = long.call('extension.spin');
+    await Future.delayed(const Duration(milliseconds: 200));
+    final sw = Stopwatch()..start();
+    long.stop();
+    await expectLater(spinning, fails(JsStatus.stopped));
+    expect(sw.elapsedMilliseconds, lessThan(200));
+    expect(await long.call('extension.sum', [1, 2]), 3);
+    final never = long.eval('__qjs.op("never", []).then(function () { globalThis.late = 1; }); 0');
+    expect(await never, 0);
+    final waiting = expectLater(long.call('extension.slow', [5000, 'x']), fails(JsStatus.stopped));
+    await Future.delayed(const Duration(milliseconds: 20));
+    long.stop();
+    await waiting;
+    expect(await long.call('extension.hello', ['after stop']), 'hi after stop from demo');
+  });
+
+  test('the calling isolate stays responsive while a script spins', () async {
+    var worst = 0, last = DateTime.now();
+    final t = Timer.periodic(const Duration(milliseconds: 10), (_) {
+      final now = DateTime.now();
+      worst = now.difference(last).inMilliseconds > worst ? now.difference(last).inMilliseconds : worst;
+      last = now;
+    });
+    await expectLater(w.call('extension.spin'), fails(JsStatus.timeout));
+    t.cancel();
+    expect(worst, lessThan(100));
+  });
+
+  test('logs and call timeouts', () async {
+    expect(await w.call('extension.talk'), true);
+    await Future.delayed(Duration.zero);
+    expect(logs, ['one 2 [object Object]']);
+    await expectLater(w.call('extension.slow', [500, 'x'], const Duration(milliseconds: 50)), fails(JsStatus.timeout));
+  });
+
+  test('error codes both ways', () async {
+    await expectLater(w.call('extension.coded'), throwsA(isA<JsException>().having((e) => e.code, 'code', 'login')));
+    expect(await w.call('extension.hostCode'), ['login', 'needs an account']);
+  });
+
+  test('a local host answers inside the worker, the rest goes to the main host', () async {
+    final l = await JsWorker.spawn(ext,
+        host: host, local: DoubleHost.create, localConfig: 3, setup: [('setup.js', 'var fromSetup = 1;')]);
+    addTearDown(l.dispose);
+    expect(await l.call('extension.local', [7]), [21, 'main']);
+    expect(await l.call('extension.localFails'), ['nope', 'local failure']);
+    expect(await l.call('extension.setupRan'), 'number');
+    l.stop();
+    expect(await l.call('extension.setupRan'), 'number', reason: 'setup runs again after a restart');
+    expect(await w.call('extension.setupRan'), 'undefined');
+  });
+
+  test('a script that fails to load', () async {
+    await expectLater(JsWorker.spawn('var x = ;', name: 'broken.js'), fails(JsStatus.error, 'SyntaxError'));
+    await expectLater(JsWorker.spawn('for (;;) {}', limits: const JsLimits(slice: Duration(milliseconds: 100))), fails(JsStatus.timeout));
+  });
+
+  test('dispose fails what is still waiting', () async {
+    final pending = expectLater(w.call('extension.slow', [5000, 'x']), fails(JsStatus.stopped));
+    await w.dispose();
+    await pending;
+    expect(w.closed, isTrue);
+  });
+}
