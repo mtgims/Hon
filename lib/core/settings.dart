@@ -1,0 +1,372 @@
+import 'package:flutter/foundation.dart';
+
+import 'blacklist.dart';
+import 'query.dart';
+import 'store.dart';
+import 'update_manifest.dart' show defaultUpdateUrl;
+
+enum SType { toggle, slider, choice, text, color }
+
+/// One user-facing setting. The settings screen is generated from this table,
+/// so every entry is automatically searchable, resettable and exportable.
+class Opt {
+  final String key, group, title, help;
+  final SType type;
+  final Object def;
+  final double min, max;
+  final int divisions;
+  final Map<String, String> choices;
+
+  /// Interface it belongs to: `desktop`, `touch` or both (empty). Category pages
+  /// list what applies; settings search always finds everything.
+  final String ui;
+  const Opt(this.key, this.group, this.title, this.type, this.def,
+      {this.help = '', this.min = 0, this.max = 1, this.divisions = 0, this.choices = const {}, this.ui = ''});
+}
+
+const tapChoices = {
+  'prev': 'Previous page', 'next': 'Next page', 'menu': 'Toggle menu', 'none': 'Nothing',
+};
+
+const options = <Opt>[
+  Opt('theme.mode', 'Appearance', 'Theme', SType.choice, 'dark',
+      choices: {'system': 'Follow system', 'light': 'Light', 'dark': 'Dark'}),
+  Opt('theme.seed', 'Appearance', 'Accent color', SType.color, 0xFFE0436B),
+  Opt('theme.variant', 'Appearance', 'Color style', SType.choice, 'tonalSpot', choices: {
+    'tonalSpot': 'Balanced', 'vibrant': 'Vibrant', 'expressive': 'Expressive',
+    'neutral': 'Neutral', 'monochrome': 'Monochrome', 'fidelity': 'Exact accent',
+  }),
+  Opt('theme.black', 'Appearance', 'Pure black background', SType.toggle, false,
+      help: 'Only affects the dark theme'),
+  Opt('theme.textScale', 'Appearance', 'Text size', SType.slider, 1.0, min: .7, max: 1.8, divisions: 22),
+  Opt('theme.density', 'Appearance', 'Compact controls', SType.toggle, false),
+  Opt('theme.surface', 'Appearance', 'Backgrounds', SType.choice, 'neutral',
+      choices: {'neutral': 'Neutral gray', 'tinted': 'Tinted with accent'}),
+  Opt('theme.borders', 'Appearance', 'Outline panels and cards', SType.toggle, true,
+      help: 'Makes sections easier to tell apart'),
+  Opt('theme.font', 'Appearance', 'Font', SType.text, '', help: 'Any installed font name, e.g. Noto Sans. Empty = system default'),
+  Opt('ui.layout', 'Appearance', 'Interface', SType.choice, 'auto',
+      choices: {'auto': 'Automatic', 'desktop': 'Desktop', 'touch': 'Touch'},
+      help: 'Desktop: sidebar, right-click menus, shortcuts. Touch: bars and sheets'),
+  Opt('ui.style', 'Appearance', 'Style', SType.choice, 'auto', ui: 'touch',
+      choices: {'auto': 'Automatic', 'ios': 'iOS', 'material': 'Android'},
+      help: 'Automatic: iOS on iPhone and iPad, Android elsewhere. Tab bar, titles, menus, dialogs and text sizes'),
+  Opt('ui.renderer', 'Appearance', 'Linux display mode', SType.choice, 'auto',
+      choices: {'auto': 'Automatic', 'wayland': 'Wayland', 'x11': 'X11 / XWayland', 'software': 'Software (no GPU)'},
+      help: 'Change this if the window flickers. Automatic uses XWayland on NVIDIA. Takes effect on next start'),
+  Opt('side.mode', 'Appearance', 'Sidebar', SType.choice, 'auto',
+      choices: {'auto': 'Collapse when narrow', 'full': 'Always full', 'icons': 'Icons only'}, help: 'Desktop interface', ui: 'desktop'),
+  Opt('side.width', 'Appearance', 'Sidebar width', SType.slider, 224.0, min: 170, max: 360, divisions: 19, help: 'Desktop interface', ui: 'desktop'),
+  Opt('side.groups', 'Appearance', 'Sidebar group headings', SType.toggle, true),
+  Opt('side.feeds', 'Appearance', 'Show home tabs in the sidebar', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
+  Opt('side.saved', 'Appearance', 'Show saved searches in the sidebar', SType.toggle, true),
+  Opt('side.badges', 'Appearance', 'Show counts in the sidebar', SType.toggle, true),
+  Opt('theme.animations', 'Appearance', 'Animations', SType.toggle, true),
+  Opt('ui.haptics', 'Appearance', 'Vibrate on long-press', SType.toggle, true, ui: 'touch'),
+  Opt('ui.hideBars', 'Appearance', 'Hide bars while scrolling', SType.toggle, true, ui: 'touch',
+      help: 'Scroll up to bring them back'),
+  Opt('ui.tapOutside', 'Appearance', 'Tap outside a text box to close the keyboard', SType.toggle, true, ui: 'touch'),
+  Opt('ui.columns', 'Appearance', 'Two columns on wide screens', SType.toggle, true, ui: 'touch',
+      help: 'Tablets: gallery page beside its cover, settings beside their list'),
+  Opt('nav.style', 'Appearance', 'Navigation placement', SType.choice, 'auto', ui: 'touch',
+      help: 'Automatic: tab bar at the top on tablets, bottom bar on phones (a side rail in landscape with the Android style)',
+      choices: {'auto': 'Automatic', 'bottom': 'Bottom bar', 'rail': 'Side rail', 'top': 'Tab bar at the top', 'sidebar': 'Sidebar'}),
+  Opt('nav.labels', 'Appearance', 'Show navigation labels', SType.toggle, true, help: 'Touch interface', ui: 'touch'),
+  Opt('nav.badges', 'Appearance', 'Show download count', SType.toggle, true, ui: 'touch'),
+  Opt('nav.search', 'Appearance', 'Search bar on Home', SType.toggle, true, ui: 'touch'),
+  Opt('nav.back', 'Appearance', 'Back button in a section', SType.choice, 'first', ui: 'touch',
+      help: 'When there is nothing left to go back to',
+      choices: {'first': 'Go to the first section', 'previous': 'Go to the previous section', 'exit': 'Leave the app'}),
+  Opt('grid.layout', 'Gallery grid', 'Layout', SType.choice, 'cover', choices: {
+    'cover': 'Cover + title', 'overlay': 'Title over cover', 'bare': 'Cover only', 'list': 'Detailed list',
+  }),
+  Opt('grid.width', 'Gallery grid', 'Cover width', SType.slider, 170.0, min: 90, max: 420, divisions: 33),
+  Opt('grid.aspect', 'Gallery grid', 'Cover shape (width ÷ height)', SType.slider, .7, min: .5, max: 1.5, divisions: 20),
+  Opt('grid.gap', 'Gallery grid', 'Spacing', SType.slider, 8.0, min: 0, max: 32, divisions: 32),
+  Opt('grid.radius', 'Gallery grid', 'Corner radius', SType.slider, 10.0, min: 0, max: 32, divisions: 32),
+  Opt('grid.fit', 'Gallery grid', 'Cover fit', SType.choice, 'cover',
+      choices: {'cover': 'Fill (crop)', 'contain': 'Fit whole cover'}),
+  Opt('grid.titleLines', 'Gallery grid', 'Title lines', SType.slider, 2.0, min: 1, max: 5, divisions: 4),
+  Opt('grid.titleLang', 'Gallery grid', 'Title language', SType.choice, 'main',
+      choices: {'main': 'English / romanized', 'alt': 'Japanese when available'}),
+  Opt('grid.hover', 'Gallery grid', 'Quick buttons on mouse hover', SType.toggle, true, ui: 'desktop'),
+  Opt('grid.longPress', 'Gallery grid', 'Long-press on a cover', SType.choice, 'menu', ui: 'touch',
+      choices: {'menu': 'Show actions', 'select': 'Select several', 'read': 'Read', 'download': 'Download', 'none': 'Nothing'}),
+  Opt('grid.pinch', 'Gallery grid', 'Pinch to resize covers', SType.toggle, true, ui: 'touch'),
+  Opt('grid.badgePages', 'Gallery grid', 'Show page count', SType.toggle, true),
+  Opt('grid.badgeLang', 'Gallery grid', 'Show language', SType.toggle, true),
+  Opt('grid.badgeSource', 'Gallery grid', 'Show source', SType.toggle, false),
+  Opt('grid.badgeRating', 'Gallery grid', 'Show rating / favorites', SType.toggle, false),
+  Opt('grid.badgeSaved', 'Gallery grid', 'Mark downloaded galleries', SType.toggle, true),
+  Opt('grid.hideSaved', 'Gallery grid', 'Hide already downloaded while browsing', SType.toggle, false),
+  Opt('detail.cover', 'Gallery page', 'Cover', SType.choice, 'side', ui: 'touch',
+      choices: {'side': 'Beside the title', 'large': 'Large, above the title', 'none': 'Hidden'}),
+  Opt('detail.bar', 'Gallery page', 'Keep the buttons at the bottom', SType.toggle, true, ui: 'touch'),
+  Opt('detail.tagTap', 'Gallery page', 'Tapping a tag', SType.choice, 'search',
+      choices: {'search': 'Searches it', 'menu': 'Shows its actions'}),
+  Opt('detail.tagLabels', 'Gallery page', 'Tag group names', SType.choice, 'above', ui: 'touch',
+      choices: {'above': 'Above the tags', 'side': 'Beside the tags'}),
+  Opt('reader.mode', 'Reader', 'Reading mode', SType.choice, 'ltr', choices: {
+    'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous scroll',
+  }),
+  Opt('reader.double', 'Reader', 'Two pages side by side', SType.choice, 'tablet',
+      choices: {'never': 'Never', 'tablet': 'Tablets in landscape', 'landscape': 'In landscape', 'always': 'Always'}),
+  Opt('reader.coverAlone', 'Reader', 'First page alone in two-page mode', SType.toggle, true),
+  Opt('reader.fit', 'Reader', 'Page fit', SType.choice, 'contain', choices: {
+    'contain': 'Whole page', 'width': 'Fit width', 'height': 'Fit height', 'none': 'Original size',
+  }),
+  Opt('reader.background', 'Reader', 'Background', SType.color, 0xFF000000),
+  Opt('reader.gap', 'Reader', 'Gap between pages (continuous)', SType.slider, 0.0, min: 0, max: 64, divisions: 32),
+  Opt('reader.maxWidth', 'Reader', 'Max page width, % (continuous)', SType.slider, 100.0, min: 20, max: 100, divisions: 16),
+  Opt('reader.preload', 'Reader', 'Pages to preload', SType.slider, 3.0, min: 0, max: 12, divisions: 12),
+  Opt('reader.doubleTapZoom', 'Reader', 'Double-tap zoom level', SType.slider, 2.5, min: 1, max: 6, divisions: 20),
+  Opt('reader.tapLeft', 'Reader', 'Tap left side', SType.choice, 'prev', choices: tapChoices,
+      help: 'Physical side of the screen, whatever the reading direction'),
+  Opt('reader.tapCenter', 'Reader', 'Tap center', SType.choice, 'menu', choices: tapChoices),
+  Opt('reader.tapRight', 'Reader', 'Tap right side', SType.choice, 'next', choices: tapChoices),
+  Opt('reader.tapZone', 'Reader', 'Side tap zone size, %', SType.slider, 30.0, min: 5, max: 50, divisions: 9),
+  Opt('reader.fullscreen', 'Reader', 'Hide system bars while reading', SType.toggle, true),
+  Opt('reader.pageNumber', 'Reader', 'Always show page number', SType.toggle, false),
+  Opt('reader.resume', 'Reader', 'Resume where you left off', SType.toggle, true),
+  Opt('reader.wheel', 'Reader', 'Mouse wheel', SType.choice, 'page', ui: 'desktop',
+      choices: {'page': 'Turn pages', 'zoom': 'Zoom'}, help: 'Ctrl + wheel always zooms. Continuous mode always scrolls'),
+  Opt('reader.hoverMenu', 'Reader', 'Show bars when the mouse nears an edge', SType.toggle, true, ui: 'desktop'),
+  Opt('reader.fastTaps', 'Reader', 'Turn pages at once', SType.toggle, true, ui: 'touch',
+      help: 'Double-tap then zooms only where a tap opens the menu. Off: double-tap zooms anywhere, and taps wait for it'),
+  Opt('reader.volumeKeys', 'Reader', 'Volume buttons', SType.choice, 'off', ui: 'touch',
+      choices: {'off': 'Change the volume', 'down': 'Turn pages, down = next', 'up': 'Turn pages, up = next'}),
+  Opt('reader.keepAwake', 'Reader', 'Keep the screen on', SType.toggle, true, ui: 'touch'),
+  Opt('reader.orientation', 'Reader', 'Rotation', SType.choice, 'auto', ui: 'touch',
+      choices: {'auto': 'Follow system', 'portrait': 'Portrait', 'landscape': 'Landscape'}),
+  Opt('reader.autoSeconds', 'Reader', 'Auto-advance speed, seconds', SType.slider, 5.0, min: 1, max: 60, divisions: 59),
+  Opt('search.panel', 'Search', 'Show the filter panel', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
+  Opt('search.auto', 'Search', 'Apply filters as you change them', SType.toggle, true, help: 'Off: use the Apply filters button'),
+  Opt('search.panelWidth', 'Search', 'Filter panel width', SType.slider, 320.0, min: 260, max: 520, divisions: 26, ui: 'desktop'),
+  Opt('search.suggest', 'Search', 'Tag suggestions while typing', SType.toggle, true,
+      help: 'Sends what you type to the source to look up tags'),
+  Opt('search.history', 'Search', 'Remember recent searches', SType.toggle, true),
+  Opt('search.historyMax', 'Search', 'Recent searches to keep', SType.slider, 30.0, min: 5, max: 200, divisions: 39),
+  Opt('bl.enabled', 'Blacklist behavior', 'Use my blacklists', SType.toggle, true,
+      help: 'Master switch. The app ships with no rules at all'),
+  Opt('bl.browse', 'Blacklist behavior', 'Apply while browsing', SType.toggle, true),
+  Opt('bl.favorites', 'Blacklist behavior', 'Apply to favorites', SType.toggle, false),
+  Opt('bl.library', 'Blacklist behavior', 'Apply to my library', SType.toggle, false),
+  Opt('bl.downloads', 'Blacklist behavior', 'Skip hidden galleries in bulk downloads', SType.toggle, false),
+  Opt('bl.showCount', 'Blacklist behavior', 'Show how many were hidden', SType.toggle, true),
+  Opt('bl.blur', 'Blacklist behavior', 'Blur strength', SType.slider, 14.0, min: 2, max: 40, divisions: 38),
+  Opt('bl.dim', 'Blacklist behavior', 'Dimmed opacity', SType.slider, .3, min: .05, max: .9, divisions: 17),
+  Opt('bl.account', 'Blacklist behavior', 'Blacklists of my site accounts', SType.choice, 'ignore',
+      help: 'Galleries a source marks as blacklisted by your account there', choices: {
+    'ignore': 'Ignore', 'hide': 'Hide', 'blur': 'Blur', 'dim': 'Dim',
+  }),
+  Opt('dl.dir', 'Downloads', 'Library folder', SType.text, '', help: 'Empty = default app folder'),
+  Opt('dl.format', 'Downloads', 'Save as', SType.choice, 'folder',
+      choices: {'folder': 'Folder of images', 'cbz': 'CBZ archive'}),
+  Opt('dl.folder', 'Downloads', 'Folder template', SType.text, '{source}/{title} [{id}]',
+      help: '{source} {id} {title} {title_alt} {artist} {group} {language} {category} {uploader} {parody} {pages} {date}'),
+  Opt('dl.file', 'Downloads', 'Page file template', SType.text, '{page}',
+      help: '{page} is zero-padded and always required; {id} is also available'),
+  Opt('dl.galleries', 'Downloads', 'Galleries at once', SType.slider, 2.0, min: 1, max: 8, divisions: 7),
+  Opt('dl.pages', 'Downloads', 'Pages at once per gallery', SType.slider, 3.0, min: 1, max: 10, divisions: 9),
+  Opt('dl.retries', 'Downloads', 'Retries per page', SType.slider, 3.0, min: 0, max: 10, divisions: 10),
+  Opt('dl.original', 'Downloads', 'Original images', SType.toggle, false,
+      help: 'When the source offers them. Some sites need an account or count them against a quota'),
+  Opt('dl.autoResume', 'Downloads', 'Resume unfinished downloads on start', SType.toggle, true),
+  Opt('dl.syncFavs', 'Downloads', 'Download new favorites on start', SType.toggle, false,
+      help: 'From every source you are signed in to'),
+  Opt('net.autoPages', 'Network', 'Pages loaded without scrolling', SType.slider, 5.0, min: 1, max: 20, divisions: 19,
+      help: 'Automatic loads stop here until you scroll, to save site requests'),
+  Opt('net.proxy', 'Network', 'HTTP proxy', SType.text, '', help: 'host:port. Empty = system environment'),
+  Opt('net.ua', 'Network', 'User-Agent', SType.text, 'Hon/0.1'),
+  Opt('net.timeout', 'Network', 'Timeout, seconds', SType.slider, 30.0, min: 5, max: 120, divisions: 23),
+  Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, min: 0, max: 4000, divisions: 40,
+      help: '0 disables the disk cache'),
+  Opt('priv.history', 'Privacy', 'Keep reading history', SType.toggle, true),
+  Opt('update.mode', 'Updates', 'New versions', SType.choice, 'auto', choices: {
+    'auto': 'Install automatically',
+    'ask': 'Ask before installing',
+    'notify': 'Only tell me',
+    'off': "Don't check",
+  }, help: 'Automatically: installed when you close Hon (Android: when you leave it). '
+      'Nothing about you or your library is sent'),
+  Opt('update.every', 'Updates', 'Look for new versions', SType.choice, '24',
+      choices: {'0': 'Every time Hon starts', '24': 'Once a day', '168': 'Once a week'}),
+  Opt('update.metered', 'Updates', 'Download updates on mobile data', SType.toggle, false,
+      help: 'Off: wait for Wi-Fi. Checking for a new version always works'),
+  Opt('update.url', 'Updates', 'Update address', SType.text, defaultUpdateUrl,
+      help: 'Where new versions come from: a web address, or a folder with the files of a release. '
+          'Updates are only installed when signed by the Hon developers, so a mirror cannot change them'),
+  Opt('about.whatsNew', 'About', "Show what's new after an update", SType.toggle, true,
+      help: 'Once per update, listing the changes since the version you had'),
+  Opt('about.internal', 'About', 'Show developer notes in the changelog', SType.toggle, false,
+      help: 'Changes that only matter to people working on the app'),
+];
+
+final _byKey = {for (final o in options) o.key: o};
+
+const defaultNav = [
+  'home', 'search', 'favorites', 'library', 'downloads', 'history', 'blacklist', 'settings'
+];
+
+/// Actions and their default keys, written as chords: `Ctrl+Shift+B`, `F5`, `D`.
+const defaultKeys = <String, List<String>>{
+  'next': ['Arrow Right', 'Space', 'Page Down', 'D'],
+  'prev': ['Arrow Left', 'Page Up', 'A'],
+  'first': ['Home'],
+  'last': ['End'],
+  'menu': ['M', 'Enter'],
+  'auto': ['P'],
+  'mode': ['R'],
+  'fullscreen': ['F'],
+  'close': ['Escape'],
+  'app.search': ['Ctrl+K', 'Ctrl+F'],
+  'app.back': ['Alt+Arrow Left'],
+  'app.refresh': ['F5', 'Ctrl+R'],
+  'app.sidebar': ['Ctrl+B'],
+  'app.fullscreen': ['F11'],
+  'app.settings': ['Ctrl+,'],
+  'app.blacklist': ['Ctrl+Shift+B'],
+  'app.selectAll': ['Ctrl+A'],
+  'app.zoomIn': ['Ctrl+=', 'Ctrl++'],
+  'app.zoomOut': ['Ctrl+-'],
+};
+
+class Settings extends ChangeNotifier {
+  final JsonFile? _file;
+  Map<String, dynamic> _v = {};
+  Settings([this._file]);
+
+  Future<void> load() async {
+    final j = await _file?.read();
+    if (j is Map<String, dynamic>) _v = j;
+    // Older versions stored a value even when it was the default.
+    _v.removeWhere((k, v) => _byKey[k] != null && v == _byKey[k]!.def);
+    _cacheRules = null;
+  }
+
+  Future<void> flush() async => _file?.flush();
+
+  dynamic raw(String k) => _v[k];
+  bool isDefault(String k) => !_v.containsKey(k);
+
+  Object _get(String k) {
+    final d = _byKey[k]!.def, v = _v[k];
+    if (v == null) return d;
+    if (d is double && v is num) return v.toDouble();
+    if (d is int && v is num) return v.toInt();
+    if (v.runtimeType == d.runtimeType) return v as Object;
+    return d;
+  }
+
+  bool b(String k) => _get(k) as bool;
+  double d(String k) => _get(k) as double;
+  int i(String k) => (_get(k) as num).round();
+  String s(String k) {
+    final v = _get(k) as String, o = _byKey[k]!;
+    return o.type == SType.choice && !o.choices.containsKey(v) ? o.def as String : v;
+  }
+
+  /// Setting the default value removes the key: the option reads as unchanged
+  /// and follows the default if a later version changes it.
+  void set(String k, Object? v) {
+    final def = _byKey[k]?.def;
+    if (v == null || v == def) { // num compares by value: 200 == 200.0
+      _v.remove(k);
+    } else {
+      _v[k] = v;
+    }
+    _changed();
+  }
+
+  void resetGroup(String g) {
+    for (final o in options.where((o) => o.group == g)) {
+      _v.remove(o.key);
+    }
+    _changed();
+  }
+
+  void resetAll() {
+    _v = {};
+    _changed();
+  }
+
+  void _changed() {
+    _cacheRules = null;
+    _file?.schedule(() => _v);
+    notifyListeners();
+  }
+
+  /// Exports never carry a proxy login (user:pass@host).
+  Map<String, dynamic> export() => {
+        for (final e in _v.entries)
+          e.key: e.key == 'net.proxy' ? '${e.value}'.replaceFirst(RegExp(r'^.*@'), '') : e.value
+      };
+  void import(Map<String, dynamic> m) {
+    _v = Map.of(m);
+    _changed();
+  }
+
+  List<BlRule>? _cacheRules;
+  List<BlRule> get rules => _cacheRules ??= [
+        for (final r in (_v['rules'] as List? ?? [])) if (r is Map) BlRule.fromJson(r)
+      ];
+  set rules(List<BlRule> r) => set('rules', [for (final x in r) x.toJson()]);
+
+  Set<String> get disabledLists => (_v['disabledLists'] as List? ?? []).cast<String>().toSet();
+  set disabledLists(Set<String> s) => set('disabledLists', s.toList());
+
+  List<String> get lists => {'Default', for (final r in rules) r.list}.toList();
+
+  Verdict verdict(dynamic g, String where) {
+    if (where == 'none' || !b('bl.enabled') || !b('bl.$where')) return const Verdict();
+    final v = judge(g, rules, disabledLists);
+    if (v.action == null && v.rule == null && g.accountBlacklisted) {
+      final a = s('bl.account');
+      if (a != 'ignore') return Verdict(BlAction.values.byName(a));
+    }
+    return v;
+  }
+
+  List<String> get nav {
+    final l = (_v['nav'] as List?)?.cast<String>().where(defaultNav.contains).toSet().toList() ??
+        [...defaultNav];
+    // Settings always stays reachable, and the bars need two entries.
+    if (!l.contains('settings')) l.add('settings');
+    if (l.length < 2) l.insert(0, 'home');
+    return l;
+  }
+
+  set nav(List<String> l) => set('nav', l);
+
+  List<FeedTab> get tabs {
+    return [for (final t in (_v['tabs'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
+  }
+
+  set tabs(List<FeedTab> t) => set('tabs', [for (final x in t) x.toJson()]);
+
+  List<FeedTab> get saved =>
+      [for (final t in (_v['savedSearches'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
+  set saved(List<FeedTab> t) => set('savedSearches', [for (final x in t) x.toJson()]);
+
+  List<FeedTab> get recent =>
+      [for (final t in (_v['recentSearches'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
+  set recent(List<FeedTab> t) => set('recentSearches', [for (final x in t) x.toJson()]);
+
+  List<String> keysFor(String action) =>
+      ((_v['keys'] as Map?)?[action] as List?)?.cast<String>() ?? defaultKeys[action]!;
+  void setKeys(String action, List<String>? k) {
+    final m = Map<String, dynamic>.from(_v['keys'] as Map? ?? {});
+    final def = defaultKeys[action];
+    k == null || (def != null && listEquals(k, def)) ? m.remove(action) : m[action] = k;
+    set('keys', m.isEmpty ? null : m);
+  }
+}
+
+class FeedTab {
+  String name, source;
+  SearchQuery query;
+  FeedTab(this.name, this.source, this.query);
+  Map<String, dynamic> toJson() => {'name': name, 'source': source, 'query': query.toJson()};
+  factory FeedTab.fromJson(Map j) => FeedTab('${j['name'] ?? ''}', '${j['source'] ?? ''}',
+      SearchQuery.fromJson(j['query'] as Map? ?? {}));
+}

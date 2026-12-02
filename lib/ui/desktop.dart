@@ -1,0 +1,1061 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app.dart';
+
+
+bool isDesktop(BuildContext c) => switch (app.settings.s('ui.layout')) {
+      'desktop' => true,
+      'touch' => false,
+      _ => defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS,
+    };
+
+/// iOS look for the touch layout: Settings › Appearance › Style.
+bool iosStyle(BuildContext c) =>
+    !isDesktop(c) &&
+    switch (app.settings.s('ui.style')) {
+      'ios' => true,
+      'material' => false,
+      _ => defaultTargetPlatform == TargetPlatform.iOS,
+    };
+
+bool isTablet(BuildContext c) => !isDesktop(c) && MediaQuery.sizeOf(c).shortestSide >= 600;
+
+/// Touch layout with room for a second column, unless the user turned that off.
+bool touchColumns(BuildContext c, double width, {double min = 700}) =>
+    !isDesktop(c) && app.settings.b('ui.columns') && width >= min;
+
+String keyName(LogicalKeyboardKey k) => k.keyLabel == ' ' ? 'Space' : k.keyLabel;
+
+final _modifiers = {
+  LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlRight, LogicalKeyboardKey.shiftLeft,
+  LogicalKeyboardKey.shiftRight, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.altRight,
+  LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.metaRight, LogicalKeyboardKey.altGraph,
+};
+
+bool isModifier(LogicalKeyboardKey k) => _modifiers.contains(k);
+
+/// `Ctrl+Shift+B`, `F5`, `D`.
+String chordOf(KeyEvent e) {
+  final h = HardwareKeyboard.instance;
+  return [
+    if (h.isControlPressed) 'Ctrl',
+    if (h.isAltPressed) 'Alt',
+    if (h.isMetaPressed) 'Super',
+    if (h.isShiftPressed) 'Shift',
+    keyName(e.logicalKey),
+  ].join('+');
+}
+
+bool get typingInField =>
+    FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
+
+/// Native window controls; a no-op where the runner does not provide them.
+class AppWindow {
+  static const _c = MethodChannel('hon/window');
+  static Future<bool> isFullscreen() async {
+    try {
+      return await _c.invokeMethod<bool>('isFullscreen') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  static Future<void> setFullscreen(bool on) async {
+    try {
+      await _c.invokeMethod<void>('setFullscreen', on);
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  static Future<void> keepAwake(bool on) async {
+    try {
+      await _c.invokeMethod<void>('keepAwake', on);
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  static Future<void> toggle() async => setFullscreen(!await isFullscreen());
+}
+
+class Palette {
+  final ColorScheme s;
+  Palette(BuildContext c) : s = Theme.of(c).colorScheme;
+  Color get sidebar => s.surfaceContainerLow;
+  Color get page => s.surface;
+  Color get card => s.surfaceContainer;
+  Color get raised => s.surfaceContainerHighest;
+  Color get border => s.outlineVariant;
+  Color get muted => s.onSurfaceVariant;
+  BorderSide get side => app.settings.b('theme.borders') ? BorderSide(color: border) : BorderSide.none;
+}
+
+/// Header, optional toolbar and body of one screen, instead of an AppBar.
+class Pane extends StatelessWidget {
+  final String title;
+  final String? subtitle;
+  final List<Widget> actions;
+  final Widget? toolbar;
+  final Widget body;
+  final Widget? fab;
+  final VoidCallback? onBack; // touch: shows a back arrow
+  const Pane({super.key, required this.title, this.subtitle, this.actions = const [], this.toolbar, required this.body, this.fab, this.onBack});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+      builder: (_, box) => _Narrow(value: box.maxWidth < 820, child: Builder(builder: (c) => _build(c, box.maxWidth))));
+
+  Widget _build(BuildContext context, double width) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    // Tablets: a large title at the top of a section, as on iPad; pages opened
+    // from it keep the compact bar with a back button.
+    if (isTablet(context) && onBack == null && !Navigator.of(context).canPop()) {
+      return Scaffold(
+        floatingActionButton: fab,
+        body: SafeArea(
+          bottom: false,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 14, 14, 6),
+              child: Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
+                    if (subtitle != null)
+                      Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
+                  ]),
+                ),
+                ...actions,
+              ]),
+            ),
+            if (toolbar != null) Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 10), child: SizedBox(width: double.infinity, child: toolbar)),
+            Expanded(child: body),
+          ]),
+        ),
+      );
+    }
+    if (iosStyle(context) && onBack == null && !Navigator.of(context).canPop()) {
+      return _LargeTitle(title: title, subtitle: subtitle, actions: actions, toolbar: toolbar, body: body, fab: fab);
+    }
+    if (!isDesktop(context)) {
+      return Scaffold(
+        appBar: AppBar(
+          leading: onBack == null ? null : BackButton(onPressed: onBack),
+          title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            if (subtitle != null)
+              Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.muted)),
+          ]),
+          actions: [...actions, const SizedBox(width: 4)],
+        ),
+        floatingActionButton: fab,
+        body: Column(children: [
+          if (toolbar != null) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: SizedBox(width: double.infinity, child: toolbar)),
+          Expanded(child: body),
+        ]),
+      );
+    }
+    final canPop = Navigator.of(context).canPop();
+    return Scaffold(
+      backgroundColor: p.page,
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          constraints: const BoxConstraints(minHeight: 60),
+          padding: EdgeInsets.only(left: canPop ? 8 : 24, right: 16),
+          decoration: BoxDecoration(border: Border(bottom: toolbar == null ? BorderSide(color: p.border) : BorderSide.none)),
+          child: Row(children: [
+            if (canPop) ...[
+              IconButton(
+                  tooltip: 'Back (${app.settings.keysFor('app.back').firstOrNull ?? 'mouse back button'})',
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: () => Navigator.of(context).maybePop()),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+                Flexible(
+                  child: Tooltip(
+                    message: title.length > 60 ? title : '',
+                    child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: text.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                ),
+                if (subtitle != null && !_Narrow.of(context)) ...[
+                  const SizedBox(width: 12),
+                  Flexible(
+                      child: Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: text.bodyMedium?.copyWith(color: p.muted))),
+                ],
+              ]),
+            ),
+            const SizedBox(width: 12),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: width * .6),
+              child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal, reverse: true, child: Row(mainAxisSize: MainAxisSize.min, children: actions)),
+            ),
+            if (fab != null) Padding(padding: const EdgeInsets.only(left: 8), child: fab),
+          ]),
+        ),
+        if (toolbar != null)
+          Container(
+            padding: const EdgeInsets.fromLTRB(24, 0, 16, 12),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.border))),
+            child: toolbar,
+          ),
+        Expanded(child: body),
+      ]),
+    );
+  }
+}
+
+/// iPhone: a large title that shrinks into the bar once the page scrolls, as on iOS.
+class _LargeTitle extends StatefulWidget {
+  final String title;
+  final String? subtitle;
+  final List<Widget> actions;
+  final Widget? toolbar, fab;
+  final Widget body;
+  const _LargeTitle({required this.title, this.subtitle, required this.actions, this.toolbar, required this.body, this.fab});
+  @override
+  State<_LargeTitle> createState() => _LargeTitleState();
+}
+
+class _LargeTitleState extends State<_LargeTitle> {
+  var _small = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final d = app.settings.b('theme.animations') ? const Duration(milliseconds: 200) : Duration.zero;
+    return Scaffold(
+      floatingActionButton: widget.fab,
+      body: SafeArea(
+        bottom: false,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SizedBox(
+            height: 44,
+            child: Stack(children: [
+              Positioned.fill(
+                child: AnimatedOpacity(
+                  duration: d,
+                  opacity: _small ? 1 : 0,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 96),
+                      child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium),
+                    ),
+                  ),
+                ),
+              ),
+              Align(alignment: Alignment.centerRight, child: Row(mainAxisSize: MainAxisSize.min, children: [...widget.actions, const SizedBox(width: 6)])),
+            ]),
+          ),
+          ClipRect(
+            child: AnimatedAlign(
+              duration: d,
+              curve: Curves.easeOut,
+              alignment: Alignment.bottomLeft,
+              heightFactor: _small ? 0 : 1,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: text.headlineMedium?.copyWith(fontSize: 34, fontWeight: FontWeight.w700, height: 1.15)),
+                  if (widget.subtitle != null)
+                    Text(widget.subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
+                ]),
+              ),
+            ),
+          ),
+          if (widget.toolbar != null)
+            Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 10), child: SizedBox(width: double.infinity, child: widget.toolbar)),
+          Expanded(
+            child: NotificationListener<ScrollUpdateNotification>(
+              onNotification: (n) {
+                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                  final small = n.metrics.pixels > 12;
+                  if (small != _small) setState(() => _small = small);
+                }
+                return false;
+              },
+              child: widget.body,
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Tells header buttons to drop their labels in half-screen windows.
+class _Narrow extends InheritedWidget {
+  final bool value;
+  const _Narrow({required this.value, required super.child});
+  static bool of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<_Narrow>()?.value ?? false;
+  @override
+  bool updateShouldNotify(_Narrow old) => old.value != value;
+}
+
+/// Main button of a screen: labelled button on desktop, FAB on touch.
+class PaneButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  const PaneButton(this.icon, this.label, this.onPressed, {super.key});
+  @override
+  Widget build(BuildContext context) => isDesktop(context)
+      ? FilledButton.icon(icon: Icon(icon, size: 18), label: Text(label), onPressed: onPressed)
+      : FloatingActionButton.extended(
+          icon: Icon(icon), label: Text(label), onPressed: onPressed, shape: iosStyle(context) ? const StadiumBorder() : null);
+}
+
+/// Secondary action: icon with label on desktop, icon only on touch.
+class BarAction extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final bool iconOnly;
+  const BarAction(this.icon, this.label, this.onPressed, {super.key, this.iconOnly = false});
+  @override
+  Widget build(BuildContext context) => isDesktop(context) && !iconOnly && !_Narrow.of(context)
+      ? Padding(
+          padding: const EdgeInsets.only(left: 4),
+          child: TextButton.icon(icon: Icon(icon, size: 18), label: Text(label), onPressed: onPressed))
+      : IconButton(tooltip: label, icon: Icon(icon, size: isDesktop(context) ? 20 : 23), onPressed: onPressed);
+}
+
+/// Switch sized for a mouse on desktop.
+class AppSwitch extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  const AppSwitch({super.key, required this.value, this.onChanged});
+  @override
+  Widget build(BuildContext context) => isDesktop(context)
+      ? SizedBox(
+          width: 42, height: 28,
+          child: FittedBox(child: Switch(value: value, onChanged: onChanged, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)))
+      : Switch.adaptive(value: value, onChanged: onChanged, activeTrackColor: Theme.of(context).colorScheme.primary);
+}
+
+class Section extends StatelessWidget {
+  final String? title, help;
+  final Widget? trailing;
+  final List<Widget> children;
+  final EdgeInsets margin;
+  const Section({super.key, this.title, this.help, this.trailing, required this.children, this.margin = const EdgeInsets.only(bottom: 24)});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    return Padding(
+      padding: margin,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (title != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Row(children: [
+              Expanded(child: Text(title!, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+              ?trailing,
+            ]),
+          ),
+        if (help != null)
+          Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text(help!, style: text.bodySmall?.copyWith(color: p.muted))),
+        Material(
+          color: p.card,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: p.side),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final (i, c) in children.indexed) ...[
+              if (i > 0) Divider(height: 1, thickness: 1, color: p.border.withValues(alpha: .6)),
+              c,
+            ],
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Label and help on the left, control on the right (below when narrow).
+class FieldRow extends StatelessWidget {
+  final String title, help;
+  final Widget control;
+  final VoidCallback? onTap;
+  final bool wide; // control fills a fixed column
+  final bool small; // control always stays beside the label
+  const FieldRow({super.key, required this.title, this.help = '', required this.control, this.onTap, this.wide = false, this.small = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final label = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(title, style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+      if (help.isNotEmpty)
+        Padding(padding: const EdgeInsets.only(top: 2), child: Text(help, style: text.bodySmall?.copyWith(color: p.muted))),
+    ]);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: LayoutBuilder(
+          builder: (_, box) => !small && box.maxWidth < 560
+              ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  label,
+                  const SizedBox(height: 6),
+                  wide ? control : Align(alignment: Alignment.centerRight, child: control),
+                ])
+              : Row(children: [
+                  Expanded(child: label),
+                  const SizedBox(width: 16),
+                  wide ? SizedBox(width: 300, child: control) : control,
+                ]),
+        ),
+      ),
+    );
+  }
+}
+
+
+class MenuAct {
+  final IconData? icon;
+  final String label, hint;
+  final VoidCallback? run;
+  final bool divider, danger, header, checked;
+
+  /// Touch: shown as a button at the top of the sheet.
+  final bool quick;
+  const MenuAct(this.label, this.run, {this.icon, this.hint = '', this.danger = false, this.checked = false, this.quick = false})
+      : divider = false,
+        header = false;
+  const MenuAct.divider()
+      : label = '', run = null, icon = null, hint = '', divider = true, danger = false, header = false, checked = false, quick = false;
+  const MenuAct.header(this.label)
+      : run = null, icon = null, hint = '', divider = false, danger = false, header = true, checked = false, quick = false;
+}
+
+List<PopupMenuEntry<MenuAct>> _entries(BuildContext context, List<MenuAct> items) {
+  final p = Palette(context), text = Theme.of(context).textTheme;
+  return [
+    for (final i in items)
+      if (i.divider)
+        const PopupMenuDivider(height: 9)
+      else if (i.header)
+        PopupMenuItem(
+          enabled: false,
+          height: 30,
+          child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 300),
+              child: Text(i.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelMedium?.copyWith(color: p.muted, fontWeight: FontWeight.w700))),
+        )
+      else
+        PopupMenuItem(
+          value: i,
+          enabled: i.run != null,
+          height: 36,
+          child: Row(children: [
+            SizedBox(
+                width: 28,
+                child: i.checked
+                    ? const Icon(Icons.check, size: 18)
+                    : i.icon == null
+                        ? null
+                        : Icon(i.icon, size: 18, color: i.danger ? p.s.error : p.muted)),
+            Flexible(
+                child: Text(i.label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: text.bodyMedium?.copyWith(color: i.run == null ? p.muted : i.danger ? p.s.error : null))),
+            if (i.hint.isNotEmpty) ...[const SizedBox(width: 24), Text(i.hint, style: text.bodySmall?.copyWith(color: p.muted))],
+          ]),
+        ),
+  ];
+}
+
+void haptic() {
+  if (app.settings.b('ui.haptics')) HapticFeedback.mediumImpact();
+}
+
+/// Context menu at the pointer on desktop, bottom sheet on touch. [top] heads
+/// the sheet instead of the first header.
+Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at, Widget? top}) async {
+  if (isDesktop(context)) {
+    final overlay = Overlay.of(context, rootOverlay: true).context.findRenderObject() as RenderBox;
+    final Offset pos;
+    if (at != null) {
+      pos = at;
+    } else {
+      final b = context.findRenderObject() as RenderBox;
+      pos = b.localToGlobal(Offset(0, b.size.height));
+    }
+    final a = await showMenu<MenuAct>(
+      context: context,
+      useRootNavigator: true,
+      position: RelativeRect.fromRect(pos & Size.zero, Offset.zero & overlay.size),
+      constraints: const BoxConstraints(minWidth: 220, maxWidth: 380),
+      items: _entries(context, items),
+    );
+    a?.run?.call();
+    return;
+  }
+  final quick = [for (final i in items) if (i.quick) i];
+  var rows = [for (final i in items) if (!i.quick) i];
+  if (top != null && rows.firstOrNull?.header == true) rows = rows.sublist(1);
+  while (rows.firstOrNull?.divider == true) {
+    rows = rows.sublist(1);
+  }
+  // Tablets, and iPhones like iOS context menus: next to what was touched.
+  if (isTablet(context) || iosStyle(context)) {
+    final a = await _popover(context, at, top, quick, rows);
+    a?.run?.call();
+    return;
+  }
+  final a = await showModalBottomSheet<MenuAct>(
+    context: context,
+    useRootNavigator: true,
+    showDragHandle: true,
+    isScrollControlled: true,
+    useSafeArea: true,
+    constraints: const BoxConstraints(maxWidth: 560),
+    builder: (c) {
+      final p = Palette(c), text = Theme.of(c).textTheme;
+      return SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * .78),
+          child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 8), children: [
+            if (top != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: top),
+            if (quick.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                child: Row(children: [
+                  for (final q in quick)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Material(
+                          color: p.s.surfaceContainerHigh,
+                          borderRadius: BorderRadius.circular(14),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: q.run == null ? null : () => Navigator.pop(c, q),
+                            child: Opacity(
+                              opacity: q.run == null ? .4 : 1,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 2),
+                                child: Column(children: [
+                                  Icon(q.icon, color: p.s.primary),
+                                  const SizedBox(height: 5),
+                                  Text(q.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelMedium),
+                                ]),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ]),
+              ),
+            for (final i in rows)
+              if (i.divider)
+                Divider(height: 13, color: p.border.withValues(alpha: .6))
+              else if (i.header)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                  child: Text(i.label, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                )
+              else
+                ListTile(
+                  minTileHeight: 50,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  leading: i.icon == null ? null : Icon(i.icon, color: i.danger ? p.s.error : p.muted),
+                  title: Text(i.label, style: TextStyle(color: i.danger ? p.s.error : null, fontWeight: i.checked ? FontWeight.w700 : null)),
+                  trailing: i.checked
+                      ? Icon(Icons.check, color: p.s.primary)
+                      : i.hint.isEmpty ? null : Text(i.hint, style: text.bodyMedium?.copyWith(color: p.muted)),
+                  selected: i.checked,
+                  enabled: i.run != null,
+                  onTap: () => Navigator.pop(c, i),
+                ),
+          ]),
+        ),
+      );
+    },
+  );
+  a?.run?.call();
+}
+
+/// Tablets: a menu next to what was touched, like an iPadOS context menu,
+/// instead of a sheet from the bottom of a large screen.
+Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<MenuAct> quick, List<MenuAct> rows) {
+  final Rect anchor;
+  if (at != null && at != Offset.zero) {
+    anchor = at & Size.zero;
+  } else {
+    final b = context.findRenderObject() as RenderBox;
+    anchor = b.localToGlobal(Offset.zero) & b.size;
+  }
+  final animate = app.settings.b('theme.animations');
+  return showGeneralDialog<MenuAct>(
+    context: context,
+    useRootNavigator: true,
+    barrierDismissible: true,
+    barrierLabel: 'Close menu',
+    barrierColor: Colors.black38,
+    transitionDuration: animate ? const Duration(milliseconds: 160) : Duration.zero,
+    transitionBuilder: (c, a, _, child) => FadeTransition(
+      opacity: CurvedAnimation(parent: a, curve: Curves.easeOut),
+      child: ScaleTransition(scale: Tween(begin: .94, end: 1.0).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)), child: child),
+    ),
+    pageBuilder: (c, _, _) {
+      final p = Palette(c), text = Theme.of(c).textTheme;
+      Widget item(MenuAct i) => InkWell(
+            onTap: i.run == null ? null : () => Navigator.pop(c, i),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 46),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Row(children: [
+                  Expanded(
+                    child: Text(i.label,
+                        style: text.bodyLarge?.copyWith(
+                            color: i.run == null ? p.muted : i.danger ? p.s.error : null, fontWeight: i.checked ? FontWeight.w600 : null)),
+                  ),
+                  if (i.hint.isNotEmpty) Padding(padding: const EdgeInsets.only(left: 12), child: Text(i.hint, style: text.bodyMedium?.copyWith(color: p.muted))),
+                  if (i.checked)
+                    Padding(padding: const EdgeInsets.only(left: 12), child: Icon(Icons.check, size: 20, color: p.s.primary))
+                  else if (i.icon != null)
+                    Padding(padding: const EdgeInsets.only(left: 12), child: Icon(i.icon, size: 20, color: i.danger ? p.s.error : p.s.onSurface)),
+                ]),
+              ),
+            ),
+          );
+      final children = <Widget>[];
+      for (final (n, i) in rows.indexed) {
+        if (i.divider) {
+          children.add(Container(height: 7, color: p.s.surfaceContainerLowest.withValues(alpha: .7)));
+        } else if (i.header) {
+          children.add(Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+            child: Text(i.label, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.labelMedium?.copyWith(color: p.muted)),
+          ));
+        } else {
+          if (n > 0 && !rows[n - 1].divider && !rows[n - 1].header) children.add(Divider(height: 1, color: p.border.withValues(alpha: .5)));
+          children.add(item(i));
+        }
+      }
+      final card = Material(
+        color: p.s.surfaceContainerHigh,
+        elevation: 14,
+        shadowColor: Colors.black54,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: math.min(300, MediaQuery.sizeOf(c).width - 24),
+          child: SingleChildScrollView(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+              if (top != null) Padding(padding: const EdgeInsets.all(14), child: top),
+              if (quick.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                  child: Row(children: [
+                    for (final q in quick)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: Material(
+                            color: p.s.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(10),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: q.run == null ? null : () => Navigator.pop(c, q),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 10),
+                                child: Column(children: [
+                                  Icon(q.icon, size: 21, color: p.s.primary),
+                                  const SizedBox(height: 4),
+                                  Text(q.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelMedium),
+                                ]),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
+              if ((top != null || quick.isNotEmpty) && children.isNotEmpty) Container(height: 7, color: p.s.surfaceContainerLowest.withValues(alpha: .7)),
+              ...children,
+            ]),
+          ),
+        ),
+      );
+      return SafeArea(child: CustomSingleChildLayout(delegate: _NextTo(anchor, MediaQuery.paddingOf(c)), child: card));
+    },
+  );
+}
+
+/// Below the anchor if there's room, otherwise above, otherwise beside it.
+class _NextTo extends SingleChildLayoutDelegate {
+  final Rect anchor;
+  final EdgeInsets pad;
+  const _NextTo(this.anchor, this.pad);
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints c) => BoxConstraints.loose(Size(c.maxWidth - 24, c.maxHeight - 24));
+
+  @override
+  Offset getPositionForChild(Size size, Size child) {
+    const gap = 8.0, m = 12.0;
+    final a = anchor.shift(Offset(-pad.left, -pad.top));
+    double clampX(double x) => x.clamp(m, math.max(m, size.width - child.width - m));
+    double clampY(double y) => y.clamp(m, math.max(m, size.height - child.height - m));
+    if (a.bottom + gap + child.height <= size.height - m) return Offset(clampX(a.left), a.bottom + gap);
+    if (a.top - gap - child.height >= m) return Offset(clampX(a.left), a.top - gap - child.height);
+    final right = a.right + gap + child.width <= size.width - m;
+    return Offset(right ? a.right + gap : clampX(a.left - gap - child.width), clampY(a.top));
+  }
+
+  @override
+  bool shouldRelayout(_NextTo old) => old.anchor != anchor || old.pad != pad;
+}
+
+/// Phones: a sheet from the bottom. Tablets: a centered card, like an iPadOS
+/// form sheet, since a bottom sheet stretched over a large screen is hard to reach.
+Future<T?> showPanel<T>(BuildContext context, {required WidgetBuilder builder, double heightFactor = .94, double maxWidth = 680, bool handle = false}) {
+  if (isTablet(context)) {
+    return showDialog<T>(
+      context: context,
+      useRootNavigator: true,
+      builder: (c) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        insetPadding: const EdgeInsets.all(32),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: math.min(maxWidth, 620), maxHeight: math.min(MediaQuery.sizeOf(c).height * .86, 820)),
+          child: builder(c),
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<T>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: handle,
+    constraints: BoxConstraints(maxWidth: maxWidth),
+    builder: (c) => FractionallySizedBox(heightFactor: heightFactor, child: builder(c)),
+  );
+}
+
+/// Button that opens [items] right below itself.
+class MenuButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final String? label;
+  final List<MenuAct> Function() items;
+  final bool pill; // touch: keep the label
+  const MenuButton(this.icon, this.tooltip, this.items, {super.key, this.label, this.pill = false});
+  @override
+  Widget build(BuildContext context) => Builder(
+        builder: (c) => label != null && isDesktop(context)
+            ? Tooltip(
+                message: tooltip,
+                child: TextButton.icon(
+                    icon: Icon(icon, size: 18),
+                    label: Row(mainAxisSize: MainAxisSize.min, children: [Text(label!), const Icon(Icons.arrow_drop_down, size: 18)]),
+                    onPressed: () => showActions(c, items())))
+            : label != null && pill
+                ? PillButton(icon, label!, () => showActions(c, items()), tooltip: tooltip)
+                : IconButton(tooltip: tooltip, icon: Icon(icon, size: isDesktop(context) ? 20 : 23), onPressed: () => showActions(c, items())),
+      );
+}
+
+/// Rounded toolbar button of the touch interface.
+class PillButton extends StatelessWidget {
+  final IconData? icon;
+  final String label;
+  final String? tooltip;
+  final VoidCallback? onPressed;
+  final bool on, menu;
+  const PillButton(this.icon, this.label, this.onPressed, {super.key, this.tooltip, this.on = false, this.menu = true});
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), fg = on ? p.s.onPrimaryContainer : p.s.onSurface;
+    return Tooltip(
+      message: tooltip ?? label,
+      child: Material(
+        color: on ? p.s.primaryContainer : p.s.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: Padding(
+              padding: EdgeInsets.only(left: 12, right: menu ? 6 : 12),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (icon != null) ...[Icon(icon, size: 18, color: on ? fg : p.muted), const SizedBox(width: 8)],
+                Text(label, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: fg)),
+                if (menu) Icon(Icons.arrow_drop_down, size: 20, color: on ? fg : p.muted),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Chips on one line that scrolls sideways on touch, wrapping on desktop.
+class ChipRow extends StatelessWidget {
+  final List<Widget> children;
+  const ChipRow(this.children, {super.key});
+  @override
+  Widget build(BuildContext context) => isDesktop(context)
+      ? Wrap(spacing: 6, runSpacing: 6, children: children)
+      : SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          child: Row(spacing: 8, children: children),
+        );
+}
+
+class SearchBox extends StatelessWidget {
+  final String hint;
+  final ValueChanged<String>? onChanged, onSubmitted;
+  final TextEditingController? controller;
+  final FocusNode? focus;
+  final double width;
+  final Widget? suffix;
+  const SearchBox(this.hint, {super.key, this.onChanged, this.onSubmitted, this.controller, this.focus, this.width = 280, this.suffix});
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: isDesktop(context) ? width : double.infinity),
+        child: TextField(
+          controller: controller,
+          focusNode: focus,
+          onChanged: onChanged,
+          onSubmitted: onSubmitted,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(hintText: hint, prefixIcon: Icon(Icons.search, size: isDesktop(context) ? 18 : 22), suffixIcon: suffix),
+        ),
+      );
+}
+
+const _layouts = {
+  'cover': ('Cover and title', Icons.grid_view), 'overlay': ('Title over cover', Icons.photo),
+  'bare': ('Cover only', Icons.apps), 'list': ('Detailed list', Icons.view_list),
+};
+
+List<MenuAct> layoutActions() => [
+      const MenuAct.divider(),
+      for (final e in _layouts.entries)
+        MenuAct(e.value.$1, () => app.settings.set('grid.layout', e.key), icon: e.value.$2, checked: app.settings.s('grid.layout') == e.key),
+    ];
+
+/// Layout picker and cover-size slider, for every screen with a grid.
+class GridTools extends StatelessWidget {
+  const GridTools({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final s = app.settings;
+    return ListenableBuilder(
+      listenable: s,
+      builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
+        MenuButton(_layouts[s.s('grid.layout')]!.$2, 'Layout', () => layoutActions().sublist(1)),
+        if (isDesktop(context) && !_Narrow.of(context))
+          Tooltip(
+            message: 'Cover size (Ctrl + wheel)',
+            child: SizedBox(
+                width: 120,
+                child: Slider(value: s.d('grid.width').clamp(90, 420), min: 90, max: 420, onChanged: (v) => s.set('grid.width', v))),
+          ),
+      ]),
+    );
+  }
+}
+
+void zoomGrid(int d) =>
+    app.settings.set('grid.width', (app.settings.d('grid.width') + d * 20).clamp(90.0, 420.0));
+
+
+/// Ctrl/Shift multi-selection over an ordered list of keys.
+class Selection extends ChangeNotifier {
+  final keys = <String>{};
+  List<String> order = [];
+  String? _anchor;
+  bool get active => keys.isNotEmpty;
+
+  void toggle(String k) {
+    keys.remove(k) || keys.add(k);
+    _anchor = k;
+    notifyListeners();
+  }
+
+  void extendTo(String k) {
+    final a = order.indexOf(_anchor ?? k), b = order.indexOf(k);
+    if (a < 0 || b < 0) return toggle(k);
+    keys.addAll(order.sublist(math.min(a, b), math.max(a, b) + 1));
+    notifyListeners();
+  }
+
+  void all() {
+    keys
+      ..clear()
+      ..addAll(order);
+    notifyListeners();
+  }
+
+  void clear() {
+    if (keys.isEmpty) return;
+    keys.clear();
+    _anchor = null;
+    notifyListeners();
+  }
+}
+
+/// Shows [bar] while something is selected and handles Ctrl+A / Escape.
+class SelectionScope extends StatefulWidget {
+  final Selection selection;
+  final List<Widget> Function(BuildContext) actions;
+  final Widget child;
+  const SelectionScope({super.key, required this.selection, required this.actions, required this.child});
+  @override
+  State<SelectionScope> createState() => _SelectionScopeState();
+}
+
+class _SelectionScopeState extends State<SelectionScope> {
+  bool _on = false;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_key);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_key);
+    super.dispose();
+  }
+
+  bool _key(KeyEvent e) {
+    if (e is! KeyDownEvent || !mounted || !_on || typingInField) return false;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true) || !rootIsCurrent) return false;
+    if (app.settings.keysFor('app.selectAll').contains(chordOf(e))) {
+      widget.selection.all();
+      return true;
+    }
+    if (e.logicalKey == LogicalKeyboardKey.escape && widget.selection.active) {
+      widget.selection.clear();
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _on = TickerMode.valuesOf(context).enabled;
+    final p = Palette(context);
+    final sel = widget.selection, desk = isDesktop(context);
+    return ListenableBuilder(
+      listenable: sel,
+      builder: (context, child) {
+        final fg = p.s.onPrimaryContainer;
+        final clear = IconButton(tooltip: desk ? 'Clear (Esc)' : 'Clear', icon: Icon(Icons.close, size: desk ? 18 : 23), onPressed: sel.clear);
+        return PopScope(
+          // Back leaves selection mode first.
+          canPop: desk || !sel.active,
+          onPopInvokedWithResult: (didPop, _) => didPop || desk ? null : sel.clear(),
+          child: Column(children: [
+            if (sel.active)
+              Material(
+                color: p.s.primaryContainer,
+                child: IconTheme.merge(
+                  data: IconThemeData(color: desk ? null : fg),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: desk ? 16 : 4, vertical: 4),
+                    child: Row(children: [
+                      if (!desk) clear,
+                      Text('${sel.keys.length} selected', style: TextStyle(fontWeight: FontWeight.w600, color: fg)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal, reverse: !desk, child: Row(children: widget.actions(context))),
+                      ),
+                      if (desk)
+                        TextButton(onPressed: sel.all, child: const Text('Select all'))
+                      else
+                        IconButton(tooltip: 'Select all', icon: const Icon(Icons.select_all), onPressed: sel.all),
+                      if (desk) clear,
+                    ]),
+                  ),
+                ),
+              ),
+            Expanded(child: child!),
+          ]),
+        );
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// Bumped when the current section is tapped again; visible lists go to the top.
+final topSignal = ValueNotifier<int>(0);
+
+/// Touch: false while the user scrolls down, so bars get out of the way.
+final barsShown = ValueNotifier<bool>(true);
+
+/// Brings the bars back. Safe to call while building, when it waits a frame.
+void showBars() {
+  if (barsShown.value) return;
+  if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => barsShown.value = true);
+  } else {
+    barsShown.value = true;
+  }
+}
+
+/// Opening or leaving a page brings the bars back; otherwise a page too short
+/// to scroll would leave them hidden with no way to get them back.
+class ShowBarsOnNavigation extends NavigatorObserver {
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => showBars();
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => showBars();
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => showBars();
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) => showBars();
+}
+
+/// Slides [child] out of the layout while the bars are hidden.
+class HidingBar extends StatelessWidget {
+  final Widget child;
+  final bool top;
+  const HidingBar({super.key, required this.child, this.top = false});
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([barsShown, app.settings]),
+        builder: (context, child) => ClipRect(
+          child: AnimatedAlign(
+            duration: app.settings.b('theme.animations') ? const Duration(milliseconds: 180) : Duration.zero,
+            curve: Curves.easeOut,
+            alignment: top ? Alignment.bottomCenter : Alignment.topCenter,
+            heightFactor: barsShown.value || !app.settings.b('ui.hideBars') ? 1 : 0,
+            child: child,
+          ),
+        ),
+        child: child,
+      );
+}
+
+/// True while no dialog, menu or reader covers the shell.
+bool rootIsCurrent = true;

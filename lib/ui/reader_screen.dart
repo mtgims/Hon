@@ -1,0 +1,898 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app.dart';
+import '../core/models.dart';
+import '../core/settings.dart';
+import '../sources/source.dart';
+import 'desktop.dart';
+import 'settings_screen.dart' show OptTile, readerActions;
+import 'widgets.dart';
+
+const modeNames = {'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous'};
+
+Opt opt(String key) => options.firstWhere((o) => o.key == key);
+
+/// Groups pages into spreads. [coverAlone] keeps page 1 by itself.
+List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone}) {
+  if (!two) return [for (var i = 0; i < n; i++) [i]];
+  final out = <List<int>>[];
+  var i = 0;
+  if (coverAlone && n > 0) {
+    out.add([0]);
+    i = 1;
+  }
+  for (; i < n; i += 2) {
+    out.add([i, if (i + 1 < n) i + 1]);
+  }
+  return out;
+}
+
+class ReaderScreen extends StatefulWidget {
+  final Gallery gallery;
+  final List<File>? files;
+  final int start;
+  const ReaderScreen(this.gallery, {super.key, this.files, this.start = 0});
+  @override
+  State<ReaderScreen> createState() => _ReaderScreenState();
+}
+
+class _ReaderScreenState extends State<ReaderScreen> {
+  late final int count = widget.files?.length ?? widget.gallery.pages;
+  late int page = widget.start.clamp(0, count > 0 ? count - 1 : 0);
+  bool menu = false, zoomed = false, edge = false, ctrl = false, madeFullscreen = false;
+  DateTime lastWheel = DateTime(0);
+
+  final _fingers = <int, Offset>{}; // touches on the page
+  double wz = 1, wx = 0; // zoom and sideways position in continuous mode
+  double? seek; // page under the thumb of the slider
+  String? _lastMode;
+  double _lastW = 0;
+  bool? _sysBars;
+  String _orientation = '';
+  bool? _awake;
+  Offset _tapPos = Offset.zero;
+  Timer? _tapWait;
+
+  bool get bars => menu || edge;
+  Timer? auto;
+  List<List<int>> spreads = [];
+  PageController? pager;
+  final scroll = ScrollController();
+  final heights = <int, double>{}; // measured aspect (h/w) for webtoon
+  double viewW = 0, viewH = 0;
+  final retryTick = <int, int>{};
+
+  String get mode => app.settings.s('reader.mode');
+  bool get webtoon => mode == 'webtoon';
+
+  ImageProvider image(int i) => widget.files != null
+      ? FileImage(widget.files![i])
+      : AppImage('${widget.gallery.key}#$i',
+          (attempt) => (app.sources[widget.gallery.source] ?? (throw SourceException('Source not installed')))
+              .pageUrl(widget.gallery, i, attempt: attempt));
+
+  @override
+  void initState() {
+    super.initState();
+    _system();
+    app.settings.addListener(_system);
+    scroll.addListener(_onScroll);
+    app.history.record(widget.gallery, page);
+    HardwareKeyboard.instance.addHandler(_watchCtrl);
+  }
+
+  /// Applies the user's choices about system bars, rotation and sleep.
+  void _system() {
+    final s = app.settings;
+    final shown = menu || !s.b('reader.fullscreen');
+    if (shown != _sysBars) {
+      _sysBars = shown;
+      SystemChrome.setEnabledSystemUIMode(shown ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky);
+    }
+    if (s.s('reader.orientation') != _orientation) {
+      _orientation = s.s('reader.orientation');
+      SystemChrome.setPreferredOrientations(switch (_orientation) {
+        'portrait' => const [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown],
+        'landscape' => const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
+        _ => const [],
+      });
+    }
+    if (s.b('reader.keepAwake') != _awake) {
+      _awake = s.b('reader.keepAwake');
+      AppWindow.keepAwake(_awake!);
+    }
+  }
+
+  void _setMenu(bool on) {
+    setState(() => menu = on);
+    _system();
+  }
+
+  bool _watchCtrl(KeyEvent _) {
+    final c = HardwareKeyboard.instance.isControlPressed;
+    if (c != ctrl && mounted) setState(() => ctrl = c);
+    return false;
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_watchCtrl);
+    app.settings.removeListener(_system);
+    if (madeFullscreen) AppWindow.setFullscreen(false);
+    if (_awake ?? false) AppWindow.keepAwake(false);
+    if (_orientation != 'auto') SystemChrome.setPreferredOrientations(const []);
+    _tapWait?.cancel();
+    auto?.cancel();
+    pager?.dispose();
+    scroll.dispose();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    super.dispose();
+  }
+
+  void _setPage(int p) {
+    if (p == page || p < 0 || p >= count) return;
+    setState(() => page = p);
+    app.history.record(widget.gallery, p);
+    _preload();
+  }
+
+  void _preload() {
+    final n = app.settings.i('reader.preload');
+    for (var i = page + 1; i <= page + n && i < count; i++) {
+      precacheImage(image(i), context, onError: (_, _) {});
+    }
+  }
+
+  double _extent(int i) =>
+      (viewW * (app.settings.d('reader.maxWidth') / 100) * (heights[i] ?? 1.414) + app.settings.d('reader.gap')) * wz;
+
+  double _offsetOf(int p) {
+    var o = 0.0;
+    for (var i = 0; i < p; i++) {
+      o += _extent(i);
+    }
+    return o;
+  }
+
+  void _onScroll() {
+    if (!webtoon || !scroll.hasClients) return;
+    final mid = scroll.offset + viewH / 2;
+    var o = 0.0;
+    for (var i = 0; i < count; i++) {
+      o += _extent(i);
+      if (o > mid) return _setPage(i);
+    }
+    _setPage(count - 1);
+  }
+
+  void _measured(int i, double ratio) {
+    if (heights[i] == ratio || !mounted) return;
+    final before = _extent(i);
+    setState(() => heights[i] = ratio);
+    // Keep what the user is looking at in place when earlier pages resize.
+    if (webtoon && i < page && scroll.hasClients) {
+      scroll.position.correctBy(_extent(i) - before);
+    }
+  }
+
+  int _spreadOf(int p) {
+    final i = spreads.indexWhere((s) => s.contains(p));
+    return i < 0 ? 0 : i;
+  }
+
+  void goTo(int p) {
+    p = p.clamp(0, count - 1);
+    if (webtoon) {
+      if (scroll.hasClients) scroll.jumpTo(_offsetOf(p).clamp(0, scroll.position.maxScrollExtent));
+      _setPage(p);
+    } else {
+      pager?.jumpToPage(_spreadOf(p));
+    }
+  }
+
+  void step(int d) {
+    final anim = app.settings.b('theme.animations');
+    if (webtoon) {
+      if (!scroll.hasClients) return;
+      final to = (scroll.offset + d * viewH * .85).clamp(0.0, scroll.position.maxScrollExtent);
+      anim
+          ? scroll.animateTo(to, duration: const Duration(milliseconds: 220), curve: Curves.easeOut)
+          : scroll.jumpTo(to);
+      return;
+    }
+    final i = _spreadOf(page) + d;
+    if (i < 0 || i >= spreads.length) {
+      if (d > 0) {
+        auto?.cancel();
+        auto = null;
+        _setMenu(true);
+      }
+      return;
+    }
+    anim
+        ? pager?.animateToPage(i, duration: const Duration(milliseconds: 200), curve: Curves.easeOut)
+        : pager?.jumpToPage(i);
+  }
+
+  void act(String a) {
+    switch (a) {
+      case 'next':
+        step(1);
+      case 'prev':
+        step(-1);
+      case 'first':
+        goTo(0);
+      case 'last':
+        goTo(count - 1);
+      case 'menu':
+        _setMenu(!menu);
+      case 'auto':
+        _toggleAuto();
+      case 'mode':
+        const modes = ['ltr', 'rtl', 'vertical', 'webtoon'];
+        _setMode(modes[(modes.indexOf(mode) + 1) % modes.length]);
+      case 'fullscreen':
+        _fullscreen();
+      case 'close':
+        Navigator.maybePop(context);
+    }
+  }
+
+  Future<void> _fullscreen() async {
+    final on = !await AppWindow.isFullscreen();
+    madeFullscreen = on;
+    await AppWindow.setFullscreen(on);
+  }
+
+  /// Mouse wheel turns pages; Ctrl + wheel is left to the zoom viewer.
+  void _wheel(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent || ctrl || zoomed || webtoon) return;
+    if (app.settings.s('reader.wheel') != 'page' || app.settings.s('reader.fit') != 'contain') return;
+    final d = e.scrollDelta.dy.abs() >= e.scrollDelta.dx.abs() ? e.scrollDelta.dy : e.scrollDelta.dx;
+    final now = DateTime.now();
+    if (d == 0 || now.difference(lastWheel).inMilliseconds < 160) return;
+    lastWheel = now;
+    step(d > 0 ? 1 : -1);
+  }
+
+  void _hover(PointerHoverEvent e) {
+    if (!isDesktop(context) || !app.settings.b('reader.hoverMenu')) return;
+    final y = e.localPosition.dy;
+    // Wider zone once shown, so the bars do not flicker at their border.
+    final z = edge ? 90.0 : 36.0;
+    final n = y < z || y > viewH - z;
+    if (n != edge) setState(() => edge = n);
+  }
+
+  void _toggleAuto() {
+    setState(() {
+      if (auto != null) {
+        auto!.cancel();
+        auto = null;
+      } else {
+        auto = Timer.periodic(Duration(seconds: app.settings.i('reader.autoSeconds')), (_) => step(1));
+        menu = false;
+      }
+    });
+    _system();
+  }
+
+  void _setMode(String m) {
+    final keep = page;
+    app.settings.set('reader.mode', m);
+    pager?.dispose();
+    pager = null;
+    setState(() => zoomed = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? goTo(keep) : null);
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    final vol = app.settings.s('reader.volumeKeys');
+    final up = e.logicalKey == LogicalKeyboardKey.audioVolumeUp, down = e.logicalKey == LogicalKeyboardKey.audioVolumeDown;
+    if (vol != 'off' && (up || down)) {
+      if (e is! KeyUpEvent) step((vol == 'up') == up ? 1 : -1);
+      return KeyEventResult.handled;
+    }
+    if (e is KeyUpEvent) return KeyEventResult.ignored;
+    if (isModifier(e.logicalKey)) return KeyEventResult.ignored;
+    final name = chordOf(e);
+    for (final a in readerActions.keys) {
+      if (app.settings.keysFor(a).contains(name)) {
+        // In right-to-left mode the physical arrows follow the page flow.
+        var run = a;
+        if (mode == 'rtl' && name.startsWith('Arrow ')) {
+          run = switch (a) { 'next' when name == 'Arrow Right' => 'prev', 'prev' when name == 'Arrow Left' => 'next', _ => a };
+        }
+        act(run);
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  String _actionAt(Offset p) {
+    final s = app.settings, f = p.dx / viewW, z = s.d('reader.tapZone') / 100;
+    return s.s(f < z ? 'reader.tapLeft' : f > 1 - z ? 'reader.tapRight' : 'reader.tapCenter');
+  }
+
+  // A page enlarged by touch is being moved around, not turned.
+  void _tap(TapUpDetails d) => act(zoomed && !isDesktop(context) ? 'menu' : _actionAt(d.localPosition));
+
+  void _fingerDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch) return;
+    _fingers[e.pointer] = e.localPosition;
+    // Two fingers never scroll or turn pages.
+    if (_fingers.length == 2) setState(() {});
+  }
+
+  void _fingerUp(PointerEvent e) {
+    if (_fingers.remove(e.pointer) == null || _fingers.length != 1) return;
+    if (webtoon && wz < 1.06) _zoomTo(1, Offset(viewW / 2, viewH / 2));
+    setState(() {});
+  }
+
+  void _fingerMove(PointerMoveEvent e) {
+    final old = _fingers[e.pointer];
+    if (old == null) return;
+    if (!webtoon) {
+      _fingers[e.pointer] = e.localPosition;
+      return;
+    }
+    if (_fingers.length == 1) {
+      _fingers[e.pointer] = e.localPosition;
+      if (wz > 1) setState(() => wx = (wx + e.localPosition.dx - old.dx).clamp(viewW - viewW * wz, 0));
+      return;
+    }
+    final other = _fingers.entries.firstWhere((f) => f.key != e.pointer).value;
+    final before = (old - other).distance, now = (e.localPosition - other).distance;
+    final midOld = (old + other) / 2, mid = (e.localPosition + other) / 2;
+    _fingers[e.pointer] = e.localPosition;
+    if (before > 1) _zoomTo(wz * now / before, midOld, move: mid - midOld);
+  }
+
+  /// Continuous mode: zoom that keeps [focal] under the fingers.
+  void _zoomTo(double z, Offset focal, {Offset move = Offset.zero}) {
+    if (!scroll.hasClients) return;
+    z = z.clamp(1.0, 6.0);
+    final k = z / wz;
+    final y = (scroll.offset + focal.dy) * k - focal.dy - move.dy;
+    setState(() {
+      wx = ((wx - focal.dx) * k + focal.dx + move.dx).clamp(math.min(0.0, viewW - viewW * z), 0.0);
+      wz = z;
+      zoomed = z > 1.01;
+    });
+    scroll.position.correctPixels(math.max(0, y));
+  }
+
+  /// Continuous mode: a tap acts at once on the sides; in the middle it waits
+  /// to see whether it is a double-tap.
+  void _stripTap(TapUpDetails d) {
+    final level = app.settings.d('reader.doubleTapZoom');
+    if (isDesktop(context) || level <= 1) return _tap(d);
+    final waits = zoomed || !app.settings.b('reader.fastTaps') || _actionAt(d.localPosition) == 'menu';
+    final twice = waits && (_tapWait?.isActive ?? false) && (d.localPosition - _tapPos).distance < kDoubleTapSlop;
+    _tapPos = d.localPosition;
+    _tapWait?.cancel();
+    if (twice) return _zoomTo(zoomed ? 1 : level, d.localPosition);
+    if (!waits) return _tap(d);
+    _tapWait = Timer(doubleTapWindow, () => mounted ? _tap(d) : null);
+  }
+
+  Widget _img(int i, BoxFit fit, {double? w, double? h}) => _PageImage(
+        key: ValueKey('$i-${retryTick[i] ?? 0}'),
+        provider: image(i),
+        fit: fit,
+        width: w,
+        height: h,
+        label: '${i + 1}',
+        onSize: (r) => _measured(i, r),
+        onRetry: () => setState(() => retryTick[i] = (retryTick[i] ?? 0) + 1),
+      );
+
+  Widget _spread(List<int> s) {
+    final fit = app.settings.s('reader.fit');
+    final order = mode == 'rtl' ? s.reversed.toList() : s;
+    if (fit != 'contain' && s.length == 1) {
+      return switch (fit) {
+        'width' => Center(child: SingleChildScrollView(child: _img(s[0], BoxFit.fitWidth, w: viewW))),
+        'height' => Center(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: _img(s[0], BoxFit.fitHeight, h: viewH))),
+        _ => Center(child: SingleChildScrollView(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: _img(s[0], BoxFit.none)))),
+      };
+    }
+    return _Zoom(
+      level: app.settings.d('reader.doubleTapZoom'),
+      wheel: ctrl || app.settings.s('reader.wheel') == 'zoom',
+      onZoom: (z) => zoomed == z ? null : setState(() => zoomed = z),
+      onTap: _tap,
+      // With a mouse, clicks act at once. Double-click zooms only where a click
+      // toggles the bars, so quick page turns never zoom.
+      fast: isDesktop(context) || app.settings.b('reader.fastTaps') ? (p) => _actionAt(p) == 'menu' : null,
+      wait: !isDesktop(context),
+      child: Row(children: [
+        for (final i in order)
+          Expanded(
+            child: Align(
+              alignment: s.length == 1
+                  ? Alignment.center
+                  : i == order.first ? Alignment.centerRight : Alignment.centerLeft,
+              child: SizedBox.expand(child: _img(i, BoxFit.contain)),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  bool _two(Size view) => switch (app.settings.s('reader.double')) {
+        'always' => true,
+        'landscape' => view.width > view.height,
+        'tablet' => view.width > view.height && isTablet(context),
+        _ => false,
+      };
+
+  Widget _content() {
+    final s = app.settings;
+    if (mode != _lastMode) {
+      // Also reached when the mode changes in the settings sheet.
+      if (_lastMode != null) {
+        pager?.dispose();
+        pager = null;
+        wz = 1;
+        wx = 0;
+        zoomed = false;
+      }
+      _lastMode = mode;
+    }
+    if (webtoon) {
+      final w = viewW * s.d('reader.maxWidth') / 100 * wz;
+      final strip = ListView.builder(
+          controller: scroll,
+          physics: _fingers.length > 1 ? const NeverScrollableScrollPhysics() : null,
+          itemCount: count,
+          itemExtentBuilder: (i, _) => i < count ? _extent(i) : null,
+          itemBuilder: (_, i) => Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(width: w, height: _extent(i) - s.d('reader.gap') * wz, child: _img(i, BoxFit.fill)),
+          ),
+        );
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: _stripTap,
+        child: ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            minWidth: viewW * wz,
+            maxWidth: viewW * wz,
+            child: Transform.translate(offset: Offset(wx, 0), child: strip),
+          ),
+        ),
+      );
+    }
+    final two = _two(Size(viewW, viewH));
+    final next = buildSpreads(count, two: two, coverAlone: s.b('reader.coverAlone'));
+    if (next.length != spreads.length) {
+      spreads = next;
+      pager?.dispose();
+      pager = null;
+    }
+    pager ??= PageController(initialPage: _spreadOf(page));
+    final pv = PageView.builder(
+      key: ValueKey('$mode-${spreads.length}'),
+      controller: pager,
+      scrollDirection: mode == 'vertical' ? Axis.vertical : Axis.horizontal,
+      reverse: mode == 'rtl',
+      physics: zoomed || ctrl || _fingers.length > 1 || (mode == 'vertical' && s.s('reader.wheel') == 'page' && isDesktop(context))
+          ? const NeverScrollableScrollPhysics()
+          : null,
+      itemCount: spreads.length,
+      onPageChanged: (i) => _setPage(spreads[i].first),
+      itemBuilder: (_, i) => _spread(spreads[i]),
+    );
+    final zoomable = s.s('reader.fit') == 'contain' || two;
+    return zoomable
+        ? pv
+        : GestureDetector(behavior: HitTestBehavior.opaque, onTapUp: _tap, child: pv);
+  }
+
+  List<Widget> _touchBars(BuildContext context) {
+    final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme;
+    final bg = p.s.surface.withValues(alpha: .95);
+    final shown = (seek ?? page.toDouble()).round();
+    Widget tool(IconData i, String label, VoidCallback? f, {bool on = false}) => Expanded(
+          child: InkWell(
+            onTap: f,
+            child: Opacity(
+              opacity: f == null ? .35 : 1,
+              child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(i, size: 23, color: on ? p.s.primary : p.s.onSurface),
+                const SizedBox(height: 4),
+                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: text.labelSmall?.copyWith(color: on ? p.s.primary : p.muted)),
+              ]),
+            ),
+            ),
+          ),
+        );
+    void choose(String key, {void Function(String)? set}) {
+      final o = opt(key);
+      showActions(context, [
+        MenuAct.header(o.title),
+        for (final e in o.choices.entries)
+          MenuAct(e.value, () => (set ?? (v) => s.set(key, v))(e.key), checked: s.s(key) == e.key),
+      ]);
+    }
+
+    return [
+      Positioned(
+        top: 0, left: 0, right: 0,
+        child: Material(
+          color: bg,
+          child: SafeArea(
+            bottom: false,
+            child: SizedBox(
+              height: 56,
+              child: Row(children: [
+                const BackButton(),
+                Expanded(
+                    child: Text(displayName, maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.25))),
+                IconButton(tooltip: 'Reader settings', icon: const Icon(Icons.tune), onPressed: _sheet),
+                const SizedBox(width: 4),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        bottom: 0, left: 0, right: 0,
+        child: Material(
+          color: bg,
+          child: SafeArea(
+            top: false,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Directionality(
+                textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  child: Row(children: [
+                    SizedBox(width: 34, child: Text('${shown + 1}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700))),
+                    Expanded(
+                      // Pages load when the thumb is released, not on the way.
+                      child: Slider(
+                        value: shown.toDouble(),
+                        max: count > 1 ? (count - 1).toDouble() : 1,
+                        divisions: count > 1 ? count - 1 : 1,
+                        label: '${shown + 1}',
+                        onChanged: count < 2 ? null : (v) => setState(() => seek = v),
+                        onChangeEnd: (v) {
+                          setState(() => seek = null);
+                          goTo(v.round());
+                        },
+                      ),
+                    ),
+                    SizedBox(width: 34, child: Text('$count', textAlign: TextAlign.center, style: TextStyle(color: p.muted))),
+                  ]),
+                ),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Row(children: [
+                  tool(Icons.auto_stories_outlined, modeNames[mode]!, () => choose('reader.mode', set: _setMode)),
+                  tool(Icons.fit_screen_outlined, webtoon ? 'Fit' : opt('reader.fit').choices[s.s('reader.fit')]!, webtoon ? null : () => choose('reader.fit')),
+                  tool(Icons.menu_book_outlined, _two(MediaQuery.sizeOf(context)) ? 'Two pages' : 'One page', webtoon ? null : () => choose('reader.double')),
+                  tool(
+                      switch (s.s('reader.orientation')) {
+                        'portrait' => Icons.stay_current_portrait,
+                        'landscape' => Icons.stay_current_landscape,
+                        _ => Icons.screen_rotation_outlined,
+                      },
+                      'Rotation',
+                      () => choose('reader.orientation'),
+                      on: s.s('reader.orientation') != 'auto'),
+                  tool(auto == null ? Icons.play_arrow : Icons.pause, auto == null ? 'Auto' : 'Stop', _toggleAuto, on: auto != null),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  String get displayName =>
+      app.settings.s('grid.titleLang') == 'alt' && widget.gallery.titleAlt.isNotEmpty ? widget.gallery.titleAlt : widget.gallery.title;
+
+  /// Every reader option over the page, applied as it changes.
+  void _sheet() => showPanel<void>(
+        context,
+        heightFactor: .62,
+        maxWidth: 640,
+        handle: true,
+        builder: (c) => Padding(
+          padding: EdgeInsets.only(top: isTablet(c) ? 16 : 0),
+          child: ListenableBuilder(
+            listenable: app.settings,
+            builder: (c, _) => ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+              Section(title: 'Reader settings', margin: EdgeInsets.zero, children: [
+                for (final o in options)
+                  if (o.group == 'Reader' && o.ui != 'desktop') OptTile(o, key: ValueKey(o.key)),
+              ]),
+            ]),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    if (count == 0) {
+      return Scaffold(appBar: AppBar(), body: const EmptyState(Icons.image_not_supported, 'No pages'));
+    }
+    return ListenableBuilder(
+      listenable: app.settings,
+      builder: (context, _) => Scaffold(
+        backgroundColor: Color(app.settings.i('reader.background')),
+        body: Focus(
+          autofocus: true,
+          onKeyEvent: _key,
+          child: LayoutBuilder(builder: (context, box) {
+            viewW = box.maxWidth;
+            viewH = box.maxHeight;
+            final turned = webtoon && _lastW > 0 && _lastW != viewW;
+            _lastW = viewW;
+            if (webtoon && page > 0 && (!scroll.hasClients || turned)) {
+              final page = this.page;
+              WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? goTo(page) : null);
+            }
+            return MouseRegion(onHover: _hover, child: Listener(onPointerSignal: _wheel, child: Stack(children: [
+              Positioned.fill(
+                child: Listener(
+                  onPointerDown: _fingerDown,
+                  onPointerMove: _fingerMove,
+                  onPointerUp: _fingerUp,
+                  onPointerCancel: _fingerUp,
+                  child: _content(),
+                ),
+              ),
+              if (app.settings.b('reader.pageNumber') && !bars)
+                Positioned(
+                  bottom: 6, left: 0, right: 0,
+                  child: IgnorePointer(
+                    child: Text('${page + 1} / $count',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 4), Shadow(blurRadius: 4)])),
+                  ),
+                ),
+              if (bars && !isDesktop(context)) ..._touchBars(context),
+              if (bars && isDesktop(context)) ...[
+                Positioned(
+                  top: 0, left: 0, right: 0,
+                  child: Material(
+                    color: Theme.of(context).colorScheme.surface.withValues(alpha: .94),
+                    child: SafeArea(
+                      bottom: false,
+                      child: Row(children: [
+                        const BackButton(),
+                        Expanded(child: Text(widget.gallery.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+                        MenuButton(Icons.auto_stories_outlined, 'Reading mode', label: modeNames[mode], () => [
+                              for (final e in modeNames.entries) MenuAct(e.value, () => _setMode(e.key), checked: mode == e.key),
+                            ]),
+                        MenuButton(Icons.fit_screen_outlined, 'Page fit', label: 'Fit', () => [
+                              for (final e in opt('reader.fit').choices.entries)
+                                MenuAct(e.value, () => app.settings.set('reader.fit', e.key), checked: app.settings.s('reader.fit') == e.key),
+                            ]),
+                        MenuButton(Icons.chrome_reader_mode_outlined, 'Two pages', label: 'Pages', () => [
+                              for (final e in opt('reader.double').choices.entries)
+                                MenuAct(e.value, () => app.settings.set('reader.double', e.key), checked: app.settings.s('reader.double') == e.key),
+                            ]),
+                        IconButton(
+                            tooltip: auto == null ? 'Start auto-advance' : 'Stop auto-advance',
+                            icon: Icon(auto == null ? Icons.play_arrow : Icons.pause),
+                            onPressed: _toggleAuto),
+                        if (isDesktop(context))
+                          IconButton(tooltip: 'Full screen (F)', icon: const Icon(Icons.fullscreen), onPressed: _fullscreen),
+                        const SizedBox(width: 8),
+                      ]),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  bottom: 0, left: 0, right: 0,
+                  child: Material(
+                    color: Theme.of(context).colorScheme.surface.withValues(alpha: .94),
+                    child: SafeArea(
+                      top: false,
+                      child: Row(children: [
+                        const SizedBox(width: 8),
+                        IconButton(tooltip: 'Previous', icon: const Icon(Icons.chevron_left), onPressed: () => step(mode == 'rtl' ? 1 : -1)),
+                        Text('${page + 1} / $count', style: const TextStyle(fontWeight: FontWeight.w600)),
+                        IconButton(tooltip: 'Next', icon: const Icon(Icons.chevron_right), onPressed: () => step(mode == 'rtl' ? -1 : 1)),
+                        Expanded(
+                          child: Directionality(
+                            textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
+                            child: Slider(
+                              value: page.toDouble(),
+                              max: count > 1 ? (count - 1).toDouble() : 1,
+                              divisions: count > 1 ? count - 1 : 1,
+                              label: '${page + 1}',
+                              onChanged: (v) => goTo(v.round()),
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ),
+              ],
+            ])));
+          }),
+        ),
+      ),
+    );
+  }
+}
+
+class _PageImage extends StatefulWidget {
+  final ImageProvider provider;
+  final BoxFit fit;
+  final double? width, height;
+  final String label;
+  final void Function(double ratio) onSize;
+  final VoidCallback onRetry;
+  const _PageImage({super.key, required this.provider, required this.fit, this.width, this.height, required this.label, required this.onSize, required this.onRetry});
+  @override
+  State<_PageImage> createState() => _PageImageState();
+}
+
+class _PageImageState extends State<_PageImage> {
+  ImageStream? _stream;
+  late final _listener = ImageStreamListener((i, _) {
+    final r = i.image.height / i.image.width;
+    i.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? widget.onSize(r) : null);
+  }, onError: (_, _) {});
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _stream?.removeListener(_listener);
+    _stream = widget.provider.resolve(createLocalImageConfiguration(context))..addListener(_listener);
+  }
+
+  @override
+  void dispose() {
+    _stream?.removeListener(_listener);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Image(
+        image: widget.provider,
+        fit: widget.fit,
+        width: widget.width,
+        height: widget.height,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        frameBuilder: (_, child, frame, sync) => frame != null || sync
+            ? child
+            : Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(40),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: 10),
+                    Text(widget.label, style: const TextStyle(color: Colors.grey)),
+                  ]),
+                ),
+              ),
+        errorBuilder: (_, e, _) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('Page ${widget.label}: $e', textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+              const SizedBox(height: 8),
+              FilledButton.tonal(onPressed: widget.onRetry, child: const Text('Retry')),
+            ]),
+          ),
+        ),
+      );
+}
+
+/// How long a tap waits to become a double-tap.
+const doubleTapWindow = Duration(milliseconds: 260);
+
+class _Zoom extends StatefulWidget {
+  final Widget child;
+  final double level;
+  final bool wheel;
+  final void Function(bool) onZoom;
+  final void Function(TapUpDetails) onTap;
+  final bool Function(Offset)? fast; // where a double click zooms
+  final bool wait; // there, hold the tap back until it cannot become one
+  const _Zoom({this.fast, this.wait = false, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
+  @override
+  State<_Zoom> createState() => _ZoomState();
+}
+
+class _ZoomState extends State<_Zoom> {
+  final t = TransformationController();
+  Offset at = Offset.zero;
+  bool z = false;
+
+  @override
+  void initState() {
+    super.initState();
+    t.addListener(() {
+      final n = t.value.getMaxScaleOnAxis() > 1.01;
+      if (n != z) {
+        setState(() => z = n);
+        widget.onZoom(n);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    pending?.cancel();
+    t.dispose();
+    super.dispose();
+  }
+
+  DateTime lastTap = DateTime(0);
+  Timer? pending;
+
+  void _fastTap(TapUpDetails d) {
+    if (widget.wait) {
+      final waits = widget.level > 1 && (z || widget.fast!(d.localPosition));
+      final twice = waits && (pending?.isActive ?? false) && (d.localPosition - at).distance < kDoubleTapSlop;
+      at = d.localPosition;
+      pending?.cancel();
+      if (twice) return _double();
+      if (!waits) return widget.onTap(d);
+      pending = Timer(doubleTapWindow, () => mounted ? widget.onTap(d) : null);
+      return;
+    }
+    final now = DateTime.now();
+    final twice = widget.level > 1 &&
+        widget.fast!(d.localPosition) &&
+        now.difference(lastTap) < kDoubleTapTimeout &&
+        (d.localPosition - at).distance < kDoubleTapSlop;
+    lastTap = twice ? DateTime(0) : now;
+    at = d.localPosition;
+    if (twice) _double();
+    widget.onTap(d); // a second toggle puts the bars back as they were
+  }
+
+  void _double() {
+    if (z) {
+      t.value = Matrix4.identity();
+      return;
+    }
+    final l = widget.level;
+    t.value = Matrix4.identity()
+      ..translateByDouble(-at.dx * (l - 1), -at.dy * (l - 1), 0, 1)
+      ..scaleByDouble(l, l, l, 1);
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: widget.fast != null ? _fastTap : widget.onTap,
+        onDoubleTapDown: widget.level > 1 && widget.fast == null ? (d) => at = d.localPosition : null,
+        onDoubleTap: widget.level > 1 && widget.fast == null ? _double : null,
+        child: InteractiveViewer(
+          transformationController: t,
+          maxScale: 8,
+          // A huge factor makes the wheel a no-op while pinch still works.
+          scaleFactor: widget.wheel ? 300 : 1e12,
+          panEnabled: z,
+          child: widget.child,
+        ),
+      );
+}

@@ -1,0 +1,265 @@
+<p align="center">
+  <img src="docs/logo/icon.svg" width="112" height="112" alt="Hon logo: an open book whose pages form a heart">
+</p>
+
+<h1 align="center">Hon</h1>
+
+<p align="center">
+  A reader for your manga and comics library that leaves every choice to you.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue"></a>
+  <img alt="Platforms: Android, Linux, Windows, iOS" src="https://img.shields.io/badge/platforms-Android%20%7C%20Linux%20%7C%20Windows%20%7C%20iOS-informational">
+  <img alt="Built with Flutter" src="https://img.shields.io/badge/built%20with-Flutter-02569B">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#building-from-source">Building</a> ·
+  <a href="#contributing">Contributing</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/desktop-library.png" alt="Hon's Library in the desktop layout, with a grid of gallery covers" width="880">
+</p>
+
+---
+
+Hon reads manga, comics and image galleries, and keeps your library as ordinary files on your own disk. It ships with no built-in sources: it reads the folders and CBZ archives you already have, and sites will come as extensions you choose to install. It is built on three rules:
+
+- **You decide what is filtered.** The app ships with no blacklist, no hidden filter and no remote list. You see everything, minus the rules you write yourself, and every rule can be edited or switched off.
+- **Everything can be customized.** Every setting is searchable, can be reset on its own, and is included when you export your configuration.
+- **Your data stays local.** Downloads are plain folders or CBZ archives with a readable `info.json`. There is no telemetry, no Hon account and no server.
+
+## Install
+
+Downloads are on the [Releases](https://github.com/mtgims/hon/releases) page. What changed in each version is in the [changelog](CHANGELOG.md), which the app also shows under Settings › About.
+
+### Android
+
+Requires Android 7.0 or later. Download one APK:
+
+| File | For |
+|---|---|
+| `hon-android-arm64-v8a.apk` | Almost every phone from the last several years |
+| `hon-android-armeabi-v7a.apk` | Older 32-bit phones |
+| `hon-android-x86_64.apk` | Chromebooks and emulators |
+
+Allow your browser or file manager to install apps when Android asks. The app updates itself (see [Updates](#updates)); [Obtainium](https://github.com/ImranR98/Obtainium) works too, if you prefer it.
+
+### Linux
+
+Two downloads with the same app:
+
+- **AppImage** (`hon-linux-x64.AppImage`): one file. Make it executable and run it:
+
+  ```sh
+  chmod +x hon-linux-x64.AppImage
+  ./hon-linux-x64.AppImage
+  ```
+
+- **Tarball** (`hon-linux-x64.tar.gz`): a folder.
+
+  ```sh
+  tar -xzf hon-linux-x64.tar.gz
+  ./hon/hon
+  ```
+
+Keep the AppImage or the `hon` folder somewhere you can write to (for example `~/Applications`), so the app can update itself.
+
+Needs GTK 3. Logins are stored in your desktop's keyring (GNOME Keyring, KWallet or another Secret Service). Without one, the app still works, but logins last only until you close it.
+
+On Wayland with an NVIDIA card, the app runs through XWayland by default. If the window flickers, try another option in Settings › Appearance › Linux display mode.
+
+### Windows
+
+Windows 10 or 11, 64-bit. Two downloads with the same app:
+
+- **Installer** (`hon-windows-x64-setup.exe`): installs for your user only, without administrator rights, with a Start menu entry and an uninstaller. Settings stay in `%APPDATA%\Hon`, the library in `Documents\Hon`.
+- **Portable** (`hon-windows-x64.zip`): unzip anywhere you can write to, even a USB drive, and run `Hon\hon.exe`. Settings, cache and library stay in `Hon\userdata`, so the whole folder moves together.
+
+The files aren't signed with a paid certificate, so Windows SmartScreen may warn the first time: choose *More info*, then *Run anyway*. Logins are stored in Windows Credential Manager, on this computer only.
+
+### iOS
+
+`hon-ios.ipa` is unsigned: install it with a sideloading tool such as [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io), which sign it with your own Apple ID. Your library shows up in the Files app under *On My iPhone › Hon*. iOS doesn't let a sideloaded app replace itself, so Hon tells you when a new version is out and you install it the same way.
+
+### Other platforms
+
+A macOS project is included, but it has not been built or tested yet. Reports and fixes are welcome.
+
+### Verifying a download
+
+Each release includes a `SHA256SUMS` file:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+Every APK is signed with the same key; its SHA-256 certificate fingerprint will be listed here with the first release. Check it with `apksigner verify --print-certs <file>.apk` or `keytool -printcert -jarfile <file>.apk`. Android also refuses an update signed with a different key.
+
+### Updates
+
+Every download except iOS looks for a new version once a day and installs it by itself. Settings › Updates changes that: install automatically, ask first, only tell you, or never check, and how often to look.
+
+- **Linux:** the new version is downloaded in the background and replaces the `hon` folder when you close the app (or right away with *Restart now*). The previous version is kept next to it as `.hon.previous`: to go back, close the app and rename that folder to `hon`.
+- **AppImage:** the new file replaces the old one right away and runs from the next start. The old one is kept as `.hon-linux-x64.AppImage.previous` (or whatever you named it); rename it back to go back.
+- **Windows:** the installer version runs the new installer silently when you close the app. The portable version replaces its folder when you close the app, keeps `userdata`, and leaves the previous version next to it as a hidden `.Hon.previous` folder.
+- **iOS:** you are told about a new version, with a link to the download.
+- **Android:** the update is installed when you leave the app. The first time, Android asks you to allow Hon to install apps; from Android 12 on, later updates need no confirmation. Downloads wait for Wi-Fi unless you allow mobile data.
+
+Every release is described by `update.json`, signed with the developers' Ed25519 key, and the app installs nothing that doesn't match that signature. Updates come from this repository's releases by default. If it ever moves, point Settings › Updates › Update address at a mirror: a mirror can serve the files but cannot change them. The update check asks only for that one file; nothing about you or your library is sent. Builds made from source don't update themselves.
+
+## Features
+
+| Area | What you can do |
+|---|---|
+| **Library** | Reads folders of images and CBZ archives, with a readable `info.json` for titles and tags. Search it, sort it, and pick up where you left off |
+| **Blacklists** | Match tags, titles, uploaders, categories, languages, artists, groups, parodies, characters, page counts, ratings, favorite counts or single galleries. Exact text, contains, wildcard or regular expression. Hide, blur, dim or always allow. Separate lists, each applied where you choose. Import and export as text |
+| **Reader** | Left to right, right to left, vertical and continuous scrolling. Two-page spreads, fit and zoom modes, configurable tap zones, keyboard shortcuts, background color, preloading and auto-advance |
+| **Interface** | A desktop layout with a sidebar, context menus and rebindable shortcuts, and a touch layout with bottom bars, sheets and gestures. Theme, accent color, text size, grid layout, badges and the order of every section |
+| **Extensions** | Planned. Sources add search, Home tabs, downloads, favorites and account features, and your search filters, saved searches and blacklists work the same with all of them |
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/desktop-blacklist.png" alt="Blacklist editor with rules grouped into lists"></td>
+    <td width="50%"><img src="docs/screenshots/desktop-settings.png" alt="Appearance settings in the light theme with a blue accent"></td>
+  </tr>
+  <tr>
+    <td align="center">Blacklists you write yourself, in as many lists as you like</td>
+    <td align="center">Light or dark theme, any accent color</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/desktop-reader.png" alt="Reader showing two pages side by side"></td>
+    <td width="50%"><img src="docs/screenshots/desktop-gallery.png" alt="Gallery page with its cover, tags and pages"></td>
+  </tr>
+  <tr>
+    <td align="center">Reader with two-page spreads</td>
+    <td align="center">Every gallery's tags, pages and actions</td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/phone-library.png" alt="Library in the touch layout" width="27%">&nbsp;
+  <img src="docs/screenshots/phone-gallery.png" alt="Gallery page in the touch layout" width="27%">&nbsp;
+  <img src="docs/screenshots/phone-reader.png" alt="Reader in the touch layout with its controls shown" width="27%">
+</p>
+
+<p align="center"><sub>The touch layout, as on a phone. All screenshots use generated placeholder galleries.</sub></p>
+
+## Usage
+
+### Desktop
+
+Settings › Appearance › Interface switches between the desktop and touch layouts. Every shortcut can be changed in Settings › Shortcuts.
+
+<details>
+<summary>Default shortcuts</summary>
+
+| Keys | Action |
+|---|---|
+| <kbd>Ctrl</kbd>+<kbd>K</kbd> | Search |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>Ctrl</kbd>+<kbd>9</kbd> | Go to a section, in sidebar order |
+| <kbd>Alt</kbd>+<kbd>←</kbd>, mouse back button | Back |
+| <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |
+| <kbd>Ctrl</kbd>+<kbd>B</kbd> | Collapse the sidebar |
+| <kbd>F5</kbd> | Refresh |
+| <kbd>Ctrl</kbd>+click, <kbd>Shift</kbd>+click, <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select several galleries |
+| <kbd>Ctrl</kbd>+wheel | Resize covers, or zoom in the reader |
+| <kbd>F</kbd> | Full screen in the reader |
+
+</details>
+
+### Touch
+
+- Long-press a cover for its actions, or to select several (Settings › Gallery grid). Pinch to resize covers.
+- Long-press a Home tab to edit, move or remove it. Tap the current section again to jump to the top.
+- In the reader, tap the sides to turn pages and the middle for the menu. Double-tap or pinch to zoom. Volume-button paging, rotation lock and keeping the screen on are in the reader's settings.
+
+### Blacklist text format
+
+Blacklists can be imported and exported as plain text, one rule per line:
+
+| Syntax | Meaning |
+|---|---|
+| `some tag` | Hide galleries with this tag |
+| `field=value` | Match another field: title, artist, group, parody, character, language, category, uploader, pages, rating, favorites or id. Titles match on any part |
+| `/regex/` | Regular expression |
+| `*` | Wildcard |
+| `!` prefix | Always allow, even if another rule matches |
+| `~` prefix | Blur instead of hiding |
+| `?` prefix | Dim instead of hiding |
+| `#` prefix | Comment |
+
+```
+# Example
+some tag
+artist=someone
+~title=preview
+!group=favorite circle
+```
+
+## Privacy
+
+Without extensions, the only address Hon contacts is the update address in Settings › Updates (GitHub by default).
+
+- Logins live in your system's keyring. They are never written to settings, exports or logs, and are only sent over HTTPS to their own site.
+- Settings exports exclude logins and proxy passwords.
+- The update check downloads `update.json` and nothing else; turn it off in Settings › Updates.
+- Nothing is collected or sent anywhere else.
+
+## Building from source
+
+Requires Flutter 3.50 or later, and JDK 21 for Android.
+
+```sh
+flutter pub get
+flutter run -d linux                            # or a device id
+flutter build linux --release
+flutter build apk --release --split-per-abi
+```
+
+Release builds are signed with the key described by the `key.properties` file at `$HON_KEY_PROPERTIES`, or `~/.config/hon/key.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without one, they fall back to the debug key.
+
+To produce the files for a release, use `tool/build_release.sh`. It builds from a clean copy of a commit, refuses debug-signed APKs and versions without a changelog entry, and writes everything to `dist/<version>/` with release notes and checksums.
+
+## Contributing
+
+Bug reports and fixes are welcome.
+
+- **Setup:** run `git config core.hooksPath .githooks`. The hooks stop commits that contain keys or passwords.
+- **Tests:** `flutter analyze` and `flutter test` must pass.
+- **Settings:** a new behavior that someone might reasonably want differently gets an option in `lib/core/settings.dart`. It then becomes searchable, resettable and exportable automatically.
+- **Filtering:** the app must never hide anything on its own. Only rules and filters the user created or turned on may hide, blur or dim content.
+- **Changelog:** add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who use the app. The comment at the top of that file explains the format.
+- **Sources:** sites will be extensions implementing `Source` (`lib/sources/source.dart`); the extension system is not written yet.
+- **Logo and icons:** every icon file is generated from one drawing in `tool/icons.py`. Change it there and run `python3 tool/icons.py`; don't edit the generated files.
+
+<details>
+<summary>Changelog commands</summary>
+
+```sh
+dart run tool/changelog.dart check            # report mistakes
+dart run tool/changelog.dart release 1.2.0    # turn Unreleased into 1.2.0 and bump pubspec.yaml
+dart run tool/changelog.dart notes 1.2.0      # print release notes as Markdown
+```
+
+</details>
+
+## Disclaimer
+
+Hon is an independent project. It hosts no content and ships with no sources: it shows the files you add and, once extensions exist, what the sites you choose serve. You are responsible for following the laws where you live and the terms of the sites you use.
+
+## License
+
+Copyright © 2026 Hon contributors
+
+Hon is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed in the hope that it will be useful, but without any warranty. See [LICENSE](LICENSE) for details.

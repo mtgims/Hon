@@ -1,0 +1,566 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../core/app.dart';
+import '../core/blacklist.dart';
+import '../core/library.dart';
+import '../core/models.dart';
+import 'blacklist_screen.dart';
+import 'desktop.dart';
+import 'detail_screen.dart';
+import 'reader_screen.dart';
+import 'search_screen.dart';
+import 'widgets.dart';
+
+void openDetail(BuildContext c, Gallery g, {LibraryItem? item}) => Navigator.of(c).push(
+    MaterialPageRoute(builder: (_) => DetailScreen(g, item: item ?? app.library.byKey[g.key])));
+
+String displayTitle(Gallery g) =>
+    app.settings.s('grid.titleLang') == 'alt' && g.titleAlt.isNotEmpty ? g.titleAlt : g.title;
+
+/// Opens the reader above everything, resuming unless [page] is given.
+Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int? page}) async {
+  List<File>? files;
+  if (item != null) {
+    try {
+      files = await app.library.pages(item);
+    } catch (e) {
+      if (context.mounted) toast(context, 'Could not open: $e');
+      return;
+    }
+    if (files.isEmpty) {
+      if (context.mounted) toast(context, 'No images found in this gallery');
+      return;
+    }
+  }
+  if (!context.mounted) return;
+  final start = page ?? (app.settings.b('reader.resume') ? app.history.entries[g.key]?.page ?? 0 : 0);
+  await Navigator.of(context, rootNavigator: true)
+      .push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(g, files: files, start: start)));
+}
+
+void queueDownloads(BuildContext context, Iterable<Gallery> gs) {
+  final n = gs.where(app.downloads.add).length;
+  toast(context, n == 0 ? 'Already downloaded or queued' : n == 1 ? 'Added to downloads' : '$n added to downloads');
+}
+
+void hideGalleries(BuildContext context, Iterable<Gallery> gs) {
+  final before = app.settings.rules;
+  app.settings.rules = [
+    ...before,
+    for (final g in gs) BlRule(field: BlField.id, pattern: g.id, sources: {g.source}, list: 'Hidden galleries'),
+  ];
+  toast(context, '${gs.length == 1 ? 'Gallery' : '${gs.length} galleries'} hidden',
+      undo: () => app.settings.rules = before);
+}
+
+/// Actions for a tag: search it, or add it to any blacklist.
+Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at}) {
+  void quick(BlAction a) {
+    final before = app.settings.rules;
+    app.settings.rules = [...before, BlRule(pattern: t.key, action: a)];
+    toast(context, '"${t.key}" added to your blacklist (${a.name})', undo: () => app.settings.rules = before);
+  }
+
+  return showActions(context, at: at, [
+    MenuAct.header(t.key),
+    if (app.sources.containsKey(source)) ...[
+      MenuAct('Search this tag', () => openSearch(context, source, include: [t.key]), icon: Icons.search),
+      MenuAct('Search without this tag', () => openSearch(context, source, exclude: [t.key]), icon: Icons.search_off),
+    ],
+    MenuAct('Copy', () => Clipboard.setData(ClipboardData(text: t.key)), icon: Icons.copy),
+    const MenuAct.divider(),
+    const MenuAct.header('Add to my blacklist'),
+    MenuAct('Hide', () => quick(BlAction.hide), icon: Icons.visibility_off_outlined),
+    MenuAct('Blur', () => quick(BlAction.blur), icon: Icons.blur_on),
+    MenuAct('Dim', () => quick(BlAction.dim), icon: Icons.opacity),
+    MenuAct('Always allow', () => quick(BlAction.allow), icon: Icons.verified_outlined),
+    MenuAct('Custom rule…', () => editRule(context, BlRule(pattern: t.key)), icon: Icons.tune),
+  ]);
+}
+
+Future<void> deleteItem(BuildContext context, LibraryItem it) async {
+  if (!await confirm(context, 'Delete from disk?', displayTitle(it.gallery), ok: 'Delete', danger: true)) return;
+  try {
+    await app.library.delete(it);
+  } catch (e) {
+    if (context.mounted) toast(context, 'Could not delete: $e');
+  }
+}
+
+Future<void> showGalleryMenu(BuildContext context, Gallery g,
+    {Offset? at, LibraryItem? item, Selection? selection, List<MenuAct> extra = const []}) {
+  final src = app.sources[g.source];
+  final it = item ?? app.library.byKey[g.key];
+  final rule = app.settings.verdict(g, 'browse').rule;
+  final touch = !isDesktop(context);
+  return showActions(context, at: at, top: touch ? _SheetHead(g, it) : null, [
+    MenuAct.header(displayTitle(g)),
+    MenuAct('Read', g.pages == 0 && it == null ? null : () => openReader(context, g, item: it), icon: Icons.menu_book, quick: true),
+    MenuAct('Details', () => openDetail(context, g, item: it), icon: Icons.info_outline, quick: true),
+    if (src != null && it == null) MenuAct('Download', () => queueDownloads(context, [g]), icon: Icons.download, quick: true),
+    if (selection != null) MenuAct('Select', () => selection.toggle(g.key), icon: Icons.check_circle_outline, quick: true),
+    if (src?.canEditFavorites ?? false)
+      MenuAct('Add to favorites', () async {
+        try {
+          await src!.setFavorite(g, true);
+          if (context.mounted) toast(context, 'Added to favorites');
+        } catch (e) {
+          if (context.mounted) toast(context, '$e');
+        }
+      }, icon: Icons.favorite_outline),
+    if (src != null) ...[
+      const MenuAct.divider(),
+      for (final a in g.tagsIn('artist').take(2))
+        MenuAct('More by $a', () => openSearch(context, g.source, include: ['artist:$a']), icon: Icons.brush_outlined),
+      MenuAct('Copy link', () {
+        Clipboard.setData(ClipboardData(text: '${src.webUrl(g)}'));
+        toast(context, 'Link copied');
+      }, icon: Icons.link),
+      MenuAct('Open in browser', () => launchUrl(src.webUrl(g), mode: LaunchMode.externalApplication), icon: Icons.open_in_browser),
+      const MenuAct.divider(),
+      if (rule != null)
+        MenuAct('Edit matching rule: ${rule.pattern}', () => editRule(context, rule, existing: rule), icon: Icons.rule),
+      MenuAct('Hide this gallery', () => hideGalleries(context, [g]), icon: Icons.visibility_off_outlined),
+    ],
+    if (extra.isNotEmpty) ...[const MenuAct.divider(), ...extra],
+    if (it != null) ...[
+      const MenuAct.divider(),
+      if (!Platform.isAndroid && !Platform.isIOS)
+        MenuAct('Open folder', () => launchUrl(Uri.directory(it.isArchive ? File(it.path).parent.path : it.path)), icon: Icons.folder_open),
+      MenuAct('Delete from disk…', () => deleteItem(context, it), icon: Icons.delete_outline, danger: true),
+    ],
+  ]);
+}
+
+/// Cover, title and key facts above the actions of a sheet.
+class _SheetHead extends StatelessWidget {
+  final Gallery g;
+  final LibraryItem? item;
+  const _SheetHead(this.g, this.item);
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final blurred = app.settings.verdict(g, 'browse').action == BlAction.blur;
+    Widget cover = GalleryCover(g, item: item, width: 64);
+    if (blurred) {
+      final b = app.settings.d('bl.blur');
+      cover = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover);
+    }
+    return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+      ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(width: 56, height: 78, child: cover)),
+      const SizedBox(width: 14),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(displayTitle(g), maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.3)),
+          const SizedBox(height: 4),
+          Text([
+            if (g.tagsIn('artist').isNotEmpty) g.tagsIn('artist').first,
+            if (g.pages > 0) '${g.pages} pages',
+            if (g.language.isNotEmpty) g.language,
+            app.sources[g.source]?.name ?? 'Local',
+          ].join('  ·  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.muted)),
+        ]),
+      ),
+    ]);
+  }
+}
+
+/// Cover image, from disk when the gallery is saved.
+class GalleryCover extends StatelessWidget {
+  final Gallery g;
+  final LibraryItem? item;
+  final double width; // logical size to decode for
+  final BoxFit fit;
+  const GalleryCover(this.g, {super.key, this.item, required this.width, this.fit = BoxFit.cover});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), it = item;
+    final px = (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 1200);
+    Widget broken() => Center(child: Icon(Icons.image_outlined, color: p.s.outline));
+    Widget img(ImageProvider i) => Image(
+        image: ResizeImage(i, width: px, policy: ResizeImagePolicy.fit),
+        fit: fit,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => broken());
+    return ColoredBox(
+      color: p.raised,
+      child: it != null
+          ? FutureBuilder<File?>(
+              future: app.library.cover(it),
+              builder: (_, f) => f.data != null
+                  ? img(FileImage(f.data!))
+                  : f.connectionState == ConnectionState.done ? broken() : const SizedBox())
+          : g.thumb.isEmpty ? broken() : img(AppImage.url(g.thumb)),
+    );
+  }
+}
+
+class GalleryCard extends StatefulWidget {
+  final Gallery gallery;
+  final String where; // browse | favorites | library | none
+  final LibraryItem? item;
+  final String? note;
+  final Selection? selection;
+  final List<MenuAct> extra;
+  const GalleryCard(this.gallery, {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const []});
+  @override
+  State<GalleryCard> createState() => _GalleryCardState();
+}
+
+class _GalleryCardState extends State<GalleryCard> {
+  bool revealed = false, hover = false, focused = false;
+
+  Gallery get g => widget.gallery;
+
+  Widget _cover(BuildContext context) {
+    final s = app.settings;
+    return GalleryCover(g, item: widget.item, width: s.d('grid.width'), fit: s.s('grid.fit') == 'contain' ? BoxFit.contain : BoxFit.cover);
+  }
+
+  Widget _badge(String t, {IconData? icon}) => Container(
+        margin: const EdgeInsets.only(left: 4, top: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(color: Colors.black.withValues(alpha: .78), borderRadius: BorderRadius.circular(5)),
+        child: icon != null
+            ? Icon(icon, size: 14, color: Colors.white)
+            : Text(t, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600)),
+      );
+
+  void _tap(bool blurred) {
+    final sel = widget.selection, h = HardwareKeyboard.instance;
+    if (sel != null && h.isShiftPressed) return sel.extendTo(g.key);
+    if (sel != null && (h.isControlPressed || h.isMetaPressed || sel.active)) return sel.toggle(g.key);
+    if (blurred) return setState(() => revealed = true);
+    openDetail(context, g, item: widget.item);
+  }
+
+  void _menu([Offset? at]) => showGalleryMenu(context, g, at: at, item: widget.item, selection: widget.selection, extra: widget.extra);
+
+  void _longPress() {
+    haptic();
+    final sel = widget.selection;
+    if (sel != null && sel.active) return sel.extendTo(g.key);
+    final it = widget.item ?? app.library.byKey[g.key];
+    switch (app.settings.s('grid.longPress')) {
+      case 'select' when sel != null:
+        sel.toggle(g.key);
+      case 'read' when g.pages > 0 || it != null:
+        openReader(context, g, item: it);
+      case 'download' when app.sources.containsKey(g.source) && it == null:
+        queueDownloads(context, [g]);
+      case 'none':
+        return;
+      default:
+        _menu();
+    }
+  }
+
+  Widget _quick(IconData i, String tip, VoidCallback f) => Padding(
+        padding: const EdgeInsets.only(left: 4),
+        child: Tooltip(
+          message: tip,
+          child: Material(
+            color: Colors.black.withValues(alpha: .8),
+            borderRadius: BorderRadius.circular(7),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+                canRequestFocus: false,
+                onTap: f,
+                child: Padding(padding: const EdgeInsets.all(6), child: Icon(i, size: 18, color: Colors.white))),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final s = app.settings, layout = s.s('grid.layout'), p = Palette(context);
+    final desk = isDesktop(context);
+    final v = revealed ? null : s.verdict(g, widget.where).action;
+    final lines = s.i('grid.titleLines');
+    final text = Theme.of(context).textTheme;
+    final saved = app.library.byKey.containsKey(g.key);
+    final selected = widget.selection?.keys.contains(g.key) ?? false;
+    final blurred = v == BlAction.blur;
+
+    Widget cover = _cover(context);
+    if (blurred) {
+      final b = s.d('bl.blur');
+      cover = ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover));
+    }
+    final badges = <Widget>[
+      if (s.b('grid.badgeSaved') && saved && widget.where != 'library') _badge('', icon: Icons.download_done),
+      if (s.b('grid.badgePages') && g.pages > 0) _badge('${g.pages}p'),
+      if (s.b('grid.badgeLang') && g.language.isNotEmpty) _badge(g.language),
+      if (s.b('grid.badgeSource')) _badge(app.sources[g.source]?.name ?? 'Local'),
+      if (s.b('grid.badgeRating') && (g.rating > 0 || g.favorites > 0))
+        _badge(g.rating > 0 ? '★ ${g.rating.toStringAsFixed(1)}' : '♡ ${g.favorites}'),
+    ];
+    final name = blurred ? 'Blurred by your blacklist' : displayTitle(g);
+    Widget title(TextStyle? st) => Tooltip(
+        message: desk ? name : '',
+        waitDuration: const Duration(milliseconds: 600),
+        child: Text(name, maxLines: lines, overflow: TextOverflow.ellipsis, style: st));
+    final quick = desk && s.b('grid.hover') && hover && !blurred
+        ? Row(mainAxisSize: MainAxisSize.min, children: [
+            if (g.pages > 0 || widget.item != null)
+              _quick(Icons.menu_book, 'Read', () => openReader(context, g, item: widget.item ?? app.library.byKey[g.key])),
+            if (app.sources.containsKey(g.source) && !saved) _quick(Icons.download, 'Download', () => queueDownloads(context, [g])),
+            Builder(builder: (c) => _quick(Icons.more_horiz, 'More', () {
+                  final b = c.findRenderObject() as RenderBox;
+                  _menu(b.localToGlobal(Offset(0, b.size.height)));
+                })),
+          ])
+        : null;
+
+    Widget body;
+    if (layout == 'list') {
+      body = Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        AspectRatio(aspectRatio: s.d('grid.aspect'), child: cover),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              title(text.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Text([
+                ?widget.note,
+                if (g.tagsIn('artist').isNotEmpty) g.tagsIn('artist').join(', '),
+                if (g.pages > 0) '${g.pages} pages',
+                if (g.language.isNotEmpty) g.language,
+                if (g.rating > 0) '★ ${g.rating}',
+                if (g.favorites > 0) '♡ ${g.favorites}',
+                app.sources[g.source]?.name ?? 'Local',
+              ].join('  ·  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.muted)),
+              if (!blurred)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: ClipRect(
+                      child: Text([for (final t in g.tags.where((t) => t.ns != 'language')) t.name].join(', '),
+                          overflow: TextOverflow.fade, style: text.bodySmall?.copyWith(color: p.muted)),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+        if (quick != null) Padding(padding: const EdgeInsets.all(8), child: Align(alignment: Alignment.topCenter, child: quick)),
+      ]);
+    } else {
+      body = Stack(fit: StackFit.expand, children: [
+        cover,
+        if (layout == 'overlay')
+          Positioned(
+            left: 0, right: 0, bottom: 0,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(8, 26, 8, 8),
+              decoration: const BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xE6000000)])),
+              child: title(text.bodySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
+            ),
+          ),
+        Positioned(top: 2, right: 6, left: 2, child: Wrap(alignment: WrapAlignment.end, children: badges)),
+        if (widget.note != null) Positioned(left: 2, bottom: 6, child: _badge(widget.note!)),
+        if (quick != null) Positioned(right: 6, bottom: 6, child: quick),
+      ]);
+      if (layout == 'cover') {
+        body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: body),
+          SizedBox(
+            height: captionHeight(context),
+            child: Padding(
+                padding: const EdgeInsets.fromLTRB(9, 7, 9, 0),
+                child: title(text.bodySmall?.copyWith(color: p.s.onSurface, height: 1.35))),
+          ),
+        ]);
+      }
+    }
+    if (v == BlAction.dim) body = Opacity(opacity: s.d('bl.dim'), child: body);
+
+    final strong = selected || focused;
+    final card = Material(
+      color: hover ? p.s.surfaceContainerHigh : p.card,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(s.d('grid.radius')),
+        side: strong
+            ? BorderSide(color: p.s.primary, width: 2.5)
+            : hover && desk ? BorderSide(color: p.s.outline, width: 1.5) : p.side,
+      ),
+      child: InkWell(
+        onTap: () => _tap(blurred),
+        onLongPress: desk ? null : _longPress,
+        onSecondaryTapUp: (d) => _menu(d.globalPosition),
+        onHover: (h) => setState(() => hover = h),
+        onFocusChange: (f) => setState(() => focused = f),
+        child: Stack(fit: StackFit.expand, children: [
+          body,
+          if (selected)
+            Positioned(
+              left: 8, top: 8,
+              child: CircleAvatar(radius: 12, backgroundColor: p.s.primary, child: Icon(Icons.check, size: 16, color: p.s.onPrimary)),
+            ),
+        ]),
+      ),
+    );
+    return card;
+  }
+}
+
+double captionHeight(BuildContext c) => app.settings.i('grid.titleLines') * MediaQuery.textScalerOf(c).scale(12) / 12 * 16.5 + 14;
+
+/// Grid shared by every listing; follows the user's grid settings.
+class GalleryGrid extends StatefulWidget {
+  final int count;
+  final Widget Function(int) item;
+  final Widget? footer;
+  final ScrollController? controller;
+  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller});
+  @override
+  State<GalleryGrid> createState() => _GalleryGridState();
+}
+
+class _GalleryGridState extends State<GalleryGrid> {
+  late final _own = ScrollController();
+  final _fingers = <int, Offset>{};
+  double _span = 0; // finger distance at the last column change
+  int _cols = 2;
+  double _inner = 0; // width the columns share
+
+  ScrollController get _scroll => widget.controller ?? _own;
+
+  @override
+  void initState() {
+    super.initState();
+    topSignal.addListener(_toTop);
+  }
+
+  @override
+  void dispose() {
+    topSignal.removeListener(_toTop);
+    _own.dispose();
+    super.dispose();
+  }
+
+  void _toTop() {
+    if (!TickerMode.valuesOf(context).enabled || !(ModalRoute.of(context)?.isCurrent ?? true) || !_scroll.hasClients) return;
+    app.settings.b('theme.animations')
+        ? _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut)
+        : _scroll.jumpTo(0);
+  }
+
+  bool get _pinching => _fingers.length > 1;
+
+  double _distance() {
+    final l = _fingers.values.toList();
+    return (l[0] - l[1]).distance;
+  }
+
+  void _down(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch || !app.settings.b('grid.pinch')) return;
+    _fingers[e.pointer] = e.position;
+    if (_fingers.length == 2) setState(() => _span = _distance());
+  }
+
+  void _up(PointerEvent e) {
+    final was = _pinching;
+    _fingers.remove(e.pointer);
+    if (was && !_pinching) setState(() {});
+  }
+
+  void _move(PointerMoveEvent e) {
+    if (!_fingers.containsKey(e.pointer)) return;
+    _fingers[e.pointer] = e.position;
+    if (!_pinching || _span <= 0 || app.settings.s('grid.layout') == 'list') return;
+    final r = _distance() / _span;
+    final d = r > 1.28 ? -1 : r < .78 ? 1 : 0;
+    if (d == 0 || _cols + d < 1) return;
+    _span = _distance();
+    final gap = app.settings.d('grid.gap'), n = _cols + d;
+    final w = ((_inner - gap * (n - 1)) / n).clamp(90.0, 420.0);
+    if (((_inner + gap) / (w + gap)).round() == _cols) return; // at the limit
+    haptic();
+    app.settings.set('grid.width', w);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = app.settings, gap = s.d('grid.gap') + (isDesktop(context) ? 4 : 0), w = s.d('grid.width');
+    final list = s.s('grid.layout') == 'list';
+    final captions = s.s('grid.layout') == 'cover' ? captionHeight(context) : 0.0;
+    final edge = isDesktop(context) ? 24.0 : gap.clamp(2.0, 32.0);
+    return Listener(
+      onPointerDown: _down,
+      onPointerMove: _move,
+      onPointerUp: _up,
+      onPointerCancel: _up,
+      onPointerSignal: (e) {
+        if (e is PointerScrollEvent && HardwareKeyboard.instance.isControlPressed) {
+          GestureBinding.instance.pointerSignalResolver.register(e, (_) => zoomGrid(e.scrollDelta.dy < 0 ? 1 : -1));
+        }
+      },
+      child: CustomScrollView(
+        controller: _scroll,
+        // Ctrl + wheel and pinching resize covers instead of scrolling.
+        physics: _pinching ? const NeverScrollableScrollPhysics() : const _NoCtrlScroll(),
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.symmetric(horizontal: edge, vertical: isDesktop(context) ? 16 : edge),
+            sliver: SliverLayoutBuilder(builder: (c, box) {
+              final cols = list
+                  ? (box.crossAxisExtent / 720).floor().clamp(1, 6)
+                  : ((box.crossAxisExtent + gap) / (w + gap)).round().clamp(1, 40);
+              _cols = cols;
+              _inner = box.crossAxisExtent;
+              final cell = (box.crossAxisExtent - gap * (cols - 1)) / cols;
+              return SliverGrid.builder(
+                gridDelegate: _CountedGrid(
+                  count: widget.count,
+                  crossAxisCount: cols,
+                  mainAxisSpacing: gap,
+                  crossAxisSpacing: gap,
+                  mainAxisExtent: list ? w / s.d('grid.aspect') * .72 : cell / s.d('grid.aspect') + captions,
+                ),
+                itemCount: widget.count,
+                itemBuilder: (_, i) => widget.item(i),
+              );
+            }),
+          ),
+          if (widget.footer != null) SliverToBoxAdapter(child: widget.footer),
+        ],
+      ),
+    );
+  }
+}
+
+/// Flutter keeps a grid's old scroll extent when only off-screen children are
+/// added, which made feeds believe they were always near the end.
+class _CountedGrid extends SliverGridDelegateWithFixedCrossAxisCount {
+  final int count;
+  const _CountedGrid({
+    required this.count,
+    required super.crossAxisCount,
+    super.mainAxisSpacing,
+    super.crossAxisSpacing,
+    super.mainAxisExtent,
+  });
+  @override
+  bool shouldRelayout(covariant _CountedGrid old) => old.count != count || super.shouldRelayout(old);
+}
+
+class _NoCtrlScroll extends AlwaysScrollableScrollPhysics {
+  const _NoCtrlScroll({super.parent});
+  @override
+  _NoCtrlScroll applyTo(ScrollPhysics? ancestor) => _NoCtrlScroll(parent: buildParent(ancestor));
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) =>
+      !HardwareKeyboard.instance.isControlPressed && super.shouldAcceptUserOffset(position);
+}

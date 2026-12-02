@@ -1,0 +1,1085 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app.dart';
+import '../core/downloads.dart';
+import '../core/settings.dart';
+import 'about_screen.dart';
+import 'blacklist_screen.dart';
+import 'desktop.dart';
+import 'feed.dart';
+import 'lists.dart';
+import 'search_screen.dart';
+import 'settings_screen.dart';
+import 'updates_screen.dart';
+
+const sections = <String, (String, IconData, Widget)>{
+  'home': ('Home', Icons.home_outlined, HomeScreen()),
+  'search': ('Search', Icons.search, SearchScreen()),
+  'favorites': ('Favorites', Icons.favorite_outline, FavoritesScreen()),
+  'library': ('Library', Icons.photo_library_outlined, LibraryScreen()),
+  'downloads': ('Downloads', Icons.download_outlined, DownloadsScreen()),
+  'history': ('History', Icons.history, HistoryScreen()),
+  'blacklist': ('Blacklist', Icons.filter_alt_outlined, BlacklistScreen()),
+  'settings': ('Settings', Icons.settings_outlined, SettingsScreen()),
+};
+
+const _groupOf = {
+  'home': 'Browse', 'search': 'Browse', 'favorites': 'Collection', 'library': 'Collection',
+  'history': 'Collection', 'downloads': 'Collection', 'blacklist': 'Customize', 'settings': 'Customize',
+};
+
+/// Current section. Each section has its own Navigator, so the sidebar stays
+/// and switching back returns to the same page.
+class NavState extends ChangeNotifier {
+  String current = '';
+  final visited = <String>{};
+  final keys = {for (final s in sections.keys) s: GlobalKey<NavigatorState>()};
+
+  /// Sections left behind, newest last.
+  final trail = <String>[];
+
+  void go(String n, {bool back = false}) {
+    barsShown.value = true;
+    if (current == n) {
+      final st = keys[n]!.currentState;
+      if (st != null && st.canPop()) {
+        st.popUntil((r) => r.isFirst);
+      } else {
+        topSignal.value++;
+      }
+    } else if (!back) {
+      trail
+        ..remove(n)
+        ..add(current);
+    }
+    current = n;
+    visited.add(n);
+    notifyListeners();
+  }
+
+  void back() => keys[current]?.currentState?.maybePop();
+}
+
+final nav = NavState();
+
+const _filled = <String, IconData>{
+  'home': Icons.home, 'search': Icons.search, 'favorites': Icons.favorite, 'library': Icons.photo_library, 'downloads': Icons.download,
+  'history': Icons.history, 'blacklist': Icons.filter_alt, 'settings': Icons.settings,
+};
+
+/// Opens [t] in the Search section.
+void searchFor(FeedTab t) {
+  if (nav.current == 'search') nav.keys['search']!.currentState?.popUntil((r) => r.isFirst);
+  searchRequest.value = t;
+  nav.go('search');
+}
+
+
+class Shell extends StatefulWidget {
+  const Shell({super.key});
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> {
+  final _heroes = {for (final k in sections.keys) k: HeroController()};
+  final _bars = {for (final k in sections.keys) k: ShowBarsOnNavigation()};
+  final _searchFocus = FocusNode();
+  final _searchText = TextEditingController();
+  final _inner = <String>{}; // sections with something to go back to
+  late final _notices = UpdateNotices(() => context);
+  late final AppLifecycleListener _life;
+
+  @override
+  void initState() {
+    super.initState();
+    nav.current = app.settings.nav.first;
+    nav.visited
+      ..clear()
+      ..add(nav.current);
+    nav.trail.clear();
+    barsShown.value = true;
+    HardwareKeyboard.instance.addHandler(_key);
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? checkWhatsNew(context) : null);
+    app.updates.addListener(_notices.call);
+    _life = AppLifecycleListener(onResume: app.updates.resumed, onHide: app.updates.hidden);
+    // After the first frame and the What's new check, so it never slows the start.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!app.updates.supported) return;
+      final info = await AppInfo.get();
+      await Future<void>.delayed(const Duration(seconds: 3));
+      if (mounted) await app.updates.start(info.version);
+    });
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_key);
+    app.updates.removeListener(_notices.call);
+    _life.dispose();
+    _searchFocus.dispose();
+    _searchText.dispose();
+    super.dispose();
+  }
+
+  bool _key(KeyEvent e) {
+    if (e is! KeyDownEvent || isModifier(e.logicalKey)) return false;
+    final chord = chordOf(e);
+    bool on(String a) => app.settings.keysFor(a).contains(chord);
+    if (on('app.fullscreen')) {
+      AppWindow.toggle();
+      return true;
+    }
+    if (!rootIsCurrent) return false;
+    if (typingInField) {
+      if (e.logicalKey == LogicalKeyboardKey.escape) {
+        FocusManager.instance.primaryFocus?.unfocus();
+        return true;
+      }
+      // Plain keys belong to the text field.
+      final h = HardwareKeyboard.instance;
+      final fn = RegExp(r'^F\d+$').hasMatch(keyName(e.logicalKey));
+      if (!h.isControlPressed && !h.isAltPressed && !h.isMetaPressed && !fn) return false;
+    }
+    final order = app.settings.nav;
+    if (HardwareKeyboard.instance.isControlPressed) {
+      final n = int.tryParse(keyName(e.logicalKey));
+      if (n != null && n >= 1 && n <= order.length) {
+        nav.go(order[n - 1]);
+        return true;
+      }
+    }
+    if (on('app.search')) {
+      _focusSearch();
+    } else if (on('app.back')) {
+      nav.back();
+    } else if (on('app.refresh')) {
+      refreshSignal.value++;
+    } else if (on('app.sidebar')) {
+      app.settings.set('side.mode', _collapsed(context) ? 'full' : 'icons');
+    } else if (on('app.settings')) {
+      nav.go('settings');
+    } else if (on('app.blacklist')) {
+      nav.go('blacklist');
+    } else if (on('app.zoomIn')) {
+      zoomGrid(1);
+    } else if (on('app.zoomOut')) {
+      zoomGrid(-1);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  void _focusSearch() {
+    if (_collapsed(context) || !isDesktop(context)) {
+      nav.go('search');
+      searchFocusRequest.value++;
+    } else {
+      _searchFocus.requestFocus();
+      _searchText.selection = TextSelection(baseOffset: 0, extentOffset: _searchText.text.length);
+    }
+  }
+
+  bool _collapsed(BuildContext c) => switch (app.settings.s('side.mode')) {
+        'full' => false,
+        'icons' => true,
+        _ => MediaQuery.sizeOf(c).width < 900,
+      };
+
+  Widget _body() => IndexedStack(
+        index: sections.keys.toList().indexOf(nav.current),
+        children: [
+          for (final e in sections.entries)
+            nav.visited.contains(e.key)
+                ? TickerMode(
+                    enabled: e.key == nav.current,
+                    child: NotificationListener<NavigationNotification>(
+                      onNotification: (n) {
+                        if (_inner.contains(e.key) != n.canHandlePop) {
+                          n.canHandlePop ? _inner.add(e.key) : _inner.remove(e.key);
+                          // May arrive while building.
+                          WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() {}) : null);
+                          WidgetsBinding.instance.ensureVisualUpdate();
+                        }
+                        return true; // the route below reports for the whole shell
+                      },
+                      child: Navigator(
+                        key: nav.keys[e.key],
+                        observers: [_heroes[e.key]!, _bars[e.key]!],
+                        onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => e.value.$3),
+                      ),
+                    ),
+                  )
+                : const SizedBox(),
+        ],
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    rootIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.settings, nav]),
+      builder: (context, _) {
+        final order = app.settings.nav;
+        if (!order.contains(nav.current)) {
+          nav.current = order.first;
+          nav.visited.add(nav.current);
+        }
+        final desk = isDesktop(context), to = desk ? null : _backTo(order);
+        return PopScope(
+          canPop: !_inner.contains(nav.current) && to == null,
+          onPopInvokedWithResult: (didPop, _) async {
+            if (didPop) return;
+            final handled = _inner.contains(nav.current) && await (nav.keys[nav.current]!.currentState?.maybePop() ?? Future.value(false));
+            if (handled || !mounted) return;
+            final t = _backTo(app.settings.nav);
+            if (t == null) return;
+            if (nav.trail.isNotEmpty) nav.trail.removeLast();
+            nav.go(t, back: true);
+          },
+          child: desk ? _desktop(context, order) : _touch(context, order),
+        );
+      },
+    );
+  }
+
+  /// Where Back leads from the top of a section; null leaves the app.
+  String? _backTo(List<String> order) {
+    final first = order.first;
+    final to = switch (app.settings.s('nav.back')) {
+      'exit' => null,
+      'previous' => nav.trail.where(order.contains).lastOrNull ?? first,
+      _ => first,
+    };
+    return to == nav.current ? null : to;
+  }
+
+  Widget _desktop(BuildContext context, List<String> order) => Listener(
+        onPointerDown: (e) {
+          if (e.buttons & kBackMouseButton != 0 && rootIsCurrent) nav.back();
+        },
+        child: Scaffold(
+          body: Row(children: [
+            Sidebar(order: order, collapsed: _collapsed(context), focus: _searchFocus, text: _searchText),
+            Expanded(child: _body()),
+          ]),
+        ),
+      );
+
+  Widget _touch(BuildContext context, List<String> order) {
+    final size = MediaQuery.sizeOf(context);
+    final style = switch (app.settings.s('nav.style')) {
+      // iPadOS puts the tab bar at the top, whatever the orientation.
+      'auto' when isTablet(context) && size.width >= 600 => 'top',
+      'auto' when size.width >= 640 && size.height < 600 && !iosStyle(context) => 'rail',
+      'auto' => 'bottom',
+      final v => v,
+    };
+    final labels = app.settings.b('nav.labels');
+    if (style == 'top' || style == 'sidebar') {
+      return ListenableBuilder(
+        listenable: Listenable.merge([app.downloads, app.library, app.updates]),
+        builder: (context, _) => style == 'top'
+            ? Scaffold(
+                body: Column(children: [
+                  _TopBar(order: order),
+                  Expanded(child: MediaQuery.removePadding(context: context, removeTop: true, child: _body())),
+                ]),
+              )
+            : Scaffold(
+                body: Row(children: [
+                  _TouchSidebar(order: order),
+                  Expanded(child: MediaQuery.removePadding(context: context, removeLeft: true, child: _body())),
+                ]),
+              ),
+      );
+    }
+    if (style == 'rail') {
+      return Scaffold(
+        body: SafeArea(
+          child: Row(children: [
+            LayoutBuilder(
+              builder: (_, box) => SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: box.maxHeight),
+                  child: IntrinsicHeight(
+                    child: NavigationRail(
+                      labelType: labels ? NavigationRailLabelType.all : NavigationRailLabelType.none,
+                      selectedIndex: order.indexOf(nav.current),
+                      onDestinationSelected: (i) => nav.go(order[i]),
+                      destinations: [
+                        for (final n in order)
+                          NavigationRailDestination(
+                              icon: Tooltip(message: sections[n]!.$1, child: Icon(sections[n]!.$2)), label: Text(sections[n]!.$1)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(child: _body()),
+          ]),
+        ),
+      );
+    }
+    if (iosStyle(context)) {
+      return Scaffold(
+        body: NotificationListener<UserScrollNotification>(
+          onNotification: (n) {
+            if (n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent > 0) {
+              if (n.direction == ScrollDirection.reverse) barsShown.value = false;
+              if (n.direction == ScrollDirection.forward) barsShown.value = true;
+            }
+            return false;
+          },
+          child: _shortPagesShowBars(_body()),
+        ),
+        bottomNavigationBar: HidingBar(
+          child: ListenableBuilder(
+            listenable: Listenable.merge([app.downloads, app.library, app.updates]),
+            builder: (context, _) => _IosTabBar(order: order),
+          ),
+        ),
+      );
+    }
+    // A phone bar fits five; the rest go into "More".
+    final bar = order.length <= 5 ? order : order.take(4).toList();
+    final rest = order.skip(bar.length).toList();
+    final idx = bar.indexOf(nav.current);
+    return Scaffold(
+      body: NotificationListener<UserScrollNotification>(
+        onNotification: (n) {
+          if (n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent > 0) {
+            if (n.direction == ScrollDirection.reverse) barsShown.value = false;
+            if (n.direction == ScrollDirection.forward) barsShown.value = true;
+          }
+          return false;
+        },
+        child: _shortPagesShowBars(_body()),
+      ),
+      bottomNavigationBar: HidingBar(
+        child: ListenableBuilder(
+          listenable: app.downloads,
+          builder: (context, _) {
+            final open = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
+            Widget icon(IconData i, bool badge) =>
+                Badge(isLabelVisible: badge && open > 0 && app.settings.b('nav.badges'), label: Text('$open'), child: Icon(i));
+            return NavigationBar(
+              labelBehavior: labels ? NavigationDestinationLabelBehavior.alwaysShow : NavigationDestinationLabelBehavior.alwaysHide,
+              selectedIndex: idx < 0 ? bar.length : idx,
+              onDestinationSelected: (i) {
+                if (i < bar.length) return nav.go(bar[i]);
+                showActions(context, [
+                  for (final n in rest)
+                    MenuAct(sections[n]!.$1, () => nav.go(n),
+                        icon: n == nav.current ? _filled[n] : sections[n]!.$2,
+                        checked: n == nav.current,
+                        hint: switch (n) {
+                          'downloads' when open > 0 => '$open',
+                          'blacklist' when !app.settings.b('bl.enabled') => 'off',
+                          'blacklist' when app.settings.rules.isNotEmpty => '${app.settings.rules.length}',
+                          'library' when app.library.items.isNotEmpty => '${app.library.items.length}',
+                          _ => '',
+                        }),
+                  const MenuAct.divider(),
+                  MenuAct('Customize this bar', () => openSettings('Navigation'), icon: Icons.tune),
+                ]);
+              },
+              destinations: [
+                for (final n in bar)
+                  NavigationDestination(
+                      icon: icon(sections[n]!.$2, n == 'downloads'),
+                      selectedIcon: icon(_filled[n]!, n == 'downloads'),
+                      label: sections[n]!.$1),
+                if (rest.isNotEmpty)
+                  NavigationDestination(
+                      icon: icon(Icons.more_horiz, rest.contains('downloads')),
+                      selectedIcon: icon(_filled[nav.current] ?? Icons.more_horiz, rest.contains('downloads')),
+                      label: idx < 0 ? sections[nav.current]!.$1 : 'More'),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+Widget _shortPagesShowBars(Widget child) => NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) {
+        if (n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent <= 0) showBars();
+        return false;
+      },
+      child: child,
+    );
+
+/// Long-press or right-click on a section, wherever navigation shows it.
+List<MenuAct> sectionMenu(String n, List<String> order) {
+  final s = app.settings;
+  return [
+    MenuAct.header(sections[n]!.$1),
+    if (n == 'home') MenuAct('Customize tabs…', () => openSettings('Home tabs'), icon: Icons.tab),
+    if (n == 'library') MenuAct('Rescan folder', app.library.scan, icon: Icons.refresh),
+    if (n == 'downloads')
+      MenuAct(app.downloads.paused ? 'Resume all' : 'Pause all', () => app.downloads.setPaused(!app.downloads.paused),
+          icon: app.downloads.paused ? Icons.play_arrow : Icons.pause),
+    if (n == 'blacklist')
+      MenuAct(s.b('bl.enabled') ? 'Turn off all filtering' : 'Turn filtering on', () => s.set('bl.enabled', !s.b('bl.enabled')),
+          icon: Icons.power_settings_new),
+    if (n != 'settings' && order.length > 2) MenuAct('Hide this section', () => s.nav = [...order]..remove(n), icon: Icons.visibility_off_outlined),
+    MenuAct('Customize navigation…', () => openSettings('Navigation'), icon: Icons.tune),
+  ];
+}
+
+/// Badge text for a section, or empty.
+String sectionBadge(String n) {
+  final s = app.settings;
+  return switch (n) {
+    'downloads' => switch (app.downloads.tasks.where((t) => t.status != DlStatus.done).length) { 0 => '', final c => '$c' },
+    'library' => app.library.items.isEmpty ? '' : '${app.library.items.length}',
+    'blacklist' => !s.b('bl.enabled') ? 'off' : s.rules.isEmpty ? '' : '${s.rules.length}',
+    'settings' => app.updates.wantsAttention ? '1' : '',
+    _ => '',
+  };
+}
+
+class Sidebar extends StatelessWidget {
+  final List<String> order;
+  final bool collapsed;
+  final FocusNode focus;
+  final TextEditingController text;
+  const Sidebar({super.key, required this.order, required this.collapsed, required this.focus, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), s = app.settings;
+    // Groups appear in the order of the user's own section order.
+    final groups = <String, List<String>>{};
+    for (final n in order) {
+      groups.putIfAbsent(_groupOf[n]!, () => []).add(n);
+    }
+    final top = [for (final g in groups.keys) if (g != 'Customize') g];
+    final saved = s.b('side.saved') && !collapsed ? s.saved : const <FeedTab>[];
+    return Container(
+      width: collapsed ? 60 : s.d('side.width'),
+      decoration: BoxDecoration(color: p.sidebar, border: Border(right: BorderSide(color: p.border))),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (collapsed)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: IconButton(tooltip: 'Expand sidebar (Ctrl+B)', icon: const Icon(Icons.menu), onPressed: () => s.set('side.mode', 'full')),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+              child: SearchBox(
+                'Search  ${s.keysFor('app.search').firstOrNull ?? ''}',
+                controller: text,
+                focus: focus,
+                width: 400,
+                onSubmitted: (v) {
+                  if (v.trim().isEmpty) return;
+                  searchFor(newSearch(v.trim()));
+                },
+              ),
+            ),
+          Expanded(
+            child: ListView(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8), children: [
+              for (final g in top) ...[
+                if (s.b('side.groups') && !collapsed) _heading(context, g) else const SizedBox(height: 8),
+                for (final n in groups[g]!) ...[
+                  _section(context, n),
+                  if (n == 'home' && !collapsed && s.b('side.feeds'))
+                    for (final (i, t) in s.tabs.indexed) _feed(context, i, t),
+                ],
+              ],
+              if (saved.isNotEmpty) ...[
+                _heading(context, 'Saved searches'),
+                for (final (i, t) in saved.indexed)
+                  SideItem(
+                    icon: Icons.bookmark_outline,
+                    label: t.name,
+                    tooltip: describe(t),
+                    onTap: () => searchFor(t),
+                    onMenu: (at) => showActions(context, at: at, [
+                      MenuAct.header(t.name),
+                      MenuAct('Open', () => searchFor(t), icon: Icons.open_in_new),
+                      MenuAct('Edit…', () async {
+                        final r = await editQuery(context, t, withName: true);
+                        if (r != null) s.saved = [...s.saved]..[i] = r;
+                      }, icon: Icons.edit_outlined),
+                      MenuAct('Pin as home tab', () => s.tabs = [...s.tabs, t], icon: Icons.push_pin_outlined),
+                      const MenuAct.divider(),
+                      MenuAct('Delete', () => s.saved = [...s.saved]..removeAt(i), icon: Icons.delete_outline, danger: true),
+                    ]),
+                  ),
+              ],
+            ]),
+          ),
+          if (groups['Customize'] case final List<String> c) ...[
+            Divider(height: 1, color: p.border),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(children: [for (final n in c) _section(context, n)]),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _heading(BuildContext context, String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(10, 14, 10, 4),
+        child: Text(t.toUpperCase(),
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: Palette(context).muted, fontWeight: FontWeight.w700, letterSpacing: .8)),
+      );
+
+  Widget _section(BuildContext context, String n) {
+    final s = app.settings;
+    final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && s.tabs.isNotEmpty;
+    Widget item({String badge = '', double? progress}) => SideItem(
+          icon: sections[n]!.$2,
+          label: sections[n]!.$1,
+          hint: order.indexOf(n) < 9 ? 'Ctrl+${order.indexOf(n) + 1}' : '',
+          collapsed: collapsed,
+          selected: nav.current == n && !feedsShown,
+          parent: nav.current == n && feedsShown,
+          badge: s.b('side.badges') ? badge : '',
+          progress: progress,
+          onTap: () => nav.go(n),
+          onMenu: (at) => showActions(context, at: at, sectionMenu(n, order)),
+        );
+    return switch (n) {
+      'downloads' => ListenableBuilder(
+          listenable: app.downloads,
+          builder: (_, _) {
+            final open = app.downloads.tasks.where((t) => t.status != DlStatus.done);
+            final run = open.where((t) => t.status == DlStatus.running);
+            final total = run.fold<int>(0, (a, t) => a + t.gallery.pages);
+            return item(
+                badge: open.isEmpty ? '' : '${open.length}',
+                progress: total == 0 ? null : run.fold<int>(0, (a, t) => a + t.done) / total);
+          }),
+      'library' => ListenableBuilder(
+          listenable: app.library, builder: (_, _) => item(badge: app.library.items.isEmpty ? '' : '${app.library.items.length}')),
+      'blacklist' => item(badge: !s.b('bl.enabled') ? 'off' : s.rules.isEmpty ? '' : '${s.rules.length}'),
+      'settings' => ListenableBuilder(listenable: app.updates, builder: (_, _) => item(badge: app.updates.wantsAttention ? '1' : '')),
+      _ => item(),
+    };
+  }
+
+  Widget _feed(BuildContext context, int i, FeedTab t) => ListenableBuilder(
+        listenable: homeTab,
+        builder: (context, _) => SideItem(
+          label: t.name,
+          tooltip: describe(t),
+          indent: true,
+          selected: nav.current == 'home' && homeTab.value == i,
+          onTap: () {
+            homeTab.value = i;
+            nav.go('home');
+          },
+          onMenu: (at) => showActions(context, at: at, [
+            MenuAct.header(t.name),
+            MenuAct('Edit…', () async {
+              final r = await editQuery(context, t, withName: true);
+              if (r != null) app.settings.tabs = [...app.settings.tabs]..[i] = r;
+            }, icon: Icons.edit_outlined),
+            MenuAct('Duplicate', () => app.settings.tabs = [...app.settings.tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = '${t.name} copy'),
+                icon: Icons.copy),
+            MenuAct('Move up', i == 0 ? null : () {
+              final l = [...app.settings.tabs];
+              l.insert(i - 1, l.removeAt(i));
+              app.settings.tabs = l;
+              if (homeTab.value == i) homeTab.value = i - 1;
+            }, icon: Icons.arrow_upward),
+            const MenuAct.divider(),
+            MenuAct('Remove', () => app.settings.tabs = [...app.settings.tabs]..removeAt(i), icon: Icons.delete_outline, danger: true),
+          ]),
+        ),
+      );
+}
+
+class SideItem extends StatelessWidget {
+  final IconData? icon;
+  final String label, hint, badge;
+  final String? tooltip;
+  final bool collapsed, selected, parent, indent;
+  final double? progress;
+  final VoidCallback onTap;
+  final void Function(Offset at)? onMenu;
+  const SideItem({
+    super.key, this.icon, required this.label, this.hint = '', this.badge = '', this.tooltip,
+    this.collapsed = false, this.selected = false, this.parent = false, this.indent = false,
+    this.progress, required this.onTap, this.onMenu,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final fg = selected ? p.s.onPrimaryContainer : p.s.onSurface;
+    final tip = collapsed ? [label, if (hint.isNotEmpty) '($hint)'].join(' ') : tooltip ?? hint;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Tooltip(
+        message: tip,
+        waitDuration: Duration(milliseconds: collapsed ? 200 : 700),
+        child: Semantics(
+          selected: selected,
+          child: Material(
+            color: selected ? p.s.primaryContainer : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              onSecondaryTapUp: onMenu == null ? null : (d) => onMenu!(d.globalPosition),
+              child: SizedBox(
+                height: indent ? 32 : 38,
+                child: Stack(alignment: Alignment.centerLeft, children: [
+                  Padding(
+                    padding: EdgeInsets.only(left: collapsed ? 0 : indent ? 42 : 10, right: collapsed ? 0 : 8),
+                    child: collapsed
+                        ? Center(
+                            child: Badge(
+                                isLabelVisible: badge.isNotEmpty, label: Text(badge),
+                                child: Icon(icon, size: 21, color: selected ? fg : p.muted)))
+                        : Row(children: [
+                            if (icon != null) ...[
+                              Icon(icon, size: 19, color: selected ? fg : parent ? p.s.primary : p.muted),
+                              const SizedBox(width: 12),
+                            ],
+                            Expanded(
+                              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                  style: text.bodyMedium?.copyWith(
+                                      color: indent && !selected ? p.muted : fg,
+                                      fontWeight: selected || parent ? FontWeight.w600 : FontWeight.w500)),
+                            ),
+                            if (badge.isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                                decoration: BoxDecoration(color: p.raised, borderRadius: BorderRadius.circular(9)),
+                                child: Text(badge, style: text.labelSmall?.copyWith(color: p.s.onSurface)),
+                              ),
+                          ]),
+                  ),
+                  if (progress != null)
+                    Positioned(left: 0, right: 0, bottom: 0, child: LinearProgressIndicator(value: progress, minHeight: 2)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Leaves the sidebar for the tab bar, or the other way round.
+void toggleSidebar() => app.settings.set('nav.style', app.settings.s('nav.style') == 'sidebar' ? 'auto' : 'sidebar');
+
+Widget _sidebarButton(BuildContext context, {required bool open}) => IconButton(
+      tooltip: open ? 'Hide sidebar' : 'Show sidebar',
+      icon: Transform.flip(flipX: true, child: Icon(open ? Icons.view_sidebar : Icons.view_sidebar_outlined)),
+      onPressed: toggleSidebar,
+    );
+
+/// Tablets: a floating tab bar at the top, like iPadOS. Sections that don't
+/// fit stay one tap away in the sidebar; Settings sits at the trailing edge.
+class _TopBar extends StatelessWidget {
+  final List<String> order;
+  const _TopBar({required this.order});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    final tabs = [for (final n in order) if (n != 'settings') n];
+    final settingsBadge = sectionBadge('settings');
+    return Material(
+      color: p.page,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+          child: Row(children: [
+            _sidebarButton(context, open: false),
+            const SizedBox(width: 8),
+            Expanded(child: _Tabs(tabs: tabs)),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: 'Settings',
+              isSelected: nav.current == 'settings',
+              onPressed: () => nav.go('settings'),
+              style: IconButton.styleFrom(
+                  backgroundColor: nav.current == 'settings' ? p.s.primary.withValues(alpha: .16) : null,
+                  foregroundColor: nav.current == 'settings' ? p.s.primary : null),
+              icon: Badge(isLabelVisible: settingsBadge.isNotEmpty, smallSize: 8, child: const Icon(Icons.settings_outlined)),
+              selectedIcon: Badge(isLabelVisible: settingsBadge.isNotEmpty, smallSize: 8, child: const Icon(Icons.settings)),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _Tabs extends StatelessWidget {
+  final List<String> tabs;
+  const _Tabs({required this.tabs});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
+        final labels = s.b('nav.labels'), scaler = MediaQuery.textScalerOf(context);
+        final wideStyle = text.labelLarge!.copyWith(fontWeight: FontWeight.w600);
+        final tallStyle = text.labelSmall!.copyWith(fontWeight: FontWeight.w600);
+        double measure(String n, TextStyle st) =>
+            (TextPainter(text: TextSpan(text: sections[n]!.$1, style: st), textScaler: scaler, textDirection: TextDirection.ltr, maxLines: 1)
+                  ..layout())
+                .width;
+        // Icon beside the label when everything fits, as iPadOS does; icon over
+        // the label when it's tight; then only as many tabs as fit.
+        final room = box.maxWidth - 8;
+        final wide = [for (final n in tabs) labels ? 22 + 8 + measure(n, wideStyle) + 32 : 56.0];
+        final tall = [for (final n in tabs) labels ? math.max(measure(n, tallStyle), 24.0) + 22 : 56.0];
+        double sum(Iterable<double> l) => l.fold(0, (a, b) => a + b);
+        final beside = sum(wide) <= room;
+        final widths = beside ? wide : tall;
+        var shown = tabs.length;
+        while (shown > 1 && sum(widths.take(shown)) > room) {
+          shown--;
+        }
+        return Center(
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: ShapeDecoration(
+              color: p.s.surfaceContainerHigh,
+              shape: StadiumBorder(side: BorderSide(color: p.border.withValues(alpha: .6))),
+              shadows: [BoxShadow(color: Colors.black.withValues(alpha: .18), blurRadius: 14, offset: const Offset(0, 3))],
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              for (final n in tabs.take(shown)) _tab(context, n, beside: beside, labels: labels, style: beside ? wideStyle : tallStyle),
+            ]),
+          ),
+        );
+      });
+
+  Widget _tab(BuildContext context, String n, {required bool beside, required bool labels, required TextStyle style}) {
+    final p = Palette(context), on = nav.current == n, fg = on ? p.s.primary : p.s.onSurface;
+    final badge = app.settings.b('nav.badges') ? sectionBadge(n) : '';
+    final icon = Badge(
+      isLabelVisible: badge.isNotEmpty && n == 'downloads',
+      label: Text(badge),
+      child: Icon(on ? _filled[n] : sections[n]!.$2, size: 22, color: fg),
+    );
+    final label = Text(sections[n]!.$1, maxLines: 1, style: style.copyWith(color: fg));
+    return Semantics(
+      selected: on,
+      button: true,
+      label: sections[n]!.$1,
+      excludeSemantics: true,
+      child: Builder(
+        builder: (c) => InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: () => nav.go(n),
+          onLongPress: () {
+            haptic();
+            showActions(c, sectionMenu(n, app.settings.nav));
+          },
+          child: AnimatedContainer(
+            duration: app.settings.b('theme.animations') ? const Duration(milliseconds: 180) : Duration.zero,
+            curve: Curves.easeOut,
+            constraints: BoxConstraints(minHeight: beside || !labels ? 44 : 52, minWidth: 56),
+            padding: EdgeInsets.symmetric(horizontal: beside ? 16 : 11),
+            decoration: ShapeDecoration(color: on ? p.s.primary.withValues(alpha: .16) : Colors.transparent, shape: const StadiumBorder()),
+            child: !labels
+                ? Center(widthFactor: 1, child: icon)
+                : beside
+                    ? Row(mainAxisSize: MainAxisSize.min, children: [icon, const SizedBox(width: 8), label])
+                    : Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [icon, const SizedBox(height: 2), label]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tablets: the tab bar turned into a floating sidebar with every section and
+/// your saved searches.
+class _TouchSidebar extends StatelessWidget {
+  final List<String> order;
+  const _TouchSidebar({required this.order});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), s = app.settings, text = Theme.of(context).textTheme, pad = MediaQuery.paddingOf(context);
+    final groups = <String, List<String>>{};
+    for (final n in order) {
+      groups.putIfAbsent(_groupOf[n]!, () => []).add(n);
+    }
+    Widget heading(String t) => Padding(
+          padding: const EdgeInsets.fromLTRB(14, 18, 14, 6),
+          child: Text(t, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700, color: p.muted)),
+        );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(10 + pad.left, 10 + pad.top, 0, 10 + pad.bottom),
+      child: Container(
+        width: 300,
+        decoration: BoxDecoration(
+          color: p.s.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: p.border.withValues(alpha: .6)),
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .16), blurRadius: 18, offset: const Offset(0, 4))],
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
+            removeBottom: true,
+            removeLeft: true,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                child: Row(children: [_sidebarButton(context, open: true)]),
+              ),
+              Expanded(
+                child: ListView(padding: const EdgeInsets.fromLTRB(10, 0, 10, 12), children: [
+                  for (final g in groups.entries) ...[
+                    if (s.b('side.groups')) heading(g.key) else const SizedBox(height: 8),
+                    for (final n in g.value)
+                      _SidebarRow(
+                        icon: nav.current == n ? _filled[n]! : sections[n]!.$2,
+                        label: sections[n]!.$1,
+                        badge: s.b('side.badges') ? sectionBadge(n) : '',
+                        selected: nav.current == n,
+                        onTap: () => nav.go(n),
+                        menu: () => sectionMenu(n, order),
+                      ),
+                  ],
+                  if (s.b('side.saved') && s.saved.isNotEmpty) ...[
+                    heading('Saved searches'),
+                    for (final (i, t) in s.saved.indexed)
+                      _SidebarRow(
+                        icon: Icons.bookmark_outline,
+                        label: t.name.isEmpty ? describe(t) : t.name,
+                        onTap: () => searchFor(t),
+                        menu: () => [
+                          MenuAct.header(t.name),
+                          MenuAct('Pin as home tab', () => s.tabs = [...s.tabs, t], icon: Icons.push_pin_outlined),
+                          MenuAct('Delete', () => s.saved = [...s.saved]..removeAt(i), icon: Icons.delete_outline, danger: true),
+                        ],
+                      ),
+                  ],
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarRow extends StatelessWidget {
+  final IconData icon;
+  final String label, badge;
+  final bool selected;
+  final VoidCallback onTap;
+  final List<MenuAct> Function() menu;
+  const _SidebarRow({required this.icon, required this.label, this.badge = '', this.selected = false, required this.onTap, required this.menu});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final fg = selected ? p.s.onPrimaryContainer : p.s.onSurface;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Semantics(
+        selected: selected,
+        child: Material(
+          color: selected ? p.s.primaryContainer : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: Builder(
+            builder: (c) => InkWell(
+              onTap: onTap,
+              onLongPress: () {
+                haptic();
+                showActions(c, menu());
+              },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Row(children: [
+                    Icon(icon, size: 23, color: selected ? fg : p.s.primary),
+                    const SizedBox(width: 14),
+                    Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyLarge?.copyWith(color: fg, fontWeight: selected ? FontWeight.w600 : null))),
+                    if (badge.isNotEmpty) Text(badge, style: text.bodyMedium?.copyWith(color: selected ? fg : p.muted)),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// iPhone: a tab bar floating near the bottom, with Search as its own button at
+/// the trailing end, as on iOS. Sections that don't fit go under More.
+class _IosTabBar extends StatelessWidget {
+  final List<String> order;
+  const _IosTabBar({required this.order});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
+        final labels = s.b('nav.labels'), scaler = MediaQuery.textScalerOf(context);
+        // Landscape: a slim bar with the icon beside the label.
+        final flat = MediaQuery.sizeOf(context).height < 500;
+        final style = (flat ? text.labelMedium! : text.labelSmall!).copyWith(fontWeight: FontWeight.w600, fontSize: flat ? null : 10.5);
+        final search = order.contains('search') && order.length > 2;
+        final tabs = [for (final n in order) if (!search || n != 'search') n];
+        double width(String label) {
+          if (!labels) return 58;
+          final w = (TextPainter(text: TextSpan(text: label, style: style), textScaler: scaler, textDirection: TextDirection.ltr, maxLines: 1)
+                ..layout())
+              .width;
+          return flat ? 22 + 6 + w + 26 : math.max(w + 18, 62);
+        }
+
+        final height = flat ? 44.0 : (labels ? 56.0 : 50.0);
+        final room = box.maxWidth - 28 - 8 - (search ? height + 10 : 0);
+        double sum(Iterable<String> l) => l.fold(0, (a, n) => a + width(sections[n]!.$1));
+        var bar = tabs;
+        if (sum(tabs) > room || (!flat && tabs.length > 5)) {
+          final more = width('More');
+          bar = [];
+          for (final n in tabs) {
+            if (bar.length >= 4 && !flat) break;
+            if (sum([...bar, n]) + more > room) break;
+            bar.add(n);
+          }
+          if (bar.isEmpty) bar = [tabs.first];
+        }
+        final rest = tabs.skip(bar.length).toList();
+        final current = nav.current;
+        final inRest = rest.contains(current);
+        ShapeDecoration glass(OutlinedBorder shape) => ShapeDecoration(
+              color: p.s.surfaceContainerHigh,
+              shape: shape.copyWith(side: BorderSide(color: p.border.withValues(alpha: .6))),
+              shadows: [BoxShadow(color: Colors.black.withValues(alpha: .22), blurRadius: 16, offset: const Offset(0, 4))],
+            );
+
+        Widget item(String label, IconData icon, bool on, VoidCallback tap, {VoidCallback? hold, String badge = ''}) {
+          final fg = on ? p.s.primary : p.s.onSurface;
+          final i = Badge(isLabelVisible: badge.isNotEmpty, label: Text(badge), child: Icon(icon, size: flat ? 20 : 24, color: fg));
+          final l = Text(label, maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: style.copyWith(color: fg));
+          return Semantics(
+            selected: on,
+            button: true,
+            label: label,
+            excludeSemantics: true,
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: tap,
+              onLongPress: hold,
+              child: AnimatedContainer(
+                duration: s.b('theme.animations') ? const Duration(milliseconds: 180) : Duration.zero,
+                curve: Curves.easeOut,
+                height: height - 8,
+                padding: EdgeInsets.symmetric(horizontal: flat ? 13 : 6),
+                decoration: ShapeDecoration(color: on ? p.s.primary.withValues(alpha: .15) : Colors.transparent, shape: const StadiumBorder()),
+                child: !labels
+                    ? Center(widthFactor: 1, child: i)
+                    : flat
+                        ? Row(mainAxisSize: MainAxisSize.min, children: [i, const SizedBox(width: 6), l])
+                        : Column(mainAxisAlignment: MainAxisAlignment.center, children: [i, const SizedBox(height: 1), l]),
+              ),
+            ),
+          );
+        }
+
+        Widget tab(String n) => Builder(
+              builder: (c) => item(sections[n]!.$1, current == n ? _filled[n]! : sections[n]!.$2, current == n, () => nav.go(n),
+                  hold: () {
+                    haptic();
+                    showActions(c, sectionMenu(n, s.nav));
+                  },
+                  badge: s.b('nav.badges') && n == 'downloads' ? sectionBadge(n) : ''),
+            );
+
+        final moreTab = Builder(
+          builder: (c) => item(
+            inRest ? sections[current]!.$1 : 'More',
+            inRest ? _filled[current]! : Icons.more_horiz,
+            inRest,
+            () => showActions(c, [
+              for (final n in rest)
+                MenuAct(sections[n]!.$1, () => nav.go(n),
+                    icon: n == current ? _filled[n] : sections[n]!.$2, checked: n == current, hint: s.b('nav.badges') ? sectionBadge(n) : ''),
+              const MenuAct.divider(),
+              MenuAct('Customize this bar', () => openSettings('Navigation'), icon: Icons.tune),
+            ]),
+            badge: s.b('nav.badges') && rest.contains('downloads') ? sectionBadge('downloads') : '',
+          ),
+        );
+
+        return Material(
+          color: p.page,
+          child: SafeArea(
+            top: false,
+            minimum: const EdgeInsets.only(bottom: 8),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+              child: Row(mainAxisAlignment: flat ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween, children: [
+                Flexible(
+                  child: Container(
+                    height: height,
+                    padding: const EdgeInsets.all(4),
+                    decoration: glass(const StadiumBorder()),
+                    child: Row(mainAxisSize: flat ? MainAxisSize.min : MainAxisSize.max, children: [
+                      for (final n in bar) flat ? tab(n) : Expanded(child: tab(n)),
+                      if (rest.isNotEmpty) flat ? moreTab : Expanded(child: moreTab),
+                    ]),
+                  ),
+                ),
+                if (search) ...[
+                  const SizedBox(width: 10),
+                  Container(
+                    width: height,
+                    height: height,
+                    decoration: glass(const CircleBorder()),
+                    child: Builder(
+                      builder: (c) => IconButton(
+                        tooltip: sections['search']!.$1,
+                        isSelected: current == 'search',
+                        onPressed: () => nav.go('search'),
+                        style: IconButton.styleFrom(
+                          backgroundColor: current == 'search' ? p.s.primary.withValues(alpha: .15) : null,
+                          foregroundColor: current == 'search' ? p.s.primary : p.s.onSurface,
+                        ),
+                        icon: Icon(sections['search']!.$2, size: flat ? 21 : 24),
+                        selectedIcon: Icon(_filled['search'], size: flat ? 21 : 24),
+                      ),
+                    ),
+                  ),
+                ],
+              ]),
+            ),
+          ),
+        );
+      });
+}

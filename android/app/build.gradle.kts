@@ -1,0 +1,67 @@
+import java.util.Properties
+
+plugins {
+    id("com.android.application")
+    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Release signing key, kept outside the repo. Point HON_KEY_PROPERTIES at a
+// key.properties (storeFile, storePassword, keyAlias, keyPassword), or put one in
+// ~/.config/hon/. Without it, release builds fall back to the debug key.
+val releaseKeyFile = file(
+    System.getenv("HON_KEY_PROPERTIES")
+        ?: "${System.getProperty("user.home")}/.config/hon/key.properties"
+)
+val releaseKey = Properties().apply {
+    if (releaseKeyFile.isFile) releaseKeyFile.inputStream().use { load(it) }
+}
+
+android {
+    namespace = "io.reader.hon"
+    compileSdk = flutter.compileSdkVersion
+    ndkVersion = flutter.ndkVersion
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        // Never change this after a release: Android treats a new id as another app.
+        applicationId = "io.reader.hon"
+        minSdk = flutter.minSdkVersion
+        targetSdk = flutter.targetSdkVersion
+        // Split APKs get 1000 * ABI added to this by Flutter.
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+    }
+
+    signingConfigs {
+        if (!releaseKey.isEmpty) {
+            create("release") {
+                storeFile = file(releaseKey.getProperty("storeFile"))
+                storePassword = releaseKey.getProperty("storePassword")
+                keyAlias = releaseKey.getProperty("keyAlias")
+                keyPassword = releaseKey.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+flutter {
+    source = "../.."
+}

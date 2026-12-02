@@ -1,0 +1,532 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/core/blacklist.dart';
+import 'package:hon/core/downloads.dart';
+import 'package:hon/core/query.dart';
+import 'package:hon/core/secrets.dart';
+import 'package:hon/core/settings.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/main.dart';
+import 'package:hon/sources/source.dart';
+import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/ui/reader_screen.dart';
+import 'package:hon/ui/search_screen.dart';
+import 'package:hon/ui/lists.dart';
+import 'package:hon/ui/settings_screen.dart';
+import 'package:hon/ui/shell.dart';
+import 'package:material_ui/material_ui.dart';
+
+class FakeSource extends Source {
+  final int port;
+  FakeSource(this.port);
+  @override
+  String get id => 'fake';
+  @override
+  String get name => 'Fake';
+  @override
+  bool get signedIn => false;
+  @override
+  bool get hasFavorites => false;
+  @override
+  Future<Gallery> detail(Gallery g) async => g;
+  @override
+  Future<Uri> pageUrl(Gallery g, int i, {int attempt = 0, bool original = false}) async =>
+      Uri.parse('http://127.0.0.1:$port/${g.id}/$i.png');
+  @override
+  Future<ResultPage> search(q, {String? cursor}) async => ResultPage([]);
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = ''}) async => ResultPage([]);
+  @override
+  Uri webUrl(Gallery g) => Uri.parse('http://127.0.0.1/');
+  @override
+  Gallery? parseLink(String text) => null;
+}
+
+Future<App> fresh({bool persist = true}) async {
+  settingsCategory.value = null;
+  final d = await Directory.systemTemp.createTemp();
+  addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
+  return App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: persist);
+}
+
+class QuerySource extends Source {
+  final List<SearchQuery> asked;
+  @override
+  final String id, name;
+  QuerySource(this.asked, {this.id = 'test', this.name = 'Test'});
+  @override
+  Map<String, String> get feeds => const {'': 'Search', 'popular': 'Popular'};
+  @override
+  Map<String, String> get sorts => const {'': 'Newest', 'top': 'Top rated'};
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+    asked.add(q);
+    return ResultPage([]);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class FavSource extends Source {
+  @override
+  String get id => 'fav';
+  @override
+  String get name => 'Fav';
+  @override
+  bool get signedIn => true;
+  @override
+  bool get hasFavorites => true;
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = ''}) async {
+    final pg = int.parse(cursor ?? '1');
+    return ResultPage([
+      for (var i = 0; i < 2; i++) Gallery(source: id, id: '${pg * 10 + i}', title: 't$pg$i', pages: 3, tags: [Tag('tag', 'name $pg')]),
+    ], next: pg < 3 ? '${pg + 1}' : null);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class ListSource extends Source {
+  final Future<ResultPage> Function(String?) load;
+  ListSource(this.load);
+  @override
+  String get id => 'fake';
+  @override
+  String get name => 'Fake';
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor}) => load(cursor);
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+void main() {
+  test('every favorite is queued once; blacklist only applies if asked', () async {
+    final a = await fresh();
+    final src = FavSource();
+    a.settings.rules = [BlRule(pattern: 'name 2')];
+    a.downloads.paused = true;
+    expect(await a.downloads.syncFavorites(src), (6, 6));
+    expect(await a.downloads.syncFavorites(src), (6, 0));
+    a.downloads.tasks.clear();
+    a.settings.set('bl.downloads', true);
+    expect(await a.downloads.syncFavorites(src), (6, 4));
+    await a.flush();
+  });
+
+  test('no built-in sources, and secrets reach no host by themselves', () async {
+    final a = await fresh();
+    expect(a.sources, isEmpty);
+    await a.secrets.set('some.key', 'SECRET');
+    for (final u in ['https://example.org/', 'http://example.org/']) {
+      expect(a.net.authHeaders(Uri.parse(u)), isEmpty, reason: u);
+    }
+    expect(jsonEncode(a.settings.export()), isNot(contains('SECRET')));
+    await a.flush();
+  });
+
+  group('downloads', () {
+    late HttpServer server;
+    var hits = 0;
+    setUp(() async {
+      HttpOverrides.global = null;
+      hits = 0;
+      server = await HttpServer.bind('127.0.0.1', 0);
+      server.listen((r) async {
+        hits++;
+        await Future.delayed(const Duration(milliseconds: 40));
+        r.response.add([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]);
+        await r.response.close();
+      });
+    });
+    tearDown(() => server.close(force: true));
+
+    Future<void> settle(App a) async {
+      for (var i = 0; i < 400 && a.downloads.tasks.any((t) => t.status.index < DlStatus.failed.index); i++) {
+        await Future.delayed(const Duration(milliseconds: 20));
+      }
+      await a.flush();
+    }
+
+    test('pause + immediate resume never downloads a page twice', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.downloads.add(Gallery(source: 'fake', id: '1', title: 'G', pages: 36));
+      final t = a.downloads.tasks.single;
+      for (var i = 0; i < 4; i++) {
+        await Future.delayed(const Duration(milliseconds: 60));
+        a.downloads
+          ..pause(t)
+          ..resume(t);
+      }
+      await settle(a);
+      expect(t.status, DlStatus.done, reason: t.error);
+      expect(hits, 36);
+      expect(a.library.byKey.keys, ['fake:1']);
+    });
+
+    for (final fmt in ['folder', 'cbz']) {
+      test('two galleries mapped to one $fmt: second fails, first survives', () async {
+        final a = await fresh();
+        a.sources['fake'] = FakeSource(server.port);
+        a.settings
+          ..set('dl.folder', '{title}')
+          ..set('dl.format', fmt);
+        a.downloads.add(Gallery(source: 'fake', id: '1', title: 'Same', pages: 2));
+        await settle(a);
+        a.downloads.add(Gallery(source: 'fake', id: '2', title: 'Same', pages: 2));
+        await settle(a);
+        expect(a.downloads.tasks.map((t) => t.status), [DlStatus.done, DlStatus.failed]);
+        expect(a.downloads.tasks.last.error, contains('{id}'));
+        expect(a.library.byKey.keys, ['fake:1']);
+      });
+    }
+
+    test('parallel galleries all reach the library', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.settings.set('dl.galleries', 8.0);
+      for (var i = 0; i < 8; i++) {
+        a.downloads.add(Gallery(source: 'fake', id: '$i', title: 'G', pages: 1));
+      }
+      await settle(a);
+      expect(a.library.items.length, 8);
+    });
+  });
+
+  test('spreads', () {
+    expect(buildSpreads(5, two: true, coverAlone: true), [[0], [1, 2], [3, 4]]);
+    expect(buildSpreads(4, two: true, coverAlone: false), [[0, 1], [2, 3]]);
+    expect(buildSpreads(0, two: true, coverAlone: true), isEmpty);
+  });
+
+  for (final size in const [Size(400, 800), Size(1280, 800)]) {
+    testWidgets('every section opens at ${size.width.toInt()}px, in every layout', (t) async {
+      t.view.physicalSize = size;
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.runAsync(() async => app = await fresh(persist: false));
+      app.settings.tabs = [];
+      app.settings.set('theme.animations', false);
+      await t.pumpWidget(const ReaderApp());
+      await t.pump();
+      for (final n in sections.keys) {
+        app.settings.nav = [n, ...sections.keys.where((k) => k != n)];
+        await t.pumpWidget(const SizedBox());
+        await t.pumpWidget(const ReaderApp());
+        await t.pump();
+        expect(t.takeException(), isNull, reason: n);
+      }
+      for (final l in ['overlay', 'bare', 'list', 'cover']) {
+        app.settings.set('grid.layout', l);
+        await t.pump();
+        expect(t.takeException(), isNull, reason: l);
+      }
+      await t.pumpWidget(const SizedBox());
+      });
+  }
+
+  for (final size in const [Size(1400, 860), Size(940, 1040), Size(640, 700)]) {
+    testWidgets('desktop: every section and settings page at ${size.width.toInt()}px', (t) async {
+      t.view.physicalSize = size;
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.runAsync(() async => app = await fresh(persist: false));
+      app.settings
+        ..set('ui.layout', 'desktop')
+        ..rules = [BlRule(pattern: 'a'), BlRule(pattern: '(', match: BlMatch.regex, list: 'L')]
+        ..saved = [FeedTab('Saved one', 'gone', SearchQuery(text: 'x'))];
+      app.settings.tabs = [];
+      await t.pumpWidget(const ReaderApp());
+      await t.pump();
+      for (final n in sections.keys) {
+        nav.go(n);
+        await t.pump();
+        expect(t.takeException(), isNull, reason: n);
+      }
+      for (final n in ['home', 'search', 'favorites']) {
+        nav.go(n);
+        await t.pump();
+        expect(find.textContaining('No source'), findsWidgets, reason: n);
+      }
+      for (final c in ['Privacy', 'Appearance', 'Gallery grid', 'Reader', 'Navigation', 'Home tabs', 'Shortcuts', 'Search', 'Blacklist behavior', 'Downloads', 'Network', 'Backup and reset', 'About']) {
+        openSettings(c);
+        await t.pump();
+        expect(t.takeException(), isNull, reason: c);
+      }
+      openSettings('Appearance');
+      app.settings.set('theme.mode', 'light');
+      await t.pump(const Duration(seconds: 1));
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('desktop: shortcuts, persistent sidebar, back, context menu', (t) async {
+    t.view.physicalSize = const Size(1400, 860);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.runAsync(() async => app = await fresh(persist: false));
+    app.settings
+      ..set('ui.layout', 'desktop')
+      ..nav = ['library', 'blacklist', 'settings', 'search'];
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    Future<void> chord(List<LogicalKeyboardKey> mods, LogicalKeyboardKey k) async {
+      for (final m in mods) {
+        await t.sendKeyDownEvent(m);
+      }
+      await t.sendKeyEvent(k);
+      for (final m in mods) {
+        await t.sendKeyUpEvent(m);
+      }
+      await t.pumpAndSettle();
+    }
+
+    await chord([LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.digit2);
+    expect(nav.current, 'blacklist');
+    await chord([LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.comma);
+    expect(nav.current, 'settings');
+    await chord([LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.digit1);
+
+    // Opening a gallery keeps the sidebar; Alt+Left goes back.
+    nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) => DetailScreen(Gallery(source: 'local', id: 'x', title: 'Opened', pages: 3, tags: [Tag.parse('tag:glasses')]))));
+    await t.pumpAndSettle();
+    expect(find.byType(Sidebar), findsOneWidget);
+    expect(find.byType(DetailScreen), findsOneWidget);
+
+    // Right-click a tag, add it to the blacklist, undo.
+    await t.tap(find.text('glasses'), buttons: kSecondaryButton);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Blur'));
+    await t.pumpAndSettle();
+    expect(app.settings.rules.single.action, BlAction.blur);
+    await t.tap(find.text('Undo'));
+    await t.pumpAndSettle();
+    expect(app.settings.rules, isEmpty);
+
+    await chord([LogicalKeyboardKey.altLeft], LogicalKeyboardKey.arrowLeft);
+    expect(find.byType(DetailScreen), findsNothing);
+
+    // Ctrl+B collapses; typing in a field does not trigger plain shortcuts.
+    await chord([LogicalKeyboardKey.controlLeft], LogicalKeyboardKey.keyB);
+    expect(app.settings.s('side.mode'), 'icons');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a feed only loads what is near the viewport', (t) async {
+    t.view.physicalSize = const Size(1400, 880);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.runAsync(() async => app = await fresh(persist: false));
+    app.settings.set('ui.layout', 'desktop');
+    final loads = <String?>[];
+    Future<ResultPage> load(String? c) async {
+      loads.add(c);
+      await Future.delayed(const Duration(milliseconds: 100));
+      final n = int.parse(c ?? '1');
+      return ResultPage([
+        for (var i = 0; i < 25; i++) Gallery(source: 'fake', id: '$n-$i', title: 'G $n-$i', pages: 5),
+      ], next: '${n + 1}');
+    }
+
+    app.sources['fake'] = ListSource(load);
+    app.settings
+      ..set('theme.motion', true)
+      ..tabs = [FeedTab('A', 'fake', SearchQuery()), FeedTab('B', 'fake', SearchQuery(text: 'b'))];
+    homeTab.value = 0;
+    nav.go('home');
+    await t.pumpWidget(const ReaderApp());
+    for (var i = 0; i < 60; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(loads.length, lessThanOrEqualTo(3), reason: '$loads');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('desktop reader: clicks act at once, exit leaves no dead frame', (t) async {
+    t.view.physicalSize = const Size(1400, 880);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.runAsync(() async => app = await fresh(persist: false));
+    app.settings
+      ..set('ui.layout', 'desktop')
+      ..nav = ['library', 'blacklist', 'settings', 'search'];
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    Navigator.of(t.element(find.byType(Sidebar)), rootNavigator: true).push(MaterialPageRoute<void>(
+        builder: (_) => ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 4), files: [for (var i = 0; i < 4; i++) File('/nonexistent/$i.png')])));
+    await t.pump();
+    await t.pump();
+    // One frame, not a 300 ms double-tap wait.
+    await t.tapAt(const Offset(700, 440));
+    await t.pump();
+    expect(find.text('Reading'), findsOneWidget);
+    await t.pump(const Duration(seconds: 1));
+    await t.tapAt(const Offset(700, 440));
+    await t.pump();
+    expect(find.text('Reading'), findsNothing);
+    await t.pump(const Duration(seconds: 1));
+    await t.tapAt(const Offset(700, 440));
+    await t.pump();
+    await t.tap(find.byType(BackButton));
+    await t.pump();
+    await t.pump();
+    expect(find.byType(ReaderScreen), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('filters apply on their own; the last source searched is kept', (t) async {
+    t.view.physicalSize = const Size(1400, 880);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.runAsync(() async => app = await fresh(persist: false));
+    final asked = <SearchQuery>[];
+    app.sources['first'] = QuerySource([], id: 'first', name: 'First');
+    app.sources['test'] = QuerySource(asked);
+    app.settings
+      ..set('ui.layout', 'desktop')
+      ..nav = ['search', 'library', 'settings', 'blacklist'];
+    nav.go('search');
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    expect(newSearch('x').source, 'first');
+    await t.tap(find.text('Test'));
+    await t.pump();
+    final form = find.byType(QueryForm);
+    await t.enterText(find.descendant(of: form, matching: find.widgetWithText(TextFormField, 'From')), '25');
+    expect(asked, isEmpty);
+    await t.pump(const Duration(seconds: 1));
+    await t.pump();
+    expect(asked.single.minPages, 25);
+    expect(newSearch('x').source, 'test');
+    await t.tap(find.widgetWithText(ChoiceChip, 'Top rated'));
+    await t.pump(const Duration(seconds: 1));
+    expect(asked.last.sort, 'top');
+    expect(describe(FeedTab('', 'test', asked.last)), contains('Top rated'));
+    app.settings.set('search.auto', false);
+    await t.enterText(find.descendant(of: form, matching: find.widgetWithText(TextFormField, '25')), '50');
+    await t.pump(const Duration(seconds: 2));
+    expect(asked.length, 2);
+    lastSource = null;
+    expect(newSearch('x').source, 'first');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  test('selection: toggle, range, all', () {
+    final s = Selection()..order = ['a', 'b', 'c', 'd'];
+    s.toggle('b');
+    s.extendTo('d');
+    expect(s.keys, {'b', 'c', 'd'});
+    s.toggle('c');
+    expect(s.keys, {'b', 'd'});
+    s.all();
+    expect(s.keys.length, 4);
+    s.clear();
+    expect(s.active, isFalse);
+  });
+
+  test('exports never carry proxy logins', () async {
+    final a = await fresh(persist: false);
+    a.settings.set('net.proxy', 'user:pw@proxy.lan:8080');
+    expect(a.settings.export()['net.proxy'], 'proxy.lan:8080');
+    expect(a.settings.s('net.proxy'), contains('user:pw'));
+  });
+
+  testWidgets('blacklist rule can be added and settings are searchable', (t) async {
+    await t.runAsync(() async => app = await fresh(persist: false));
+    app.settings
+      ..set('theme.animations', false)
+      ..nav = ['blacklist', 'settings'];
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    expect(find.textContaining('nothing is filtered'), findsOneWidget);
+    await t.tap(find.byType(FloatingActionButton));
+    await t.pumpAndSettle();
+    await t.enterText(find.widgetWithText(TextFormField, 'Pattern'), 'glasses');
+    await t.pump();
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(app.settings.rules.single.pattern, 'glasses');
+    await t.tap(find.byTooltip('Settings')); // 800x600 touch is a tablet: Settings sits at the end of the tab bar
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, 'pure black');
+    await t.pump();
+    await t.tap(find.text('Pure black background'));
+    await t.pump();
+    expect(app.settings.b('theme.black'), isTrue);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('reader: keys, rtl arrows, all modes', (t) async {
+    late List<File> files;
+    await t.runAsync(() async {
+      app = await fresh(persist: false);
+      final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
+      final d = await Directory.systemTemp.createTemp();
+      addTearDown(() => d.deleteSync(recursive: true));
+      files = [for (var i = 0; i < 5; i++) await File('${d.path}/$i.png').writeAsBytes(png)];
+    });
+    app.settings
+      ..set('theme.animations', false)
+      ..set('reader.pageNumber', true)
+      ..set('reader.double', 'never'); // 800x600 touch counts as a tablet in landscape
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'x', title: 'X', pages: 5), files: files)));
+    await t.pump();
+    expect(find.text('1 / 5'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await t.pump();
+    expect(find.text('2 / 5'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.end);
+    await t.pump();
+    expect(find.text('5 / 5'), findsOneWidget);
+    app.settings.set('reader.mode', 'rtl');
+    await t.pump();
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await t.pump();
+    expect(find.text('4 / 5'), findsOneWidget);
+    for (final m in ['vertical', 'webtoon', 'ltr']) {
+      app.settings.set('reader.mode', m);
+      await t.pump();
+      await t.pump();
+      expect(t.takeException(), isNull, reason: m);
+    }
+    for (final f in ['width', 'height', 'none', 'contain']) {
+      app.settings.set('reader.fit', f);
+      await t.pump();
+      expect(t.takeException(), isNull, reason: f);
+    }
+    app.settings.set('reader.double', 'always');
+    await t.pump();
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('detail and query editor build on a phone', (t) async {
+    t.view.physicalSize = const Size(380, 760);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.runAsync(() async => app = await fresh(persist: false));
+    await t.pumpWidget(MaterialApp(home: DetailScreen(Gallery(source: 'local', id: 'x', title: 'Title', pages: 3, tags: [Tag.parse('artist:a'), Tag.parse('tag:b')]))));
+    await t.pump();
+    expect(find.text('Read'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    app.sources['test'] = QuerySource([]);
+    for (final s in ['test', 'gone']) {
+      await t.pumpWidget(MaterialApp(home: QueryEditor(FeedTab('Tab', s, SearchQuery()), withName: true)));
+      await t.pump();
+      expect(t.takeException(), isNull, reason: s);
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+}

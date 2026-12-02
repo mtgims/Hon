@@ -1,0 +1,46 @@
+# Changelog
+
+What changed in each version of Hon, newest first. The app shows this list in Settings › About, and once after each update.
+
+<!--
+How to write an entry (the app and the tests read this file, so keep the shape):
+
+- Add your change under "## [Unreleased]", in the section that fits:
+    ### Added       something new
+    ### Changed     something works or looks different
+    ### Fixed       a bug is gone
+    ### Removed     something is gone
+    ### Deprecated  something will go away in a later version
+    ### Security    a security fix
+    ### Internal    only matters to developers (hidden in the app unless the user turns it on)
+- One "- " line per change. Write it for someone who uses the app, not for
+  someone who reads the code: say what they will notice, and where.
+    Good: "- Settings › Reader: choose how far a tap turns the page."
+    Bad:  "- Refactor tap handling in reader_screen.dart."
+- Mention the setting or screen by its name in the app (Settings › Section › Name).
+- `code`, **bold** and [links](https://example.org) are fine. No nested lists.
+- Don't add a version yourself. To release, run:
+    dart run tool/changelog.dart release 1.2.0
+  It moves Unreleased under "## [1.2.0] - <today>" and bumps pubspec.yaml.
+-->
+
+## [Unreleased]
+
+### Added
+- A reader for your own library, on Android, Linux (tarball or AppImage), Windows (portable or installer) and iOS (unsigned IPA to sideload). Folders of images and CBZ or ZIP archives show up as soon as they are in the library folder; an `info.json` beside them adds titles and tags.
+- No built-in sources: sites will come as extensions you choose to install. Until then, Home, Search and Favorites say so.
+- Blacklists you control completely: match tags, titles, uploaders, artists, languages, page counts and more, by exact text, contains, wildcard or regex. Hide, blur, dim or always allow, in as many lists as you like, each applied where you choose. Import and export them as text or JSON. The app ships with no rules at all.
+- Reader with left-to-right, right-to-left, vertical and continuous modes, two-page spreads, fit and zoom, tap zones, keyboard shortcuts, preload and auto-advance. Tablets show two pages side by side in landscape (Settings › Reader › Two pages side by side).
+- Desktop layout with a sidebar, right-click menus and rebindable shortcuts, and a touch layout with bars, sheets and gestures. Switch in Settings › Appearance › Interface.
+- Tablet layout, made for iPad: a floating tab bar at the top with every section and Settings at its end, which the button beside it turns into a sidebar with your saved searches (Settings › Appearance › Navigation placement). The gallery page keeps the cover and buttons on the left while the tags scroll on the right, and Settings shows its list beside the open page. Turn the two columns off in Settings › Appearance › Two columns on wide screens.
+- iPhone look: a tab bar floating near the bottom with Search as its own button, the sections that don't fit under More, large titles that shrink as you scroll, iOS alerts, switches and page transitions. Choose it, or the Android look, on any phone in Settings › Appearance › Style.
+- Every setting can be searched, reset and exported in Settings › Backup and reset. Logins stay in your system's keyring and are never exported.
+- History: remove a single gallery from its menu (right-click, or long-press on touch), with Undo.
+- Settings › About shows this changelog and every package's license, and a short "What's new" appears once after each update.
+- The downloads update themselves: a new version is downloaded in the background and installed when you close the app (Android: when you leave it; AppImage: it is replaced at once and runs from the next start). iOS can't do that, so the app tells you when a new version is out. Settings › Updates lets you install automatically, ask first, only be told, or never check.
+- Updates are only installed when signed by the Hon developers, so Settings › Updates › Update address can point to any mirror without risk. On Linux and with the portable Windows download, the previous version is kept, so you can go back to it.
+
+### Internal
+- `tool/build_release.sh` builds with `HON_UPDATES=true`, uses fixed file names (`hon-android-<abi>.apk`, `hon-linux-x64.tar.gz`, `.AppImage`, `hon-windows-x64.zip`, `-setup.exe`, `hon-ios.ipa`), refuses files under 8 MB, and writes `update.json` signed with `~/.config/hon/update-key.pem`, then checks it with `tool/update_manifest.dart verify`.
+- Windows and iOS are built by `.github/workflows/build.yml` on each `v*` tag (unsigned); `tool/build_release.sh --ci <artifacts>` checks them against the commit, scans them and signs them into the same `update.json`. The workflow also runs the Windows updater tests on real Windows.
+- `Source` (`lib/sources/source.dart`) is the interface extensions will implement, with optional capabilities for lists, sorts, favorites, tag suggestions and account blacklists.

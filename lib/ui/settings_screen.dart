@@ -1,0 +1,755 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app.dart';
+import '../core/query.dart';
+import '../core/settings.dart';
+import 'about_screen.dart';
+import 'blacklist_screen.dart';
+import 'desktop.dart';
+import 'search_screen.dart';
+import 'shell.dart';
+import 'updates_screen.dart';
+import 'widgets.dart';
+
+/// Category shown in Settings; set it through [openSettings].
+final settingsCategory = ValueNotifier<String?>(null);
+
+void openSettings(String category) {
+  settingsCategory.value = category;
+  nav.keys['settings']!.currentState?.popUntil((r) => r.isFirst);
+  nav.go('settings');
+}
+
+class _Cat {
+  final String name, help;
+  final IconData icon;
+  final Widget Function()? page; // null = generated from the option table
+  final String ui; // like Opt.ui
+  const _Cat(this.name, this.icon, this.help, [this.page, this.ui = '']);
+}
+
+final _cats = <String, List<_Cat>>{
+  'Interface': [
+    _Cat('Appearance', Icons.palette_outlined, 'Theme, colors, fonts, sidebar'),
+    _Cat('Gallery grid', Icons.grid_view, 'Covers, titles and badges'),
+    _Cat('Gallery page', Icons.info_outline, 'Cover, buttons and tags of one gallery'),
+    _Cat('Reader', Icons.menu_book_outlined, 'Modes, fit, taps and mouse'),
+    _Cat('Navigation', Icons.menu_open, 'Order and visibility of sections', NavPage.new),
+    _Cat('Home tabs', Icons.tab, 'Your own feeds', TabsPage.new),
+    _Cat('Shortcuts', Icons.keyboard_outlined, 'Every key, rebindable', KeysPage.new, 'desktop'),
+  ],
+  'Content': [
+    _Cat('Search', Icons.search, 'Defaults and suggestions'),
+    _Cat('Blacklist behavior', Icons.filter_alt_outlined, 'Where your rules apply'),
+  ],
+  'System': [
+    _Cat('Privacy', Icons.lock_outline, 'What the app remembers'),
+    _Cat('Downloads', Icons.download_outlined, 'Folder, format and naming'),
+    _Cat('Network', Icons.public, 'Proxy, limits and cache'),
+    _Cat('Backup and reset', Icons.settings_backup_restore, 'Export, import, reset', BackupPage.new),
+    _Cat('Updates', Icons.system_update_alt, 'New versions of Hon', UpdatesPage.new),
+    _Cat('About', Icons.new_releases_outlined, "Version, what's new and licenses", AboutPage.new),
+  ],
+};
+
+/// Options that mean nothing on this system or build stay out of sight.
+bool _applies(Opt o) => switch (o.group) {
+      _ when o.key == 'ui.renderer' => Platform.isLinux,
+      'Updates' => app.updates.supported && updateOptApplies(o),
+      _ => true,
+    };
+
+/// One row per [Opt], with its value, control and reset button.
+class OptTile extends StatelessWidget {
+  final Opt o;
+  const OptTile(this.o, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = app.settings, desk = isDesktop(context);
+    if (!desk) return _touch(context);
+    final reset = s.isDefault(o.key)
+        ? const SizedBox(width: 34)
+        : IconButton(icon: const Icon(Icons.undo, size: 17), tooltip: 'Reset to default', onPressed: () => s.set(o.key, null));
+    Widget row(Widget control, {VoidCallback? onTap, bool wide = false, String? help}) => FieldRow(
+          title: o.title,
+          small: !wide,
+          help: help ?? o.help,
+          onTap: onTap,
+          wide: wide,
+          control: Row(mainAxisSize: wide ? MainAxisSize.max : MainAxisSize.min, children: [reset, wide ? Expanded(child: control) : control]),
+        );
+    switch (o.type) {
+      case SType.toggle:
+        return row(AppSwitch(value: s.b(o.key), onChanged: (v) => s.set(o.key, v)), onTap: () => s.set(o.key, !s.b(o.key)));
+      case SType.slider:
+        final v = s.d(o.key).clamp(o.min, o.max);
+        final label = v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
+        return row(
+          wide: true,
+          Row(children: [
+            Expanded(
+                child: Slider(value: v, min: o.min, max: o.max, divisions: o.divisions == 0 ? null : o.divisions, onChanged: (x) => s.set(o.key, x))),
+            SizedBox(
+              width: 56,
+              child: Tooltip(
+                message: 'Type a value (${o.min.toStringAsFixed(o.min == o.min.roundToDouble() ? 0 : 2)} to ${o.max.toStringAsFixed(o.max == o.max.roundToDouble() ? 0 : 2)})',
+                child: TextButton(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                  onPressed: () async {
+                    final t = await promptText(context, o.title, initial: label);
+                    final n = double.tryParse(t?.trim() ?? '');
+                    if (n != null) s.set(o.key, n.clamp(o.min, o.max));
+                  },
+                  child: Text(label),
+                ),
+              ),
+            ),
+          ]),
+        );
+      case SType.choice:
+        return row(
+          wide: true,
+          DropdownButtonFormField<String>(
+            key: ValueKey(s.s(o.key)),
+            initialValue: s.s(o.key),
+            isExpanded: true,
+            items: [for (final e in o.choices.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
+            onChanged: (v) => s.set(o.key, v),
+          ),
+        );
+      case SType.color:
+        Future<void> pick() async {
+          final c = await pickColor(context, s.i(o.key));
+          if (c != null) s.set(o.key, c);
+        }
+        return row(
+          onTap: pick,
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('#${(s.i(o.key) & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}'),
+            const SizedBox(width: 10),
+            Container(
+              width: 34, height: 24,
+              decoration: BoxDecoration(
+                  color: Color(s.i(o.key)), borderRadius: BorderRadius.circular(6), border: Border.all(color: Palette(context).s.outline)),
+            ),
+          ]),
+        );
+      case SType.text:
+        final dir = o.key == 'dl.dir';
+        void store(String v) {
+          s.set(o.key, v.trim().isEmpty && o.def == '' ? null : v.trim());
+          if (dir) app.library.scan();
+        }
+        Future<void> edit() async {
+          final v = await promptText(context, o.title, initial: s.s(o.key), help: o.help);
+          if (v != null) store(v);
+        }
+        final value = dir ? app.root : s.s(o.key);
+        return row(
+          onTap: edit,
+          wide: true,
+          Row(children: [
+            Expanded(
+                child: Tooltip(
+                    message: value.length > 28 ? value : '',
+                    child: Text(value.isEmpty ? 'Not set' : value,
+                        textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: value.isEmpty ? Palette(context).muted : null)))),
+            if (dir && !Platform.isAndroid && !Platform.isIOS)
+              IconButton(
+                  tooltip: 'Choose folder',
+                  icon: const Icon(Icons.folder_open, size: 18),
+                  onPressed: () async {
+                    final d = await getDirectoryPath();
+                    if (d != null) store(d);
+                  }),
+            IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: edit),
+          ]),
+        );
+    }
+  }
+}
+
+/// Rows sized for a thumb: the whole row is the control.
+extension on OptTile {
+  Widget _touch(BuildContext context) {
+    final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme, k = o.key;
+    final changed = !s.isDefault(k);
+    final reset = IconButton(icon: const Icon(Icons.undo, size: 20), tooltip: 'Reset to default', onPressed: () => s.set(k, null));
+    Widget row({String value = '', Widget? trailing, Widget? below, VoidCallback? onTap}) => InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, trailing == null && !changed ? 16 : 8, below == null ? 12 : 4),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(o.title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                    if (value.isNotEmpty)
+                      Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(value, maxLines: 2, overflow: TextOverflow.ellipsis,
+                              style: text.bodyMedium?.copyWith(color: p.s.primary, fontWeight: FontWeight.w500))),
+                    if (o.help.isNotEmpty)
+                      Padding(padding: const EdgeInsets.only(top: 3), child: Text(o.help, style: text.bodySmall?.copyWith(color: p.muted))),
+                  ]),
+                ),
+                if (changed) reset,
+                ?trailing,
+              ]),
+              ?below,
+            ]),
+          ),
+        );
+    switch (o.type) {
+      case SType.toggle:
+        return row(trailing: AppSwitch(value: s.b(k), onChanged: (v) => s.set(k, v)), onTap: () => s.set(k, !s.b(k)));
+      case SType.slider:
+        final v = s.d(k).clamp(o.min, o.max);
+        final label = v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
+        return row(
+          trailing: TextButton(
+            onPressed: () async {
+              final t = await promptText(context, o.title, initial: label);
+              final n = double.tryParse(t?.trim() ?? '');
+              if (n != null) s.set(k, n.clamp(o.min, o.max));
+            },
+            child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+          ),
+          below: Slider(value: v, min: o.min, max: o.max, divisions: o.divisions == 0 ? null : o.divisions, onChanged: (x) => s.set(k, x)),
+        );
+      case SType.choice:
+        return row(
+          value: o.choices[s.s(k)] ?? s.s(k),
+          onTap: () => showActions(context, [
+            MenuAct.header(o.title),
+            for (final e in o.choices.entries) MenuAct(e.value, () => s.set(k, e.key), checked: s.s(k) == e.key),
+          ]),
+        );
+      case SType.color:
+        return row(
+          value: '#${(s.i(k) & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
+          trailing: Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Container(
+              width: 40, height: 28,
+              decoration: BoxDecoration(color: Color(s.i(k)), borderRadius: BorderRadius.circular(8), border: Border.all(color: p.s.outline)),
+            ),
+          ),
+          onTap: () async {
+            final c = await pickColor(context, s.i(k));
+            if (c != null) s.set(k, c);
+          },
+        );
+      case SType.text:
+        final dir = k == 'dl.dir', v = dir ? app.root : s.s(k);
+        return row(
+          value: v.isEmpty ? 'Not set' : v,
+          onTap: () async {
+            final n = await promptText(context, o.title, initial: s.s(k), help: o.help);
+            if (n == null) return;
+            s.set(k, n.trim().isEmpty && o.def == '' ? null : n.trim());
+            if (dir) app.library.scan();
+          },
+        );
+    }
+  }
+}
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  String filter = '';
+  final _list = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    topSignal.addListener(_toTop);
+  }
+
+  @override
+  void dispose() {
+    topSignal.removeListener(_toTop);
+    _list.dispose();
+    super.dispose();
+  }
+
+  // Tapping Settings again: back to the list, then to its top.
+  void _toTop() {
+    if (nav.current != 'settings') return;
+    if (_list.hasClients) {
+      _list.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    } else {
+      setState(() => filter = '');
+      settingsCategory.value = null;
+    }
+  }
+
+  bool _shows(_Cat c) => c.ui != (isDesktop(context) ? 'touch' : 'desktop');
+  Iterable<_Cat> get _all => _cats.values.expand((c) => c).where(_shows);
+
+  Widget _page(_Cat c, {bool heading = false}) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (heading) ...[
+          Text(c.name, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+          Padding(padding: const EdgeInsets.only(top: 2, bottom: 20), child: Text(c.help, style: TextStyle(color: Palette(context).muted))),
+        ],
+        if (c.page != null)
+          c.page!()
+        else ...[
+          for (final e in _grouped(c.name).entries)
+            Section(title: e.key.isEmpty ? null : e.key, children: [for (final o in e.value) OptTile(o, key: ValueKey(o.key))]),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+                icon: const Icon(Icons.undo, size: 18), label: Text('Reset ${c.name.toLowerCase()}'), onPressed: () => app.settings.resetGroup(c.name)),
+          ),
+        ],
+      ]);
+
+  /// Splits a long category into titled cards.
+  Map<String, List<Opt>> _grouped(String cat) {
+    String sub(String k) => switch (k) {
+          _ when k.startsWith('side.') => 'Sidebar',
+          _ when k.startsWith('nav.') || k == 'ui.hideBars' => 'Navigation',
+          _ when k.startsWith('theme.') || k.startsWith('ui.') => 'Look',
+          _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' || k == 'grid.pinch' => 'Badges and actions',
+          _ when k.startsWith('grid.title') => 'Titles',
+          _ when k.startsWith('grid.') => 'Layout',
+          _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => 'Mouse and touch',
+          'reader.mode' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => 'Pages',
+          _ when k.startsWith('reader.') => 'Behavior',
+          'dl.dir' || 'dl.format' || 'dl.folder' || 'dl.file' => 'Files',
+          'dl.autoResume' || 'dl.syncFavs' => 'On start',
+          _ when k.startsWith('dl.') => 'Transfers',
+          _ when k.startsWith('net.') => 'Connection',
+          _ => '',
+        };
+    final m = <String, List<Opt>>{};
+    final other = isDesktop(context) ? 'touch' : 'desktop';
+    for (final o in options.where((o) => o.group == cat && o.ui != other && _applies(o))) {
+      m.putIfAbsent(sub(o.key), () => []).add(o);
+    }
+    return m;
+  }
+
+  Widget _results() {
+    final words = filter.trim().toLowerCase().split(RegExp(r'\s+'));
+    final hits = [
+      for (final o in options)
+        if (_applies(o) && words.every('${o.group} ${o.title} ${o.help} ${o.choices.values.join(' ')}'.toLowerCase().contains)) o
+    ];
+    final pages = [
+      for (final c in _all)
+        if (c.page != null && words.every('${c.name} ${c.help}'.toLowerCase().contains)) c
+    ];
+    if (hits.isEmpty && pages.isEmpty) return const EmptyState(Icons.search_off, 'No settings found');
+    final groups = <String, List<Opt>>{};
+    for (final o in hits) {
+      groups.putIfAbsent(o.group, () => []).add(o);
+    }
+    return Column(children: [
+      if (pages.isNotEmpty)
+        Section(title: 'Pages', children: [
+          for (final c in pages)
+            ListTile(leading: Icon(c.icon), title: Text(c.name), subtitle: Text(c.help), onTap: () => _open(c)),
+        ]),
+      for (final e in groups.entries)
+        Section(title: e.key, children: [for (final o in e.value) OptTile(o, key: ValueKey(o.key))]),
+    ]);
+  }
+
+  void _open(_Cat c) {
+    setState(() => filter = '');
+    settingsCategory.value = c.name;
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([app.settings, settingsCategory]),
+        builder: (context, _) => LayoutBuilder(builder: (context, box) {
+          final p = Palette(context), desk = isDesktop(context);
+          final two = desk ? box.maxWidth > 720 : touchColumns(context, box.maxWidth, min: 800);
+          final current = _all.where((c) => c.name == settingsCategory.value).firstOrNull;
+          final pad = EdgeInsets.all(desk ? 28 : 16);
+          // The list keeps its place while a page is open; pages start at the top.
+          Widget scroll(Widget w, {bool list = false}) => SingleChildScrollView(
+                key: list ? const PageStorageKey('settings-list') : ValueKey('${settingsCategory.value}${filter.isEmpty}'),
+                controller: list ? _list : null,
+                padding: pad,
+                child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: w)),
+              );
+          final search = SearchBox('Search settings', width: 600, onChanged: (v) => setState(() => filter = v));
+
+          if (!two) {
+            if (current != null && filter.isEmpty) {
+              return PopScope(
+                canPop: false,
+                onPopInvokedWithResult: (didPop, _) => didPop ? null : settingsCategory.value = null,
+                child: Pane(
+                  title: current.name,
+                  subtitle: desk ? null : current.help,
+                  onBack: () => settingsCategory.value = null,
+                  actions: [if (desk) BarAction(Icons.list, 'All settings', () => settingsCategory.value = null)],
+                  body: scroll(_page(current, heading: desk)),
+                ),
+              );
+            }
+            return Pane(
+              title: 'Settings',
+              toolbar: search,
+              body: filter.isNotEmpty
+                  ? scroll(_results())
+                  : scroll(list: true, Column(children: [
+                      for (final g in _cats.entries)
+                        Section(title: g.key, children: [
+                          for (final c in g.value.where(_shows))
+                            ListTile(
+                                leading: Icon(c.icon, color: desk ? null : p.s.primary),
+                                title: Text(c.name, style: desk ? null : const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                                subtitle: Text(c.help, maxLines: desk ? null : 1, overflow: desk ? null : TextOverflow.ellipsis),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => _open(c)),
+                        ]),
+                    ])),
+            );
+          }
+
+          final shown = current ?? _all.firstWhere((c) => c.name == 'Appearance');
+          Widget item(_Cat c) {
+            final on = filter.isEmpty && c == shown;
+            if (desk) return SideItem(icon: c.icon, label: c.name, tooltip: c.help, selected: on, onTap: () => _open(c));
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 1),
+              child: ListTile(
+                selected: on,
+                selectedTileColor: p.s.primaryContainer,
+                selectedColor: p.s.onPrimaryContainer,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                leading: Icon(c.icon, color: on ? null : p.s.primary),
+                title: Text(c.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                subtitle: Text(c.help, maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () => _open(c),
+              ),
+            );
+          }
+
+          return Pane(
+            title: 'Settings',
+            body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Container(
+                width: desk ? 236 : 320,
+                decoration: BoxDecoration(border: Border(right: BorderSide(color: p.border))),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(children: [
+                    Padding(padding: const EdgeInsets.fromLTRB(12, 14, 12, 4), child: search),
+                    Expanded(
+                      child: ListView(controller: _list, padding: const EdgeInsets.fromLTRB(8, 4, 8, 16), children: [
+                        for (final g in _cats.entries) ...[
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(desk ? 10 : 14, desk ? 14 : 18, 10, desk ? 4 : 6),
+                            child: desk
+                                ? Text(g.key.toUpperCase(),
+                                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: p.muted, fontWeight: FontWeight.w700, letterSpacing: .8))
+                                : Text(g.key, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: p.muted, fontWeight: FontWeight.w700)),
+                          ),
+                          for (final c in g.value.where(_shows)) item(c),
+                        ],
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+              Expanded(child: filter.isNotEmpty ? scroll(_results()) : scroll(_page(shown, heading: true))),
+            ]),
+          );
+        }),
+      );
+}
+
+class BackupPage extends StatelessWidget {
+  const BackupPage({super.key});
+
+  Future<void> _export(BuildContext context) async {
+    try {
+      final p = await exportText('hon_settings.json', const JsonEncoder.withIndent('  ').convert(app.settings.export()));
+      if (p != null && context.mounted) toast(context, 'Saved to $p');
+    } catch (e) {
+      if (context.mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> _import(BuildContext context) async {
+    try {
+      final f = await openFile();
+      if (f == null) return;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map<String, dynamic>) throw const FormatException('Not a settings file');
+      if (!context.mounted ||
+          !await confirm(context, 'Replace all settings?', 'Your current settings and blacklists will be overwritten.', ok: 'Replace', danger: true)) {
+        return;
+      }
+      app.settings.import(j);
+    } catch (e) {
+      if (context.mounted) toast(context, 'Import failed: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Section(title: 'Backup', children: [
+          FieldRow(
+              title: 'Export settings and blacklists',
+              help: 'API keys, cookies and proxy logins are never included',
+              control: OutlinedButton(onPressed: () => _export(context), child: const Text('Export…'))),
+          FieldRow(
+              title: 'Import settings',
+              help: 'Replaces everything except accounts and downloads',
+              control: OutlinedButton(onPressed: () => _import(context), child: const Text('Import…'))),
+        ]),
+        Section(title: 'Reset', children: [
+          FieldRow(
+              title: 'Clear image cache',
+              help: 'Thumbnails and streamed pages. Downloads are kept',
+              control: OutlinedButton(
+                  onPressed: () async {
+                    await app.images.clear();
+                    if (context.mounted) toast(context, 'Cache cleared');
+                  },
+                  child: const Text('Clear'))),
+          FieldRow(
+              title: 'Reset everything',
+              help: 'Settings, blacklists, tabs and saved searches go back to defaults. Downloads and accounts are kept',
+              control: OutlinedButton(
+                  style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                  onPressed: () async {
+                    if (await confirm(context, 'Reset everything?', 'All settings, blacklists, tabs and saved searches go back to defaults.', ok: 'Reset', danger: true)) {
+                      app.settings.resetAll();
+                    }
+                  },
+                  child: const Text('Reset…'))),
+        ]),
+      ]);
+}
+
+class TabsPage extends StatelessWidget {
+  const TabsPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final tabs = app.settings.tabs;
+    Future<void> edit(int i) async {
+      final r = await editQuery(context, tabs[i], withName: true);
+      if (r != null) app.settings.tabs = [...tabs]..[i] = r;
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Section(
+        title: 'Drag to reorder',
+        trailing: TextButton(onPressed: () => app.settings.set('tabs', null), child: const Text('Reset')),
+        children: [
+          ReorderableListView(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: false,
+            onReorderItem: (a, b) {
+              final l = [...tabs];
+              l.insert(b, l.removeAt(a));
+              app.settings.tabs = l;
+            },
+            children: [
+              for (final (i, t) in tabs.indexed)
+                _DragRow(
+                  key: ValueKey('$i ${t.name}'),
+                  index: i,
+                  title: t.name,
+                  help: describe(t),
+                  onTap: () => edit(i),
+                  actions: [
+                    IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => edit(i)),
+                    IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => app.settings.tabs = [...tabs]..removeAt(i)),
+                  ],
+                ),
+            ],
+          ),
+        ],
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.icon(
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Add tab'),
+          onPressed: app.sources.isEmpty ? null : () async {
+            final t = await editQuery(context, FeedTab('New tab', searchSource, SearchQuery()), withName: true);
+            if (t != null) app.settings.tabs = [...app.settings.tabs, t];
+          },
+        ),
+      ),
+    ]);
+  }
+}
+
+class _DragRow extends StatelessWidget {
+  final int index;
+  final String title, help;
+  final IconData? icon;
+  final VoidCallback? onTap;
+  final List<Widget> actions;
+  const _DragRow({super.key, required this.index, required this.title, this.help = '', this.icon, this.onTap, this.actions = const []});
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return Material(
+      color: p.card,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+          child: Row(children: [
+            ReorderableDragStartListener(
+              index: index,
+              child: MouseRegion(
+                  cursor: SystemMouseCursors.grab,
+                  child: Padding(padding: const EdgeInsets.all(8), child: Icon(Icons.drag_indicator, size: 20, color: p.muted))),
+            ),
+            if (icon != null) Padding(padding: const EdgeInsets.only(right: 12), child: Icon(icon, size: 19)),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
+                if (help.isNotEmpty)
+                  Text(help, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
+              ]),
+            ),
+            ...actions,
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class NavPage extends StatelessWidget {
+  const NavPage({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final order = app.settings.nav;
+    final off = defaultNav.where((n) => !order.contains(n)).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Section(
+        title: 'Shown',
+        help: isDesktop(context)
+            ? 'Drag to reorder. The first section opens on start. Ctrl+1 to Ctrl+9 follow this order. Settings cannot be hidden.'
+            : 'Drag to reorder. The first section opens on start. Up to five fit in the bar, the rest go into More. Settings cannot be hidden.',
+        trailing: TextButton(onPressed: () => app.settings.set('nav', null), child: const Text('Reset')),
+        children: [
+          ReorderableListView(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            buildDefaultDragHandles: false,
+            onReorderItem: (a, b) {
+              final l = [...order];
+              l.insert(b, l.removeAt(a));
+              app.settings.nav = l;
+            },
+            children: [
+              for (final (i, n) in order.indexed)
+                _DragRow(key: ValueKey(n), index: i, icon: sections[n]!.$2, title: sections[n]!.$1, actions: [
+                  AppSwitch(value: true, onChanged: n == 'settings' || order.length <= 2 ? null : (_) => app.settings.nav = [...order]..remove(n)),
+                ]),
+            ],
+          ),
+        ],
+      ),
+      if (off.isNotEmpty)
+        Section(title: 'Hidden', children: [
+          for (final n in off)
+            FieldRow(title: sections[n]!.$1, small: true, control: AppSwitch(value: false, onChanged: (_) => app.settings.nav = [...order, n])),
+        ]),
+    ]);
+  }
+}
+
+const readerActions = {
+  'next': 'Next page', 'prev': 'Previous page', 'first': 'First page', 'last': 'Last page',
+  'menu': 'Show or hide the bars', 'auto': 'Auto-advance', 'mode': 'Change reading mode',
+  'fullscreen': 'Full screen', 'close': 'Close reader',
+};
+
+const appActions = {
+  'app.search': 'Search', 'app.back': 'Go back', 'app.refresh': 'Refresh', 'app.sidebar': 'Collapse or expand sidebar',
+  'app.fullscreen': 'Full screen', 'app.settings': 'Open settings', 'app.blacklist': 'Open blacklist',
+  'app.selectAll': 'Select all galleries', 'app.zoomIn': 'Bigger covers', 'app.zoomOut': 'Smaller covers',
+};
+
+class KeysPage extends StatelessWidget {
+  const KeysPage({super.key});
+
+  Future<String?> _listen(BuildContext context) => showDialog<String>(
+        context: context,
+        builder: (c) => Focus(
+          autofocus: true,
+          onKeyEvent: (_, e) {
+            if (e is KeyDownEvent && !isModifier(e.logicalKey) && keyName(e.logicalKey).isNotEmpty) Navigator.pop(c, chordOf(e));
+            return KeyEventResult.handled;
+          },
+          child: const AlertDialog(title: Text('Press a key or combination…'), content: Text('Click outside to cancel')),
+        ),
+      );
+
+  Widget _group(BuildContext context, String title, Map<String, String> actions) => Section(
+        title: title,
+        children: [
+          for (final a in actions.entries)
+            FieldRow(
+              title: a.value,
+              wide: true,
+              control: Wrap(alignment: WrapAlignment.end, spacing: 6, runSpacing: 6, children: [
+                for (final k in app.settings.keysFor(a.key))
+                  InputChip(
+                      label: Text(k),
+                      onDeleted: () => app.settings.setKeys(a.key, [...app.settings.keysFor(a.key)]..remove(k))),
+                ActionChip(
+                  label: const Text('+ Add'),
+                  onPressed: () async {
+                    final k = await _listen(context);
+                    if (k == null) return;
+                    // One key, one action within each group.
+                    for (final o in actions.keys) {
+                      final l = app.settings.keysFor(o);
+                      if (o != a.key && l.contains(k)) app.settings.setKeys(o, [...l]..remove(k));
+                    }
+                    app.settings.setKeys(a.key, {...app.settings.keysFor(a.key), k}.toList());
+                  },
+                ),
+              ]),
+            ),
+        ],
+      );
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _group(context, 'Everywhere', appActions),
+        _group(context, 'Reader', readerActions),
+        const Section(title: 'Mouse', children: [
+          FieldRow(title: 'Right-click', wide: true, control: Text('Menu for galleries, tags, rules and sidebar')),
+          FieldRow(title: 'Ctrl + click, Shift + click', wide: true, control: Text('Select several galleries')),
+          FieldRow(title: 'Ctrl + wheel', wide: true, control: Text('Cover size, or zoom in the reader')),
+          FieldRow(title: 'Back button', wide: true, control: Text('Go back')),
+        ]),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+              icon: const Icon(Icons.undo, size: 18), label: const Text('Reset shortcuts'), onPressed: () => app.settings.set('keys', null)),
+        ),
+      ]);
+}

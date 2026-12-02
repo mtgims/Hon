@@ -1,0 +1,177 @@
+package io.reader.hon
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageInstaller
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.WindowManager
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+
+class MainActivity : FlutterActivity() {
+    private var updates: MethodChannel? = null
+    private var inFront = false
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "hon/window")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "keepAwake" -> {
+                        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                        if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        // Self-update, see lib/core/updates.dart (AndroidTarget).
+        updates = MethodChannel(messenger, "hon/update").apply {
+            setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "permitted" -> result.success(permitted())
+                    "canInstallSilently" -> result.success(Build.VERSION.SDK_INT >= 31 && permitted())
+                    "metered" -> result.success(
+                        (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered
+                    )
+                    "openPermission" -> {
+                        if (Build.VERSION.SDK_INT >= 26) {
+                            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                        }
+                        result.success(null)
+                    }
+                    "checkApk" -> result.success(checkApk(call.arguments as String))
+                    "install" -> {
+                        val path = call.arguments as String
+                        if (!permitted()) {
+                            result.success("permission")
+                        } else {
+                            // Copying the APK into the session takes a moment: off the main thread.
+                            Thread {
+                                val r = try {
+                                    install(File(path))
+                                    "committed"
+                                } catch (e: Exception) {
+                                    "Couldn't start the installer: ${e.message}"
+                                }
+                                runOnUiThread { result.success(r) }
+                            }.start()
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val filter = IntentFilter(INSTALL_STATUS)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(installStatus, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(installStatus, filter)
+        }
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(installStatus)
+        super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        inFront = true
+    }
+
+    override fun onPause() {
+        inFront = false
+        super.onPause()
+    }
+
+    /** Whether the user has allowed Hon to install apps (its updates). */
+    private fun permitted() = Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()
+
+    /** The package name and version inside a downloaded APK. */
+    private fun checkApk(path: String): Map<String, Any?> {
+        @Suppress("DEPRECATION")
+        val info = packageManager.getPackageArchiveInfo(path, 0)
+        return mapOf("ours" to (info?.packageName == packageName), "version" to info?.versionName)
+    }
+
+    /**
+     * Hands the APK to Android's installer. Android checks that it is signed with
+     * the same key as this app. From Android 12, an app allowed to install apps
+     * may update itself without a prompt; otherwise (or if Android decides to ask
+     * anyway) the installer's confirmation comes up.
+     */
+    private fun install(apk: File) {
+        val installer = packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(packageName)
+        if (Build.VERSION.SDK_INT >= 31) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val id = installer.createSession(params)
+        try {
+            installer.openSession(id).use { session ->
+                session.openWrite("hon.apk", 0, apk.length()).use { out ->
+                    apk.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                val status = PendingIntent.getBroadcast(this, id, Intent(INSTALL_STATUS).setPackage(packageName), flags)
+                session.commit(status.intentSender)
+            }
+        } catch (e: Exception) {
+            runCatching { installer.abandonSession(id) }
+            throw e
+        }
+    }
+
+    private val installStatus = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+            when (status) {
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                    val confirm = if (Build.VERSION.SDK_INT >= 33) {
+                        intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                    }
+                    if (inFront && confirm != null) {
+                        startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } else {
+                        // Not in front (an automatic install while away): no prompt out of
+                        // nowhere. The session goes, and the app offers Install instead.
+                        val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+                        if (id >= 0) runCatching { packageManager.packageInstaller.abandonSession(id) }
+                        report("needs-user", "")
+                    }
+                }
+                PackageInstaller.STATUS_SUCCESS -> {} // Android closes the app to replace it
+                PackageInstaller.STATUS_FAILURE_ABORTED -> report("cancelled", "")
+                else -> report("failed", intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "")
+            }
+        }
+    }
+
+    private fun report(status: String, message: String) {
+        updates?.invokeMethod("installResult", mapOf("status" to status, "message" to message))
+    }
+
+    companion object {
+        private const val INSTALL_STATUS = "io.reader.hon.INSTALL_STATUS"
+    }
+}

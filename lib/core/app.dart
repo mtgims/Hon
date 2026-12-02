@@ -1,0 +1,259 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import '../sources/source.dart';
+import 'downloads.dart';
+import 'library.dart';
+import 'models.dart';
+import 'net.dart';
+import 'secrets.dart';
+import 'settings.dart';
+import 'store.dart';
+import 'updates.dart';
+
+late App app;
+
+class HistoryEntry {
+  final Gallery gallery;
+  int page;
+  DateTime at;
+  HistoryEntry(this.gallery, this.page, this.at);
+}
+
+class History extends ChangeNotifier {
+  final JsonFile file;
+  final Settings settings;
+  History(this.file, this.settings);
+  Map<String, HistoryEntry> entries = {};
+
+  Future<void> load() async {
+    final j = await file.read();
+    if (j is! List) return;
+    for (final e in j) {
+      final g = Gallery.fromJson((e['gallery'] as Map).cast<String, dynamic>());
+      entries[g.key] = HistoryEntry(g, (e['page'] as num).toInt(),
+          DateTime.tryParse('${e['at']}') ?? DateTime(2000));
+    }
+  }
+
+  void _save() {
+    file.schedule(() => [
+          for (final e in entries.values)
+            {'gallery': e.gallery.toJson(), 'page': e.page, 'at': e.at.toIso8601String()}
+        ]);
+    notifyListeners();
+  }
+
+  void record(Gallery g, int page) {
+    if (!settings.b('priv.history')) return;
+    entries[g.key] = HistoryEntry(g, page, DateTime.now());
+    _save();
+  }
+
+  HistoryEntry? remove(String key) {
+    final e = entries.remove(key);
+    _save();
+    return e;
+  }
+
+  void restore(HistoryEntry e) {
+    entries[e.gallery.key] = e;
+    _save();
+  }
+
+  void clear() {
+    entries.clear();
+    _save();
+  }
+
+  List<HistoryEntry> get sorted =>
+      entries.values.toList()..sort((a, b) => b.at.compareTo(a.at));
+}
+
+/// Disk cache for thumbnails and streamed pages.
+class ImageCacheDisk {
+  final Directory dir;
+  final Net net;
+  final Settings settings;
+  ImageCacheDisk(this.dir, this.net, this.settings);
+  final _inflight = <String, Future<Uint8List>>{};
+
+  File _f(String key) => File(p.join(dir.path, sha1.convert(key.codeUnits).toString()));
+
+  /// [key] is stable even when the URL is not (some sites sign image URLs that expire).
+  Future<Uint8List> get(String key, Future<Uri> Function(int attempt) url) =>
+      _inflight[key] ??= _get(key, url).whenComplete(() {
+        _inflight.remove(key);
+      });
+
+  Future<Uint8List> _get(String key, Future<Uri> Function(int) url) async {
+    final f = _f(key), disk = settings.i('net.cacheMb') > 0;
+    if (disk && await f.exists()) return f.readAsBytes();
+    for (var attempt = 0;; attempt++) {
+      try {
+        final r = await net.get(await url(attempt));
+        if (r.status >= 400 || r.bytes.isEmpty) throw NetException('Image error ${r.status}');
+        if (disk) {
+          await dir.create(recursive: true);
+          final tmp = File('${f.path}.part');
+          await tmp.writeAsBytes(r.bytes);
+          await tmp.rename(f.path);
+        }
+        return r.bytes;
+      } on NetException {
+        if (attempt >= 2) rethrow;
+      }
+    }
+  }
+
+  Future<void> trim() async {
+    if (!await dir.exists()) return;
+    final files = <(File, FileStat)>[];
+    var total = 0;
+    await for (final e in dir.list()) {
+      if (e is! File) continue;
+      final s = await e.stat();
+      total += s.size;
+      files.add((e, s));
+    }
+    files.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
+    final max = settings.i('net.cacheMb') * 1024 * 1024;
+    for (final (f, s) in files) {
+      if (total <= max) break;
+      try {
+        await f.delete();
+        total -= s.size;
+      } on FileSystemException {
+        continue;
+      }
+    }
+  }
+
+  Future<void> clear() async {
+    if (await dir.exists()) await dir.delete(recursive: true);
+  }
+}
+
+class App {
+  final Settings settings;
+  final Secrets secrets;
+  final Net net;
+  final Map<String, Source> sources;
+  final Library library;
+  final Downloads downloads;
+  final History history;
+  final ImageCacheDisk images;
+  final String defaultRoot;
+  late Updater updates;
+
+  App._(this.settings, this.secrets, this.net, this.sources, this.library, this.downloads,
+      this.history, this.images, this.defaultRoot);
+
+  String get root {
+    final d = settings.s('dl.dir').trim();
+    return d.isEmpty ? defaultRoot : d;
+  }
+
+  static Future<App> create({String? dataDir, String? libraryDir, Secrets? secrets, bool persist = true}) async {
+    final portable = dataDir == null ? portableDir(Platform.resolvedExecutable) : null;
+    final data = dataDir ?? portable ?? (await getApplicationSupportDirectory()).path;
+    final cache = dataDir ?? (portable != null ? p.join(portable, 'cache') : (await getApplicationCacheDirectory()).path);
+    final lib = libraryDir ?? (portable != null ? p.join(portable, 'Library') : defaultLibrary((await _docs()).path));
+    await _private(data);
+    JsonFile jf(String n) => JsonFile(p.join(data, n), persist: persist);
+
+    final settings = Settings(jf('settings.json'));
+    await settings.load();
+    final sec = secrets ?? Secrets();
+    await sec.load();
+    final net = Net();
+    void applyNet() {
+      final proxy = settings.s('net.proxy').trim();
+      if (proxy != net.proxy) net.reset();
+      net
+        ..proxy = proxy
+        ..userAgent = settings.s('net.ua')
+        ..timeout = Duration(seconds: settings.i('net.timeout'));
+    }
+
+    applyNet();
+    settings.addListener(applyNet);
+
+    final sources = <String, Source>{};
+    late App a;
+    final library = Library(() => a.root, cache);
+    final downloads = Downloads(net, settings, library, sources, jf('downloads.json'));
+    final history = History(jf('history.json'), settings);
+    await history.load();
+    final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
+    a = App._(settings, sec, net, sources, library, downloads, history, images, lib);
+    final exe = Platform.resolvedExecutable, image = Platform.environment['APPIMAGE'] ?? '';
+    List<String> keep() => [a.root, data, cache];
+    final UpdateTarget? target = switch (Platform.operatingSystem) {
+      _ when !updatesBuilt || !persist => null,
+      'linux' when image.isNotEmpty => AppImageTarget(image),
+      'linux' => LinuxTarget(exe, keep: keep),
+      'windows' when portable != null => WindowsZipTarget(exe, keep: keep),
+      'windows' => WindowsSetupTarget(exe, cache),
+      'android' => AndroidTarget(cache),
+      'ios' => IosTarget(),
+      _ => null,
+    };
+    a.updates = Updater(net, settings, target, beforeExit: a.flush);
+    return a;
+  }
+
+  /// Owner-only on Unix: history and settings are private.
+  static Future<void> _private(String dir) async {
+    if (!Platform.isLinux && !Platform.isMacOS) return;
+    try {
+      await Directory(dir).create(recursive: true);
+      await Process.run('chmod', ['700', dir]);
+    } on Exception {
+      return;
+    }
+  }
+
+  /// The portable Windows build keeps settings, cache and library next to the
+  /// program. The installer build is told apart by its uninstaller.
+  @visibleForTesting
+  static String? portableDir(String exe, {bool? windows, bool built = updatesBuilt}) {
+    if (!(windows ?? Platform.isWindows) || !built) return null;
+    final dir = p.dirname(exe);
+    if (File(p.join(dir, 'unins000.exe')).existsSync()) return null;
+    return p.join(dir, portableData);
+  }
+
+  @visibleForTesting
+  static String defaultLibrary(String docs) => p.join(docs, 'Hon');
+
+  static Future<Directory> _docs() async {
+    if (Platform.isAndroid) {
+      return await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
+    }
+    return getApplicationDocumentsDirectory();
+  }
+
+  /// Work that should not delay the first frame.
+  Future<void> start() async {
+    await library.scan();
+    await downloads.load();
+    unawaited(images.trim());
+    if (settings.b('dl.syncFavs')) {
+      for (final s in sources.values.where((s) => s.signedIn && s.hasFavorites)) {
+        unawaited(downloads.syncFavorites(s).then((_) {}, onError: (_) {}));
+      }
+    }
+  }
+
+  Future<void> flush() async {
+    await settings.flush();
+    await history.file.flush();
+    await downloads.file?.flush();
+  }
+}

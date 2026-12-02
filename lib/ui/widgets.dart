@@ -1,0 +1,233 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app.dart';
+import 'desktop.dart';
+
+/// Image fetched through the app's own client (proxy, cookies, disk cache).
+class AppImage extends ImageProvider<AppImage> {
+  final String key;
+  final Future<Uri> Function(int attempt) url;
+  const AppImage(this.key, this.url);
+
+  factory AppImage.url(String u) => AppImage(u, (_) async => Uri.parse(u));
+
+  @override
+  Future<AppImage> obtainKey(ImageConfiguration c) => SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(AppImage key, ImageDecoderCallback decode) =>
+      MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1);
+
+  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
+    try {
+      return await decode(await ui.ImmutableBuffer.fromUint8List(await app.images.get(key, url)));
+    } catch (_) {
+      // Do not keep failures in memory, so retry works.
+      Future.microtask(() => PaintingBinding.instance.imageCache.evict(this));
+      rethrow;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) => other is AppImage && other.key == key;
+  @override
+  int get hashCode => key.hashCode;
+}
+
+void toast(BuildContext c, String m, {VoidCallback? undo}) => ScaffoldMessenger.of(c)
+  ..hideCurrentSnackBar()
+  ..showSnackBar(SnackBar(
+    content: Text(m),
+    duration: Duration(seconds: undo == null ? 3 : 6),
+    persist: false,
+    action: undo == null ? null : SnackBarAction(label: 'Undo', onPressed: undo),
+  ));
+
+/// iOS-style alert: centered text, two capsule buttons side by side.
+class IosAlert extends StatelessWidget {
+  final String title, ok;
+  final Widget? content;
+  final bool danger;
+  final VoidCallback onOk;
+  const IosAlert({super.key, required this.title, this.content, this.ok = 'OK', this.danger = false, required this.onOk});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 36, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 320),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(title, textAlign: TextAlign.center, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            if (content != null) ...[
+              const SizedBox(height: 6),
+              DefaultTextStyle.merge(textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: p.muted), child: content!),
+            ],
+            const SizedBox(height: 18),
+            Row(children: [
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(46),
+                    shape: const StadiumBorder(),
+                    backgroundColor: p.s.surfaceContainerHighest,
+                    foregroundColor: p.s.onSurface,
+                  ),
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(46),
+                    shape: const StadiumBorder(),
+                    // iOS system red
+                    backgroundColor: danger ? (Theme.of(context).brightness == Brightness.dark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30)) : null,
+                    foregroundColor: danger ? Colors.white : null,
+                  ),
+                  onPressed: onOk,
+                  child: Text(ok, maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+              ),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+Future<bool> confirm(BuildContext c, String title, String body, {String ok = 'OK', bool danger = false}) async =>
+    await showDialog<bool>(
+      context: c,
+      builder: (c) => iosStyle(c)
+          ? IosAlert(title: title, content: Text(body), ok: ok, danger: danger, onOk: () => Navigator.pop(c, true))
+          : AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(ok)),
+        ],
+      ),
+    ) ??
+    false;
+
+Future<String?> promptText(BuildContext c, String title,
+    {String initial = '', String help = '', int lines = 1, bool obscure = false}) {
+  final t = TextEditingController(text: initial);
+  Widget field(BuildContext c) => TextField(
+        controller: t,
+        autofocus: true,
+        obscureText: obscure,
+        minLines: lines,
+        maxLines: obscure ? 1 : lines,
+        decoration: InputDecoration(helperText: help.isEmpty ? null : help, helperMaxLines: 5),
+        onSubmitted: lines == 1 ? (v) => Navigator.pop(c, v) : null,
+      );
+  return showDialog<String>(
+    context: c,
+    builder: (c) => iosStyle(c)
+        ? IosAlert(title: title, content: field(c), onOk: () => Navigator.pop(c, t.text))
+        : AlertDialog(
+            title: Text(title),
+            content: SizedBox(width: 480, child: field(c)),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(c, t.text), child: const Text('OK')),
+            ],
+          ),
+  );
+}
+
+class EmptyState extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final Widget? action;
+  const EmptyState(this.icon, this.text, {super.key, this.action});
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 48, color: Theme.of(context).colorScheme.outline),
+            const SizedBox(height: 12),
+            Text(text, textAlign: TextAlign.center),
+            if (action != null) ...[const SizedBox(height: 16), action!],
+          ]),
+        ),
+      );
+}
+
+const _swatches = [
+  0xFFE0436B, 0xFFE53935, 0xFFFB8C00, 0xFFFDD835, 0xFF43A047, 0xFF00897B, 0xFF00ACC1,
+  0xFF1E88E5, 0xFF5E35B1, 0xFFD81B60, 0xFF795548, 0xFF607D8B, 0xFF000000, 0xFF202124, 0xFFFFFFFF
+];
+
+Future<int?> pickColor(BuildContext context, int initial) {
+  var hsv = HSVColor.fromColor(Color(initial));
+  final hex = TextEditingController();
+  int value() => hsv.toColor().toARGB32() | 0xFF000000;
+  void sync() => hex.text = (value() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
+  sync();
+  return showDialog<int>(
+    context: context,
+    builder: (c) => StatefulBuilder(builder: (c, set) {
+      Widget slider(String l, double v, double max, HSVColor Function(double) f) => Row(children: [
+            SizedBox(width: 76, child: Text(l)),
+            Expanded(
+                child: Slider(value: v, max: max, onChanged: (x) => set(() {
+                      hsv = f(x);
+                      sync();
+                    }))),
+          ]);
+      return AlertDialog(
+        title: const Text('Pick a color'),
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(height: 48, decoration: BoxDecoration(color: hsv.toColor(), borderRadius: BorderRadius.circular(8))),
+              const SizedBox(height: 12),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final s in _swatches)
+                  InkWell(
+                    onTap: () => set(() {
+                      hsv = HSVColor.fromColor(Color(s));
+                      sync();
+                    }),
+                    child: Container(
+                        width: 30, height: 30,
+                        decoration: BoxDecoration(color: Color(s), shape: BoxShape.circle, border: Border.all(color: Colors.grey))),
+                  ),
+              ]),
+              slider('Hue', hsv.hue, 360, (x) => hsv.withHue(x.clamp(0, 359.9))),
+              slider('Saturation', hsv.saturation, 1, hsv.withSaturation),
+              slider('Brightness', hsv.value, 1, hsv.withValue),
+              TextField(
+                controller: hex,
+                decoration: const InputDecoration(prefixText: '#', labelText: 'Hex'),
+                onChanged: (v) {
+                  final n = v.length == 6 ? int.tryParse(v, radix: 16) : null;
+                  if (n != null) set(() => hsv = HSVColor.fromColor(Color(0xFF000000 | n)));
+                },
+              ),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(c, value()), child: const Text('OK')),
+        ],
+      );
+    }),
+  );
+}

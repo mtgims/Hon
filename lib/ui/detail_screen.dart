@@ -1,0 +1,595 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../core/app.dart';
+import '../core/blacklist.dart';
+import '../core/downloads.dart';
+import '../core/library.dart';
+import '../core/models.dart';
+import '../sources/source.dart';
+import 'desktop.dart';
+import 'feed.dart';
+import 'gallery_card.dart';
+import 'search_screen.dart';
+import 'widgets.dart';
+
+class DetailScreen extends StatefulWidget {
+  final Gallery gallery;
+  final LibraryItem? item;
+  const DetailScreen(this.gallery, {super.key, this.item});
+  @override
+  State<DetailScreen> createState() => _DetailScreenState();
+}
+
+class _DetailScreenState extends State<DetailScreen> {
+  late Gallery g = widget.gallery;
+  late LibraryItem? _given = widget.item;
+  String? error;
+  bool loading = false;
+  bool? favorite;
+  final _scroll = ScrollController();
+
+  Source? get src => app.sources[g.source];
+  LibraryItem? get item => app.library.byKey[g.key] ?? _given;
+
+  @override
+  void initState() {
+    super.initState();
+    refreshSignal.addListener(_onRefresh);
+    // Saved galleries open offline from their own metadata.
+    if (item != null) {
+      g = item!.gallery;
+    } else {
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    refreshSignal.removeListener(_onRefresh);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onRefresh() {
+    if (TickerMode.valuesOf(context).enabled && (ModalRoute.of(context)?.isCurrent ?? true)) _load();
+  }
+
+  Future<void> _load() async {
+    if (src == null) return;
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    try {
+      final d = await src!.detail(g);
+      if (!mounted) return;
+      setState(() {
+        g = d;
+        loading = false;
+        favorite = src!.isFavorite(g);
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          loading = false;
+          error = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> _read({int? page}) async {
+    await openReader(context, g, item: item, page: page);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _favorite() async {
+    try {
+      final v = await src!.setFavorite(g, !(favorite ?? false));
+      if (mounted) setState(() => favorite = v);
+    } catch (e) {
+      if (mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> _delete() async {
+    final it = item!;
+    await deleteItem(context, it);
+    if (!mounted || app.library.items.contains(it)) return;
+    _given = null;
+    Navigator.of(context).maybePop();
+  }
+
+  Widget _download() => ListenableBuilder(
+        listenable: Listenable.merge([app.downloads, app.library]),
+        builder: (context, _) {
+          if (item != null) {
+            return OutlinedButton.icon(
+                icon: Icon(Icons.delete_outline, size: 18, color: Palette(context).s.error), label: const Text('Delete from disk'), onPressed: _delete);
+          }
+          if (src == null) return const SizedBox();
+          final t = app.downloads.taskFor(g);
+          if (t != null && t.status != DlStatus.failed && t.status != DlStatus.done) {
+            return OutlinedButton.icon(
+              icon: const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              label: Text(t.status == DlStatus.running ? 'Cancel (${t.done}/${t.gallery.pages})' : 'Cancel (${t.status.name})'),
+              onPressed: () => app.downloads.remove(t),
+            );
+          }
+          return OutlinedButton.icon(
+            icon: const Icon(Icons.download, size: 18),
+            label: Text(t?.status == DlStatus.failed ? 'Retry download' : 'Download'),
+            onPressed: () => app.downloads.add(g),
+          );
+        },
+      );
+
+  Widget _info(BuildContext context, String k, String v) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 110, child: Text(k, style: TextStyle(color: Palette(context).muted))),
+          Expanded(child: SelectableText(v)),
+        ]),
+      );
+
+  Widget _touch(BuildContext context, Widget info, Widget coverImg, int progress) {
+    final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
+    final it = item, style = s.s('detail.cover'), canRead = g.pages > 0 || it != null;
+    final cover = Semantics(
+      button: true,
+      label: 'Read',
+      child: GestureDetector(onTap: canRead ? _read : null, child: coverImg),
+    );
+    final facts = [
+      [src?.name ?? 'Local', if (g.source != 'local') '#${g.shortId}'].join(' '),
+      if (g.pages > 0) '${g.pages} pages',
+      if (g.language.isNotEmpty) g.language,
+      if (g.category.isNotEmpty) g.category,
+      if (g.rating > 0) '★ ${g.rating.toStringAsFixed(1)}',
+      if (g.favorites > 0) '♡ ${g.favorites}',
+    ];
+    Widget titles({bool large = false}) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SelectableText(displayTitle(g),
+              style: (large ? text.titleLarge : text.titleMedium)?.copyWith(fontWeight: FontWeight.w700, height: 1.3)),
+          if (g.titleAlt.isNotEmpty && g.titleAlt != displayTitle(g))
+            Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(g.titleAlt,
+                    maxLines: 3, overflow: TextOverflow.ellipsis, style: (large ? text.bodyMedium : text.bodySmall)?.copyWith(color: p.muted))),
+          SizedBox(height: large ? 14 : 10),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final f in facts)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(color: p.s.surfaceContainerHigh, borderRadius: BorderRadius.circular(6)),
+                child: Text(f, style: text.labelMedium),
+              ),
+          ]),
+        ]);
+    // Stacked: Read on its own row, the other buttons labelled under it.
+    Widget bar({bool stacked = false}) => ListenableBuilder(
+          listenable: Listenable.merge([app.downloads, app.library]),
+          builder: (context, _) {
+            final it = item, t = app.downloads.taskFor(g);
+            final busy = t != null && t.status != DlStatus.failed && t.status != DlStatus.done;
+            final total = t?.gallery.pages ?? 0;
+            final read = FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+              icon: const Icon(Icons.menu_book, size: 20),
+              label: Text(progress > 0 ? 'Continue, page ${progress + 1}' : 'Read', maxLines: 1, overflow: TextOverflow.ellipsis),
+              onPressed: canRead ? _read : null,
+            );
+            final more = [
+              if (it != null)
+                _BarButton(Icon(Icons.download_done, color: p.s.primary), 'Saved', () => showActions(context, [
+                      const MenuAct.header('Saved on this device'),
+                      MenuAct('Delete from disk', _delete, icon: Icons.delete_outline, danger: true),
+                    ]), short: stacked ? 'Saved' : null)
+              else if (src != null)
+                busy
+                    ? _BarButton(
+                        Stack(alignment: Alignment.center, children: [
+                          SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 3, value: t.done == 0 || total == 0 ? null : t.done / total)),
+                          const Icon(Icons.close, size: 16),
+                        ]),
+                        'Cancel download (${t.done} of $total)',
+                        () => app.downloads.remove(t),
+                        short: stacked ? 'Cancel' : null)
+                    : _BarButton(Icon(t?.status == DlStatus.failed ? Icons.replay : Icons.download),
+                        t?.status == DlStatus.failed ? 'Retry download' : 'Download', () => queueDownloads(context, [g]),
+                        short: stacked ? (t?.status == DlStatus.failed ? 'Retry' : 'Download') : null),
+              if (src?.canEditFavorites ?? false)
+                _BarButton(Icon(favorite == true ? Icons.favorite : Icons.favorite_border, color: favorite == true ? p.s.primary : null),
+                    favorite == true ? 'Remove favorite' : 'Add to favorites', _favorite,
+                    short: stacked ? (favorite == true ? 'Favorited' : 'Favorite') : null),
+            ];
+            if (stacked) {
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                read,
+                if (more.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    for (final (i, b) in more.indexed) ...[if (i > 0) const SizedBox(width: 8), Expanded(child: b)],
+                  ]),
+                ],
+              ]);
+            }
+            return Row(children: [
+              Expanded(child: read),
+              for (final b in more) ...[const SizedBox(width: 8), b],
+            ]);
+          },
+        );
+    final resume = progress > 0 && g.pages > 0
+        ? Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(children: [
+              Expanded(
+                child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3), child: LinearProgressIndicator(value: (progress + 1) / g.pages, minHeight: 5)),
+              ),
+              const SizedBox(width: 12),
+              Text('${progress + 1} / ${g.pages}', style: text.labelMedium?.copyWith(color: p.muted)),
+              TextButton(onPressed: () => _read(page: 0), child: const Text('Start over')),
+            ]),
+          )
+        : null;
+    final appBar = AppBar(
+      // The title is already in the page; repeat it once it scrolled away.
+      title: ListenableBuilder(
+        listenable: _scroll,
+        builder: (_, _) => AnimatedOpacity(
+          duration: s.b('theme.animations') ? const Duration(milliseconds: 150) : Duration.zero,
+          // Rotating between layouts briefly attaches two scroll views.
+          opacity: _scroll.positions.any((p) => p.hasPixels && p.pixels > 90) ? 1 : 0,
+          child: Text(displayTitle(g), maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+        ),
+      ),
+      actions: [
+        if (src != null)
+          IconButton(tooltip: 'Copy link', icon: const Icon(Icons.link), onPressed: () {
+            Clipboard.setData(ClipboardData(text: '${src!.webUrl(g)}'));
+            toast(context, 'Link copied');
+          }),
+        IconButton(tooltip: 'More', icon: const Icon(Icons.more_vert), onPressed: () => showGalleryMenu(context, g, item: it)),
+        const SizedBox(width: 4),
+      ],
+    );
+    Widget scroller(Widget child, EdgeInsets padding) => RefreshIndicator(
+          onRefresh: _load,
+          child: SingleChildScrollView(controller: _scroll, physics: const AlwaysScrollableScrollPhysics(), padding: padding, child: child),
+        );
+
+    return LayoutBuilder(builder: (context, box) {
+      // Tablets: cover and buttons stay put on the left while the details scroll.
+      if (style != 'none' && touchColumns(context, box.maxWidth)) {
+        final side = (box.maxWidth * .34).clamp(250.0, 380.0);
+        return Scaffold(
+          appBar: appBar,
+          body: SafeArea(
+            top: false,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SizedBox(
+                width: side,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 8, 20),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Center(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: box.maxHeight * .58), child: cover)),
+                    const SizedBox(height: 16),
+                    ?resume,
+                    bar(stacked: true),
+                  ]),
+                ),
+              ),
+              Expanded(
+                child: scroller(
+                  Align(
+                    alignment: Alignment.topLeft,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 820),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        titles(large: true),
+                        const SizedBox(height: 20),
+                        info,
+                      ]),
+                    ),
+                  ),
+                  const EdgeInsets.fromLTRB(16, 4, 20, 20),
+                ),
+              ),
+            ]),
+          ),
+        );
+      }
+      final below = s.b('detail.bar');
+      return Scaffold(
+        appBar: appBar,
+        bottomNavigationBar: !below
+            ? null
+            : Material(
+                color: p.page,
+                child: SafeArea(
+                  top: false,
+                  child: Center(
+                    heightFactor: 1,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 792),
+                      child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: bar()),
+                    ),
+                  ),
+                ),
+              ),
+        body: scroller(
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (style == 'side')
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    ConstrainedBox(constraints: const BoxConstraints(maxWidth: 124, maxHeight: 200), child: cover),
+                    const SizedBox(width: 14),
+                    Expanded(child: titles()),
+                  ])
+                else ...[
+                  if (style == 'large') ...[
+                    Center(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .48), child: cover)),
+                    const SizedBox(height: 16),
+                  ],
+                  titles(),
+                ],
+                const SizedBox(height: 16),
+                ?resume,
+                if (!below) ...[bar(), const SizedBox(height: 16)],
+                info,
+              ]),
+            ),
+          ),
+          const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        ),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: Listenable.merge([app.settings, app.library]), builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final desk = isDesktop(context);
+    final progress = app.history.entries[g.key]?.page ?? 0;
+    final it = item;
+    final coverImg = ClipRRect(
+      borderRadius: BorderRadius.circular(app.settings.d('grid.radius')),
+      child: it != null
+          ? FutureBuilder<File?>(
+              future: app.library.cover(it),
+              builder: (_, f) => f.data == null ? const SizedBox(height: 200) : Image.file(f.data!, cacheWidth: 700, fit: BoxFit.contain))
+          : g.thumb.isEmpty
+              ? Container(height: 200, color: p.raised, child: const Center(child: Icon(Icons.image_outlined)))
+              : Image(image: AppImage.url(g.thumb), fit: BoxFit.contain, errorBuilder: (_, _, _) => const SizedBox(height: 200)),
+    );
+    final buttons = <Widget>[
+      FilledButton.icon(
+        icon: const Icon(Icons.menu_book, size: 18),
+        label: Text(progress > 0 ? 'Continue from page ${progress + 1}' : 'Read'),
+        onPressed: g.pages == 0 && it == null ? null : _read,
+      ),
+      if (progress > 0) OutlinedButton.icon(icon: const Icon(Icons.first_page, size: 18), label: const Text('Read from the start'), onPressed: () => _read(page: 0)),
+      _download(),
+      if (src?.canEditFavorites ?? false)
+        OutlinedButton.icon(
+          icon: Icon(favorite == true ? Icons.favorite : Icons.favorite_border, size: 18),
+          label: Text(favorite == true ? 'Remove favorite' : 'Add to favorites'),
+          onPressed: _favorite,
+        ),
+    ];
+
+    final groups = <String, List<Tag>>{};
+    const order = ['artist', 'group', 'parody', 'character', 'language', 'category', 'female', 'male', 'mixed', 'other', 'tag'];
+    final sorted = [...g.tags]..sort((a, b) {
+        int i(String n) => order.contains(n) ? order.indexOf(n) : 99;
+        return i(a.ns).compareTo(i(b.ns));
+      });
+    for (final t in sorted) {
+      groups.putIfAbsent(t.ns, () => []).add(t);
+    }
+    const labels = {'artist': 'Artist', 'group': 'Circle', 'parody': 'Parody', 'character': 'Characters', 'language': 'Language', 'category': 'Category', 'female': 'Female', 'male': 'Male', 'mixed': 'Mixed', 'other': 'Other', 'tag': 'Tags'};
+
+    Widget chips(List<Tag> l) => Wrap(spacing: desk ? 6 : 8, runSpacing: desk ? 6 : 8, children: [for (final t in l) TagChip(t, g.source)]);
+    final above = !desk && app.settings.s('detail.tagLabels') == 'above';
+    final info = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (desk) SelectableText(displayTitle(g), style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.25)),
+      if (desk && g.titleAlt.isNotEmpty && g.titleAlt != displayTitle(g))
+        Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(g.titleAlt, style: text.titleSmall?.copyWith(color: p.muted))),
+      if (desk) const SizedBox(height: 20),
+      if (loading) const Padding(padding: EdgeInsets.only(bottom: 16), child: LinearProgressIndicator()),
+      if (error != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: Row(children: [
+            Icon(Icons.error_outline, color: p.s.error, size: 20),
+            const SizedBox(width: 10),
+            Expanded(child: SelectableText(error!, style: TextStyle(color: p.s.error))),
+            TextButton(onPressed: _load, child: const Text('Retry')),
+          ]),
+        ),
+      if (groups.isNotEmpty)
+        Section(
+          title: 'Tags',
+          help: app.settings.s('detail.tagTap') == 'menu'
+              ? null
+              : desk ? 'Click to search. Right-click to blacklist.' : 'Tap to search. Long-press for more, including your blacklist.',
+          children: [
+            for (final e in groups.entries)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: above
+                    ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(labels[e.key] ?? e.key, style: text.labelMedium?.copyWith(color: p.muted)),
+                        const SizedBox(height: 7),
+                        chips(e.value),
+                      ])
+                    : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        SizedBox(
+                            width: desk ? 110 : 84,
+                            child: Padding(padding: const EdgeInsets.only(top: 5), child: Text(labels[e.key] ?? e.key, style: TextStyle(color: p.muted)))),
+                        Expanded(child: chips(e.value)),
+                      ]),
+              ),
+          ],
+        ),
+      Section(title: 'Information', children: [
+        _info(context, 'Source', [src?.name ?? 'Local', if (g.source != 'local') '#${g.shortId}'].join('  ')),
+        if (g.pages > 0) _info(context, 'Pages', '${g.pages}'),
+        if (g.category.isNotEmpty) _info(context, 'Category', g.category),
+        if (g.rating > 0) _info(context, 'Rating', '${g.rating}'),
+        if (g.favorites > 0) _info(context, 'Favorites', '${g.favorites}'),
+        if (g.uploader.isNotEmpty) _info(context, 'Uploader', g.uploader),
+        if (g.posted != null && g.posted!.year > 2000) _info(context, 'Posted', g.posted!.toIso8601String().substring(0, 10)),
+        if (it != null) _info(context, 'Saved in', it.path),
+      ]),
+    ]);
+
+    if (!desk) return _touch(context, info, coverImg, progress);
+    return Pane(
+      title: displayTitle(g),
+      actions: [
+        if (src != null) ...[
+          BarAction(Icons.link, 'Copy link', () {
+            Clipboard.setData(ClipboardData(text: '${src!.webUrl(g)}'));
+            toast(context, 'Link copied');
+          }, iconOnly: true),
+          BarAction(Icons.open_in_browser, 'Open in browser', () => launchUrl(src!.webUrl(g), mode: LaunchMode.externalApplication), iconOnly: true),
+        ],
+        Builder(builder: (c) => IconButton(tooltip: 'More', icon: const Icon(Icons.more_horiz, size: 20), onPressed: () => showGalleryMenu(c, g, item: it))),
+      ],
+      body: ListenableBuilder(
+        listenable: Listenable.merge([app.library, app.settings]),
+        builder: (context, _) => LayoutBuilder(
+          builder: (c, box) => desk && box.maxWidth > 680
+              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  // Cover and actions stay put while the details scroll.
+                  Container(
+                    width: (box.maxWidth * .3).clamp(230, 340),
+                    height: double.infinity,
+                    decoration: BoxDecoration(border: Border(right: BorderSide(color: p.border))),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(onTap: g.pages == 0 && it == null ? null : _read, child: coverImg),
+                        ),
+                        const SizedBox(height: 16),
+                        for (final b in buttons) Padding(padding: const EdgeInsets.only(bottom: 8), child: b),
+                      ]),
+                    ),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(28),
+                      child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 860), child: info)),
+                    ),
+                  ),
+                ])
+              : SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Center(child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 340), child: coverImg)),
+                    const SizedBox(height: 16),
+                    Wrap(spacing: 8, runSpacing: 8, children: buttons),
+                    const SizedBox(height: 16),
+                    info,
+                  ]),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BarButton extends StatelessWidget {
+  final Widget icon;
+  final String label;
+  final VoidCallback? onTap;
+  final String? short; // shown beside the icon; icon only without it
+  const _BarButton(this.icon, this.label, this.onTap, {this.short});
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: label,
+        child: Material(
+          color: Palette(context).s.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              width: short == null ? 52 : null,
+              height: 50,
+              child: short == null
+                  ? Center(child: icon)
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        SizedBox(width: 30, height: 30, child: Center(child: icon)),
+                        const SizedBox(width: 6),
+                        Flexible(child: Text(short!, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelLarge)),
+                      ]),
+                    ),
+            ),
+          ),
+        ),
+      );
+}
+
+/// Marks a tag that one of the user's rules matches.
+class TagChip extends StatelessWidget {
+  final Tag tag;
+  final String source;
+  const TagChip(this.tag, this.source, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final v = app.settings.b('bl.enabled')
+        ? judge(Gallery(source: source, id: '', title: '', tags: [tag]),
+            [for (final r in app.settings.rules) if (r.field == BlField.tag) r], app.settings.disabledLists)
+        : const Verdict();
+    final listed = v.action != null;
+    final strong = const {'artist', 'group', 'parody', 'character'}.contains(tag.ns);
+    return Tooltip(
+      message: listed ? '${tag.key}: in your blacklist (${v.action!.name})' : tag.key,
+      child: Material(
+        color: listed ? p.s.errorContainer : strong ? p.s.secondaryContainer : p.raised,
+        borderRadius: BorderRadius.circular(6),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: app.settings.s('detail.tagTap') == 'menu'
+              ? () => showTagMenu(context, tag, source)
+              : app.sources.containsKey(source) ? () => openSearch(context, source, include: [tag.key]) : null,
+          onLongPress: isDesktop(context)
+              ? null
+              : () {
+                  haptic();
+                  showTagMenu(context, tag, source);
+                },
+          onSecondaryTapUp: (d) => showTagMenu(context, tag, source, at: d.globalPosition),
+          child: Padding(
+            padding: isDesktop(context) ? const EdgeInsets.symmetric(horizontal: 9, vertical: 5) : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (listed) ...[Icon(Icons.filter_alt, size: 13, color: p.s.onErrorContainer), const SizedBox(width: 4)],
+              Text(tag.name,
+                  style: text.bodyMedium?.copyWith(
+                      color: listed ? p.s.onErrorContainer : strong ? p.s.onSecondaryContainer : p.s.onSurface)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,215 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app.dart';
+import '../core/blacklist.dart';
+import '../core/models.dart';
+import '../sources/source.dart';
+import 'desktop.dart';
+import 'gallery_card.dart';
+
+/// Bumped by F5; only the visible feed reacts.
+final refreshSignal = ValueNotifier<int>(0);
+
+/// Infinite, locally filtered list of galleries.
+class Feed extends StatefulWidget {
+  final Future<ResultPage> Function(String? cursor) load;
+  final String where;
+  final ValueChanged<int?>? onTotal;
+  const Feed(this.load, {super.key, this.where = 'browse', this.onTotal});
+  @override
+  State<Feed> createState() => _FeedState();
+}
+
+class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
+  final items = <Gallery>[];
+  final seen = <String>{};
+  final scroll = ScrollController();
+  final selection = Selection();
+  String? cursor, error;
+  bool loading = false, end = false, showHidden = false;
+  int idle = 0; // consecutive pages that added nothing visible
+  int gen = 0;
+  int burst = 0; // automatic loads since the user last scrolled
+  double lastPx = 0;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    scroll.addListener(_maybe);
+    refreshSignal.addListener(_onRefresh);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    refreshSignal.removeListener(_onRefresh);
+    scroll.dispose();
+    selection.dispose();
+    super.dispose();
+  }
+
+  void _onRefresh() {
+    if (TickerMode.valuesOf(context).enabled && (ModalRoute.of(context)?.isCurrent ?? true)) _refresh();
+  }
+
+  void _maybe() {
+    if (!scroll.hasClients) return;
+    if (scroll.offset != lastPx) {
+      lastPx = scroll.offset;
+      burst = 0;
+    }
+    if (scroll.position.extentAfter >= 1200 || burst >= app.settings.i('net.autoPages') || loading) return;
+    burst++;
+    _load();
+  }
+
+  bool _hidden(Gallery g) {
+    final s = app.settings;
+    if (widget.where == 'browse' && s.b('grid.hideSaved') && app.library.byKey.containsKey(g.key)) return true;
+    return s.verdict(g, widget.where).action == BlAction.hide;
+  }
+
+  Future<void> _load({bool manual = false}) async {
+    if (loading || end || (error != null && !manual) || (idle >= 4 && !manual)) return;
+    final my = gen;
+    setState(() {
+      loading = true;
+      error = null;
+      if (manual) idle = burst = 0;
+    });
+    try {
+      final r = await widget.load(cursor);
+      if (!mounted || my != gen) return;
+      final fresh = [for (final g in r.items) if (seen.add(g.key)) g];
+      setState(() {
+        items.addAll(fresh);
+        cursor = r.next;
+        end = r.next == null;
+        idle = fresh.every(_hidden) ? idle + 1 : 0;
+        loading = false;
+      });
+      if (r.total != null) widget.onTotal?.call(r.total);
+      // Keep going when the viewport is not full yet (heavy blacklists).
+      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _maybe() : null);
+    } catch (e) {
+      if (!mounted || my != gen) return;
+      setState(() {
+        loading = false;
+        error = '$e';
+      });
+    }
+  }
+
+  Future<void> _refresh() {
+    gen++;
+    setState(() {
+      items.clear();
+      seen.clear();
+      selection.clear();
+      cursor = error = null;
+      end = loading = false;
+      idle = burst = 0;
+    });
+    return _load();
+  }
+
+  List<Gallery> get _picked => [for (final g in items) if (selection.keys.contains(g.key)) g];
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return SelectionScope(
+      selection: selection,
+      actions: (context) => [
+        BarAction(Icons.download, 'Download', () {
+          queueDownloads(context, _picked);
+          selection.clear();
+        }),
+        BarAction(Icons.visibility_off_outlined, 'Hide', () {
+          hideGalleries(context, _picked);
+          selection.clear();
+        }),
+      ],
+      child: ListenableBuilder(
+        listenable: Listenable.merge([app.settings, app.library, selection]),
+        builder: (context, _) {
+          final visible = showHidden ? items : [for (final g in items) if (!_hidden(g)) g];
+          selection.order = [for (final g in visible) g.key];
+          final hidden = items.length - visible.length;
+          final p = Palette(context);
+          final footer = Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+            child: Column(children: [
+              if (hidden > 0 && app.settings.b('bl.showCount') || showHidden)
+                TextButton(
+                  onPressed: () => setState(() => showHidden = !showHidden),
+                  child: Text(showHidden ? 'Hide filtered again' : '$hidden hidden by your settings · Show'),
+                ),
+              if (loading && items.isNotEmpty) const Padding(padding: EdgeInsets.all(12), child: _Waiting()),
+              if (error != null && items.isNotEmpty) ...[
+                Text(error!, textAlign: TextAlign.center, style: TextStyle(color: p.s.error)),
+                const SizedBox(height: 8),
+                FilledButton.tonal(onPressed: () => _load(manual: true), child: const Text('Retry')),
+              ] else if (!loading && !end && items.isNotEmpty)
+                OutlinedButton(onPressed: () => _load(manual: true), child: const Text('Load more'))
+              else if (end && items.isNotEmpty)
+                Text('End of results', style: TextStyle(color: p.muted)),
+            ]),
+          );
+          if (items.isEmpty) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: loading
+                    ? const _Waiting()
+                    : Column(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(error == null ? Icons.search_off : Icons.cloud_off, size: 44, color: p.s.outline),
+                        const SizedBox(height: 12),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 480),
+                          child: SelectableText(error ?? 'Nothing found', textAlign: TextAlign.center),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.tonal(onPressed: _refresh, child: const Text('Try again')),
+                      ]),
+              ),
+            );
+          }
+          return RefreshIndicator(
+            onRefresh: _refresh,
+            child: GalleryGrid(
+              visible.length,
+              (i) => GalleryCard(visible[i],
+                  key: ValueKey(visible[i].key), where: showHidden ? 'none' : widget.where, selection: selection),
+              footer: footer,
+              controller: scroll,
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Spinner that says so when a site's request limit is what we wait for.
+class _Waiting extends StatelessWidget {
+  const _Waiting();
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+        const CircularProgressIndicator(),
+        StreamBuilder<void>(
+          stream: Stream.periodic(const Duration(seconds: 1)),
+          builder: (context, _) {
+            final s = app.net.waiting.inSeconds;
+            return Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Text(s < 2 ? '' : 'Waiting for the site\'s request limit, about $s s',
+                  style: TextStyle(color: Palette(context).muted)),
+            );
+          },
+        ),
+      ]);
+}

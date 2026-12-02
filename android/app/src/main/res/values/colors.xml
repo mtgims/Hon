@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The default dark theme, so starting does not flash white. -->
+    <color name="launch_background">#16171A</color>
+    <color name="icon_background">#1C1D21</color>
+</resources>

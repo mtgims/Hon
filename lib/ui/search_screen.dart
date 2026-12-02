@@ -1,0 +1,769 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app.dart';
+import '../core/models.dart';
+import '../core/query.dart';
+import '../core/settings.dart';
+import '../sources/source.dart';
+import 'desktop.dart';
+import 'feed.dart';
+import 'gallery_card.dart';
+import 'widgets.dart';
+
+/// Search to run in the Search section, set by the sidebar.
+final searchRequest = ValueNotifier<FeedTab?>(null);
+final searchFocusRequest = ValueNotifier<int>(0);
+
+/// Source searched last in this session.
+String? lastSource;
+
+/// The last source searched, else the first one; empty when none is installed.
+String get searchSource {
+  final l = lastSource;
+  if (l != null && app.sources.containsKey(l)) return l;
+  return app.sources.keys.firstOrNull ?? '';
+}
+
+FeedTab newSearch(String text) => FeedTab('', searchSource, SearchQuery(text: text));
+
+void openSearch(BuildContext c, String source, {List<String> include = const [], List<String> exclude = const []}) =>
+    Navigator.of(c).push(MaterialPageRoute(
+        builder: (_) => SearchScreen(
+            initial: FeedTab('', app.sources.containsKey(source) ? source : searchSource,
+                SearchQuery(include: [...include], exclude: [...exclude])))));
+
+const noSources = EmptyState(Icons.extension_outlined, 'No sources yet.\nHon reads the galleries in your library; sites will come as extensions.');
+
+String describe(FeedTab t) {
+  final q = t.query;
+  final parts = [
+    if (q.text.isNotEmpty) q.text,
+    ...q.include.map((e) => '+$e'),
+    ...q.exclude.map((e) => '−$e'),
+    if (q.minPages > 0) '≥${q.minPages}p',
+    if (q.maxPages > 0) '≤${q.maxPages}p',
+    if (q.feed.isNotEmpty && q.feed != 'search') app.sources[t.source]?.feeds[q.feed] ?? q.feed,
+    if (q.sort.isNotEmpty) app.sources[t.source]?.sorts[q.sort] ?? q.sort,
+  ];
+  return '${app.sources[t.source]?.name ?? t.source}: ${parts.isEmpty ? 'everything' : parts.join('  ')}';
+}
+
+Widget feedFor(FeedTab t, {Key? key, ValueChanged<int?>? onTotal}) {
+  final s = app.sources[t.source];
+  if (s == null) return const EmptyState(Icons.help_outline, 'Unknown source');
+  return Feed((c) => s.search(t.query, cursor: c), key: key, onTotal: onTotal);
+}
+
+class SearchScreen extends StatefulWidget {
+  final FeedTab? initial;
+  const SearchScreen({super.key, this.initial});
+  @override
+  State<SearchScreen> createState() => _SearchScreenState();
+}
+
+class _SearchScreenState extends State<SearchScreen> {
+  late FeedTab tab = widget.initial ?? newSearch('');
+  late final text = TextEditingController(text: tab.query.text);
+  final focus = FocusNode();
+  late bool ran = widget.initial != null;
+  late FeedTab shown = FeedTab.fromJson(tab.toJson()); // what the results belong to
+  Timer? auto, typing;
+  List<({Tag tag, int count})> tips = [];
+  int run = 0, formGen = 0, tipSeq = 0;
+  int? total;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initial == null) {
+      searchRequest.addListener(_requested);
+      searchFocusRequest.addListener(focus.requestFocus);
+      // The section may be created by the request itself.
+      if (searchRequest.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => _requested());
+    }
+  }
+
+  @override
+  void dispose() {
+    searchRequest.removeListener(_requested);
+    searchFocusRequest.removeListener(focus.requestFocus);
+    auto?.cancel();
+    typing?.cancel();
+    text.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+
+  void _requested() {
+    final r = searchRequest.value;
+    if (r == null || !mounted) return;
+    searchRequest.value = null;
+    _use(r);
+  }
+
+  /// Filter edited in the panel: search again shortly, if the user wants that.
+  void _changed() {
+    setState(() {});
+    auto?.cancel();
+    if (!app.settings.b('search.auto')) return;
+    auto = Timer(const Duration(milliseconds: 700), () => mounted ? _go(typed: false) : null);
+  }
+
+  void _go({bool typed = true}) {
+    auto?.cancel();
+    if (typed) _closeTips();
+    tab.query.text = text.text.trim();
+    lastSource = tab.source;
+    if (!typed) return _show();
+    // Pasted links and codes open directly.
+    final order = [tab.source, ...app.sources.keys];
+    for (final id in order) {
+      if (RegExp(r'^#?\d+$').hasMatch(tab.query.text) && id != tab.source) continue;
+      final g = app.sources[id]?.parseLink(tab.query.text);
+      if (g != null) return openDetail(context, g);
+    }
+    if (app.settings.b('search.history')) {
+      final snap = FeedTab.fromJson(tab.toJson());
+      final d = describe(snap);
+      app.settings.recent = [
+        snap,
+        ...app.settings.recent.where((r) => describe(r) != d),
+      ].take(app.settings.i('search.historyMax')).toList();
+    }
+    _show();
+  }
+
+  void _show() => setState(() {
+        shown = FeedTab.fromJson(tab.toJson());
+        ran = true;
+        run++;
+        total = null;
+      });
+
+  void _use(FeedTab t) {
+    tab = FeedTab.fromJson(t.toJson());
+    text.text = tab.query.text;
+    formGen++;
+    _go();
+  }
+
+  void _closeTips() {
+    typing?.cancel();
+    tipSeq++;
+    tips = [];
+    focus.unfocus();
+  }
+
+  /// Touch: tags for the last word while typing in the search bar.
+  void _typed(String v) {
+    typing?.cancel();
+    final my = ++tipSeq;
+    final word = v.trim().split(RegExp(r'\s+')).last;
+    setState(() => tips = []);
+    if (!app.settings.b('search.suggest') || word.length < 2) return;
+    typing = Timer(const Duration(milliseconds: 450), () async {
+      try {
+        final r = await app.sources[tab.source]?.suggest(word) ?? const [];
+        if (mounted && my == tipSeq) setState(() => tips = r);
+      } catch (_) {
+        // Suggestions are optional.
+      }
+    });
+  }
+
+  /// Replaces the word being typed with a tag filter.
+  void _useTip(Tag t, {bool exclude = false}) {
+    final words = text.text.trim().split(RegExp(r'\s+'))..removeLast();
+    text.text = words.join(' ');
+    final l = exclude ? tab.query.exclude : tab.query.include;
+    if (!l.contains(t.key)) l.add(t.key);
+    formGen++;
+    _go();
+  }
+
+  Future<void> _filters() async {
+    tab.query.text = text.text;
+    final r = await editQuery(context, tab);
+    if (r != null) _use(r);
+  }
+
+  void _clear() => setState(() {
+        tab = newSearch('')..source = tab.source;
+        text.clear();
+        ran = false;
+        formGen++;
+      });
+
+  Future<void> _save({required bool home}) async {
+    tab.query.text = text.text.trim();
+    final n = await promptText(context, home ? 'Pin as home tab' : 'Save search', initial: tab.name, help: 'Name');
+    if (n == null || n.trim().isEmpty || !mounted) return;
+    final t = FeedTab.fromJson(tab.toJson())..name = n.trim();
+    if (home) {
+      app.settings.tabs = [...app.settings.tabs, t];
+    } else {
+      app.settings.saved = [...app.settings.saved, t];
+    }
+    toast(context, home ? 'Pinned to Home' : 'Search saved');
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(listenable: app.settings, builder: (c, _) => _build(c));
+
+  Widget _build(BuildContext context) {
+    final q = tab.query, desk = isDesktop(context), s = app.settings;
+    if (app.sources.isEmpty) return const Pane(title: 'Search', body: noSources);
+    if (!desk) return _touch(context);
+    return LayoutBuilder(builder: (context, box) {
+      final panelFits = desk && box.maxWidth > 760;
+      final panel = panelFits && s.b('search.panel');
+      return Pane(
+        title: 'Search',
+        subtitle: total == null ? null : '$total results',
+        actions: [
+          BarAction(Icons.bookmark_add_outlined, 'Save search', () => _save(home: false)),
+          BarAction(Icons.push_pin_outlined, 'Pin to Home', () => _save(home: true)),
+          if (desk) const GridTools(),
+          BarAction(Icons.tune, 'Filters', panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
+        ],
+        toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            SearchBox('Keywords, gallery code or link',
+                controller: text, focus: focus, width: 460, onSubmitted: (_) => _go(),
+                suffix: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close, size: 16), onPressed: _clear)),
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: [for (final x in app.sources.values) ButtonSegment(value: x.id, label: Text(x.name))],
+              selected: {tab.source},
+              onSelectionChanged: (v) {
+                setState(() {
+                  tab.source = lastSource = v.first;
+                  formGen++;
+                });
+                if (ran) _go();
+              },
+            ),
+            if (desk) FilledButton(onPressed: _go, child: const Text('Search')),
+          ]),
+          if (q.include.isNotEmpty || q.exclude.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final (list, sign) in [(q.include, '+'), (q.exclude, '−')])
+                  for (final t in [...list])
+                    InputChip(
+                      label: Text('$sign $t'),
+                      onDeleted: () {
+                        list.remove(t);
+                        formGen++;
+                        _go();
+                      },
+                    ),
+              ]),
+            ),
+        ]),
+        body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(
+            child: ran
+                ? feedFor(shown, key: ValueKey(run), onTotal: (n) => setState(() => total = n))
+                : _start(context),
+          ),
+          if (panel) _panel(context),
+        ]),
+      );
+    });
+  }
+
+  int get _filterCount {
+    final q = tab.query;
+    return q.include.length + q.exclude.length + [q.minPages > 0, q.maxPages > 0].where((x) => x).length;
+  }
+
+  Widget _touch(BuildContext context) {
+    final q = tab.query, p = Palette(context), src = app.sources[tab.source];
+    void pick(VoidCallback f) {
+      setState(() {
+        f();
+        formGen++;
+      });
+      if (ran) _go(typed: false);
+    }
+
+    final sorts = src?.sorts ?? const {}, feeds = src?.feeds ?? const {};
+    final n = _filterCount;
+    return Scaffold(
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        titleSpacing: 0,
+        toolbarHeight: 62,
+        title: Row(children: [
+          Navigator.of(context).canPop() ? const BackButton() : const SizedBox(width: 16),
+          Expanded(
+            child: TextField(
+              controller: text,
+              focusNode: focus,
+              textInputAction: TextInputAction.search,
+              style: const TextStyle(fontSize: 15.5),
+              onChanged: _typed,
+              onSubmitted: (_) => _go(),
+              decoration: InputDecoration(
+                hintText: 'Keywords, code or link',
+                isDense: true,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: p.s.primary, width: 1.5)),
+                prefixIcon: const Icon(Icons.search, size: 21),
+                suffixIcon: ListenableBuilder(
+                  listenable: text,
+                  builder: (_, _) => text.text.isEmpty && !ran
+                      ? const SizedBox()
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(Icons.close, size: 20),
+                          onPressed: () {
+                            tips = [];
+                            tipSeq++;
+                            _clear();
+                          }),
+                ),
+              ),
+            ),
+          ),
+          MenuButton(Icons.more_vert, 'Options', () => [
+                MenuAct('Save this search', () => _save(home: false), icon: Icons.bookmark_add_outlined),
+                MenuAct('Pin to Home', () => _save(home: true), icon: Icons.push_pin_outlined),
+                MenuAct('Refresh', ran ? () => refreshSignal.value++ : null, icon: Icons.refresh),
+                ...layoutActions(),
+              ]),
+          const SizedBox(width: 4),
+        ]),
+      ),
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SizedBox(
+          height: 48,
+          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), children: [
+            for (final w in [
+              MenuButton(Icons.public, 'Site', label: src?.name ?? tab.source, pill: true, () => [
+                    for (final x in app.sources.values) MenuAct(x.name, () => pick(() => tab.source = lastSource = x.id), checked: x.id == tab.source),
+                  ]),
+              PillButton(Icons.tune, n == 0 ? 'Filters' : 'Filters  $n', _filters, on: n > 0, menu: false),
+              if (feeds.isNotEmpty)
+                MenuButton(Icons.list, 'List', label: feeds[q.feed] ?? feeds.values.first, pill: true, () => [
+                      for (final (i, e) in feeds.entries.indexed)
+                        MenuAct(e.value, () => pick(() => q.feed = e.key), checked: e.key == q.feed || (i == 0 && !feeds.containsKey(q.feed))),
+                    ]),
+              if (sorts.isNotEmpty)
+                MenuButton(Icons.sort, 'Sort', label: sorts[q.sort] ?? sorts.values.first, pill: true, () => [
+                      for (final (i, e) in sorts.entries.indexed)
+                        MenuAct(e.value, () => pick(() => q.sort = e.key), checked: e.key == q.sort || (i == 0 && !sorts.containsKey(q.sort))),
+                    ]),
+              for (final (list, sign) in [(q.include, ''), (q.exclude, '−')])
+                for (final t in [...list])
+                  InputChip(
+                    label: Text('$sign$t'),
+                    side: BorderSide.none,
+                    backgroundColor: sign.isEmpty ? p.s.secondaryContainer : p.s.errorContainer,
+                    onDeleted: () => pick(() => list.remove(t)),
+                    // Tapping turns "must have" into "must not have" and back.
+                    onPressed: () => pick(() {
+                      list.remove(t);
+                      (identical(list, q.include) ? q.exclude : q.include).add(t);
+                    }),
+                  ),
+            ])
+              Padding(padding: const EdgeInsets.only(right: 8), child: Center(child: w)),
+          ]),
+        ),
+        Expanded(
+          child: Stack(children: [
+            Positioned.fill(
+              child: ran
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      if (total != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
+                          child: Text('$total results', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
+                        ),
+                      Expanded(child: feedFor(shown, key: ValueKey(run), onTotal: (n) => setState(() => total = n))),
+                    ])
+                  : _start(context),
+            ),
+            ListenableBuilder(
+              listenable: Listenable.merge([focus, text]),
+              builder: (context, _) =>
+                  focus.hasFocus && text.text.trim().isNotEmpty ? Positioned.fill(child: TextFieldTapRegion(child: _suggestions(context))) : const SizedBox(),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _suggestions(BuildContext context) {
+    final p = Palette(context), v = text.text.trim();
+    final past = [
+      for (final t in [...app.settings.saved, ...app.settings.recent])
+        if ('${t.name} ${describe(t)}'.toLowerCase().contains(v.toLowerCase())) t
+    ];
+    return Material(
+      color: p.page,
+      child: ListView(padding: const EdgeInsets.only(bottom: 24), keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: [
+        ListTile(
+            leading: const Icon(Icons.search),
+            title: Text('Search "$v"', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            onTap: _go),
+        for (final f in tips)
+          ListTile(
+            leading: Icon(Icons.sell_outlined, color: p.s.primary),
+            title: Text(f.tag.name),
+            subtitle: Text([f.tag.ns, if (f.count > 0) '${f.count}'].join('  ·  ')),
+            trailing: IconButton(
+                tooltip: 'Must not have', icon: const Icon(Icons.remove_circle_outline), onPressed: () => _useTip(f.tag, exclude: true)),
+            onTap: () => _useTip(f.tag),
+          ),
+        for (final t in past.take(6))
+          ListTile(
+            leading: Icon(Icons.history, color: p.muted),
+            title: Text(t.name.isEmpty ? describe(t) : t.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            onTap: () => _use(t),
+          ),
+      ]),
+    );
+  }
+
+  Widget _panel(BuildContext context) {
+    final p = Palette(context);
+    return Container(
+      width: app.settings.d('search.panelWidth'),
+      decoration: BoxDecoration(color: p.sidebar, border: Border(left: BorderSide(color: p.border))),
+      child: Material(type: MaterialType.transparency, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+          child: Row(children: [
+            Expanded(child: Text('Filters', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+            TextButton(
+                onPressed: () => setState(() {
+                      tab.query = SearchQuery(text: text.text.trim());
+                      formGen++;
+                      if (ran) _changed();
+                    }),
+                child: const Text('Reset')),
+          ]),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: QueryForm(tab, key: ValueKey(formGen), showText: false, showSource: false, onChanged: _changed),
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.border))),
+          child: FilledButton.icon(icon: const Icon(Icons.search, size: 18), label: const Text('Apply filters'), onPressed: _go),
+        ),
+      ])),
+    );
+  }
+
+  Widget _start(BuildContext context) {
+    final saved = app.settings.saved, recent = app.settings.recent;
+    if (saved.isEmpty && recent.isEmpty) {
+      return const EmptyState(Icons.search, 'Type something to search, or set filters.\nSaved and recent searches will appear here.');
+    }
+    Widget row(FeedTab t, IconData i, {String? title, required VoidCallback remove}) => InkWell(
+          onTap: () => _use(t),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(16, isDesktop(context) ? 6 : 10, 8, isDesktop(context) ? 6 : 10),
+            child: Row(children: [
+              Icon(i, size: 18, color: Palette(context).muted),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (title != null) Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(describe(t), maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: title == null ? null : TextStyle(color: Palette(context).muted)),
+                ]),
+              ),
+              IconButton(tooltip: 'Remove', icon: const Icon(Icons.close, size: 16), onPressed: remove),
+            ]),
+          ),
+        );
+    return SingleChildScrollView(
+      padding: EdgeInsets.all(isDesktop(context) ? 24 : 16),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: Column(children: [
+            if (saved.isNotEmpty)
+              Section(title: 'Saved searches', children: [
+                for (final (i, t) in saved.indexed)
+                  row(t, Icons.bookmark_outline, title: t.name, remove: () => app.settings.saved = [...saved]..removeAt(i)),
+              ]),
+            if (recent.isNotEmpty)
+              Section(
+                title: 'Recent searches',
+                trailing: TextButton(onPressed: () => app.settings.recent = [], child: const Text('Clear all')),
+                children: [
+                  for (final (i, t) in recent.indexed) row(t, Icons.history, remove: () => app.settings.recent = [...recent]..removeAt(i)),
+                ],
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Full search builder. Returns the edited copy, or null when cancelled.
+Future<FeedTab?> editQuery(BuildContext context, FeedTab t, {bool withName = false}) {
+  final w = QueryEditor(FeedTab.fromJson(t.toJson()), withName: withName);
+  return isDesktop(context)
+      ? showDialog<FeedTab>(
+          context: context,
+          builder: (_) => Dialog(
+              clipBehavior: Clip.antiAlias,
+              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 680, maxHeight: 760), child: w)))
+      : showPanel<FeedTab>(context, builder: (_) => w);
+}
+
+class QueryEditor extends StatefulWidget {
+  final FeedTab tab;
+  final bool withName;
+  const QueryEditor(this.tab, {super.key, this.withName = false});
+  @override
+  State<QueryEditor> createState() => _QueryEditorState();
+}
+
+class _QueryEditorState extends State<QueryEditor> {
+  int gen = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tab, p = Palette(context);
+    final touch = !isDesktop(context);
+    return Scaffold(
+      backgroundColor: touch ? p.sidebar : p.card,
+      body: SafeArea(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(20, 10, 12, 10),
+            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.border))),
+            child: Row(children: [
+              Expanded(
+                  child: Text(widget.withName ? 'Edit tab' : 'Search filters',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+              TextButton(
+                  onPressed: () => setState(() {
+                        t.query = SearchQuery();
+                        gen++;
+                      }),
+                  child: const Text('Reset')),
+              IconButton(tooltip: 'Close', icon: const Icon(Icons.close, size: 20), onPressed: () => Navigator.pop(context)),
+            ]),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: QueryForm(t, key: ValueKey(gen), showName: widget.withName, onChanged: () => setState(() {})),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: p.border))),
+            child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              if (!touch) ...[
+                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                flex: touch ? 1 : 0,
+                child: FilledButton(
+                    style: touch ? FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)) : null,
+                    onPressed: () => Navigator.pop(context, t),
+                    child: Text(widget.withName ? 'Save' : 'Search')),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Every search option as a form; edits [tab] in place.
+class QueryForm extends StatefulWidget {
+  final FeedTab tab;
+  final bool showName, showText, showSource;
+  final VoidCallback onChanged;
+  const QueryForm(this.tab, {super.key, this.showName = false, this.showText = true, this.showSource = true, required this.onChanged});
+  @override
+  State<QueryForm> createState() => _QueryFormState();
+}
+
+class _QueryFormState extends State<QueryForm> {
+  FeedTab get t => widget.tab;
+  SearchQuery get q => t.query;
+  Source? get src => app.sources[t.source];
+
+  void _set(VoidCallback f) {
+    setState(f);
+    widget.onChanged();
+  }
+
+  Widget _label(String s) => Padding(
+        padding: const EdgeInsets.only(top: 18, bottom: 6),
+        child: Text(s, style: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
+      );
+
+  Widget _num(String hint, int v, void Function(int) set) => Expanded(
+        child: TextFormField(
+          initialValue: v == 0 ? '' : '$v',
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(hintText: hint),
+          onChanged: (s) => _set(() => set(int.tryParse(s) ?? 0)),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final feeds = src?.feeds ?? const {}, sorts = src?.sorts ?? const {};
+    Widget choices(Map<String, String> m, String v, void Function(String) set) => Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final (i, e) in m.entries.indexed)
+            ChoiceChip(label: Text(e.value), selected: e.key == v || (i == 0 && !m.containsKey(v)), onSelected: (_) => _set(() => set(e.key))),
+        ]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (widget.showName) ...[
+        _label('Name'),
+        TextFormField(initialValue: t.name, onChanged: (v) => t.name = v),
+      ],
+      if (widget.showSource) ...[
+        _label('Source'),
+        SegmentedButton<String>(
+          showSelectedIcon: false,
+          segments: [for (final s in app.sources.values) ButtonSegment(value: s.id, label: Text(s.name))],
+          selected: {t.source},
+          onSelectionChanged: (s) => _set(() => t.source = s.first),
+        ),
+      ],
+      if (widget.showText) ...[
+        _label('Text'),
+        TextFormField(
+          initialValue: q.text,
+          decoration: const InputDecoration(helperText: "Sent as is: the site's own search syntax works"),
+          onChanged: (v) => q.text = v,
+        ),
+      ],
+      _label('Must have'),
+      TagListField('Add a tag', q.include, Icons.add, source: t.source, onChanged: widget.onChanged),
+      _label('Must not have'),
+      TagListField('Add a tag', q.exclude, Icons.add, source: t.source, onChanged: widget.onChanged),
+      if (feeds.isNotEmpty) ...[
+        _label('List'),
+        choices(feeds, q.feed, (v) => q.feed = v),
+      ],
+      if (sorts.isNotEmpty) ...[
+        _label('Sort'),
+        choices(sorts, q.sort, (v) => q.sort = v),
+      ],
+      _label('Pages'),
+      Row(children: [
+        _num('From', q.minPages, (v) => q.minPages = v),
+        const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('to')),
+        _num('Any', q.maxPages, (v) => q.maxPages = v),
+      ]),
+    ]);
+  }
+}
+
+class TagListField extends StatefulWidget {
+  final String label;
+  final List<String> tags;
+  final IconData icon;
+  final String? source; // whose tags to suggest
+  final VoidCallback? onChanged;
+  const TagListField(this.label, this.tags, this.icon, {super.key, this.source, this.onChanged});
+  @override
+  State<TagListField> createState() => _TagListFieldState();
+}
+
+class _TagListFieldState extends State<TagListField> {
+  final c = TextEditingController();
+  Timer? debounce;
+  List<({Tag tag, int count})> found = [];
+  int seq = 0;
+
+  @override
+  void dispose() {
+    debounce?.cancel();
+    c.dispose();
+    super.dispose();
+  }
+
+  void _add(String s) {
+    s = s.trim();
+    if (s.isEmpty) return;
+    setState(() {
+      if (!widget.tags.contains(s)) widget.tags.add(s);
+      c.clear();
+      found = [];
+    });
+    widget.onChanged?.call();
+  }
+
+  void _typed(String s) {
+    debounce?.cancel();
+    seq++;
+    if (!app.settings.b('search.suggest') || s.trim().length < 2) {
+      setState(() => found = []);
+      return;
+    }
+    final my = seq;
+    debounce = Timer(const Duration(milliseconds: 450), () async {
+      try {
+        final r = await app.sources[widget.source]?.suggest(s.trim()) ?? const [];
+        if (mounted && my == seq) setState(() => found = r);
+      } catch (_) {
+        // Suggestions are optional; typing a tag by hand always works.
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          TextField(
+            controller: c,
+            decoration: InputDecoration(
+              hintText: '${widget.label}, or namespace:tag',
+              suffixIcon: IconButton(icon: Icon(widget.icon), tooltip: 'Add', onPressed: () => _add(c.text)),
+            ),
+            onChanged: _typed,
+            onSubmitted: _add,
+          ),
+          if (found.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: TextFieldTapRegion(
+                child: Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final f in found)
+                    ActionChip(label: Text(f.count > 0 ? '${f.tag.key}  ${f.count}' : f.tag.key), onPressed: () => _add(f.tag.key)),
+                ]),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final t in [...widget.tags])
+                InputChip(label: Text(t), onDeleted: () {
+                setState(() => widget.tags.remove(t));
+                widget.onChanged?.call();
+              }),
+            ]),
+          ),
+        ]),
+      );
+}
