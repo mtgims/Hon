@@ -61,6 +61,12 @@ var extension = {
     images: [{ host: 'img.example.com', headers: { Referer: 'https://example.com/' } }],
     capabilities: ['favorites', 'favoriteFolders', 'editFavorites', 'suggest', 'blacklist'],
     settings: [{ key: 'base', type: 'text', default: '' }],
+    filters: [
+      { key: 'stars', type: 'select', label: 'Minimum rating', default: '0', options: [{ value: '0', label: 'Any' }, { value: '4', label: '4 stars' }] },
+      { key: 'cats', type: 'multiselect', label: 'Categories', default: ['a', 'b'], options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }, { value: 'c', label: 'C' }] },
+      { key: 'old', type: 'toggle', label: 'Old ones' },
+      { key: 'min', type: 'number', label: 'Score' },
+    ],
   },
   item_(w) {
     return { id: String(w.id), title: w.name, pages: w.pages, tags: w.tags, url: 'https://example.com/w/' + w.id,
@@ -70,7 +76,8 @@ var extension = {
   async search(query, cursor) {
     var r = await host.fetch(host.settings.base + '/api/search', { query: { q: query.text + '|' + query.sort + '|' + query.feed + '|' + query.include.join(','), page: cursor || 1 } });
     var j = await r.json();
-    return { items: j.results.map(this.item_), next: j.more ? (cursor || 1) + 1 : null };
+    var items = j.results.map(this.item_).map(function (i) { i.uploader = JSON.stringify(query.filters); return i; });
+    return { items: items, next: j.more ? (cursor || 1) + 1 : null };
   },
   async item(id) {
     var r = await host.fetch(host.settings.base + '/api/work', { query: { id: id } });
@@ -119,6 +126,9 @@ void main() {
       expect(() => checkHonManifest(m({'links': [{'match': '(', 'id': '1'}]})), bad('bad pattern'));
       expect(() => checkHonManifest(m({'sorts': [{'key': 'x'}]})), bad('key and label'));
       expect(() => checkHonManifest(m({'capabilities': ['teleport']})), bad('unknown capability'));
+      expect(() => checkHonManifest(m({'filters': [{'key': 'x', 'type': 'slider'}]})), bad('key and a type'));
+      expect(() => checkHonManifest(m({'filters': [{'key': 'x', 'type': 'select'}]})), bad('needs options'));
+      expect(() => checkHonManifest(m({'filters': [{'key': 'x', 'type': 'toggle'}, {'key': 'x', 'type': 'text'}]})), bad('twice'));
     });
 
     test('icon and site', () {
@@ -183,6 +193,24 @@ void main() {
       expect((await s.search(SearchQuery(feed: 'popular'))).items.first.title, endsWith('||popular|'));
       s.append = 'lang:en';
       expect((await s.search(SearchQuery(text: 'cats'))).items.first.title, startsWith('Work 10 cats lang:en|'));
+    });
+
+    test('search filters: the search, else the user default, else the manifest', () async {
+      final s = await source();
+      expect(s.filters.map((f) => f.key), ['stars', 'cats', 'old', 'min']);
+      Future<Map> sent(SearchQuery q) async => jsonDecode((await s.search(q)).items.first.uploader) as Map;
+      expect(await sent(SearchQuery()), {'stars': '0', 'cats': ['a', 'b'], 'old': false, 'min': null});
+      s.defaultFilters = {'stars': '4', 'old': true};
+      final q = SearchQuery(filters: {'cats': ['c', 'a', 'zzz'], 'old': false, 'stars': 'nope', 'min': '7', 'gone': 1});
+      expect(await sent(q), {'stars': '4', 'cats': ['a', 'c'], 'old': false, 'min': 7},
+          reason: 'values that fit win, others fall back, unknown keys are dropped');
+      final byKey = {for (final f in s.filters) f.key: f};
+      expect(s.filterChange(byKey['stars']!, SearchQuery(filters: {'stars': '4'})), isNull, reason: 'same as the default');
+      expect(s.filterChange(byKey['stars']!, SearchQuery(filters: {'stars': '0'})), 'Minimum rating: Any');
+      expect(s.filterChange(byKey['cats']!, q), 'Categories: A, C');
+      expect(s.filterChange(byKey['old']!, q), 'not Old ones');
+      expect(SearchQuery.fromJson(jsonDecode(jsonEncode(q.toJson())) as Map).filters, q.filters);
+      expect(SearchQuery().toJson().containsKey('filters'), isFalse);
     });
 
     test('details, links and errors', () async {
@@ -265,6 +293,8 @@ void main() {
       expect(id, 'example.site');
       expect(sources[id], isA<ExtensionSource>());
       m.setSettings(id, {'base': base});
+      m.setDefaultFilter(id, 'stars', '4');
+      expect(sources[id]!.defaultFilters, {'stars': '4'});
       expect((await sources[id]!.detail(Gallery(source: id, id: '1', title: ''))).title, 'Work 1');
       await m.flush();
 
@@ -273,6 +303,9 @@ void main() {
       await again.load();
       expect(sources[id], isA<ExtensionSource>(), reason: 'reloaded from disk without asking the user');
       expect(again.installed[id]!.settings, {'base': base});
+      expect(sources[id]!.defaultFilters, {'stars': '4'}, reason: 'default filters are kept');
+      again.resetDefaultFilters(id);
+      expect(sources[id]!.defaultFilters, isEmpty);
 
       final ext = (sources[id] as ExtensionSource).ext;
       ext.addCookies('https://example.com/', [{'name': 'theme', 'value': 'dark'}]);

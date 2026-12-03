@@ -39,9 +39,13 @@ class Installed {
 
   /// Text added to every search on this site (the user's, not the extension's).
   String append;
+
+  /// The user's defaults for the extension's search filters.
+  Map<String, Object?> filters;
   Installed(this.id, this.version, this.sha256, this.manifest,
-      {this.repo, this.dev, Map<String, Object?>? settings, this.append = ''})
-      : settings = settings ?? {};
+      {this.repo, this.dev, Map<String, Object?>? settings, this.append = '', Map<String, Object?>? filters})
+      : settings = settings ?? {},
+        filters = filters ?? {};
 
   Map<String, Object?> toJson() => {
         'id': id,
@@ -52,6 +56,7 @@ class Installed {
         'dev': ?dev,
         if (settings.isNotEmpty) 'settings': settings,
         if (append.isNotEmpty) 'append': append,
+        if (filters.isNotEmpty) 'filters': filters,
       };
 
   static Installed? fromJson(Object? j) {
@@ -60,7 +65,8 @@ class Installed {
         repo: j['repo'] as String?,
         dev: j['dev'] as String?,
         settings: (j['settings'] as Map?)?.cast(),
-        append: j['append'] as String? ?? '');
+        append: j['append'] as String? ?? '',
+        filters: (j['filters'] as Map?)?.cast());
   }
 }
 
@@ -149,7 +155,9 @@ class Extensions extends ChangeNotifier {
       onCookies: (jar) => _keepCookies(id, jar),
       onLog: kDebugMode ? (line) => debugPrint('[$id] $line') : null,
     );
-    sources[id] = ExtensionSource(ext)..append = i.append;
+    sources[id] = ExtensionSource(ext)
+      ..append = i.append
+      ..defaultFilters = i.filters;
   }
 
   List<Map<String, Object?>> _cookies(String id) {
@@ -224,7 +232,7 @@ class Extensions extends ChangeNotifier {
     await tmp.rename(_code(id).path);
     final old = installed[id];
     final i = installed[id] = Installed(id, manifest['version'] as String, sha256.convert(utf8.encode(code)).toString(), manifest,
-        repo: repo, dev: dev, settings: old?.settings, append: old?.append ?? '');
+        repo: repo, dev: dev, settings: old?.settings, append: old?.append ?? '', filters: old?.filters);
     _save();
     await _activate(i, code);
     notifyListeners();
@@ -302,6 +310,26 @@ class Extensions extends ChangeNotifier {
     i.append = text.trim();
     final src = sources[id];
     if (src is ExtensionSource) src.append = i.append;
+    _save();
+    notifyListeners();
+  }
+
+  /// Sets the user's default for one search filter; null goes back to the extension's.
+  void setDefaultFilter(String id, String key, Object? value) {
+    final i = installed[id];
+    if (i == null) return;
+    i.filters = {...i.filters, key: value}..removeWhere((_, v) => v == null);
+    final src = sources[id];
+    if (src != null) src.defaultFilters = i.filters;
+    _save();
+    notifyListeners();
+  }
+
+  void resetDefaultFilters(String id) {
+    final i = installed[id];
+    if (i == null) return;
+    i.filters = {};
+    sources[id]?.defaultFilters = i.filters;
     _save();
     notifyListeners();
   }

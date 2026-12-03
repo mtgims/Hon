@@ -39,6 +39,9 @@ var extension = {
     sorts: [{ key: 'new', label: 'Newest' }, { key: 'top', label: 'Most liked' }],
     // Lists besides search. `login: true` shows a feed only once the user is signed in.
     feeds: [{ key: 'popular', label: 'Popular' }, { key: 'watched', label: 'Watched', login: true }],
+    // The site's own search options, which the user sets per search; see Search.
+    filters: [{ key: 'minRating', type: 'select', label: 'Minimum rating', default: '0',
+                options: [{ value: '0', label: 'Any' }, { value: '4', label: '4 stars' }] }],
     // Headers Hon sends when it loads images from these hosts (and their subdomains).
     images: [{ host: 'cdn.example.com', headers: { Referer: 'https://example.com/' } }],
     // What else it can do; see below.
@@ -102,7 +105,8 @@ api 1, but Hon doesn't read them yet: it lists them, and opening one shows its d
 
 ```js
 // query
-{ text: 'free text', include: ['artist:x'], exclude: ['tag:y'], sort: 'new', feed: '', minPages: 0, maxPages: 0 }
+{ text: 'free text', include: ['artist:x'], exclude: ['tag:y'], sort: 'new', feed: '', minPages: 0, maxPages: 0,
+  filters: { minRating: '4' } }
 // result
 { items: [Item], next: 'anything', total: 1234 }
 ```
@@ -115,6 +119,17 @@ api 1, but Hon doesn't read them yet: it lists them, and opening one shows its d
   `cursor` for the next page. Leave it out or `null` on the last page. `total` is optional.
 - The user may have set text that Hon appends to every search on this site. It arrives as
   part of `query.text`.
+- `filters` are options the site's search has beyond tags, sort and pages: a minimum rating,
+  which categories to show, whether to include removed works. Hon shows them in its search
+  builder and saves them with each search, so one tab can ask for 4 stars and Manga only while
+  another asks for everything. The user can also change the defaults for new searches. Each
+  filter has a `key`, a `type` (`toggle`, `select`, `multiselect`, `number` or `text`), a
+  `label`, an optional `help`, `options` (`[{ value, label }]`, for select and multiselect) and
+  the `default` that matches what the site does on its own. `query.filters` always holds every
+  key: the search's value, else the user's default, else yours. Values that don't fit the type
+  or the options are replaced by the default, so an extension never sees one.
+- Prefer filters to `settings` for anything that changes what a search returns. Settings are for
+  how the extension works (servers, quality, warnings).
 
 ## Pages
 

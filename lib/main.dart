@@ -184,6 +184,8 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
         style: desktop ? IconButton.styleFrom(shape: shape, minimumSize: const Size(34, 34), padding: const EdgeInsets.all(7), tapTargetSize: MaterialTapTargetSize.shrinkWrap) : null),
     segmentedButtonTheme: SegmentedButtonThemeData(style: desktop ? ButtonStyle(shape: WidgetStatePropertyAll(shape)) : null),
     chipTheme: ChipThemeData(
+      // A checkmark widens the chip and reflows the row under the pointer; the fill shows it.
+      showCheckmark: false,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6), side: BorderSide(color: c.outlineVariant)),
       labelPadding: desktop ? const EdgeInsets.symmetric(horizontal: 6) : null,
     ),

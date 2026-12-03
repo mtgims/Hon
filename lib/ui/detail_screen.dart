@@ -366,15 +366,23 @@ class _DetailScreenState extends State<DetailScreen> {
     final desk = isDesktop(context);
     final progress = app.history.entries[g.key]?.page ?? 0;
     final it = item;
+    Widget sized(ImageProvider i) => LayoutBuilder(builder: (context, box) {
+          final w = box.maxWidth.isFinite ? box.maxWidth : 400.0;
+          return Image(
+              image: BoxImage.of(context, i, Size(w, box.maxHeight.isFinite ? box.maxHeight : w * 2), BoxFit.contain),
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, _, _) => const SizedBox(height: 200));
+        });
     final coverImg = ClipRRect(
       borderRadius: BorderRadius.circular(app.settings.d('grid.radius')),
       child: it != null
           ? FutureBuilder<File?>(
               future: app.library.cover(it),
-              builder: (_, f) => f.data == null ? const SizedBox(height: 200) : Image.file(f.data!, cacheWidth: 700, fit: BoxFit.contain))
+              builder: (_, f) => f.data == null ? const SizedBox(height: 200) : sized(FileImage(f.data!)))
           : g.thumb.isEmpty
               ? Container(height: 200, color: p.raised, child: const Center(child: Icon(Icons.image_outlined)))
-              : Image(image: AppImage.url(g.thumb), fit: BoxFit.contain, errorBuilder: (_, _, _) => const SizedBox(height: 200)),
+              : sized(AppImage.url(g.thumb)),
     );
     final buttons = <Widget>[
       FilledButton.icon(

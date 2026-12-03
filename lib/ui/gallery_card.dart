@@ -198,21 +198,24 @@ class _SheetHead extends StatelessWidget {
 class GalleryCover extends StatelessWidget {
   final Gallery g;
   final LibraryItem? item;
-  final double width; // logical size to decode for
+  final double width; // used when the box doesn't give one
   final BoxFit fit;
   const GalleryCover(this.g, {super.key, this.item, required this.width, this.fit = BoxFit.cover});
 
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), it = item;
-    final px = (width * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 1200);
     Widget broken() => Center(child: Icon(Icons.image_outlined, color: p.s.outline));
-    Widget img(ImageProvider i) => Image(
-        image: ResizeImage(i, width: px, policy: ResizeImagePolicy.fit),
-        fit: fit,
-        gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
-        errorBuilder: (_, _, _) => broken());
+    Widget img(ImageProvider i) => LayoutBuilder(builder: (context, box) {
+          final w = box.maxWidth.isFinite ? box.maxWidth : width;
+          final h = box.maxHeight.isFinite ? box.maxHeight : w * 2;
+          return Image(
+              image: BoxImage.of(context, i, Size(w, h), fit),
+              fit: fit,
+              gaplessPlayback: true,
+              filterQuality: FilterQuality.medium,
+              errorBuilder: (_, _, _) => broken());
+        });
     return ColoredBox(
       color: p.raised,
       child: it != null

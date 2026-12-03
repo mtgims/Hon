@@ -37,6 +37,61 @@ class AppImage extends ImageProvider<AppImage> {
   int get hashCode => key.hashCode;
 }
 
+/// Decodes [image] at the size [fit] draws it in a [width]×[height] box (physical pixels),
+/// never larger than the file. Sizing by width alone left wide covers a few pixels tall,
+/// then blown up to fill the box.
+class BoxImage extends ImageProvider<BoxImageKey> {
+  final ImageProvider image;
+  final int width, height;
+  final BoxFit fit;
+  const BoxImage(this.image, {required this.width, required this.height, required this.fit});
+
+  /// Sized for [box] in logical pixels, rounded up so resizing a window or grid doesn't
+  /// decode again on every pixel.
+  factory BoxImage.of(BuildContext c, ImageProvider image, Size box, BoxFit fit) {
+    final dpr = MediaQuery.devicePixelRatioOf(c);
+    int up(double v) => ((v * dpr / 64).ceil() * 64).clamp(64, 8192);
+    return BoxImage(image, width: up(box.width), height: up(box.height), fit: fit);
+  }
+
+  @override
+  Future<BoxImageKey> obtainKey(ImageConfiguration c) {
+    final inner = image.obtainKey(c);
+    if (inner is SynchronousFuture<Object>) {
+      late Object k;
+      inner.then((v) => k = v);
+      return SynchronousFuture(BoxImageKey(k, width, height, fit));
+    }
+    return inner.then((k) => BoxImageKey(k, width, height, fit));
+  }
+
+  @override
+  ImageStreamCompleter loadImage(BoxImageKey key, ImageDecoderCallback decode) {
+    Future<ui.Codec> sized(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) =>
+        decode(buffer, getTargetSize: (w, h) {
+          final sx = width / w, sy = height / h;
+          final s = fit == BoxFit.cover ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
+          if (s >= 1) return const ui.TargetImageSize();
+          return ui.TargetImageSize(width: (w * s).ceil().clamp(1, w), height: (h * s).ceil().clamp(1, h));
+        });
+    // ignore: invalid_use_of_protected_member
+    return image.loadImage(key.inner, sized);
+  }
+}
+
+@immutable
+class BoxImageKey {
+  final Object inner;
+  final int width, height;
+  final BoxFit fit;
+  const BoxImageKey(this.inner, this.width, this.height, this.fit);
+  @override
+  bool operator ==(Object other) =>
+      other is BoxImageKey && other.inner == inner && other.width == width && other.height == height && other.fit == fit;
+  @override
+  int get hashCode => Object.hash(inner, width, height, fit);
+}
+
 void toast(BuildContext c, String m, {VoidCallback? undo}) => ScaffoldMessenger.of(c)
   ..hideCurrentSnackBar()
   ..showSnackBar(SnackBar(

@@ -47,6 +47,20 @@ declare namespace Hon {
     feed: string;
     minPages: number;
     maxPages: number;
+    /** Every manifest filter by key: the search's value, the user's default, or the manifest's. */
+    filters: Record<string, ExtensionHost.Json>;
+  }
+
+  /** An option for each search, saved with it (tabs, saved searches). */
+  interface Filter {
+    key: string;
+    type: 'toggle' | 'select' | 'multiselect' | 'number' | 'text';
+    label?: string;
+    help?: string;
+    /** For select and multiselect. */
+    options?: Array<{ value: string; label: string }>;
+    /** What the site does when nobody chose. */
+    default?: ExtensionHost.Json;
   }
 
   interface Page<C = ExtensionHost.Json> {
@@ -76,6 +90,7 @@ declare namespace Hon {
     links?: Array<{ match: string; id: string }>;
     sorts?: Array<{ key: string; label: string }>;
     feeds?: Array<{ key: string; label: string; login?: boolean }>;
+    filters?: Filter[];
     images?: Array<{ host: string; headers: Record<string, string> }>;
     capabilities?: Capability[];
   }

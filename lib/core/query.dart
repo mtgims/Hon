@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'models.dart';
 
 /// A source-independent search, as saved, pinned or exported.
@@ -7,6 +9,9 @@ class SearchQuery {
   String sort, feed; // keys of the source's `sorts` and `feeds`; empty = its default
   int minPages, maxPages;
 
+  /// Values for the source's own filters, by key. Missing = the user's or the source's default.
+  Map<String, Object?> filters;
+
   SearchQuery({
     this.text = '',
     List<String>? include,
@@ -15,8 +20,10 @@ class SearchQuery {
     this.feed = '',
     this.minPages = 0,
     this.maxPages = 0,
+    Map<String, Object?>? filters,
   })  : include = include ?? [],
-        exclude = exclude ?? [];
+        exclude = exclude ?? [],
+        filters = filters ?? {};
 
   Map<String, dynamic> toJson() => {
         'text': text,
@@ -26,6 +33,7 @@ class SearchQuery {
         'feed': feed,
         'minPages': minPages,
         'maxPages': maxPages,
+        if (filters.isNotEmpty) 'filters': filters,
       };
 
   factory SearchQuery.fromJson(Map j) => SearchQuery(
@@ -36,6 +44,7 @@ class SearchQuery {
         feed: j['feed'] as String? ?? '',
         minPages: (j['minPages'] as num?)?.toInt() ?? 0,
         maxPages: (j['maxPages'] as num?)?.toInt() ?? 0,
+        filters: j['filters'] is Map ? (jsonDecode(jsonEncode(j['filters'])) as Map).cast() : null,
       );
 
   SearchQuery copy() => SearchQuery.fromJson(toJson());

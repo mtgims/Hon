@@ -29,6 +29,11 @@ var extension = {
       { key: 'per', type: 'number', label: 'Per page', default: 25 },
       { key: 'mirror', type: 'text', label: 'Mirror' },
     ],
+    filters: [
+      { key: 'stars', type: 'select', label: 'Minimum rating', default: '0', options: [{ value: '0', label: 'Any rating' }, { value: '4', label: '4 stars' }] },
+      { key: 'cats', type: 'multiselect', label: 'Categories', default: ['m'], options: [{ value: 'm', label: 'Manga' }, { value: 'd', label: 'Doujinshi' }] },
+      { key: 'gone', type: 'toggle', label: 'Removed ones' },
+    ],
   },
   async search() { return { items: [] }; },
   async item(id) { return { id: id, title: id }; },
@@ -64,7 +69,7 @@ Future<void> openExtension(WidgetTester t) async {
   await t.pumpAndSettle();
   expect(find.text('example.com · Version 1.0.0 · Installed from a file'), findsOneWidget);
   final mid = t.view.physicalSize.center(Offset.zero) / t.view.devicePixelRatio;
-  for (final s in ['Search Example', 'Open site', 'Hon only sends your sign-in to example.com, encrypted', 'Account', 'Paste cookies…', 'Settings', 'API key', 'English', 'Large images', 'Always add to searches', 'Self-tests', 'Uninstall…']) {
+  for (final s in ['Search Example', 'Open site', 'Hon only sends your sign-in to example.com, encrypted', 'Account', 'Paste cookies…', 'Settings', 'API key', 'English', 'Large images', 'Always add to searches', 'Default filters', 'Any rating', 'Removed ones', 'Self-tests', 'Uninstall…']) {
     for (var i = 0; i < 20 && find.text(s).evaluate().isEmpty; i++) {
       await t.dragFrom(mid, const Offset(0, -200));
       await t.pump();
@@ -125,6 +130,21 @@ void main() {
     await t.testTextInput.receiveAction(TextInputAction.done);
     await t.pump();
     expect(app.extensions.installed['example.site']!.append, 'language:english');
+
+    final gone = find.descendant(of: find.ancestor(of: find.text('Removed ones'), matching: find.byType(FieldRow)), matching: find.byType(Switch));
+    await t.ensureVisible(gone);
+    await t.pump();
+    await t.tap(gone);
+    await t.pump();
+    expect(app.extensions.installed['example.site']!.filters, {'gone': true});
+    expect(app.sources['example.site']!.defaultFilters, {'gone': true});
+    final reset = find.descendant(
+        of: find.ancestor(of: find.text('Default filters'), matching: find.byType(Section)), matching: find.widgetWithText(TextButton, 'Reset'));
+    await t.ensureVisible(reset);
+    await t.pump();
+    await t.tap(reset);
+    await t.pump();
+    expect(app.extensions.installed['example.site']!.filters, isEmpty);
     await t.pumpWidget(const SizedBox());
   });
 

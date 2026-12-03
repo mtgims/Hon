@@ -10,6 +10,73 @@ class ResultPage {
 
 typedef FavoriteFolder = ({String id, String name, int count});
 
+/// An option a source offers for each search, beyond tags, sort and pages: a minimum rating,
+/// which categories to show… Saved with the search, so tabs can differ.
+class SearchFilter {
+  static const types = {'toggle', 'select', 'multiselect', 'number', 'text'};
+
+  final String key, type, label, help;
+  final List<({String value, String label})> options;
+
+  /// What the source does when nobody chose: the manifest's default, normalized.
+  final Object? fallback;
+
+  SearchFilter(this.key, this.type, {String? label, this.help = '', this.options = const [], Object? fallback})
+      : label = label ?? key,
+        fallback = _normalize(type, options, fallback) ?? _empty(type);
+
+  /// From a manifest entry; null when it isn't a usable filter.
+  static SearchFilter? parse(Object? m) {
+    if (m is! Map || m['key'] is! String || !types.contains(m['type'])) return null;
+    return SearchFilter(m['key'] as String, m['type'] as String,
+        label: m['label'] is String ? m['label'] as String : null,
+        help: m['help'] is String ? m['help'] as String : '',
+        options: [
+          for (final o in m['options'] is List ? m['options'] as List : const [])
+            if (o is Map && o['value'] != null) (value: '${o['value']}', label: '${o['label'] ?? o['value']}'),
+        ],
+        fallback: m['default']);
+  }
+
+  static Object? _empty(String type) => switch (type) {
+        'toggle' => false,
+        'multiselect' => const <String>[],
+        'text' => '',
+        _ => null,
+      };
+
+  static Object? _normalize(String type, List<({String value, String label})> options, Object? v) {
+    bool known(String x) => options.any((o) => o.value == x);
+    return switch (type) {
+      'toggle' => v is bool ? v : null,
+      'number' => v is num ? v : (v is String ? num.tryParse(v.trim()) : null),
+      'text' => v is String ? v : null,
+      'select' => v != null && known('$v') ? '$v' : null,
+      'multiselect' => v is List ? [for (final o in options) if (v.map((x) => '$x').contains(o.value)) o.value] : null,
+      _ => null,
+    };
+  }
+
+  /// [v] in this filter's type, or null when it doesn't fit.
+  Object? normalize(Object? v) => _normalize(type, options, v);
+
+  bool same(Object? a, Object? b) =>
+      a is List && b is List ? a.length == b.length && a.every(b.contains) : a == b;
+
+  /// A short description of [v], for tab names.
+  String describe(Object? v) {
+    String name(String x) => options.firstWhere((o) => o.value == x, orElse: () => (value: x, label: x)).label;
+    return switch (v) {
+      true => label,
+      false => 'not $label',
+      List l when l.isEmpty => '$label: none',
+      List l => '$label: ${l.map((x) => name('$x')).join(', ')}',
+      String s when type == 'select' => '$label: ${name(s)}',
+      _ => '$label: $v',
+    };
+  }
+}
+
 class SourceException implements Exception {
   final String message;
 
@@ -36,6 +103,22 @@ abstract class Source {
 
   /// Result orders: key -> label. The first is the default.
   Map<String, String> get sorts => const {};
+
+  /// Options for each search, beyond tags, sort and pages.
+  List<SearchFilter> get filters => const [];
+
+  /// The user's own defaults for [filters], used when a search doesn't set one.
+  Map<String, Object?> defaultFilters = {};
+
+  /// What [f] is for [q]: the search's choice, else the user's default, else the source's.
+  Object? filterValue(SearchFilter f, SearchQuery q) =>
+      f.normalize(q.filters[f.key]) ?? f.normalize(defaultFilters[f.key]) ?? f.fallback;
+
+  /// What [q] sets [f] to, when that differs from the default; null otherwise.
+  String? filterChange(SearchFilter f, SearchQuery q) {
+    final v = f.normalize(q.filters[f.key]);
+    return v == null || f.same(v, f.normalize(defaultFilters[f.key]) ?? f.fallback) ? null : f.describe(v);
+  }
 
   /// Whether [g] is in the account's favorites; null when unknown.
   bool? isFavorite(Gallery g) => null;

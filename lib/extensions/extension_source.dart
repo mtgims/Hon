@@ -57,6 +57,9 @@ class ExtensionSource extends Source {
       };
 
   @override
+  late final List<SearchFilter> filters = [for (final f in (manifest['filters'] as List?) ?? const []) ?SearchFilter.parse(f)];
+
+  @override
   bool? isFavorite(Gallery g) => _favorite[g.id];
 
   Future<Object?> _call(String method, [List<Object?> args = const []]) async {
@@ -108,6 +111,7 @@ class ExtensionSource extends Source {
           'feed': q.feed == 'search' ? '' : q.feed,
           'minPages': q.minPages,
           'maxPages': q.maxPages,
+          'filters': {for (final f in filters) f.key: filterValue(f, q)},
         },
         _cursor(cursor),
       ]),

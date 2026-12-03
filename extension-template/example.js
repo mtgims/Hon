@@ -76,11 +76,11 @@ var extension = {
 
   tests: {
     async 'search finds something'() {
-      const r = await this.search({ text: '', include: [], exclude: [], sort: '', feed: '', minPages: 0, maxPages: 0 }, null);
+      const r = await this.search({ text: '', include: [], exclude: [], sort: '', feed: '', minPages: 0, maxPages: 0, filters: {} }, null);
       if (!r.items.length) throw new Error('no results');
     },
     async 'a work has pages'() {
-      const r = await this.search({ text: '', include: [], exclude: [], sort: '', feed: '', minPages: 0, maxPages: 0 }, null);
+      const r = await this.search({ text: '', include: [], exclude: [], sort: '', feed: '', minPages: 0, maxPages: 0, filters: {} }, null);
       const pages = await this.pages({ id: r.items[0].id, chapter: null });
       if (!pages.length) throw new Error('no pages');
     },

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:extension_engine/extension_engine.dart';
 
 import '../core/models.dart';
+import '../sources/source.dart';
 
 /// The protocol version this Hon speaks (docs/EXTENSIONS.md).
 const honApi = 1;
@@ -30,6 +31,19 @@ Map<String, Object?> checkHonManifest(Map<String, Object?> m) {
   for (final name in ['sorts', 'feeds']) {
     for (final s in _list(m[name])) {
       if (s is! Map || s['key'] is! String || s['label'] is! String) bad('manifest.$name entries need key and label');
+    }
+  }
+  final keys = <String>{};
+  for (final f in _list(m['filters'])) {
+    if (f is! Map || f['key'] is! String || !SearchFilter.types.contains(f['type'])) {
+      bad('manifest.filters entries need a key and a type (${SearchFilter.types.join(', ')})');
+    }
+    if (!keys.add(f['key'] as String)) bad('manifest.filters has ${f['key']} twice');
+    if ((f['type'] == 'select' || f['type'] == 'multiselect') && _list(f['options']).isEmpty) {
+      bad('manifest.filters: ${f['key']} needs options');
+    }
+    for (final o in _list(f['options'])) {
+      if (o is! Map || o['value'] is! String) bad('manifest.filters: ${f['key']} options need a value');
     }
   }
   for (final i in _list(m['images'])) {

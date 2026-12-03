@@ -65,6 +65,12 @@ class QuerySource extends Source {
   @override
   Map<String, String> get sorts => const {'': 'Newest', 'top': 'Top rated'};
   @override
+  final filters = [
+    SearchFilter('stars', 'select', label: 'Minimum rating', fallback: '0', options: [(value: '0', label: 'Any'), (value: '4', label: '4 stars')]),
+    SearchFilter('cats', 'multiselect', label: 'Categories', fallback: ['manga', 'misc'], options: [(value: 'manga', label: 'Manga'), (value: 'misc', label: 'Misc')]),
+    SearchFilter('gone', 'toggle', label: 'Removed ones'),
+  ];
+  @override
   Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
     asked.add(q);
     return ResultPage([]);
@@ -413,14 +419,72 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(asked.last.sort, 'top');
     expect(describe(FeedTab('', 'test', asked.last)), contains('Top rated'));
+    for (final (finder, label) in [
+      (find.widgetWithText(ChoiceChip, '4 stars'), 'stars'),
+      (find.widgetWithText(FilterChip, 'Misc'), 'cats'),
+      (find.descendant(of: find.ancestor(of: find.text('Removed ones'), matching: find.byType(Row)).first, matching: find.byType(Switch)), 'gone'),
+    ]) {
+      await t.ensureVisible(finder);
+      await t.pump();
+      await t.tap(finder, warnIfMissed: false);
+      await t.pump(const Duration(seconds: 1));
+      expect(asked.last.filters.containsKey(label), isTrue, reason: label);
+    }
+    expect(asked.last.filters, {'stars': '4', 'cats': ['manga'], 'gone': true});
+    expect(describe(FeedTab('', 'test', asked.last)), allOf(contains('Minimum rating: 4 stars'), contains('Categories: Manga'), contains('Removed ones')));
     app.settings.set('search.auto', false);
     await t.enterText(find.descendant(of: form, matching: find.widgetWithText(TextFormField, '25')), '50');
     await t.pump(const Duration(seconds: 2));
-    expect(asked.length, 2);
+    expect(asked.length, 5, reason: "no search while auto is off");
     lastSource = null;
     expect(newSearch('x').source, 'first');
     await t.pumpWidget(const SizedBox());
   });
+
+  for (final (name, size, layout, style) in const [
+    ('desktop', Size(640, 700), 'desktop', 'auto'),
+    ('phone', Size(390, 844), 'touch', 'material'),
+    ('iPhone', Size(390, 844), 'touch', 'ios'),
+    ('tablet', Size(1024, 768), 'touch', 'auto'),
+  ]) {
+    testWidgets('source filters in the tab editor: $name', (t) async {
+      t.view.physicalSize = size;
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.runAsync(() async => app = await fresh(persist: false));
+      app.sources['test'] = QuerySource([]);
+      app.settings
+        ..set('ui.layout', layout)
+        ..set('ui.style', style);
+      await t.pumpWidget(const ReaderApp());
+      await t.pump();
+      final tab = FeedTab('Mine', 'test', SearchQuery());
+      final done = editQuery(t.element(find.byType(Scaffold).first), tab, withName: true);
+      await t.pumpAndSettle();
+      for (final s in ['Minimum rating', 'Categories', 'Removed ones']) {
+        await t.ensureVisible(find.text(s));
+        await t.pump();
+      }
+      await t.tap(find.widgetWithText(ChoiceChip, '4 stars'));
+      await t.pump();
+      for (final c in ['Manga', 'Misc']) {
+        final chip = find.widgetWithText(FilterChip, c);
+        await t.ensureVisible(chip);
+        await t.pump();
+        final before = t.getRect(chip);
+        await t.tap(chip);
+        await t.pumpAndSettle();
+        expect(t.getRect(chip), before, reason: 'chips stay put under the pointer');
+      }
+      expect(t.takeException(), isNull);
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      final saved = (await done)!;
+      expect(saved.query.filters, {'stars': '4', 'cats': <String>[]});
+      expect(describe(saved), allOf(contains('Minimum rating: 4 stars'), contains('Categories: none')));
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 
   test('selection: toggle, range, all', () {
     final s = Selection()..order = ['a', 'b', 'c', 'd'];

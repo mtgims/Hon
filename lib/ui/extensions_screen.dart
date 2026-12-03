@@ -9,6 +9,7 @@ import '../core/settings.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
 import '../extensions/protocol.dart';
+import '../sources/source.dart';
 import 'desktop.dart';
 import 'extension_look.dart';
 import 'shell.dart';
@@ -391,6 +392,13 @@ class _ExtensionPageState extends State<ExtensionPage> {
                   control: _TextSetting(key: ValueKey('append${i.id}'), value: i.append, onSave: (v) => ext.setAppend(i.id, v)),
                 ),
               ]),
+              if (running != null && running.filters.isNotEmpty)
+                Section(
+                  title: 'Default filters',
+                  help: 'New searches start with these. Each search, tab or saved search can change them',
+                  trailing: i.filters.isEmpty ? null : TextButton(onPressed: () => ext.resetDefaultFilters(i.id), child: const Text('Reset')),
+                  children: [for (final f in running.filters) _filterDefault(i, f)],
+                ),
               if (running != null) _tests(running),
               Section(children: [
                 if (i.dev != null)
@@ -531,9 +539,19 @@ class _ExtensionPageState extends State<ExtensionPage> {
   List<Map> _settings(Installed i) => [for (final s in (i.manifest['settings'] as List?) ?? const []) if (s is Map && s['key'] is String) s];
 
   Widget _setting(Installed i, Map s) {
+    final key = s['key'] as String;
+    return _field(i, s, i.settings.containsKey(key) ? i.settings[key] : s['default'], (v) => ext.setSettings(i.id, {...i.settings, key: v}));
+  }
+
+  /// A default for one of the extension's search filters.
+  Widget _filterDefault(Installed i, SearchFilter f) {
+    final s = (i.manifest['filters'] as List).firstWhere((e) => e is Map && e['key'] == f.key) as Map;
+    return _field(i, s, f.normalize(i.filters[f.key]) ?? f.fallback, (v) => ext.setDefaultFilter(i.id, f.key, v), prefix: 'filter');
+  }
+
+  /// A manifest setting or filter, edited in place.
+  Widget _field(Installed i, Map s, Object? value, void Function(Object?) set, {String prefix = ''}) {
     final key = s['key'] as String, label = '${s['label'] ?? key}', help = '${s['help'] ?? ''}';
-    final value = i.settings.containsKey(key) ? i.settings[key] : s['default'];
-    void set(Object? v) => ext.setSettings(i.id, {...i.settings, key: v});
     switch (s['type']) {
       case 'password':
         final has = ext.hasSecret(i.id, key);
@@ -595,7 +613,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
           help: help,
           wide: true,
           control: _TextSetting(
-            key: ValueKey('${i.id}.$key'),
+            key: ValueKey('$prefix${i.id}.$key'),
             value: value == null ? '' : '$value',
             number: number,
             onSave: (v) => set(number ? num.tryParse(v) : v),

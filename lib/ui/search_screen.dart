@@ -54,6 +54,7 @@ String describe(FeedTab t) {
     if (q.maxPages > 0) '≤${q.maxPages}p',
     if (q.feed.isNotEmpty && q.feed != 'search') app.sources[t.source]?.feeds[q.feed] ?? q.feed,
     if (q.sort.isNotEmpty) app.sources[t.source]?.sorts[q.sort] ?? q.sort,
+    if (app.sources[t.source] case final s?) for (final f in s.filters) ?s.filterChange(f, q),
   ];
   return '${app.sources[t.source]?.name ?? t.source}: ${parts.isEmpty ? 'everything' : parts.join('  ')}';
 }
@@ -291,7 +292,11 @@ class _SearchScreenState extends State<SearchScreen> {
 
   int get _filterCount {
     final q = tab.query;
-    return q.include.length + q.exclude.length + [q.minPages > 0, q.maxPages > 0].where((x) => x).length;
+    final s = app.sources[tab.source];
+    return q.include.length +
+        q.exclude.length +
+        [q.minPages > 0, q.maxPages > 0].where((x) => x).length +
+        (s == null ? 0 : s.filters.where((f) => s.filterChange(f, q) != null).length);
   }
 
   Widget _touch(BuildContext context) {
@@ -687,7 +692,66 @@ class _QueryFormState extends State<QueryForm> {
         const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('to')),
         _num('Any', q.maxPages, (v) => q.maxPages = v),
       ]),
+      for (final f in src?.filters ?? const <SearchFilter>[]) ..._filter(src!, f),
     ]);
+  }
+
+  List<Widget> _filter(Source src, SearchFilter f) {
+    final v = src.filterValue(f, q);
+    void set(Object? x) => _set(() => q.filters = {...q.filters, f.key: x});
+    final help = f.help.isEmpty
+        ? const <Widget>[]
+        : [Padding(padding: const EdgeInsets.only(bottom: 6), child: Text(f.help, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Palette(context).muted)))];
+    switch (f.type) {
+      case 'toggle':
+        return [
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: Text(f.label, style: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700))),
+            AppSwitch(value: v == true, onChanged: set),
+          ]),
+          if (help.isNotEmpty) ...help,
+        ];
+      case 'select':
+        return [
+          _label(f.label),
+          ...help,
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final o in f.options) ChoiceChip(label: Text(o.label), selected: o.value == v, onSelected: (_) => set(o.value)),
+          ]),
+        ];
+      case 'multiselect':
+        final chosen = v is List ? v : const [];
+        return [
+          Row(children: [
+            Expanded(child: _label(f.label)),
+            if (f.options.length > 3) ...[
+              TextButton(onPressed: () => set([for (final o in f.options) o.value]), child: const Text('All')),
+              TextButton(onPressed: () => set(<String>[]), child: const Text('None')),
+            ],
+          ]),
+          ...help,
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final o in f.options)
+              FilterChip(
+                label: Text(o.label),
+                selected: chosen.contains(o.value),
+                onSelected: (on) => set([for (final x in f.options) if (x.value == o.value ? on : chosen.contains(x.value)) x.value]),
+              ),
+          ]),
+        ];
+      default:
+        final number = f.type == 'number';
+        return [
+          _label(f.label),
+          TextFormField(
+            initialValue: v == null ? '' : '$v',
+            keyboardType: number ? TextInputType.number : null,
+            decoration: InputDecoration(helperText: f.help.isEmpty ? null : f.help),
+            onChanged: (s) => set(number ? num.tryParse(s.trim()) : s),
+          ),
+        ];
+    }
   }
 }
 
