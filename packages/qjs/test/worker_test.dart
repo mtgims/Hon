@@ -155,7 +155,8 @@ void main() {
     });
     await expectLater(w.call('extension.spin'), fails(JsStatus.timeout));
     t.cancel();
-    expect(worst, lessThan(100));
+    // A blocked caller would miss the whole 400 ms slice; shared CI machines hit ~100 ms anyway.
+    expect(worst, lessThan(250));
   });
 
   test('logs and call timeouts', () async {
