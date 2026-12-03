@@ -20,8 +20,11 @@ final searchFocusRequest = ValueNotifier<int>(0);
 /// Source searched last in this session.
 String? lastSource;
 
-/// The last source searched, else the first one; empty when none is installed.
+/// The default source if set, else the last one searched, else the first;
+/// empty when none is installed.
 String get searchSource {
+  final d = app.settings.s('search.source');
+  if (d.isNotEmpty && app.sources.containsKey(d)) return d;
   final l = lastSource;
   if (l != null && app.sources.containsKey(l)) return l;
   return app.sources.keys.firstOrNull ?? '';

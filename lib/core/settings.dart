@@ -17,11 +17,14 @@ class Opt {
   final int divisions;
   final Map<String, String> choices;
 
+  /// More choices are added at run time (installed sources), so any value is kept.
+  final bool open;
+
   /// Interface it belongs to: `desktop`, `touch` or both (empty). Category pages
   /// list what applies; settings search always finds everything.
   final String ui;
   const Opt(this.key, this.group, this.title, this.type, this.def,
-      {this.help = '', this.min = 0, this.max = 1, this.divisions = 0, this.choices = const {}, this.ui = ''});
+      {this.help = '', this.min = 0, this.max = 1, this.divisions = 0, this.choices = const {}, this.ui = '', this.open = false});
 }
 
 const tapChoices = {
@@ -102,6 +105,8 @@ const options = <Opt>[
   Opt('detail.cover', 'Gallery page', 'Cover', SType.choice, 'side', ui: 'touch',
       choices: {'side': 'Beside the title', 'large': 'Large, above the title', 'none': 'Hidden'}),
   Opt('detail.bar', 'Gallery page', 'Keep the buttons at the bottom', SType.toggle, true, ui: 'touch'),
+  Opt('fav.askFolder', 'Gallery page', 'Ask which favorites folder', SType.toggle, true,
+      help: 'When adding to favorites on a site whose account has folders. Off: the site picks'),
   Opt('detail.tagTap', 'Gallery page', 'Tapping a tag', SType.choice, 'search',
       choices: {'search': 'Searches it', 'menu': 'Shows its actions'}),
   Opt('detail.tagLabels', 'Gallery page', 'Tag group names', SType.choice, 'above', ui: 'touch',
@@ -139,6 +144,8 @@ const options = <Opt>[
   Opt('reader.orientation', 'Reader', 'Rotation', SType.choice, 'auto', ui: 'touch',
       choices: {'auto': 'Follow system', 'portrait': 'Portrait', 'landscape': 'Landscape'}),
   Opt('reader.autoSeconds', 'Reader', 'Auto-advance speed, seconds', SType.slider, 5.0, min: 1, max: 60, divisions: 59),
+  Opt('search.source', 'Search', 'Default source', SType.choice, '', open: true,
+      choices: {'': 'The one I searched last'}, help: 'Where new searches go. You can still switch in Search'),
   Opt('search.panel', 'Search', 'Show the filter panel', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
   Opt('search.auto', 'Search', 'Apply filters as you change them', SType.toggle, true, help: 'Off: use the Apply filters button'),
   Opt('search.panelWidth', 'Search', 'Filter panel width', SType.slider, 320.0, min: 260, max: 520, divisions: 26, ui: 'desktop'),
@@ -265,7 +272,7 @@ class Settings extends ChangeNotifier {
   int i(String k) => (_get(k) as num).round();
   String s(String k) {
     final v = _get(k) as String, o = _byKey[k]!;
-    return o.type == SType.choice && !o.choices.containsKey(v) ? o.def as String : v;
+    return o.type == SType.choice && !o.open && !o.choices.containsKey(v) ? o.def as String : v;
   }
 
   /// Setting the default value removes the key: the option reads as unchanged

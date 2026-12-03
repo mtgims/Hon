@@ -32,6 +32,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Settings › Extensions: add repos (Hon shows a signed repo's key and only accepts it from that key afterwards), install, update and remove extensions, change their settings, sign in by pasting your cookies, and run their self-tests. Passwords and sign-ins stay in your system's keyring, and an extension can only send them to the sites it declares.
 - Settings › Extensions › (an extension) › Always add to searches: text added to every search on that site.
 - Settings › Network › User-Agent for extensions.
+- Settings › Search › Default source: where new searches go, instead of the site you searched last.
+- Favorites folders, for sites whose accounts have them: pick a folder in Favorites (Download all then takes only that folder), and choose one when adding a favorite. Turn the question off in Settings › Gallery page › Ask which favorites folder.
 - Blacklists you control completely: match tags, titles, uploaders, artists, languages, page counts and more, by exact text, contains, wildcard or regex. Hide, blur, dim or always allow, in as many lists as you like, each applied where you choose. Import and export them as text or JSON. The app ships with no rules at all.
 - Reader with left-to-right, right-to-left, vertical and continuous modes, two-page spreads, fit and zoom, tap zones, keyboard shortcuts, preload and auto-advance. Tablets show two pages side by side in landscape (Settings › Reader › Two pages side by side).
 - Desktop layout with a sidebar, right-click menus and rebindable shortcuts, and a touch layout with bars, sheets and gestures. Switch in Settings › Appearance › Interface.

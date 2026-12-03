@@ -18,7 +18,7 @@ import 'package:hon/sources/source.dart';
 
 late HttpServer server;
 late String base;
-final favorites = <String>{};
+final favorites = <String, String>{}; // id -> folder
 
 Future<void> serve(HttpRequest r) async {
   final res = r.response..headers.contentType = ContentType.json;
@@ -43,9 +43,10 @@ Future<void> serve(HttpRequest r) async {
     case '/api/fav':
       if (r.method == 'POST') {
         final b = jsonDecode(await utf8.decodeStream(r)) as Map;
-        b['on'] == true ? favorites.add('${b['id']}') : favorites.remove('${b['id']}');
+        b['on'] == true ? favorites['${b['id']}'] = '${b['folder'] ?? ''}' : favorites.remove('${b['id']}');
       }
-      res.write(jsonEncode({'ids': [...favorites]}));
+      final f = q['folder'] ?? '';
+      res.write(jsonEncode({'ids': [for (final e in favorites.entries) if (f.isEmpty || e.value == f) e.key]}));
   }
   await res.close();
 }
@@ -58,7 +59,7 @@ var extension = {
     sorts: [{ key: 'new', label: 'Newest' }, { key: 'top', label: 'Top' }],
     feeds: [{ key: 'popular', label: 'Popular' }, { key: 'mine', label: 'Mine', login: true }],
     images: [{ host: 'img.example.com', headers: { Referer: 'https://example.com/' } }],
-    capabilities: ['favorites', 'editFavorites', 'suggest', 'blacklist'],
+    capabilities: ['favorites', 'favoriteFolders', 'editFavorites', 'suggest', 'blacklist'],
     settings: [{ key: 'base', type: 'text', default: '' }],
   },
   item_(w) {
@@ -80,10 +81,11 @@ var extension = {
     return { url: 'https://img.example.com/' + req.id + '/' + req.index + '.jpg' + (req.attempt ? '?server=2' : ''), headers: { 'X-Page': String(req.index) } };
   },'''}
   async favorites(query, cursor) {
-    var j = await (await host.fetch(host.settings.base + '/api/fav')).json();
+    var j = await (await host.fetch(host.settings.base + '/api/fav', { query: { folder: query.folder } })).json();
     return { items: j.ids.map(function (id) { return { id: id, title: 'Fav ' + id, favorite: true }; }) };
   },
-  async setFavorite(req) { await host.fetch(host.settings.base + '/api/fav', { json: { id: req.id, on: req.on } }); },
+  async setFavorite(req) { await host.fetch(host.settings.base + '/api/fav', { json: { id: req.id, on: req.on, folder: req.folder || '0' } }); },
+  async favoriteFolders() { return [{ id: '0', name: 'Main', count: 4 }, { id: '1', name: 'Later' }]; },
   async suggest(text) { return [{ tag: 'artist:' + text + 'x', count: 3 }, { tag: text + 'y' }]; },
   async blacklist() { return ['tag:gore', 'artist:z']; },
 };
@@ -211,6 +213,13 @@ void main() {
       expect(s.isFavorite(g), isTrue);
       await s.setFavorite(g, false);
       expect((await s.favorites()).items, isEmpty);
+      expect(s.hasFavoriteFolders, isTrue);
+      expect((await s.favoriteFolders()).map((f) => '${f.id}/${f.name}/${f.count}'), ['0/Main/4', '1/Later/0']);
+      await s.setFavorite(Gallery(source: s.id, id: '3', title: ''), true, folder: '1');
+      await s.setFavorite(Gallery(source: s.id, id: '4', title: ''), true);
+      expect((await s.favorites(folder: '1')).items.map((g) => g.id), ['3']);
+      expect((await s.favorites(folder: '0')).items.map((g) => g.id), ['4']);
+      expect((await s.favorites()).items, hasLength(2));
       expect((await s.suggest('ab')).map((t) => '${t.tag}/${t.count}'), ['artist:abx/3', 'tag:aby/0']);
       expect((await s.accountBlacklist()).map((t) => t.key), ['tag:gore', 'artist:z']);
     });

@@ -8,6 +8,7 @@ import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
+import '../sources/source.dart';
 import 'desktop.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
@@ -241,9 +242,38 @@ class FavoritesScreen extends StatefulWidget {
 }
 
 class _FavoritesScreenState extends State<FavoritesScreen> {
-  String source = '', query = '';
+  String source = '', query = '', folder = '';
   String? progress;
   bool cancel = false;
+  List<FavoriteFolder> folders = const [];
+  String? _foldersOf;
+
+  @override
+  void initState() {
+    super.initState();
+    refreshSignal.addListener(_reloadFolders);
+  }
+
+  @override
+  void dispose() {
+    refreshSignal.removeListener(_reloadFolders);
+    super.dispose();
+  }
+
+  void _reloadFolders() => setState(() => _foldersOf = null);
+
+  void _loadFolders(Source s) {
+    final key = '${s.id} ${s.signedIn}';
+    if (_foldersOf == key) return;
+    _foldersOf = key;
+    folders = const [];
+    if (!s.signedIn || !s.hasFavoriteFolders) return;
+    s.favoriteFolders().then((l) {
+      if (mounted && _foldersOf == key) setState(() => folders = l);
+    }, onError: (Object e) {
+      if (mounted) toast(context, '$e');
+    });
+  }
 
   Future<void> _downloadAll() async {
     final s = app.sources[source];
@@ -255,6 +285,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     try {
       final (seen, queued) = await app.downloads.syncFavorites(s,
           query: query,
+          folder: folder,
           cancelled: () => cancel || !mounted,
           onProgress: (a, b) => mounted ? setState(() => progress = '$a found, $b queued…') : null);
       if (mounted) toast(context, '$seen favorites, $queued new downloads queued');
@@ -277,6 +308,9 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
           }
           if (!all.any((x) => x.id == source)) source = all.first.id;
           final s = app.sources[source]!;
+          _loadFolders(s);
+          if (folder.isNotEmpty && folders.isNotEmpty && !folders.any((f) => f.id == folder)) folder = '';
+          final folderName = folders.where((f) => f.id == folder).firstOrNull?.name;
           return Pane(
             title: 'Favorites',
             subtitle: s.signedIn ? null : 'Not connected',
@@ -287,7 +321,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
               ],
             ],
             fab: s.signedIn && progress == null
-                ? PaneButton(Icons.download, query.isEmpty ? 'Download all' : 'Download matches', _downloadAll)
+                ? PaneButton(Icons.download, query.isEmpty && folder.isEmpty ? 'Download all' : 'Download these', _downloadAll)
                 : null,
             toolbar: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
               SizedBox(
@@ -296,10 +330,20 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                   showSelectedIcon: false,
                   segments: [for (final x in all) ButtonSegment(value: x.id, label: Text(x.name))],
                   selected: {source},
-                  onSelectionChanged: (v) => setState(() => source = v.first),
+                  onSelectionChanged: (v) => setState(() {
+                    source = v.first;
+                    folder = '';
+                  }),
                 ),
               ),
               if (s.signedIn) SearchBox('Search favorites', onSubmitted: (v) => setState(() => query = v.trim())),
+              if (s.signedIn && folders.isNotEmpty)
+                MenuButton(Icons.folder_outlined, 'Folder', label: folderName ?? 'All folders', pill: true, () => [
+                      MenuAct('All folders', () => setState(() => folder = ''), checked: folder.isEmpty),
+                      for (final f in folders)
+                        MenuAct(f.name, () => setState(() => folder = f.id),
+                            checked: f.id == folder, hint: f.count > 0 ? '${f.count}' : ''),
+                    ]),
             ]),
             body: Column(children: [
               if (progress != null)
@@ -313,7 +357,8 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 ),
               Expanded(
                 child: s.signedIn
-                    ? Feed((c) => s.favorites(cursor: c, query: query), key: ValueKey('$source $query'), where: 'favorites')
+                    ? Feed((c) => s.favorites(cursor: c, query: query, folder: folder),
+                        key: ValueKey('$source $folder $query'), where: 'favorites')
                     : EmptyState(Icons.favorite_border, 'Sign in to ${s.name} to see and download your favorites.'),
               ),
             ]),

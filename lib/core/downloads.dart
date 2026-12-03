@@ -251,11 +251,11 @@ class Downloads extends ChangeNotifier {
 
   /// Queues every favorite not yet saved. Returns (seen, queued).
   Future<(int, int)> syncFavorites(Source s,
-      {String query = '', void Function(int seen, int queued)? onProgress, bool Function()? cancelled}) async {
+      {String query = '', String folder = '', void Function(int seen, int queued)? onProgress, bool Function()? cancelled}) async {
     var seen = 0, queued = 0;
     String? cursor;
     do {
-      final r = await s.favorites(cursor: cursor, query: query);
+      final r = await s.favorites(cursor: cursor, query: query, folder: folder);
       for (final g in r.items) {
         seen++;
         if (settings.b('bl.downloads') && settings.verdict(g, 'downloads').action?.name == 'hide') continue;

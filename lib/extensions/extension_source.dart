@@ -122,8 +122,12 @@ class ExtensionSource extends Source {
     ]));
   }
 
-  Future<List<({String id, String name, int count})>> favoriteFolders() async {
-    if (!_caps.contains('favoriteFolders')) return const [];
+  @override
+  bool get hasFavoriteFolders => _caps.contains('favoriteFolders');
+
+  @override
+  Future<List<FavoriteFolder>> favoriteFolders() async {
+    if (!hasFavoriteFolders) return const [];
     final r = await _call('favoriteFolders');
     return [
       for (final f in r is List ? r : const [])
@@ -169,7 +173,7 @@ class ExtensionSource extends Source {
 
   @override
   Future<bool> setFavorite(Gallery g, bool on, {String folder = ''}) async {
-    if (!canEditFavorites) return super.setFavorite(g, on);
+    if (!canEditFavorites) return super.setFavorite(g, on, folder: folder);
     await _call('setFavorite', [
       {'id': g.id, 'on': on, 'folder': folder},
     ]);

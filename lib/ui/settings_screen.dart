@@ -66,6 +66,17 @@ bool _applies(Opt o) => switch (o.group) {
       _ => true,
     };
 
+/// [Opt.choices] plus the ones only known at run time.
+Map<String, String> choicesOf(Opt o) {
+  if (o.key != 'search.source') return o.choices;
+  final v = app.settings.s(o.key);
+  return {
+    ...o.choices,
+    for (final s in app.sources.values) s.id: s.name,
+    if (!o.choices.containsKey(v) && !app.sources.containsKey(v)) v: '$v (not installed)',
+  };
+}
+
 /// One row per [Opt], with its value, control and reset button.
 class OptTile extends StatelessWidget {
   final Opt o;
@@ -121,7 +132,7 @@ class OptTile extends StatelessWidget {
             key: ValueKey(s.s(o.key)),
             initialValue: s.s(o.key),
             isExpanded: true,
-            items: [for (final e in o.choices.entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
+            items: [for (final e in choicesOf(o).entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
             onChanged: (v) => s.set(o.key, v),
           ),
         );
@@ -228,10 +239,10 @@ extension on OptTile {
         );
       case SType.choice:
         return row(
-          value: o.choices[s.s(k)] ?? s.s(k),
+          value: choicesOf(o)[s.s(k)] ?? s.s(k),
           onTap: () => showActions(context, [
             MenuAct.header(o.title),
-            for (final e in o.choices.entries) MenuAct(e.value, () => s.set(k, e.key), checked: s.s(k) == e.key),
+            for (final e in choicesOf(o).entries) MenuAct(e.value, () => s.set(k, e.key), checked: s.s(k) == e.key),
           ]),
         );
       case SType.color:

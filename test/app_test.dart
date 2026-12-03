@@ -41,7 +41,7 @@ class FakeSource extends Source {
   @override
   Future<ResultPage> search(q, {String? cursor}) async => ResultPage([]);
   @override
-  Future<ResultPage> favorites({String? cursor, String query = ''}) async => ResultPage([]);
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async => ResultPage([]);
   @override
   Uri webUrl(Gallery g) => Uri.parse('http://127.0.0.1/');
   @override
@@ -84,7 +84,7 @@ class FavSource extends Source {
   @override
   bool get hasFavorites => true;
   @override
-  Future<ResultPage> favorites({String? cursor, String query = ''}) async {
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
     final pg = int.parse(cursor ?? '1');
     return ResultPage([
       for (var i = 0; i < 2; i++) Gallery(source: id, id: '${pg * 10 + i}', title: 't$pg$i', pages: 3, tags: [Tag('tag', 'name $pg')]),

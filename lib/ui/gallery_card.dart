@@ -10,6 +10,7 @@ import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../sources/source.dart';
 import 'blacklist_screen.dart';
 import 'desktop.dart';
 import 'detail_screen.dart';
@@ -93,6 +94,26 @@ Future<void> deleteItem(BuildContext context, LibraryItem it) async {
   }
 }
 
+/// Folder to add a favorite to: empty lets the site pick, null means cancelled.
+Future<String?> pickFavoriteFolder(BuildContext context, Source s) async {
+  if (!s.hasFavoriteFolders || !app.settings.b('fav.askFolder')) return '';
+  final List<FavoriteFolder> l;
+  try {
+    l = await s.favoriteFolders();
+  } catch (e) {
+    if (context.mounted) toast(context, '$e');
+    return null;
+  }
+  if (l.isEmpty || !context.mounted) return '';
+  String? picked;
+  await showActions(context, [
+    const MenuAct.header('Add to which folder?'),
+    for (final f in l)
+      MenuAct(f.name, () => picked = f.id, icon: Icons.folder_outlined, hint: f.count > 0 ? '${f.count}' : ''),
+  ]);
+  return picked;
+}
+
 Future<void> showGalleryMenu(BuildContext context, Gallery g,
     {Offset? at, LibraryItem? item, Selection? selection, List<MenuAct> extra = const []}) {
   final src = app.sources[g.source];
@@ -108,7 +129,9 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
     if (src?.canEditFavorites ?? false)
       MenuAct('Add to favorites', () async {
         try {
-          await src!.setFavorite(g, true);
+          final folder = await pickFavoriteFolder(context, src!);
+          if (folder == null) return;
+          await src.setFavorite(g, true, folder: folder);
           if (context.mounted) toast(context, 'Added to favorites');
         } catch (e) {
           if (context.mounted) toast(context, '$e');

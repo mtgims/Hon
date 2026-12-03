@@ -8,6 +8,8 @@ class ResultPage {
   ResultPage(this.items, {this.next, this.total});
 }
 
+typedef FavoriteFolder = ({String id, String name, int count});
+
 class SourceException implements Exception {
   final String message;
 
@@ -25,6 +27,10 @@ abstract class Source {
   bool get hasFavorites;
   bool get canEditFavorites => false;
 
+  /// The account sorts its favorites into folders.
+  bool get hasFavoriteFolders => false;
+  Future<List<FavoriteFolder>> favoriteFolders() async => const [];
+
   /// Lists besides normal search: key -> label.
   Map<String, String> get feeds => const {};
 
@@ -39,12 +45,14 @@ abstract class Source {
   Future<List<Tag>> accountBlacklist() async => const [];
 
   Future<ResultPage> search(SearchQuery q, {String? cursor});
-  Future<ResultPage> favorites({String? cursor, String query = ''});
+  /// [folder] is a [favoriteFolders] id, or empty for all of them.
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''});
   Future<Gallery> detail(Gallery g);
 
   /// URL of page [index] (0-based). [attempt] > 0 asks for another server.
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false});
-  Future<bool> setFavorite(Gallery g, bool on) =>
+  /// [folder] is empty when the user didn't pick one.
+  Future<bool> setFavorite(Gallery g, bool on, {String folder = ''}) =>
       throw SourceException('$name favorites are read-only in this app');
   Uri webUrl(Gallery g);
 

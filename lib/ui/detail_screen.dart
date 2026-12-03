@@ -89,7 +89,10 @@ class _DetailScreenState extends State<DetailScreen> {
 
   Future<void> _favorite() async {
     try {
-      final v = await src!.setFavorite(g, !(favorite ?? false));
+      final on = !(favorite ?? false);
+      final folder = on ? await pickFavoriteFolder(context, src!) : '';
+      if (folder == null) return;
+      final v = await src!.setFavorite(g, on, folder: folder);
       if (mounted) setState(() => favorite = v);
     } catch (e) {
       if (mounted) toast(context, '$e');
