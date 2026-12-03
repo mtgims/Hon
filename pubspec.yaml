@@ -40,6 +40,8 @@ dependencies:
   path_provider: ^2.1.6
   archive: ^4.7.1
   crypto: ^3.0.8
+  extension_engine:
+    path: packages/extension_engine
   file_selector: ^1.1.0
   ffi: ^2.2.0
   flutter_secure_storage: ^11.2.0

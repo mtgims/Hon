@@ -10,7 +10,10 @@ class ResultPage {
 
 class SourceException implements Exception {
   final String message;
-  SourceException(this.message);
+
+  /// Why, when the source says: `login`, `notFound`, `limit` or its own.
+  final String? code;
+  SourceException(this.message, {this.code});
   @override
   String toString() => message;
 }

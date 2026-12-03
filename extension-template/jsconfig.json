@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "checkJs": true, "strict": true, "lib": ["ES2023"], "target": "ES2023", "noEmit": true },
+  "files": ["example.js", "../types/hon.d.ts", "../packages/extension_engine/types/host.d.ts"]
+}

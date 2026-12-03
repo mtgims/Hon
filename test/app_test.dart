@@ -257,7 +257,7 @@ void main() {
         await t.pump();
         expect(find.textContaining('No source'), findsWidgets, reason: n);
       }
-      for (final c in ['Privacy', 'Appearance', 'Gallery grid', 'Reader', 'Navigation', 'Home tabs', 'Shortcuts', 'Search', 'Blacklist behavior', 'Downloads', 'Network', 'Backup and reset', 'About']) {
+      for (final c in ['Privacy', 'Appearance', 'Gallery grid', 'Reader', 'Navigation', 'Home tabs', 'Shortcuts', 'Extensions', 'Search', 'Blacklist behavior', 'Downloads', 'Network', 'Backup and reset', 'About']) {
         openSettings(c);
         await t.pump();
         expect(t.takeException(), isNull, reason: c);

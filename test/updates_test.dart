@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
+import 'package:extension_engine/ed25519.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
-import 'package:hon/core/ed25519.dart';
 import 'package:hon/core/net.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/updates.dart';
@@ -782,3 +783,7 @@ void windowsAndAppImage() {
     });
   }, skip: !Platform.isLinux);
 }
+
+Uint8List hexBytes(String hex) =>
+    Uint8List.fromList([for (var i = 0; i + 1 < hex.length; i += 2) int.parse(hex.substring(i, i + 2), radix: 16)]);
+

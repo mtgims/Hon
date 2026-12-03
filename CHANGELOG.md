@@ -28,7 +28,10 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 ### Added
 - A reader for your own library, on Android, Linux (tarball or AppImage), Windows (portable or installer) and iOS (unsigned IPA to sideload). Folders of images and CBZ or ZIP archives show up as soon as they are in the library folder; an `info.json` beside them adds titles and tags.
-- No built-in sources: sites will come as extensions you choose to install. Until then, Home, Search and Favorites say so.
+- No built-in sources: sites come as extensions you choose to install. Until you add one, Home, Search and Favorites say so and take you there.
+- Settings › Extensions: add repos (Hon shows a signed repo's key and only accepts it from that key afterwards), install, update and remove extensions, change their settings, sign in by pasting your cookies, and run their self-tests. Passwords and sign-ins stay in your system's keyring, and an extension can only send them to the sites it declares.
+- Settings › Extensions › (an extension) › Always add to searches: text added to every search on that site.
+- Settings › Network › User-Agent for extensions.
 - Blacklists you control completely: match tags, titles, uploaders, artists, languages, page counts and more, by exact text, contains, wildcard or regex. Hide, blur, dim or always allow, in as many lists as you like, each applied where you choose. Import and export them as text or JSON. The app ships with no rules at all.
 - Reader with left-to-right, right-to-left, vertical and continuous modes, two-page spreads, fit and zoom, tap zones, keyboard shortcuts, preload and auto-advance. Tablets show two pages side by side in landscape (Settings › Reader › Two pages side by side).
 - Desktop layout with a sidebar, right-click menus and rebindable shortcuts, and a touch layout with bars, sheets and gestures. Switch in Settings › Appearance › Interface.
@@ -43,4 +46,5 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 ### Internal
 - `tool/build_release.sh` builds with `HON_UPDATES=true`, uses fixed file names (`hon-android-<abi>.apk`, `hon-linux-x64.tar.gz`, `.AppImage`, `hon-windows-x64.zip`, `-setup.exe`, `hon-ios.ipa`), refuses files under 8 MB, and writes `update.json` signed with `~/.config/hon/update-key.pem`, then checks it with `tool/update_manifest.dart verify`.
 - Windows and iOS are built by `.github/workflows/build.yml` on each `v*` tag (unsigned); `tool/build_release.sh --ci <artifacts>` checks them against the commit, scans them and signs them into the same `update.json`. The workflow also runs the Windows updater tests on real Windows.
-- `Source` (`lib/sources/source.dart`) is the interface extensions will implement, with optional capabilities for lists, sorts, favorites, tag suggestions and account blacklists.
+- `Source` (`lib/sources/source.dart`) is the interface every source implements, with optional capabilities for lists, sorts, favorites, tag suggestions and account blacklists.
+- Extensions run in our own QuickJS-ng binding (`packages/qjs`) through a sandbox shared with Shu (`packages/extension_engine`): a background isolate per extension, time and memory limits, rate limits, a cookie jar, secrets as placeholders, signed repos and the `repo` tool for authors. Hon's protocol is in `docs/EXTENSIONS.md` and `types/hon.d.ts`.

@@ -30,11 +30,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.settings, homeTab]),
+        listenable: Listenable.merge([app.settings, homeTab, app.extensions]),
         builder: (context, _) {
           final tabs = app.settings.tabs;
           void edit() => openSettings('Home tabs');
-          if (app.sources.isEmpty) return const Pane(title: 'Home', body: noSources);
+          if (app.sources.isEmpty) return Pane(title: 'Home', body: noSources);
           if (tabs.isEmpty) {
             return Pane(
               title: 'Home',
@@ -266,13 +266,14 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: app.secrets,
+        listenable: Listenable.merge([app.secrets, app.extensions]),
         builder: (context, _) {
           final all = [...app.sources.values.where((x) => x.hasFavorites)];
           if (all.isEmpty) {
-            return const Pane(
+            return Pane(
                 title: 'Favorites',
-                body: EmptyState(Icons.favorite_border, 'No source with favorites yet.\nSites will come as extensions, with your account favorites.'));
+                body: EmptyState(Icons.favorite_border, 'No source with favorites yet.\nExtensions for sites with accounts bring your favorites here.',
+                    action: FilledButton.tonal(onPressed: () => openSettings('Extensions'), child: const Text('Add extensions'))));
           }
           if (!all.any((x) => x.id == source)) source = all.first.id;
           final s = app.sources[source]!;

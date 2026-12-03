@@ -11,6 +11,7 @@ import '../core/settings.dart';
 import 'about_screen.dart';
 import 'blacklist_screen.dart';
 import 'desktop.dart';
+import 'extensions_screen.dart';
 import 'search_screen.dart';
 import 'shell.dart';
 import 'updates_screen.dart';
@@ -44,6 +45,7 @@ final _cats = <String, List<_Cat>>{
     _Cat('Shortcuts', Icons.keyboard_outlined, 'Every key, rebindable', KeysPage.new, 'desktop'),
   ],
   'Content': [
+    _Cat('Extensions', Icons.extension_outlined, 'Sites, repos and sign-ins', ExtensionsPage.new),
     _Cat('Search', Icons.search, 'Defaults and suggestions'),
     _Cat('Blacklist behavior', Icons.filter_alt_outlined, 'Where your rules apply'),
   ],

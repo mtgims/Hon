@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
-/// Ed25519 verification (RFC 8032, 5.1.7) for repo signatures. Only public data goes
+/// Ed25519 verification (RFC 8032, 5.1.7) for repo and app update signatures. Only public data goes
 /// through here, so plain BigInt (not constant time) is fine.
 bool ed25519Verify(List<int> publicKey, List<int> message, List<int> signature) {
   if (publicKey.length != 32 || signature.length != 64) return false;

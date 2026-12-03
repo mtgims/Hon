@@ -31,7 +31,7 @@
 
 ---
 
-Hon reads manga, comics and image galleries, and keeps your library as ordinary files on your own disk. It ships with no built-in sources: it reads the folders and CBZ archives you already have, and sites will come as extensions you choose to install. It is built on three rules:
+Hon reads manga, comics and image galleries, and keeps your library as ordinary files on your own disk. It ships with no built-in sources: it reads the folders and CBZ archives you already have, and sites come as extensions you choose to install. It is built on three rules:
 
 - **You decide what is filtered.** The app ships with no blacklist, no hidden filter and no remote list. You see everything, minus the rules you write yourself, and every rule can be edited or switched off.
 - **Everything can be customized.** Every setting is searchable, can be reset on its own, and is included when you export your configuration.
@@ -124,7 +124,7 @@ Every release is described by `update.json`, signed with the developers' Ed25519
 | **Blacklists** | Match tags, titles, uploaders, categories, languages, artists, groups, parodies, characters, page counts, ratings, favorite counts or single galleries. Exact text, contains, wildcard or regular expression. Hide, blur, dim or always allow. Separate lists, each applied where you choose. Import and export as text |
 | **Reader** | Left to right, right to left, vertical and continuous scrolling. Two-page spreads, fit and zoom modes, configurable tap zones, keyboard shortcuts, background color, preloading and auto-advance |
 | **Interface** | A desktop layout with a sidebar, context menus and rebindable shortcuts, and a touch layout with bottom bars, sheets and gestures. Theme, accent color, text size, grid layout, badges and the order of every section |
-| **Extensions** | Planned. Sources add search, Home tabs, downloads, favorites and account features, and your search filters, saved searches and blacklists work the same with all of them |
+| **Extensions** | Add sites from repos you choose (Settings › Extensions). They bring search, Home tabs, downloads, favorites and account features, and your search filters, saved searches and blacklists work the same with all of them. Each runs in a sandbox, and its sign-in is only ever sent to the sites it declares. Repos are signed, and Hon only accepts updates from the key you trusted |
 
 ## Screenshots
 
@@ -209,9 +209,9 @@ artist=someone
 
 ## Privacy
 
-Without extensions, the only address Hon contacts is the update address in Settings › Updates (GitHub by default).
+Without extensions, the only address Hon contacts is the update address in Settings › Updates (GitHub by default). Extensions contact the sites they are for, and the repos you added are checked when you ask for updates.
 
-- Logins live in your system's keyring. They are never written to settings, exports or logs, and are only sent over HTTPS to their own site.
+- Logins live in your system's keyring. They are never written to settings, exports or logs, and are only sent over HTTPS to their own site. Extensions never see them: they get stand-ins that Hon replaces only in requests to the sites the extension declares.
 - Settings exports exclude logins and proxy passwords.
 - The update check downloads `update.json` and nothing else; turn it off in Settings › Updates.
 - Nothing is collected or sent anywhere else.
@@ -240,7 +240,7 @@ Bug reports and fixes are welcome.
 - **Settings:** a new behavior that someone might reasonably want differently gets an option in `lib/core/settings.dart`. It then becomes searchable, resettable and exportable automatically.
 - **Filtering:** the app must never hide anything on its own. Only rules and filters the user created or turned on may hide, blur or dim content.
 - **Changelog:** add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who use the app. The comment at the top of that file explains the format.
-- **Sources:** sites will be extensions implementing `Source` (`lib/sources/source.dart`); the extension system is not written yet.
+- **Extensions:** sites are JavaScript extensions; see [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) for the protocol and [`extension-template/`](extension-template/) to start one. They never go in this repository.
 - **Logo and icons:** every icon file is generated from one drawing in `tool/icons.py`. Change it there and run `python3 tool/icons.py`; don't edit the generated files.
 
 <details>
@@ -256,7 +256,7 @@ dart run tool/changelog.dart notes 1.2.0      # print release notes as Markdown
 
 ## Disclaimer
 
-Hon is an independent project. It hosts no content and ships with no sources: it shows the files you add and, once extensions exist, what the sites you choose serve. You are responsible for following the laws where you live and the terms of the sites you use.
+Hon is an independent project. It hosts no content and ships with no sources: it shows the files you add and, what the sites you choose through extensions serve. You are responsible for following the laws where you live and the terms of the sites you use.
 
 ## License
 

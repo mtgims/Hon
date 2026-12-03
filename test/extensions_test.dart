@@ -1,0 +1,317 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:extension_engine/extension_engine.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/core/query.dart';
+import 'package:hon/core/secrets.dart';
+import 'package:hon/core/settings.dart';
+import 'package:hon/core/store.dart';
+import 'package:hon/extensions/extension_source.dart';
+import 'package:hon/extensions/extensions.dart';
+import 'package:hon/extensions/protocol.dart';
+import 'package:hon/sources/source.dart';
+
+// A made-up site served from loopback, and an extension for it written to the protocol.
+
+late HttpServer server;
+late String base;
+final favorites = <String>{};
+
+Future<void> serve(HttpRequest r) async {
+  final res = r.response..headers.contentType = ContentType.json;
+  final q = r.uri.queryParameters;
+  switch (r.uri.path) {
+    case '/api/search':
+      final page = int.parse(q['page'] ?? '1');
+      res.write(jsonEncode({
+        'results': [
+          for (var i = 0; i < 3; i++)
+            {'id': page * 10 + i, 'name': 'Work ${page * 10 + i} ${q['q']}', 'pages': (i + 1) * 10, 'tags': ['artist:a$i', 'color']},
+        ],
+        'more': page < 2,
+      }));
+    case '/api/work':
+      final id = q['id']!;
+      if (id == '404') {
+        res.statusCode = 404;
+        break;
+      }
+      res.write(jsonEncode({'id': int.parse(id), 'name': 'Work $id', 'pages': 3, 'tags': ['language:english'], 'posted': 1700000000}));
+    case '/api/fav':
+      if (r.method == 'POST') {
+        final b = jsonDecode(await utf8.decodeStream(r)) as Map;
+        b['on'] == true ? favorites.add('${b['id']}') : favorites.remove('${b['id']}');
+      }
+      res.write(jsonEncode({'ids': [...favorites]}));
+  }
+  await res.close();
+}
+
+String extensionCode({String version = '1.0.0', bool pagesAtOnce = false}) => '''
+var extension = {
+  manifest: {
+    id: 'example.site', name: 'Example', version: '$version', api: 1,
+    links: [{ match: '^https?://example\\\\.com/w/(\\\\d+)', id: '\$1' }],
+    sorts: [{ key: 'new', label: 'Newest' }, { key: 'top', label: 'Top' }],
+    feeds: [{ key: 'popular', label: 'Popular' }, { key: 'mine', label: 'Mine', login: true }],
+    images: [{ host: 'img.example.com', headers: { Referer: 'https://example.com/' } }],
+    capabilities: ['favorites', 'editFavorites', 'suggest', 'blacklist'],
+    settings: [{ key: 'base', type: 'text', default: '' }],
+  },
+  item_(w) {
+    return { id: String(w.id), title: w.name, pages: w.pages, tags: w.tags, url: 'https://example.com/w/' + w.id,
+      thumb: { url: 'https://img.example.com/t/' + w.id + '.jpg', headers: { 'X-Thumb': '1' } },
+      posted: w.posted ? w.posted * 1000 : undefined, favorite: false };
+  },
+  async search(query, cursor) {
+    var r = await host.fetch(host.settings.base + '/api/search', { query: { q: query.text + '|' + query.sort + '|' + query.feed + '|' + query.include.join(','), page: cursor || 1 } });
+    var j = await r.json();
+    return { items: j.results.map(this.item_), next: j.more ? (cursor || 1) + 1 : null };
+  },
+  async item(id) {
+    var r = await host.fetch(host.settings.base + '/api/work', { query: { id: id } });
+    if (r.status === 404) throw host.error('notFound', 'That work is gone');
+    return this.item_(await r.json());
+  },
+  ${pagesAtOnce ? '''async pages(req) { return [0, 1, 2].map(function (i) { return 'https://img.example.com/' + req.id + '/' + i + '.jpg'; }); },''' : '''async page(req) {
+    return { url: 'https://img.example.com/' + req.id + '/' + req.index + '.jpg' + (req.attempt ? '?server=2' : ''), headers: { 'X-Page': String(req.index) } };
+  },'''}
+  async favorites(query, cursor) {
+    var j = await (await host.fetch(host.settings.base + '/api/fav')).json();
+    return { items: j.ids.map(function (id) { return { id: id, title: 'Fav ' + id, favorite: true }; }) };
+  },
+  async setFavorite(req) { await host.fetch(host.settings.base + '/api/fav', { json: { id: req.id, on: req.on } }); },
+  async suggest(text) { return [{ tag: 'artist:' + text + 'x', count: 3 }, { tag: text + 'y' }]; },
+  async blacklist() { return ['tag:gore', 'artist:z']; },
+};
+''';
+
+Future<ExtensionSource> source([String? code]) async {
+  code ??= extensionCode();
+  final manifest = checkHonManifest(await Extension.readManifest(code));
+  final s = ExtensionSource(Extension(code: code, manifest: manifest, cache: ExtensionCache(), settings: {'base': base}));
+  addTearDown(s.ext.dispose);
+  return s;
+}
+
+void main() {
+  setUpAll(() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen(serve);
+    base = 'http://127.0.0.1:${server.port}';
+  });
+  tearDownAll(() => server.close(force: true));
+  setUp(favorites.clear);
+
+  group('protocol', () {
+    Map<String, Object?> m(Map<String, Object?> extra) => {'id': 'a.b', 'name': 'A', 'version': '1.0.0', 'api': 1, ...extra};
+    Matcher bad(String why) => throwsA(isA<ExtensionException>().having((e) => e.message, 'message', contains(why)));
+
+    test('manifest checks', () {
+      expect(checkHonManifest(m({})), isNotNull);
+      expect(() => checkHonManifest(m({'api': null})), bad('manifest.api'));
+      expect(() => checkHonManifest(m({'api': 2})), bad('needs a newer Hon'));
+      expect(() => checkHonManifest(m({'links': [{'match': '(', 'id': '1'}]})), bad('bad pattern'));
+      expect(() => checkHonManifest(m({'sorts': [{'key': 'x'}]})), bad('key and label'));
+      expect(() => checkHonManifest(m({'capabilities': ['teleport']})), bad('unknown capability'));
+    });
+
+    test('items become galleries', () {
+      final g = itemToGallery({
+        'id': '7', 'title': 'T', 'altTitle': 'A', 'thumb': {'url': 'https://x/t.jpg'}, 'pages': 5, 'rating': 9,
+        'tags': ['language:english', 'plain', 3], 'posted': '2024-01-02T00:00:00Z', 'blacklisted': true, 'url': 'https://x/7',
+      }, 'a.b');
+      expect(g.key, 'a.b:7');
+      expect(g.thumb, 'https://x/t.jpg');
+      expect(g.rating, 5);
+      expect(g.tags.map((t) => t.key), ['language:english', 'tag:plain']);
+      expect(g.language, 'english');
+      expect(g.posted, DateTime.utc(2024, 1, 2));
+      expect(g.accountBlacklisted, isTrue);
+      expect(g.url, 'https://x/7');
+      expect(Gallery.fromJson(g.toJson()).url, 'https://x/7');
+      expect(() => itemToGallery({'title': 'no id'}, 'a.b'), throwsFormatException);
+    });
+
+    test('links', () {
+      final l = LinkPatterns({
+        'links': [{'match': r'example\.com/g/(\d+)/(\w+)', 'id': r'$1/$2'}],
+      });
+      expect(l.idFor(' https://example.com/g/12/ab3/ '), '12/ab3');
+      expect(l.idFor('https://other.com/g/12/ab3'), isNull);
+    });
+  });
+
+  group('as a source', () {
+    test('describes itself from the manifest', () async {
+      final s = await source();
+      expect(s.id, 'example.site');
+      expect(s.sorts, {'new': 'Newest', 'top': 'Top'});
+      expect(s.feeds, {'popular': 'Popular'}, reason: '"Mine" needs a sign-in');
+      expect(s.hasFavorites && s.canEditFavorites && s.hasAccountBlacklist, isTrue);
+      expect(s.signedIn, isFalse);
+    });
+
+    test('searches with cursors and filters the page range', () async {
+      final s = await source();
+      final q = SearchQuery(text: 'cats', include: ['artist:a', 'plain'], sort: 'top', minPages: 15);
+      final first = await s.search(q);
+      expect(first.items.map((g) => g.id), ['11', '12'], reason: 'the 10-page work is filtered out');
+      expect(first.items.first.title, 'Work 11 cats|top||artist:a,tag:plain');
+      expect(first.next, '2');
+      final second = await s.search(q, cursor: first.next);
+      expect(second.items.map((g) => g.id), ['21', '22']);
+      expect(second.next, isNull);
+      expect((await s.search(SearchQuery(feed: 'popular'))).items.first.title, endsWith('||popular|'));
+      s.append = 'lang:en';
+      expect((await s.search(SearchQuery(text: 'cats'))).items.first.title, startsWith('Work 10 cats lang:en|'));
+    });
+
+    test('details, links and errors', () async {
+      final s = await source();
+      final g = s.parseLink('https://example.com/w/42')!;
+      expect(g.key, 'example.site:42');
+      final d = await s.detail(g);
+      expect(d.title, 'Work 42');
+      expect(d.language, 'english');
+      expect(d.posted, DateTime.fromMillisecondsSinceEpoch(1700000000000));
+      expect(s.webUrl(d).toString(), 'https://example.com/w/42');
+      await expectLater(s.detail(Gallery(source: s.id, id: '404', title: '')),
+          throwsA(isA<SourceException>().having((e) => e.code, 'code', 'notFound').having((e) => e.message, 'message', 'That work is gone')));
+    });
+
+    test('pages one at a time, with headers for the app to send', () async {
+      final s = await source();
+      final g = Gallery(source: s.id, id: '5', title: '');
+      final u = await s.pageUrl(g, 1);
+      expect(u.toString(), 'https://img.example.com/5/1.jpg');
+      expect(s.headersFor(u), {'referer': 'https://example.com/', 'x-page': '1'});
+      expect((await s.pageUrl(g, 1, attempt: 1)).query, 'server=2');
+      expect(s.headersFor(Uri.parse('https://cdn.other.com/x.jpg')), isEmpty);
+      await s.search(SearchQuery());
+      expect(s.headersFor(Uri.parse('https://img.example.com/t/10.jpg')), containsPair('x-thumb', '1'));
+    });
+
+    test('pages all at once', () async {
+      final s = await source(extensionCode(pagesAtOnce: true));
+      final g = Gallery(source: s.id, id: '5', title: '');
+      expect((await s.pageUrl(g, 2)).toString(), 'https://img.example.com/5/2.jpg');
+      await expectLater(s.pageUrl(g, 3), throwsA(isA<SourceException>()));
+    });
+
+    test('favorites, suggestions and the account blacklist', () async {
+      final s = await source();
+      final g = Gallery(source: s.id, id: '9', title: '');
+      expect(await s.setFavorite(g, true), isTrue);
+      expect(s.isFavorite(g), isTrue);
+      expect((await s.favorites()).items.single.id, '9');
+      expect(s.isFavorite(g), isTrue);
+      await s.setFavorite(g, false);
+      expect((await s.favorites()).items, isEmpty);
+      expect((await s.suggest('ab')).map((t) => '${t.tag}/${t.count}'), ['artist:abx/3', 'tag:aby/0']);
+      expect((await s.accountBlacklist()).map((t) => t.key), ['tag:gore', 'artist:z']);
+    });
+  });
+
+  group('installed', () {
+    late Directory dir;
+    late Secrets secrets;
+    late Settings settings;
+    late Map<String, Source> sources;
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('hon-ext');
+      secrets = Secrets(null);
+      await secrets.load();
+      settings = Settings(JsonFile('${dir.path}/settings.json', persist: false));
+      sources = {};
+    });
+    tearDown(() => dir.delete(recursive: true));
+
+    Extensions manager() {
+      final m = Extensions(Directory('${dir.path}/extensions'), secrets, settings, sources,
+          file: JsonFile('${dir.path}/extensions.json'), storage: MemoryStorage());
+      addTearDown(m.dispose);
+      return m;
+    }
+
+    test('install, settings, secrets, restart and uninstall', () async {
+      final m = manager();
+      final id = await m.installCode(extensionCode());
+      expect(id, 'example.site');
+      expect(sources[id], isA<ExtensionSource>());
+      m.setSettings(id, {'base': base});
+      expect((await sources[id]!.detail(Gallery(source: id, id: '1', title: ''))).title, 'Work 1');
+      await m.flush();
+
+      sources.clear();
+      final again = manager();
+      await again.load();
+      expect(sources[id], isA<ExtensionSource>(), reason: 'reloaded from disk without asking the user');
+      expect(again.installed[id]!.settings, {'base': base});
+
+      final ext = (sources[id] as ExtensionSource).ext;
+      ext.addCookies('https://example.com/', [{'name': 'theme', 'value': 'dark'}]);
+      await again.flush();
+      expect(secrets['ext.$id.cookies'], contains('theme'), reason: 'the jar lives in the keyring');
+      expect(File('${dir.path}/extensions.json').readAsStringSync(), isNot(contains('theme')));
+      expect(again.headersFor(Uri.parse('https://example.com/x.jpg'))['cookie'], 'theme=dark');
+
+      await again.uninstall(id);
+      expect(sources, isEmpty);
+      expect(secrets['ext.$id.cookies'], isEmpty);
+      expect(File('${dir.path}/extensions/$id.js').existsSync(), isFalse);
+    });
+
+    test('refuses what is not a Hon extension', () async {
+      final m = manager();
+      await expectLater(m.installCode("var extension = { manifest: { id: 'x.y', name: 'X', version: '1.0.0' } };"),
+          throwsA(isA<ExtensionException>()));
+      expect(m.installed, isEmpty);
+    });
+
+    test('repos: add, install and update', () async {
+      final repoDir = Directory('${dir.path}/repo')..createSync();
+      void publish(String version) {
+        final code = extensionCode(version: version);
+        File('${repoDir.path}/example.js').writeAsStringSync(code);
+        File('${repoDir.path}/index.json').writeAsStringSync(jsonEncode({
+          'name': 'Test repo',
+          'extensions': [
+            {'id': 'example.site', 'name': 'Example', 'version': version, 'url': 'example.js', 'sha256': sha256.convert(utf8.encode(code)).toString()},
+          ],
+        }));
+      }
+
+      publish('1.0.0');
+      final m = manager();
+      final repo = await m.preview(repoDir.uri.toString());
+      expect(repo.signed, isFalse);
+      m.addRepo(repo);
+      await m.install(repo.extensions.single, repo);
+      expect(m.installed['example.site']!.repo, repo.url.toString());
+      expect(await m.updates(), isEmpty);
+      publish('1.1.0');
+      final ups = await m.updates();
+      expect(ups.single.entry.version, '1.1.0');
+      await m.update(ups.single);
+      expect(m.installed['example.site']!.version, '1.1.0');
+    });
+
+    test('development: loads from a file and reloads on save', () async {
+      final f = File('${dir.path}/dev.js')..writeAsStringSync(extensionCode());
+      final m = manager();
+      final id = await m.loadDev(f.path);
+      expect(m.installed[id]!.dev, f.path);
+      f.writeAsStringSync(extensionCode(version: '1.0.1'));
+      for (var i = 0; i < 50 && m.installed[id]!.version != '1.0.1'; i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      expect(m.installed[id]!.version, '1.0.1');
+      m.stopDev(id);
+      expect(m.installed[id]!.dev, isNull);
+    });
+  });
+}

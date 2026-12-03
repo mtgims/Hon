@@ -283,6 +283,8 @@ void main() {
     expect(saved, hasLength(1));
     expect(await e.call('cookies', ['https://127.0.0.1/']), {'sid': startsWith('__secret_'), 'uid': startsWith('__secret_')});
     expect(() => e.addCookies('https://127.0.0.1/', [{'name': 'x', 'value': '1', 'domain': 'other.com'}]), throwsFormatException);
+    expect(e.cookieHeader(Uri.parse('https://127.0.0.1/img.jpg')), 'sid=$sid; uid=1234');
+    expect(e.cookieHeader(Uri.parse('http://127.0.0.1/img.jpg')), '', reason: 'sign-in cookies only over HTTPS');
     e.clearCookies();
     expect(e.signedIn, isFalse);
     expect(await e.call('cookies', ['https://127.0.0.1/']), isEmpty);

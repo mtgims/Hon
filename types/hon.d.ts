@@ -1,0 +1,93 @@
+// Hon's extension protocol, api 1 (docs/EXTENSIONS.md). Use with the engine's host.d.ts.
+
+declare namespace Hon {
+  /** A URL, or one with the headers it needs. */
+  type Image = string | { url: string; headers?: Record<string, string> };
+
+  /** `namespace:name` */
+  type Tag = string;
+
+  interface Chapter {
+    id: string;
+    title: string;
+    number?: number;
+    posted?: number | string;
+    pages?: number;
+  }
+
+  interface Item {
+    id: string;
+    title: string;
+    altTitle?: string;
+    thumb?: Image;
+    url?: string;
+    kind?: 'gallery' | 'series' | 'image';
+    pages?: number;
+    tags?: Tag[];
+    category?: string;
+    uploader?: string;
+    /** 0 to 5 */
+    rating?: number;
+    favorites?: number;
+    /** ms since 1970, or ISO 8601 */
+    posted?: number | string;
+    description?: string;
+    favorite?: boolean;
+    blacklisted?: boolean;
+    chapters?: Chapter[];
+  }
+
+  interface Query {
+    text: string;
+    include: Tag[];
+    exclude: Tag[];
+    /** A manifest sort key, or '' for the default. */
+    sort: string;
+    /** A manifest feed key, or '' for search. */
+    feed: string;
+    minPages: number;
+    maxPages: number;
+  }
+
+  interface Page<C = ExtensionHost.Json> {
+    items: Item[];
+    /** Passed back as the cursor; null or missing on the last page. */
+    next?: C | null;
+    total?: number;
+  }
+
+  interface PageRequest {
+    id: string;
+    chapter: string | null;
+    index: number;
+    attempt: number;
+    original: boolean;
+  }
+
+  type Capability = 'favorites' | 'favoriteFolders' | 'editFavorites' | 'suggest' | 'blacklist';
+
+  interface Manifest extends ExtensionHost.Manifest {
+    api: 1;
+    icon?: string;
+    languages?: string[];
+    links?: Array<{ match: string; id: string }>;
+    sorts?: Array<{ key: string; label: string }>;
+    feeds?: Array<{ key: string; label: string; login?: boolean }>;
+    images?: Array<{ host: string; headers: Record<string, string> }>;
+    capabilities?: Capability[];
+  }
+
+  interface Extension<C = any> {
+    manifest: Manifest;
+    search(query: Query, cursor: C | null): Promise<Page<C>>;
+    item(id: string): Promise<Item>;
+    page?(request: PageRequest): Promise<Image>;
+    pages?(request: { id: string; chapter: string | null }): Promise<Image[]>;
+    favorites?(query: { text: string; folder: string }, cursor: C | null): Promise<Page<C>>;
+    favoriteFolders?(): Promise<Array<{ id: string; name: string; count?: number }>>;
+    setFavorite?(request: { id: string; on: boolean; folder: string }): Promise<void>;
+    suggest?(text: string): Promise<Array<{ tag: Tag; count?: number }>>;
+    blacklist?(): Promise<Tag[]>;
+    tests?: ExtensionHost.Tests;
+  }
+}

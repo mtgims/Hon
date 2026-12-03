@@ -178,6 +178,8 @@ const options = <Opt>[
       help: 'Automatic loads stop here until you scroll, to save site requests'),
   Opt('net.proxy', 'Network', 'HTTP proxy', SType.text, '', help: 'host:port. Empty = system environment'),
   Opt('net.ua', 'Network', 'User-Agent', SType.text, 'Hon/0.1'),
+  Opt('ext.ua', 'Network', 'User-Agent for extensions', SType.text, '',
+      help: "What extensions tell sites they are. Empty = a common browser's, which most sites expect"),
   Opt('net.timeout', 'Network', 'Timeout, seconds', SType.slider, 30.0, min: 5, max: 120, divisions: 23),
   Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, min: 0, max: 4000, divisions: 40,
       help: '0 disables the disk cache'),

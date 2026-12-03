@@ -28,6 +28,9 @@ class Gallery {
   /// Source-specific id. Some sites need `id/token`; [shortId] is the first part.
   final String id;
   String title, titleAlt, category, uploader, thumb;
+
+  /// The work's page on its site; empty when unknown.
+  String url;
   int pages, favorites;
   double rating;
   DateTime? posted;
@@ -44,6 +47,7 @@ class Gallery {
     this.category = '',
     this.uploader = '',
     this.thumb = '',
+    this.url = '',
     this.pages = 0,
     this.favorites = 0,
     this.rating = 0,
@@ -69,6 +73,7 @@ class Gallery {
         'category': category,
         'uploader': uploader,
         'thumb': thumb,
+        if (url.isNotEmpty) 'url': url,
         'pages': pages,
         'favorites': favorites,
         'rating': rating,
@@ -84,6 +89,7 @@ class Gallery {
         category: j['category'] as String? ?? '',
         uploader: j['uploader'] as String? ?? '',
         thumb: j['thumb'] as String? ?? '',
+        url: j['url'] as String? ?? '',
         pages: (j['pages'] as num?)?.toInt() ?? 0,
         favorites: (j['favorites'] as num?)?.toInt() ?? 0,
         rating: (j['rating'] as num?)?.toDouble() ?? 0,

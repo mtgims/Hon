@@ -1,0 +1,598 @@
+import 'package:extension_engine/extension_engine.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../core/app.dart';
+import '../extensions/extension_source.dart';
+import '../extensions/extensions.dart';
+import 'desktop.dart';
+import 'widgets.dart';
+
+/// Settings › Extensions: what is installed, where it comes from, and adding more.
+class ExtensionsPage extends StatefulWidget {
+  const ExtensionsPage({super.key});
+  @override
+  State<ExtensionsPage> createState() => _ExtensionsPageState();
+}
+
+class _ExtensionsPageState extends State<ExtensionsPage> {
+  List<ExtensionUpdate>? updates;
+  bool checking = false;
+  String updateError = '';
+
+  Extensions get ext => app.extensions;
+
+  Future<void> _guard(Future<void> Function() f) async {
+    try {
+      await f();
+    } on RepoException catch (e) {
+      if (mounted) toast(context, e.message);
+    } on ExtensionException catch (e) {
+      if (mounted) toast(context, e.message);
+    } on ArgumentError catch (e) {
+      if (mounted) toast(context, '${e.message}');
+    }
+  }
+
+  Future<void> _addRepo() => _guard(() async {
+        final url = await promptText(context, 'Add a repo',
+            help: 'The link its author gives: the repo folder or its index.json');
+        if (url == null || url.trim().isEmpty || !mounted) return;
+        final repo = await ext.preview(url);
+        if (!mounted) return;
+        final n = repo.extensions.length;
+        final ok = await confirm(
+          context,
+          'Add ${repo.name}?',
+          '$n extension${n == 1 ? '' : 's'}.\n\n${repo.signed ? 'Signed. Key fingerprint:\n${repo.keys.map(keyFingerprint).join('\n')}\n\n'
+              'If the author publishes a fingerprint, check that it matches. Hon will only accept this repo from that key from now on.' : 'Not signed: whoever controls the site that hosts it can change the code you run. Add it only if you trust that site.'}',
+          ok: 'Add',
+        );
+        if (!ok || !mounted) return;
+        ext.addRepo(repo);
+        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(repo.url.toString())));
+      });
+
+  Future<void> _installFile() => _guard(() async {
+        final f = await openFile(acceptedTypeGroups: const [
+          XTypeGroup(label: 'JavaScript', extensions: ['js'], uniformTypeIdentifiers: ['com.netscape.javascript-source']),
+        ]);
+        if (f == null) return;
+        final id = await ext.installCode(await f.readAsString());
+        if (mounted) toast(context, 'Installed ${ext.installed[id]?.manifest['name'] ?? id}');
+      });
+
+  Future<void> _loadDev() => _guard(() async {
+        final src = await promptText(context, 'Load for development',
+            help: 'A file path, or a link from this device or your local network (http://192.168.…:8000/main.js). '
+                'Reloads whenever it changes');
+        if (src == null || src.trim().isEmpty) return;
+        final id = await ext.loadDev(src.trim());
+        if (mounted) toast(context, 'Loaded ${ext.installed[id]?.manifest['name'] ?? id}');
+      });
+
+  Future<void> _check() async {
+    setState(() {
+      checking = true;
+      updateError = '';
+    });
+    final failed = <String, String>{};
+    final found = await ext.updates(failed: failed);
+    if (!mounted) return;
+    setState(() {
+      checking = false;
+      updates = found;
+      updateError = [for (final e in failed.entries) '${e.key}: ${e.value}'].join('\n');
+    });
+  }
+
+  List<MenuAct> _addMenu() => [
+        MenuAct('Add a repo…', _addRepo, icon: Icons.add_link),
+        MenuAct('Install from a file…', _installFile, icon: Icons.file_open_outlined),
+        MenuAct('Load for development…', _loadDev, icon: Icons.code),
+      ];
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: ext,
+        builder: (context, _) {
+          final pal = Palette(context), text = Theme.of(context).textTheme;
+          final list = ext.installed.values.toList()..sort((a, b) => _name(a).toLowerCase().compareTo(_name(b).toLowerCase()));
+          final pending = [for (final u in updates ?? const <ExtensionUpdate>[]) if (ext.installed[u.installed.id]?.version == u.installed.version) u];
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Section(
+              title: 'Installed',
+              trailing: MenuButton(Icons.add, 'Add extensions', _addMenu, label: 'Add'),
+              children: [
+                if (list.isEmpty)
+                  FieldRow(
+                    title: 'No extensions yet',
+                    help: 'Extensions add sites to search and read. Add a repo from a link its author gives, or install one from a file',
+                    control: FilledButton(onPressed: _addRepo, child: const Text('Add a repo…')),
+                  ),
+                for (final i in list)
+                  FieldRow(
+                    title: '${_name(i)}  ${i.version}',
+                    help: _status(i),
+                    small: true,
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(i.id))),
+                    control: const Icon(Icons.chevron_right),
+                  ),
+              ],
+            ),
+            Section(
+              title: 'Updates',
+              children: [
+                FieldRow(
+                  title: pending.isEmpty ? (updates == null ? 'Not checked yet' : 'Everything is up to date') : '${pending.length} update${pending.length == 1 ? '' : 's'}',
+                  help: 'Hon checks the repos you added',
+                  small: true,
+                  control: checking
+                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                      : OutlinedButton(onPressed: ext.repos.isEmpty ? null : _check, child: const Text('Check now')),
+                ),
+                if (updateError.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                    child: Text(updateError, style: text.bodySmall?.copyWith(color: pal.s.error)),
+                  ),
+                for (final u in pending)
+                  FieldRow(
+                    title: '${_name(u.installed)}  ${u.installed.version} → ${u.entry.version}',
+                    small: true,
+                    control: FilledButton.tonal(
+                        onPressed: () => _guard(() async {
+                              await ext.update(u);
+                              setState(() => updates!.remove(u));
+                            }),
+                        child: const Text('Update')),
+                  ),
+              ],
+            ),
+            Section(
+              title: 'Repos',
+              help: 'Where extensions come from. Anyone can publish one',
+              trailing: TextButton.icon(onPressed: _addRepo, icon: const Icon(Icons.add_link, size: 18), label: const Text('Add')),
+              children: [
+                if (ext.repos.isEmpty) const FieldRow(title: 'No repos', help: 'Add one from a link its author gives', control: SizedBox()),
+                for (final r in ext.repos)
+                  FieldRow(
+                    title: r.name,
+                    help: '${r.url}\n${r.keys.isEmpty ? 'Not signed' : 'Signed, key ${r.keys.map(keyFingerprint).join(', ')}'}',
+                    small: true,
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))),
+                    control: Row(mainAxisSize: MainAxisSize.min, children: [
+                      MenuButton(Icons.more_vert, 'More', () => [
+                            MenuAct('Remove repo', () async {
+                              if (await confirm(context, 'Remove ${r.name}?',
+                                  'Extensions installed from it stay, but won\'t get updates.', ok: 'Remove', danger: true)) {
+                                ext.removeRepo(r.url);
+                              }
+                            }, icon: Icons.delete_outline, danger: true),
+                          ]),
+                      const Icon(Icons.chevron_right),
+                    ]),
+                  ),
+              ],
+            ),
+          ]);
+        },
+      );
+}
+
+String _name(Installed i) => '${i.manifest['name'] ?? i.id}';
+
+String _status(Installed i) {
+  final src = app.sources[i.id];
+  final from = i.dev != null
+      ? 'Development: ${i.dev}'
+      : i.repo != null
+          ? 'From ${app.extensions.repos.where((r) => r.url == i.repo).firstOrNull?.name ?? i.repo}'
+          : 'Installed from a file';
+  return [
+    if (app.extensions.errors[i.id] case final String e) 'Not working: $e',
+    if (i.manifest['description'] case final String d when d.isNotEmpty) d,
+    if (src is ExtensionSource && src.ext.loginCookies.isNotEmpty) src.signedIn ? 'Signed in' : 'Not signed in',
+    from,
+  ].join(' · ');
+}
+
+/// What a repo offers.
+class RepoPage extends StatefulWidget {
+  final String url;
+  const RepoPage(this.url, {super.key});
+  @override
+  State<RepoPage> createState() => _RepoPageState();
+}
+
+class _RepoPageState extends State<RepoPage> {
+  late Future<Repo> repo = app.extensions.preview(widget.url);
+  final busy = <String>{};
+
+  Future<void> _install(Repo r, RepoEntry e) async {
+    setState(() => busy.add(e.id));
+    try {
+      await app.extensions.install(e, r);
+    } on RepoException catch (x) {
+      if (mounted) toast(context, x.message);
+    } on ExtensionException catch (x) {
+      if (mounted) toast(context, x.message);
+    } finally {
+      if (mounted) setState(() => busy.remove(e.id));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Repo>(
+        future: repo,
+        builder: (context, snap) {
+          final r = snap.data, desk = isDesktop(context);
+          return Pane(
+            title: r?.name ?? 'Repo',
+            subtitle: widget.url,
+            onBack: () => Navigator.of(context).maybePop(),
+            actions: [BarAction(Icons.refresh, 'Reload', () => setState(() => repo = app.extensions.preview(widget.url)))],
+            body: r == null
+                ? Center(
+                    child: snap.hasError
+                        ? Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}', textAlign: TextAlign.center))
+                        : const CircularProgressIndicator())
+                : ListenableBuilder(
+                    listenable: app.extensions,
+                    builder: (context, _) => _Readable(desk: desk, children: [
+                      Section(
+                        help: r.signed ? 'Signed, key ${r.keys.map(keyFingerprint).join(', ')}' : 'Not signed',
+                        children: [
+                          if (r.extensions.isEmpty) const FieldRow(title: 'This repo is empty', control: SizedBox()),
+                          for (final e in r.extensions) _entry(r, e),
+                        ],
+                      ),
+                    ]),
+                  ),
+          );
+        },
+      );
+
+  Widget _entry(Repo r, RepoEntry e) {
+    final have = app.extensions.installed[e.id];
+    final newer = have != null && compareVersions(e.version, have.version) > 0;
+    return FieldRow(
+      title: '${e.name}  ${e.version}',
+      help: [
+        if (e.description != null) e.description!,
+        if (have != null) newer ? 'Version ${have.version} installed' : 'Installed',
+      ].join(' · '),
+      small: true,
+      control: busy.contains(e.id)
+          ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+          : have == null
+              ? FilledButton.tonal(onPressed: () => _install(r, e), child: const Text('Install'))
+              : newer
+                  ? FilledButton.tonal(onPressed: () => _install(r, e), child: const Text('Update'))
+                  : const Icon(Icons.check),
+    );
+  }
+}
+
+/// One installed extension: its account, settings, search text and checks.
+class ExtensionPage extends StatefulWidget {
+  final String id;
+  const ExtensionPage(this.id, {super.key});
+  @override
+  State<ExtensionPage> createState() => _ExtensionPageState();
+}
+
+class _ExtensionPageState extends State<ExtensionPage> {
+  List<SelfTestResult>? results;
+  bool testing = false;
+
+  Extensions get ext => app.extensions;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: ext,
+        builder: (context, _) {
+          final i = ext.installed[widget.id];
+          final desk = isDesktop(context);
+          if (i == null) {
+            return Pane(title: 'Extension', onBack: () => Navigator.of(context).maybePop(), body: const EmptyState(Icons.extension_off_outlined, 'Not installed'));
+          }
+          final src = app.sources[i.id];
+          final running = src is ExtensionSource ? src : null;
+          return Pane(
+            title: _name(i),
+            subtitle: 'Version ${i.version}',
+            onBack: () => Navigator.of(context).maybePop(),
+            body: _Readable(desk: desk, children: [
+              Section(children: [
+                FieldRow(title: 'About', help: _status(i), control: const SizedBox()),
+                if (running != null && running.ext.hosts.isNotEmpty)
+                  FieldRow(
+                    title: 'Signs in to',
+                    help: '${running.ext.hosts.join(', ')}. Passwords and sign-ins are only ever sent there, encrypted',
+                    control: const SizedBox(),
+                  ),
+              ]),
+              if (running != null && running.ext.loginCookies.isNotEmpty) _account(i, running),
+              if (_settings(i).isNotEmpty) Section(title: 'Settings', children: [for (final s in _settings(i)) _setting(i, s)]),
+              Section(title: 'Search', children: [
+                FieldRow(
+                  title: 'Always add to searches',
+                  help: 'Text added to every search on this site, in its own search syntax',
+                  wide: true,
+                  control: _TextSetting(key: ValueKey('append${i.id}'), value: i.append, onSave: (v) => ext.setAppend(i.id, v)),
+                ),
+              ]),
+              if (running != null) _tests(running),
+              Section(children: [
+                if (i.dev != null)
+                  FieldRow(
+                    title: 'Reloads from ${i.dev}',
+                    help: 'Stop to keep the version loaded now',
+                    control: OutlinedButton(onPressed: () => ext.stopDev(i.id), child: const Text('Stop')),
+                  ),
+                FieldRow(
+                  title: 'Uninstall',
+                  help: 'Also removes its sign-in, passwords and saved data',
+                  control: OutlinedButton(
+                    style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                    onPressed: () async {
+                      if (!await confirm(context, 'Uninstall ${_name(i)}?', 'Its sign-in, passwords and saved data go too. Downloaded galleries stay.',
+                          ok: 'Uninstall', danger: true)) {
+                        return;
+                      }
+                      await ext.uninstall(i.id);
+                      if (context.mounted) Navigator.of(context).maybePop();
+                    },
+                    child: const Text('Uninstall…'),
+                  ),
+                ),
+              ]),
+            ]),
+          );
+        },
+      );
+
+  Widget _account(Installed i, ExtensionSource src) {
+    final login = (i.manifest['login'] as Map?) ?? const {};
+    final page = login['url'] as String?;
+    return Section(title: 'Account', children: [
+      FieldRow(
+        title: src.signedIn ? 'Signed in' : 'Not signed in',
+        help: src.signedIn
+            ? 'With the cookies ${src.ext.loginCookies.join(', ')}'
+            : 'Sign in on the site in your browser, then paste its cookies here (${src.ext.loginCookies.join(', ')})',
+        control: src.signedIn
+            ? OutlinedButton(
+                onPressed: () async {
+                  if (await confirm(context, 'Sign out of ${src.name}?', 'Hon forgets its cookies for this site.', ok: 'Sign out')) {
+                    src.ext.clearCookies();
+                  }
+                },
+                child: const Text('Sign out'))
+            : FilledButton(onPressed: () => _pasteCookies(src), child: const Text('Paste cookies…')),
+      ),
+      if (page != null)
+        FieldRow(
+          title: 'Sign-in page',
+          help: page,
+          control: OutlinedButton(
+              onPressed: () => launchUrl(Uri.parse(page), mode: LaunchMode.externalApplication), child: const Text('Open in browser')),
+        ),
+      if (src.signedIn)
+        FieldRow(
+          title: 'Replace the cookies',
+          help: 'For another account, or when the site asks you to sign in again',
+          control: OutlinedButton(onPressed: () => _pasteCookies(src), child: const Text('Paste cookies…')),
+        ),
+    ]);
+  }
+
+  Future<void> _pasteCookies(ExtensionSource src) async {
+    final raw = await promptText(context, 'Paste cookies',
+        lines: 4,
+        obscure: false,
+        help: 'As name=value pairs, separated by ; or new lines. In a desktop browser: open the site signed in, '
+            'then Developer tools › Storage (or Application) › Cookies. Needed: ${src.ext.loginCookies.join(', ')}');
+    if (raw == null || !mounted) return;
+    final cookies = parseCookiePaste(raw);
+    if (cookies.isEmpty) return toast(context, 'No name=value pairs found');
+    try {
+      for (final h in src.ext.hosts) {
+        src.ext.addCookies('https://$h/', [
+          for (final c in cookies.entries) {'name': c.key, 'value': c.value, 'domain': h, 'secure': true, 'maxAge': 365 * 86400},
+        ]);
+      }
+    } on FormatException catch (e) {
+      return toast(context, e.message);
+    }
+    if (!mounted) return;
+    final missing = src.ext.loginCookies.where((n) => !cookies.containsKey(n)).toList();
+    toast(context, missing.isEmpty ? 'Signed in to ${src.name}' : 'Saved, but still missing: ${missing.join(', ')}');
+  }
+
+  List<Map> _settings(Installed i) => [for (final s in (i.manifest['settings'] as List?) ?? const []) if (s is Map && s['key'] is String) s];
+
+  Widget _setting(Installed i, Map s) {
+    final key = s['key'] as String, label = '${s['label'] ?? key}', help = '${s['help'] ?? ''}';
+    final value = i.settings.containsKey(key) ? i.settings[key] : s['default'];
+    void set(Object? v) => ext.setSettings(i.id, {...i.settings, key: v});
+    switch (s['type']) {
+      case 'password':
+        final has = ext.hasSecret(i.id, key);
+        return FieldRow(
+          title: label,
+          help: [if (help.isNotEmpty) help, has ? 'Saved in your keyring' : 'Not set'].join(' · '),
+          control: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (has) TextButton(onPressed: () => ext.setSecret(i.id, key, ''), child: const Text('Clear')),
+            OutlinedButton(
+                onPressed: () async {
+                  final v = await promptText(context, label, obscure: true, help: help);
+                  if (v != null && v.trim().isNotEmpty) await ext.setSecret(i.id, key, v.trim());
+                },
+                child: Text(has ? 'Change…' : 'Set…')),
+          ]),
+        );
+      case 'toggle':
+        return FieldRow(title: label, help: help, small: true, control: AppSwitch(value: value == true, onChanged: set));
+      case 'select':
+        final opts = [for (final o in (s['options'] as List?) ?? const []) if (o is Map) o];
+        final current = opts.where((o) => o['value'] == value).firstOrNull;
+        return FieldRow(
+          title: label,
+          help: help,
+          control: Builder(
+            builder: (c) => OutlinedButton.icon(
+              onPressed: () => showActions(c, [
+                for (final o in opts) MenuAct('${o['label'] ?? o['value']}', () => set(o['value']), checked: o['value'] == value),
+              ]),
+              icon: const Icon(Icons.arrow_drop_down),
+              iconAlignment: IconAlignment.end,
+              label: Text('${current?['label'] ?? value ?? 'Choose'}'),
+            ),
+          ),
+        );
+      case 'multiselect':
+        final opts = [for (final o in (s['options'] as List?) ?? const []) if (o is Map) o];
+        final chosen = {...(value is List ? value : const [])};
+        return FieldRow(
+          title: label,
+          help: help,
+          wide: true,
+          control: Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final o in opts)
+              FilterChip(
+                label: Text('${o['label'] ?? o['value']}'),
+                selected: chosen.contains(o['value']),
+                onSelected: (on) => set([
+                  for (final x in opts)
+                    if (x['value'] == o['value'] ? on : chosen.contains(x['value'])) x['value'],
+                ]),
+              ),
+          ]),
+        );
+      default:
+        final number = s['type'] == 'number';
+        return FieldRow(
+          title: label,
+          help: help,
+          wide: true,
+          control: _TextSetting(
+            key: ValueKey('${i.id}.$key'),
+            value: value == null ? '' : '$value',
+            number: number,
+            onSave: (v) => set(number ? num.tryParse(v) : v),
+          ),
+        );
+    }
+  }
+
+  Widget _tests(ExtensionSource src) => Section(title: 'Check', children: [
+        FieldRow(
+          title: 'Self-tests',
+          help: results == null
+              ? 'Tries the site the way the extension expects it to work. Uses the network'
+              : results!.isEmpty
+                  ? 'This extension has no self-tests'
+                  : '${results!.where((r) => r.passed).length} of ${results!.length} passed',
+          small: true,
+          control: testing
+              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+              : OutlinedButton(
+                  onPressed: () async {
+                    setState(() => testing = true);
+                    List<SelfTestResult> r;
+                    try {
+                      r = await src.ext.selfTest();
+                    } on ExtensionException catch (e) {
+                      r = [SelfTestResult('Start', e, Duration.zero)];
+                    }
+                    if (mounted) {
+                      setState(() {
+                        testing = false;
+                        results = r;
+                      });
+                    }
+                  },
+                  child: const Text('Run')),
+        ),
+        for (final r in results ?? const <SelfTestResult>[])
+          ListTile(
+            dense: true,
+            leading: Icon(r.passed ? Icons.check_circle_outline : Icons.error_outline,
+                color: r.passed ? Colors.green : Theme.of(context).colorScheme.error),
+            title: Text(r.name),
+            subtitle: Text(r.passed ? '${r.took.inMilliseconds} ms' : r.error!.message),
+          ),
+      ]);
+}
+
+/// `a=1; b=2` or one pair per line, as copied from a browser.
+Map<String, String> parseCookiePaste(String raw) {
+  final out = <String, String>{};
+  for (final part in raw.split(RegExp(r'[;\n]'))) {
+    final i = part.indexOf('=');
+    if (i <= 0) continue;
+    final name = part.substring(0, i).trim(), value = part.substring(i + 1).trim();
+    if (name.isNotEmpty && value.isNotEmpty && !name.contains(RegExp(r'\s'))) out[name] = value;
+  }
+  return out;
+}
+
+/// A text field that saves when it loses focus or on Enter.
+class _TextSetting extends StatefulWidget {
+  final String value;
+  final bool number;
+  final ValueChanged<String> onSave;
+  const _TextSetting({super.key, required this.value, required this.onSave, this.number = false});
+  @override
+  State<_TextSetting> createState() => _TextSettingState();
+}
+
+class _TextSettingState extends State<_TextSetting> {
+  late final c = TextEditingController(text: widget.value);
+  final focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    focus.addListener(() {
+      if (!focus.hasFocus) _save();
+    });
+  }
+
+  void _save() {
+    if (c.text != widget.value) widget.onSave(c.text);
+  }
+
+  @override
+  void dispose() {
+    c.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: c,
+        focusNode: focus,
+        keyboardType: widget.number ? TextInputType.number : TextInputType.text,
+        decoration: const InputDecoration(isDense: true),
+        onSubmitted: (_) => _save(),
+      );
+}
+
+/// A scrolling column no wider than reads well, centered on wide screens.
+class _Readable extends StatelessWidget {
+  final bool desk;
+  final List<Widget> children;
+  const _Readable({required this.desk, required this.children});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final pad = desk ? 28.0 : 16.0;
+        final side = ((box.maxWidth - 900) / 2).clamp(pad, double.infinity);
+        return ListView(padding: EdgeInsets.fromLTRB(side, pad, side, pad), children: children);
+      });
+}
+

@@ -1,0 +1,384 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:extension_engine/extension_engine.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+
+import '../core/secrets.dart';
+import '../core/settings.dart';
+import '../core/store.dart';
+import '../sources/source.dart';
+import 'extension_source.dart';
+import 'protocol.dart';
+
+/// A repo the user added, with the keys pinned then (empty: unsigned).
+class TrustedRepo {
+  final String url, name;
+  List<String> keys;
+  TrustedRepo(this.url, this.name, this.keys);
+
+  Map<String, Object?> toJson() => {'url': url, 'name': name, 'keys': keys};
+  static TrustedRepo fromJson(Map j) =>
+      TrustedRepo('${j['url']}', '${j['name'] ?? j['url']}', [for (final k in (j['keys'] as List?) ?? const []) '$k']);
+}
+
+class Installed {
+  final String id;
+  String version, sha256;
+  Map<String, Object?> manifest;
+
+  /// The repo it came from; null when loaded from a file or in development.
+  String? repo;
+
+  /// Where the code is reloaded from while developing it.
+  String? dev;
+  Map<String, Object?> settings;
+
+  /// Text added to every search on this site (the user's, not the extension's).
+  String append;
+  Installed(this.id, this.version, this.sha256, this.manifest,
+      {this.repo, this.dev, Map<String, Object?>? settings, this.append = ''})
+      : settings = settings ?? {};
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'version': version,
+        'sha256': sha256,
+        'manifest': manifest,
+        'repo': ?repo,
+        'dev': ?dev,
+        if (settings.isNotEmpty) 'settings': settings,
+        if (append.isNotEmpty) 'append': append,
+      };
+
+  static Installed? fromJson(Object? j) {
+    if (j is! Map || j['id'] is! String || j['manifest'] is! Map) return null;
+    return Installed(j['id'] as String, '${j['version']}', '${j['sha256']}', (j['manifest'] as Map).cast(),
+        repo: j['repo'] as String?,
+        dev: j['dev'] as String?,
+        settings: (j['settings'] as Map?)?.cast(),
+        append: j['append'] as String? ?? '');
+  }
+}
+
+/// An update a repo offers for an installed extension.
+typedef ExtensionUpdate = ({Installed installed, RepoEntry entry});
+
+/// Installed extensions and the repos they come from. Each one runs as an [ExtensionSource]
+/// in the app's `sources`. Code lives in `<dir>/<id>.js`; its sign-ins and password settings
+/// live in [Secrets] (`ext.<id>.cookies`, `ext.<id>.secret.<key>`), never in files.
+class Extensions extends ChangeNotifier {
+  final Directory dir;
+  final Secrets secrets;
+  final Settings settings;
+  final Map<String, Source> sources;
+  final JsonFile file;
+  final ExtensionStorage storage;
+  final RepoClient Function(NetConfig net) repoClient;
+  final cache = ExtensionCache();
+  final repos = <TrustedRepo>[];
+  final installed = <String, Installed>{};
+
+  /// Why an installed extension isn't running, by id.
+  final errors = <String, String>{};
+  final _saveCookies = <String, Timer>{};
+  final _watches = <String, StreamSubscription<String>>{};
+
+  Extensions(this.dir, this.secrets, this.settings, this.sources,
+      {required this.file, required this.storage, RepoClient Function(NetConfig)? repoClient})
+      : repoClient = repoClient ?? ((net) => RepoClient(net: net));
+
+  Iterable<ExtensionSource> get running => sources.values.whereType<ExtensionSource>();
+
+  NetConfig get net {
+    final ua = settings.s('ext.ua').trim(), proxy = settings.s('net.proxy').trim();
+    return ua.isEmpty ? NetConfig(proxy: proxy.isEmpty ? null : proxy) : NetConfig(userAgent: ua, proxy: proxy.isEmpty ? null : proxy);
+  }
+
+  File _code(String id) => File(p.join(dir.path, '$id.js'));
+
+  Future<void> load() async {
+    final j = await file.read();
+    if (j is Map) {
+      for (final r in (j['repos'] as List?) ?? const []) {
+        if (r is Map) repos.add(TrustedRepo.fromJson(r));
+      }
+      for (final e in (j['installed'] as List?) ?? const []) {
+        final i = Installed.fromJson(e);
+        if (i != null) installed[i.id] = i;
+      }
+    }
+    for (final i in installed.values) {
+      await _activate(i);
+      if (i.dev != null) _watch(i.id, i.dev!);
+    }
+    notifyListeners();
+  }
+
+  void _save() => file.schedule(() => {
+        'repos': [for (final r in repos) r.toJson()],
+        'installed': [for (final i in installed.values) i.toJson()],
+      });
+
+  Future<void> _activate(Installed i, [String? code]) async {
+    final old = sources.remove(i.id);
+    if (old is ExtensionSource) await old.ext.dispose();
+    errors.remove(i.id);
+    try {
+      code ??= await _code(i.id).readAsString();
+    } on FileSystemException {
+      errors[i.id] = 'Its file is missing; install it again';
+      return;
+    }
+    final id = i.id;
+    final ext = Extension(
+      code: code,
+      manifest: i.manifest,
+      cache: cache,
+      storage: storage,
+      settings: i.settings,
+      secrets: {
+        for (final k in Extension.secretKeysOf(i.manifest))
+          if (secrets['ext.$id.secret.$k'].isNotEmpty) k: secrets['ext.$id.secret.$k'],
+      },
+      cookies: _cookies(id),
+      net: net,
+      onCookies: (jar) => _keepCookies(id, jar),
+      onLog: kDebugMode ? (line) => debugPrint('[$id] $line') : null,
+    );
+    sources[id] = ExtensionSource(ext)..append = i.append;
+  }
+
+  List<Map<String, Object?>> _cookies(String id) {
+    final raw = secrets['ext.$id.cookies'];
+    if (raw.isEmpty) return const [];
+    try {
+      return [for (final c in jsonDecode(raw) as List) (c as Map).cast()];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  // The jar changes with many responses; write the keyring at most every couple of seconds.
+  void _keepCookies(String id, List<Map<String, Object?>> jar) {
+    _saveCookies[id]?.cancel();
+    _saveCookies[id] = Timer(const Duration(seconds: 2), () {
+      _saveCookies.remove(id);
+      unawaited(secrets.set('ext.$id.cookies', jar.isEmpty ? '' : jsonEncode(jar)));
+    });
+    notifyListeners();
+  }
+
+  /// Writes cookie changes that are still waiting.
+  Future<void> flush() async {
+    for (final id in [..._saveCookies.keys]) {
+      _saveCookies.remove(id)?.cancel();
+      final src = sources[id];
+      if (src is ExtensionSource) {
+        final jar = src.ext.cookies;
+        await secrets.set('ext.$id.cookies', jar.isEmpty ? '' : jsonEncode(jar));
+      }
+    }
+    if (storage is FileStorage) await (storage as FileStorage).flush();
+    await file.flush();
+  }
+
+  /// Reads a repo, for the user to look at before adding it. A repo already added is checked
+  /// against its pinned keys.
+  Future<Repo> preview(String url) async {
+    final known = repos.where((r) => r.url == RepoClient.indexUri(url).toString()).firstOrNull;
+    return repoClient(net).fetch(url, pinned: known?.keys);
+  }
+
+  void addRepo(Repo repo) {
+    final url = repo.url.toString();
+    repos.removeWhere((r) => r.url == url);
+    repos.add(TrustedRepo(url, repo.name, repo.keys));
+    _save();
+    notifyListeners();
+  }
+
+  void removeRepo(String url) {
+    repos.removeWhere((r) => r.url == url);
+    _save();
+    notifyListeners();
+  }
+
+  Future<void> install(RepoEntry entry, Repo repo) async {
+    final d = await repoClient(net).download(entry);
+    await _install(d.code, repo: repo.url.toString());
+  }
+
+  /// Installs code the user picked from a file.
+  Future<String> installCode(String code) => _install(code);
+
+  Future<String> _install(String code, {String? repo, String? dev}) async {
+    final manifest = checkHonManifest(await Extension.readManifest(code));
+    final id = manifest['id'] as String;
+    await dir.create(recursive: true);
+    final tmp = File('${_code(id).path}.tmp');
+    await tmp.writeAsString(code, flush: true);
+    await tmp.rename(_code(id).path);
+    final old = installed[id];
+    final i = installed[id] = Installed(id, manifest['version'] as String, sha256.convert(utf8.encode(code)).toString(), manifest,
+        repo: repo, dev: dev, settings: old?.settings, append: old?.append ?? '');
+    _save();
+    await _activate(i, code);
+    notifyListeners();
+    return id;
+  }
+
+  /// Removes an extension with its sign-in, password settings and stored data.
+  Future<void> uninstall(String id) async {
+    stopDev(id);
+    final src = sources.remove(id);
+    if (src is ExtensionSource) await src.ext.dispose();
+    final i = installed.remove(id);
+    errors.remove(id);
+    _saveCookies.remove(id)?.cancel();
+    await secrets.set('ext.$id.cookies', '');
+    for (final k in i == null ? const <String>[] : Extension.secretKeysOf(i.manifest)) {
+      await secrets.set('ext.$id.secret.$k', '');
+    }
+    await storage.write(id, const {});
+    try {
+      await _code(id).delete();
+    } on FileSystemException {
+      // already gone
+    }
+    _save();
+    notifyListeners();
+  }
+
+  /// Updates the repos offer, newest versions only. Repos that fail are skipped and reported
+  /// in [failed].
+  Future<List<ExtensionUpdate>> updates({Map<String, String>? failed}) async {
+    final out = <ExtensionUpdate>[];
+    for (final r in [...repos]) {
+      final Repo repo;
+      try {
+        repo = await repoClient(net).fetch(r.url, pinned: r.keys);
+      } on RepoException catch (e) {
+        failed?[r.name] = e.message;
+        continue;
+      }
+      if (repo.keys.isNotEmpty && !listEquals(repo.keys, r.keys)) {
+        // The index, signed by a pinned key, lists new keys: that's how a repo changes keys.
+        r.keys = repo.keys;
+        _save();
+      }
+      for (final e in repo.extensions) {
+        final i = installed[e.id];
+        if (i != null && i.repo == r.url && i.dev == null && compareVersions(e.version, i.version) > 0) {
+          out.add((installed: i, entry: e));
+        }
+      }
+    }
+    return out;
+  }
+
+  Future<void> update(ExtensionUpdate u) async {
+    final d = await repoClient(net).download(u.entry);
+    await _install(d.code, repo: u.installed.repo);
+  }
+
+  void setSettings(String id, Map<String, Object?> values) {
+    final i = installed[id];
+    if (i == null) return;
+    final secret = Extension.secretKeysOf(i.manifest).toSet();
+    i.settings = {for (final e in values.entries) if (!secret.contains(e.key)) e.key: e.value};
+    final src = sources[id];
+    if (src is ExtensionSource) src.ext.settings = i.settings;
+    _save();
+    notifyListeners();
+  }
+
+  void setAppend(String id, String text) {
+    final i = installed[id];
+    if (i == null) return;
+    i.append = text.trim();
+    final src = sources[id];
+    if (src is ExtensionSource) src.append = i.append;
+    _save();
+    notifyListeners();
+  }
+
+  Future<void> setSecret(String id, String key, String value) async {
+    await secrets.set('ext.$id.secret.$key', value);
+    final src = sources[id];
+    if (src is ExtensionSource) src.ext.secrets = {...src.ext.secrets, key: value.trim()}..removeWhere((_, v) => v.isEmpty);
+    notifyListeners();
+  }
+
+  bool hasSecret(String id, String key) => secrets['ext.$id.secret.$key'].isNotEmpty;
+
+  /// Loads an extension from [source] (a file, or a link served from this device or the local
+  /// network) and reloads it whenever it changes, until [stopDev].
+  Future<String> loadDev(String source) async {
+    final code = await watchExtension(source).first;
+    final id = await _install(code, dev: source);
+    _watch(id, source);
+    return id;
+  }
+
+  void _watch(String id, String source) {
+    unawaited(_watches.remove(id)?.cancel());
+    var first = true;
+    _watches[id] = watchExtension(source).listen((code) async {
+      if (first) {
+        first = false;
+        if (sha256.convert(utf8.encode(code)).toString() == installed[id]?.sha256) return;
+      }
+      try {
+        await _install(code, dev: source);
+      } on ExtensionException catch (e) {
+        errors[id] = e.message;
+        notifyListeners();
+      }
+    }, onError: (Object e) {
+      errors[id] = 'Could not reload from $source: $e';
+      notifyListeners();
+    });
+  }
+
+  void stopDev(String id) {
+    unawaited(_watches.remove(id)?.cancel());
+    final i = installed[id];
+    if (i?.dev == null) return;
+    i!.dev = null;
+    _save();
+    notifyListeners();
+  }
+
+  /// Applies network settings: every extension restarts with them on its next call.
+  Future<void> reconfigure() async {
+    for (final i in installed.values) {
+      if (sources[i.id] is ExtensionSource) await _activate(i);
+    }
+  }
+
+  /// Headers for a request the app makes to [u]: each extension's image headers and cookies.
+  Map<String, String> headersFor(Uri u) {
+    final out = <String, String>{};
+    for (final s in running) {
+      for (final e in s.headersFor(u).entries) {
+        out[e.key] = e.key == 'cookie' && out['cookie'] != null ? '${out['cookie']}; ${e.value}' : e.value;
+      }
+    }
+    return out;
+  }
+
+  @override
+  void dispose() {
+    for (final w in _watches.values) {
+      unawaited(w.cancel());
+    }
+    for (final s in running) {
+      unawaited(s.ext.dispose());
+    }
+    super.dispose();
+  }
+}

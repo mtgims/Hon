@@ -6,6 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'package:extension_engine/extension_engine.dart' show FileStorage, MemoryStorage;
+
+import '../extensions/extensions.dart';
 import '../sources/source.dart';
 import 'downloads.dart';
 import 'library.dart';
@@ -148,11 +151,12 @@ class App {
   final Downloads downloads;
   final History history;
   final ImageCacheDisk images;
+  final Extensions extensions;
   final String defaultRoot;
   late Updater updates;
 
   App._(this.settings, this.secrets, this.net, this.sources, this.library, this.downloads,
-      this.history, this.images, this.defaultRoot);
+      this.history, this.images, this.extensions, this.defaultRoot);
 
   String get root {
     final d = settings.s('dl.dir').trim();
@@ -191,7 +195,20 @@ class App {
     final history = History(jf('history.json'), settings);
     await history.load();
     final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
-    a = App._(settings, sec, net, sources, library, downloads, history, images, lib);
+    final extDir = Directory(p.join(data, 'extensions'));
+    final extensions = Extensions(extDir, sec, settings, sources,
+        file: jf('extensions.json'),
+        storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
+    await extensions.load();
+    net.authHeaders = extensions.headersFor;
+    var extNet = (settings.s('ext.ua'), settings.s('net.proxy'));
+    settings.addListener(() {
+      final now = (settings.s('ext.ua'), settings.s('net.proxy'));
+      if (now == extNet) return;
+      extNet = now;
+      unawaited(extensions.reconfigure());
+    });
+    a = App._(settings, sec, net, sources, library, downloads, history, images, extensions, lib);
     final exe = Platform.resolvedExecutable, image = Platform.environment['APPIMAGE'] ?? '';
     List<String> keep() => [a.root, data, cache];
     final UpdateTarget? target = switch (Platform.operatingSystem) {
@@ -255,5 +272,6 @@ class App {
     await settings.flush();
     await history.file.flush();
     await downloads.file?.flush();
+    await extensions.flush();
   }
 }

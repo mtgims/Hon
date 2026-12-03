@@ -6,7 +6,7 @@ import 'dart:convert';
 import 'dart:ffi' show Abi;
 
 import 'changelog.dart';
-import 'ed25519.dart';
+import 'package:extension_engine/ed25519.dart';
 
 const defaultUpdateUrl = 'https://github.com/mtgims/hon/releases/latest/download/';
 const releasesPage = 'https://github.com/mtgims/hon/releases';

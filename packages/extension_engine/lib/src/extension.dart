@@ -104,6 +104,15 @@ const _hostJs = r'''
     log: __qjs.log,
     error: error,
   };
+  globalThis.__methods = function () {
+    var out = [], seen = {};
+    for (var o = extension; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+      Object.getOwnPropertyNames(o).forEach(function (k) {
+        if (!seen[k] && k !== 'constructor' && typeof extension[k] === 'function') { seen[k] = 1; out.push(k); }
+      });
+    }
+    return out;
+  };
   globalThis.__selfTest = {
     names: function () {
       var t = typeof extension === 'object' && extension !== null ? extension.tests : null;
@@ -264,6 +273,19 @@ class Extension {
       _inFlight--;
       _scheduleIdle();
     }
+  }
+
+  /// Names of the functions `extension` has (its own and inherited).
+  Future<Set<String>> methods() async => {for (final m in await _run('__methods', const []) as List) '$m'};
+
+  /// The `Cookie` header for a request the app itself makes to [uri] (an image, say): what a
+  /// browser would send from this extension's jar, but sign-in cookies only over HTTPS.
+  String cookieHeader(Uri uri) {
+    final creds = _credentials();
+    return [
+      for (final c in _jar.matching(uri))
+        if (!creds.mentions(c.value) && (uri.isScheme('https') || !creds.isLoginCookie(c.name, c.domain))) '${c.name}=${c.value}',
+    ].join('; ');
   }
 
   /// Runs the extension's `tests` one after another (all, or those named in [only]). A test

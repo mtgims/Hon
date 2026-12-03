@@ -1,0 +1,172 @@
+# Writing a Hon extension
+
+Hon ships with no sites. Each site comes as an extension: one JavaScript file that runs on the
+user's device, in a sandbox, and tells Hon how to search the site, describe its works and fetch
+their pages. This is Hon's protocol, **api 1**.
+
+The sandbox and its `host` toolkit (fetching, reading pages, cookies, sign-in, secrets,
+storage, rate limits, repos, self-tests) are shared with other apps and documented in
+[`packages/extension_engine/README.md`](../packages/extension_engine/README.md). Read that
+first. This page covers what Hon asks of an extension.
+
+Types for both: [`packages/extension_engine/types/host.d.ts`](../packages/extension_engine/types/host.d.ts)
+and [`types/hon.d.ts`](../types/hon.d.ts). A starting point: [`extension-template/`](../extension-template/).
+
+Hon never filters on an extension's behalf, and an extension should not either. Return what
+the site returns. What the user sees is up to the user's own rules.
+
+## Shape
+
+```js
+var extension = {
+  manifest: {
+    id: 'example.site',
+    name: 'Example',
+    version: '1.0.0',
+    api: 1,
+    description: 'Galleries from example.com',
+    icon: 'https://example.com/favicon.png',
+    languages: ['en', 'ja'],
+
+    // From the engine: settings, rateLimits, hosts, login. See its README.
+
+    // Links Hon opens with this extension. `id` builds the item id from the match.
+    links: [{ match: '^https?://(?:www\\.)?example\\.com/g/(\\d+)/([0-9a-f]+)', id: '$1/$2' }],
+    // Result orders; the first is the default.
+    sorts: [{ key: 'new', label: 'Newest' }, { key: 'top', label: 'Most liked' }],
+    // Lists besides search. `login: true` shows a feed only once the user is signed in.
+    feeds: [{ key: 'popular', label: 'Popular' }, { key: 'watched', label: 'Watched', login: true }],
+    // Headers Hon sends when it loads images from these hosts (and their subdomains).
+    images: [{ host: 'cdn.example.com', headers: { Referer: 'https://example.com/' } }],
+    // What else it can do; see below.
+    capabilities: ['favorites', 'editFavorites', 'suggest', 'blacklist'],
+  },
+
+  async search(query, cursor) { return { items: [], next: null }; },
+  async item(id) { return { id, title: '…' }; },
+  async page({ id, chapter, index, attempt, original }) { return 'https://…/1.jpg'; },
+
+  tests: { async 'search finds something'() { /* … */ } },
+};
+```
+
+`api` is the protocol version the extension was written for. Hon refuses extensions that need
+a newer one than it has.
+
+## Items
+
+Everything Hon shows is an item:
+
+```js
+{
+  id: '123/abc',                // stable; Hon stores it and passes it back
+  title: 'Title',
+  altTitle: 'Original title',
+  thumb: 'https://…',           // or { url, headers }
+  url: 'https://example.com/g/123/abc/',   // the item's page on the site
+  kind: 'gallery',              // 'gallery' (default), 'series' or 'image'
+  pages: 24,
+  tags: ['artist:someone', 'language:english', 'tag:color'],
+  category: 'Manga',
+  uploader: 'name',
+  rating: 4.5,                  // 0 to 5
+  favorites: 120,               // how many people favorited it
+  posted: 1700000000000,        // ms since 1970, or an ISO 8601 string
+  description: '…',
+  favorite: true,               // in the signed-in user's favorites
+  blacklisted: false,           // hidden by the user's own blacklist on the site
+  chapters: [{ id: 'c1', title: 'Chapter 1', number: 1, posted: …, pages: 20 }],
+}
+```
+
+Only `id` and `title` are required. Search results may be brief. `item(id)` gives everything.
+
+**Tags** are `namespace:name` strings. Use the site's own namespaces. A tag without one is
+`tag:name`. Hon treats some namespaces specially: `language` (shown on covers, and
+`translated` / `rewrite` are not languages), `artist`, `group`, `parody`, `character` and
+`category`. Users write blacklist rules and searches against whatever namespaces you use, so
+keep them stable.
+
+`blacklisted` reports the user's own account blacklist on the site. Hon shows it, and hides
+or blurs it only if the user chose that (Settings › Blacklist behavior).
+
+**Series** (`kind: 'series'`) have `chapters`, and pages belong to a chapter. They are part of
+api 1, but Hon doesn't read them yet: it lists them, and opening one shows its details.
+
+## Search
+
+`search(query, cursor)` returns a page of items:
+
+```js
+// query
+{ text: 'free text', include: ['artist:x'], exclude: ['tag:y'], sort: 'new', feed: '', minPages: 0, maxPages: 0 }
+// result
+{ items: [Item], next: 'anything', total: 1234 }
+```
+
+- `sort` and `feed` are keys from the manifest, or `''` for the default. `feed` is `''` for a
+  plain search.
+- Do what the site can. Hon filters the page range itself afterwards, so a site without one
+  loses nothing.
+- `next` is any JSON value, for example a page number or a link. Hon passes it back as
+  `cursor` for the next page. Leave it out or `null` on the last page. `total` is optional.
+- The user may have set text that Hon appends to every search on this site. It arrives as
+  part of `query.text`.
+
+## Pages
+
+Implement one of these:
+- `page({ id, chapter, index, attempt, original })`: one page's image. `index` starts at 0.
+  `attempt` counts retries: on 1 or more, try another server if the site has one. `original`
+  asks for the full-size file when the site offers one.
+- `pages({ id, chapter })`: every page at once, as an array, when the site gives the list in
+  one go. Hon calls it once per work and keeps the result.
+
+An image is a URL string, or `{ url, headers }`. Hon downloads images itself (not through the
+script), adding `headers`, the manifest's `images` headers, and the extension's cookies for
+that host (sign-in cookies only over HTTPS).
+
+## Links
+
+When the user pastes a link, Hon matches it against every extension's `links` and builds the
+id without starting any script: `$1`, `$2`… are the regex groups. It then opens the item
+through `item(id)`.
+
+## Capabilities
+
+List them in `manifest.capabilities`. Each one asks for methods:
+
+| capability | methods |
+|---|---|
+| `favorites` | `favorites({ text, folder }, cursor)` → a page like search. Needs a signed-in user |
+| `favoriteFolders` | `favoriteFolders()` → `[{ id, name, count? }]`; `folder` above is one of these ids, or `''` for all |
+| `editFavorites` | `setFavorite({ id, on, folder })`. `folder` is `''` when the user didn't pick one |
+| `suggest` | `suggest(text)` → `[{ tag: 'ns:name', count? }]` while the user types a tag |
+| `blacklist` | `blacklist()` → `['ns:name']`: the user's blacklist on the site, which they can import as their own rules |
+
+Planned, not in api 1 yet: ratings, comments, archive downloads and reading-progress sync.
+
+## Signing in
+
+Declare `hosts` and `login` (see the engine README). Hon offers the sign-in page, or lets the
+user paste the cookies, and counts the user as signed in once every `login.cookies` cookie is
+set. When a call needs an account, `throw host.error('login', 'Sign in to see favorites')`.
+Hon then offers to sign in.
+
+## Errors
+
+Throw `host.error(code, message)`. The message is shown to the user, so write it for them.
+Codes Hon acts on:
+- `login`: needs a signed-in account (or a better one);
+- `notFound`: the item is gone;
+- `limit`: the site's rate or quota limit; say when it resets if you know.
+
+Anything else is shown as is.
+
+## Manners
+
+- Respect the site: put its documented limits in `rateLimits`, cache what you reuse
+  (`host.cache`), and ask for no more than the call needs.
+- Prefer the site's API to its pages, and `host.select` to regexes over big pages.
+- Calls time out after 60 s, and scripts may run 2 s without waiting on the host.
+- Keep state in `host.cache` or `host.storage`. The engine stops when idle.

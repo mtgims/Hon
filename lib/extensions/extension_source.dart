@@ -1,0 +1,239 @@
+import 'dart:convert';
+
+import 'package:extension_engine/extension_engine.dart';
+
+import '../core/models.dart';
+import '../core/query.dart';
+import '../sources/source.dart';
+import 'protocol.dart';
+
+/// A Hon extension (docs/EXTENSIONS.md) as a [Source].
+class ExtensionSource extends Source {
+  final Extension ext;
+  final LinkPatterns _links;
+  final Set<String> _caps;
+  final _favorite = <String, bool>{};
+
+  /// Text the user wants added to every search on this site.
+  String append = '';
+
+  /// Headers the extension gave with image URLs, newest last.
+  final _imageHeaders = <String, Map<String, String>>{};
+
+  /// `pages()` results, per gallery key, newest last.
+  final _pageLists = <String, List<ImageRef>>{};
+  Future<Set<String>>? _methods;
+
+  ExtensionSource(this.ext)
+      : _links = LinkPatterns(ext.manifest),
+        _caps = {for (final c in (ext.manifest['capabilities'] as List?) ?? const []) '$c'};
+
+  Map<String, Object?> get manifest => ext.manifest;
+
+  @override
+  String get id => ext.id;
+  @override
+  String get name => ext.name;
+  @override
+  bool get signedIn => ext.signedIn;
+  @override
+  bool get hasFavorites => _caps.contains('favorites');
+  @override
+  bool get canEditFavorites => _caps.contains('editFavorites');
+  @override
+  bool get hasAccountBlacklist => _caps.contains('blacklist');
+  bool get hasSuggestions => _caps.contains('suggest');
+
+  @override
+  Map<String, String> get feeds => {
+        for (final f in (manifest['feeds'] as List?) ?? const [])
+          if (f is Map && (f['login'] != true || signedIn)) '${f['key']}': '${f['label']}',
+      };
+
+  @override
+  Map<String, String> get sorts => {
+        for (final s in (manifest['sorts'] as List?) ?? const [])
+          if (s is Map) '${s['key']}': '${s['label']}',
+      };
+
+  @override
+  bool? isFavorite(Gallery g) => _favorite[g.id];
+
+  Future<Object?> _call(String method, [List<Object?> args = const []]) async {
+    try {
+      return await ext.call(method, args);
+    } on ExtensionException catch (e) {
+      throw SourceException(e.message, code: e.code);
+    }
+  }
+
+  Gallery _gallery(Object? raw) {
+    try {
+      final g = itemToGallery(raw, id);
+      final m = raw as Map;
+      if (m['favorite'] is bool) _favorite[g.id] = m['favorite'] as bool;
+      final thumb = ImageRef.parse(m['thumb']);
+      if (thumb != null) _remember(thumb);
+      return g;
+    } on FormatException catch (e) {
+      throw SourceException('$name returned a broken item: ${e.message}');
+    }
+  }
+
+  ResultPage _page(Object? raw, [SearchQuery? q]) {
+    if (raw is! Map || raw['items'] is! List) throw SourceException('$name returned a broken result page');
+    final items = [for (final i in raw['items'] as List) _gallery(i)];
+    final next = raw['next'];
+    return ResultPage(q == null ? items : [for (final g in items) if (inPageRange(g, q)) g],
+        next: next == null ? null : jsonEncode(next), total: (raw['total'] as num?)?.toInt());
+  }
+
+  static Object? _cursor(String? c) {
+    if (c == null) return null;
+    try {
+      return jsonDecode(c);
+    } on FormatException {
+      return c;
+    }
+  }
+
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor}) async => _page(
+      await _call('search', [
+        {
+          'text': [q.text.trim(), append.trim()].where((t) => t.isNotEmpty).join(' '),
+          'include': [for (final t in q.include) Tag.parse(t).key],
+          'exclude': [for (final t in q.exclude) Tag.parse(t).key],
+          'sort': q.sort,
+          'feed': q.feed == 'search' ? '' : q.feed,
+          'minPages': q.minPages,
+          'maxPages': q.maxPages,
+        },
+        _cursor(cursor),
+      ]),
+      q);
+
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+    if (!hasFavorites) throw SourceException('$name has no favorites');
+    return _page(await _call('favorites', [
+      {'text': query, 'folder': folder},
+      _cursor(cursor),
+    ]));
+  }
+
+  Future<List<({String id, String name, int count})>> favoriteFolders() async {
+    if (!_caps.contains('favoriteFolders')) return const [];
+    final r = await _call('favoriteFolders');
+    return [
+      for (final f in r is List ? r : const [])
+        if (f is Map && f['id'] != null) (id: '${f['id']}', name: '${f['name'] ?? f['id']}', count: (f['count'] as num?)?.toInt() ?? 0),
+    ];
+  }
+
+  @override
+  Future<Gallery> detail(Gallery g) async => _gallery(await _call('item', [g.id]));
+
+  @override
+  Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async {
+    final methods = await (_methods ??= ext.methods().catchError((Object e) {
+      _methods = null;
+      throw SourceException('$name failed to start: $e');
+    }));
+    final ImageRef? img;
+    if (methods.contains('pages')) {
+      if (attempt > 0) _pageLists.remove(g.key);
+      var list = _pageLists.remove(g.key);
+      if (list == null) {
+        final r = await _call('pages', [
+          {'id': g.id, 'chapter': null},
+        ]);
+        list = [for (final p in r is List ? r : const []) ?ImageRef.parse(p)];
+      }
+      _pageLists[g.key] = list;
+      while (_pageLists.length > 20) {
+        _pageLists.remove(_pageLists.keys.first);
+      }
+      img = index < list.length ? list[index] : null;
+    } else if (methods.contains('page')) {
+      img = ImageRef.parse(await _call('page', [
+        {'id': g.id, 'chapter': null, 'index': index, 'attempt': attempt, 'original': original},
+      ]));
+    } else {
+      throw SourceException('$name cannot show pages');
+    }
+    if (img == null) throw SourceException('$name has no page ${index + 1}');
+    _remember(img);
+    return img.url;
+  }
+
+  @override
+  Future<bool> setFavorite(Gallery g, bool on, {String folder = ''}) async {
+    if (!canEditFavorites) return super.setFavorite(g, on);
+    await _call('setFavorite', [
+      {'id': g.id, 'on': on, 'folder': folder},
+    ]);
+    _favorite[g.id] = on;
+    return on;
+  }
+
+  @override
+  Uri webUrl(Gallery g) => Uri.tryParse(g.url) ?? Uri();
+
+  @override
+  Future<List<({Tag tag, int count})>> suggest(String q) async {
+    if (!hasSuggestions) return const [];
+    final r = await _call('suggest', [q]);
+    return [
+      for (final s in r is List ? r : const [])
+        if (s is Map && s['tag'] is String) (tag: Tag.parse(s['tag'] as String), count: (s['count'] as num?)?.toInt() ?? 0),
+    ];
+  }
+
+  @override
+  Future<List<Tag>> accountBlacklist() async {
+    if (!hasAccountBlacklist) return const [];
+    final r = await _call('blacklist');
+    return [for (final t in r is List ? r : const []) if (t is String && t.isNotEmpty) Tag.parse(t)];
+  }
+
+  @override
+  Gallery? parseLink(String text) {
+    final itemId = _links.idFor(text);
+    if (itemId == null || itemId.isEmpty) return null;
+    return Gallery(source: id, id: itemId, title: text.trim(), url: text.trim());
+  }
+
+  void _remember(ImageRef img) {
+    final k = img.url.toString();
+    _imageHeaders.remove(k);
+    if (img.headers.isEmpty) return;
+    _imageHeaders[k] = img.headers;
+    while (_imageHeaders.length > 2000) {
+      _imageHeaders.remove(_imageHeaders.keys.first);
+    }
+  }
+
+  /// What the app adds when it loads [u] itself (thumbnails, pages): the manifest's `images`
+  /// headers for its host, headers the extension gave with that URL, and the extension's
+  /// cookies for it.
+  Map<String, String> headersFor(Uri u) {
+    final host = u.host.toLowerCase();
+    final out = <String, String>{};
+    for (final i in (manifest['images'] as List?) ?? const []) {
+      if (i is! Map) continue;
+      final h = '${i['host']}'.toLowerCase();
+      if (host == h || host.endsWith('.$h')) {
+        for (final e in (i['headers'] as Map).entries) {
+          out['${e.key}'.toLowerCase()] = '${e.value}';
+        }
+      }
+    }
+    for (final e in (_imageHeaders[u.toString()] ?? const {}).entries) {
+      out[e.key.toLowerCase()] = e.value;
+    }
+    final cookies = ext.cookieHeader(u);
+    if (cookies.isNotEmpty) out['cookie'] = out['cookie'] == null ? cookies : '${out['cookie']}; $cookies';
+    return out;
+  }
+}

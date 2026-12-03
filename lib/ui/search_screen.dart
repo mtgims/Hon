@@ -10,6 +10,7 @@ import '../sources/source.dart';
 import 'desktop.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
+import 'settings_screen.dart';
 import 'widgets.dart';
 
 /// Search to run in the Search section, set by the sidebar.
@@ -34,7 +35,11 @@ void openSearch(BuildContext c, String source, {List<String> include = const [],
             initial: FeedTab('', app.sources.containsKey(source) ? source : searchSource,
                 SearchQuery(include: [...include], exclude: [...exclude])))));
 
-const noSources = EmptyState(Icons.extension_outlined, 'No sources yet.\nHon reads the galleries in your library; sites will come as extensions.');
+final noSources = EmptyState(
+  Icons.extension_outlined,
+  'No sources yet.\nHon reads the galleries in your library. To search and read sites, add extensions.',
+  action: FilledButton.tonal(onPressed: () => openSettings('Extensions'), child: const Text('Add extensions')),
+);
 
 String describe(FeedTab t) {
   final q = t.query;
@@ -210,11 +215,16 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: app.settings, builder: (c, _) => _build(c));
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: Listenable.merge([app.settings, app.extensions]), builder: (c, _) => _build(c));
 
   Widget _build(BuildContext context) {
     final q = tab.query, desk = isDesktop(context), s = app.settings;
-    if (app.sources.isEmpty) return const Pane(title: 'Search', body: noSources);
+    if (app.sources.isEmpty) return Pane(title: 'Search', body: noSources);
+    if (!app.sources.containsKey(tab.source)) {
+      // Opened before any extension was installed, or this one was removed.
+      tab.source = shown.source = searchSource;
+    }
     if (!desk) return _touch(context);
     return LayoutBuilder(builder: (context, box) {
       final panelFits = desk && box.maxWidth > 760;

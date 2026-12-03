@@ -296,6 +296,18 @@ void main() {
     expect(await none.selfTest(), isEmpty);
   });
 
+  test('the methods an extension has', () async {
+    final m = await e.methods();
+    expect(m, containsAll(['list', 'settings', 'spin']));
+    expect(m, isNot(contains('manifest')));
+    final klass = Extension(
+        code: 'class A { a() {} } class B extends A { b() {} } var extension = new B(); extension.manifest = {};',
+        manifest: e.manifest,
+        cache: cache);
+    addTearDown(klass.dispose);
+    expect(await klass.methods(), {'a', 'b'});
+  });
+
   test('idle shutdown', () async {
     final quick = Extension(code: ext, manifest: e.manifest, cache: cache, idleTimeout: const Duration(milliseconds: 100));
     addTearDown(quick.dispose);
