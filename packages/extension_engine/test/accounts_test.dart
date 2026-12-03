@@ -9,11 +9,11 @@ import 'package:test/test.dart' as t show test;
 const _test = t.test;
 
 // Sign-ins, secrets, persistent cookies and storage. The HTTPS server uses a throwaway
-// self-signed certificate made with openssl, trusted through NetConfig.trustedCertificates.
+// certificate from a test CA made with openssl, trusted through NetConfig.trustedCertificates.
 
 late HttpServer plain, secure;
 late String http, https, httpsUndeclared;
-late List<int> cert;
+late List<int> cert; // the CA
 final hits = <String>[];
 
 /// What /echo got, as the server saw it (the script's copy is masked).
@@ -87,15 +87,24 @@ var extension = {
 };
 ''';
 
+/// A test CA, and a server certificate it signs (key.pem, cert.pem); clients trust ca.pem. A
+/// self-signed CA certificate served as the server's own fails Apple's TLS checks, which also
+/// want serverAuth in extendedKeyUsage and a subjectAltName, even for a CA the caller trusts.
 Future<bool> makeCert(Directory dir) async {
+  final d = dir.path;
+  Future<bool> run(List<String> args) async => (await Process.run('openssl', args, workingDirectory: d)).exitCode == 0;
+  final ec = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'];
+  await File('$d/server.ext').writeAsString('basicConstraints=critical,CA:FALSE\n'
+      'keyUsage=critical,digitalSignature\n'
+      'extendedKeyUsage=serverAuth\n'
+      'subjectAltName=IP:127.0.0.1,DNS:localhost\n');
   try {
-    final r = await Process.run('openssl', [
-      'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '2',
-      '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost',
-      '-addext', 'basicConstraints=critical,CA:TRUE',
-      '-keyout', '${dir.path}/key.pem', '-out', '${dir.path}/cert.pem',
-    ]);
-    return r.exitCode == 0;
+    return await run(['req', '-x509', ...ec, '-days', '2', '-subj', '/CN=Hon test CA',
+          '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign',
+          '-keyout', 'ca.key', '-out', 'ca.pem']) &&
+        await run(['req', '-new', ...ec, '-subj', '/CN=localhost', '-keyout', 'key.pem', '-out', 'server.csr']) &&
+        await run(['x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-set_serial', '1',
+          '-days', '2', '-extfile', 'server.ext', '-out', 'cert.pem']);
   } on ProcessException {
     return false;
   }
@@ -110,7 +119,7 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('ext-tls');
     tls = await makeCert(dir);
     if (tls) {
-      cert = await File('${dir.path}/cert.pem').readAsBytes();
+      cert = await File('${dir.path}/ca.pem').readAsBytes();
       final ctx = SecurityContext()
         ..useCertificateChain('${dir.path}/cert.pem')
         ..usePrivateKey('${dir.path}/key.pem');

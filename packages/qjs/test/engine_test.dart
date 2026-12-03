@@ -54,6 +54,48 @@ void main() {
     expect(sw.elapsedMilliseconds, lessThan(1500));
   });
 
+  test("a script can't outlive its time budget by turning the interrupt into a value", () {
+    // Each of these once caught the interrupt and went on (patches/0002).
+    const escapes = [
+      'try { for (;;) {} } catch (e) {}',
+      'try { for (;;) {} } finally {}',
+      'new Promise(() => { for (;;) {} })',
+      'Promise.try(() => { for (;;) {} })',
+      '(async function* () { for (;;) {} })().next()',
+      'Promise.all({ [Symbol.iterator]() { for (;;) {} } })',
+      'Promise.race({ [Symbol.iterator]() { for (;;) {} } })',
+      'Promise.resolve({ get then() { for (;;) {} } })',
+      "try { { using x = { [Symbol.dispose]() { for (;;) {} } }; throw new Error('body'); } } catch (e) {}",
+      "try { const s = new DisposableStack(); s.defer(() => { throw new Error('a'); }); s.defer(() => { for (;;) {} }); s.dispose(); } catch (e) {}",
+      "try { for (const x of { [Symbol.iterator]() { return { next() { return { value: 1, done: false }; }, return() { for (;;) {} } }; } }) throw new Error('body'); } catch (e) {}",
+      "try { Array.from({ [Symbol.iterator]() { return { next() { return { value: 1, done: false }; }, return() { for (;;) {} } }; } }, () => { throw new Error('body'); }); } catch (e) {}",
+      'Error.prepareStackTrace = () => { for (;;) {} }; try { null.x; } catch (e) {}',
+      'Error.stackTraceLimit = { valueOf() { for (;;) {} } }; try { null.x; } catch (e) {}',
+      'for (;;) new Promise(function () { for (;;) {} })',
+    ];
+    final wrong = <String>[];
+    for (final code in escapes) {
+      for (final inJob in [false, true]) {
+        final e = JsEngine(limits: const JsLimits(slice: Duration(milliseconds: 100)));
+        final sw = Stopwatch()..start();
+        try {
+          e.eval(inJob ? 'Promise.resolve().then(() => { $code; }); 1' : '$code; 1');
+          e.runJobs();
+          wrong.add('${inJob ? 'job: ' : ''}$code finished');
+        } on JsException catch (x) {
+          if (x.status != JsStatus.timeout || sw.elapsedMilliseconds > 1000) {
+            wrong.add('${inJob ? 'job: ' : ''}$code: ${x.status.name} after ${sw.elapsedMilliseconds} ms');
+          } else if (e.eval('1 + 1') != 2) {
+            wrong.add('${inJob ? 'job: ' : ''}$code: engine unusable after');
+          }
+        } finally {
+          e.dispose();
+        }
+      }
+    }
+    expect(wrong, isEmpty);
+  });
+
   test('running out of memory is reported as such, whatever runs out', () {
     // QuickJS reports it by building an error, which at the limit can fail too; growing an
     // object's properties there also crashed QuickJS-ng 0.18.0 (patches/0001).
@@ -64,6 +106,8 @@ void main() {
       'closures': 'var a = []; for (var i = 0;; i++) a.push(function () { return i; });',
       'arrays': 'var a = []; for (;;) a.push(new Array(100000).fill(1.5));',
       'maps': 'var m = new Map(); for (var i = 0;; i++) m.set("k" + i, {v: i});',
+      'caught': 'try { var a = []; for (;;) a.push(new Array(1000).fill(1)); } catch (e) {} "went on"',
+      'in an executor': 'for (;;) new Promise(function () { var a = []; for (;;) a.push({}); })',
     };
     final wrong = <String>[];
     for (final MapEntry(key: name, value: code) in patterns.entries) {

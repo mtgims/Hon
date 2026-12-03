@@ -20,6 +20,7 @@ var extension = {
   spin: function () { for (;;) {} },
   spinLater: async function () { await __qjs.op('sleep', [20]); for (;;) {} },
   jobSpin: function () { Promise.resolve().then(function () { for (;;) {} }); },
+  escape: function () { for (;;) new Promise(function () { for (;;) {} }); },
   hog: function () { var a = []; for (;;) a.push(new Array(100000).fill(1.5)); },
   cyclic: function () { var o = {}; o.self = o; return o; },
   throws: async function () { await null; throw new RangeError('bad page'); },
@@ -145,6 +146,20 @@ void main() {
     long.stop();
     await waiting;
     expect(await long.call('extension.hello', ['after stop']), 'hi after stop from demo');
+  });
+
+  test('stop ends a script that turns interrupts into values', () async {
+    // A promise executor once swallowed the interrupt, so this ran until the app quit.
+    final long = await JsWorker.spawn(ext, host: host, limits: const JsLimits(slice: Duration(seconds: 30)));
+    addTearDown(long.dispose);
+    final spinning = expectLater(long.call('extension.escape'), fails(JsStatus.stopped));
+    await Future.delayed(const Duration(milliseconds: 200));
+    final sw = Stopwatch()..start();
+    long.stop();
+    await spinning;
+    expect(sw.elapsedMilliseconds, lessThan(1000));
+    expect(await long.call('extension.hello', ['after']), 'hi after from demo');
+    await expectLater(w.call('extension.escape'), fails(JsStatus.timeout));
   });
 
   test('the calling isolate stays responsive while a script spins', () async {

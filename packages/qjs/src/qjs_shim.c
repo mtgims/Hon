@@ -217,15 +217,13 @@ static int32_t failure(QjsEngine *e, char **result, int64_t *result_len) {
   char *msg = string_of(ctx, ex, result_len);
   if (e->cut) {
     status = e->cut;
-  } else if (e->refused && (!JS_IsObject(ex) || (msg && strstr(msg, "out of memory")))) {
-    // QuickJS's own error for the refusal (an InternalError, which scripts can't catch), or
-    // none at all when building it failed too. A refusal QuickJS absorbed by itself, followed
-    // by some other error, stays that error.
+  } else if (e->refused && (!JS_IsObject(ex) || JS_IsUncatchableError(ex))) {
+    // An engine error ended the slice after a refusal: QuickJS's out of memory, which scripts
+    // can't catch, half built (no message) or not built at all at the limit. A refusal QuickJS
+    // absorbed by itself, followed by an ordinary error, stays that error.
     status = QJS_OUT_OF_MEMORY;
-    if (!JS_IsObject(ex)) {
-      free(msg);
-      msg = copy_out("InternalError: out of memory", 28, result_len);
-    }
+    free(msg);
+    msg = copy_out("InternalError: out of memory", 28, result_len);
   }
   if (status == QJS_ERROR && JS_IsError(ex)) {
     JSValue stack = JS_GetPropertyStr(ctx, ex, "stack");

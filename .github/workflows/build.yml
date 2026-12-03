@@ -25,8 +25,11 @@ env:
   FLUTTER_VERSION: 3.50.1
 
 jobs:
+  # A script that escaped its time budget would hang a test until GitHub's 6 h default, which
+  # macOS minutes multiply.
   windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Flutter
@@ -51,6 +54,7 @@ jobs:
 
   windows-tests:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Flutter
@@ -63,14 +67,17 @@ jobs:
         run: flutter test test/updates_test.dart --reporter expanded
       - name: Script engine tests (QuickJS-ng built with MSVC)
         working-directory: packages/qjs
+        timeout-minutes: 10
         run: dart pub get && dart test --reporter expanded
       - name: Extension engine tests
         working-directory: packages/extension_engine
+        timeout-minutes: 10
         run: dart pub get && dart test --reporter expanded
 
   windows-update-test:
     if: github.ref == 'refs/heads/test-builds'
     runs-on: windows-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Flutter
@@ -125,6 +132,7 @@ jobs:
   ios:
     # Intel: GitHub's arm64 Macs often had no capacity and the job was never picked up.
     runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Flutter
@@ -134,9 +142,11 @@ jobs:
       - run: flutter --disable-analytics && flutter pub get
       - name: Script engine tests (QuickJS-ng built with Apple clang)
         working-directory: packages/qjs
+        timeout-minutes: 10
         run: dart pub get && dart test --reporter expanded
       - name: Extension engine tests
         working-directory: packages/extension_engine
+        timeout-minutes: 10
         run: dart pub get && dart test --reporter expanded
       - run: flutter build ios --release --no-codesign --dart-define=HON_UPDATES=true
       - name: Package

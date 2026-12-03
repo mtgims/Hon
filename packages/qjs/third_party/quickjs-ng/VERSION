@@ -3,8 +3,13 @@ Source: https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/quickjs-
 sha256 of the zip: 6c05066a6b62b483e2ba0f83d7a16688c6958182b214bfd693529434cef84a9e
 Only quickjs-amalgam.c, quickjs.h and LICENSE are kept. quickjs-libc (files, processes,
 OS access) is compiled out: QJS_BUILD_LIBC is never defined.
-Local patches, in patches/ and applied to quickjs-amalgam.c (patch -p1 < patches/<file>):
+Local patches, in patches/ and applied in order (patch -p1 < patches/<file>):
 - 0001-resize-properties-oom-gc.patch: running out of memory while an object's properties grow
-  crashed the process. Not reported upstream yet.
+  crashed the process. Known upstream (quickjs-ng#1917, as TelegramMessenger/quickjs@fe1216f),
+  not fixed in master as of ba8db47.
+- 0002-uncatchable-pending.patch: a script could outlive its time budget and stop() through a
+  Promise executor and other places that turned the interrupt into a value. Ported from
+  TelegramMessenger/quickjs@9ddb1b8 (also listed in #1917). Adds JS_ResetUncatchableError.
+  Telegram's fork has more fixes listed in #1917 that are not ported yet.
 To update: replace the two files from a newer release zip, apply the patches that are still
 needed (check whether upstream fixed them), update this file, run the tests.
