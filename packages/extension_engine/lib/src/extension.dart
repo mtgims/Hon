@@ -190,6 +190,9 @@ class Extension {
 
   List<String> get loginCookies => [for (final c in ((manifest['login'] as Map?)?['cookies'] as List?) ?? const []) '$c'];
 
+  /// Password settings that hold the sign-in, such as an API key.
+  List<String> get loginSecrets => [for (final c in ((manifest['login'] as Map?)?['secrets'] as List?) ?? const []) '$c'];
+
   /// The user's settings with the manifest's defaults filled in, without password settings.
   Map<String, Object?> get settings {
     final secret = secretKeys.toSet();
@@ -219,11 +222,14 @@ class Extension {
   /// The cookie jar, as [onCookies] gets it.
   List<Map<String, Object?>> get cookies => _jar.toJson();
 
-  /// Whether every cookie of the manifest's `login.cookies` is set for one of [hosts].
+  /// Whether every `login.secrets` password setting is filled in, or every `login.cookies`
+  /// cookie is set for one of [hosts].
   bool get signedIn {
-    final creds = _credentials();
+    final keys = loginSecrets;
+    if (keys.isNotEmpty && keys.every((k) => (_secrets[k] ?? '').isNotEmpty)) return true;
     final names = loginCookies;
     if (names.isEmpty) return false;
+    final creds = _credentials();
     final present = {for (final c in _jar.all) if (creds.isLoginCookie(c.name, c.domain)) c.name};
     return names.every(present.contains);
   }
@@ -458,7 +464,7 @@ class Extension {
     }
     final limits = man['rateLimits'];
     if (limits != null && (limits is! List || limits.any((r) => RateLimit.fromJson(r) == null))) {
-      bad('manifest.rateLimits entries need host, requests and seconds');
+      bad('manifest.rateLimits entries need host, requests and seconds, and path must be a valid regular expression');
     }
     final hosts = man['hosts'];
     if (hosts != null && (hosts is! List || hosts.any((h) => h is! String || !_hostPattern.hasMatch(h)))) {
@@ -471,10 +477,13 @@ class Extension {
     final login = man['login'];
     if (login != null) {
       if (login is! Map) bad('manifest.login must be an object');
-      final cookies = (login as Map)['cookies'];
-      if (cookies is! List || cookies.isEmpty || cookies.any((c) => c is! String || c.isEmpty)) {
-        bad('manifest.login.cookies must name the cookies that hold the sign-in');
+      final cookies = (login as Map)['cookies'], keys = login['secrets'];
+      bool names(Object? l) => l is List && l.isNotEmpty && l.every((c) => c is String && c.isNotEmpty);
+      if ((cookies != null && !names(cookies)) || (keys != null && !names(keys)) || (cookies == null && keys == null)) {
+        bad('manifest.login must name the cookies or the password settings that hold the sign-in');
       }
+      final passwords = secretKeysOf(man).toSet();
+      if (keys is List && !keys.every(passwords.contains)) bad('manifest.login.secrets must be keys of password settings');
       final url = login['url'];
       if (url != null) {
         final u = url is String ? Uri.tryParse(url) : null;

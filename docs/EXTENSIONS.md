@@ -148,9 +148,16 @@ Planned, not in api 1 yet: ratings, comments, archive downloads and reading-prog
 
 ## Signing in
 
-Declare `hosts` and `login` (see the engine README). Hon offers the sign-in page, or lets the
-user paste the cookies, and counts the user as signed in once every `login.cookies` cookie is
-set. When a call needs an account, `throw host.error('login', 'Sign in to see favorites')`.
+Declare `hosts` and `login` (see the engine README). On Android, iOS and macOS, Hon opens
+`login.url` inside the app, with the extension's User-Agent so clearance cookies stay valid, and
+closes it once every `login.cookies` cookie is set; it keeps every cookie the page set for
+`hosts`, not only those. Elsewhere, and always as an alternative, the user pastes the cookies.
+Hon counts the user as signed in once every `login.cookies` cookie is set. Web views don't
+report expiry, so these cookies are kept a year unless the site replaces them.
+
+A site that signs in with an API key instead: declare a password setting for it and
+`login: { secrets: ['apiKey'] }`. The user counts as signed in once it is filled in, and
+the extension's page tells them where to enter it. When a call needs an account, `throw host.error('login', 'Sign in to see favorites')`.
 Hon then offers to sign in.
 
 ## Errors
@@ -165,7 +172,8 @@ Anything else is shown as is.
 
 ## Manners
 
-- Respect the site: put its documented limits in `rateLimits`, cache what you reuse
+- Respect the site: put its documented limits in `rateLimits` (per endpoint with `path` when
+  the site documents them that way), cache what you reuse
   (`host.cache`), and ask for no more than the call needs.
 - Prefer the site's API to its pages, and `host.select` to regexes over big pages.
 - Calls time out after 60 s, and scripts may run 2 s without waiting on the host.

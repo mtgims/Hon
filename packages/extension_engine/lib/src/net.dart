@@ -16,21 +16,34 @@ class RateLimit {
   final String host;
   final int requests;
   final Duration per;
-  const RateLimit(this.host, this.requests, this.per);
+
+  /// Only requests whose URL path matches count; null counts the whole host.
+  final RegExp? path;
+  const RateLimit(this.host, this.requests, this.per, {this.path});
 
   bool covers(String h) => h == host || h.endsWith('.$host');
 
-  Duration get gap => per ~/ max(1, requests);
+  bool appliesTo(Uri u) => covers(u.host.toLowerCase()) && (path?.hasMatch(u.path) ?? true);
 
   static RateLimit? fromJson(Object? j) {
     if (j is! Map) return null;
     final host = '${j['host'] ?? ''}'.toLowerCase();
-    final n = j['requests'], s = j['seconds'];
+    final n = j['requests'], s = j['seconds'], p = j['path'];
     if (host.isEmpty || n is! num || s is! num || n <= 0 || s <= 0) return null;
-    return RateLimit(host, n.toInt(), Duration(milliseconds: (s * 1000).round()));
+    RegExp? path;
+    if (p != null) {
+      if (p is! String || p.isEmpty) return null;
+      try {
+        path = RegExp(p);
+      } on FormatException {
+        return null;
+      }
+    }
+    return RateLimit(host, n.toInt(), Duration(milliseconds: (s * 1000).round()), path: path);
   }
 
-  Map<String, Object?> toJson() => {'host': host, 'requests': requests, 'seconds': per.inMilliseconds / 1000};
+  Map<String, Object?> toJson() =>
+      {'host': host, 'requests': requests, 'seconds': per.inMilliseconds / 1000, if (path != null) 'path': path!.pattern};
 }
 
 /// Settings for the network side, sent to the worker isolate.
@@ -102,6 +115,7 @@ class NetHost extends JsLocalHost {
   final _pages = <int, _Page>{};
   final _strings = <({String html, dom.Document doc})>[];
   final _hosts = <String, _HostQueue>{};
+  final _windows = <int, _Window>{};
   int _nextPage = 1;
 
   NetHost(NetSetup setup)
@@ -213,7 +227,7 @@ class NetHost extends JsLocalHost {
 
     var sendBody = body;
     for (var hops = 0;; hops++) {
-      final res = await _limited(uri.host, () => _send(method, uri, headers, sendBody, useJar, timeout));
+      final res = await _limited(uri, () => _send(method, uri, headers, sendBody, useJar, timeout));
       final location = res.headers.value(HttpHeaders.locationHeader);
       if (follow && const {301, 302, 303, 307, 308}.contains(res.statusCode) && location != null && hops < 10) {
         await res.drain<void>().catchError((_) {});
@@ -388,10 +402,27 @@ class NetHost extends JsLocalHost {
             if (v != null) '${Uri.encodeQueryComponent('${e.key}')}=${Uri.encodeQueryComponent('$v')}',
       ].join('&');
 
-  Future<T> _limited<T>(String host, Future<T> Function() f) {
-    final h = host.toLowerCase();
-    final limit = config.rateLimits.where((l) => l.covers(h)).firstOrNull;
-    return _hosts.putIfAbsent(limit?.host ?? h, () => _HostQueue(config.perHost, limit?.gap ?? Duration.zero)).run(f);
+  /// Waits for a free slot on the host, then for every rate limit [uri] falls under.
+  Future<T> _limited<T>(Uri uri, Future<T> Function() f) {
+    final h = uri.host.toLowerCase();
+    final site = config.rateLimits.where((l) => l.path == null && l.covers(h)).firstOrNull;
+    final windows = [
+      for (final (i, l) in config.rateLimits.indexed)
+        if (l.appliesTo(uri)) _windows.putIfAbsent(i, () => _Window(l)),
+    ];
+    return _hosts.putIfAbsent(site?.host ?? h, () => _HostQueue(config.perHost)).run(() async {
+      final now = DateTime.now();
+      var start = now;
+      for (final w in windows) {
+        final t = w.earliest(now);
+        if (t.isAfter(start)) start = t;
+      }
+      for (final w in windows) {
+        w.take(start);
+      }
+      if (start.isAfter(now)) await Future<void>.delayed(start.difference(now));
+      return f();
+    });
   }
 
   int _keep(_Page p) {
@@ -480,12 +511,10 @@ class _Page {
 /// At most [slots] requests at once, and starts at least [gap] apart.
 class _HostQueue {
   final int slots;
-  final Duration gap;
   int _busy = 0;
   final _waiting = Queue<Completer<void>>();
-  DateTime _nextStart = DateTime.fromMillisecondsSinceEpoch(0);
 
-  _HostQueue(this.slots, this.gap);
+  _HostQueue(this.slots);
 
   Future<T> run<T>(Future<T> Function() f) async {
     if (_busy >= slots) {
@@ -496,12 +525,6 @@ class _HostQueue {
       _busy++;
     }
     try {
-      if (gap > Duration.zero) {
-        final now = DateTime.now();
-        final start = _nextStart.isAfter(now) ? _nextStart : now;
-        _nextStart = start.add(gap);
-        if (start.isAfter(now)) await Future<void>.delayed(start.difference(now));
-      }
       return await f();
     } finally {
       if (_waiting.isNotEmpty) {
@@ -509,6 +532,31 @@ class _HostQueue {
       } else {
         _busy--;
       }
+    }
+  }
+}
+
+/// At most [RateLimit.requests] starts in any [RateLimit.per]. Starts stay in order, so a
+/// request held back by another limit also holds back later ones under this limit.
+class _Window {
+  final RateLimit limit;
+  final _starts = Queue<DateTime>();
+  _Window(this.limit);
+
+  DateTime earliest(DateTime from) {
+    var t = from;
+    if (_starts.isNotEmpty && _starts.last.isAfter(t)) t = _starts.last;
+    if (_starts.length >= limit.requests) {
+      final free = _starts.elementAt(_starts.length - limit.requests).add(limit.per);
+      if (free.isAfter(t)) t = free;
+    }
+    return t;
+  }
+
+  void take(DateTime at) {
+    _starts.addLast(at);
+    while (_starts.length > limit.requests) {
+      _starts.removeFirst();
     }
   }
 }

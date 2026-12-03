@@ -22,10 +22,11 @@ await ext.dispose();
 ```
 
 Signing in, from the app's side:
-- `ext.hosts`, `ext.secretKeys` and `ext.loginCookies` come from the manifest.
+- `ext.hosts`, `ext.secretKeys`, `ext.loginCookies` and `ext.loginSecrets` come from the manifest.
 - `ext.addCookies(url, cookies)` stores what a web-page sign-in (or the user pasting their
   cookies) produced, each as `{name, value, domain?, path?, secure?, expires?}`.
-- `ext.signedIn` is true once every `login.cookies` cookie is set for one of `hosts`.
+- `ext.signedIn` is true once every `login.cookies` cookie is set for one of `hosts`, or
+  every `login.secrets` password setting is filled in.
 - `ext.clearCookies()` signs out.
 - Changing `settings`, `secrets` or the cookies restarts the engine.
 
@@ -113,6 +114,8 @@ manifest: {
 - `login.url` is the page the app opens for the user to sign in (optional; it must be HTTPS
   and on one of `hosts`). `login.cookies` names the cookies that hold the sign-in: once they
   are all set, the user counts as signed in. Users can also paste them by hand.
+- A site that signs in with a key instead names the password settings that hold it, as
+  `login: { secrets: ['apiKey'] }`: the user counts as signed in once they are filled in.
 - `type: 'password'` settings are secrets. The app keeps them with the user's other
   credentials, not with the settings.
 
@@ -132,8 +135,17 @@ sent. In addition:
 
 A password setting the user left empty is `''`.
 
-**Rate limits** in the manifest apply to that host and its subdomains, and the app enforces
-them whatever the script does. At most 4 requests run at once per host.
+**Rate limits** in the manifest allow at most `requests` in any `seconds`, for that host and
+its subdomains, and the app enforces them whatever the script does. Add `path`, a regular
+expression matched against the URL's path, for a limit that covers only some endpoints: a
+request waits for every limit it falls under. At most 4 requests run at once per host.
+
+```js
+rateLimits: [
+  { host: 'example.com', requests: 2, seconds: 1 },                  // the whole site
+  { host: 'example.com', path: '^/api/search', requests: 10, seconds: 60 },
+]
+```
 
 Keep state in `host.cache` or `host.storage`, not in globals: the engine may restart between
 calls. `host.storage.set` fails with `storageFull` past the limit.

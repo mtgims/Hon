@@ -7,6 +7,7 @@ import '../core/app.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
 import 'desktop.dart';
+import 'web_login.dart';
 import 'widgets.dart';
 
 /// Settings › Extensions: what is installed, where it comes from, and adding more.
@@ -193,7 +194,7 @@ String _status(Installed i) {
   return [
     if (app.extensions.errors[i.id] case final String e) 'Not working: $e',
     if (i.manifest['description'] case final String d when d.isNotEmpty) d,
-    if (src is ExtensionSource && src.ext.loginCookies.isNotEmpty) src.signedIn ? 'Signed in' : 'Not signed in',
+    if (src is ExtensionSource && (src.ext.loginCookies.isNotEmpty || src.ext.loginSecrets.isNotEmpty)) src.signedIn ? 'Signed in' : 'Not signed in',
     from,
   ].join(' · ');
 }
@@ -314,7 +315,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
                     control: const SizedBox(),
                   ),
               ]),
-              if (running != null && running.ext.loginCookies.isNotEmpty) _account(i, running),
+              if (running != null && (running.ext.loginCookies.isNotEmpty || running.ext.loginSecrets.isNotEmpty)) _account(i, running),
               if (_settings(i).isNotEmpty) Section(title: 'Settings', children: [for (final s in _settings(i)) _setting(i, s)]),
               Section(title: 'Search', children: [
                 FieldRow(
@@ -355,14 +356,21 @@ class _ExtensionPageState extends State<ExtensionPage> {
       );
 
   Widget _account(Installed i, ExtensionSource src) {
-    final login = (i.manifest['login'] as Map?) ?? const {};
-    final page = login['url'] as String?;
+    if (src.ext.loginCookies.isEmpty) return _keyAccount(i, src);
+    final page = ((i.manifest['login'] as Map?)?['url']) as String?;
+    final inApp = webLoginAvailable && page != null, names = src.ext.loginCookies.join(', ');
+    Widget signIn({bool filled = false}) => filled
+        ? FilledButton(onPressed: () => _webSignIn(src, page!), child: const Text('Sign in…'))
+        : OutlinedButton(onPressed: () => _webSignIn(src, page!), child: const Text('Sign in…'));
+    final paste = OutlinedButton(onPressed: () => _pasteCookies(src), child: const Text('Paste cookies…'));
     return Section(title: 'Account', children: [
       FieldRow(
         title: src.signedIn ? 'Signed in' : 'Not signed in',
         help: src.signedIn
-            ? 'With the cookies ${src.ext.loginCookies.join(', ')}'
-            : 'Sign in on the site in your browser, then paste its cookies here (${src.ext.loginCookies.join(', ')})',
+            ? 'With the cookies $names'
+            : inApp
+                ? "On the site's own page, inside Hon"
+                : 'Sign in on the site in your browser, then paste its cookies here ($names)',
         control: src.signedIn
             ? OutlinedButton(
                 onPressed: () async {
@@ -371,8 +379,18 @@ class _ExtensionPageState extends State<ExtensionPage> {
                   }
                 },
                 child: const Text('Sign out'))
-            : FilledButton(onPressed: () => _pasteCookies(src), child: const Text('Paste cookies…')),
+            : inApp
+                ? signIn(filled: true)
+                : FilledButton(onPressed: () => _pasteCookies(src), child: const Text('Paste cookies…')),
       ),
+      if (src.signedIn)
+        FieldRow(
+          title: 'Sign in again',
+          help: 'For another account, or when the site asks you to sign in again',
+          control: Wrap(spacing: 8, runSpacing: 8, children: [if (inApp) signIn(), paste]),
+        )
+      else if (inApp)
+        FieldRow(title: 'Paste cookies instead', help: 'From a browser where you are signed in ($names)', control: paste),
       if (page != null)
         FieldRow(
           title: 'Sign-in page',
@@ -380,13 +398,40 @@ class _ExtensionPageState extends State<ExtensionPage> {
           control: OutlinedButton(
               onPressed: () => launchUrl(Uri.parse(page), mode: LaunchMode.externalApplication), child: const Text('Open in browser')),
         ),
-      if (src.signedIn)
-        FieldRow(
-          title: 'Replace the cookies',
-          help: 'For another account, or when the site asks you to sign in again',
-          control: OutlinedButton(onPressed: () => _pasteCookies(src), child: const Text('Paste cookies…')),
-        ),
     ]);
+  }
+
+  /// Signing in with password settings, such as an API key.
+  Widget _keyAccount(Installed i, ExtensionSource src) {
+    final keys = src.ext.loginSecrets;
+    final labels = [
+      for (final k in keys) '${_settings(i).where((s) => s['key'] == k).firstOrNull?['label'] ?? k}',
+    ].join(', ');
+    return Section(title: 'Account', children: [
+      FieldRow(
+        title: src.signedIn ? 'Signed in' : 'Not signed in',
+        help: src.signedIn ? 'With your $labels' : 'Fill in your $labels under Settings below',
+        control: src.signedIn
+            ? OutlinedButton(
+                onPressed: () async {
+                  if (await confirm(context, 'Sign out of ${src.name}?', 'Hon forgets your $labels.', ok: 'Sign out')) {
+                    for (final k in keys) {
+                      await ext.setSecret(i.id, k, '');
+                    }
+                  }
+                },
+                child: const Text('Sign out'))
+            : const SizedBox(),
+      ),
+    ]);
+  }
+
+  Future<void> _webSignIn(ExtensionSource src, String page) async {
+    final got = await webLogin(context,
+        name: src.name, start: Uri.parse(page), hosts: src.ext.hosts, needed: src.ext.loginCookies, userAgent: ext.net.userAgent);
+    if (got == null || !mounted) return;
+    if (got.values.every((l) => l.isEmpty)) return toast(context, 'The site gave no cookies yet. Nothing changed');
+    _save(src, got);
   }
 
   Future<void> _pasteCookies(ExtensionSource src) async {
@@ -398,17 +443,22 @@ class _ExtensionPageState extends State<ExtensionPage> {
     if (raw == null || !mounted) return;
     final cookies = parseCookiePaste(raw);
     if (cookies.isEmpty) return toast(context, 'No name=value pairs found');
+    _save(src, {
+      for (final h in src.ext.hosts)
+        h: [for (final c in cookies.entries) {'name': c.key, 'value': c.value, 'domain': h, 'secure': true, 'maxAge': 365 * 86400}],
+    });
+  }
+
+  void _save(ExtensionSource src, Map<String, List<Map<String, Object?>>> byHost) {
     try {
-      for (final h in src.ext.hosts) {
-        src.ext.addCookies('https://$h/', [
-          for (final c in cookies.entries) {'name': c.key, 'value': c.value, 'domain': h, 'secure': true, 'maxAge': 365 * 86400},
-        ]);
+      for (final e in byHost.entries) {
+        if (e.value.isNotEmpty) src.ext.addCookies('https://${e.key}/', e.value);
       }
     } on FormatException catch (e) {
       return toast(context, e.message);
     }
-    if (!mounted) return;
-    final missing = src.ext.loginCookies.where((n) => !cookies.containsKey(n)).toList();
+    final got = {for (final l in byHost.values) for (final c in l) c['name']};
+    final missing = src.ext.loginCookies.where((n) => !got.contains(n)).toList();
     toast(context, missing.isEmpty ? 'Signed in to ${src.name}' : 'Saved, but still missing: ${missing.join(', ')}');
   }
 

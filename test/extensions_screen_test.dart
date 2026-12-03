@@ -7,6 +7,8 @@ import 'package:hon/main.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
+import 'package:hon/ui/web_login.dart';
+import 'package:webview_flutter/webview_flutter.dart' show WebViewCookie;
 import 'package:material_ui/material_ui.dart';
 
 const code = r'''
@@ -104,6 +106,94 @@ void main() {
     await t.pump();
     expect(app.extensions.installed['example.site']!.append, 'language:english');
     await t.pumpWidget(const SizedBox());
+  });
+
+  for (final (name, size, layout, style) in const [
+    ('desktop', Size(1400, 860), 'desktop', 'auto'),
+    ('desktop', Size(640, 700), 'desktop', 'auto'),
+    ('iPhone', Size(390, 844), 'touch', 'ios'),
+  ]) {
+    testWidgets('sign in inside Hon: $name ${size.width.toInt()}px', (t) async {
+      webLoginForTests = true;
+      Uri? opened;
+      fakeWebLogin = (u) async {
+        opened = u;
+        return {
+          'example.com': [
+            {'name': 'sid', 'value': 'session-value-long-enough', 'domain': 'example.com', 'secure': true, 'maxAge': 3600},
+            {'name': 'uid', 'value': '42', 'domain': 'example.com', 'secure': true, 'maxAge': 3600},
+          ],
+        };
+      };
+      addTearDown(() {
+        webLoginForTests = null;
+        fakeWebLogin = null;
+      });
+      await start(t, size, layout: layout, style: style);
+      await openExtension(t);
+      final mid = t.view.physicalSize.center(Offset.zero) / t.view.devicePixelRatio;
+      for (var i = 0; i < 20 && find.text('Paste cookies instead').evaluate().isEmpty; i++) {
+        await t.dragFrom(mid, const Offset(0, 200));
+        await t.pump();
+      }
+      expect(find.text('Paste cookies instead'), findsOneWidget);
+      for (var i = 0; i < 10 && t.getCenter(find.text('Sign in…')).dy < 120; i++) {
+        await t.dragFrom(mid, const Offset(0, 150));
+        await t.pump();
+      }
+      await t.tap(find.text('Sign in…'));
+      await t.pumpAndSettle();
+      expect(opened, Uri.parse('https://example.com/login'));
+      final src = app.extensions.running.single;
+      expect(src.signedIn, isTrue);
+      expect(src.ext.cookieHeader(Uri.parse('https://example.com/x')), contains('uid=42'));
+      expect(find.text('Sign in again'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 3)); // debounced keyring write
+    });
+  }
+
+  testWidgets('an API key as the sign-in', (t) async {
+    await start(t, const Size(1400, 860));
+    await t.runAsync(() => app.extensions.installCode(r'''
+var extension = {
+  manifest: { id: 'key.site', name: 'Keyed', version: '1.0.0', api: 1, hosts: ['key.example'],
+    settings: [{ key: 'apiKey', type: 'password', label: 'API key' }], login: { secrets: ['apiKey'] } },
+  async search() { return { items: [] }; },
+  async item(id) { return { id: id, title: id }; },
+};
+'''));
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    openSettings('Extensions');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Keyed  1.0.0'));
+    await t.pumpAndSettle();
+    expect(find.text('Fill in your API key under Settings below'), findsOneWidget);
+    expect(find.text('Paste cookies…'), findsNothing);
+    await t.runAsync(() => app.extensions.setSecret('key.site', 'apiKey', 'abc'));
+    await t.pumpAndSettle();
+    expect(find.text('With your API key'), findsOneWidget);
+    expect(app.sources['key.site']!.signedIn, isTrue);
+    await t.tap(find.text('Sign out'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Sign out').last);
+    await t.pumpAndSettle();
+    expect(app.sources['key.site']!.signedIn, isFalse);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  test('web view cookies for the jar', () {
+    WebViewCookie c(String domain, {String path = '/'}) => WebViewCookie(name: 'sid', value: 'v', domain: domain, path: path);
+    expect(jarCookie(c('.example.com'), 'example.com'),
+        {'name': 'sid', 'value': 'v', 'domain': 'example.com', 'path': '/', 'secure': true, 'maxAge': 365 * 86400});
+    // A parent domain is kept; anything else falls back to the host.
+    expect(jarCookie(c('.example.com'), 'm.example.com')['domain'], 'example.com');
+    expect(jarCookie(c('other.org'), 'example.com')['domain'], 'example.com');
+    expect(jarCookie(c(''), 'example.com')['domain'], 'example.com');
+    expect(jarCookie(c('example.com', path: ''), 'example.com')['path'], '/');
   });
 
   test('cookie paste', () {

@@ -168,11 +168,27 @@ void main() {
       await bad('login: {cookies: ["s"]}', 'must list its manifest.hosts');
       await bad('hosts: ["a.com"], login: {url: "https://b.com/", cookies: ["s"]}', 'login.url');
       await bad('hosts: ["a.com"], login: {url: "http://a.com/", cookies: ["s"]}', 'login.url');
-      await bad('hosts: ["a.com"], login: {cookies: []}', 'login.cookies');
+      await bad('hosts: ["a.com"], login: {cookies: []}', 'cookies or the password settings');
+      await bad('hosts: ["a.com"], login: {}', 'cookies or the password settings');
+      await bad('hosts: ["a.com"], settings: [{key: "k", type: "text"}], login: {secrets: ["k"]}', 'keys of password settings');
       await bad('hosts: ["https://a.com"]', 'manifest.hosts');
       await bad('settings: [{type: "text"}]', 'needs a key');
       expect(manifest['hosts'], ['127.0.0.1']);
     });
+  });
+
+  test('a key can be the sign-in', () async {
+    const m = 'var extension = {manifest: {id: "x.y", name: "X", version: "1.0.0", hosts: ["a.com"], '
+        'settings: [{key: "key", type: "password"}], login: {secrets: ["key"]}}};';
+    final man = await Extension.readManifest(m);
+    final e = Extension(code: m, manifest: man, cache: ExtensionCache());
+    open.add(e);
+    expect(e.loginSecrets, ['key']);
+    expect(e.signedIn, isFalse);
+    e.secrets = {'key': 'abc'};
+    expect(e.signedIn, isTrue);
+    e.secrets = {'key': ''};
+    expect(e.signedIn, isFalse);
   });
 
   test('password settings reach scripts as placeholders, and never through settings', () async {

@@ -30,6 +30,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - A reader for your own library, on Android, Linux (tarball or AppImage), Windows (portable or installer) and iOS (unsigned IPA to sideload). Folders of images and CBZ or ZIP archives show up as soon as they are in the library folder; an `info.json` beside them adds titles and tags.
 - No built-in sources: sites come as extensions you choose to install. Until you add one, Home, Search and Favorites say so and take you there.
 - Settings › Extensions: add repos (Hon shows a signed repo's key and only accepts it from that key afterwards), install, update and remove extensions, change their settings, sign in by pasting your cookies, and run their self-tests. Passwords and sign-ins stay in your system's keyring, and an extension can only send them to the sites it declares.
+- Settings › Extensions › (an extension) › Sign in: on Android, iOS and macOS, sign in on the site's own page inside Hon. It closes by itself once you're signed in and keeps only that site's cookies, in your keyring. Elsewhere, paste the cookies from your browser.
+- Settings › Extensions › (an extension) › Account also covers sites that sign in with an API key: it says whether you're signed in, and signs you out.
 - Settings › Extensions › (an extension) › Always add to searches: text added to every search on that site.
 - Settings › Network › User-Agent for extensions.
 - Settings › Search › Default source: where new searches go, instead of the site you searched last.

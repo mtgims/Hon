@@ -50,7 +50,7 @@ Future<void> serve(HttpRequest r) async {
     case '/latin1':
       res.headers.contentType = ContentType('text', 'plain', charset: 'iso-8859-1');
       res.add(latin1.encode('café'));
-    case '/limited':
+    case '/limited' || '/burst':
       res.write('ok');
   }
   await res.close();
@@ -61,7 +61,7 @@ var extension = {
   manifest: {
     id: 'test.site', name: 'Test site', version: '1.0.0',
     settings: [{ key: 'lang', type: 'text', default: 'en' }, { key: 'nsfw', type: 'toggle', default: false }],
-    rateLimits: [{ host: 'limited.test', requests: 1, seconds: 0.2 }],
+    rateLimits: [{ host: 'limited.test', requests: 1, seconds: 0.2 }, { host: 'limited.test', path: '^/burst', requests: 2, seconds: 1.2 }],
   },
   async list(base, n) {
     var r = await host.fetch(base + '/list', { query: { n: n } });
@@ -99,8 +99,8 @@ var extension = {
   needsLogin() { throw host.error('login', 'Sign in to see favorites'); },
   broken() { return undefinedThing.x; },
   spin() { for (;;) {} },
-  async limited(base, n) {
-    var url = base.replace('127.0.0.1', 'limited.test') + '/limited';
+  async limited(base, n, path) {
+    var url = base.replace('127.0.0.1', 'limited.test') + (path || '/limited');
     var all = [];
     for (var i = 0; i < n; i++) all.push(host.fetch(url).then(function (r) { return r.status; }, function (e) { return e.code; }));
     return Promise.all(all);
@@ -149,6 +149,13 @@ void main() {
     await expectLater(Extension.readManifest('var x = 1;'), code('load'));
     await expectLater(Extension.readManifest('var extension = {manifest: {id: "Bad Id", name: "x", version: "1.0.0"}};'), code('load'));
     await expectLater(Extension.readManifest('var extension = ;'), code('load'));
+    for (final path in ['"("', '""', '3']) {
+      await expectLater(
+          Extension.readManifest('var extension = {manifest: {id: "a", name: "x", version: "1.0.0", '
+              'rateLimits: [{host: "a.com", requests: 1, seconds: 1, path: $path}]}};'),
+          code('load'),
+          reason: path);
+    }
     await expectLater(Extension.readManifest('for (;;) {}'), code('load'));
   });
 
@@ -238,6 +245,19 @@ void main() {
     for (var i = 1; i < times.length; i++) {
       expect(times[i].difference(times[i - 1]).inMilliseconds, greaterThanOrEqualTo(180));
     }
+  });
+
+  test('a rate limit can cover only some paths', () async {
+    final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}'));
+    addTearDown(limited.dispose);
+    expect(await limited.call('limited', ['http://127.0.0.1', 3, '/burst']), [200, 200, 200]);
+    final t = hits['/burst']!;
+    // Two may go in any 1.2 s, each still 0.2 s apart (the host's limit).
+    expect(t[1].difference(t[0]).inMilliseconds, inInclusiveRange(180, 600));
+    expect(t[2].difference(t[0]).inMilliseconds, greaterThanOrEqualTo(1180));
+    hits.clear();
+    expect(await limited.call('limited', ['http://127.0.0.1', 2]), [200, 200]);
+    expect(hits['/limited']![1].difference(hits['/limited']![0]).inMilliseconds, inInclusiveRange(180, 600));
   });
 
   test('cache is per extension and outlives the engine', () async {

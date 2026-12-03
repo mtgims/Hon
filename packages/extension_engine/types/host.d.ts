@@ -122,15 +122,18 @@ declare namespace ExtensionHost {
     version: string;
     description?: string;
     settings?: Setting[];
-    /** The site's documented limits, for a host and its subdomains. */
-    rateLimits?: Array<{ host: string; requests: number; seconds: number }>;
+    /** The site's documented limits: at most `requests` in any `seconds`, for a host and its
+     * subdomains, or only for URL paths matching the regular expression `path`. */
+    rateLimits?: Array<{ host: string; requests: number; seconds: number; path?: string }>;
     /** Hosts (and subdomains) that may receive secrets and sign-in cookies, over HTTPS. */
     hosts?: string[];
     login?: {
       /** The sign-in page the app opens; HTTPS, on one of hosts. */
       url?: string;
       /** The cookies that hold the sign-in. */
-      cookies: string[];
+      cookies?: string[];
+      /** Or the password settings that do, such as an API key. */
+      secrets?: string[];
     };
   }
 
