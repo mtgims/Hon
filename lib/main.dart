@@ -120,9 +120,12 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
     focusColor: c.primary.withValues(alpha: .18),
     visualDensity: compact ? VisualDensity.compact : desktop ? const VisualDensity(horizontal: -1, vertical: -1) : VisualDensity.standard,
     dividerTheme: DividerThemeData(color: c.outlineVariant, thickness: 1, space: 1),
-    pageTransitionsTheme: s.b('theme.animations') && !desktop
-        ? null
-        : PageTransitionsTheme(builders: {for (final p in TargetPlatform.values) p: const _NoTransition()}),
+    pageTransitionsTheme: PageTransitionsTheme(builders: {
+      for (final p in TargetPlatform.values)
+        p: PopupAwareTransitions(s.b('theme.animations') && !desktop
+            ? const PageTransitionsTheme().builders[p] ?? const ZoomPageTransitionsBuilder()
+            : const _NoTransition()),
+    }),
     appBarTheme: desktop
         ? null
         : AppBarTheme(
@@ -280,6 +283,7 @@ class _ReaderAppState extends State<ReaderApp> {
                   textScaler: TextScaler.linear(MediaQuery.textScalerOf(c).scale(1) * app.settings.d('theme.textScale'))),
               child: Actions(actions: _tapOutside, child: child!),
             ),
+            navigatorObservers: [rootPopups],
             home: const _SystemBars(child: Shell()),
           );
         },

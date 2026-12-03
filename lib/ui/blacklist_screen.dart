@@ -28,6 +28,8 @@ Future<void> editRule(BuildContext context, BlRule rule, {BlRule? existing}) asy
   app.settings.rules = l;
 }
 
+String _cap(String s) => '${s[0].toUpperCase()}${s.substring(1)}';
+
 class RuleEditor extends StatefulWidget {
   final BlRule rule;
   const RuleEditor(this.rule, {super.key});
@@ -46,23 +48,40 @@ class _RuleEditorState extends State<RuleEditor> {
       title: const Text('Blacklist rule'),
       content: SizedBox(
         width: 520,
+        // The top padding leaves room for the first row's labels, which sit above their fields
+        // and were cut off once the editor scrolled (as it does with the keyboard open).
         child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(spacing: 12, runSpacing: 12, children: [
-              DropdownMenu<BlField>(
-                label: const Text('What to check'),
-                initialSelection: r.field,
-                onSelected: (v) => setState(() => r.field = v ?? r.field),
-                dropdownMenuEntries: [for (final f in BlField.values) DropdownMenuEntry(value: f, label: '${f.name[0].toUpperCase()}${f.name.substring(1)}')],
-              ),
-              if (!numeric)
-                DropdownMenu<BlMatch>(
-                  label: const Text('How'),
-                  initialSelection: r.match,
-                  onSelected: (v) => setState(() => r.match = v ?? r.match),
-                  dropdownMenuEntries: [for (final m in BlMatch.values) DropdownMenuEntry(value: m, label: '${m.name[0].toUpperCase()}${m.name.substring(1)}')],
+            LayoutBuilder(builder: (context, box) {
+              // Side by side when both fit, else as wide as the fields below.
+              final w = box.maxWidth < 412 ? box.maxWidth : 200.0;
+              // DropdownButtonFormField, not DropdownMenu: its list is a route, so Back closes
+              // the list instead of the whole editor.
+              return Wrap(spacing: 12, runSpacing: 12, children: [
+                SizedBox(
+                  width: w,
+                  child: DropdownButtonFormField<BlField>(
+                    initialValue: r.field,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'What to check'),
+                    onChanged: (v) => setState(() => r.field = v ?? r.field),
+                    items: [for (final f in BlField.values) DropdownMenuItem(value: f, child: Text(_cap(f.name)))],
+                  ),
                 ),
-            ]),
+                if (!numeric)
+                  SizedBox(
+                    width: w,
+                    child: DropdownButtonFormField<BlMatch>(
+                      initialValue: r.match,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'How'),
+                      onChanged: (v) => setState(() => r.match = v ?? r.match),
+                      items: [for (final m in BlMatch.values) DropdownMenuItem(value: m, child: Text(_cap(m.name)))],
+                    ),
+                  ),
+              ]);
+            }),
             const SizedBox(height: 12),
             TextFormField(
               initialValue: r.pattern,
@@ -70,7 +89,7 @@ class _RuleEditorState extends State<RuleEditor> {
               decoration: InputDecoration(
                 labelText: 'Pattern',
                 errorText: r.pattern.isEmpty ? null : problem,
-                helperMaxLines: 3,
+                helperMaxLines: 6,
                 helperText: numeric
                     ? 'e.g. <5 or >=200'
                     : r.field == BlField.tag

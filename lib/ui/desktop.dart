@@ -1027,6 +1027,57 @@ void showBars() {
 
 /// Opening or leaving a page brings the bars back; otherwise a page too short
 /// to scroll would leave them hidden with no way to get them back.
+/// Menus, sheets and dialogs open on the root navigator.
+class RootPopups extends NavigatorObserver {
+  final _open = <Route<dynamic>>{};
+  final count = ValueNotifier(0);
+
+  void _set(Route<dynamic>? r, bool on) {
+    if (r is! PopupRoute) return;
+    on ? _open.add(r) : _open.remove(r);
+    // A navigator that went away takes its routes without saying so.
+    _open.removeWhere((x) => !x.isActive);
+    count.value = _open.length;
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _set(route, true);
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _set(route, false);
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _set(route, false);
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    _set(oldRoute, false);
+    _set(newRoute, true);
+  }
+}
+
+final rootPopups = RootPopups();
+
+/// [inner], except that a page refuses Back while a menu or sheet is open over it.
+/// Android's back swipe goes to the page transition of the top page of its own navigator,
+/// which can't see a menu on the root navigator, so a section page went back under an
+/// open menu. Refusing it lets Back fall through to the root navigator, which closes the menu.
+class PopupAwareTransitions extends PageTransitionsBuilder {
+  final PageTransitionsBuilder inner;
+  const PopupAwareTransitions(this.inner);
+  @override
+  DelegatedTransitionBuilder? get delegatedTransition => inner.delegatedTransition;
+  @override
+  Duration get transitionDuration => inner.transitionDuration;
+  @override
+  Duration get reverseTransitionDuration => inner.reverseTransitionDuration;
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context, Animation<double> animation,
+          Animation<double> secondaryAnimation, Widget child) =>
+      ValueListenableBuilder<int>(
+        valueListenable: rootPopups.count,
+        builder: (_, open, c) => PopScope(canPop: open == 0, child: c!),
+        child: inner.buildTransitions(route, context, animation, secondaryAnimation, child),
+      );
+}
+
 class ShowBarsOnNavigation extends NavigatorObserver {
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => showBars();
