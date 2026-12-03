@@ -87,24 +87,34 @@ var extension = {
 };
 ''';
 
-/// A test CA, and a server certificate it signs (key.pem, cert.pem); clients trust ca.pem. A
-/// self-signed CA certificate served as the server's own fails Apple's TLS checks, which also
-/// want serverAuth in extendedKeyUsage and a subjectAltName, even for a CA the caller trusts.
+/// A test CA, and a server certificate it signs (key.pem, cert.pem); clients trust ca.pem.
+/// Apple's TLS checks (Dart uses them on macOS and iOS) refuse a CA certificate served as the
+/// server's own, want serverAuth and a subjectAltName, and drop a certificate that has an
+/// extension twice. Everything comes from this config, so no openssl version adds its own
+/// defaults (1.1.1 kept the default config's basicConstraints next to an -addext one).
 Future<bool> makeCert(Directory dir) async {
   final d = dir.path;
   Future<bool> run(List<String> args) async => (await Process.run('openssl', args, workingDirectory: d)).exitCode == 0;
-  final ec = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'];
-  await File('$d/server.ext').writeAsString('basicConstraints=critical,CA:FALSE\n'
-      'keyUsage=critical,digitalSignature\n'
-      'extendedKeyUsage=serverAuth\n'
-      'subjectAltName=IP:127.0.0.1,DNS:localhost\n');
+  await File('$d/test.cnf').writeAsString('''
+[req]
+distinguished_name = dn
+[dn]
+[ca]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign
+[server]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = IP:127.0.0.1,DNS:localhost
+''');
+  final ec = ['-config', 'test.cnf', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'];
   try {
-    return await run(['req', '-x509', ...ec, '-days', '2', '-subj', '/CN=Hon test CA',
-          '-addext', 'basicConstraints=critical,CA:TRUE', '-addext', 'keyUsage=critical,keyCertSign',
+    return await run(['req', '-x509', ...ec, '-extensions', 'ca', '-days', '2', '-subj', '/CN=Hon test CA',
           '-keyout', 'ca.key', '-out', 'ca.pem']) &&
         await run(['req', '-new', ...ec, '-subj', '/CN=localhost', '-keyout', 'key.pem', '-out', 'server.csr']) &&
         await run(['x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-set_serial', '1',
-          '-days', '2', '-extfile', 'server.ext', '-out', 'cert.pem']);
+          '-days', '2', '-extfile', 'test.cnf', '-extensions', 'server', '-out', 'cert.pem']);
   } on ProcessException {
     return false;
   }
@@ -152,7 +162,7 @@ void main() {
   });
 
   Extension make({Map<String, String> secrets = const {'apiKey': 'k3y-0f-the-user'}, List<Map<String, Object?>> cookies = const [],
-      ExtensionStorage? storage, Map<String, Object?> settings = const {}}) {
+      ExtensionStorage? storage, Map<String, Object?> settings = const {}, bool trustTestCa = true}) {
     final e = Extension(
         code: code,
         manifest: manifest,
@@ -161,7 +171,7 @@ void main() {
         secrets: secrets,
         cookies: cookies,
         storage: storage,
-        net: NetConfig(trustedCertificates: tls ? cert : null),
+        net: NetConfig(trustedCertificates: tls && trustTestCa ? cert : null),
         onCookies: saved.add);
     open.add(e);
     return e;
@@ -235,6 +245,11 @@ void main() {
       final inUrl = await e.call('echo', ['$https/echo?k=$placeholder']) as Map;
       expect((received.last['query'] as Map)['k'], 'k3y-0f-the-user');
       expect(inUrl['url'], endsWith('k=$placeholder'));
+    });
+
+    test("a certificate that isn't trusted fails, and says why", () async {
+      await expectLater(make(trustTestCa: false).call('echo', ['$https/echo']),
+          throwsA(isA<ExtensionException>().having((x) => x.message, 'message', allOf(contains('(CERTIFICATE_VERIFY_FAILED'), isNot(contains('.cc:'))))));
     });
 
     test('secrets are refused for plain HTTP and for undeclared hosts, before any request', () async {

@@ -50,6 +50,9 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - The downloads update themselves: a new version is downloaded in the background and installed when you close the app (Android: when you leave it; AppImage: it is replaced at once and runs from the next start). iOS can't do that, so the app tells you when a new version is out. Settings › Updates lets you install automatically, ask first, only be told, or never check.
 - Updates are only installed when signed by the Hon developers, so Settings › Updates › Update address can point to any mirror without risk. On Linux and with the portable Windows download, the previous version is kept, so you can go back to it.
 
+### Changed
+- When an extension can't make a secure connection, the error now says why, for example that the site's certificate isn't trusted.
+
 ### Internal
 - `tool/build_release.sh` builds with `HON_UPDATES=true`, uses fixed file names (`hon-android-<abi>.apk`, `hon-linux-x64.tar.gz`, `.AppImage`, `hon-windows-x64.zip`, `-setup.exe`, `hon-ios.ipa`), refuses files under 8 MB, and writes `update.json` signed with `~/.config/hon/update-key.pem`, then checks it with `tool/update_manifest.dart verify`.
 - Windows and iOS are built by `.github/workflows/build.yml` on each `v*` tag (unsigned); `tool/build_release.sh --ci <artifacts>` checks them against the commit, scans them and signs them into the same `update.json`. The workflow also runs the Windows updater tests on real Windows.

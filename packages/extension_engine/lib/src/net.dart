@@ -331,7 +331,9 @@ class NetHost extends JsLocalHost {
     } on SocketException catch (e) {
       throw JsHostError('network', 'Could not reach ${uri.host}: ${e.osError?.message ?? e.message}');
     } on HandshakeException catch (e) {
-      throw JsHostError('network', 'Secure connection to ${uri.host} failed: ${e.message}');
+      // The OS error says why (an untrusted or expired certificate, a name mismatch).
+      final why = e.osError?.message.trim().replaceFirst(RegExp(r'\s*\([\w.]+:\d+\)$'), '');
+      throw JsHostError('network', 'Secure connection to ${uri.host} failed: ${e.message}${why == null || why.isEmpty ? '' : ' ($why)'}');
     } on HttpException catch (e) {
       throw JsHostError('network', '${uri.host}: ${e.message}');
     }
