@@ -460,7 +460,8 @@ class GalleryGrid extends StatefulWidget {
   final Widget Function(int) item;
   final Widget? footer;
   final ScrollController? controller;
-  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller});
+  final Widget? header; // scrolls with the covers (a page's toolbar on touch screens)
+  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller, this.header});
   @override
   State<GalleryGrid> createState() => _GalleryGridState();
 }
@@ -549,6 +550,7 @@ class _GalleryGridState extends State<GalleryGrid> {
         // Ctrl + wheel and pinching resize covers instead of scrolling.
         physics: _pinching ? const NeverScrollableScrollPhysics() : const _NoCtrlScroll(),
         slivers: [
+          if (widget.header != null) SliverToBoxAdapter(child: widget.header),
           SliverPadding(
             padding: EdgeInsets.symmetric(horizontal: edge, vertical: isDesktop(context) ? 16 : edge),
             sliver: SliverLayoutBuilder(builder: (c, box) {

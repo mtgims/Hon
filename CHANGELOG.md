@@ -53,6 +53,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 ### Changed
 - When an extension can't make a secure connection, the error now says why, for example that the site's certificate isn't trusted.
 - On tablets and with Settings › Appearance › Style set to iOS, menus open from the button or item you touched and grow out of it, instead of over the gallery's cover (the gallery page's ⋮ and Saved, the reader's bottom buttons, home tabs, download rows and More in the bottom bar).
+- On phones and tablets, the search box and buttons at the top of Favorites, Library and Downloads scroll away with the list, and small search, folder, sort and filter buttons fade into the top bar in their place, so the galleries get the whole screen. On iPhone the large title scrolls away too.
 
 ### Internal
 - `tool/build_release.sh` builds with `HON_UPDATES=true`, uses fixed file names (`hon-android-<abi>.apk`, `hon-linux-x64.tar.gz`, `.AppImage`, `hon-windows-x64.zip`, `-setup.exe`, `hon-ios.ipa`), refuses files under 8 MB, and writes `update.json` signed with `~/.config/hon/update-key.pem`, then checks it with `tool/update_manifest.dart verify`.

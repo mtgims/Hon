@@ -242,6 +242,7 @@ class FavoritesScreen extends StatefulWidget {
 }
 
 class _FavoritesScreenState extends State<FavoritesScreen> {
+  final _header = GlobalKey(), _search = FocusNode();
   String source = '', query = '', folder = '';
   String? progress;
   bool cancel = false;
@@ -257,6 +258,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   @override
   void dispose() {
     refreshSignal.removeListener(_reloadFolders);
+    _search.dispose();
     super.dispose();
   }
 
@@ -311,6 +313,30 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
           _loadFolders(s);
           if (folder.isNotEmpty && folders.isNotEmpty && !folders.any((f) => f.id == folder)) folder = '';
           final folderName = folders.where((f) => f.id == folder).firstOrNull?.name;
+          void pick(String id) => setState(() {
+                source = id;
+                folder = '';
+              });
+          List<MenuAct> folderItems() => [
+                MenuAct('All folders', () => setState(() => folder = ''), checked: folder.isEmpty),
+                for (final f in folders)
+                  MenuAct(f.name, () => setState(() => folder = f.id), checked: f.id == folder, hint: f.count > 0 ? '${f.count}' : ''),
+              ];
+          final tools = Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            SizedBox(
+              width: isDesktop(context) ? null : double.infinity,
+              child: SegmentedButton<String>(
+                showSelectedIcon: false,
+                segments: [for (final x in all) ButtonSegment(value: x.id, label: Text(x.name))],
+                selected: {source},
+                onSelectionChanged: (v) => pick(v.first),
+              ),
+            ),
+            if (s.signedIn) SearchBox('Search favorites', focus: _search, onSubmitted: (v) => setState(() => query = v.trim())),
+            if (s.signedIn && folders.isNotEmpty)
+              MenuButton(Icons.folder_outlined, 'Folder', label: folderName ?? 'All folders', pill: true, folderItems),
+          ]);
+          final header = isDesktop(context) ? null : PaneHeader(key: _header, child: tools);
           return Pane(
             title: 'Favorites',
             subtitle: s.signedIn ? null : 'Not connected',
@@ -323,28 +349,14 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
             fab: s.signedIn && progress == null
                 ? PaneButton(Icons.download, query.isEmpty && folder.isEmpty ? 'Download all' : 'Download these', _downloadAll)
                 : null,
-            toolbar: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              SizedBox(
-                width: isDesktop(context) ? null : double.infinity,
-                child: SegmentedButton<String>(
-                  showSelectedIcon: false,
-                  segments: [for (final x in all) ButtonSegment(value: x.id, label: Text(x.name))],
-                  selected: {source},
-                  onSelectionChanged: (v) => setState(() {
-                    source = v.first;
-                    folder = '';
-                  }),
-                ),
-              ),
-              if (s.signedIn) SearchBox('Search favorites', onSubmitted: (v) => setState(() => query = v.trim())),
-              if (s.signedIn && folders.isNotEmpty)
-                MenuButton(Icons.folder_outlined, 'Folder', label: folderName ?? 'All folders', pill: true, () => [
-                      MenuAct('All folders', () => setState(() => folder = ''), checked: folder.isEmpty),
-                      for (final f in folders)
-                        MenuAct(f.name, () => setState(() => folder = f.id),
-                            checked: f.id == folder, hint: f.count > 0 ? '${f.count}' : ''),
-                    ]),
-            ]),
+            toolbar: tools,
+            header: header == null ? null : _header,
+            compact: [
+              if (s.signedIn) BarAction(Icons.search, 'Search favorites', () => revealHeader(_header, _search), iconOnly: true),
+              if (s.signedIn && folders.isNotEmpty) MenuButton(Icons.folder_outlined, folderName ?? 'All folders', folderItems),
+              if (all.length > 1)
+                MenuButton(Icons.swap_horiz, s.name, () => [for (final x in all) MenuAct(x.name, () => pick(x.id), checked: x.id == source)]),
+            ],
             body: Column(children: [
               if (progress != null)
                 Material(
@@ -358,8 +370,11 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
               Expanded(
                 child: s.signedIn
                     ? Feed((c) => s.favorites(cursor: c, query: query, folder: folder),
-                        key: ValueKey('$source $folder $query'), where: 'favorites')
-                    : EmptyState(Icons.favorite_border, 'Sign in to ${s.name} to see and download your favorites.'),
+                        key: ValueKey('$source $folder $query'), where: 'favorites', header: header)
+                    : Column(children: [
+                        ?header,
+                        Expanded(child: EmptyState(Icons.favorite_border, 'Sign in to ${s.name} to see and download your favorites.')),
+                      ]),
               ),
             ]),
           );
@@ -376,10 +391,12 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen> {
   String query = '', sort = 'added';
   final selection = Selection();
+  final _header = GlobalKey(), _search = FocusNode();
 
   @override
   void dispose() {
     selection.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -414,6 +431,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
           selection.order = [for (final i in l) i.gallery.key];
           const sorts = {'added': 'Recently added', 'title': 'Title', 'artist': 'Artist', 'pages': 'Most pages'};
           final all = app.library.items.length;
+          List<MenuAct> sortItems() => [
+                for (final e in sorts.entries) MenuAct(e.value, () => setState(() => sort = e.key), checked: sort == e.key),
+              ];
+          final tools = Row(children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SearchBox(isDesktop(context) ? 'Filter: text, artist:name, -tag, pages:>20' : 'Filter: text, artist:x, -tag',
+                    width: 420, focus: _search, onChanged: (v) => setState(() => query = v)),
+              ),
+            ),
+            if (!isDesktop(context)) const SizedBox(width: 4),
+            MenuButton(Icons.sort, 'Sort', label: sorts[sort], sortItems),
+          ]);
+          final header = isDesktop(context) ? null : PaneHeader(key: _header, child: tools);
+          Widget withHeader(Widget w) => header == null ? w : Column(children: [header, Expanded(child: w)]);
           return Pane(
             title: 'Library',
             subtitle: all == 0 ? null : query.isEmpty ? '$all saved' : '${l.length} of $all',
@@ -425,25 +458,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
               BarAction(Icons.refresh, 'Rescan folder', app.library.scan, iconOnly: true),
               const GridTools(),
             ],
-            toolbar: Row(children: [
-              Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: SearchBox(isDesktop(context) ? 'Filter: text, artist:name, -tag, pages:>20' : 'Filter: text, artist:x, -tag', width: 420, onChanged: (v) => setState(() => query = v)),
-                ),
-              ),
-              if (!isDesktop(context)) const SizedBox(width: 4),
-              MenuButton(Icons.sort, 'Sort', label: sorts[sort], () => [
-                    for (final e in sorts.entries) MenuAct(e.value, () => setState(() => sort = e.key), checked: sort == e.key),
-                  ]),
-            ]),
+            toolbar: tools,
+            header: header == null ? null : _header,
+            compact: [
+              BarAction(Icons.search, 'Filter', () => revealHeader(_header, _search), iconOnly: true),
+              MenuButton(Icons.sort, 'Sort: ${sorts[sort]}', sortItems),
+            ],
             body: app.library.scanning && l.isEmpty
-                ? const Center(child: CircularProgressIndicator())
+                ? withHeader(const Center(child: CircularProgressIndicator()))
                 : l.isEmpty
-                    ? EmptyState(Icons.photo_library_outlined,
+                    ? withHeader(EmptyState(Icons.photo_library_outlined,
                         all == 0
                             ? 'Nothing saved yet.\nDownloads, image folders, CBZ and ZIP files placed in\n${app.root}\nappear here.'
-                            : 'No matches')
+                            : 'No matches'))
                     : SelectionScope(
                         selection: selection,
                         actions: (_) => [BarAction(Icons.delete_outline, 'Delete', _deletePicked)],
@@ -451,7 +478,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           listenable: selection,
                           builder: (_, _) => GalleryGrid(
                               l.length,
-                              (i) => GalleryCard(l[i].gallery, key: ValueKey(l[i].path), where: 'library', item: l[i], selection: selection)),
+                              (i) => GalleryCard(l[i].gallery, key: ValueKey(l[i].path), where: 'library', item: l[i], selection: selection),
+                              header: header),
                         ),
                       ),
           );
@@ -500,6 +528,7 @@ class DownloadsScreen extends StatefulWidget {
 
 class _DownloadsScreenState extends State<DownloadsScreen> {
   String show = 'all';
+  final _header = GlobalKey();
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -514,6 +543,19 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             'done': ('Finished', (t) => t.status == DlStatus.done),
           };
           final l = d.tasks.where(filters[show]!.$2).toList();
+          final tools = Align(
+            alignment: Alignment.centerLeft,
+            child: ChipRow([
+              for (final f in filters.entries)
+                ChoiceChip(
+                  label: Text('${f.value.$1}  ${d.tasks.where(f.value.$2).length}'),
+                  selected: show == f.key,
+                  onSelected: (_) => setState(() => show = f.key),
+                ),
+            ]),
+          );
+          final header = isDesktop(context) ? null : PaneHeader(key: _header, child: tools);
+          final off = header == null ? 0 : 1, edge = isDesktop(context) ? 24.0 : 12.0;
           return Pane(
             title: 'Downloads',
             subtitle: d.paused ? 'Paused' : null,
@@ -522,25 +564,22 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               BarAction(Icons.replay, 'Retry failed', d.tasks.any((t) => t.status == DlStatus.failed) ? d.retryFailed : null),
               BarAction(Icons.cleaning_services_outlined, 'Clear finished', d.tasks.any((t) => t.status == DlStatus.done) ? d.clearDone : null),
             ],
-            toolbar: Align(
-              alignment: Alignment.centerLeft,
-              child: ChipRow([
-                for (final f in filters.entries)
-                  ChoiceChip(
-                    label: Text('${f.value.$1}  ${d.tasks.where(f.value.$2).length}'),
-                    selected: show == f.key,
-                    onSelected: (_) => setState(() => show = f.key),
-                  ),
-              ]),
-            ),
+            toolbar: tools,
+            header: header == null ? null : _header,
+            compact: [
+              MenuButton(Icons.filter_list, 'Show: ${filters[show]!.$1}', () => [
+                    for (final f in filters.entries) MenuAct(f.value.$1, () => setState(() => show = f.key), checked: show == f.key),
+                  ]),
+            ],
             body: l.isEmpty
-                ? const EmptyState(Icons.download_outlined, 'No downloads here')
+                ? Column(children: [?header, const Expanded(child: EmptyState(Icons.download_outlined, 'No downloads here'))])
                 : ListView.separated(
-                    padding: EdgeInsets.all(isDesktop(context) ? 24 : 12),
-                    itemCount: l.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (_, i) {
-                      final t = l[i], total = t.gallery.pages;
+                    padding: EdgeInsets.only(top: header == null ? edge : 0, bottom: edge),
+                    itemCount: l.length + off,
+                    separatorBuilder: (_, i) => SizedBox(height: i < off ? 0 : 8),
+                    itemBuilder: (_, at) {
+                      if (at < off) return header!;
+                      final t = l[at - off], total = t.gallery.pages;
                       final (icon, color, label) = switch (t.status) {
                         DlStatus.running => (Icons.downloading, p.s.primary, '${t.done} of $total pages'),
                         DlStatus.queued => (Icons.schedule, p.muted, 'Waiting'),
@@ -548,7 +587,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         DlStatus.failed => (Icons.error_outline, p.s.error, t.error.isEmpty ? 'Failed' : t.error),
                         DlStatus.done => (Icons.check_circle_outline, p.s.primary, '$total pages saved'),
                       };
-                      return Builder(builder: (row) => Material(
+                      return Padding(padding: EdgeInsets.symmetric(horizontal: edge), child: Builder(builder: (row) => Material(
                         color: p.card,
                         clipBehavior: Clip.antiAlias,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: p.side),
@@ -591,7 +630,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                             ]),
                           ),
                         ),
-                      ));
+                      )));
                     },
                   ),
           );

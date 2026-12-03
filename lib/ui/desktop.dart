@@ -107,14 +107,50 @@ class Pane extends StatelessWidget {
   final Widget body;
   final Widget? fab;
   final VoidCallback? onBack; // touch: shows a back arrow
-  const Pane({super.key, required this.title, this.subtitle, this.actions = const [], this.toolbar, required this.body, this.fab, this.onBack});
+  /// Touch: the key of a [PaneHeader] holding [toolbar] that the page put at the top of
+  /// its list, so it scrolls away with the finger; [compact] icons then fade into the bar
+  /// as it goes.
+  final GlobalKey? header;
+  final List<Widget> compact;
+  const Pane(
+      {super.key,
+      required this.title,
+      this.subtitle,
+      this.actions = const [],
+      this.toolbar,
+      required this.body,
+      this.fab,
+      this.onBack,
+      this.header,
+      this.compact = const []});
+
+  /// Which touch layout this page gets; [PaneHeader] matches it.
+  String _mode(BuildContext context) {
+    if (isDesktop(context)) return 'desktop';
+    final top = onBack == null && !Navigator.of(context).canPop();
+    if (top && isTablet(context)) return 'tablet';
+    if (top && iosStyle(context)) return 'ios';
+    return 'phone';
+  }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-      builder: (_, box) => _Narrow(value: box.maxWidth < 820, child: Builder(builder: (c) => _build(c, box.maxWidth))));
+  Widget build(BuildContext context) => _PaneScope(
+      mode: _mode(context),
+      title: title,
+      subtitle: subtitle,
+      child: LayoutBuilder(
+      builder: (_, box) => _Narrow(
+          value: box.maxWidth < 820,
+          child: Builder(
+              builder: (c) => header == null || isDesktop(c)
+                  ? _build(c, box.maxWidth, null)
+                  : _Linked(header: header!, builder: (c, link) => _build(c, box.maxWidth, link))))));
 
-  Widget _build(BuildContext context, double width) {
+  Widget _build(BuildContext context, double width, _Link? link) {
     final p = Palette(context), text = Theme.of(context).textTheme;
+    final toolbar = link == null ? this.toolbar : null;
+    final body = link == null ? this.body : link.wrap(this.body);
+    final actions = link == null || compact.isEmpty ? this.actions : [link.compact(compact), ...this.actions];
     // Tablets: a large title at the top of a section, as on iPad; pages opened
     // from it keep the compact bar with a back button.
     if (isTablet(context) && onBack == null && !Navigator.of(context).canPop()) {
@@ -143,7 +179,7 @@ class Pane extends StatelessWidget {
       );
     }
     if (iosStyle(context) && onBack == null && !Navigator.of(context).canPop()) {
-      return _LargeTitle(title: title, subtitle: subtitle, actions: actions, toolbar: toolbar, body: body, fab: fab);
+      return _LargeTitle(title: title, subtitle: subtitle, actions: actions, toolbar: toolbar, body: body, fab: fab, link: link);
     }
     if (!isDesktop(context)) {
       return Scaffold(
@@ -224,7 +260,8 @@ class _LargeTitle extends StatefulWidget {
   final List<Widget> actions;
   final Widget? toolbar, fab;
   final Widget body;
-  const _LargeTitle({required this.title, this.subtitle, required this.actions, this.toolbar, required this.body, this.fab});
+  final _Link? link; // the large title is in the list's header instead, see PaneHeader
+  const _LargeTitle({required this.title, this.subtitle, required this.actions, this.toolbar, required this.body, this.fab, this.link});
   @override
   State<_LargeTitle> createState() => _LargeTitleState();
 }
@@ -234,8 +271,14 @@ class _LargeTitleState extends State<_LargeTitle> {
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context), text = Theme.of(context).textTheme;
+    final text = Theme.of(context).textTheme, link = widget.link;
     final d = app.settings.b('theme.animations') ? const Duration(milliseconds: 200) : Duration.zero;
+    final small = Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 96),
+        child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium),
+      ),
+    );
     return Scaffold(
       floatingActionButton: widget.fab,
       body: SafeArea(
@@ -245,55 +288,185 @@ class _LargeTitleState extends State<_LargeTitle> {
             height: 44,
             child: Stack(children: [
               Positioned.fill(
-                child: AnimatedOpacity(
-                  duration: d,
-                  opacity: _small ? 1 : 0,
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 96),
-                      child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium),
-                    ),
-                  ),
-                ),
+                child: link == null
+                    ? AnimatedOpacity(duration: d, opacity: _small ? 1 : 0, child: small)
+                    // In step with the large title going under the bar.
+                    : ValueListenableBuilder(
+                        valueListenable: link.scrolled, builder: (_, px, child) => Opacity(opacity: (px / 40).clamp(0.0, 1.0), child: child), child: small),
               ),
               Align(alignment: Alignment.centerRight, child: Row(mainAxisSize: MainAxisSize.min, children: [...widget.actions, const SizedBox(width: 6)])),
             ]),
           ),
-          ClipRect(
-            child: AnimatedAlign(
-              duration: d,
-              curve: Curves.easeOut,
-              alignment: Alignment.bottomLeft,
-              heightFactor: _small ? 0 : 1,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: text.headlineMedium?.copyWith(fontSize: 34, fontWeight: FontWeight.w700, height: 1.15)),
-                  if (widget.subtitle != null)
-                    Text(widget.subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
-                ]),
+          if (link == null)
+            ClipRect(
+              child: AnimatedAlign(
+                duration: d,
+                curve: Curves.easeOut,
+                alignment: Alignment.bottomLeft,
+                heightFactor: _small ? 0 : 1,
+                child: largeTitle(context, widget.title, widget.subtitle),
               ),
             ),
-          ),
           if (widget.toolbar != null)
             Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 10), child: SizedBox(width: double.infinity, child: widget.toolbar)),
           Expanded(
-            child: NotificationListener<ScrollUpdateNotification>(
-              onNotification: (n) {
-                if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                  final small = n.metrics.pixels > 12;
-                  if (small != _small) setState(() => _small = small);
-                }
-                return false;
-              },
-              child: widget.body,
-            ),
+            child: link != null
+                ? widget.body
+                : NotificationListener<ScrollUpdateNotification>(
+                    onNotification: (n) {
+                      if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                        final small = n.metrics.pixels > 12;
+                        if (small != _small) setState(() => _small = small);
+                      }
+                      return false;
+                    },
+                    child: widget.body,
+                  ),
           ),
         ]),
       ),
     );
   }
+}
+
+/// iPhone: a section's large title, with its subtitle.
+Widget largeTitle(BuildContext context, String title, String? subtitle) {
+  final p = Palette(context), text = Theme.of(context).textTheme;
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: text.headlineMedium?.copyWith(fontSize: 34, fontWeight: FontWeight.w700, height: 1.15)),
+      if (subtitle != null) Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
+    ]),
+  );
+}
+
+/// What [PaneHeader] needs from the [Pane] around it.
+class _PaneScope extends InheritedWidget {
+  final String mode, title;
+  final String? subtitle;
+  const _PaneScope({required this.mode, required this.title, this.subtitle, required super.child});
+  static _PaneScope? of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<_PaneScope>();
+  @override
+  bool updateShouldNotify(_PaneScope old) => old.mode != mode || old.title != title || old.subtitle != subtitle;
+}
+
+/// A list page's toolbar on touch screens, put by the page at the top of its list (a
+/// [GalleryGrid] or [Feed] header) so it scrolls away with the finger instead of taking
+/// half the screen. Give its key to [Pane.header]. On iPhones it carries the large title.
+class PaneHeader extends StatelessWidget {
+  final Widget child;
+  const PaneHeader({required GlobalKey super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = _PaneScope.of(context);
+    final tools = SizedBox(width: double.infinity, child: child);
+    return switch (scope?.mode) {
+      'ios' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+          largeTitle(context, scope!.title, scope.subtitle),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 10), child: tools),
+        ]),
+      'tablet' => Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 10), child: tools),
+      _ => Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: tools),
+    };
+  }
+}
+
+/// The list each [PaneHeader] was last seen in; a lazy list drops the header far down.
+final _headerList = Expando<ScrollPosition>();
+
+/// Scrolls a page's [PaneHeader] back into view, then focuses [focus] (its search box).
+Future<void> revealHeader(GlobalKey header, [FocusNode? focus]) async {
+  final d = app.settings.b('theme.animations') ? const Duration(milliseconds: 250) : Duration.zero;
+  final c = header.currentContext, list = _headerList[header];
+  if (c != null) {
+    await Scrollable.ensureVisible(c, duration: d, curve: Curves.easeOut);
+  } else if (list != null && list.hasPixels) {
+    d == Duration.zero ? list.jumpTo(0) : await list.animateTo(0, duration: d, curve: Curves.easeOut);
+  }
+  focus?.requestFocus();
+}
+
+/// Follows how far a page's [PaneHeader] has scrolled under the bar.
+class _Linked extends StatefulWidget {
+  final GlobalKey header;
+  final Widget Function(BuildContext, _Link) builder;
+  const _Linked({required this.header, required this.builder});
+  @override
+  State<_Linked> createState() => _LinkedState();
+}
+
+class _LinkedState extends State<_Linked> {
+  late final _Link link = _Link(_measure);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+  }
+
+  @override
+  void dispose() {
+    link.scrolled.dispose();
+    super.dispose();
+  }
+
+  // The header is the list's first item, so the list's offset is how far it went.
+  void _measure() {
+    if (!mounted) return;
+    final c = widget.header.currentContext;
+    if (c == null) {
+      // A lazy list dropped it: far down, unless that list is gone too.
+      final list = _headerList[widget.header];
+      link.scrolled.value = list != null && list.hasPixels && list.pixels > 0 ? link.extent : 0;
+      return;
+    }
+    final box = c.findRenderObject() as RenderBox?;
+    final list = Scrollable.maybeOf(c)?.position;
+    _headerList[widget.header] = list;
+    if (box == null || !box.hasSize || list == null || !list.hasPixels) {
+      link.scrolled.value = 0;
+      return;
+    }
+    link.extent = box.size.height;
+    link.scrolled.value = list.pixels.clamp(0.0, box.size.height);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, link);
+}
+
+class _Link {
+  final VoidCallback measure;
+  _Link(this.measure);
+  final scrolled = ValueNotifier<double>(0);
+  double extent = 1;
+
+  Widget wrap(Widget body) => NotificationListener<Notification>(
+        onNotification: (n) {
+          if (n is ScrollNotification || n is ScrollMetricsNotification) measure();
+          return false;
+        },
+        child: body,
+      );
+
+  /// [items] widen and fade in as the header scrolls under the bar, and are gone at the top.
+  Widget compact(List<Widget> items) => ValueListenableBuilder<double>(
+        valueListenable: scrolled,
+        builder: (_, px, _) {
+          final f = extent <= 0 ? 0.0 : (px / extent).clamp(0.0, 1.0);
+          if (f == 0) return const SizedBox.shrink();
+          return ClipRect(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: f,
+              child: Opacity(opacity: f, child: IgnorePointer(ignoring: f < .6, child: Row(mainAxisSize: MainAxisSize.min, children: items))),
+            ),
+          );
+        },
+      );
 }
 
 /// Tells header buttons to drop their labels in half-screen windows.

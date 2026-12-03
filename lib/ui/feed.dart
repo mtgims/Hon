@@ -15,7 +15,8 @@ class Feed extends StatefulWidget {
   final Future<ResultPage> Function(String? cursor) load;
   final String where;
   final ValueChanged<int?>? onTotal;
-  const Feed(this.load, {super.key, this.where = 'browse', this.onTotal});
+  final Widget? header; // above the results, scrolling with them (see PaneHeader)
+  const Feed(this.load, {super.key, this.where = 'browse', this.onTotal, this.header});
   @override
   State<Feed> createState() => _FeedState();
 }
@@ -160,7 +161,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
             ]),
           );
           if (items.isEmpty) {
-            return Center(
+            final state = Center(
               child: Padding(
                 padding: const EdgeInsets.all(32),
                 child: loading
@@ -177,6 +178,8 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
                       ]),
               ),
             );
+            final header = widget.header;
+            return header == null ? state : Column(children: [header, Expanded(child: state)]);
           }
           return RefreshIndicator(
             onRefresh: _refresh,
@@ -186,6 +189,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
                   key: ValueKey(visible[i].key), where: showHidden ? 'none' : widget.where, selection: selection),
               footer: footer,
               controller: scroll,
+              header: widget.header,
             ),
           );
         },
