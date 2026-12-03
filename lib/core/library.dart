@@ -83,9 +83,7 @@ class Library extends ChangeNotifier {
       } else if (e is File) {
         final ext = p.extension(e.path).toLowerCase();
         if (isImage(e.path)) images++;
-        if (ext == '.cbz' || ext == '.zip') {
-          out.add(await _item(e.path, File('${e.path}.json'), p.basenameWithoutExtension(e.path), 0, e));
-        }
+        if (ext == '.cbz' || ext == '.zip') out.add(await _archive(e));
       }
     }
     if (images > 0 && depth > 0) {
@@ -102,6 +100,51 @@ class Library extends ChangeNotifier {
     }
     g ??= Gallery(source: 'local', id: p.relative(path, from: root()), title: name, pages: pages);
     return LibraryItem(g, path, (await e.stat()).modified);
+  }
+
+  /// A CBZ is one file: its details are the info.json inside, so it can be moved alone.
+  Future<LibraryItem> _archive(File f) async {
+    final src = f.path;
+    String? inside;
+    try {
+      inside = await _inIsolate(archiveInfo, src);
+    } on Object {
+      inside = null; // unreadable archive: still listed, by its name
+    }
+    Gallery? g;
+    if (inside != null) {
+      try {
+        g = Gallery.fromJson(jsonDecode(inside) as Map<String, dynamic>);
+      } on Exception {
+        g = null;
+      }
+    }
+    if (g != null) {
+      await _tidy(src, g);
+      return LibraryItem(g, src, (await f.stat()).modified);
+    }
+    // Older downloads kept the details beside the archive.
+    return _item(src, File('$src.json'), p.basenameWithoutExtension(src), 0, f);
+  }
+
+  /// Older versions wrote copies beside each CBZ: name.cbz.json (the same details as the
+  /// info.json inside) and name.cbz.cover (page 1). Only removed when they are exactly that.
+  Future<void> _tidy(String src, Gallery inside) async {
+    try {
+      final json = File('$src.json');
+      if (await json.exists()) {
+        final beside = Gallery.fromJson(jsonDecode(await json.readAsString()) as Map<String, dynamic>);
+        if (beside.key == inside.key) await json.delete();
+      }
+      final cover = File('$src.cover');
+      if (await cover.exists() && await cover.length() < 64 * 1024 * 1024) {
+        final page1 = await _inIsolate(archiveFirstImage, src);
+        final bytes = await cover.readAsBytes();
+        if (page1 != null && listEquals(page1, bytes)) await cover.delete();
+      }
+    } on Object {
+      // Leave anything that can't be checked.
+    }
   }
 
   /// Page files in reading order; archives are unpacked to the cache once.
@@ -127,13 +170,29 @@ class Library extends ChangeNotifier {
     return files;
   }
 
+  final _covers = <String, Future<File?>>{};
+
+  /// An archive's cover is its first page, copied out once into the app's cache.
   Future<File?> cover(LibraryItem it) async {
-    if (it.isArchive) {
-      final c = File('${it.path}.cover');
-      return await c.exists() ? c : null;
-    }
-    final f = await pages(it);
-    return f.firstOrNull;
+    if (!it.isArchive) return (await pages(it)).firstOrNull;
+    final old = File('${it.path}.cover');
+    if (await old.exists()) return old;
+    final stamp = '${it.path}|${(await File(it.path).stat()).modified}';
+    return _covers[stamp] ??= () async {
+      final dst = File(p.join(cacheDir, 'covers', sha1.convert(utf8.encode(stamp)).toString()));
+      if (await dst.exists()) return dst;
+      final src = it.path;
+      final bytes = await _inIsolate(archiveFirstImage, src);
+      if (bytes == null) return null;
+      await dst.parent.create(recursive: true);
+      await File('${dst.path}.part').writeAsBytes(bytes);
+      await File('${dst.path}.part').rename(dst.path);
+      return dst;
+    }()
+        .catchError((Object _) {
+      _covers.remove(stamp);
+      return null;
+    });
   }
 
   Future<void> delete(LibraryItem it) async {
@@ -169,6 +228,32 @@ void unpackImages(String src, String dst) {
       File(p.join(dst, '${'$i'.padLeft(5, '0')}${p.extension(files[i].name).toLowerCase()}'))
           .writeAsBytesSync(files[i].content);
     }
+  } finally {
+    input.closeSync();
+  }
+}
+
+// Top level, so the closure sent to the isolate can't pick up the Library.
+Future<T> _inIsolate<T>(T Function(String) f, String arg) => Isolate.run(() => f(arg));
+
+/// The info.json at the top of a CBZ, if it has one.
+String? archiveInfo(String src) {
+  final input = InputFileStream(src);
+  try {
+    final f = ZipDecoder().decodeStream(input).files.where((f) => f.isFile && f.name == 'info.json').firstOrNull;
+    return f == null ? null : utf8.decode(f.content);
+  } finally {
+    input.closeSync();
+  }
+}
+
+/// A CBZ's first page in reading order, read without unpacking the rest.
+Uint8List? archiveFirstImage(String src) {
+  final input = InputFileStream(src);
+  try {
+    final files = ZipDecoder().decodeStream(input).files.where((f) => f.isFile && isImage(f.name)).toList()
+      ..sort((a, b) => naturalCompare(a.name, b.name));
+    return files.isEmpty ? null : Uint8List.fromList(files.first.content);
   } finally {
     input.closeSync();
   }

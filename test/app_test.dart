@@ -21,6 +21,7 @@ import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 class FakeSource extends Source {
   final int port;
@@ -213,6 +214,27 @@ void main() {
         expect(a.library.byKey.keys, ['fake:1']);
       });
     }
+
+    test('a CBZ download is one file that keeps its details when moved', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.settings
+        ..set('dl.folder', '{title} [{id}]')
+        ..set('dl.format', 'cbz');
+      a.downloads.add(Gallery(source: 'fake', id: '7', title: 'Moved', pages: 2));
+      await settle(a);
+      final root = Directory(a.library.root());
+      expect(root.listSync().map((e) => p.basename(e.path)), ['Moved [7].cbz']);
+      await Directory('${root.path}/elsewhere').create();
+      await File('${root.path}/Moved [7].cbz').rename('${root.path}/elsewhere/renamed.cbz');
+      await a.library.scan();
+      final it = a.library.byKey['fake:7']!;
+      expect(it.gallery.title, 'Moved');
+      final cover = await a.library.cover(it);
+      expect(cover, isNotNull);
+      expect(p.isWithin(root.path, cover!.path), isFalse, reason: 'cached by the app, not written beside the archive');
+      expect(Directory('${root.path}/elsewhere').listSync().length, 1);
+    });
 
     test('parallel galleries all reach the library', () async {
       final a = await fresh();

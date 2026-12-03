@@ -233,7 +233,8 @@ class Downloads extends ChangeNotifier {
   Future<void> _toCbz(Directory dir, Gallery g) async {
     final cbz = '${dir.path}.cbz';
     final src = dir.path;
-    final firstImage = await Isolate.run(() {
+    // One self-contained file: the details travel inside as info.json.
+    await Isolate.run(() {
       final files = Directory(src).listSync().whereType<File>().where((f) => isImage(f.path) || p.basename(f.path) == 'info.json').toList()
         ..sort((a, b) => naturalCompare(a.path, b.path));
       final enc = ZipFileEncoder()..create('$cbz.part');
@@ -241,11 +242,8 @@ class Downloads extends ChangeNotifier {
         enc.addFileSync(f, p.basename(f.path), ZipFileEncoder.store);
       }
       enc.closeSync();
-      return files.where((f) => isImage(f.path)).first.path;
     });
     await File('$cbz.part').rename(cbz);
-    await File('$cbz.json').writeAsString(g.encode());
-    await File(firstImage).copy('$cbz.cover');
     await dir.delete(recursive: true);
   }
 

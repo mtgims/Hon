@@ -10,6 +10,7 @@ import 'package:hon/core/naming.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/store.dart';
+import 'package:path/path.dart' as p;
 
 Gallery g({String source = 'site', String title = 'A Title', List<String> tags = const [], int pages = 20}) =>
     Gallery(source: source, id: '123/abcdefabcd', title: title, pages: pages, tags: tags.map(Tag.parse).toList());
@@ -185,6 +186,47 @@ void main() {
     expect(await File('${d.path}/evil.png').exists(), isFalse);
     await l.delete(l.items.firstWhere((i) => !i.isArchive));
     expect(await File('${root.path}/a/notes.txt').exists(), isTrue);
+    await d.delete(recursive: true);
+  });
+
+  test('library: a CBZ is read from inside; copies older versions left beside it go only if identical', () async {
+    final d = await Directory.systemTemp.createTemp();
+    final root = Directory('${d.path}/lib')..createSync();
+    List<int> zip(Gallery? g, List<int> page1) {
+      final a = Archive()
+        ..add(ArchiveFile.bytes('002.png', [9]))
+        ..add(ArchiveFile.bytes('001.png', page1));
+      if (g != null) a.add(ArchiveFile.bytes('info.json', utf8.encode(g.encode())));
+      return ZipEncoder().encode(a);
+    }
+
+    final g = Gallery(source: 'x', id: '1', title: 'Inside', pages: 2);
+    // An old download: identical copies beside it, which go.
+    File('${root.path}/old.cbz').writeAsBytesSync(zip(g, [1, 2]));
+    File('${root.path}/old.cbz.json').writeAsStringSync(g.encode());
+    File('${root.path}/old.cbz.cover').writeAsBytesSync([1, 2]);
+    // Copies that don't match what's inside stay.
+    final h = Gallery(source: 'x', id: '2', title: 'Second', pages: 2);
+    File('${root.path}/kept.cbz').writeAsBytesSync(zip(h, [3]));
+    File('${root.path}/kept.cbz.json').writeAsStringSync(Gallery(source: 'x', id: 'other', title: 'Other', pages: 1).encode());
+    File('${root.path}/kept.cbz.cover').writeAsBytesSync([7, 7]);
+    // No info.json inside: the file beside it is all there is.
+    File('${root.path}/bare.cbz').writeAsBytesSync(zip(null, [4]));
+    File('${root.path}/bare.cbz.json').writeAsStringSync(Gallery(source: 'x', id: '3', title: 'Beside', pages: 2).encode());
+
+    final l = Library(() => root.path, '${d.path}/cache');
+    await l.scan();
+    expect(l.items.map((i) => i.gallery.title).toSet(), {'Inside', 'Second', 'Beside'});
+    expect(File('${root.path}/old.cbz.json').existsSync(), isFalse);
+    expect(File('${root.path}/old.cbz.cover').existsSync(), isFalse);
+    expect(File('${root.path}/kept.cbz.json').existsSync(), isTrue);
+    expect(File('${root.path}/kept.cbz.cover').existsSync(), isTrue);
+    expect(File('${root.path}/bare.cbz.json').existsSync(), isTrue);
+
+    final old = l.byKey['x:1']!;
+    expect(await (await l.cover(old))!.readAsBytes(), [1, 2], reason: 'page 1 in reading order, from inside');
+    expect(p.isWithin(root.path, (await l.cover(old))!.path), isFalse);
+    expect(await (await l.cover(l.byKey['x:3']!))!.readAsBytes(), [4]);
     await d.delete(recursive: true);
   });
 }
