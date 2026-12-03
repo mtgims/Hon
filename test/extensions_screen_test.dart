@@ -10,7 +10,7 @@ import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/extension_look.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:hon/ui/web_login.dart';
-import 'package:webview_flutter/webview_flutter.dart' show WebViewCookie;
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart' show WebViewCookie;
 import 'package:material_ui/material_ui.dart';
 
 const code = r'''

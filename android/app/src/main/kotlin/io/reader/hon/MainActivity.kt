@@ -24,6 +24,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        LoginWeb.register(flutterEngine)
         MethodChannel(messenger, "hon/window")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

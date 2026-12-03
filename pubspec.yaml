@@ -46,7 +46,10 @@ dependencies:
   ffi: ^2.2.0
   flutter_secure_storage: ^11.2.0
   url_launcher: ^6.3.3
-  webview_flutter: ^4.14.1
+  # Only the Apple web view: on Android Hon has its own (android/…/LoginWebView.kt), which
+  # needs nothing from Google's Maven.
+  webview_flutter_platform_interface: ^2.15.1
+  webview_flutter_wkwebview: ^3.27.2
 
 dev_dependencies:
   flutter_test:

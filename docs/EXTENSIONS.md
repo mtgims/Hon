@@ -167,10 +167,12 @@ Planned, not in api 1 yet: ratings, comments, archive downloads and reading-prog
 ## Signing in
 
 Declare `hosts` and `login` (see the engine README). On Android, iOS and macOS, Hon opens
-`login.url` inside the app, with the extension's User-Agent so clearance cookies stay valid, and
-closes it once every `login.cookies` cookie is set; it keeps every cookie the page set for
+`login.url` inside the app, in the system's own web view (with its own User-Agent: Cloudflare
+keeps re-checking a browser whose User-Agent doesn't match it), and closes it once every `login.cookies` cookie is set; it keeps every cookie the page set for
 `hosts`, not only those. Elsewhere, and always as an alternative, the user pastes the cookies.
-Hon counts the user as signed in once every `login.cookies` cookie is set. Web views don't
+Hon counts the user as signed in once every `login.cookies` cookie is set. A Cloudflare
+clearance cookie from that page rarely helps your own requests, since Cloudflare ties it to the
+browser that earned it; don't rely on it. Web views don't
 report expiry, so these cookies are kept a year unless the site replaces them.
 
 A site that signs in with an API key instead: declare a password setting for it and

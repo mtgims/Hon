@@ -502,7 +502,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
 
   Future<void> _webSignIn(ExtensionSource src, String page) async {
     final got = await webLogin(context,
-        name: src.name, start: Uri.parse(page), hosts: src.ext.hosts, needed: src.ext.loginCookies, userAgent: ext.net.userAgent);
+        name: src.name, start: Uri.parse(page), hosts: src.ext.hosts, needed: src.ext.loginCookies);
     if (got == null || !mounted) return;
     if (got.values.every((l) => l.isEmpty)) return toast(context, 'The site gave no cookies yet. Nothing changed');
     _save(src, got);
