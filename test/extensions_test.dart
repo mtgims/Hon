@@ -127,6 +127,8 @@ void main() {
       expect(() => checkHonManifest(m({'sorts': [{'key': 'x'}]})), bad('key and label'));
       expect(() => checkHonManifest(m({'capabilities': ['teleport']})), bad('unknown capability'));
       expect(() => checkHonManifest(m({'filters': [{'key': 'x', 'type': 'slider'}]})), bad('key and a type'));
+      expect(() => checkHonManifest(m({'alsoOn': 'b.c'})), bad('alsoOn'));
+      expect(checkHonManifest(m({'alsoOn': ['b.c']})), isNotNull);
       expect(() => checkHonManifest(m({'filters': [{'key': 'x', 'type': 'select'}]})), bad('needs options'));
       expect(() => checkHonManifest(m({'filters': [{'key': 'x', 'type': 'toggle'}, {'key': 'x', 'type': 'text'}]})), bad('twice'));
     });

@@ -28,6 +28,7 @@ class _DetailScreenState extends State<DetailScreen> {
   late Gallery g = widget.gallery;
   late LibraryItem? _given = widget.item;
   String? error;
+  String? errorCode;
   bool loading = false;
   bool? favorite;
   final _scroll = ScrollController();
@@ -62,7 +63,7 @@ class _DetailScreenState extends State<DetailScreen> {
     if (src == null) return;
     setState(() {
       loading = true;
-      error = null;
+      error = errorCode = null;
     });
     try {
       final d = await src!.detail(g);
@@ -77,6 +78,7 @@ class _DetailScreenState extends State<DetailScreen> {
         setState(() {
           loading = false;
           error = '$e';
+          errorCode = e is SourceException ? e.code : null;
         });
       }
     }
@@ -426,6 +428,9 @@ class _DetailScreenState extends State<DetailScreen> {
             Icon(Icons.error_outline, color: p.s.error, size: 20),
             const SizedBox(width: 10),
             Expanded(child: SelectableText(error!, style: TextStyle(color: p.s.error))),
+            if (errorCode == 'notFound')
+              for (final o in elsewhere(g, app.sources))
+                TextButton(onPressed: () => openDetail(context, galleryOn(g, o)), child: Text('Open in ${o.name}')),
             TextButton(onPressed: _load, child: const Text('Retry')),
           ]),
         ),

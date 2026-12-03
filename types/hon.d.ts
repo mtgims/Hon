@@ -91,6 +91,8 @@ declare namespace Hon {
     sorts?: Array<{ key: string; label: string }>;
     feeds?: Array<{ key: string; label: string; login?: boolean }>;
     filters?: Filter[];
+    /** Other extensions that know the same items by the same ids, such as a site's mirror. */
+    alsoOn?: string[];
     images?: Array<{ host: string; headers: Record<string, string> }>;
     capabilities?: Capability[];
   }

@@ -393,6 +393,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
         label: '${i + 1}',
         onSize: (r) => _measured(i, r),
         onRetry: () => setState(() => retryTick[i] = (retryTick[i] ?? 0) + 1),
+        elsewhere: widget.files == null ? elsewhere(widget.gallery, app.sources) : const [],
+        onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+            builder: (_) => ReaderScreen(galleryOn(widget.gallery, s), start: i))),
       );
 
   Widget _spread(List<int> s) {
@@ -745,7 +748,21 @@ class _PageImage extends StatefulWidget {
   final String label;
   final void Function(double ratio) onSize;
   final VoidCallback onRetry;
-  const _PageImage({super.key, required this.provider, required this.fit, this.width, this.height, required this.label, required this.onSize, required this.onRetry});
+
+  /// Sources with the same gallery, offered when this one doesn't have it.
+  final List<Source> elsewhere;
+  final void Function(Source) onElsewhere;
+  const _PageImage(
+      {super.key,
+      required this.provider,
+      required this.fit,
+      this.width,
+      this.height,
+      required this.label,
+      required this.onSize,
+      required this.onRetry,
+      this.elsewhere = const [],
+      required this.onElsewhere});
   @override
   State<_PageImage> createState() => _PageImageState();
 }
@@ -797,7 +814,12 @@ class _PageImageState extends State<_PageImage> {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Text('Page ${widget.label}: $e', textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
               const SizedBox(height: 8),
-              FilledButton.tonal(onPressed: widget.onRetry, child: const Text('Retry')),
+              Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
+                if (e is SourceException && e.code == 'notFound')
+                  for (final s in widget.elsewhere)
+                    FilledButton(onPressed: () => widget.onElsewhere(s), child: Text('Open in ${s.name}')),
+                FilledButton.tonal(onPressed: widget.onRetry, child: const Text('Retry')),
+              ]),
             ]),
           ),
         ),

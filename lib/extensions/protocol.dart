@@ -46,6 +46,9 @@ Map<String, Object?> checkHonManifest(Map<String, Object?> m) {
       if (o is! Map || o['value'] is! String) bad('manifest.filters: ${f['key']} options need a value');
     }
   }
+  if (m['alsoOn'] != null && (m['alsoOn'] is! List || _list(m['alsoOn']).any((x) => x is! String))) {
+    bad('manifest.alsoOn must be a list of extension ids');
+  }
   for (final i in _list(m['images'])) {
     if (i is! Map || i['host'] is! String || i['headers'] is! Map) bad('manifest.images entries need host and headers');
   }

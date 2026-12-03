@@ -33,6 +33,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Settings › Extensions › (an extension) › Sign in: on Android, iOS and macOS, sign in on the site's own page inside Hon. It closes by itself once you're signed in and keeps only that site's cookies, in your keyring. Elsewhere, paste the cookies from your browser.
 - Settings › Extensions › (an extension) › Account also covers sites that sign in with an API key: it says whether you're signed in, and signs you out.
 - Settings › Extensions › (an extension) › Always add to searches: text added to every search on that site.
+- A gallery that isn't available on one site but is on its mirror (E-Hentai and ExHentai, for example) offers **Open in** the other one, on the gallery page, in the reader and in the card menu.
 - Search filters from extensions: a site's own search options (minimum rating, categories, removed galleries…) show in the search filters and are saved with each tab and saved search, so tabs can differ. Settings › Extensions › (an extension) › Default filters sets what new searches start with.
 - Settings › Extensions shows each extension's icon and site. Its page opens with the icon, the description, where it was installed from, how many of your library's galleries came from it, and buttons to search it or open the site.
 - Settings › Network › User-Agent for extensions.
@@ -55,5 +56,6 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - `Source` (`lib/sources/source.dart`) is the interface every source implements, with optional capabilities for lists, sorts, favorites, tag suggestions and account blacklists.
 - Extensions run in our own QuickJS-ng binding (`packages/qjs`) through a sandbox shared with Shu (`packages/extension_engine`): a background isolate per extension, time and memory limits, rate limits, a cookie jar, secrets as placeholders, signed repos and the `repo` tool for authors. Hon's protocol is in `docs/EXTENSIONS.md` and `types/hon.d.ts`.
 - `packages/qjs`'s build hook skips builds that ask only for data assets; `flutter run` used to fail with "HookConfig.code should only be accessed when building code assets".
+- Extension manifests can declare `alsoOn`: other extensions with the same items under the same ids.
 - Extension manifests can declare `filters`, which arrive in `query.filters` with every key filled in (docs/EXTENSIONS.md, Search).
 - Extension manifests can carry an `icon` (a data: link, at most 64 KB) and a `site` for Open site. The `repo` tool copies the icon into `index.json`, so a repo page shows them before you install.

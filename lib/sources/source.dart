@@ -107,6 +107,10 @@ abstract class Source {
   /// Options for each search, beyond tags, sort and pages.
   List<SearchFilter> get filters => const [];
 
+  /// Other sources that know the same galleries by the same ids (a site and its mirror), to
+  /// offer when one isn't available here.
+  List<String> get alsoOn => const [];
+
   /// The user's own defaults for [filters], used when a search doesn't set one.
   Map<String, Object?> defaultFilters = {};
 
@@ -145,3 +149,12 @@ abstract class Source {
   /// Returns a gallery stub if [text] is a link or code for this source.
   Gallery? parseLink(String text);
 }
+
+/// Installed sources that list [g] under the same id, by [Source.alsoOn].
+List<Source> elsewhere(Gallery g, Map<String, Source> sources) => [
+      for (final id in sources[g.source]?.alsoOn ?? const <String>[])
+        if (id != g.source) ?sources[id],
+    ];
+
+/// [g] as [to] knows it.
+Gallery galleryOn(Gallery g, Source to) => Gallery.fromJson({...g.toJson(), 'source': to.id, 'url': ''});

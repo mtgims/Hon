@@ -80,6 +80,24 @@ class QuerySource extends Source {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// A site and its mirror: pages fail with notFound here, and the mirror may have them.
+class MirrorSource extends Source {
+  @override
+  final String id, name;
+  @override
+  final List<String> alsoOn;
+  final asked = <String>[];
+  MirrorSource(this.id, this.name, this.alsoOn);
+  @override
+  Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async {
+    asked.add('${g.source}:${g.id}#$index');
+    throw SourceException('Not available on $name.', code: 'notFound');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 class FavSource extends Source {
   @override
   String get id => 'fav';
@@ -485,6 +503,35 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets('a page missing on one site opens on its mirror', (t) async {
+    await t.runAsync(() async => app = await fresh(persist: false));
+    final eh = MirrorSource('eh', 'Site', ['exh', 'gone']), exh = MirrorSource('exh', 'Mirror', ['eh']);
+    app.sources
+      ..['eh'] = eh
+      ..['exh'] = exh;
+    final g = Gallery(source: 'eh', id: '7/abc', title: 'Both', pages: 3, url: 'https://site/g/7/abc');
+    expect(elsewhere(g, app.sources).map((s) => s.id), ['exh'], reason: 'only installed ones');
+    expect(galleryOn(g, exh).key, 'exh:7/abc');
+    expect(galleryOn(g, exh).url, isEmpty);
+
+    app.settings
+      ..set('theme.animations', false)
+      ..set('reader.double', 'never');
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(g, start: 1)));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await t.pump();
+    expect(find.text('Page 2: Not available on Site.'), findsOneWidget);
+    await t.tap(find.widgetWithText(FilledButton, 'Open in Mirror'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(t.widget<ReaderScreen>(find.byType(ReaderScreen)).gallery.key, 'exh:7/abc');
+    expect(t.widget<ReaderScreen>(find.byType(ReaderScreen)).start, 1, reason: 'same page');
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await t.pump();
+    expect(exh.asked, contains('exh:7/abc#1'));
+    await t.pumpWidget(const SizedBox());
+  });
 
   test('selection: toggle, range, all', () {
     final s = Selection()..order = ['a', 'b', 'c', 'd'];

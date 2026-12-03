@@ -146,6 +146,8 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
         toast(context, 'Link copied');
       }, icon: Icons.link),
       MenuAct('Open in browser', () => launchUrl(src.webUrl(g), mode: LaunchMode.externalApplication), icon: Icons.open_in_browser),
+      for (final o in elsewhere(g, app.sources))
+        MenuAct('Open in ${o.name}', () => openDetail(context, galleryOn(g, o)), icon: Icons.swap_horiz),
       const MenuAct.divider(),
       if (rule != null)
         MenuAct('Edit matching rule: ${rule.pattern}', () => editRule(context, rule, existing: rule), icon: Icons.rule),

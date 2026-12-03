@@ -44,6 +44,8 @@ var extension = {
                 options: [{ value: '0', label: 'Any' }, { value: '4', label: '4 stars' }] }],
     // Headers Hon sends when it loads images from these hosts (and their subdomains).
     images: [{ host: 'cdn.example.com', headers: { Referer: 'https://example.com/' } }],
+    // Other extensions with the same items under the same ids (a mirror); see Links.
+    alsoOn: ['example.mirror'],
     // What else it can do; see below.
     capabilities: ['favorites', 'editFavorites', 'suggest', 'blacklist'],
   },
@@ -149,6 +151,11 @@ that host (sign-in cookies only over HTTPS).
 When the user pastes a link, Hon matches it against every extension's `links` and builds the
 id without starting any script: `$1`, `$2`… are the regex groups. It then opens the item
 through `item(id)`.
+
+When the same work lives on two sites under the same id (a site and its mirror, or a public
+and a members-only version), list the other extension's id in `alsoOn`, in both. When this
+extension throws `notFound` for a work, while opening it or one of its pages, Hon offers
+**Open in <other>** if that extension is installed, and the card menu always does.
 
 ## Capabilities
 

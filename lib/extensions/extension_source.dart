@@ -60,6 +60,9 @@ class ExtensionSource extends Source {
   late final List<SearchFilter> filters = [for (final f in (manifest['filters'] as List?) ?? const []) ?SearchFilter.parse(f)];
 
   @override
+  List<String> get alsoOn => [for (final id in (manifest['alsoOn'] as List?) ?? const []) '$id'];
+
+  @override
   bool? isFavorite(Gallery g) => _favorite[g.id];
 
   Future<Object?> _call(String method, [List<Object?> args = const []]) async {
