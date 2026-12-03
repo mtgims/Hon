@@ -54,6 +54,36 @@ void main() {
     expect(sw.elapsedMilliseconds, lessThan(1500));
   });
 
+  test('running out of memory is reported as such, whatever runs out', () {
+    // QuickJS reports it by building an error, which at the limit can fail too; growing an
+    // object's properties there also crashed QuickJS-ng 0.18.0 (patches/0001).
+    const patterns = {
+      'properties': 'var o = {}; for (var i = 0;; i++) o["k" + i] = i;',
+      'small objects': 'var a = []; for (var i = 0;; i++) a.push({i: i});',
+      'strings': 'var a = []; for (var i = 0;; i++) a.push("s" + i);',
+      'closures': 'var a = []; for (var i = 0;; i++) a.push(function () { return i; });',
+      'arrays': 'var a = []; for (;;) a.push(new Array(100000).fill(1.5));',
+      'maps': 'var m = new Map(); for (var i = 0;; i++) m.set("k" + i, {v: i});',
+    };
+    final wrong = <String>[];
+    for (final MapEntry(key: name, value: code) in patterns.entries) {
+      for (var kb = 1024; kb <= 2560; kb += name == 'properties' ? 1 : 13) {
+        final e = JsEngine(limits: JsLimits(memory: kb << 10, slice: const Duration(seconds: 10)));
+        try {
+          e.eval(code);
+          wrong.add('$name @$kb KB finished');
+        } on JsException catch (x) {
+          if (x.status != JsStatus.outOfMemory || !x.message.contains('out of memory')) {
+            wrong.add('$name @$kb KB: ${x.status.name} ${x.message.split('\n').first}');
+          }
+        } finally {
+          e.dispose();
+        }
+      }
+    }
+    expect(wrong, isEmpty);
+  });
+
   test('memory limit', () {
     final small = JsEngine(limits: const JsLimits(memory: 16 << 20));
     addTearDown(small.dispose);

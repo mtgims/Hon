@@ -3,4 +3,8 @@ Source: https://github.com/quickjs-ng/quickjs/releases/download/v0.18.0/quickjs-
 sha256 of the zip: 6c05066a6b62b483e2ba0f83d7a16688c6958182b214bfd693529434cef84a9e
 Only quickjs-amalgam.c, quickjs.h and LICENSE are kept. quickjs-libc (files, processes,
 OS access) is compiled out: QJS_BUILD_LIBC is never defined.
-To update: replace the two files from a newer release zip, update this file, run the tests.
+Local patches, in patches/ and applied to quickjs-amalgam.c (patch -p1 < patches/<file>):
+- 0001-resize-properties-oom-gc.patch: running out of memory while an object's properties grow
+  crashed the process. Not reported upstream yet.
+To update: replace the two files from a newer release zip, apply the patches that are still
+needed (check whether upstream fixed them), update this file, run the tests.

@@ -1,6 +1,6 @@
 // A narrow C API over QuickJS-ng for Dart FFI. C never calls into Dart: scripts post messages
 // to an outbox that Dart drains after each call, and the interrupt check runs here, against a
-// deadline and a stop flag any thread may set.
+// deadline and a stop counter any thread may raise.
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -20,7 +20,7 @@ enum {
   QJS_OK = 0,
   QJS_ERROR = 1,       // the script threw; the result holds "Name: message\nstack"
   QJS_TIMEOUT = 2,     // the slice ran past its budget
-  QJS_STOPPED = 3,     // the stop flag was set
+  QJS_STOPPED = 3,     // the stop counter passed the stops this engine has dealt with
   QJS_OUT_OF_MEMORY = 4,
 };
 
@@ -29,11 +29,18 @@ enum {
 typedef struct {
   JSRuntime *rt;
   JSContext *ctx;
-  // Written by any thread, read by the interrupt handler. An aligned 32-bit store is atomic on
-  // every platform we build for, and a late read only delays the stop by one poll. It points
-  // at own_stop unless the owner supplies memory that outlives the engine.
+  // A counter that only its owner raises, from any thread; the engine stops when it passes
+  // stops_seen, and never writes it, so no stop is lost to a reset. An aligned 32-bit store is
+  // atomic on every platform we build for, and a late read only delays the stop by one poll.
+  // It points at own_stop unless the owner supplies memory that outlives the engine.
   volatile int32_t *stop;
   int32_t own_stop;
+  int32_t stops_seen;
+  // The memory limit is enforced by our allocator, not QuickJS's, so that a refusal is known
+  // for certain: QuickJS reports one by building an "out of memory" error, and at the limit
+  // building that error can fail too, leaving no exception to read.
+  size_t mem_limit, mem_used;
+  int refused;  // an allocation was refused during this slice
   int64_t budget_ns;
   int64_t deadline_ns;
   int32_t cut;  // QJS_TIMEOUT or QJS_STOPPED when the last slice was interrupted
@@ -60,7 +67,7 @@ static int64_t now_ns(void) {
 static int interrupt_handler(JSContext *ctx, void *opaque) {
   QjsEngine *e = opaque;
   (void)ctx;
-  if (*e->stop) {
+  if (*e->stop > e->stops_seen) {
     e->cut = QJS_STOPPED;
     return 1;
   }
@@ -71,11 +78,76 @@ static int interrupt_handler(JSContext *ctx, void *opaque) {
   return 0;
 }
 
+// Each block carries its size in front, so the count is exact and the same on every platform
+// (malloc's own usable size differs between them). 16 bytes keep malloc's alignment.
+#define HEADER 16
+
+static int fits(QjsEngine *e, size_t more) {
+  if (!e->mem_limit || e->mem_used + more <= e->mem_limit) return 1;
+  e->refused = 1;
+  return 0;
+}
+
+static void *with_header(QjsEngine *e, uint8_t *b, size_t size) {
+  if (!b) return NULL;
+  memcpy(b, &size, sizeof size);
+  e->mem_used += size + HEADER;
+  return b + HEADER;
+}
+
+static void *qjs_malloc(void *opaque, size_t size) {
+  QjsEngine *e = opaque;
+  if (size > SIZE_MAX - HEADER || !fits(e, size + HEADER)) return NULL;
+  return with_header(e, malloc(size + HEADER), size);
+}
+
+static void *qjs_calloc(void *opaque, size_t count, size_t size) {
+  QjsEngine *e = opaque;
+  if (size && count > (SIZE_MAX - HEADER) / size) return NULL;
+  size *= count;
+  if (!fits(e, size + HEADER)) return NULL;
+  return with_header(e, calloc(1, size + HEADER), size);
+}
+
+static size_t block_size(const void *ptr) {
+  size_t size;
+  if (!ptr) return 0;
+  memcpy(&size, (const uint8_t *)ptr - HEADER, sizeof size);
+  return size;
+}
+
+static void qjs_free_block(void *opaque, void *ptr) {
+  QjsEngine *e = opaque;
+  if (!ptr) return;
+  e->mem_used -= block_size(ptr) + HEADER;
+  free((uint8_t *)ptr - HEADER);
+}
+
+static void *qjs_realloc(void *opaque, void *ptr, size_t size) {
+  QjsEngine *e = opaque;
+  size_t old;
+  uint8_t *b;
+  if (!ptr) return qjs_malloc(opaque, size);
+  if (!size) {
+    qjs_free_block(opaque, ptr);
+    return NULL;
+  }
+  old = block_size(ptr);
+  if (size > SIZE_MAX - HEADER || (size > old && !fits(e, size - old))) return NULL;
+  b = realloc((uint8_t *)ptr - HEADER, size + HEADER);
+  if (!b) return NULL;
+  e->mem_used -= old + HEADER;
+  return with_header(e, b, size);
+}
+
+static const JSMallocFunctions allocator = {qjs_calloc, qjs_malloc, qjs_free_block, qjs_realloc, block_size};
+
 // Every entry starts a slice: a fresh deadline, and the current thread's stack, since a Dart
 // isolate may run on a different OS thread each time.
 static void begin(QjsEngine *e) {
   JS_UpdateStackTop(e->rt);
   e->cut = 0;
+  e->refused = 0;
   e->deadline_ns = e->budget_ns ? now_ns() + e->budget_ns : 0;
 }
 
@@ -145,8 +217,15 @@ static int32_t failure(QjsEngine *e, char **result, int64_t *result_len) {
   char *msg = string_of(ctx, ex, result_len);
   if (e->cut) {
     status = e->cut;
-  } else if (msg && strstr(msg, "out of memory")) {
+  } else if (e->refused && (!JS_IsObject(ex) || (msg && strstr(msg, "out of memory")))) {
+    // QuickJS's own error for the refusal (an InternalError, which scripts can't catch), or
+    // none at all when building it failed too. A refusal QuickJS absorbed by itself, followed
+    // by some other error, stays that error.
     status = QJS_OUT_OF_MEMORY;
+    if (!JS_IsObject(ex)) {
+      free(msg);
+      msg = copy_out("InternalError: out of memory", 28, result_len);
+    }
   }
   if (status == QJS_ERROR && JS_IsError(ex)) {
     JSValue stack = JS_GetPropertyStr(ctx, ex, "stack");
@@ -195,12 +274,12 @@ QJS_API QjsEngine *qjs_new(int64_t memory_limit, int64_t stack_size) {
   JSValue global;
   if (!e) return NULL;
   e->stop = &e->own_stop;
-  e->rt = JS_NewRuntime();
+  if (memory_limit > 0) e->mem_limit = (size_t)memory_limit;
+  e->rt = JS_NewRuntime2(&allocator, e);
   if (!e->rt) {
     free(e);
     return NULL;
   }
-  if (memory_limit > 0) JS_SetMemoryLimit(e->rt, (size_t)memory_limit);
   if (stack_size > 0) JS_SetMaxStackSize(e->rt, (size_t)stack_size);
   // Atomics.wait would block where no interrupt can reach it.
   JS_SetCanBlock(e->rt, false);
@@ -227,8 +306,12 @@ QJS_API void qjs_free(QjsEngine *e) {
   free(e);
 }
 
-// Makes the engine watch flag (owned by the caller, which must keep it alive until qjs_free).
-QJS_API void qjs_use_stop_flag(QjsEngine *e, int32_t *flag) { e->stop = flag ? flag : &e->own_stop; }
+// Makes the engine watch the stop counter at flag (owned by the caller, which must keep it alive
+// until qjs_free; NULL goes back to the engine's own). It stops once the counter passes seen.
+QJS_API void qjs_use_stop_flag(QjsEngine *e, int32_t *flag, int32_t seen) {
+  e->stop = flag ? flag : &e->own_stop;
+  e->stops_seen = seen;
+}
 
 // Budget for each slice of work (one eval, call or round of jobs); 0 = unlimited.
 QJS_API void qjs_set_budget(QjsEngine *e, int64_t ms) { e->budget_ns = ms > 0 ? ms * 1000000 : 0; }

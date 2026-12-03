@@ -16,8 +16,8 @@ external Pointer<QjsEngineRef> qjsNew(int memoryLimit, int stackSize);
 @Native<Void Function(Pointer<QjsEngineRef>)>(symbol: 'qjs_free')
 external void qjsFree(Pointer<QjsEngineRef> e);
 
-@Native<Void Function(Pointer<QjsEngineRef>, Pointer<Int32>)>(symbol: 'qjs_use_stop_flag')
-external void qjsUseStopFlag(Pointer<QjsEngineRef> e, Pointer<Int32> flag);
+@Native<Void Function(Pointer<QjsEngineRef>, Pointer<Int32>, Int32)>(symbol: 'qjs_use_stop_flag')
+external void qjsUseStopFlag(Pointer<QjsEngineRef> e, Pointer<Int32> flag, int seen);
 
 @Native<Void Function(Pointer<QjsEngineRef>, Int64)>(symbol: 'qjs_set_budget')
 external void qjsSetBudget(Pointer<QjsEngineRef> e, int ms);

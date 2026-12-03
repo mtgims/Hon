@@ -49,12 +49,17 @@ class JsEngine {
   final _out = calloc<Pointer<Utf8>>();
   final _outLen = calloc<Int64>();
 
+  /// [stopFlag] is a stop counter, as in [watchStops].
   JsEngine({JsLimits limits = const JsLimits(), Pointer<Int32>? stopFlag})
       : _e = qjsNew(limits.memory, limits.stack) {
     if (_e == nullptr) throw StateError('Could not start the JavaScript engine');
     qjsSetBudget(_e, limits.slice.inMilliseconds);
-    if (stopFlag != null) qjsUseStopFlag(_e, stopFlag);
+    if (stopFlag != null) watchStops(stopFlag);
   }
+
+  /// Interrupts scripts once the counter at [flag] goes past [handled]. The owner raises it, from
+  /// any isolate, and keeps it alive until [dispose]; the engine only reads it.
+  void watchStops(Pointer<Int32> flag, {int handled = 0}) => qjsUseStopFlag(_live, flag, handled);
 
   static String get version => qjsVersion().toDartString();
 

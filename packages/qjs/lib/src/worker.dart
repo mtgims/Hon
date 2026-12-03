@@ -127,6 +127,7 @@ class JsWorker {
   int _next = 0;
   int _stops = 0;
   bool _disposed = false;
+  JsException? _broken;
 
   JsWorker._(this._to, this._from, this._exit, this._stop, this._host, this._log, this._onLocal) {
     _exit.listen((_) {
@@ -137,7 +138,7 @@ class JsWorker {
       _from.close();
       _exit.close();
       calloc.free(_stop);
-      _failAll(JsException(JsStatus.error, 'The script worker stopped unexpectedly'));
+      _failAll(_broken ?? JsException(JsStatus.error, 'The script worker stopped unexpectedly'));
     });
   }
 
@@ -217,8 +218,8 @@ class JsWorker {
   /// same code, ready for new calls.
   void stop() {
     if (_disposed) return;
-    // The flag carries which stop this is, so the worker restarts once per stop whether the
-    // interrupt or the message reaches it first.
+    // A counter only this side writes: the worker restarts once per stop whether the interrupt
+    // or the message reaches it first, and tells the engine which stops it has dealt with.
     _stop.value = ++_stops;
     _send(['stop', _stops]);
   }
@@ -226,7 +227,7 @@ class JsWorker {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
-    _stop.value = 1;
+    _stop.value = 0x7fffffff; // past any stop the engine has seen
     _to.send(['dispose']);
     _failAll(JsException(JsStatus.stopped, 'Worker disposed'));
     final gone = await _exited.future.then((_) => true).timeout(const Duration(seconds: 10), onTimeout: () => false);
@@ -269,6 +270,9 @@ class JsWorker {
         m[2] == true ? c.complete(m[3]) : c.completeError(JsException(JsStatus.values[m[3] as int], m[4] as String));
       case 'local':
         _onLocal?.call(m[1]);
+      case 'broken':
+        // The isolate exits next; its exit fails what is left with this.
+        _broken = JsException(JsStatus.values[m[1] as int], m[2] as String);
       case 'reset':
         // Only what the old engine had received; later calls belong to the new one.
         final seen = m[3] as int;
@@ -329,11 +333,14 @@ void _main(_Boot boot) {
   var closed = false;
   late JsEngine js;
 
+  // Loading ignores stops: a stop is for the work in flight, and a half-loaded engine would
+  // serve the calls after it. One that came during the load stops the first thing run after.
   void load() {
-    js = JsEngine(limits: limits, stopFlag: stop);
+    js = JsEngine(limits: limits);
     for (final (name, code) in boot.scripts) {
       js.eval(code, name: name);
     }
+    js.watchStops(stop, handled: stopsHandled);
   }
 
   late void Function(int g, int id, String op, List<Object?> args) runLocal;
@@ -353,14 +360,31 @@ void _main(_Boot boot) {
     }
   }
 
+  void close() {
+    closed = true;
+    js.dispose();
+    local?.close();
+    inbox.close();
+    // Host ops still waiting (timers, sockets) would keep the isolate alive.
+    Isolate.exit();
+  }
+
   void restart(JsException e) {
     forward();
     js.dispose();
     gen++;
-    if (stop.value > stopsHandled) stopsHandled = stop.value;
-    stop.value = 0;
+    // Every stop up to now is answered by this restart. The counter is only read here, so a
+    // stop raised meanwhile is never lost.
+    final stops = stop.value;
+    if (stops > stopsHandled) stopsHandled = stops;
     out.send(['reset', e.status.index, e.toString(), seen]);
-    load();
+    try {
+      load();
+    } on JsException catch (err) {
+      // The same code loaded before, but scripts may differ between runs.
+      out.send(['broken', err.status.index, 'The script failed to start again: ${err.message}']);
+      close();
+    }
   }
 
   // After every step: hand over what the script posted, then run its promise jobs, until it
@@ -437,12 +461,7 @@ void _main(_Boot boot) {
           if (l[1] as int > stopsHandled) restart(JsException(JsStatus.stopped, 'Script stopped'));
           return;
         case 'dispose':
-          closed = true;
-          js.dispose();
-          local?.close();
-          inbox.close();
-          // Host ops still waiting (timers, sockets) would keep the isolate alive.
-          Isolate.exit();
+          close();
       }
     } on JsException catch (e) {
       if (e.fatal) return restart(e);

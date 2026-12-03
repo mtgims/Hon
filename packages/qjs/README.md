@@ -5,8 +5,11 @@ QuickJS-ng for Dart, compiled from the vendored source by a build hook on every 
 
 - **Time budget.** Each slice of work (an eval, a call, or a round of promise jobs) gets a
   limit, and regex matching is interrupted too.
-- **Stop switch.** Any isolate can set it, and the script stops within one poll.
+- **Stop switch.** A counter any isolate can raise; the script stops within one poll, and a
+  stop is never lost, even one that comes while the engine restarts.
 - **Memory limit** and **native stack limit.** Running out of either is an error, not a crash.
+  The memory limit is kept by our own allocator, so running out is always reported as such
+  and counts the same on every platform.
 - **No OS access.** There is no file, process, network or timer API. The host decides what
   scripts can do.
 
@@ -26,4 +29,5 @@ never settle. Calls in flight fail with `JsException`. Ordinary script errors ke
 engine as it is.
 
 QuickJS-ng is MIT licensed (`third_party/quickjs-ng/LICENSE`). See
-`third_party/quickjs-ng/VERSION` for the pinned release and how to update it.
+`third_party/quickjs-ng/VERSION` for the pinned release, our patches to it, and how to
+update it.

@@ -19,6 +19,7 @@ var extension = {
   },
   spin: function () { for (;;) {} },
   spinLater: async function () { await __qjs.op('sleep', [20]); for (;;) {} },
+  jobSpin: function () { Promise.resolve().then(function () { for (;;) {} }); },
   hog: function () { var a = []; for (;;) a.push(new Array(100000).fill(1.5)); },
   cyclic: function () { var o = {}; o.self = o; return o; },
   throws: async function () { await null; throw new RangeError('bad page'); },
@@ -147,16 +148,36 @@ void main() {
   });
 
   test('the calling isolate stays responsive while a script spins', () async {
+    // A caller blocked by the script would miss its whole 2 s slice, far from the pauses a busy
+    // machine causes on its own.
+    final long = await JsWorker.spawn(ext, host: host, limits: const JsLimits(slice: Duration(seconds: 2)));
+    addTearDown(long.dispose);
     var worst = 0, last = DateTime.now();
     final t = Timer.periodic(const Duration(milliseconds: 10), (_) {
       final now = DateTime.now();
       worst = now.difference(last).inMilliseconds > worst ? now.difference(last).inMilliseconds : worst;
       last = now;
     });
-    await expectLater(w.call('extension.spin'), fails(JsStatus.timeout));
+    await expectLater(long.call('extension.spin'), fails(JsStatus.timeout));
     t.cancel();
-    // A blocked caller would miss the whole 400 ms slice; shared CI machines hit ~100 ms anyway.
-    expect(worst, lessThan(250));
+    expect(worst, lessThan(1000));
+  });
+
+  test('a stop while the engine restarts is answered once it is up', () async {
+    // The setup script makes every (re)load take a while, and a promise job's runaway starts the
+    // restart, as a stop landing in the reload once killed the worker from there.
+    final slow = await JsWorker.spawn(ext,
+        host: host,
+        setup: [('slow-setup.js', 'var t0 = Date.now(); while (Date.now() - t0 < 400) {}')],
+        limits: const JsLimits(slice: Duration(seconds: 1)));
+    addTearDown(slow.dispose);
+    final waiting = expectLater(slow.call('extension.slow', [10000, 'x']), fails(JsStatus.timeout));
+    await expectLater(slow.call('extension.jobSpin'), fails(JsStatus.timeout));
+    await waiting; // both failed by the reset, sent just before the reload
+    await Future.delayed(const Duration(milliseconds: 150));
+    slow.stop();
+    expect(await slow.call('extension.hello', ['after']), 'hi after from demo');
+    expect(slow.closed, isFalse);
   });
 
   test('logs and call timeouts', () async {
