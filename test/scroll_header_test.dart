@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
@@ -7,6 +9,7 @@ import 'package:hon/sources/source.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import 'favorites_test.dart' show FolderSource, start;
 
@@ -99,6 +102,42 @@ void main() {
     expect(opacityOf(t, small), 1);
     await t.pumpWidget(const SizedBox());
   });
+
+  for (final width in const [375.0, 390.0, 430.0]) {
+    testWidgets('iPhone $width: the small title never goes under the bar\'s buttons', (t) async {
+      await openFavorites(t, size: Size(width, 844), style: 'ios');
+      app.downloads.tasks.addAll([for (var i = 0; i < 40; i++) DlTask(Gallery(source: 'none', id: '$i', title: 'Download $i', pages: 3), DlStatus.done)]);
+      app.settings.nav = ['favorites', 'library', 'downloads', 'settings'];
+      await t.runAsync(() async {
+        for (var i = 0; i < 30; i++) {
+          final d = await Directory(p.join(app.library.root(), 'Saved $i')).create(recursive: true);
+          await File(p.join(d.path, '1.png')).writeAsBytes([0x89, 0x50, 0x4E, 0x47]);
+        }
+        await app.library.scan();
+      });
+      for (final (page, title) in const [('favorites', 'Favorites'), ('library', 'Library'), ('downloads', 'Downloads')]) {
+        nav.go(page);
+        await t.pumpAndSettle();
+        final small = find.byWidgetPredicate((w) => w is Text && w.data == title && (w.style?.fontSize ?? 0) > 14 && (w.style?.fontSize ?? 99) < 30);
+        final list = Scrollable.of(t.element(find.byType(PaneHeader))).position;
+        for (final px in [10.0, 40.0, 70.0, 400.0]) {
+          list.jumpTo(px.clamp(0.0, list.maxScrollExtent));
+          await t.pump();
+          final text = t.getRect(small);
+          final buttons = find.descendant(of: find.byType(NavigationToolbar), matching: find.byType(Tooltip));
+          expect(buttons, findsWidgets);
+          for (final b in t.widgetList<Tooltip>(buttons)) {
+            final r = t.getRect(find.byWidget(b));
+            if (r.width == 0) continue; // still folded away
+            expect(r.overlaps(text), isFalse, reason: '$page at $px: "${b.message}" $r over the title $text');
+          }
+          expect(text.width, greaterThan(40), reason: 'the title still reads');
+        }
+      }
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('a search keeps its text while the results reload under it', (t) async {
     await openFavorites(t, size: const Size(390, 844), style: 'material');

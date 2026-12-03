@@ -179,7 +179,16 @@ class Pane extends StatelessWidget {
       );
     }
     if (iosStyle(context) && onBack == null && !Navigator.of(context).canPop()) {
-      return _LargeTitle(title: title, subtitle: subtitle, actions: actions, toolbar: toolbar, body: body, fab: fab, link: link);
+      // The small title is centered, so the compact icons go on the other side, as iOS bars do.
+      return _LargeTitle(
+          title: title,
+          subtitle: subtitle,
+          actions: this.actions,
+          leading: link == null || compact.isEmpty ? null : link.compact(compact),
+          toolbar: toolbar,
+          body: body,
+          fab: fab,
+          link: link);
     }
     if (!isDesktop(context)) {
       return Scaffold(
@@ -261,7 +270,9 @@ class _LargeTitle extends StatefulWidget {
   final Widget? toolbar, fab;
   final Widget body;
   final _Link? link; // the large title is in the list's header instead, see PaneHeader
-  const _LargeTitle({required this.title, this.subtitle, required this.actions, this.toolbar, required this.body, this.fab, this.link});
+  final Widget? leading;
+  const _LargeTitle(
+      {required this.title, this.subtitle, required this.actions, this.leading, this.toolbar, required this.body, this.fab, this.link});
   @override
   State<_LargeTitle> createState() => _LargeTitleState();
 }
@@ -273,12 +284,7 @@ class _LargeTitleState extends State<_LargeTitle> {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme, link = widget.link;
     final d = app.settings.b('theme.animations') ? const Duration(milliseconds: 200) : Duration.zero;
-    final small = Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 96),
-        child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium),
-      ),
-    );
+    final small = Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium);
     return Scaffold(
       floatingActionButton: widget.fab,
       body: SafeArea(
@@ -286,16 +292,17 @@ class _LargeTitleState extends State<_LargeTitle> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           SizedBox(
             height: 44,
-            child: Stack(children: [
-              Positioned.fill(
-                child: link == null
-                    ? AnimatedOpacity(duration: d, opacity: _small ? 1 : 0, child: small)
-                    // In step with the large title going under the bar.
-                    : ValueListenableBuilder(
-                        valueListenable: link.scrolled, builder: (_, px, child) => Opacity(opacity: (px / 40).clamp(0.0, 1.0), child: child), child: small),
-              ),
-              Align(alignment: Alignment.centerRight, child: Row(mainAxisSize: MainAxisSize.min, children: [...widget.actions, const SizedBox(width: 6)])),
-            ]),
+            // Centered while it fits, otherwise moved or shortened: never under the buttons.
+            child: NavigationToolbar(
+              leading: widget.leading == null ? null : Padding(padding: const EdgeInsets.only(left: 6), child: widget.leading),
+              middle: link == null
+                  ? AnimatedOpacity(duration: d, opacity: _small ? 1 : 0, child: small)
+                  // In step with the large title going under the bar.
+                  : ValueListenableBuilder(
+                      valueListenable: link.scrolled, builder: (_, px, child) => Opacity(opacity: (px / 40).clamp(0.0, 1.0), child: child), child: small),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [...widget.actions, const SizedBox(width: 6)]),
+              middleSpacing: 8,
+            ),
           ),
           if (link == null)
             ClipRect(
