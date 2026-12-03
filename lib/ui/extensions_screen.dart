@@ -4,9 +4,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app.dart';
+import '../core/query.dart';
+import '../core/settings.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
+import '../extensions/protocol.dart';
 import 'desktop.dart';
+import 'extension_look.dart';
+import 'shell.dart';
 import 'web_login.dart';
 import 'widgets.dart';
 
@@ -114,8 +119,9 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                   ),
                 for (final i in list)
                   FieldRow(
-                    title: '${_name(i)}  ${i.version}',
-                    help: _status(i),
+                    leading: ExtensionIcon(i.manifest, size: 40),
+                    title: _name(i),
+                    help: _summary(i),
                     small: true,
                     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(i.id))),
                     control: const Icon(Icons.chevron_right),
@@ -142,6 +148,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                   FieldRow(
                     title: '${_name(u.installed)}  ${u.installed.version} → ${u.entry.version}',
                     small: true,
+                    leading: ExtensionIcon(u.entry.entry['icon'] != null ? u.entry.entry : u.installed.manifest, size: 32),
                     control: FilledButton.tonal(
                         onPressed: () => _guard(() async {
                               await ext.update(u);
@@ -184,19 +191,85 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
 
 String _name(Installed i) => '${i.manifest['name'] ?? i.id}';
 
-String _status(Installed i) {
-  final src = app.sources[i.id];
-  final from = i.dev != null
-      ? 'Development: ${i.dev}'
-      : i.repo != null
-          ? 'From ${app.extensions.repos.where((r) => r.url == i.repo).firstOrNull?.name ?? i.repo}'
-          : 'Installed from a file';
+String _from(Installed i) => i.dev != null
+    ? 'Development: ${i.dev}'
+    : i.repo != null
+        ? 'From ${app.extensions.repos.where((r) => r.url == i.repo).firstOrNull?.name ?? i.repo}'
+        : 'Installed from a file';
+
+/// One line under its name: the site, the version, and anything wrong.
+String _summary(Installed i) {
+  final src = app.sources[i.id], err = app.extensions.errors[i.id];
   return [
-    if (app.extensions.errors[i.id] case final String e) 'Not working: $e',
-    if (i.manifest['description'] case final String d when d.isNotEmpty) d,
-    if (src is ExtensionSource && (src.ext.loginCookies.isNotEmpty || src.ext.loginSecrets.isNotEmpty)) src.signedIn ? 'Signed in' : 'Not signed in',
-    from,
+    ?siteOf(i.manifest)?.host,
+    i.version,
+    if (err != null)
+      'Not working: $err'
+    else if (src is ExtensionSource && (src.ext.loginCookies.isNotEmpty || src.ext.loginSecrets.isNotEmpty))
+      src.signedIn ? 'Signed in' : 'Not signed in',
   ].join(' · ');
+}
+
+/// Where a sign-in may go.
+String _sentTo(ExtensionSource src) => 'Hon only sends your sign-in to ${src.ext.hosts.join(' and ')}, encrypted';
+
+/// The top of an extension's page: what it is, and the way into it.
+class _Header extends StatelessWidget {
+  final Installed i;
+  final ExtensionSource? running;
+  final int inLibrary;
+  const _Header(this.i, this.running, {required this.inLibrary});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final desc = '${i.manifest['description'] ?? ''}', site = siteOf(i.manifest), err = app.extensions.errors[i.id];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 28),
+      child: LayoutBuilder(builder: (context, box) {
+        final narrow = box.maxWidth < 520;
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            ExtensionIcon(i.manifest, size: narrow ? 56 : 72),
+            SizedBox(width: narrow ? 14 : 18),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(_name(i), style: (narrow ? text.titleLarge : text.headlineSmall)?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(
+                  [?site?.host, 'Version ${i.version}', _from(i), if (inLibrary > 0) '$inLibrary in your library'].join(' · '),
+                  style: text.bodyMedium?.copyWith(color: p.muted),
+                ),
+              ]),
+            ),
+          ]),
+          if (desc.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(desc, style: text.bodyMedium),
+          ],
+          if (err != null) ...[
+            const SizedBox(height: 10),
+            Text('Not working: $err', style: text.bodyMedium?.copyWith(color: p.s.error)),
+          ],
+          const SizedBox(height: 16),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            if (running != null && err == null)
+              FilledButton.icon(
+                onPressed: () => searchFor(FeedTab('', i.id, SearchQuery())),
+                icon: const Icon(Icons.search, size: 18),
+                label: Text('Search ${_name(i)}'),
+              ),
+            if (site != null)
+              OutlinedButton.icon(
+                onPressed: () => launchUrl(site, mode: LaunchMode.externalApplication),
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: const Text('Open site'),
+              ),
+          ]),
+        ]);
+      }),
+    );
+  }
 }
 
 /// What a repo offers.
@@ -260,6 +333,7 @@ class _RepoPageState extends State<RepoPage> {
     final newer = have != null && compareVersions(e.version, have.version) > 0;
     return FieldRow(
       title: '${e.name}  ${e.version}',
+      leading: ExtensionIcon({'id': e.id, 'name': e.name, ...e.entry}, size: 40),
       help: [
         if (e.description != null) e.description!,
         if (have != null) newer ? 'Version ${have.version} installed' : 'Installed',
@@ -301,20 +375,12 @@ class _ExtensionPageState extends State<ExtensionPage> {
           }
           final src = app.sources[i.id];
           final running = src is ExtensionSource ? src : null;
+          final inLibrary = app.library.items.where((l) => l.gallery.source == i.id).length;
           return Pane(
             title: _name(i),
-            subtitle: 'Version ${i.version}',
             onBack: () => Navigator.of(context).maybePop(),
             body: _Readable(desk: desk, children: [
-              Section(children: [
-                FieldRow(title: 'About', help: _status(i), control: const SizedBox()),
-                if (running != null && running.ext.hosts.isNotEmpty)
-                  FieldRow(
-                    title: 'Signs in to',
-                    help: '${running.ext.hosts.join(', ')}. Passwords and sign-ins are only ever sent there, encrypted',
-                    control: const SizedBox(),
-                  ),
-              ]),
+              _Header(i, running, inLibrary: inLibrary),
               if (running != null && (running.ext.loginCookies.isNotEmpty || running.ext.loginSecrets.isNotEmpty)) _account(i, running),
               if (_settings(i).isNotEmpty) Section(title: 'Settings', children: [for (final s in _settings(i)) _setting(i, s)]),
               Section(title: 'Search', children: [
@@ -363,7 +429,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
         ? FilledButton(onPressed: () => _webSignIn(src, page!), child: const Text('Sign in…'))
         : OutlinedButton(onPressed: () => _webSignIn(src, page!), child: const Text('Sign in…'));
     final paste = OutlinedButton(onPressed: () => _pasteCookies(src), child: const Text('Paste cookies…'));
-    return Section(title: 'Account', children: [
+    return Section(title: 'Account', help: _sentTo(src), children: [
       FieldRow(
         title: src.signedIn ? 'Signed in' : 'Not signed in',
         help: src.signedIn
@@ -407,7 +473,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final labels = [
       for (final k in keys) '${_settings(i).where((s) => s['key'] == k).firstOrNull?['label'] ?? k}',
     ].join(', ');
-    return Section(title: 'Account', children: [
+    return Section(title: 'Account', help: _sentTo(src), children: [
       FieldRow(
         title: src.signedIn ? 'Signed in' : 'Not signed in',
         help: src.signedIn ? 'With your $labels' : 'Fill in your $labels under Settings below',

@@ -121,6 +121,19 @@ void main() {
       expect(() => checkHonManifest(m({'capabilities': ['teleport']})), bad('unknown capability'));
     });
 
+    test('icon and site', () {
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+      expect(checkHonManifest(m({'icon': 'data:image/png;base64,$png', 'site': 'https://a.example/'})), isNotNull);
+      expect(iconBytes('data:image/png;base64,$png')!.take(4), [0x89, 0x50, 0x4e, 0x47]);
+      expect(() => checkHonManifest(m({'icon': 'https://a.example/favicon.ico'})), bad('manifest.icon'));
+      expect(() => checkHonManifest(m({'icon': 'data:image/svg+xml;base64,$png'})), bad('manifest.icon'));
+      expect(() => checkHonManifest(m({'icon': 'data:image/png;base64,${'A' * (90 * 1024)}'})), bad('manifest.icon'));
+      expect(() => checkHonManifest(m({'site': 'http://a.example/'})), bad('manifest.site'));
+      expect(siteOf(m({'site': 'https://b.example/home'})), Uri.parse('https://b.example/home'));
+      expect(siteOf(m({'hosts': ['c.example']})), Uri.parse('https://c.example/'));
+      expect(siteOf(m({})), isNull);
+    });
+
     test('items become galleries', () {
       final g = itemToGallery({
         'id': '7', 'title': 'T', 'altTitle': 'A', 'thumb': {'url': 'https://x/t.jpg'}, 'pages': 5, 'rating': 9,

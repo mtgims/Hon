@@ -392,16 +392,18 @@ class FieldRow extends StatelessWidget {
   final VoidCallback? onTap;
   final bool wide; // control fills a fixed column
   final bool small; // control always stays beside the label
-  const FieldRow({super.key, required this.title, this.help = '', required this.control, this.onTap, this.wide = false, this.small = false});
+  final Widget? leading;
+  const FieldRow({super.key, required this.title, this.help = '', required this.control, this.onTap, this.wide = false, this.small = false, this.leading});
 
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
-    final label = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+    Widget label = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Text(title, style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
       if (help.isNotEmpty)
         Padding(padding: const EdgeInsets.only(top: 2), child: Text(help, style: text.bodySmall?.copyWith(color: p.muted))),
     ]);
+    if (leading != null) label = Row(children: [leading!, const SizedBox(width: 12), Flexible(child: label)]);
     return InkWell(
       onTap: onTap,
       child: Padding(

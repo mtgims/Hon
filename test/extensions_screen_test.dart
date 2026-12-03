@@ -7,6 +7,8 @@ import 'package:hon/main.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
+import 'package:hon/ui/extension_look.dart';
+import 'package:hon/ui/shell.dart';
 import 'package:hon/ui/web_login.dart';
 import 'package:webview_flutter/webview_flutter.dart' show WebViewCookie;
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +17,8 @@ const code = r'''
 var extension = {
   manifest: {
     id: 'example.site', name: 'Example', version: '1.0.0', api: 1, description: 'A made-up site',
+    icon: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    languages: ['en', 'ja'], sorts: [{ key: 'new', label: 'New' }, { key: 'top', label: 'Top' }],
     hosts: ['example.com'],
     login: { url: 'https://example.com/login', cookies: ['sid', 'uid'] },
     settings: [
@@ -54,12 +58,13 @@ Future<void> openExtension(WidgetTester t) async {
   openSettings('Extensions');
   await t.pumpAndSettle();
   expect(find.text('Installed'), findsOneWidget);
-  expect(find.textContaining('A made-up site'), findsOneWidget);
-  expect(find.textContaining('Not signed in'), findsOneWidget);
-  await t.tap(find.text('Example  1.0.0'));
+  expect(find.text('example.com · 1.0.0 · Not signed in'), findsOneWidget);
+  expect(find.byType(ExtensionIcon), findsOneWidget);
+  await t.tap(find.text('Example'));
   await t.pumpAndSettle();
+  expect(find.text('example.com · Version 1.0.0 · Installed from a file'), findsOneWidget);
   final mid = t.view.physicalSize.center(Offset.zero) / t.view.devicePixelRatio;
-  for (final s in ['Account', 'Paste cookies…', 'Settings', 'API key', 'English', 'Large images', 'Always add to searches', 'Self-tests', 'Uninstall…']) {
+  for (final s in ['Search Example', 'Open site', 'Hon only sends your sign-in to example.com, encrypted', 'Account', 'Paste cookies…', 'Settings', 'API key', 'English', 'Large images', 'Always add to searches', 'Self-tests', 'Uninstall…']) {
     for (var i = 0; i < 20 && find.text(s).evaluate().isEmpty; i++) {
       await t.dragFrom(mid, const Offset(0, -200));
       await t.pump();
@@ -89,6 +94,21 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets('Search opens the extension in Search', (t) async {
+    await start(t, const Size(1400, 860));
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    openSettings('Extensions');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Example'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Search Example'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(nav.current, 'search');
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets('settings and the search text are saved where they belong', (t) async {
     await start(t, const Size(1400, 860));
@@ -168,7 +188,7 @@ var extension = {
     await t.pump();
     openSettings('Extensions');
     await t.pumpAndSettle();
-    await t.tap(find.text('Keyed  1.0.0'));
+    await t.tap(find.text('Keyed'));
     await t.pumpAndSettle();
     expect(find.text('Fill in your API key under Settings below'), findsOneWidget);
     expect(find.text('Paste cookies…'), findsNothing);

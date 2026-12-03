@@ -68,7 +68,10 @@ declare namespace Hon {
 
   interface Manifest extends ExtensionHost.Manifest {
     api: 1;
+    /** A square image as a base64 data: link (PNG, JPEG or WebP, at most 64 KB; 256 px is plenty). */
     icon?: string;
+    /** The site's home page, for "Open site". Defaults to the first of `hosts`. */
+    site?: string;
     languages?: string[];
     links?: Array<{ match: string; id: string }>;
     sorts?: Array<{ key: string; label: string }>;

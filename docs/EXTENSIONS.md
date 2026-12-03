@@ -25,7 +25,10 @@ var extension = {
     version: '1.0.0',
     api: 1,
     description: 'Galleries from example.com',
-    icon: 'https://example.com/favicon.png',
+    // Square, as a data: link: PNG, JPEG or WebP, at most 64 KB. 256 px looks sharp everywhere.
+    icon: 'data:image/png;base64,iVBORw0KGgo…',
+    // The site's home page, for "Open site". Defaults to the first of `hosts`.
+    site: 'https://example.com/',
     languages: ['en', 'ja'],
 
     // From the engine: settings, rateLimits, hosts, login. See its README.

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:extension_engine/extension_engine.dart';
 
 import '../core/models.dart';
@@ -35,8 +38,42 @@ Map<String, Object?> checkHonManifest(Map<String, Object?> m) {
   for (final c in _list(m['capabilities'])) {
     if (!honCapabilities.contains(c)) bad('unknown capability $c');
   }
+  if (m['icon'] != null && iconBytes(m['icon']) == null) {
+    bad('manifest.icon must be a data: link to a PNG, JPEG or WebP image of at most ${maxIconBytes ~/ 1024} KB');
+  }
+  if (m['site'] != null && siteOf(m) == null) bad('manifest.site must be an https link');
   return m;
 }
+
+const maxIconBytes = 64 * 1024;
+final _icons = <String, Uint8List?>{};
+
+/// The image in a manifest's `icon` (a base64 data: link), or null.
+Uint8List? iconBytes(Object? icon) {
+  if (icon is! String) return null;
+  return _icons.putIfAbsent(icon, () {
+    final m = RegExp(r'^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=\s]+)$').firstMatch(icon);
+    if (m == null) return null;
+    try {
+      final b = base64.decode(m[2]!.replaceAll(RegExp(r'\s'), ''));
+      return b.isEmpty || b.length > maxIconBytes ? null : b;
+    } on FormatException {
+      return null;
+    }
+  });
+}
+
+/// Where "Open site" goes: `site`, or else the first of `hosts`.
+Uri? siteOf(Map<String, Object?> m) {
+  final site = m['site'];
+  if (site != null) {
+    final u = site is String ? Uri.tryParse(site) : null;
+    return u != null && u.isScheme('https') && u.host.isNotEmpty ? u : null;
+  }
+  final hosts = Extension.hostsOf(m);
+  return hosts.isEmpty ? null : Uri.https(hosts.first, '/');
+}
+
 
 List<Object?> _list(Object? v) => v is List ? v : const [];
 

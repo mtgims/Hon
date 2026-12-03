@@ -7,6 +7,8 @@ import 'package:native_toolchain_c/native_toolchain_c.dart';
 
 void main(List<String> args) async {
   await build(args, (input, output) async {
+    // Flutter also runs hooks for data assets only.
+    if (!input.config.buildCodeAssets) return;
     final os = input.config.code.targetOS;
     await CBuilder.library(
       name: 'qjs',

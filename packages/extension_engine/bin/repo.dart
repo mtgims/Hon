@@ -118,6 +118,8 @@ Future<int> build(Directory dir, List<int>? seed, String? name) async {
       'name': m['name'],
       'version': m['version'],
       if (m['description'] != null) 'description': m['description'],
+      // For listing the repo before anything is installed.
+      if (m['icon'] is String) 'icon': m['icon'],
       'url': f.absolute.uri.path.substring(root.path.length),
       'sha256': sha256.convert(bytes).toString(),
     });
