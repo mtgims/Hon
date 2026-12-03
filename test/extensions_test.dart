@@ -89,7 +89,7 @@ var extension = {
   },'''}
   async favorites(query, cursor) {
     var j = await (await host.fetch(host.settings.base + '/api/fav', { query: { folder: query.folder } })).json();
-    return { items: j.ids.map(function (id) { return { id: id, title: 'Fav ' + id, favorite: true }; }) };
+    return { items: j.ids.map(function (id) { return { id: id, title: 'Fav ' + id }; }) };
   },
   async setFavorite(req) { await host.fetch(host.settings.base + '/api/fav', { json: { id: req.id, on: req.on, folder: req.folder || '0' } }); },
   async favoriteFolders() { return [{ id: '0', name: 'Main', count: 4 }, { id: '1', name: 'Later' }]; },
@@ -256,6 +256,13 @@ void main() {
       expect(s.isFavorite(g), isTrue);
       await s.setFavorite(g, false);
       expect((await s.favorites()).items, isEmpty);
+      // Listed in favorites without saying so, as E-Hentai's items are.
+      favorites['7'] = '0';
+      final seven = Gallery(source: s.id, id: '7', title: '');
+      expect(s.isFavorite(seven), isNull);
+      await s.favorites();
+      expect(s.isFavorite(seven), isTrue);
+      favorites.clear();
       expect(s.hasFavoriteFolders, isTrue);
       expect((await s.favoriteFolders()).map((f) => '${f.id}/${f.name}/${f.count}'), ['0/Main/4', '1/Later/0']);
       await s.setFavorite(Gallery(source: s.id, id: '3', title: ''), true, folder: '1');

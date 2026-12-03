@@ -126,7 +126,16 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
     MenuAct('Details', () => openDetail(context, g, item: it), icon: Icons.info_outline, quick: true),
     if (src != null && it == null) MenuAct('Download', () => queueDownloads(context, [g]), icon: Icons.download, quick: true),
     if (selection != null) MenuAct('Select', () => selection.toggle(g.key), icon: Icons.check_circle_outline, quick: true),
-    if (src?.canEditFavorites ?? false)
+    if ((src?.canEditFavorites ?? false) && src!.isFavorite(g) == true)
+      MenuAct('Remove from favorites', () async {
+        try {
+          await src.setFavorite(g, false);
+          if (context.mounted) toast(context, 'Removed from favorites');
+        } catch (e) {
+          if (context.mounted) toast(context, '$e');
+        }
+      }, icon: Icons.favorite)
+    else if (src?.canEditFavorites ?? false)
       MenuAct('Add to favorites', () async {
         try {
           final folder = await pickFavoriteFolder(context, src!);

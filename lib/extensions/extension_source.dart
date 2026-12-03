@@ -73,11 +73,16 @@ class ExtensionSource extends Source {
     }
   }
 
-  Gallery _gallery(Object? raw) {
+  Gallery _gallery(Object? raw, {bool favorite = false}) {
     try {
       final g = itemToGallery(raw, id);
       final m = raw as Map;
-      if (m['favorite'] is bool) _favorite[g.id] = m['favorite'] as bool;
+      // Anything the favorites list returns is a favorite, unless the item says otherwise.
+      if (m['favorite'] is bool) {
+        _favorite[g.id] = m['favorite'] as bool;
+      } else if (favorite) {
+        _favorite[g.id] = true;
+      }
       final thumb = ImageRef.parse(m['thumb']);
       if (thumb != null) _remember(thumb);
       return g;
@@ -86,9 +91,9 @@ class ExtensionSource extends Source {
     }
   }
 
-  ResultPage _page(Object? raw, [SearchQuery? q]) {
+  ResultPage _page(Object? raw, [SearchQuery? q, bool favorites = false]) {
     if (raw is! Map || raw['items'] is! List) throw SourceException('$name returned a broken result page');
-    final items = [for (final i in raw['items'] as List) _gallery(i)];
+    final items = [for (final i in raw['items'] as List) _gallery(i, favorite: favorites)];
     final next = raw['next'];
     return ResultPage(q == null ? items : [for (final g in items) if (inPageRange(g, q)) g],
         next: next == null ? null : jsonEncode(next), total: (raw['total'] as num?)?.toInt());
@@ -123,10 +128,13 @@ class ExtensionSource extends Source {
   @override
   Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
     if (!hasFavorites) throw SourceException('$name has no favorites');
-    return _page(await _call('favorites', [
-      {'text': query, 'folder': folder},
-      _cursor(cursor),
-    ]));
+    return _page(
+        await _call('favorites', [
+          {'text': query, 'folder': folder},
+          _cursor(cursor),
+        ]),
+        null,
+        true);
   }
 
   @override

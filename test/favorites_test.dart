@@ -7,6 +7,7 @@ import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
@@ -44,8 +45,9 @@ class FolderSource extends Source {
     return on;
   }
 
+  bool? fav = false;
   @override
-  bool? isFavorite(Gallery g) => false;
+  bool? isFavorite(Gallery g) => fav;
   @override
   Future<Gallery> detail(Gallery g) async => g;
   @override
@@ -118,6 +120,28 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Add to which folder?'), findsNothing);
     expect(s.added.last, ('5', ''));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a favorite\'s menu offers to remove it, not to add it', (t) async {
+    await start(t);
+    final s = app.sources['folders'] = FolderSource()..fav = true;
+    final g = Gallery(source: s.id, id: '5', title: 'Five', pages: 3);
+    await t.pumpWidget(MaterialApp(
+        home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => showGalleryMenu(c, g), child: const Text('menu'))))));
+    await t.tap(find.text('menu'));
+    await t.pumpAndSettle();
+    expect(find.text('Add to favorites'), findsNothing);
+    await t.tap(find.text('Remove from favorites'));
+    await t.pumpAndSettle();
+    expect(s.added, [('5', '')]);
+    expect(find.text('Add to which folder?'), findsNothing);
+
+    s.fav = null;
+    await t.tap(find.text('menu'));
+    await t.pumpAndSettle();
+    expect(find.text('Remove from favorites'), findsNothing);
+    expect(find.text('Add to favorites'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 
