@@ -169,14 +169,14 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
       onTap: (i) => tab.indexIsChanging ? homeTab.value = i : topSignal.value++,
       tabs: [
         for (final (i, t) in tabs.indexed)
-          GestureDetector(
+          Builder(builder: (c) => GestureDetector(
             behavior: HitTestBehavior.opaque,
             onLongPress: () {
               haptic();
-              showActions(context, homeTabActions(context, i));
+              showActions(c, homeTabActions(context, i));
             },
             child: Tab(text: t.name, height: 42),
-          ),
+          )),
       ],
     );
     return Scaffold(
@@ -548,7 +548,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         DlStatus.failed => (Icons.error_outline, p.s.error, t.error.isEmpty ? 'Failed' : t.error),
                         DlStatus.done => (Icons.check_circle_outline, p.s.primary, '$total pages saved'),
                       };
-                      return Material(
+                      return Builder(builder: (row) => Material(
                         color: p.card,
                         clipBehavior: Clip.antiAlias,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: p.side),
@@ -556,7 +556,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           onTap: () => openDetail(context, t.gallery),
                           onLongPress: isDesktop(context) ? null : () {
                             haptic();
-                            showGalleryMenu(context, t.gallery);
+                            showGalleryMenu(row, t.gallery);
                           },
                           onSecondaryTapUp: (e) => showGalleryMenu(context, t.gallery, at: e.globalPosition),
                           child: Padding(
@@ -591,7 +591,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                             ]),
                           ),
                         ),
-                      );
+                      ));
                     },
                   ),
           );

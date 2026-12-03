@@ -190,10 +190,11 @@ class _DetailScreenState extends State<DetailScreen> {
             );
             final more = [
               if (it != null)
-                _BarButton(Icon(Icons.download_done, color: p.s.primary), 'Saved', () => showActions(context, [
-                      const MenuAct.header('Saved on this device'),
-                      MenuAct('Delete from disk', _delete, icon: Icons.delete_outline, danger: true),
-                    ]), short: stacked ? 'Saved' : null)
+                Builder(
+                    builder: (c) => _BarButton(Icon(Icons.download_done, color: p.s.primary), 'Saved', () => showActions(c, [
+                          const MenuAct.header('Saved on this device'),
+                          MenuAct('Delete from disk', _delete, icon: Icons.delete_outline, danger: true),
+                        ]), short: stacked ? 'Saved' : null))
               else if (src != null)
                 busy
                     ? _BarButton(
@@ -260,7 +261,7 @@ class _DetailScreenState extends State<DetailScreen> {
             Clipboard.setData(ClipboardData(text: '${src!.webUrl(g)}'));
             toast(context, 'Link copied');
           }),
-        IconButton(tooltip: 'More', icon: const Icon(Icons.more_vert), onPressed: () => showGalleryMenu(context, g, item: it)),
+        Builder(builder: (c) => IconButton(tooltip: 'More', icon: const Icon(Icons.more_vert), onPressed: () => showGalleryMenu(c, g, item: it))),
         const SizedBox(width: 4),
       ],
     );

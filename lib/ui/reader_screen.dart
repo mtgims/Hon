@@ -506,9 +506,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme;
     final bg = p.s.surface.withValues(alpha: .95);
     final shown = (seek ?? page.toDouble()).round();
-    Widget tool(IconData i, String label, VoidCallback? f, {bool on = false}) => Expanded(
-          child: InkWell(
-            onTap: f,
+    // f gets the button's context, so a menu opens next to it.
+    Widget tool(IconData i, String label, void Function(BuildContext)? f, {bool on = false}) => Expanded(
+          child: Builder(builder: (c) => InkWell(
+            onTap: f == null ? null : () => f(c),
             child: Opacity(
               opacity: f == null ? .35 : 1,
               child: Padding(
@@ -521,11 +522,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ]),
             ),
             ),
-          ),
+          )),
         );
-    void choose(String key, {void Function(String)? set}) {
+    void choose(BuildContext at, String key, {void Function(String)? set}) {
       final o = opt(key);
-      showActions(context, [
+      showActions(at, [
         MenuAct.header(o.title),
         for (final e in o.choices.entries)
           MenuAct(e.value, () => (set ?? (v) => s.set(key, v))(e.key), checked: s.s(key) == e.key),
@@ -587,9 +588,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 640),
                 child: Row(children: [
-                  tool(Icons.auto_stories_outlined, modeNames[mode]!, () => choose('reader.mode', set: _setMode)),
-                  tool(Icons.fit_screen_outlined, webtoon ? 'Fit' : opt('reader.fit').choices[s.s('reader.fit')]!, webtoon ? null : () => choose('reader.fit')),
-                  tool(Icons.menu_book_outlined, _two(MediaQuery.sizeOf(context)) ? 'Two pages' : 'One page', webtoon ? null : () => choose('reader.double')),
+                  tool(Icons.auto_stories_outlined, modeNames[mode]!, (c) => choose(c, 'reader.mode', set: _setMode)),
+                  tool(Icons.fit_screen_outlined, webtoon ? 'Fit' : opt('reader.fit').choices[s.s('reader.fit')]!, webtoon ? null : (c) => choose(c, 'reader.fit')),
+                  tool(Icons.menu_book_outlined, _two(MediaQuery.sizeOf(context)) ? 'Two pages' : 'One page', webtoon ? null : (c) => choose(c, 'reader.double')),
                   tool(
                       switch (s.s('reader.orientation')) {
                         'portrait' => Icons.stay_current_portrait,
@@ -597,9 +598,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         _ => Icons.screen_rotation_outlined,
                       },
                       'Rotation',
-                      () => choose('reader.orientation'),
+                      (c) => choose(c, 'reader.orientation'),
                       on: s.s('reader.orientation') != 'auto'),
-                  tool(auto == null ? Icons.play_arrow : Icons.pause, auto == null ? 'Auto' : 'Stop', _toggleAuto, on: auto != null),
+                  tool(auto == null ? Icons.play_arrow : Icons.pause, auto == null ? 'Auto' : 'Stop', (_) => _toggleAuto(), on: auto != null),
                 ]),
               ),
             ]),

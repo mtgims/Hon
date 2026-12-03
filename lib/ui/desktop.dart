@@ -592,16 +592,21 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
   a?.run?.call();
 }
 
-/// Tablets: a menu next to what was touched, like an iPadOS context menu,
-/// instead of a sheet from the bottom of a large screen.
+/// Tablets and the iOS style: a menu that grows out of what was touched, like an
+/// iOS context menu, instead of a sheet from the bottom. [context] must be that
+/// control's (or [at] the touch), not the page's.
 Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<MenuAct> quick, List<MenuAct> rows) {
-  final Rect anchor;
+  var anchor = Rect.zero;
   if (at != null && at != Offset.zero) {
     anchor = at & Size.zero;
   } else {
     final b = context.findRenderObject() as RenderBox;
     anchor = b.localToGlobal(Offset.zero) & b.size;
   }
+  final screen = MediaQuery.sizeOf(context);
+  final whole = anchor.width > screen.width * .9 && anchor.height > screen.height * .6;
+  assert(!whole, 'A menu was opened with the context of a page; pass the tapped control\'s context.');
+  if (whole) anchor = screen.center(Offset.zero) & Size.zero;
   final animate = app.settings.b('theme.animations');
   return showGeneralDialog<MenuAct>(
     context: context,
@@ -609,11 +614,18 @@ Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<Me
     barrierDismissible: true,
     barrierLabel: 'Close menu',
     barrierColor: Colors.black38,
-    transitionDuration: animate ? const Duration(milliseconds: 160) : Duration.zero,
-    transitionBuilder: (c, a, _, child) => FadeTransition(
-      opacity: CurvedAnimation(parent: a, curve: Curves.easeOut),
-      child: ScaleTransition(scale: Tween(begin: .94, end: 1.0).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)), child: child),
-    ),
+    transitionDuration: animate ? const Duration(milliseconds: 200) : Duration.zero,
+    transitionBuilder: (c, a, _, child) {
+      final size = MediaQuery.sizeOf(c), from = anchor.center;
+      return FadeTransition(
+        opacity: CurvedAnimation(parent: a, curve: Curves.easeOut),
+        child: ScaleTransition(
+          alignment: Alignment(from.dx / size.width * 2 - 1, from.dy / size.height * 2 - 1),
+          scale: Tween(begin: .4, end: 1.0).animate(CurvedAnimation(parent: a, curve: Curves.easeOutCubic)),
+          child: child,
+        ),
+      );
+    },
     pageBuilder: (c, _, _) {
       final p = Palette(c), text = Theme.of(c).textTheme;
       Widget item(MenuAct i) => InkWell(
@@ -701,7 +713,8 @@ Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<Me
   );
 }
 
-/// Below the anchor if there's room, otherwise above, otherwise beside it.
+/// Below the anchor if there's room, otherwise above, otherwise beside it; lined
+/// up with the anchor's left edge, or its right edge in the right half.
 class _NextTo extends SingleChildLayoutDelegate {
   final Rect anchor;
   final EdgeInsets pad;
@@ -716,8 +729,9 @@ class _NextTo extends SingleChildLayoutDelegate {
     final a = anchor.shift(Offset(-pad.left, -pad.top));
     double clampX(double x) => x.clamp(m, math.max(m, size.width - child.width - m));
     double clampY(double y) => y.clamp(m, math.max(m, size.height - child.height - m));
-    if (a.bottom + gap + child.height <= size.height - m) return Offset(clampX(a.left), a.bottom + gap);
-    if (a.top - gap - child.height >= m) return Offset(clampX(a.left), a.top - gap - child.height);
+    final x = clampX(a.center.dx > size.width / 2 ? a.right - child.width : a.left);
+    if (a.bottom + gap + child.height <= size.height - m) return Offset(x, a.bottom + gap);
+    if (a.top - gap - child.height >= m) return Offset(x, a.top - gap - child.height);
     final right = a.right + gap + child.width <= size.width - m;
     return Offset(right ? a.right + gap : clampX(a.left - gap - child.width), clampY(a.top));
   }

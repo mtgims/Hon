@@ -376,7 +376,10 @@ class _ShellState extends State<Shell> {
               selectedIndex: idx < 0 ? bar.length : idx,
               onDestinationSelected: (i) {
                 if (i < bar.length) return nav.go(bar[i]);
-                showActions(context, [
+                // From More, the last of the bar's equal slots.
+                final b = context.findRenderObject() as RenderBox;
+                final slot = b.size.width / (bar.length + 1);
+                showActions(context, at: b.localToGlobal(Offset(b.size.width - slot / 2, 0)), [
                   for (final n in rest)
                     MenuAct(sections[n]!.$1, () => nav.go(n),
                         icon: n == nav.current ? _filled[n] : sections[n]!.$2,
