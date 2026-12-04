@@ -65,6 +65,14 @@ class Downloads extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Pages finish several times a second across downloads; the screens showing progress
+  // only need to hear about it a few times a second.
+  Timer? _progress;
+  void _progressed() => _progress ??= Timer(const Duration(milliseconds: 150), () {
+        _progress = null;
+        notifyListeners();
+      });
+
   DlTask? taskFor(Gallery g) =>
       tasks.where((t) => t.gallery.key == g.key).firstOrNull;
 
@@ -210,7 +218,7 @@ class Downloads extends ChangeNotifier {
           try {
             await _page(src, g, i, dir);
             t.done++;
-            notifyListeners();
+            _progressed();
           } catch (e) {
             failure ??= e;
           }

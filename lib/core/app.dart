@@ -44,18 +44,35 @@ class History extends ChangeNotifier {
     }
   }
 
-  void _save() {
+  void _save({bool notify = true}) {
     file.schedule(() => [
           for (final e in entries.values)
             {'gallery': e.gallery.toJson(), 'page': e.page, 'at': e.at.toIso8601String()}
         ]);
-    notifyListeners();
+    if (notify) notifyListeners();
   }
 
-  void record(Gallery g, int page) {
+  /// [quiet]: a page turn in the reader. It is kept and saved, but screens only hear of it
+  /// at [settle], so turning a page doesn't rebuild everything that shows progress.
+  void record(Gallery g, int page, {bool quiet = false}) {
     if (!settings.b('priv.history')) return;
+    final known = entries.containsKey(g.key);
     entries[g.key] = HistoryEntry(g, page, DateTime.now());
-    _save();
+    if (quiet && known) {
+      _quiet = true;
+      _save(notify: false);
+    } else {
+      _save();
+    }
+  }
+
+  bool _quiet = false;
+
+  /// Tells listeners about quiet page turns.
+  void settle() {
+    if (!_quiet) return;
+    _quiet = false;
+    notifyListeners();
   }
 
   HistoryEntry? remove(String key) {

@@ -793,9 +793,9 @@ class _Readable extends StatelessWidget {
   final List<Widget> children;
   const _Readable({required this.desk, required this.children});
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+  Widget build(BuildContext context) => WidthBuilder(builder: (context, width) {
         final pad = desk ? 28.0 : 16.0;
-        final side = ((box.maxWidth - 900) / 2).clamp(pad, double.infinity);
+        final side = ((width - 900) / 2).clamp(pad, double.infinity);
         return ListView(padding: EdgeInsets.fromLTRB(side, pad, side, pad), children: children);
       });
 }

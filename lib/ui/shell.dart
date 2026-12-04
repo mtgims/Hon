@@ -332,7 +332,7 @@ class _ShellState extends State<Shell> {
     }
     if (iosStyle(context)) {
       return Scaffold(
-        body: NotificationListener<UserScrollNotification>(
+        body: NotificationListener<ScrollNotification>(
           onNotification: barsFollowScroll,
           child: _shortPagesShowBars(_body()),
         ),
@@ -349,7 +349,7 @@ class _ShellState extends State<Shell> {
     final rest = order.skip(bar.length).toList();
     final idx = bar.indexOf(nav.current);
     return Scaffold(
-      body: NotificationListener<UserScrollNotification>(
+      body: NotificationListener<ScrollNotification>(
         onNotification: barsFollowScroll,
         child: _shortPagesShowBars(_body()),
       ),

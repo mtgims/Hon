@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/downloads.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
@@ -76,6 +78,13 @@ class ChapterSource extends Source {
   Uri webUrl(Gallery g) => Uri.parse('http://127.0.0.1:9/');
   @override
   Gallery? parseLink(String text) => null;
+}
+
+class LongSource extends ChapterSource {
+  final Gallery series;
+  LongSource(this.series);
+  @override
+  Future<Gallery> detail(Gallery g) async => g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter));
 }
 
 Gallery g(int i) => Gallery(source: 'none', id: '$i', title: 'Gallery $i', pages: 9, tags: [Tag.parse('tag:glasses')]);
@@ -719,6 +728,36 @@ void main() {
     });
   });
 
+  testWidgets('the bottom bar moves with the finger, without animating under it, and settles when it lifts', (t) async {
+    await start(t);
+    app.settings.nav = ['settings', 'library'];
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    openSettings('Appearance');
+    await t.pumpAndSettle();
+    double bar() => t.getSize(find.byType(HidingBar)).height;
+    final list = find.byType(SingleChildScrollView).last;
+    final pos = Scrollable.of(t.element(find.descendant(of: list, matching: find.byType(Column)).first)).position;
+    final full = bar();
+    final g = await t.startGesture(t.getCenter(list));
+    await g.moveBy(const Offset(0, -30)); // past the touch slop
+    await t.pump();
+    final (h0, p0) = (bar(), pos.pixels);
+    expect(h0, lessThan(full));
+    await g.moveBy(const Offset(0, -12));
+    await t.pump();
+    expect(pos.pixels - p0, closeTo(12, .01));
+    expect(bar(), closeTo(h0 - 12, .01), reason: 'in step with the list');
+    // An animation would move it between touch events, in frames where the list stands still.
+    final h1 = bar();
+    await t.pump(const Duration(milliseconds: 16));
+    expect(bar(), h1);
+    await g.up();
+    await t.pumpAndSettle();
+    expect(bar(), anyOf(0, full), reason: 'never left halfway');
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('going back from a page brings the bars back, even to a list too short to scroll', (t) async {
     await start(t);
     app.settings.set('ui.hideBars', true);
@@ -805,6 +844,76 @@ void main() {
         await t.pumpWidget(const SizedBox());
       });
     }
+
+    testWidgets('the download button only offers chapters that are not saved or queued', (t) async {
+      await start(t, size: const Size(375, 834));
+      app.sources['ch'] = ChapterSource();
+      final s = ChapterSource.series;
+      app.downloads.setPaused(true);
+      await t.pumpWidget(MaterialApp(home: DetailScreen(Gallery(source: 'ch', id: 's', title: 'A long running series', kind: 'series'))));
+      await settle(t);
+      expect(find.byTooltip('Download all chapters'), findsOneWidget);
+      app.downloads.tasks.addAll([for (final c in s.chapters.skip(1)) DlTask(s.chapterOf(c), DlStatus.paused)]);
+      app.downloads.setPaused(true);
+      await settle(t);
+      expect(find.byTooltip('Download 1 chapter'), findsOneWidget);
+      app.downloads.tasks.add(DlTask(s.chapterOf(s.chapters.first), DlStatus.paused));
+      app.downloads.setPaused(true);
+      await settle(t);
+      expect(find.byTooltip(RegExp('^Download ')), findsNothing, reason: 'everything is already on its way');
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the end of the page scrolls out from under the floating buttons', (t) async {
+      await start(t, size: const Size(375, 834));
+      app.sources['ch'] = ChapterSource();
+      await t.pumpWidget(MaterialApp(home: DetailScreen(Gallery(source: 'ch', id: 's', title: 'A long running series', kind: 'series'))));
+      await settle(t);
+      final list = find.byType(CustomScrollView);
+      expect(t.getBottomLeft(list).dy, 834, reason: 'the page runs under the buttons, with no strip behind them');
+      await t.drag(list, const Offset(0, -5000));
+      await settle(t);
+      final buttons = t.getTopLeft(find.byType(FilledButton).last).dy;
+      final last = find.descendant(of: list, matching: find.byType(Text)).evaluate().map((e) => t.getBottomLeft(find.byWidget(e.widget)).dy);
+      expect(last.reduce(max), lessThan(buttons));
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a long series builds only the chapters on screen', (t) async {
+      await start(t, size: const Size(375, 834));
+      final long = Gallery(source: 'ch', id: 's', title: 'Very long', kind: 'series', chapters: [
+        for (var i = 1; i <= 600; i++) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 20),
+      ]);
+      app.sources['ch'] = LongSource(long);
+      await t.pumpWidget(MaterialApp(home: DetailScreen(Gallery(source: 'ch', id: 's', title: 'Very long', kind: 'series'))));
+      await settle(t);
+      expect(find.textContaining('Chapters (600)'), findsOneWidget);
+      final built = find.textContaining(RegExp(r'^Chapter \d+$')).evaluate().length;
+      expect(built, inInclusiveRange(1, 40), reason: 'rows off screen are not built');
+      // Newest first: chapter 1 is the last row, with the rest of the page below it.
+      await t.scrollUntilVisible(find.text('Chapter 1'), 2000, scrollable: find.byType(Scrollable).last);
+      expect(find.textContaining(RegExp(r'^Chapter \d+$')).evaluate().length, inInclusiveRange(1, 40));
+      await t.scrollUntilVisible(find.text('Information'), 300, scrollable: find.byType(Scrollable).last);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('page turns reach history listeners once the reader closes', (t) async {
+      await start(t);
+      var heard = 0;
+      void count() => heard++;
+      app.history.addListener(count);
+      addTearDown(() => app.history.removeListener(count));
+      final g = Gallery(source: 'none', id: 'q', title: 'Q', pages: 9);
+      app.history.record(g, 0, quiet: true);
+      expect(heard, 1, reason: 'a new entry changes the order, so it is heard at once');
+      app.history.record(g, 1, quiet: true);
+      app.history.record(g, 2, quiet: true);
+      expect((heard, app.history.entries[g.key]!.page), (1, 2));
+      app.history.settle();
+      app.history.settle();
+      expect(heard, 2);
+    });
 
     testWidgets('the last page offers the next chapter', (t) async {
       await start(t);

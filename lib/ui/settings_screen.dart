@@ -390,9 +390,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.settings, settingsCategory]),
-        builder: (context, _) => LayoutBuilder(builder: (context, box) {
+        builder: (context, _) => WidthBuilder(builder: (context, width) {
           final p = Palette(context), desk = isDesktop(context);
-          final two = desk ? box.maxWidth > 720 : touchColumns(context, box.maxWidth, min: 800);
+          final two = desk ? width > 720 : touchColumns(context, width, min: 800);
           final current = _all.where((c) => c.name == settingsCategory.value).firstOrNull;
           final pad = EdgeInsets.all(desk ? 28 : 16);
           // The list keeps its place while a page is open; pages start at the top.

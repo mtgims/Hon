@@ -139,13 +139,13 @@ class Pane extends StatelessWidget {
       mode: _mode(context),
       title: title,
       subtitle: subtitle,
-      child: LayoutBuilder(
-      builder: (_, box) => _Narrow(
-          value: box.maxWidth < 820,
+      child: WidthBuilder(
+      builder: (_, width) => _Narrow(
+          value: width < 820,
           child: Builder(
               builder: (c) => header == null || isDesktop(c)
-                  ? _build(c, box.maxWidth, null)
-                  : _Linked(header: header!, builder: (c, link) => _build(c, box.maxWidth, link))))));
+                  ? _build(c, width, null)
+                  : _Linked(header: header!, builder: (c, link) => _build(c, width, link))))));
 
   Widget _build(BuildContext context, double width, _Link? link) {
     final p = Palette(context), text = Theme.of(context).textTheme;
@@ -324,10 +324,11 @@ class _LargeTitleState extends State<_LargeTitle> {
                 : NotificationListener<ScrollUpdateNotification>(
                     onNotification: (n) {
                       if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                        // Only on a list that still scrolls past that point once the title has
-                        // given it its room; else the list fit, went back up, and the title came
-                        // back, so a page a little too tall never showed its end.
-                        final small = n.metrics.pixels > 12 && (_small || n.metrics.maxScrollExtent > _titleHeight + 24);
+                        // Only on a list that still scrolls past that point once the title and
+                        // the bars have given it their room; else the list fit, went back up, and
+                        // the title came back, so a page a little too tall never showed its end.
+                        final over = n.metrics.maxScrollExtent + _barsGiven - _barsGained;
+                        final small = n.metrics.pixels > 12 && (_small || over > _titleHeight + 24);
                         if (small != _small) setState(() => _small = small);
                       }
                       return false;
@@ -1224,8 +1225,69 @@ class _SelectionScopeState extends State<SelectionScope> {
 /// Bumped when the current section is tapped again; visible lists go to the top.
 final topSignal = ValueNotifier<int>(0);
 
-/// Touch: false while the user scrolls down, so bars get out of the way.
-final barsShown = ValueNotifier<bool>(true);
+/// A [LayoutBuilder] for layouts that only depend on the width. A page's height changes
+/// every frame while the bars fold away, and a LayoutBuilder rebuilt the whole page each time.
+class WidthBuilder extends StatelessWidget {
+  final Widget Function(BuildContext context, double width) builder;
+  const WidthBuilder({super.key, required this.builder});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (_, box) => _ByWidth(box.maxWidth, builder));
+}
+
+class _ByWidth extends StatefulWidget {
+  final double width;
+  final Widget Function(BuildContext, double) builder;
+  const _ByWidth(this.width, this.builder);
+  @override
+  State<_ByWidth> createState() => _ByWidthState();
+}
+
+class _ByWidthState extends State<_ByWidth> {
+  Widget? _built;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _built = null;
+  }
+
+  @override
+  void didUpdateWidget(_ByWidth old) {
+    super.didUpdateWidget(old);
+    if (old.width != widget.width || old.builder != widget.builder) _built = null;
+  }
+
+  // The same widget back tells Flutter nothing below changed.
+  @override
+  Widget build(BuildContext context) => _built ??= widget.builder(context, widget.width);
+}
+
+/// Touch: how far the bottom bars have folded away, 0 to 1. Scrolling moves them with the
+/// finger; setting [value] slides them fully in or out on their own.
+class BarsState extends ChangeNotifier {
+  double _hidden = 0;
+  double get hidden => _hidden;
+
+  /// Whether the last change should animate. A bar animating under a moving finger draws
+  /// frames between touch events, and the list visibly stalls on those.
+  bool animated = true;
+
+  /// True only when the bars are all the way in.
+  bool get value => _hidden == 0;
+  set value(bool shown) => _set(shown ? 0 : 1, true);
+
+  void follow(double hidden) => _set(hidden, false);
+
+  void _set(double h, bool animate) {
+    h = h.clamp(0.0, 1.0);
+    if (h == _hidden) return;
+    _hidden = h;
+    animated = animate;
+    notifyListeners();
+  }
+}
+
+final barsShown = BarsState();
 
 /// Brings the bars back. Safe to call while building, when it waits a frame.
 void showBars() {
@@ -1306,16 +1368,41 @@ class ShowBarsOnNavigation extends NavigatorObserver {
 bool onScreen(BuildContext? c) => c != null && c.mounted && TickerMode.valuesOf(c).enabled;
 
 /// Full heights of the hiding bars on screen: what a page gains when they go.
-final _barHeights = <Object, double>{};
+final _barHeights = <_HidingBarState, double>{};
 
-/// Touch: bars go while the finger scrolls down and come back when it scrolls up. Only on a
-/// page that still scrolls once they're gone: hiding them on one just a little too tall
-/// let it fit, which brought them back, so its end could never be reached.
-bool barsFollowScroll(UserScrollNotification n) {
-  if (!onScreen(n.context) || n.metrics.axis != Axis.vertical || n.metrics.maxScrollExtent <= 0) return false;
-  final gained = _barHeights.values.fold(0.0, (a, b) => a + b);
-  if (n.direction == ScrollDirection.reverse && n.metrics.maxScrollExtent > gained) barsShown.value = false;
-  if (n.direction == ScrollDirection.forward) barsShown.value = true;
+/// What all the hiding bars give a page when they're gone, and what they give it now.
+double get _barsGained => _barHeights.values.fold(0.0, (a, b) => a + b);
+double get _barsGiven => _barHeights.entries
+    .fold(0.0, (a, e) => a + e.value * (e.key.widget.top ? (barsShown.hidden > 0 ? 1 : 0) : barsShown.hidden));
+
+var _userScrolling = false;
+
+/// Touch: the bottom bars fold away as the finger scrolls down and come back as it scrolls
+/// up, in step with the list; a scroll that stops halfway settles them. Only on a page that
+/// still scrolls once they're gone: hiding them on one just a little too tall let it fit,
+/// which brought them back, so its end could never be reached.
+bool barsFollowScroll(ScrollNotification n) {
+  if (!onScreen(n.context) || n.metrics.axis != Axis.vertical || !app.settings.b('ui.hideBars')) return false;
+  switch (n) {
+    case UserScrollNotification():
+      // Covers the fling after the finger lifts; a scroll the app starts stays idle.
+      _userScrolling = n.direction != ScrollDirection.idle;
+    case ScrollEndNotification():
+      final h = barsShown.hidden;
+      if (h > 0 && h < 1) barsShown.value = h < .5;
+    case ScrollUpdateNotification(:final scrollDelta?) when _userScrolling || n.dragDetails != null:
+      final bottom = _barHeights.entries.where((e) => !e.key.widget.top).fold(0.0, (a, e) => a + e.value);
+      if (bottom <= 0) return false;
+      final m = n.metrics;
+      if (m.pixels <= m.minScrollExtent) {
+        barsShown.follow(0);
+      } else if (m.pixels > m.maxScrollExtent && scrollDelta < 0) {
+        // Springing back from past the end isn't scrolling up.
+      } else if (scrollDelta < 0 || m.maxScrollExtent + _barsGiven > _barsGained) {
+        barsShown.follow(barsShown.hidden + scrollDelta / bottom);
+      }
+    default:
+  }
   return false;
 }
 
@@ -1341,15 +1428,20 @@ class _HidingBarState extends State<HidingBar> {
     if (!TickerMode.valuesOf(context).enabled) _barHeights.remove(this);
     return ListenableBuilder(
       listenable: Listenable.merge([barsShown, app.settings]),
-      builder: (context, child) => ClipRect(
-        child: AnimatedAlign(
-          duration: app.settings.b('theme.animations') ? const Duration(milliseconds: 180) : Duration.zero,
-          curve: Curves.easeOut,
-          alignment: widget.top ? Alignment.bottomCenter : Alignment.topCenter,
-          heightFactor: barsShown.value || !app.settings.b('ui.hideBars') ? 1 : 0,
-          child: child,
-        ),
-      ),
+      builder: (context, child) {
+        final s = app.settings, h = barsShown.hidden;
+        // A top bar can't follow the finger: the list under it would move twice as fast.
+        final factor = !s.b('ui.hideBars') ? 1.0 : (widget.top ? (h == 0 ? 1.0 : 0.0) : 1 - h);
+        return ClipRect(
+          child: AnimatedAlign(
+            duration: s.b('theme.animations') && (widget.top || barsShown.animated) ? const Duration(milliseconds: 180) : Duration.zero,
+            curve: Curves.easeOut,
+            alignment: widget.top ? Alignment.bottomCenter : Alignment.topCenter,
+            heightFactor: factor,
+            child: child,
+          ),
+        );
+      },
       child: _Measured((h) {
         if (mounted && TickerMode.valuesOf(context).enabled) _barHeights[this] = h;
       }, widget.child),

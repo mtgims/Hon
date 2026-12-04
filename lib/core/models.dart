@@ -120,16 +120,26 @@ class Gallery {
   bool get isSeries => kind == 'series';
 
   /// The series as [c]'s chapter, ready to read or download.
-  Gallery chapterOf(Chapter c) => Gallery.fromJson({
-        ...toJson(),
-        'kind': 'gallery',
-        'chapters': null,
-        'pages': c.pages,
-        'posted': (c.posted ?? posted)?.toIso8601String(),
-        'chapter': c.id,
-        'chapterTitle': c.label,
-        'chapterNumber': c.number,
-      });
+  Gallery chapterOf(Chapter c) => Gallery(
+        source: source,
+        id: id,
+        title: title,
+        titleAlt: titleAlt,
+        category: category,
+        uploader: uploader,
+        thumb: thumb,
+        url: url,
+        description: description,
+        pages: c.pages,
+        favorites: favorites,
+        rating: rating,
+        posted: c.posted ?? posted,
+        tags: [...tags],
+        accountBlacklisted: accountBlacklisted,
+        chapter: c.id,
+        chapterTitle: c.label,
+        chapterNumber: c.number,
+      );
 
   /// A chapter's series, without the chapter.
   Gallery get series => Gallery.fromJson({

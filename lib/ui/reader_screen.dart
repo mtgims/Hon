@@ -140,13 +140,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
     pager?.dispose();
     scroll.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    // After the tree is torn down: listeners rebuild.
+    scheduleMicrotask(app.history.settle);
     super.dispose();
   }
 
   void _setPage(int p) {
     if (p == page || p < 0 || p >= count) return;
     setState(() => page = p);
-    app.history.record(widget.gallery, p);
+    app.history.record(widget.gallery, p, quiet: true);
     _preload();
   }
 

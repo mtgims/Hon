@@ -50,9 +50,9 @@ class _LicensesPageState extends State<LicensesPage> {
   @override
   Widget build(BuildContext context) => FutureBuilder<List<LicensePackage>>(
         future: _load,
-        builder: (context, snap) => LayoutBuilder(builder: (context, box) {
+        builder: (context, snap) => WidthBuilder(builder: (context, width) {
           final all = snap.data;
-          final desk = isDesktop(context), two = desk && box.maxWidth > 720;
+          final desk = isDesktop(context), two = desk && width > 720;
           final subtitle = all == null ? null : '${all.length} packages';
           if (all == null) {
             return Pane(

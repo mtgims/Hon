@@ -192,14 +192,29 @@ class Library extends ChangeNotifier {
   }
 
   /// A CBZ is one file: its details are the info.json inside, so it can be moved alone.
+  // What each archive held when it was last read, so a scan (one after every finished
+  // download) only opens archives that changed.
+  final _summaries = <String, ({int size, DateTime modified, ArchiveSummary? sum})>{};
+
   Future<LibraryItem> _archive(File f) async {
     final src = f.path;
+    final stat = await f.stat();
+    final known = _summaries[src];
+    if (known != null && known.size == stat.size && known.modified == stat.modified) {
+      return _fromSummary(f, known.sum, stat.modified, tidy: false);
+    }
     ArchiveSummary? sum;
     try {
       sum = await _inIsolate(archiveSummary, src);
     } on Object {
       sum = null; // unreadable archive: still listed, by its name
     }
+    _summaries[src] = (size: stat.size, modified: stat.modified, sum: sum);
+    return _fromSummary(f, sum, stat.modified);
+  }
+
+  Future<LibraryItem> _fromSummary(File f, ArchiveSummary? sum, DateTime modified, {bool tidy = true}) async {
+    final src = f.path;
     Gallery? g;
     if (sum?.info case final inside?) {
       try {
@@ -209,9 +224,9 @@ class Library extends ChangeNotifier {
       }
     }
     if (g != null) {
-      await _tidy(src, g, sum!.first);
+      if (tidy) await _tidy(src, g, sum!.first);
       if (g.isSeries) g.kind = 'gallery';
-      return LibraryItem(g, src, (await f.stat()).modified, first: sum.first);
+      return LibraryItem(g, src, modified, first: sum!.first);
     }
     // Older downloads kept the details beside the archive.
     return _item(src, File('$src.json'), p.basenameWithoutExtension(src), 0, f, first: sum?.first);

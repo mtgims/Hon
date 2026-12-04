@@ -1,3 +1,4 @@
+import 'dart:math';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -105,7 +106,14 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   /// A series downloads every chapter not saved yet.
-  String get _downloadLabel => !g.isSeries ? 'Download' : item == null ? 'Download all chapters' : 'Download new chapters';
+  String get _downloadLabel {
+    if (!g.isSeries) return 'Download';
+    final n = missingChapters(g), all = n == chaptersOf(g).length;
+    return item == null && all ? 'Download all chapters' : 'Download $n ${item == null ? '' : 'new '}${n == 1 ? 'chapter' : 'chapters'}';
+  }
+
+  /// A series whose chapters are all saved or queued has nothing left to download.
+  bool get _allThere => g.isSeries && missingChapters(g) == 0;
 
   Future<void> _favorite() async {
     try {
@@ -130,12 +138,13 @@ class _DetailScreenState extends State<DetailScreen> {
   Widget _download() => ListenableBuilder(
         listenable: Listenable.merge([app.downloads, app.library]),
         builder: (context, _) {
-          if (item != null && !(g.isSeries && src != null)) {
+          if (item != null && !(g.isSeries && src != null && !_allThere)) {
             return OutlinedButton.icon(
                 icon: Icon(Icons.delete_outline, size: 18, color: Palette(context).s.error), label: const Text('Delete from disk'), onPressed: _delete);
           }
           if (src == null) return const SizedBox();
           final t = app.downloads.taskFor(g);
+          if (t == null && _allThere) return const SizedBox();
           if (t != null && t.status != DlStatus.failed && t.status != DlStatus.done) {
             return OutlinedButton.icon(
               icon: const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -159,7 +168,7 @@ class _DetailScreenState extends State<DetailScreen> {
         ]),
       );
 
-  Widget _touch(BuildContext context, Widget info, Widget coverImg, int progress) {
+  Widget _touch(BuildContext context, _Content info, Widget coverImg, int progress) {
     final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
     final it = item, style = s.s('detail.cover'), readable = canRead(g, it);
     final cover = Semantics(
@@ -207,7 +216,7 @@ class _DetailScreenState extends State<DetailScreen> {
               onPressed: readable ? _read : null,
             );
             final more = [
-              if (it != null && g.isSeries && src != null && !busy)
+              if (it != null && g.isSeries && src != null && !busy && !_allThere)
                 _BarButton(const Icon(Icons.download), _downloadLabel, () => queueDownloads(context, [g]), short: stacked ? 'New' : null),
               if (it != null)
                 Builder(
@@ -215,7 +224,7 @@ class _DetailScreenState extends State<DetailScreen> {
                           const MenuAct.header('Saved on this device'),
                           MenuAct('Delete from disk', _delete, icon: Icons.delete_outline, danger: true),
                         ]), short: stacked ? 'Saved' : null))
-              else if (src != null)
+              else if (src != null && (busy || !_allThere))
                 busy
                     ? _BarButton(
                         Stack(alignment: Alignment.center, children: [
@@ -285,15 +294,15 @@ class _DetailScreenState extends State<DetailScreen> {
         const SizedBox(width: 4),
       ],
     );
-    Widget scroller(Widget child, EdgeInsets padding) => RefreshIndicator(
+    Widget scroller(List<Widget> head, EdgeInsets padding, {required double maxWidth, bool center = true}) => RefreshIndicator(
           onRefresh: _load,
-          child: SingleChildScrollView(controller: _scroll, physics: const AlwaysScrollableScrollPhysics(), padding: padding, child: child),
+          child: info(head, padding: padding, maxWidth: maxWidth, center: center, controller: _scroll, physics: const AlwaysScrollableScrollPhysics()),
         );
 
-    return LayoutBuilder(builder: (context, box) {
+    return WidthBuilder(builder: (context, width) {
       // Tablets: cover and buttons stay put on the left while the details scroll.
-      if (style != 'none' && touchColumns(context, box.maxWidth)) {
-        final side = (box.maxWidth * .34).clamp(250.0, 380.0);
+      if (style != 'none' && touchColumns(context, width)) {
+        final side = (width * .34).clamp(250.0, 380.0);
         return Scaffold(
           appBar: appBar,
           body: SafeArea(
@@ -301,31 +310,21 @@ class _DetailScreenState extends State<DetailScreen> {
             child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SizedBox(
                 width: side,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 8, 20),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Center(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: box.maxHeight * .58), child: cover)),
-                    const SizedBox(height: 16),
-                    ?resume,
-                    bar(stacked: true),
-                  ]),
+                child: LayoutBuilder(
+                  builder: (context, column) => SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 8, 20),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Center(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: column.maxHeight * .58), child: cover)),
+                      const SizedBox(height: 16),
+                      ?resume,
+                      bar(stacked: true),
+                    ]),
+                  ),
                 ),
               ),
               Expanded(
-                child: scroller(
-                  Align(
-                    alignment: Alignment.topLeft,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 820),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        titles(large: true),
-                        const SizedBox(height: 20),
-                        info,
-                      ]),
-                    ),
-                  ),
-                  const EdgeInsets.fromLTRB(16, 4, 20, 20),
-                ),
+                child: scroller([titles(large: true), const SizedBox(height: 20)], const EdgeInsets.fromLTRB(16, 4, 20, 20),
+                    maxWidth: 820, center: false),
               ),
             ]),
           ),
@@ -334,10 +333,12 @@ class _DetailScreenState extends State<DetailScreen> {
       final below = s.b('detail.bar');
       return Scaffold(
         appBar: appBar,
+        // The buttons float over the page: a strip behind them cut the chapter list off.
+        extendBody: below,
         bottomNavigationBar: !below
             ? null
             : Material(
-                color: p.page,
+                type: MaterialType.transparency,
                 child: SafeArea(
                   top: false,
                   child: Center(
@@ -350,10 +351,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 ),
               ),
         body: scroller(
-          Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          [
                 if (style == 'side')
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     ConstrainedBox(constraints: const BoxConstraints(maxWidth: 124, maxHeight: 200), child: cover),
@@ -370,11 +368,9 @@ class _DetailScreenState extends State<DetailScreen> {
                 const SizedBox(height: 16),
                 ?resume,
                 if (!below) ...[bar(), const SizedBox(height: 16)],
-                info,
-              ]),
-            ),
-          ),
+          ],
           const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          maxWidth: 760,
         ),
       );
     });
@@ -436,7 +432,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
     Widget chips(List<Tag> l) => Wrap(spacing: desk ? 6 : 8, runSpacing: desk ? 6 : 8, children: [for (final t in l) TagChip(t, g.source)]);
     final above = !desk && app.settings.s('detail.tagLabels') == 'above';
-    final info = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    final infoTop = <Widget>[
       if (desk) SelectableText(displayTitle(g), style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.25)),
       if (desk && g.titleAlt.isNotEmpty && g.titleAlt != displayTitle(g))
         Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(g.titleAlt, style: text.titleSmall?.copyWith(color: p.muted))),
@@ -456,7 +452,8 @@ class _DetailScreenState extends State<DetailScreen> {
           ]),
         ),
       if (g.description.isNotEmpty) Section(title: 'About', children: [_About(g.description)]),
-      if (g.isSeries) ChapterList(g),
+    ];
+    final infoBottom = <Widget>[
       if (groups.isNotEmpty)
         Section(
           title: 'Tags',
@@ -492,7 +489,27 @@ class _DetailScreenState extends State<DetailScreen> {
         if (g.posted != null && g.posted!.year > 2000) _info(context, 'Posted', g.posted!.toIso8601String().substring(0, 10)),
         if (it != null) _info(context, 'Saved in', it.path),
       ]),
-    ]);
+    ];
+
+    // Slivers, so a series' chapters are only built as they scroll into view.
+    Widget info(List<Widget> head, {required EdgeInsets padding, double maxWidth = double.infinity, bool center = true,
+            ScrollController? controller, ScrollPhysics? physics}) =>
+        WidthBuilder(builder: (context, width) {
+          final spare = width.isFinite ? max(0.0, width - padding.horizontal - maxWidth) : 0.0;
+          // Room to scroll the end out from under the floating buttons.
+          final under = MediaQuery.paddingOf(context).bottom;
+          return CustomScrollView(controller: controller, physics: physics, slivers: [
+            SliverPadding(
+              padding: padding.copyWith(
+                  left: padding.left + (center ? spare / 2 : 0), right: padding.right + (center ? spare / 2 : spare), bottom: padding.bottom + under),
+              sliver: SliverMainAxisGroup(slivers: [
+                SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...head, ...infoTop])),
+                if (g.isSeries) ChapterList(g),
+                SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: infoBottom)),
+              ]),
+            ),
+          ]);
+        });
 
     if (!desk) return _touch(context, info, coverImg, progress);
     return Pane(
@@ -529,23 +546,14 @@ class _DetailScreenState extends State<DetailScreen> {
                       ]),
                     ),
                   ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(28),
-                      child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 860), child: info)),
-                    ),
-                  ),
+                  Expanded(child: info(const [], padding: const EdgeInsets.all(28), maxWidth: 860, center: false)),
                 ])
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    Center(child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 340), child: coverImg)),
-                    const SizedBox(height: 16),
-                    Wrap(spacing: 8, runSpacing: 8, children: buttons),
-                    const SizedBox(height: 16),
-                    info,
-                  ]),
-                ),
+              : info([
+                  Center(child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 340), child: coverImg)),
+                  const SizedBox(height: 16),
+                  Wrap(spacing: 8, runSpacing: 8, children: buttons),
+                  const SizedBox(height: 16),
+                ], padding: const EdgeInsets.all(16)),
         ),
       ),
     );
@@ -672,3 +680,6 @@ class _AboutState extends State<_About> {
     );
   }
 }
+
+typedef _Content = Widget Function(List<Widget> head,
+    {required EdgeInsets padding, double maxWidth, bool center, ScrollController? controller, ScrollPhysics? physics});

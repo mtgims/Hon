@@ -230,8 +230,8 @@ class _SearchScreenState extends State<SearchScreen> {
       tab.source = shown.source = searchSource;
     }
     if (!desk) return _touch(context);
-    return LayoutBuilder(builder: (context, box) {
-      final panelFits = desk && box.maxWidth > 760;
+    return WidthBuilder(builder: (context, width) {
+      final panelFits = desk && width > 760;
       final panel = panelFits && s.b('search.panel');
       return Pane(
         title: 'Search',
