@@ -26,15 +26,15 @@ String displayTitle(Gallery g) =>
 
 /// Opens the reader above everything, resuming unless [page] is given.
 Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int? page}) async {
-  List<File>? files;
+  List<LocalPage>? pages;
   if (item != null) {
     try {
-      files = await app.library.pages(item);
+      pages = await app.library.pages(item);
     } catch (e) {
       if (context.mounted) toast(context, 'Could not open: $e');
       return;
     }
-    if (files.isEmpty) {
+    if (pages.isEmpty) {
       if (context.mounted) toast(context, 'No images found in this gallery');
       return;
     }
@@ -42,7 +42,7 @@ Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int
   if (!context.mounted) return;
   final start = page ?? (app.settings.b('reader.resume') ? app.history.entries[g.key]?.page ?? 0 : 0);
   await Navigator.of(context, rootNavigator: true)
-      .push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(g, files: files, start: start)));
+      .push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(g, pages: pages, start: start)));
 }
 
 void queueDownloads(BuildContext context, Iterable<Gallery> gs) {
@@ -230,10 +230,10 @@ class GalleryCover extends StatelessWidget {
     return ColoredBox(
       color: p.raised,
       child: it != null
-          ? FutureBuilder<File?>(
+          ? FutureBuilder<LocalPage?>(
               future: app.library.cover(it),
               builder: (_, f) => f.data != null
-                  ? img(FileImage(f.data!))
+                  ? img(pageImage(f.data!))
                   : f.connectionState == ConnectionState.done ? broken() : const SizedBox())
           : g.thumb.isEmpty ? broken() : img(AppImage.url(g.thumb)),
     );

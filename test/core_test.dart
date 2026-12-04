@@ -176,13 +176,13 @@ void main() {
       ..add(ArchiveFile.bytes('p10.png', [2]))
       ..add(ArchiveFile.bytes('p2.png', [3]));
     await File('${root.path}/c.cbz').writeAsBytes(ZipEncoder().encode(arc));
-    final l = Library(() => root.path, '${d.path}/cache');
+    final l = Library(() => root.path);
     await l.scan();
     expect(l.items.map((i) => i.gallery.title).toSet(), {'a', 'c'});
     final cbz = l.items.firstWhere((i) => i.isArchive);
     final pages = await l.pages(cbz);
     expect(pages.length, 3);
-    expect((await pages[1].readAsBytes()).single, 3); // natural order
+    expect((await pages[1].read()).single, 3); // natural order
     expect(await File('${d.path}/evil.png').exists(), isFalse);
     await l.delete(l.items.firstWhere((i) => !i.isArchive));
     expect(await File('${root.path}/a/notes.txt').exists(), isTrue);
@@ -214,7 +214,7 @@ void main() {
     File('${root.path}/bare.cbz').writeAsBytesSync(zip(null, [4]));
     File('${root.path}/bare.cbz.json').writeAsStringSync(Gallery(source: 'x', id: '3', title: 'Beside', pages: 2).encode());
 
-    final l = Library(() => root.path, '${d.path}/cache');
+    final l = Library(() => root.path);
     await l.scan();
     expect(l.items.map((i) => i.gallery.title).toSet(), {'Inside', 'Second', 'Beside'});
     expect(File('${root.path}/old.cbz.json').existsSync(), isFalse);
@@ -224,9 +224,74 @@ void main() {
     expect(File('${root.path}/bare.cbz.json').existsSync(), isTrue);
 
     final old = l.byKey['x:1']!;
-    expect(await (await l.cover(old))!.readAsBytes(), [1, 2], reason: 'page 1 in reading order, from inside');
-    expect(p.isWithin(root.path, (await l.cover(old))!.path), isFalse);
-    expect(await (await l.cover(l.byKey['x:3']!))!.readAsBytes(), [4]);
+    expect(await (await l.cover(old))!.read(), [1, 2], reason: 'page 1 in reading order, from inside');
+    expect(await l.cover(old), isA<ZipPage>());
+    expect(await (await l.cover(l.byKey['x:3']!))!.read(), [4]);
+    expect(await (await l.cover(l.byKey['x:2']!))!.read(), [7, 7], reason: 'a different cover beside it is still the cover');
     await d.delete(recursive: true);
+  });
+
+  test('library: archive pages are read from inside, whatever the entry is stored with', () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    final root = Directory('${d.path}/lib')..createSync();
+    final big = List.generate(200000, (i) => i % 7); // compresses, so it is deflated
+    final arc = Archive()
+      ..add(ArchiveFile.bytes('01.png', [1, 2, 3])..compression = CompressionType.none)
+      ..add(ArchiveFile.bytes('02.png', big))
+      ..add(ArchiveFile.bytes('03.png', big.reversed.toList())..compression = CompressionType.bzip2)
+      ..add(ArchiveFile.bytes('notes.txt', [0]));
+    // A prefix before the zip, as self-extracting archives have.
+    File('${root.path}/a.cbz').writeAsBytesSync([...List.filled(100, 0), ...ZipEncoder().encode(arc)]);
+    final l = Library(() => root.path);
+    await l.scan();
+    final pages = await l.pages(l.items.single);
+    expect(pages.map((x) => (x as ZipPage).name), ['01.png', '02.png', '03.png']);
+    expect((pages[1] as ZipPage).method, 8);
+    expect((pages[2] as ZipPage).method, 12);
+    expect(await pages[0].read(), [1, 2, 3]);
+    expect(await pages[1].read(), big);
+    expect(await pages[2].read(), big.reversed.toList());
+    expect(await l.cover(l.items.single), pages[0]);
+    expect(d.listSync(recursive: true).map((e) => p.relative(e.path, from: d.path)).toSet(), {'lib', 'lib/a.cbz'},
+        reason: 'nothing unpacked or copied');
+
+    // The archive is replaced: its pages are new ones, not equal to the old.
+    File('${root.path}/a.cbz').writeAsBytesSync(ZipEncoder().encode(Archive()..add(ArchiveFile.bytes('01.png', [9]))));
+    File('${root.path}/a.cbz').setLastModifiedSync(DateTime.now().add(const Duration(minutes: 1)));
+    final again = await l.pages(l.items.single);
+    expect(again.single, isNot(pages[0]));
+    expect(await again.single.read(), [9]);
+  });
+
+  test('library: damaged or locked archive pages fail as errors', () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    final src = '${d.path}/a.cbz';
+    File(src).writeAsBytesSync(ZipEncoder(password: 'x').encode(Archive()..add(ArchiveFile.bytes('1.png', [1, 2]))));
+    final locked = archivePages(src).single;
+    expect(() => readZipPage(locked), throwsFormatException);
+
+    File(src).writeAsBytesSync(ZipEncoder().encode(Archive()..add(ArchiveFile.bytes('1.png', [1, 2]))));
+    final page = archivePages(src).single;
+    final bytes = File(src).readAsBytesSync()..[page.header] = 0; // breaks the local header's signature
+    File(src).writeAsBytesSync(bytes);
+    expect(() => readZipPage(page), throwsFormatException);
+    final far = ZipPage(src, '1.png', header: 0, packed: 1 << 20, size: 2, method: 0, flags: 0, modified: 0);
+    File(src).writeAsBytesSync(ZipEncoder().encode(Archive()..add(ArchiveFile.bytes('1.png', [1, 2]))));
+    expect(() => readZipPage(far), throwsFormatException, reason: 'data past the end of the file');
+  });
+
+  test('the caches older versions filled with unpacked archives and covers are removed', () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    for (final x in ['unpacked/abc/00000.png', 'covers/def', 'images/keep']) {
+      File('${d.path}/$x')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([1]);
+    }
+    await Library.dropOldCaches(d.path);
+    await Library.dropOldCaches(d.path); // and again, with nothing there
+    expect(d.listSync().map((e) => p.basename(e.path)), ['images']);
   });
 }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -7,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/library.dart';
 import '../core/models.dart';
 import '../core/settings.dart';
 import '../sources/source.dart';
@@ -35,15 +35,15 @@ List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone
 
 class ReaderScreen extends StatefulWidget {
   final Gallery gallery;
-  final List<File>? files;
+  final List<LocalPage>? pages; // library pages; null reads from the source
   final int start;
-  const ReaderScreen(this.gallery, {super.key, this.files, this.start = 0});
+  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0});
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
 
 class _ReaderScreenState extends State<ReaderScreen> {
-  late final int count = widget.files?.length ?? widget.gallery.pages;
+  late final int count = widget.pages?.length ?? widget.gallery.pages;
   late int page = widget.start.clamp(0, count > 0 ? count - 1 : 0);
   bool menu = false, zoomed = false, edge = false, ctrl = false, madeFullscreen = false;
   DateTime lastWheel = DateTime(0);
@@ -71,8 +71,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   String get mode => app.settings.s('reader.mode');
   bool get webtoon => mode == 'webtoon';
 
-  ImageProvider image(int i) => widget.files != null
-      ? FileImage(widget.files![i])
+  ImageProvider image(int i) => widget.pages != null
+      ? pageImage(widget.pages![i])
       : AppImage('${widget.gallery.key}#$i',
           (attempt) => (app.sources[widget.gallery.source] ?? (throw SourceException('Source not installed')))
               .pageUrl(widget.gallery, i, attempt: attempt));
@@ -393,7 +393,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         label: '${i + 1}',
         onSize: (r) => _measured(i, r),
         onRetry: () => setState(() => retryTick[i] = (retryTick[i] ?? 0) + 1),
-        elsewhere: widget.files == null ? elsewhere(widget.gallery, app.sources) : const [],
+        elsewhere: widget.pages == null ? elsewhere(widget.gallery, app.sources) : const [],
         onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
             builder: (_) => ReaderScreen(galleryOn(widget.gallery, s), start: i))),
       );

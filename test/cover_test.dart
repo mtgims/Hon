@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:archive/archive_io.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/library.dart';
 import 'package:hon/ui/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -34,6 +37,22 @@ void main() {
       final tall = await png(600, 1800);
       expect(await decoded(BoxImage(tall, width: 300, height: 300, fit: BoxFit.cover)), const Size(300, 900));
       expect(await decoded(BoxImage(tall, width: 300, height: 300, fit: BoxFit.contain)), const Size(100, 300));
+    });
+  });
+
+  testWidgets('a page inside a CBZ is decoded from the archive, sized for its box', (t) async {
+    await t.runAsync(() async {
+      final d = await Directory.systemTemp.createTemp();
+      addTearDown(() => d.delete(recursive: true));
+      final src = '${d.path}/a.cbz';
+      File(src).writeAsBytesSync(ZipEncoder().encode(Archive()
+        ..add(ArchiveFile.bytes('1.png', (await png(600, 1800)).bytes))
+        ..add(ArchiveFile.bytes('2.png', [1, 2, 3]))));
+      final pages = archivePages(src);
+      expect(pageImage(pages[0]), isA<ZipPageImage>());
+      expect(await decoded(BoxImage(pageImage(pages[0]), width: 300, height: 300, fit: BoxFit.contain)), const Size(100, 300));
+      await expectLater(decoded(pageImage(pages[1])), throwsA(anything), reason: 'not an image: an error, not a hang');
+      expect(pageImage(FilePage(File(src))), isA<FileImage>());
     });
   });
 }

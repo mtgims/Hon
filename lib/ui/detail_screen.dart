@@ -1,4 +1,3 @@
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -380,9 +379,9 @@ class _DetailScreenState extends State<DetailScreen> {
     final coverImg = ClipRRect(
       borderRadius: BorderRadius.circular(app.settings.d('grid.radius')),
       child: it != null
-          ? FutureBuilder<File?>(
+          ? FutureBuilder<LocalPage?>(
               future: app.library.cover(it),
-              builder: (_, f) => f.data == null ? const SizedBox(height: 200) : sized(FileImage(f.data!)))
+              builder: (_, f) => f.data == null ? const SizedBox(height: 200) : sized(pageImage(f.data!)))
           : g.thumb.isEmpty
               ? Container(height: 200, color: p.raised, child: const Center(child: Icon(Icons.image_outlined)))
               : sized(AppImage.url(g.thumb)),

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/library.dart';
 import 'desktop.dart';
 
 /// Image fetched through the app's own client (proxy, cookies, disk cache).
@@ -76,6 +77,30 @@ class BoxImage extends ImageProvider<BoxImageKey> {
         });
     // ignore: invalid_use_of_protected_member
     return image.loadImage(key.inner, sized);
+  }
+}
+
+ImageProvider pageImage(LocalPage page) => switch (page) {
+      FilePage(:final file) => FileImage(file),
+      ZipPage() => ZipPageImage(page),
+    };
+
+/// A page decoded straight from inside its archive.
+class ZipPageImage extends ImageProvider<ZipPage> {
+  final ZipPage page;
+  const ZipPageImage(this.page);
+
+  @override
+  Future<ZipPage> obtainKey(ImageConfiguration c) => SynchronousFuture(page);
+
+  @override
+  ImageStreamCompleter loadImage(ZipPage key, ImageDecoderCallback decode) =>
+      MultiFrameImageStreamCompleter(codec: _load(key, decode), scale: 1, debugLabel: '$key');
+
+  static Future<ui.Codec> _load(ZipPage key, ImageDecoderCallback decode) async {
+    final bytes = await key.read();
+    if (bytes.isEmpty) throw StateError('$key is empty');
+    return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
   }
 }
 

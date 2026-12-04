@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
-import 'package:archive/archive_io.dart';
-import 'package:crypto/crypto.dart';
+import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
@@ -16,17 +16,55 @@ class LibraryItem {
   final Gallery gallery;
   final String path; // folder or .cbz/.zip
   final DateTime added;
-  LibraryItem(this.gallery, this.path, this.added);
+  final ZipPage? first; // an archive's page 1, found while scanning
+  LibraryItem(this.gallery, this.path, this.added, {this.first});
   bool get isArchive => FileSystemEntity.isFileSync(path);
   bool get managed => gallery.source != 'local';
+}
+
+/// A page read where it lies: a file in a folder, or an entry inside a CBZ.
+/// Nothing is unpacked or copied.
+sealed class LocalPage {
+  const LocalPage();
+  Future<Uint8List> read();
+}
+
+final class FilePage extends LocalPage {
+  final File file;
+  const FilePage(this.file);
+  @override
+  Future<Uint8List> read() => file.readAsBytes();
+}
+
+/// An image inside a zip, located from the central directory.
+@immutable
+final class ZipPage extends LocalPage {
+  final String archive, name;
+  final int header, packed, size, method, flags;
+  final int modified; // the archive's, so a replaced file isn't served from memory
+  const ZipPage(this.archive, this.name,
+      {required this.header, required this.packed, required this.size, required this.method, required this.flags, required this.modified});
+
+  @override
+  Future<Uint8List> read() {
+    final page = this;
+    return Isolate.run(() => readZipPage(page));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ZipPage && other.archive == archive && other.header == header && other.modified == modified;
+  @override
+  int get hashCode => Object.hash(archive, header, modified);
+  @override
+  String toString() => '$archive#$name';
 }
 
 /// The library *is* the folder on disk. Anything readable dropped into it
 /// (image folders, CBZ, ZIP) shows up; nothing is locked in a database.
 class Library extends ChangeNotifier {
   final String Function() root;
-  final String cacheDir;
-  Library(this.root, this.cacheDir);
+  Library(this.root);
 
   List<LibraryItem> items = [];
   Map<String, LibraryItem> byKey = {};
@@ -91,7 +129,7 @@ class Library extends ChangeNotifier {
     }
   }
 
-  Future<LibraryItem> _item(String path, File info, String name, int pages, FileSystemEntity e) async {
+  Future<LibraryItem> _item(String path, File info, String name, int pages, FileSystemEntity e, {ZipPage? first}) async {
     Gallery? g;
     try {
       g = Gallery.fromJson(jsonDecode(await info.readAsString()) as Map<String, dynamic>);
@@ -99,20 +137,20 @@ class Library extends ChangeNotifier {
       g = null;
     }
     g ??= Gallery(source: 'local', id: p.relative(path, from: root()), title: name, pages: pages);
-    return LibraryItem(g, path, (await e.stat()).modified);
+    return LibraryItem(g, path, (await e.stat()).modified, first: first);
   }
 
   /// A CBZ is one file: its details are the info.json inside, so it can be moved alone.
   Future<LibraryItem> _archive(File f) async {
     final src = f.path;
-    String? inside;
+    ArchiveSummary? sum;
     try {
-      inside = await _inIsolate(archiveInfo, src);
+      sum = await _inIsolate(archiveSummary, src);
     } on Object {
-      inside = null; // unreadable archive: still listed, by its name
+      sum = null; // unreadable archive: still listed, by its name
     }
     Gallery? g;
-    if (inside != null) {
+    if (sum?.info case final inside?) {
       try {
         g = Gallery.fromJson(jsonDecode(inside) as Map<String, dynamic>);
       } on Exception {
@@ -120,16 +158,16 @@ class Library extends ChangeNotifier {
       }
     }
     if (g != null) {
-      await _tidy(src, g);
-      return LibraryItem(g, src, (await f.stat()).modified);
+      await _tidy(src, g, sum!.first);
+      return LibraryItem(g, src, (await f.stat()).modified, first: sum.first);
     }
     // Older downloads kept the details beside the archive.
-    return _item(src, File('$src.json'), p.basenameWithoutExtension(src), 0, f);
+    return _item(src, File('$src.json'), p.basenameWithoutExtension(src), 0, f, first: sum?.first);
   }
 
   /// Older versions wrote copies beside each CBZ: name.cbz.json (the same details as the
   /// info.json inside) and name.cbz.cover (page 1). Only removed when they are exactly that.
-  Future<void> _tidy(String src, Gallery inside) async {
+  Future<void> _tidy(String src, Gallery inside, ZipPage? first) async {
     try {
       final json = File('$src.json');
       if (await json.exists()) {
@@ -137,62 +175,31 @@ class Library extends ChangeNotifier {
         if (beside.key == inside.key) await json.delete();
       }
       final cover = File('$src.cover');
-      if (await cover.exists() && await cover.length() < 64 * 1024 * 1024) {
-        final page1 = await _inIsolate(archiveFirstImage, src);
+      if (first != null && await cover.exists() && await cover.length() == first.size) {
+        final page1 = await first.read();
         final bytes = await cover.readAsBytes();
-        if (page1 != null && listEquals(page1, bytes)) await cover.delete();
+        if (listEquals(page1, bytes)) await cover.delete();
       }
     } on Object {
       // Leave anything that can't be checked.
     }
   }
 
-  /// Page files in reading order; archives are unpacked to the cache once.
-  Future<List<File>> pages(LibraryItem it) async {
-    final Directory dir;
-    if (it.isArchive) {
-      dir = Directory(p.join(cacheDir, 'unpacked', sha1.convert(utf8.encode(it.path)).toString()));
-      final stamp = File(p.join(dir.path, '.source'));
-      final want = '${it.path}|${(await File(it.path).stat()).modified}';
-      if (!await stamp.exists() || await stamp.readAsString() != want) {
-        if (await dir.exists()) await dir.delete(recursive: true);
-        await dir.create(recursive: true);
-        final src = it.path, dst = dir.path;
-        await Isolate.run(() => unpackImages(src, dst));
-        await stamp.writeAsString(want);
-      }
-    } else {
-      dir = Directory(it.path);
-    }
+  /// Pages in reading order, read in place: an archive's are entries of the zip.
+  Future<List<LocalPage>> pages(LibraryItem it) async {
+    if (it.isArchive) return _inIsolate(archivePages, it.path);
     final files = [
-      await for (final e in dir.list()) if (e is File && isImage(e.path)) e
+      await for (final e in Directory(it.path).list()) if (e is File && isImage(e.path)) e
     ]..sort((a, b) => naturalCompare(p.basename(a.path), p.basename(b.path)));
-    return files;
+    return [for (final f in files) FilePage(f)];
   }
 
-  final _covers = <String, Future<File?>>{};
-
-  /// An archive's cover is its first page, copied out once into the app's cache.
-  Future<File?> cover(LibraryItem it) async {
+  /// Page 1. For an archive it was found while scanning, so nothing is opened again.
+  Future<LocalPage?> cover(LibraryItem it) async {
     if (!it.isArchive) return (await pages(it)).firstOrNull;
     final old = File('${it.path}.cover');
-    if (await old.exists()) return old;
-    final stamp = '${it.path}|${(await File(it.path).stat()).modified}';
-    return _covers[stamp] ??= () async {
-      final dst = File(p.join(cacheDir, 'covers', sha1.convert(utf8.encode(stamp)).toString()));
-      if (await dst.exists()) return dst;
-      final src = it.path;
-      final bytes = await _inIsolate(archiveFirstImage, src);
-      if (bytes == null) return null;
-      await dst.parent.create(recursive: true);
-      await File('${dst.path}.part').writeAsBytes(bytes);
-      await File('${dst.path}.part').rename(dst.path);
-      return dst;
-    }()
-        .catchError((Object _) {
-      _covers.remove(stamp);
-      return null;
-    });
+    if (await old.exists()) return FilePage(old);
+    return it.first;
   }
 
   Future<void> delete(LibraryItem it) async {
@@ -214,46 +221,118 @@ class Library extends ChangeNotifier {
     byKey.remove(it.gallery.key);
     notifyListeners();
   }
-}
 
-/// Writes images under generated names, so archive paths cannot escape [dst].
-void unpackImages(String src, String dst) {
-  final input = InputFileStream(src);
-  try {
-    final files = ZipDecoder().decodeStream(input).files
-        .where((f) => f.isFile && isImage(f.name))
-        .toList()
-      ..sort((a, b) => naturalCompare(a.name, b.name));
-    for (var i = 0; i < files.length; i++) {
-      File(p.join(dst, '${'$i'.padLeft(5, '0')}${p.extension(files[i].name).toLowerCase()}'))
-          .writeAsBytesSync(files[i].content);
+  /// Older versions unpacked every opened archive into the cache and copied its cover
+  /// out; pages are read from inside the archive now.
+  static Future<void> dropOldCaches(String cacheDir) async {
+    for (final d in ['unpacked', 'covers']) {
+      try {
+        await Directory(p.join(cacheDir, d)).delete(recursive: true);
+      } on FileSystemException {
+        // Not there, or busy: nothing reads it any more.
+      }
     }
-  } finally {
-    input.closeSync();
   }
 }
 
 // Top level, so the closure sent to the isolate can't pick up the Library.
 Future<T> _inIsolate<T>(T Function(String) f, String arg) => Isolate.run(() => f(arg));
 
-/// The info.json at the top of a CBZ, if it has one.
-String? archiveInfo(String src) {
+typedef ArchiveSummary = ({String? info, ZipPage? first});
+
+/// The info.json at the top of a CBZ, if it has one, and its first page.
+ArchiveSummary archiveSummary(String src) {
+  final (pages, info) = _index(src, info: true);
+  return (info: info, first: pages.firstOrNull);
+}
+
+/// A CBZ's images in reading order, from its central directory.
+List<ZipPage> archivePages(String src) => _index(src).$1;
+
+(List<ZipPage>, String?) _index(String src, {bool info = false}) {
+  final modified = File(src).lastModifiedSync().millisecondsSinceEpoch;
   final input = InputFileStream(src);
+  final pages = <ZipPage>[];
+  ZipPage? json;
   try {
-    final f = ZipDecoder().decodeStream(input).files.where((f) => f.isFile && f.name == 'info.json').firstOrNull;
-    return f == null ? null : utf8.decode(f.content);
+    for (final h in ZipDirectory().headers(input, files: false)) {
+      final name = h.filename;
+      if (name.endsWith('/')) continue;
+      final at = ZipPage(src, name,
+          header: h.localHeaderOffset,
+          packed: h.compressedSize,
+          size: h.uncompressedSize,
+          method: h.compressionMethod,
+          flags: h.generalPurposeBitFlag,
+          modified: modified);
+      if (isImage(name)) {
+        pages.add(at);
+      } else if (info && name == 'info.json') {
+        json = at;
+      }
+    }
   } finally {
     input.closeSync();
   }
+  pages.sort((a, b) => naturalCompare(a.name, b.name));
+  return (pages, json == null ? null : utf8.decode(readZipPage(json)));
 }
 
-/// A CBZ's first page in reading order, read without unpacking the rest.
-Uint8List? archiveFirstImage(String src) {
-  final input = InputFileStream(src);
+/// Pages bigger than this are refused rather than inflated.
+const maxPageBytes = 256 * 1024 * 1024;
+
+/// Reads one entry: stored and deflated ones directly, anything else through the
+/// archive package.
+Uint8List readZipPage(ZipPage z) {
+  if (z.flags & 1 != 0) throw const FormatException('This page is encrypted');
+  if (z.size > maxPageBytes) throw const FormatException('This page is too large');
+  if (z.method != 0 && z.method != 8) return _readOther(z);
+  final f = File(z.archive).openSync();
   try {
-    final files = ZipDecoder().decodeStream(input).files.where((f) => f.isFile && isImage(f.name)).toList()
-      ..sort((a, b) => naturalCompare(a.name, b.name));
-    return files.isEmpty ? null : Uint8List.fromList(files.first.content);
+    f.setPositionSync(z.header);
+    final h = f.readSync(30);
+    final b = ByteData.sublistView(h);
+    if (h.length < 30 || b.getUint32(0, Endian.little) != 0x04034b50) {
+      throw const FormatException('This archive is damaged');
+    }
+    final start = z.header + 30 + b.getUint16(26, Endian.little) + b.getUint16(28, Endian.little);
+    if (start + z.packed > f.lengthSync()) throw const FormatException('This archive is damaged');
+    f.setPositionSync(start);
+    final data = f.readSync(z.packed);
+    return z.method == 0 ? data : _inflate(data);
+  } finally {
+    f.closeSync();
+  }
+}
+
+Uint8List _inflate(Uint8List data) {
+  final out = BytesBuilder(copy: false);
+  final sink = ZLibDecoder(raw: true).startChunkedConversion(_Capped(out));
+  sink
+    ..add(data)
+    ..close();
+  return out.takeBytes();
+}
+
+class _Capped implements Sink<List<int>> {
+  final BytesBuilder out;
+  _Capped(this.out);
+  @override
+  void add(List<int> chunk) {
+    if (out.length + chunk.length > maxPageBytes) throw const FormatException('This page is too large');
+    out.add(chunk);
+  }
+
+  @override
+  void close() {}
+}
+
+Uint8List _readOther(ZipPage z) {
+  final input = InputFileStream(z.archive);
+  try {
+    final f = ZipDecoder().decodeStream(input).files.where((f) => f.isFile && f.name == z.name).firstOrNull;
+    if (f == null) throw const FormatException('Page not found in the archive');
+    return Uint8List.fromList(f.content);
   } finally {
     input.closeSync();
   }

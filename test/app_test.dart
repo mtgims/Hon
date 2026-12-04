@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/library.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
@@ -230,9 +231,8 @@ void main() {
       await a.library.scan();
       final it = a.library.byKey['fake:7']!;
       expect(it.gallery.title, 'Moved');
-      final cover = await a.library.cover(it);
-      expect(cover, isNotNull);
-      expect(p.isWithin(root.path, cover!.path), isFalse, reason: 'cached by the app, not written beside the archive');
+      expect(await a.library.cover(it), isA<ZipPage>(), reason: 'read from inside, not copied beside the archive');
+      expect((await a.library.pages(it)).length, 2);
       expect(Directory('${root.path}/elsewhere').listSync().length, 1);
     });
 
@@ -410,7 +410,7 @@ void main() {
     await t.pumpWidget(const ReaderApp());
     await t.pump();
     Navigator.of(t.element(find.byType(Sidebar)), rootNavigator: true).push(MaterialPageRoute<void>(
-        builder: (_) => ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 4), files: [for (var i = 0; i < 4; i++) File('/nonexistent/$i.png')])));
+        builder: (_) => ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 4), pages: [for (var i = 0; i < 4; i++) FilePage(File('/nonexistent/$i.png'))])));
     await t.pump();
     await t.pump();
     // One frame, not a 300 ms double-tap wait.
@@ -601,19 +601,19 @@ void main() {
   });
 
   testWidgets('reader: keys, rtl arrows, all modes', (t) async {
-    late List<File> files;
+    late List<LocalPage> files;
     await t.runAsync(() async {
       app = await fresh(persist: false);
       final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==');
       final d = await Directory.systemTemp.createTemp();
       addTearDown(() => d.deleteSync(recursive: true));
-      files = [for (var i = 0; i < 5; i++) await File('${d.path}/$i.png').writeAsBytes(png)];
+      files = [for (var i = 0; i < 5; i++) FilePage(await File('${d.path}/$i.png').writeAsBytes(png))];
     });
     app.settings
       ..set('theme.animations', false)
       ..set('reader.pageNumber', true)
       ..set('reader.double', 'never'); // 800x600 touch counts as a tablet in landscape
-    await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'x', title: 'X', pages: 5), files: files)));
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'x', title: 'X', pages: 5), pages: files)));
     await t.pump();
     expect(find.text('1 / 5'), findsOneWidget);
     await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);

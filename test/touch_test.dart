@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/library.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
@@ -53,7 +54,7 @@ class PillSource extends Source {
 Gallery g(int i) => Gallery(source: 'none', id: '$i', title: 'Gallery $i', pages: 9, tags: [Tag.parse('tag:glasses')]);
 
 Widget reader() => MaterialApp(
-    home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 6), files: [for (var i = 0; i < 6; i++) File('/nonexistent/$i.png')]));
+    home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 6), pages: [for (var i = 0; i < 6; i++) FilePage(File('/nonexistent/$i.png'))]));
 
 Future<void> pinch(WidgetTester t, Offset mid, double from, double to) async {
   final a = await t.startGesture(mid - Offset(from / 2, 0), pointer: 7);

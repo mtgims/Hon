@@ -190,7 +190,8 @@ class App {
 
     final sources = <String, Source>{};
     late App a;
-    final library = Library(() => a.root, cache);
+    final library = Library(() => a.root);
+    if (persist) unawaited(Library.dropOldCaches(cache));
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'));
     final history = History(jf('history.json'), settings);
     await history.load();
