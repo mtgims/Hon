@@ -66,6 +66,9 @@ class Gallery {
 
   /// The work's page on its site; empty when unknown.
   String url;
+
+  /// What the site says about the work (a synopsis); plain text.
+  String description;
   int pages, favorites;
   double rating;
   DateTime? posted;
@@ -94,6 +97,7 @@ class Gallery {
     this.uploader = '',
     this.thumb = '',
     this.url = '',
+    this.description = '',
     this.pages = 0,
     this.favorites = 0,
     this.rating = 0,
@@ -155,6 +159,7 @@ class Gallery {
         'uploader': uploader,
         'thumb': thumb,
         if (url.isNotEmpty) 'url': url,
+        if (description.isNotEmpty) 'description': description,
         'pages': pages,
         'favorites': favorites,
         'rating': rating,
@@ -178,6 +183,7 @@ class Gallery {
         uploader: j['uploader'] as String? ?? '',
         thumb: j['thumb'] as String? ?? '',
         url: j['url'] as String? ?? '',
+        description: j['description'] is String ? j['description'] as String : '',
         pages: (j['pages'] as num?)?.toInt() ?? 0,
         favorites: (j['favorites'] as num?)?.toInt() ?? 0,
         rating: (j['rating'] as num?)?.toDouble() ?? 0,

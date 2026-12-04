@@ -89,25 +89,28 @@ class ImageCacheDisk {
   File _f(String key) => File(p.join(dir.path, sha1.convert(key.codeUnits).toString()));
 
   /// [key] is stable even when the URL is not (some sites sign image URLs that expire).
-  Future<Uint8List> get(String key, Future<Uri> Function(int attempt) url) =>
-      _inflight[key] ??= _get(key, url).whenComplete(() {
+  /// [fix] turns what was downloaded into the picture to keep (see [Source.fixPage]).
+  Future<Uint8List> get(String key, Future<Uri> Function(int attempt) url, {Future<Uint8List> Function(Uri, Uint8List)? fix}) =>
+      _inflight[key] ??= _get(key, url, fix).whenComplete(() {
         _inflight.remove(key);
       });
 
-  Future<Uint8List> _get(String key, Future<Uri> Function(int) url) async {
+  Future<Uint8List> _get(String key, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix) async {
     final f = _f(key), disk = settings.i('net.cacheMb') > 0;
     if (disk && await f.exists()) return f.readAsBytes();
     for (var attempt = 0;; attempt++) {
       try {
-        final r = await net.get(await url(attempt));
+        final u = await url(attempt);
+        final r = await net.get(u);
         if (r.status >= 400 || r.bytes.isEmpty) throw NetException('Image error ${r.status}');
+        final bytes = fix == null ? r.bytes : await fix(u, r.bytes);
         if (disk) {
           await dir.create(recursive: true);
           final tmp = File('${f.path}.part');
-          await tmp.writeAsBytes(r.bytes);
+          await tmp.writeAsBytes(bytes);
           await tmp.rename(f.path);
         }
-        return r.bytes;
+        return bytes;
       } on NetException {
         if (attempt >= 2) rethrow;
       }

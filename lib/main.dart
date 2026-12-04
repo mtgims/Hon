@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'core/app.dart';
 import 'ui/desktop.dart';
 import 'ui/shell.dart';
+import 'ui/web_login.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -245,10 +246,19 @@ class ReaderApp extends StatefulWidget {
 
 class _ReaderAppState extends State<ReaderApp> {
   late final AppLifecycleListener _life;
+  final _navigator = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
     super.initState();
+    // Extensions ask for browser checks from wherever the user is; the page opens on top.
+    app.extensions.browserCheck = webLoginAvailable
+        ? (name, url) async {
+            final c = _navigator.currentContext;
+            if (c == null) throw StateError('${url.host} asks to check the browser first, and Hon is not showing a window');
+            return browserCheck(c, name: name, url: url);
+          }
+        : null;
     _life = AppLifecycleListener(
       onHide: () => app.flush(),
       onExitRequested: () async {
@@ -283,6 +293,7 @@ class _ReaderAppState extends State<ReaderApp> {
                   textScaler: TextScaler.linear(MediaQuery.textScalerOf(c).scale(1) * app.settings.d('theme.textScale'))),
               child: Actions(actions: _tapOutside, child: child!),
             ),
+            navigatorKey: _navigator,
             navigatorObservers: [rootPopups],
             home: const _SystemBars(child: Shell()),
           );

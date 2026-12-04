@@ -192,6 +192,9 @@ const options = <Opt>[
   Opt('net.ua', 'Network', 'User-Agent', SType.text, 'Hon/0.1'),
   Opt('ext.ua', 'Network', 'User-Agent for extensions', SType.text, '',
       help: "What extensions tell sites they are. Empty = a common browser's, which most sites expect"),
+  Opt('ext.browserCheck', 'Network', 'Pass browser checks', SType.toggle, true,
+      help: 'When a site asks to check the browser first (Cloudflare), open it in a browser page so you can pass it. '
+          'Hon then keeps that cookie for the extension. Off: such sites fail with an error'),
   Opt('net.timeout', 'Network', 'Timeout, seconds', SType.slider, 30.0, min: 5, max: 120, divisions: 23),
   Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, min: 0, max: 4000, divisions: 40,
       help: '0 disables the disk cache'),

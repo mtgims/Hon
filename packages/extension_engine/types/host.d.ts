@@ -16,6 +16,8 @@ declare namespace ExtensionHost {
     cookies?: boolean;
     /** 'manual' returns 3xx responses instead of following them. */
     redirect?: 'follow' | 'manual';
+    /** false returns a browser check page (Cloudflare) as it is, instead of asking the app to pass it. */
+    browserCheck?: boolean;
     /** One body at most. */
     body?: string;
     json?: Json;
@@ -64,7 +66,46 @@ declare namespace ExtensionHost {
   /** Error codes the host uses; extensions add their own through host.error. */
   type ErrorCode =
     | 'network' | 'timeout' | 'tooLarge' | 'badUrl' | 'badHeader' | 'badSelector' | 'badTarget'
-    | 'pageGone' | 'badJson' | 'secretHost' | 'badCookie' | 'storageFull' | 'badKey';
+    | 'pageGone' | 'badJson' | 'secretHost' | 'badCookie' | 'storageFull' | 'badKey' | 'browserCheck' | 'badCrypto';
+
+  /** Bytes in: a string (UTF-8), an encoding object, or an array of numbers 0–255. */
+  type Bytes = string | { hex: string } | { base64: string } | { latin1: string } | { utf8: string } | number[];
+  type Output = 'hex' | 'base64' | 'base64url' | 'utf8' | 'latin1' | 'bytes';
+  type Hash = 'md5' | 'sha1' | 'sha224' | 'sha256' | 'sha384' | 'sha512';
+
+  interface CipherOptions {
+    /** Default 'aes-cbc'. */
+    algorithm?: 'aes-cbc' | 'aes-ecb' | 'aes-ctr' | 'aes-gcm';
+    data: Bytes;
+    /** 16, 24 or 32 bytes. */
+    key?: Bytes;
+    /** In place of key and iv: OpenSSL's "Salted__" format, as CryptoJS.AES with a string key. aes-cbc only. */
+    passphrase?: Bytes;
+    /** With passphrase, when encrypting: 8 bytes; random by default. */
+    salt?: Bytes;
+    /** With passphrase: key size in bytes, default 32. */
+    keySize?: number;
+    iv?: Bytes;
+    /** cbc and ecb; default 'pkcs7'. */
+    padding?: 'pkcs7' | 'none';
+    /** gcm: extra authenticated data, and the tag when it isn't at the end of data. */
+    aad?: Bytes;
+    tag?: Bytes;
+    /** Default 'base64' for encrypt, 'utf8' for decrypt. */
+    output?: Output;
+  }
+
+  interface Crypto {
+    /** Hex unless output says otherwise. */
+    digest(algorithm: Hash, data: Bytes, output?: Output): Promise<any>;
+    hmac(algorithm: Hash, key: Bytes, data: Bytes, output?: Output): Promise<any>;
+    pbkdf2(options: { password: Bytes; salt: Bytes; iterations: number; length?: number; algorithm?: Hash; output?: Output }): Promise<any>;
+    encrypt(options: CipherOptions): Promise<any>;
+    decrypt(options: CipherOptions): Promise<any>;
+    /** Converts between encodings: encode({ base64: '…' }, 'hex'). */
+    encode(data: Bytes, output: Output): Promise<any>;
+    random(length: number, output?: Output): Promise<any>;
+  }
 
   interface HostError extends Error {
     code: ErrorCode | (string & {});
@@ -72,6 +113,8 @@ declare namespace ExtensionHost {
 
   interface Host {
     /** HTTP errors come back as responses; failures throw a HostError. */
+    /** Hashes, HMAC, PBKDF2, AES and encodings, done by the app. */
+    crypto: Crypto;
     fetch(url: string, options?: FetchOptions): Promise<Response>;
     /** Parses in the app; pass a response (its page never enters JS) or an HTML string. */
     select(from: Response | string, selector: string): Promise<Element[]>;

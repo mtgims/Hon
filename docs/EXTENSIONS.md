@@ -153,9 +153,33 @@ Implement one of these:
 - `pages({ id, chapter })`: every page at once, as an array, when the site gives the list in
   one go. Hon calls it once per work and keeps the result.
 
-An image is a URL string, or `{ url, headers }`. Hon downloads images itself (not through the
+An image is a URL string, or `{ url, headers, xor, scramble }`. Hon downloads images itself (not through the
 script), adding `headers`, the manifest's `images` headers, and the extension's cookies for
 that host (sign-in cookies only over HTTPS).
+
+### Scrambled pages
+
+Some sites hide their pages. Hon puts them back together itself, before it shows, caches or
+saves them; the picture never goes through the script.
+- `xor`: the bytes of the file are XORed with this key, repeated. A hex string (`'a53c'`) or an
+  array of bytes.
+- `scramble`: the picture is cut into pieces and shuffled. Put whatever the extension needs to
+  undo it here (a seed, a grid size, the page id); Hon calls `unscramble` with it once it has
+  the picture, after undoing any `xor`:
+
+```js
+unscramble({ scramble, width, height, url }) {
+  // width × height: the downloaded picture. Return where each piece goes, in order:
+  // [sourceX, sourceY, width, height, destinationX, destinationY].
+  var w = width / 2;
+  return { pieces: [[w, 0, w, height, 0, 0], [0, 0, w, height, w, 0]] };
+  // `width` and `height` in the answer set the page's size when it differs (trimmed padding).
+}
+```
+
+Pieces are copied as they are (no scaling or turning); later pieces cover earlier ones. Hon
+keeps PNG pages as PNG and saves the rest as high-quality JPEG. `unscramble` can use
+`host.crypto` for the seeds and hashes these schemes rely on.
 
 ## Links
 
@@ -192,6 +216,21 @@ Hon counts the user as signed in once every `login.cookies` cookie is set. A Clo
 clearance cookie from that page rarely helps your own requests, since Cloudflare ties it to the
 browser that earned it; don't rely on it. Web views don't
 report expiry, so these cookies are kept a year unless the site replaces them.
+
+## Browser checks
+
+When a request meets Cloudflare's (or DDoS-Guard's) "checking your browser" page, Hon shows
+that page to the user in a web view on Android, iOS and macOS, keeps the clearance cookie it
+leaves and that browser's User-Agent (the cookie only works with it), and sends the request
+again. Requests to that site, and Hon's own image downloads from it, then go as that browser.
+Several requests that meet the check at once share one page. Nothing to write for it; to skip
+it for one request, `host.fetch(url, { browserCheck: false })` returns the check page as a
+response. Elsewhere, or with the check turned off in Settings, the request fails with the code
+`browserCheck`, and the extension's page lets the user paste the cookie and User-Agent from
+their own browser.
+
+`browserCheck: true` in the manifest shows that section on the extension's page from the start,
+for sites that always check.
 
 A site that signs in with an API key instead: declare a password setting for it and
 `login: { secrets: ['apiKey'] }`. The user counts as signed in once it is filled in, and

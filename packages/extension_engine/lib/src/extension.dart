@@ -23,6 +23,10 @@ class ExtensionException implements Exception {
   String toString() => message;
 }
 
+/// What passing a browser check gave: the cookies the browser then held for the site, and its
+/// User-Agent, which the site ties them to.
+typedef BrowserCheckPass = ({List<Map<String, Object?>> cookies, String userAgent});
+
 /// How one of an extension's `tests` went.
 class SelfTestResult {
   final String name;
@@ -80,7 +84,19 @@ const _hostJs = r'''
   globalThis.host = {
     settings: {},
     fetch: function (url, options) {
-      return op('fetch', [String(url), options || {}]).then(function (r) { return new Response(r); });
+      options = options || {};
+      return op('fetch', [String(url), options]).then(function (r) {
+        // A browser check (Cloudflare): the app may pass it in a browser, then this tries once more.
+        if (!r.check || options.browserCheck === false) return new Response(r);
+        return op('browserCheck', [r.url]).then(function (passed) {
+          return op('checkPassed', [r.url, passed.cookies, passed.userAgent]);
+        }).then(function () {
+          return op('fetch', [String(url), options]);
+        }).then(function (again) {
+          if (again.check) throw error('browserCheck', 'The site still asks to check the browser after it was passed');
+          return new Response(again);
+        });
+      });
     },
     select: function (from, selector, fields) {
       return op('select', fields ? [target(from), String(selector), fields] : [target(from), String(selector)]);
@@ -101,6 +117,15 @@ const _hostJs = r'''
       clear: function (url) { return op('cookieClear', url === undefined ? [] : [String(url)]); },
     },
     sleep: function (ms) { return op('sleep', [ms]); },
+    crypto: {
+      digest: function (algorithm, data, output) { return op('cryptoDigest', [{ algorithm: algorithm, data: data, output: output }]); },
+      hmac: function (algorithm, key, data, output) { return op('cryptoHmac', [{ algorithm: algorithm, key: key, data: data, output: output }]); },
+      pbkdf2: function (options) { return op('cryptoPbkdf2', [options]); },
+      encrypt: function (options) { return op('cryptoEncrypt', [options]); },
+      decrypt: function (options) { return op('cryptoDecrypt', [options]); },
+      encode: function (data, output) { return op('cryptoEncode', [{ data: data, output: output }]); },
+      random: function (length, output) { return op('cryptoRandom', [{ length: length, output: output }]); },
+    },
     log: __qjs.log,
     error: error,
   };
@@ -143,6 +168,16 @@ class Extension {
   /// Called with the whole cookie jar ([cookies]) whenever it changes, to keep it for the next
   /// start. It holds sign-ins, so keep it where credentials go.
   final void Function(List<Map<String, Object?>> cookies)? onCookies;
+
+  /// Passes a site's browser check (Cloudflare's "Just a moment…") for [url], usually by
+  /// showing the page in a real browser, and returns what that left; null if it wasn't passed.
+  /// Without it, such requests fail with the code `browserCheck`.
+  final Future<BrowserCheckPass?> Function(Uri url)? onBrowserCheck;
+
+  /// Called with [agents] when a passed check adds one, to keep them for the next start.
+  final void Function(Map<String, String> agents)? onAgents;
+  Map<String, String> _agents;
+  final _checks = <String, Future<BrowserCheckPass>>{};
   final ExtensionStorage storage;
   Map<String, Object?> _settings;
   Map<String, String> _secrets;
@@ -173,7 +208,11 @@ class Extension {
     this.idleTimeout = const Duration(minutes: 2),
     this.onLog,
     this.onCookies,
-  })  : _settings = settings,
+    this.onBrowserCheck,
+    this.onAgents,
+    Map<String, String> agents = const {},
+  })  : _agents = {...agents},
+        _settings = settings,
         _secrets = secrets,
         _jar = CookieJar.fromJson(cookies),
         storage = storage ?? MemoryStorage();
@@ -222,6 +261,19 @@ class Extension {
   /// The cookie jar, as [onCookies] gets it.
   List<Map<String, Object?>> get cookies => _jar.toJson();
 
+  /// User-Agents by host of the browsers that passed checks there. Requests to those hosts use
+  /// them, so the clearance cookie stays valid.
+  Map<String, String> get agents => {..._agents};
+
+  /// The User-Agent for a request the app makes itself to [uri], when a check there set one.
+  String? agentFor(Uri uri) {
+    final h = uri.host.toLowerCase();
+    for (final e in _agents.entries) {
+      if (h == e.key || h.endsWith('.${e.key}')) return e.value;
+    }
+    return null;
+  }
+
   /// Whether every `login.secrets` password setting is filled in, or every `login.cookies`
   /// cookie is set for one of [hosts].
   bool get signedIn {
@@ -249,6 +301,17 @@ class Extension {
   /// Removes every cookie, or those a request to [url] would carry: signing out.
   void clearCookies([String? url]) {
     if (_jar.clear(url == null ? null : Uri.parse(url))) _cookiesChanged();
+  }
+
+  /// Sets the browser User-Agent for [host] and its subdomains, as a passed check does; an
+  /// empty [userAgent] forgets it.
+  void setAgent(String host, String userAgent) {
+    final h = host.toLowerCase(), ua = userAgent.trim();
+    if (ua.contains('\n') || ua.contains('\r')) throw const FormatException('A User-Agent is one line');
+    if (ua.isEmpty ? _agents.remove(h) == null : _agents[h] == ua) return;
+    if (ua.isNotEmpty) _agents[h] = ua;
+    _restart();
+    onAgents?.call({..._agents});
   }
 
   void _cookiesChanged() {
@@ -346,10 +409,16 @@ class Extension {
       ...settings,
       for (final (i, k) in secretKeys.indexed) k: (_secrets[k] ?? '').isEmpty ? '' : creds.placeholder(i),
     };
-    return _starting = _spawn(code, manifest, shown, NetSetup(net, _jar.toJson(), creds), limits, _host, onLog, (m) {
-      if (gen != _gen || m is! List || m.firstOrNull != 'cookies') return;
-      _jar = CookieJar.fromJson(m[1]);
-      onCookies?.call(_jar.toJson());
+    return _starting = _spawn(code, manifest, shown, NetSetup(net, _jar.toJson(), creds, agents: _agents), limits, _host, onLog, (m) {
+      if (gen != _gen || m is! List) return;
+      switch (m.firstOrNull) {
+        case 'cookies':
+          _jar = CookieJar.fromJson(m[1]);
+          onCookies?.call(_jar.toJson());
+        case 'agents':
+          _agents = (m[1] as Map).cast<String, String>();
+          onAgents?.call({..._agents});
+      }
     }).then((w) {
       _worker = w;
       _starting = null;
@@ -390,6 +459,29 @@ class Extension {
         }
         await storage.write(id, values);
         return null;
+      case 'browserCheck':
+        final url = Uri.parse('${args[0]}');
+        final solve = onBrowserCheck;
+        if (solve == null) {
+          throw JsHostError('browserCheck', '${url.host} asks to check the browser first (Cloudflare), and this app cannot show one');
+        }
+        // Several requests can hit the check at once: one browser for them all.
+        final pass = await (_checks[url.host] ??= () async {
+          final BrowserCheckPass? p;
+          try {
+            p = await solve(url);
+          } on JsHostError {
+            rethrow;
+          } catch (e) {
+            throw JsHostError('browserCheck', e is StateError ? e.message : '$e');
+          }
+          if (p == null) throw JsHostError('browserCheck', '${url.host} asks to check the browser first (Cloudflare), and the check was not passed');
+          return p;
+        }()
+            .whenComplete(() {
+          _checks.remove(url.host);
+        }));
+        return {'cookies': pass.cookies, 'userAgent': pass.userAgent};
       case 'cacheGet':
         return cache.get('$id\n${args[0]}');
       case 'cacheSet':
@@ -431,7 +523,7 @@ class Extension {
         limits: limits,
         host: host,
         local: NetHost.create,
-        localConfig: NetSetup(config, net.cookies, net.credentials),
+        localConfig: NetSetup(config, net.cookies, net.credentials, agents: net.agents),
         onLocalMessage: onLocal,
         onLog: onLog);
   }

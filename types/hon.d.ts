@@ -2,7 +2,32 @@
 
 declare namespace Hon {
   /** A URL, or one with the headers it needs. */
-  type Image = string | { url: string; headers?: Record<string, string> };
+  type Image =
+    | string
+    | {
+        url: string;
+        headers?: Record<string, string>;
+        /** The file's bytes are XORed with this key (hex, or bytes), repeated. */
+        xor?: string | number[];
+        /** Given back to `unscramble` to put the picture together. */
+        scramble?: ExtensionHost.Json;
+      };
+
+  interface UnscrambleRequest {
+    scramble: ExtensionHost.Json;
+    /** Of the downloaded picture. */
+    width: number;
+    height: number;
+    url: string;
+  }
+
+  interface Unscrambled {
+    /** Of the finished page; defaults to the picture's. */
+    width?: number;
+    height?: number;
+    /** [sourceX, sourceY, width, height, destinationX, destinationY], copied in order. */
+    pieces: Array<[number, number, number, number, number, number]>;
+  }
 
   /** `namespace:name` */
   type Tag = string;
@@ -95,6 +120,8 @@ declare namespace Hon {
     alsoOn?: string[];
     images?: Array<{ host: string; headers: Record<string, string> }>;
     capabilities?: Capability[];
+    /** The site always checks browsers first (Cloudflare): show that section on the extension's page. */
+    browserCheck?: boolean;
   }
 
   interface Extension<C = any> {
@@ -103,6 +130,8 @@ declare namespace Hon {
     item(id: string): Promise<Item>;
     page?(request: PageRequest): Promise<Image>;
     pages?(request: { id: string; chapter: string | null }): Promise<Image[]>;
+    /** For images with `scramble`. */
+    unscramble?(request: UnscrambleRequest): Unscrambled | Promise<Unscrambled>;
     favorites?(query: { text: string; folder: string }, cursor: C | null): Promise<Page<C>>;
     favoriteFolders?(): Promise<Array<{ id: string; name: string; count?: number }>>;
     setFavorite?(request: { id: string; on: boolean; folder: string }): Promise<void>;

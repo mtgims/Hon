@@ -280,13 +280,15 @@ class Downloads extends ChangeNotifier {
       try {
         final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
         final r = await net.get(u);
-        final ext = imageExt(r.bytes, u.path);
-        if (r.status >= 400 || ext.isEmpty) {
-          throw NetException('Page ${i + 1}: server sent ${r.status >= 400 ? 'error ${r.status}' : 'no image'}');
+        if (r.status >= 400 || r.bytes.isEmpty) {
+          throw NetException('Page ${i + 1}: server sent ${r.status >= 400 ? 'error ${r.status}' : 'nothing'}');
         }
+        final bytes = await src.fixPage(u, r.bytes);
+        final ext = imageExt(bytes, u.path);
+        if (ext.isEmpty) throw NetException('Page ${i + 1}: server sent no image');
         final name = expandFile(settings.s('dl.file'), g, i);
         final tmp = File(p.join(dir.path, '$name.part'));
-        await tmp.writeAsBytes(r.bytes, flush: true);
+        await tmp.writeAsBytes(bytes, flush: true);
         await tmp.rename(p.join(dir.path, '$name.$ext'));
         return;
       } on Exception {

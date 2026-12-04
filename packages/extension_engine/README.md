@@ -15,6 +15,9 @@ final ext = Extension(
   secrets: fromKeyring,           // password settings, by key
   cookies: savedJar,              // what onCookies last gave
   onCookies: (jar) => saveToKeyring(jar),
+  agents: savedAgents,            // what onAgents last gave
+  onAgents: (agents) => saveToKeyring(agents),
+  onBrowserCheck: (url) => showInWebView(url),  // optional; see Browser checks below
 );
 final page = await ext.call('search', [query, cursor]);
 ext.stop();            // interrupt now
@@ -32,6 +35,13 @@ Signing in, from the app's side:
 
 The cookie jar holds sign-ins, so keep what `onCookies` gives with the other credentials (the
 OS keyring), not in settings or exports.
+
+Browser checks, from the app's side: `onBrowserCheck(url)` shows the check page in a real
+browser (a web view) and returns `(cookies: [...], userAgent: '...')` once it is passed, or
+null. Throwing a `StateError` fails the request with its message, for example when the user
+turned checks off. `ext.agents` and `onAgents` are the User-Agents of passed checks by host,
+which the cookies depend on; `ext.agentFor(uri)` is the one the app should send when it loads
+images from that site itself, and `ext.setAgent(host, ua)` sets one the user pasted.
 
 The engine starts on the first call and shuts down after two idle minutes. A call fails with
 `ExtensionException`, whose `code` is one of:
@@ -71,6 +81,7 @@ Everything outside the script goes through `host`:
 | `await host.cookies.set(url, cookie)` | stores `{name, value, domain?, path?, secure?, maxAge? (s), expires? (ms)}` as if `url` had set it |
 | `await host.cookies.clear(url?)` | removes the cookies for `url`'s host, or all of them |
 | `await host.sleep(ms)` | |
+| `await host.crypto.…` | hashes, HMAC, PBKDF2, AES and encodings; see **Crypto** |
 | `host.log(...)` | debug output |
 | `throw host.error(code, message)` | an error the app can act on, for example `host.error('login', 'Sign in to see favorites')` |
 
@@ -78,13 +89,15 @@ Everything outside the script goes through `host`:
 - `method`, `headers`, `query` (an object; arrays repeat the key), `timeout` (ms, default 15000).
 - `cookies: false` to leave the cookie jar out.
 - `redirect: 'manual'` to get 3xx responses back instead of following them.
+- `browserCheck: false` to get a browser check page back as it is; see **Browser checks**.
 - One body: `body` (string), `json`, `form` (object) or `multipart` (object of strings).
 
 HTTP errors are responses, not exceptions. Failures throw with a `code`:
 - `network`, `timeout` or `tooLarge` (bodies are capped at 16 MB);
 - `badUrl` (only http and https can be fetched);
 - `secretHost`: a secret was headed somewhere other than HTTPS to `hosts`;
-- `pageGone`: the app keeps your last 8 pages, so read what you need before fetching more.
+- `pageGone`: the app keeps your last 8 pages, so read what you need before fetching more;
+- `browserCheck`: the site checks browsers first and the app could not get past it.
 
 **`select` fields** pick strings out of each match. For example,
 `{ title: '.caption', link: 'a@href', tags: ['.tag'] }` gives one object per match:
@@ -94,6 +107,31 @@ HTTP errors are responses, not exceptions. Failures throw with a `code`:
 - `''` returns the match itself.
 
 Without fields, each match comes back as `{ text, html, attrs }`.
+
+**Crypto**, for sites that sign requests or encrypt what they send. Bytes go in as a string
+(UTF-8), `{ hex }`, `{ base64 }` (URL-safe too), `{ latin1 }` or an array of numbers, and come
+out as `'hex'`, `'base64'`, `'base64url'`, `'utf8'`, `'latin1'` or `'bytes'`:
+- `host.crypto.digest('sha256', data, output?)`: md5, sha1, sha224, sha256, sha384, sha512.
+- `host.crypto.hmac('sha256', key, data, output?)`.
+- `host.crypto.pbkdf2({ password, salt, iterations, length?, algorithm?, output? })`.
+- `host.crypto.encrypt({ algorithm, key, iv, data, output? })` and `decrypt(…)`: `aes-cbc`
+  (the default), `aes-ecb`, `aes-ctr` or `aes-gcm` (with `aad` and `tag`), PKCS#7 padding or
+  `padding: 'none'`. Encrypting gives base64 and decrypting gives text unless `output` says
+  otherwise.
+- A `passphrase` in place of `key` and `iv` reads and writes OpenSSL's `Salted__` format, which
+  is what `CryptoJS.AES.decrypt(text, 'passphrase')` on a site does:
+  `host.crypto.decrypt({ passphrase, data: { base64: text } })`.
+- `host.crypto.encode(data, output)` converts between encodings; `host.crypto.random(n)`.
+
+Wrong keys and changed data throw `badCrypto` with what went wrong.
+
+**Browser checks.** When a response is Cloudflare's (or DDoS-Guard's) check page instead of the
+site, the app is asked to pass it, usually by showing it to the user in a real browser. It
+returns the cookies that browser then held and its User-Agent; the engine stores both, sends
+the request again, and from then on sends that User-Agent to that site (unless the script sets
+its own), since the clearance cookie only works with it. Checks met by several requests at
+once share one pass. An app that can't pass checks, or a check that wasn't passed, fails the
+request with `browserCheck`.
 
 **Cookies** that sites set are kept per extension and sent back automatically, including
 across redirects (a POST becomes a GET on 301, 302 and 303, as in browsers). They are kept on

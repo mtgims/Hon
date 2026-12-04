@@ -78,9 +78,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   ImageProvider image(int i) => widget.pages != null
       ? pageImage(widget.pages![i])
-      : AppImage('${widget.gallery.key}#$i',
-          (attempt) => (app.sources[widget.gallery.source] ?? (throw SourceException('Source not installed')))
-              .pageUrl(widget.gallery, i, attempt: attempt));
+      : AppImage('${widget.gallery.key}#$i', (attempt) => _source.pageUrl(widget.gallery, i, attempt: attempt),
+          fix: (u, b) => _source.fixPage(u, b));
+
+  Source get _source => app.sources[widget.gallery.source] ?? (throw SourceException('Source not installed'));
 
   @override
   void initState() {

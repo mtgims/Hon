@@ -1,9 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:extension_engine/extension_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/unscramble.dart';
+import 'package:image/image.dart' as img;
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
@@ -24,6 +27,15 @@ Future<void> serve(HttpRequest r) async {
   final res = r.response..headers.contentType = ContentType.json;
   final q = r.uri.queryParameters;
   switch (r.uri.path) {
+    case '/guarded':
+      // Cloudflare-style: the clearance cookie, from the browser that got it.
+      if (r.cookies.any((c) => c.name == 'cf_clearance') && r.headers.value('user-agent') == 'Browser/1') {
+        res.write(jsonEncode('through'));
+      } else {
+        res
+          ..statusCode = 403
+          ..headers.set('cf-mitigated', 'challenge');
+      }
     case '/api/search':
       final page = int.parse(q['page'] ?? '1');
       res.write(jsonEncode({
@@ -72,6 +84,9 @@ var extension = {
     return { id: String(w.id), title: w.name, pages: w.pages, tags: w.tags, url: 'https://example.com/w/' + w.id,
       thumb: { url: 'https://img.example.com/t/' + w.id + '.jpg', headers: { 'X-Thumb': '1' } },
       posted: w.posted ? w.posted * 1000 : undefined, favorite: false };
+  },
+  async guarded() {
+    try { return await (await host.fetch(host.settings.base + '/guarded')).json(); } catch (e) { return e.code + ': ' + e.message; }
   },
   async search(query, cursor) {
     var r = await host.fetch(host.settings.base + '/api/search', { query: { q: query.text + '|' + query.sort + '|' + query.feed + '|' + query.include.join(','), page: cursor || 1 } });
@@ -247,6 +262,47 @@ void main() {
       await expectLater(s.pageUrl(g, 3), throwsA(isA<SourceException>()));
     });
 
+    test('scrambled pages: Hon undoes the XOR and puts the pieces back', () async {
+      // A 4×2 page: left half red, right half blue. The site sends it with the halves swapped,
+      // its bytes XORed with a key.
+      final whole = img.Image(width: 4, height: 2);
+      for (final p in whole) {
+        p..r = p.x < 2 ? 255 : 0..g = 0..b = p.x < 2 ? 0 : 255;
+      }
+      final swapped = img.Image(width: 4, height: 2);
+      img.compositeImage(swapped, whole, srcX: 2, srcW: 2, dstX: 0, dstW: 2, blend: img.BlendMode.direct);
+      img.compositeImage(swapped, whole, srcX: 0, srcW: 2, dstX: 2, dstW: 2, blend: img.BlendMode.direct);
+      final sent = xorBytes(img.encodePng(swapped), Uint8List.fromList([0xa5, 0x3c]));
+
+      final s = await source(r'''
+var extension = {
+  manifest: { id: 'scrambled.site', name: 'Scrambled', version: '1.0.0', api: 1 },
+  async search() { return { items: [] }; },
+  async pages(req) { return [{ url: 'https://img.example.com/p.png', xor: 'a53c', scramble: { halves: true } }, 'https://img.example.com/plain.png']; },
+  unscramble(req) {
+    var half = req.width / 2;
+    if (!req.scramble.halves) throw new Error('lost the scramble');
+    return { pieces: [[half, 0, half, req.height, 0, 0], [0, 0, half, req.height, half, 0]] };
+  },
+};
+''');
+      final g = Gallery(source: s.id, id: '1', title: '');
+      final u = await s.pageUrl(g, 0);
+      final fixed = img.decodePng(await s.fixPage(u, sent))!;
+      expect([for (final x in [0, 1, 2, 3]) fixed.getPixel(x, 1).r], [255, 255, 0, 0]);
+      expect([for (final x in [0, 1, 2, 3]) fixed.getPixel(x, 0).b], [0, 0, 255, 255]);
+
+      final plain = await s.pageUrl(g, 1);
+      expect(await s.fixPage(plain, sent), same(sent), reason: 'other pages are left alone');
+    });
+
+    test('a bad unscramble plan is a clear error', () {
+      expect(() => Unscramble.parse({'pieces': [[0, 0, 5, 5, 0, 0]]}, 4, 4), throwsA(isA<FormatException>().having((e) => e.message, 'message', contains('outside the 4×4 picture'))));
+      expect(() => Unscramble.parse({'pieces': [[0, 0, 4]]}, 4, 4), throwsFormatException);
+      expect(() => Unscramble.parse({'width': 0, 'pieces': []}, 4, 4), throwsFormatException);
+      expect(Unscramble.parse({'width': 8, 'pieces': [[0, 0, 4, 4, 4, 0]]}, 4, 4).width, 8);
+    });
+
     test('favorites, suggestions and the account blacklist', () async {
       final s = await source();
       final g = Gallery(source: s.id, id: '9', title: '');
@@ -327,6 +383,38 @@ void main() {
       expect(sources, isEmpty);
       expect(secrets['ext.$id.cookies'], isEmpty);
       expect(File('${dir.path}/extensions/$id.js').existsSync(), isFalse);
+    });
+
+    test('browser checks: the app passes them, or says why not', () async {
+      final m = manager();
+      final id = await m.installCode(extensionCode());
+      m.setSettings(id, {'base': base});
+      Extension ext() => (sources[id] as ExtensionSource).ext;
+      final host = Uri.parse(base).host;
+
+      expect(await ext().call('guarded'), contains('no browser Hon can show'));
+      settings.set('ext.browserCheck', false);
+      expect(await ext().call('guarded'), contains('Pass browser checks'));
+      settings.set('ext.browserCheck', true);
+
+      final asked = <String>[];
+      m.browserCheck = (name, url) async {
+        asked.add('$name ${url.path}');
+        return (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': host}], userAgent: 'Browser/1');
+      };
+      expect(await ext().call('guarded'), 'through');
+      expect(asked, ['Example /guarded']);
+      expect(m.headersFor(Uri.parse('$base/page.jpg'))['user-agent'], 'Browser/1', reason: "Hon's own image requests go as that browser too");
+      await m.flush();
+      expect(secrets['ext.$id.agents'], contains('Browser/1'));
+
+      sources.clear();
+      final again = manager();
+      await again.load();
+      again.setSettings(id, {'base': base});
+      expect(await ext().call('guarded'), 'through', reason: 'the cookie and the browser are kept across restarts');
+      await again.uninstall(id);
+      expect(secrets['ext.$id.agents'], isEmpty);
     });
 
     test('refuses what is not a Hon extension', () async {

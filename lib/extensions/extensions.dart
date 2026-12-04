@@ -93,6 +93,10 @@ class Extensions extends ChangeNotifier {
   final _saveCookies = <String, Timer>{};
   final _watches = <String, StreamSubscription<String>>{};
 
+  /// Shows a site's browser check (Cloudflare's "Just a moment…") to the user, from the UI.
+  /// Null where this device has no web view.
+  Future<BrowserCheckPass?> Function(String name, Uri url)? browserCheck;
+
   Extensions(this.dir, this.secrets, this.settings, this.sources,
       {required this.file, required this.storage, RepoClient Function(NetConfig)? repoClient})
       : repoClient = repoClient ?? ((net) => RepoClient(net: net));
@@ -153,11 +157,35 @@ class Extensions extends ChangeNotifier {
       cookies: _cookies(id),
       net: net,
       onCookies: (jar) => _keepCookies(id, jar),
+      agents: _agents(id),
+      onAgents: (a) => unawaited(secrets.set('ext.$id.agents', a.isEmpty ? '' : jsonEncode(a))),
+      onBrowserCheck: (url) async {
+        if (!settings.b('ext.browserCheck')) {
+          throw StateError('${url.host} asks to check the browser first (Cloudflare). '
+              'Turn on Settings › Network › Pass browser checks, or paste the cookies from your browser');
+        }
+        final show = browserCheck;
+        if (show == null) {
+          throw StateError('${url.host} asks to check the browser first (Cloudflare), and this device has no browser Hon can show. '
+              'Open the site in your browser and paste its cookies on the extension\'s page');
+        }
+        return show(i.manifest['name'] as String? ?? id, url);
+      },
       onLog: kDebugMode ? (line) => debugPrint('[$id] $line') : null,
     );
     sources[id] = ExtensionSource(ext)
       ..append = i.append
       ..defaultFilters = i.filters;
+  }
+
+  Map<String, String> _agents(String id) {
+    final raw = secrets['ext.$id.agents'];
+    if (raw.isEmpty) return const {};
+    try {
+      return (jsonDecode(raw) as Map).cast<String, String>();
+    } catch (_) {
+      return const {};
+    }
   }
 
   List<Map<String, Object?>> _cookies(String id) {
@@ -248,6 +276,7 @@ class Extensions extends ChangeNotifier {
     errors.remove(id);
     _saveCookies.remove(id)?.cancel();
     await secrets.set('ext.$id.cookies', '');
+    await secrets.set('ext.$id.agents', '');
     for (final k in i == null ? const <String>[] : Extension.secretKeysOf(i.manifest)) {
       await secrets.set('ext.$id.secret.$k', '');
     }

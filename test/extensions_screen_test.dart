@@ -225,6 +225,68 @@ var extension = {
     await t.pumpWidget(const SizedBox());
   });
 
+  for (final (name, size, layout, style, web) in const [
+    ('desktop, no web view', Size(1400, 860), 'desktop', 'auto', false),
+    ('iPhone', Size(390, 844), 'touch', 'ios', true),
+  ]) {
+    testWidgets('browser check section: $name', (t) async {
+      webLoginForTests = web;
+      Uri? opened;
+      fakeBrowserCheck = (u) async {
+        opened = u;
+        return (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': 'checked.example', 'secure': true, 'maxAge': 3600}], userAgent: 'Browser/1');
+      };
+      addTearDown(() {
+        webLoginForTests = null;
+        fakeBrowserCheck = null;
+      });
+      await start(t, size, layout: layout, style: style);
+      await t.runAsync(() => app.extensions.installCode(r'''
+var extension = {
+  manifest: { id: 'checked.site', name: 'Checked', version: '1.0.0', api: 1, hosts: ['checked.example'], browserCheck: true },
+  async search() { return { items: [] }; },
+  async item(id) { return { id: id, title: id }; },
+};
+'''));
+      await t.pumpWidget(const ReaderApp());
+      await t.pump();
+      openSettings('Extensions');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Checked'));
+      await t.pumpAndSettle();
+      expect(find.text('Browser check'), findsOneWidget);
+      expect(find.text('Not passed'), findsOneWidget);
+      final ext = app.sources['checked.site']! as dynamic;
+      if (web) {
+        await t.tap(find.text('Pass it…'));
+        await t.pumpAndSettle();
+        expect(opened, Uri.parse('https://checked.example/'));
+      } else {
+        expect(find.text('Pass it…'), findsNothing);
+        await t.tap(find.text('Paste…'));
+        await t.pumpAndSettle();
+        await t.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), 'cf_clearance=ok');
+        await t.tap(find.text('OK'));
+        await t.pumpAndSettle();
+        await t.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), '"Browser/1"');
+        await t.tap(find.text('OK'));
+        await t.pumpAndSettle();
+      }
+      expect(find.text('Passed for checked.example'), findsOneWidget);
+      expect(ext.ext.agentFor(Uri.parse('https://checked.example/x')), 'Browser/1');
+      expect(ext.ext.cookieHeader(Uri.parse('https://checked.example/x')), contains('cf_clearance=ok'));
+
+      await t.tap(find.text('Forget'));
+      await t.pumpAndSettle();
+      expect(find.text('Not passed'), findsOneWidget);
+      expect(ext.ext.agentFor(Uri.parse('https://checked.example/x')), isNull);
+      expect(ext.ext.cookieHeader(Uri.parse('https://checked.example/x')), isNot(contains('cf_clearance')));
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 3));
+    });
+  }
+
   test('web view cookies for the jar', () {
     WebViewCookie c(String domain, {String path = '/'}) => WebViewCookie(name: 'sid', value: 'v', domain: domain, path: path);
     expect(jarCookie(c('.example.com'), 'example.com'),

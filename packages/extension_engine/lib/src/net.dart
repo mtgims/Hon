@@ -10,6 +10,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:qjs/qjs.dart';
 
 import 'credentials.dart';
+import 'crypto.dart';
 
 /// A request budget for one site and its subdomains.
 class RateLimit {
@@ -102,7 +103,25 @@ class NetSetup {
   final NetConfig config;
   final List<Map<String, Object?>> cookies;
   final Credentials credentials;
-  NetSetup(this.config, this.cookies, this.credentials);
+
+  /// User-Agents by host, from passed browser checks (see [Extension.agents]).
+  final Map<String, String> agents;
+  NetSetup(this.config, this.cookies, this.credentials, {this.agents = const {}});
+}
+
+/// Whether [res] is Cloudflare's browser check rather than the page: what a browser shows as
+/// "Just a moment…" or "Verify you are human".
+bool isBrowserCheck(int status, HttpHeaders headers, String body) {
+  if (status != 403 && status != 503 && status != 429) return false;
+  if ((headers.value('cf-mitigated') ?? '').toLowerCase() == 'challenge') return true;
+  final server = (headers.value('server') ?? '').toLowerCase();
+  if (!server.contains('cloudflare') && !server.contains('ddos-guard')) return false;
+  final head = body.length > 20000 ? body.substring(0, 20000) : body;
+  return head.contains('/cdn-cgi/challenge-platform/') ||
+      head.contains('<title>Just a moment') ||
+      head.contains('cf-browser-verification') ||
+      head.contains('cf_chl_opt') ||
+      head.contains('ddos-guard');
 }
 
 /// The ops that touch the network or pages. Runs inside the extension's worker isolate, so
@@ -116,26 +135,39 @@ class NetHost extends JsLocalHost {
   final _strings = <({String html, dom.Document doc})>[];
   final _hosts = <String, _HostQueue>{};
   final _windows = <int, _Window>{};
+  final Map<String, String> _agents;
   int _nextPage = 1;
 
   NetHost(NetSetup setup)
       : config = setup.config,
         creds = setup.credentials,
+        _agents = {...setup.agents},
         _jar = CookieJar.fromJson(setup.cookies),
         _client = netClient(setup.config);
+
+  /// The browser's User-Agent for [host] once a check was passed there: Cloudflare ties its
+  /// clearance cookie to it.
+  String agentFor(String host) {
+    final h = host.toLowerCase();
+    for (final e in _agents.entries) {
+      if (h == e.key || h.endsWith('.${e.key}')) return e.value;
+    }
+    return config.userAgent;
+  }
 
   static JsLocalHost create(Object? setup) => NetHost(setup as NetSetup);
 
   @override
   void close() => _client.close(force: true);
 
-  static const _ops = {'fetch', 'body', 'json', 'select', 'sleep', 'release', 'cookieGet', 'cookieSet', 'cookieClear'};
+  static const _ops = {'fetch', 'body', 'json', 'select', 'sleep', 'release', 'cookieGet', 'cookieSet', 'cookieClear', 'checkPassed'};
 
   @override
-  bool handles(String op) => _ops.contains(op);
+  bool handles(String op) => _ops.contains(op) || cryptoOps.contains(op);
 
   @override
   Future<Object?> run(String op, List<Object?> args) async {
+    if (cryptoOps.contains(op)) return cryptoOp(op, args);
     switch (op) {
       case 'fetch':
         return fetch('${args[0]}', (args.elementAtOrNull(1) as Map?) ?? const {});
@@ -180,6 +212,25 @@ class NetHost extends JsLocalHost {
         final url = args.elementAtOrNull(0);
         _changed(_jar.clear(url == null ? null : _cookieUri(url)));
         return null;
+      case 'checkPassed':
+        // From the prelude, after the app passed a browser check for this URL.
+        final uri = _cookieUri(args[0]);
+        var changed = false;
+        for (final c in (args.elementAtOrNull(1) as List?) ?? const []) {
+          if (c is! Map) continue;
+          try {
+            changed = _jar.put(uri, c.cast<String, Object?>()) || changed;
+          } on FormatException {
+            continue;
+          }
+        }
+        _changed(changed);
+        final ua = '${args.elementAtOrNull(2) ?? ''}';
+        if (ua.isNotEmpty && !ua.contains('\n') && !ua.contains('\r')) {
+          _agents[uri.host.toLowerCase()] = ua;
+          post(['agents', {..._agents}]);
+        }
+        return null;
     }
     throw JsHostError('unknownOp', 'Unknown host call $op');
   }
@@ -207,7 +258,7 @@ class NetHost extends JsLocalHost {
             fill('${e.key}'): e.value is List ? [for (final v in e.value as List) fill('$v')] : [fill('${e.value}')],
       });
     }
-    final headers = <String, String>{'user-agent': config.userAgent};
+    final headers = <String, String>{'user-agent': agentFor(uri.host)};
     final secretHeaders = <String>{};
     if (options['headers'] case final Map h) {
       for (final e in h.entries) {
@@ -217,6 +268,7 @@ class NetHost extends JsLocalHost {
         headers[name] = value;
       }
     }
+    final scriptAgent = (options['headers'] as Map?)?.keys.any((k) => '$k'.toLowerCase() == 'user-agent') ?? false;
     final (body, contentType) = _body(options, (s) => fill(s, body: true));
     if (contentType != null) headers.putIfAbsent('content-type', () => contentType);
     if ((inHead || inBody) && !creds.allows(uri)) throw _refused(uri);
@@ -232,6 +284,7 @@ class NetHost extends JsLocalHost {
       if (follow && const {301, 302, 303, 307, 308}.contains(res.statusCode) && location != null && hops < 10) {
         await res.drain<void>().catchError((_) {});
         uri = uri.resolve(location);
+        if (!scriptAgent) headers['user-agent'] = agentFor(uri.host);
         if ((res.statusCode == 303 && method != 'HEAD') || ((res.statusCode == 301 || res.statusCode == 302) && method == 'POST')) {
           method = 'GET';
           sendBody = null;
@@ -247,9 +300,11 @@ class NetHost extends JsLocalHost {
       }
       final bytes = await _readBody(res, timeout);
       final secrets = _secretValues();
-      final id = _keep(_Page(creds.mask(_decode(bytes, res.headers.contentType), secrets)));
+      final text = _decode(bytes, res.headers.contentType);
+      final id = _keep(_Page(creds.mask(text, secrets)));
       return {
         'status': res.statusCode,
+        if (isBrowserCheck(res.statusCode, res.headers, text)) 'check': true,
         'url': creds.mask(uri.toString(), secrets),
         'headers': {
           for (final n in _headerNames(res.headers))

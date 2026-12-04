@@ -1,0 +1,90 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:extension_engine/extension_engine.dart';
+import 'package:test/test.dart';
+
+// A site behind a Cloudflare-style check: pages need the clearance cookie, and only with the
+// browser's User-Agent.
+const _browser = 'Mozilla/5.0 (Test browser)';
+const _code = r'''
+var extension = {
+  manifest: { id: 'check.test', name: 'Check', version: '1.0.0' },
+  async page(url, opts) {
+    try { var r = await host.fetch(url, opts); return [r.status, await r.text()]; } catch (e) { return ['error', e.code, e.message]; }
+  },
+  async both(url) { return Promise.all([this.page(url + '/a'), this.page(url + '/b')]); },
+};
+''';
+
+void main() {
+  late HttpServer server;
+  late String base;
+  var answer = true;
+  setUpAll(() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((r) async {
+      final res = r.response;
+      final cleared = r.cookies.any((c) => c.name == 'cf_clearance' && c.value == 'ok') && r.headers.value('user-agent') == _browser;
+      if (cleared || !answer) {
+        if (!cleared) res.statusCode = 403;
+        res.write(cleared ? 'page ${r.uri.path}' : 'plain 403 page');
+      } else {
+        res.statusCode = 403;
+        res.headers
+          ..set('cf-mitigated', 'challenge')
+          ..set('server', 'cloudflare')
+          ..contentType = ContentType.html;
+        res.write('<html><head><title>Just a moment...</title></head></html>');
+      }
+      await res.close();
+    });
+    base = 'http://127.0.0.1:${server.port}';
+  });
+  tearDownAll(() => server.close(force: true));
+  setUp(() => answer = true);
+
+  Future<Extension> make({Future<BrowserCheckPass?> Function(Uri)? solve, Map<String, String>? agents, void Function(Map<String, String>)? onAgents}) async =>
+      Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserCheck: solve, agents: agents ?? const {}, onAgents: onAgents);
+
+  test('a passed check gives the cookie and the browser identity, then the request goes through', () async {
+    final asked = <Uri>[];
+    Map<String, String>? kept;
+    final e = await make(
+      solve: (u) async {
+        asked.add(u);
+        await Future.delayed(const Duration(milliseconds: 50));
+        return (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser);
+      },
+      onAgents: (a) => kept = a,
+    );
+    addTearDown(e.dispose);
+    expect(await e.call('both', [base]), [[200, 'page /a'], [200, 'page /b']]);
+    expect(asked, hasLength(1), reason: 'requests that meet the check at once share one browser');
+    expect(kept, {'127.0.0.1': _browser});
+    expect(e.agentFor(Uri.parse('$base/x')), _browser);
+    expect(e.cookies.map((c) => c['name']), contains('cf_clearance'));
+
+    // A restart keeps passing with what was kept.
+    final again = await make(agents: kept);
+    addTearDown(again.dispose);
+    // (its jar starts empty here, so the check comes back; with no solver that is a clear error)
+    expect(await again.call('page', ['$base/a']), ['error', 'browserCheck', contains('cannot show one')]);
+  });
+
+  test('without a pass, or when asked not to, the check is an error or the raw page', () async {
+    final none = await make(solve: (_) async => null);
+    addTearDown(none.dispose);
+    expect(await none.call('page', ['$base/a']), ['error', 'browserCheck', contains('was not passed')]);
+    expect(await none.call('page', ['$base/a', {'browserCheck': false}]), [403, contains('Just a moment')]);
+
+    final useless = await make(solve: (_) async => (cookies: <Map<String, Object?>>[], userAgent: _browser));
+    addTearDown(useless.dispose);
+    expect(await useless.call('page', ['$base/a']), ['error', 'browserCheck', contains('still asks')]);
+
+    answer = false;
+    final plain = await make(solve: (_) => throw StateError('not a check'));
+    addTearDown(plain.dispose);
+    expect(await plain.call('page', ['$base/a']), [403, 'plain 403 page'], reason: 'an ordinary 403 is just a response');
+  });
+}

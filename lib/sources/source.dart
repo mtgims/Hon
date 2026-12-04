@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../core/models.dart';
 import '../core/query.dart';
 
@@ -145,6 +147,10 @@ abstract class Source {
 
   /// URL of page [index] (0-based). [attempt] > 0 asks for another server.
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false});
+
+  /// The page picture as it should look, from the [bytes] downloaded from [url]: some sites
+  /// scramble theirs.
+  Future<Uint8List> fixPage(Uri url, Uint8List bytes) async => bytes;
   /// [folder] is empty when the user didn't pick one.
   Future<bool> setFavorite(Gallery g, bool on, {String folder = ''}) =>
       throw SourceException('$name favorites are read-only in this app');

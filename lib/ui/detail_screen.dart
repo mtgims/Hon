@@ -455,6 +455,7 @@ class _DetailScreenState extends State<DetailScreen> {
             TextButton(onPressed: _load, child: const Text('Retry')),
           ]),
         ),
+      if (g.description.isNotEmpty) Section(title: 'About', children: [_About(g.description)]),
       if (g.isSeries) ChapterList(g),
       if (groups.isNotEmpty)
         Section(
@@ -628,6 +629,46 @@ class TagChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A site's description, a few lines until asked for the rest.
+class _About extends StatefulWidget {
+  final String text;
+  const _About(this.text);
+  @override
+  State<_About> createState() => _AboutState();
+}
+
+class _AboutState extends State<_About> {
+  bool open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodyMedium;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+      child: LayoutBuilder(builder: (context, box) {
+        final long = (TextPainter(
+                text: TextSpan(text: widget.text, style: style),
+                maxLines: 5,
+                textDirection: Directionality.of(context),
+                textScaler: MediaQuery.textScalerOf(context))
+              ..layout(maxWidth: box.maxWidth))
+            .didExceedMaxLines;
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          open || !long ? SelectableText(widget.text, style: style) : Text(widget.text, style: style, maxLines: 5, overflow: TextOverflow.ellipsis),
+          if (long)
+            TextButton(
+              style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+              onPressed: () => setState(() => open = !open),
+              child: Text(open ? 'Less' : 'More'),
+            )
+          else
+            const SizedBox(height: 4),
+        ]);
+      }),
     );
   }
 }

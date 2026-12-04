@@ -95,6 +95,8 @@ private class LoginWebView(context: Context, val channel: MethodChannel, url: St
                     web.reload()
                     result.success(null)
                 }
+                // A passed browser check is tied to this.
+                "userAgent" -> result.success(web.settings.userAgentString)
                 else -> result.notImplemented()
             }
         }

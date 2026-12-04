@@ -383,6 +383,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
             body: _Readable(desk: desk, children: [
               _Header(i, running, inLibrary: inLibrary),
               if (running != null && (running.ext.loginCookies.isNotEmpty || running.ext.loginSecrets.isNotEmpty)) _account(i, running),
+              if (running != null && (i.manifest['browserCheck'] == true || running.ext.agents.isNotEmpty)) _browserCheck(running),
               if (_settings(i).isNotEmpty) Section(title: 'Settings', children: [for (final s in _settings(i)) _setting(i, s)]),
               Section(title: 'Search', children: [
                 FieldRow(
@@ -506,6 +507,75 @@ class _ExtensionPageState extends State<ExtensionPage> {
     if (got == null || !mounted) return;
     if (got.values.every((l) => l.isEmpty)) return toast(context, 'The site gave no cookies yet. Nothing changed');
     _save(src, got);
+  }
+
+  /// For sites behind Cloudflare: pass the check ahead of time, paste what a browser got, or forget it.
+  Widget _browserCheck(ExtensionSource src) {
+    final agents = src.ext.agents, host = src.ext.hosts.firstOrNull;
+    return Section(
+      title: 'Browser check',
+      help: 'Some sites check that a browser is visiting (Cloudflare) before they answer. '
+          '${webLoginAvailable ? 'Hon shows the check when one comes up, or pass it here.' : 'Pass it in your browser, then paste its cookie and User-Agent here.'}',
+      children: [
+        FieldRow(
+          title: agents.isEmpty ? 'Not passed' : 'Passed for ${agents.keys.join(', ')}',
+          help: agents.isEmpty ? 'Nothing kept yet' : 'Requests there go as that browser: ${agents.values.first}',
+          control: Wrap(spacing: 8, runSpacing: 8, children: [
+            if (host != null && webLoginAvailable)
+              OutlinedButton(onPressed: () => _passCheck(src, host), child: Text(agents.isEmpty ? 'Pass it…' : 'Pass it again…'))
+            else if (host != null)
+              OutlinedButton(onPressed: () => _pasteCheck(src, host), child: const Text('Paste…')),
+            if (agents.isNotEmpty)
+              OutlinedButton(
+                  onPressed: () {
+                    for (final c in src.ext.cookies) {
+                      if (!const ['cf_clearance', '__ddg2_', '__ddg1_'].contains(c['name'])) continue;
+                      src.ext.addCookies('https://${c['domain']}/', [
+                        {'name': c['name'], 'value': '', 'domain': c['domain'], 'path': c['path'], 'maxAge': 0},
+                      ]);
+                    }
+                    for (final h in agents.keys) {
+                      src.ext.setAgent(h, '');
+                    }
+                    setState(() {});
+                  },
+                  child: const Text('Forget')),
+          ]),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _passCheck(ExtensionSource src, String host) async {
+    final got = await browserCheck(context, name: src.name, url: Uri.https(host, '/'));
+    if (got == null || !mounted) return;
+    src.ext.addCookies('https://$host/', got.cookies);
+    src.ext.setAgent(host, got.userAgent);
+    setState(() {});
+    toast(context, 'Passed');
+  }
+
+  Future<void> _pasteCheck(ExtensionSource src, String host) async {
+    final raw = await promptText(context, 'Paste cookies',
+        lines: 3,
+        help: 'Open $host in your browser and pass the check. Then, in Developer tools › Storage (or Application) › Cookies, '
+            'copy cf_clearance as name=value');
+    if (raw == null || !mounted) return;
+    final cookies = parseCookiePaste(raw);
+    if (cookies.isEmpty) return toast(context, 'No name=value pairs found');
+    final ua = await promptText(context, "Your browser's User-Agent",
+        help: 'The site ties the cookie to it. In Developer tools › Console, type navigator.userAgent and copy the answer, without quotes');
+    if (ua == null || ua.trim().isEmpty || !mounted) return;
+    try {
+      src.ext.addCookies('https://$host/', [
+        for (final c in cookies.entries) {'name': c.key, 'value': c.value, 'domain': host, 'secure': true, 'maxAge': 365 * 86400},
+      ]);
+      src.ext.setAgent(host, ua.trim().replaceAll(RegExp(r'^"|"$'), ''));
+    } on FormatException catch (e) {
+      return toast(context, e.message);
+    }
+    setState(() {});
+    toast(context, 'Saved');
   }
 
   Future<void> _pasteCookies(ExtensionSource src) async {

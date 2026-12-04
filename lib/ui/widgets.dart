@@ -11,7 +11,8 @@ import 'desktop.dart';
 class AppImage extends ImageProvider<AppImage> {
   final String key;
   final Future<Uri> Function(int attempt) url;
-  const AppImage(this.key, this.url);
+  final Future<Uint8List> Function(Uri, Uint8List)? fix;
+  const AppImage(this.key, this.url, {this.fix});
 
   factory AppImage.url(String u) => AppImage(u, (_) async => Uri.parse(u));
 
@@ -24,7 +25,7 @@ class AppImage extends ImageProvider<AppImage> {
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     try {
-      return await decode(await ui.ImmutableBuffer.fromUint8List(await app.images.get(key, url)));
+      return await decode(await ui.ImmutableBuffer.fromUint8List(await app.images.get(key, url, fix: fix)));
     } catch (_) {
       // Do not keep failures in memory, so retry works.
       Future.microtask(() => PaintingBinding.instance.imageCache.evict(this));

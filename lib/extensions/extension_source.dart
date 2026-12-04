@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
 
 import '../core/models.dart';
 import '../core/query.dart';
+import '../core/unscramble.dart';
 import '../sources/source.dart';
 import 'protocol.dart';
 
@@ -19,6 +21,7 @@ class ExtensionSource extends Source {
 
   /// Headers the extension gave with image URLs, newest last.
   final _imageHeaders = <String, Map<String, String>>{};
+  final _fixes = <String, ImageRef>{};
 
   /// `pages()` results, per gallery key, newest last.
   final _pageLists = <String, List<ImageRef>>{};
@@ -209,6 +212,31 @@ class ExtensionSource extends Source {
   }
 
   @override
+  Future<Uint8List> fixPage(Uri url, Uint8List bytes) async {
+    final f = _fixes[url.toString()];
+    if (f == null) return bytes;
+    var b = f.xor == null ? bytes : xorBytes(bytes, f.xor!);
+    if (f.scramble == null) return b;
+    final size = imageSize(b) ?? (throw SourceException('$name sent a page that is not a picture'));
+    final Unscramble plan;
+    try {
+      plan = Unscramble.parse(
+          await _call('unscramble', [
+            {'scramble': f.scramble, 'width': size.width, 'height': size.height, 'url': url.toString()},
+          ]),
+          size.width,
+          size.height);
+    } on FormatException catch (e) {
+      throw SourceException('$name could not put the page together: ${e.message}');
+    }
+    try {
+      return await unscramble(b, plan);
+    } on FormatException catch (e) {
+      throw SourceException('${e.message} ($name)');
+    }
+  }
+
+  @override
   Future<bool> setFavorite(Gallery g, bool on, {String folder = ''}) async {
     if (!canEditFavorites) return super.setFavorite(g, on, folder: folder);
     await _call('setFavorite', [
@@ -247,6 +275,13 @@ class ExtensionSource extends Source {
 
   void _remember(ImageRef img) {
     final k = img.url.toString();
+    _fixes.remove(k);
+    if (img.needsFix) {
+      _fixes[k] = img;
+      while (_fixes.length > 2000) {
+        _fixes.remove(_fixes.keys.first);
+      }
+    }
     _imageHeaders.remove(k);
     if (img.headers.isEmpty) return;
     _imageHeaders[k] = img.headers;
@@ -275,6 +310,9 @@ class ExtensionSource extends Source {
     }
     final cookies = ext.cookieHeader(u);
     if (cookies.isNotEmpty) out['cookie'] = out['cookie'] == null ? cookies : '${out['cookie']}; $cookies';
+    // A passed browser check ties its cookie to the browser that passed it.
+    final agent = ext.agentFor(u);
+    if (agent != null && !out.containsKey('user-agent')) out['user-agent'] = agent;
     return out;
   }
 }

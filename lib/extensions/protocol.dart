@@ -98,7 +98,16 @@ List<Object?> _list(Object? v) => v is List ? v : const [];
 class ImageRef {
   final Uri url;
   final Map<String, String> headers;
-  const ImageRef(this.url, [this.headers = const {}]);
+
+  /// Bytes the file is XORed with, repeated; Hon undoes it.
+  final Uint8List? xor;
+
+  /// Anything the extension's `unscramble` needs to put the page back together; null when the
+  /// picture is whole.
+  final Object? scramble;
+  const ImageRef(this.url, [this.headers = const {}, this.xor, this.scramble]);
+
+  bool get needsFix => xor != null || scramble != null;
 
   static ImageRef? parse(Object? v, {Uri? base}) {
     final (String? raw, Object? h) = switch (v) {
@@ -111,7 +120,13 @@ class ImageRef {
     if (u == null) return null;
     if (base != null) u = base.resolveUri(u);
     if (!u.isScheme('http') && !u.isScheme('https')) return null;
-    return ImageRef(u, {if (h is Map) for (final e in h.entries) '${e.key}': '${e.value}'});
+    final x = v is Map ? v['xor'] : null;
+    return ImageRef(u, {if (h is Map) for (final e in h.entries) '${e.key}': '${e.value}'}, switch (x) {
+      String s when RegExp(r'^([0-9a-fA-F]{2})+$').hasMatch(s) =>
+        Uint8List.fromList([for (var i = 0; i < s.length; i += 2) int.parse(s.substring(i, i + 2), radix: 16)]),
+      List l when l.isNotEmpty && l.every((b) => b is int && b >= 0 && b < 256) => Uint8List.fromList(l.cast<int>()),
+      _ => null,
+    }, v is Map ? v['scramble'] : null);
   }
 }
 
@@ -130,6 +145,7 @@ Gallery itemToGallery(Object? raw, String source) {
     uploader: _s(raw['uploader']),
     thumb: ImageRef.parse(raw['thumb'])?.url.toString() ?? '',
     url: _s(raw['url']),
+    description: _s(raw['description']).trim(),
     pages: (raw['pages'] as num?)?.toInt() ?? 0,
     favorites: (raw['favorites'] as num?)?.toInt() ?? 0,
     rating: ((raw['rating'] as num?)?.toDouble() ?? 0).clamp(0, 5),

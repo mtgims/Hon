@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
@@ -16,6 +17,10 @@ set webLoginForTests(bool? v) => _available = v;
 /// Replaces the web view in tests.
 @visibleForTesting
 Future<Map<String, List<Map<String, Object?>>>?> Function(Uri start)? fakeWebLogin;
+
+/// Replaces the browser check page in tests.
+@visibleForTesting
+Future<BrowserCheckPass?> Function(Uri url)? fakeBrowserCheck;
 
 /// Whether this device can show a sign-in page inside Hon. Linux and Windows
 /// have no web view that can read cookies, so they paste them instead.
@@ -40,10 +45,27 @@ Map<String, Object?> jarCookie(WebViewCookie c, String host) {
 /// cookie in [needed] is there. The web view's cookies and storage are wiped
 /// before and after.
 Future<Map<String, List<Map<String, Object?>>>?> webLogin(BuildContext context,
-        {required String name, required Uri start, required List<String> hosts, required List<String> needed}) =>
-    fakeWebLogin?.call(start) ??
-    Navigator.of(context, rootNavigator: true).push(MaterialPageRoute(
-        builder: (_) => _WebLoginPage(name: name, start: start, hosts: hosts, needed: needed)));
+        {required String name, required Uri start, required List<String> hosts, required List<String> needed}) async {
+  if (fakeWebLogin != null) return fakeWebLogin!(start);
+  final got = await Navigator.of(context, rootNavigator: true)
+      .push(MaterialPageRoute<_Got>(builder: (_) => _WebLoginPage(name: name, start: start, hosts: hosts, needed: needed)));
+  return got?.cookies;
+}
+
+/// The cookies a browser check leaves (Cloudflare's, DDoS-Guard's).
+const _checkCookies = ['cf_clearance', '__ddg2_', '__ddg1_'];
+
+/// Opens [url] for the user to pass the site's browser check (Cloudflare's "Just a moment…"),
+/// and returns the cookies it left with the web view's User-Agent; null if they backed out.
+Future<BrowserCheckPass?> browserCheck(BuildContext context, {required String name, required Uri url}) async {
+  if (fakeBrowserCheck != null) return fakeBrowserCheck!(url);
+  final got = await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<_Got>(
+      builder: (_) => _WebLoginPage(name: name, start: url, hosts: [url.host], needed: _checkCookies, check: true)));
+  if (got == null || got.userAgent == null) return null;
+  return (cookies: [for (final l in got.cookies.values) ...l], userAgent: got.userAgent!);
+}
+
+typedef _Got = ({Map<String, List<Map<String, Object?>>> cookies, String? userAgent});
 
 /// What the sign-in page needs from a web view.
 abstract class _Web {
@@ -59,6 +81,7 @@ abstract class _Web {
   Widget view(BuildContext context);
   Future<void> reload();
   Future<List<WebViewCookie>> cookies(Uri url);
+  Future<String?> userAgent();
 
   /// Removes everything the page left: cookies, cache and storage.
   Future<void> wipe();
@@ -97,6 +120,9 @@ class _AppleWeb implements _Web {
 
   @override
   Future<List<WebViewCookie>> cookies(Uri url) => jar.getCookies(url);
+
+  @override
+  Future<String?> userAgent() => web.getUserAgent();
 
   @override
   Future<void> wipe() async {
@@ -154,6 +180,9 @@ class _AndroidWeb implements _Web {
   Future<void> reload() async => _view?.invokeMethod('reload');
 
   @override
+  Future<String?> userAgent() async => _view?.invokeMethod<String>('userAgent');
+
+  @override
   Future<List<WebViewCookie>> cookies(Uri url) async {
     final raw = await _jar.invokeMethod<String>('get', url.toString()) ?? '';
     return [
@@ -179,7 +208,10 @@ class _WebLoginPage extends StatefulWidget {
   final String name;
   final Uri start;
   final List<String> hosts, needed;
-  const _WebLoginPage({required this.name, required this.start, required this.hosts, required this.needed});
+
+  /// A browser check: done once any of [needed] is there, rather than all.
+  final bool check;
+  const _WebLoginPage({required this.name, required this.start, required this.hosts, required this.needed, this.check = false});
   @override
   State<_WebLoginPage> createState() => _WebLoginPageState();
 }
@@ -232,22 +264,27 @@ class _WebLoginPageState extends State<_WebLoginPage> {
     try {
       final got = await _collect();
       final names = {for (final l in got.values) for (final c in l) c['name']};
-      if (widget.needed.isNotEmpty && widget.needed.every(names.contains)) _finish(got);
+      final there = widget.check ? widget.needed.any(names.contains) : widget.needed.every(names.contains);
+      if (widget.needed.isNotEmpty && there) await _finish(got);
     } catch (_) {}
   }
 
   Future<void> _done() async {
     try {
-      _finish(await _collect());
+      await _finish(await _collect());
     } catch (e) {
       if (mounted) toast(context, '$e');
     }
   }
 
-  void _finish(Map<String, List<Map<String, Object?>>> got) {
+  Future<void> _finish(Map<String, List<Map<String, Object?>>> got) async {
     if (done || !mounted) return;
     done = true;
-    Navigator.of(context).pop(got);
+    String? ua;
+    try {
+      ua = await web.userAgent();
+    } catch (_) {}
+    if (mounted) Navigator.of(context).pop<_Got>((cookies: got, userAgent: ua));
   }
 
   @override
@@ -262,7 +299,7 @@ class _WebLoginPageState extends State<_WebLoginPage> {
     final p = Palette(context);
     final host = at == null ? null : '${at!.scheme == 'https' ? '' : '${at!.scheme}://'}${at!.host}';
     return Pane(
-      title: 'Sign in to ${widget.name}',
+      title: widget.check ? 'Browser check for ${widget.name}' : 'Sign in to ${widget.name}',
       subtitle: host,
       onBack: () => Navigator.of(context).maybePop(),
       actions: [
@@ -275,8 +312,11 @@ class _WebLoginPageState extends State<_WebLoginPage> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Text(
-                'Hon keeps only the cookies for ${widget.hosts.join(', ')}, in your keyring, and closes this page once you are signed in. '
-                'Press Done if it does not.',
+                widget.check
+                    ? '${widget.hosts.join(', ')} checks that a browser is visiting before it answers ${widget.name}. Pass the check here: '
+                        'Hon keeps its cookie in your keyring and closes this page. Press Done if it does not.'
+                    : 'Hon keeps only the cookies for ${widget.hosts.join(', ')}, in your keyring, and closes this page once you are signed in. '
+                        'Press Done if it does not.',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
           ),
         ),
