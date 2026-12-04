@@ -10,6 +10,15 @@ Local patches, in patches/ and applied in order (patch -p1 < patches/<file>):
 - 0002-uncatchable-pending.patch: a script could outlive its time budget and stop() through a
   Promise executor and other places that turned the interrupt into a value. Ported from
   TelegramMessenger/quickjs@9ddb1b8 (also listed in #1917). Adds JS_ResetUncatchableError.
-  Telegram's fork has more fixes listed in #1917 that are not ported yet.
+- 0003-telegram-fork-fixes.patch: the other memory-safety fixes listed in #1917 (use-after-free
+  and out-of-bounds reads reachable from plain script, crashes and corruption at the memory
+  limit, unchecked native recursion, an interrupt bypass through eval's `with` branches), plus
+  three upstream fixes from after v0.18.0. The patch header lists every commit.
+- 0004-cpool-add-leak.patch: our own; a parsed constant leaked when memory ran out.
+Checked (2026-12-04) by building a qjs from this amalgam and v0.18.0's qjs.c with
+-fsanitize=address,undefined, then running the fork's 28 tests/*.js for these commits (the two
+refcount-overflow ones on an -O2 build) and each of the 74 functions of its api-test.c (at
+c8af6d2) on its own: all pass with no sanitizer reports or leaks. Without 0003, 27 of the 28
+scripts and 30 of the api tests fail, most with ASan errors, aborts or failed asserts.
 To update: replace the two files from a newer release zip, apply the patches that are still
 needed (check whether upstream fixed them), update this file, run the tests.

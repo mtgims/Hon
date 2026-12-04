@@ -1,0 +1,20 @@
+A string or other constant leaked when the parser's constant pool could not grow (v0.18.0).
+
+cpool_add() takes ownership of the value it is given, but returned on a failed resize without
+freeing it. emit_push_const() hands it a reference, so a regexp literal, a string or a number
+parsed while memory ran out stayed allocated until the process ended. Found with LeakSanitizer
+running Telegram's parser and regexp allocation-failure tests over patch 0003. Every other
+caller passes JS_NULL, so freeing it on failure is safe.
+
+diff --git a/quickjs-amalgam.c b/quickjs-amalgam.c
+index f0c49b6..2ee608d 100644
+--- a/quickjs-amalgam.c
++++ b/quickjs-amalgam.c
+@@ -36882,6 +36882,7 @@ static int cpool_add(JSParseState *s, JSValue val)
+ 
+     if (js_resize_array(s->ctx, (void *)&fd->cpool, sizeof(fd->cpool[0]),
+                         &fd->cpool_size, fd->cpool_count + 1)) {
++        JS_FreeValue(s->ctx, val); /* it was handed over */
+         dbuf_set_error(&fd->byte_code);
+         return -1;
+     }

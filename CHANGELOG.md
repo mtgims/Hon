@@ -56,6 +56,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - On phones and tablets, the search box and buttons at the top of Favorites, Library and Downloads scroll away with the list, and small search, folder, sort and filter buttons fade into the top bar in their place, so the galleries get the whole screen. On iPhone the large title scrolls away too.
 - Downloads saved as CBZ (Settings › Downloads › Save as) are now one file each: Hon reads the details and cover from inside the archive, so you can move or rename it and it keeps its title, tags and cover. The `.cbz.json` and `.cbz.cover` files older versions left beside each archive are removed when they are exact copies.
 - CBZ and ZIP archives are read in place: opening one no longer unpacks it into the app's cache, where it took its whole size again and was never cleaned up, and covers aren't copied out either. The copies older versions left in the cache are removed on the next start.
+- The JavaScript engine that runs extensions has about 60 more fixes for memory-safety bugs a script could trigger, and an extension can no longer escape its time limit through `eval`.
 
 ### Internal
 - `tool/build_release.sh` builds with `HON_UPDATES=true`, uses fixed file names (`hon-android-<abi>.apk`, `hon-linux-x64.tar.gz`, `.AppImage`, `hon-windows-x64.zip`, `-setup.exe`, `hon-ios.ipa`), refuses files under 8 MB, and writes `update.json` signed with `~/.config/hon/update-key.pem`, then checks it with `tool/update_manifest.dart verify`.

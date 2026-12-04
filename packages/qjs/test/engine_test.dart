@@ -142,6 +142,51 @@ void main() {
     expect(js.eval('6 * 7'), 42);
   });
 
+  // The rest of patches/0003 is checked under ASan (see VERSION): these are the ones
+  // that show without it, as a crash, an abort or a hang.
+  test('long chains of bound functions, proxies and iterators are RangeErrors, not crashes', () {
+    final slow = JsEngine(limits: const JsLimits(memory: 512 << 20, slice: Duration(seconds: 10)));
+    addTearDown(slow.dispose);
+    const bind = 'var bind = Function.prototype.bind;';
+    final chains = {
+      'instanceof': '$bind var f = function () {};'
+          ' for (var i = 0; i < 200000; i++) { f = bind.call(f); delete f.name; Object.setPrototypeOf(f, null); }'
+          ' ({}) instanceof f',
+      'Reflect.construct': '$bind var f = function () {};'
+          ' for (var i = 0; i < 300000; i++) { f = bind.call(f); delete f.name; }'
+          ' Reflect.construct(Object, [], f)',
+      'iterator helpers': 'var it = [1, 2].values(); for (var i = 0; i < 100000; i++) it = it.map(x => x); it.next()',
+    };
+    for (final MapEntry(:key, :value) in chains.entries) {
+      try {
+        slow.eval(value);
+      } on JsException catch (e) {
+        expect(e.message, startsWith('RangeError'), reason: key);
+      }
+      expect(slow.eval('6 * 7'), 42, reason: key);
+    }
+  });
+
+  test('freeing a symbol that is the last reference to its own WeakRef no longer aborts', () {
+    js.eval('(function () { var key = Symbol("k"); var ref = new WeakRef(key);'
+        ' var map = new WeakMap(); map.set(key, ref); ref = undefined; key = undefined; })()');
+    js.gc();
+    expect(js.eval('6 * 7'), 42);
+  });
+
+  test('eval inside a function cannot loop past the time budget', () {
+    final sw = Stopwatch()..start();
+    expect(() => js.eval('function f() { eval("for (;;) var x = 0;"); } f()'), fails(JsStatus.timeout));
+    expect(sw.elapsedMilliseconds, lessThan(1500));
+  });
+
+  test('new super() is a SyntaxError, not a jump to a script-chosen place', () {
+    expect(
+        () => js.eval('class A extends Object { constructor() { super();'
+            ' try { throw 1; } finally { switch (Object) { case new super(): } } } }'),
+        throwsA(isA<JsException>().having((e) => e.message, 'message', startsWith('SyntaxError'))));
+  });
+
   test('deep recursion in a background isolate', () async {
     final r = await Isolate.run(() {
       final e = JsEngine();
