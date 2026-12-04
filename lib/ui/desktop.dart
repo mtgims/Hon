@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -279,6 +280,7 @@ class _LargeTitle extends StatefulWidget {
 
 class _LargeTitleState extends State<_LargeTitle> {
   var _small = false;
+  var _titleHeight = 0.0;
 
   @override
   Widget build(BuildContext context) {
@@ -311,7 +313,7 @@ class _LargeTitleState extends State<_LargeTitle> {
                 curve: Curves.easeOut,
                 alignment: Alignment.bottomLeft,
                 heightFactor: _small ? 0 : 1,
-                child: largeTitle(context, widget.title, widget.subtitle),
+                child: _Measured((h) => _titleHeight = h, largeTitle(context, widget.title, widget.subtitle)),
               ),
             ),
           if (widget.toolbar != null)
@@ -322,7 +324,10 @@ class _LargeTitleState extends State<_LargeTitle> {
                 : NotificationListener<ScrollUpdateNotification>(
                     onNotification: (n) {
                       if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                        final small = n.metrics.pixels > 12;
+                        // Only on a list that still scrolls past that point once the title has
+                        // given it its room; else the list fit, went back up, and the title came
+                        // back, so a page a little too tall never showed its end.
+                        final small = n.metrics.pixels > 12 && (_small || n.metrics.maxScrollExtent > _titleHeight + 24);
                         if (small != _small) setState(() => _small = small);
                       }
                       return false;
@@ -420,9 +425,22 @@ class _LinkedState extends State<_Linked> {
     super.dispose();
   }
 
+  var _later = false;
+
   // The header is the list's first item, so the list's offset is how far it went.
   void _measure() {
     if (!mounted) return;
+    // A list resized while laid out (the bars going) reports from inside layout, where
+    // sizes can't be read yet: measure once the frame is done.
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      if (_later) return;
+      _later = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _later = false;
+        _measure();
+      });
+      return;
+    }
     final c = widget.header.currentContext;
     if (c == null) {
       // A lazy list dropped it: far down, unless that list is gone too.
@@ -1283,25 +1301,80 @@ class ShowBarsOnNavigation extends NavigatorObserver {
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) => showBars();
 }
 
+/// False for a page in a section kept in the background. Sections stay laid out there, so a
+/// short page left open in one (Settings › Navigation, say) kept bringing the bars back.
+bool onScreen(BuildContext? c) => c != null && c.mounted && TickerMode.valuesOf(c).enabled;
+
+/// Full heights of the hiding bars on screen: what a page gains when they go.
+final _barHeights = <Object, double>{};
+
+/// Touch: bars go while the finger scrolls down and come back when it scrolls up. Only on a
+/// page that still scrolls once they're gone: hiding them on one just a little too tall
+/// let it fit, which brought them back, so its end could never be reached.
+bool barsFollowScroll(UserScrollNotification n) {
+  if (!onScreen(n.context) || n.metrics.axis != Axis.vertical || n.metrics.maxScrollExtent <= 0) return false;
+  final gained = _barHeights.values.fold(0.0, (a, b) => a + b);
+  if (n.direction == ScrollDirection.reverse && n.metrics.maxScrollExtent > gained) barsShown.value = false;
+  if (n.direction == ScrollDirection.forward) barsShown.value = true;
+  return false;
+}
+
 /// Slides [child] out of the layout while the bars are hidden.
-class HidingBar extends StatelessWidget {
+class HidingBar extends StatefulWidget {
   final Widget child;
   final bool top;
   const HidingBar({super.key, required this.child, this.top = false});
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([barsShown, app.settings]),
-        builder: (context, child) => ClipRect(
-          child: AnimatedAlign(
-            duration: app.settings.b('theme.animations') ? const Duration(milliseconds: 180) : Duration.zero,
-            curve: Curves.easeOut,
-            alignment: top ? Alignment.bottomCenter : Alignment.topCenter,
-            heightFactor: barsShown.value || !app.settings.b('ui.hideBars') ? 1 : 0,
-            child: child,
-          ),
+  State<HidingBar> createState() => _HidingBarState();
+}
+
+class _HidingBarState extends State<HidingBar> {
+  @override
+  void dispose() {
+    _barHeights.remove(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // A section kept in the background doesn't count.
+    if (!TickerMode.valuesOf(context).enabled) _barHeights.remove(this);
+    return ListenableBuilder(
+      listenable: Listenable.merge([barsShown, app.settings]),
+      builder: (context, child) => ClipRect(
+        child: AnimatedAlign(
+          duration: app.settings.b('theme.animations') ? const Duration(milliseconds: 180) : Duration.zero,
+          curve: Curves.easeOut,
+          alignment: widget.top ? Alignment.bottomCenter : Alignment.topCenter,
+          heightFactor: barsShown.value || !app.settings.b('ui.hideBars') ? 1 : 0,
+          child: child,
         ),
-        child: child,
-      );
+      ),
+      child: _Measured((h) {
+        if (mounted && TickerMode.valuesOf(context).enabled) _barHeights[this] = h;
+      }, widget.child),
+    );
+  }
+}
+
+/// Reports its child's laid-out height, which stays whole while the bar is folded away.
+class _Measured extends SingleChildRenderObjectWidget {
+  final void Function(double) onHeight;
+  const _Measured(this.onHeight, Widget child) : super(child: child);
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderMeasured(onHeight);
+  @override
+  void updateRenderObject(BuildContext context, _RenderMeasured r) => r.onHeight = onHeight;
+}
+
+class _RenderMeasured extends RenderProxyBox {
+  void Function(double) onHeight;
+  _RenderMeasured(this.onHeight);
+  @override
+  void performLayout() {
+    super.performLayout();
+    onHeight(size.height);
+  }
 }
 
 /// True while no dialog, menu or reader covers the shell.

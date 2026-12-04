@@ -12,6 +12,7 @@ import '../core/library.dart';
 import '../core/models.dart';
 import '../sources/source.dart';
 import 'blacklist_screen.dart';
+import 'chapters.dart';
 import 'desktop.dart';
 import 'detail_screen.dart';
 import 'reader_screen.dart';
@@ -21,11 +22,18 @@ import 'widgets.dart';
 void openDetail(BuildContext c, Gallery g, {LibraryItem? item}) => Navigator.of(c).push(
     MaterialPageRoute(builder: (_) => DetailScreen(g, item: item ?? app.library.byKey[g.key])));
 
-String displayTitle(Gallery g) =>
-    app.settings.s('grid.titleLang') == 'alt' && g.titleAlt.isNotEmpty ? g.titleAlt : g.title;
+String displayTitle(Gallery g) {
+  final t = app.settings.s('grid.titleLang') == 'alt' && g.titleAlt.isNotEmpty ? g.titleAlt : g.title;
+  return g.chapterTitle.isEmpty ? t : '$t · ${g.chapterTitle}';
+}
 
-/// Opens the reader above everything, resuming unless [page] is given.
-Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int? page}) async {
+/// Whether there is something to open for [g]: pages, a saved copy, or a series' chapters.
+bool canRead(Gallery g, LibraryItem? it) => g.pages > 0 || it != null || g.isSeries;
+
+/// Opens the reader above everything, resuming unless [page] is given. A series opens where
+/// it was left off; [replace] swaps the reader that is open (the next chapter).
+Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int? page, bool replace = false}) async {
+  if (g.isSeries) return continueSeries(context, item?.gallery ?? g);
   List<LocalPage>? pages;
   if (item != null) {
     try {
@@ -41,8 +49,11 @@ Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int
   }
   if (!context.mounted) return;
   final start = page ?? (app.settings.b('reader.resume') ? app.history.entries[g.key]?.page ?? 0 : 0);
-  await Navigator.of(context, rootNavigator: true)
-      .push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(g, pages: pages, start: start)));
+  final saved = savedSeries(g.key);
+  final next = g.chapter.isNotEmpty || saved != null ? nextChapter(g) : null;
+  final route = MaterialPageRoute<void>(builder: (_) => ReaderScreen(g, pages: pages, start: start, next: next));
+  final nav = Navigator.of(context, rootNavigator: true);
+  await (replace ? nav.pushReplacement(route) : nav.push(route));
 }
 
 void queueDownloads(BuildContext context, Iterable<Gallery> gs) {
@@ -122,9 +133,11 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
   final touch = !isDesktop(context);
   return showActions(context, at: at, top: touch ? _SheetHead(g, it) : null, [
     MenuAct.header(displayTitle(g)),
-    MenuAct('Read', g.pages == 0 && it == null ? null : () => openReader(context, g, item: it), icon: Icons.menu_book, quick: true),
+    MenuAct('Read', !canRead(g, it) ? null : () => openReader(context, g, item: it), icon: Icons.menu_book, quick: true),
     MenuAct('Details', () => openDetail(context, g, item: it), icon: Icons.info_outline, quick: true),
-    if (src != null && it == null) MenuAct('Download', () => queueDownloads(context, [g]), icon: Icons.download, quick: true),
+    if (src != null && (it == null || g.isSeries))
+      MenuAct(g.isSeries ? (it == null ? 'Download all chapters' : 'Download new chapters') : 'Download', () => queueDownloads(context, [g]),
+          icon: Icons.download, quick: true),
     if (selection != null) MenuAct('Select', () => selection.toggle(g.key), icon: Icons.check_circle_outline, quick: true),
     if ((src?.canEditFavorites ?? false) && src!.isFavorite(g) == true)
       MenuAct('Remove from favorites', () async {
@@ -195,7 +208,7 @@ class _SheetHead extends StatelessWidget {
           const SizedBox(height: 4),
           Text([
             if (g.tagsIn('artist').isNotEmpty) g.tagsIn('artist').first,
-            if (g.pages > 0) '${g.pages} pages',
+            if (g.isSeries) _chapterCount(g) else if (g.pages > 0) '${g.pages} pages',
             if (g.language.isNotEmpty) g.language,
             app.sources[g.source]?.name ?? 'Local',
           ].join('  ·  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.muted)),
@@ -289,9 +302,9 @@ class _GalleryCardState extends State<GalleryCard> {
     switch (app.settings.s('grid.longPress')) {
       case 'select' when sel != null:
         sel.toggle(g.key);
-      case 'read' when g.pages > 0 || it != null:
+      case 'read' when canRead(g, it):
         openReader(context, g, item: it);
-      case 'download' when app.sources.containsKey(g.source) && it == null:
+      case 'download' when app.sources.containsKey(g.source) && (it == null || g.isSeries):
         queueDownloads(context, [g]);
       case 'none':
         return;
@@ -334,7 +347,8 @@ class _GalleryCardState extends State<GalleryCard> {
     }
     final badges = <Widget>[
       if (s.b('grid.badgeSaved') && saved && widget.where != 'library') _badge('', icon: Icons.download_done),
-      if (s.b('grid.badgePages') && g.pages > 0) _badge('${g.pages}p'),
+      if (s.b('grid.badgePages') && g.isSeries) _badge(_chapterCount(g))
+      else if (s.b('grid.badgePages') && g.pages > 0) _badge('${g.pages}p'),
       if (s.b('grid.badgeLang') && g.language.isNotEmpty) _badge(g.language),
       if (s.b('grid.badgeSource')) _badge(app.sources[g.source]?.name ?? 'Local'),
       if (s.b('grid.badgeRating') && (g.rating > 0 || g.favorites > 0))
@@ -347,9 +361,10 @@ class _GalleryCardState extends State<GalleryCard> {
         child: Text(name, maxLines: lines, overflow: TextOverflow.ellipsis, style: st));
     final quick = desk && s.b('grid.hover') && hover && !blurred
         ? Row(mainAxisSize: MainAxisSize.min, children: [
-            if (g.pages > 0 || widget.item != null)
+            if (canRead(g, widget.item))
               _quick(Icons.menu_book, 'Read', () => openReader(context, g, item: widget.item ?? app.library.byKey[g.key])),
-            if (app.sources.containsKey(g.source) && !saved) _quick(Icons.download, 'Download', () => queueDownloads(context, [g])),
+            if (app.sources.containsKey(g.source) && (!saved || g.isSeries))
+              _quick(Icons.download, g.isSeries ? 'Download chapters' : 'Download', () => queueDownloads(context, [g])),
             Builder(builder: (c) => _quick(Icons.more_horiz, 'More', () {
                   final b = c.findRenderObject() as RenderBox;
                   _menu(b.localToGlobal(Offset(0, b.size.height)));
@@ -370,7 +385,7 @@ class _GalleryCardState extends State<GalleryCard> {
               Text([
                 ?widget.note,
                 if (g.tagsIn('artist').isNotEmpty) g.tagsIn('artist').join(', '),
-                if (g.pages > 0) '${g.pages} pages',
+                if (g.isSeries) _chapterCount(g) else if (g.pages > 0) '${g.pages} pages',
                 if (g.language.isNotEmpty) g.language,
                 if (g.rating > 0) '★ ${g.rating}',
                 if (g.favorites > 0) '♡ ${g.favorites}',
@@ -602,4 +617,10 @@ class _NoCtrlScroll extends AlwaysScrollableScrollPhysics {
   @override
   bool shouldAcceptUserOffset(ScrollMetrics position) =>
       !HardwareKeyboard.instance.isControlPressed && super.shouldAcceptUserOffset(position);
+}
+
+/// "12 ch": saved chapters in the library, else as many as the source lists.
+String _chapterCount(Gallery g) {
+  final n = app.library.byKey[g.key]?.chapters.length ?? g.chapters.length;
+  return n == 0 ? 'Series' : '$n ch';
 }

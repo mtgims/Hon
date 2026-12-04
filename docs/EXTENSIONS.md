@@ -98,8 +98,19 @@ keep them stable.
 `blacklisted` reports the user's own account blacklist on the site. Hon shows it, and hides
 or blurs it only if the user chose that (Settings › Blacklist behavior).
 
-**Series** (`kind: 'series'`) have `chapters`, and pages belong to a chapter. They are part of
-api 1, but Hon doesn't read them yet: it lists them, and opening one shows its details.
+**Series** (`kind: 'series'`) have `chapters`, and pages belong to a chapter:
+
+- `item(id)` returns the series with every chapter, **in reading order** (first chapter first),
+  even when the site lists them newest first. Search results can leave `chapters` out.
+- A chapter's `id` is stable and unique within its series; `title` can be empty (Hon shows
+  "Chapter 4" from `number`, or the position). Give `number` when the site has one: Hon sorts
+  by it and names download folders with it. Decimals like `12.5` are fine.
+- Hon asks for a chapter's pages with `page({ id, chapter, index })` and `pages({ id, chapter })`,
+  where `id` is the series and `chapter` the chapter's id. Give each chapter's `pages`, or
+  implement `pages()` so Hon can count them.
+- Hon keeps reading progress per chapter, offers the next chapter at the end of each one, and
+  downloads a series as a folder with one folder or CBZ per chapter. Downloading a series again
+  fetches only the chapters that aren't saved yet.
 
 ## Search
 

@@ -151,32 +151,54 @@ class ExtensionSource extends Source {
   }
 
   @override
-  Future<Gallery> detail(Gallery g) async => _gallery(await _call('item', [g.id]));
+  Future<Gallery> detail(Gallery g) async {
+    final d = _gallery(await _call('item', [g.id]));
+    // A chapter keeps being that chapter, with the series' newest details.
+    if (g.chapter.isEmpty) return d;
+    final c = d.chapters.where((c) => c.id == g.chapter).firstOrNull ?? g.asChapter;
+    return d.chapterOf(c.pages > 0 ? c : Chapter(id: c.id, title: c.title, number: c.number, posted: c.posted, pages: g.pages));
+  }
+
+  Future<Set<String>> get _methodSet => _methods ??= ext.methods().catchError((Object e) {
+        _methods = null;
+        throw SourceException('$name failed to start: $e');
+      });
+
+  Future<List<ImageRef>> _pageList(Gallery g, {bool fresh = false}) async {
+    if (fresh) _pageLists.remove(g.key);
+    var list = _pageLists.remove(g.key);
+    if (list == null) {
+      final r = await _call('pages', [
+        {'id': g.id, 'chapter': g.chapter.isEmpty ? null : g.chapter},
+      ]);
+      list = [for (final p in r is List ? r : const []) ?ImageRef.parse(p)];
+    }
+    _pageLists[g.key] = list;
+    while (_pageLists.length > 20) {
+      _pageLists.remove(_pageLists.keys.first);
+    }
+    return list;
+  }
+
+  @override
+  Future<Gallery> chapter(Gallery series, String chapterId) async {
+    final g = await super.chapter(series, chapterId);
+    // A chapter list often leaves out page counts; pages() tells.
+    if (g.pages == 0 && (await _methodSet).contains('pages')) g.pages = (await _pageList(g)).length;
+    if (g.pages == 0) throw SourceException('$name did not say how many pages this chapter has');
+    return g;
+  }
 
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async {
-    final methods = await (_methods ??= ext.methods().catchError((Object e) {
-      _methods = null;
-      throw SourceException('$name failed to start: $e');
-    }));
+    final methods = await _methodSet;
     final ImageRef? img;
     if (methods.contains('pages')) {
-      if (attempt > 0) _pageLists.remove(g.key);
-      var list = _pageLists.remove(g.key);
-      if (list == null) {
-        final r = await _call('pages', [
-          {'id': g.id, 'chapter': null},
-        ]);
-        list = [for (final p in r is List ? r : const []) ?ImageRef.parse(p)];
-      }
-      _pageLists[g.key] = list;
-      while (_pageLists.length > 20) {
-        _pageLists.remove(_pageLists.keys.first);
-      }
+      final list = await _pageList(g, fresh: attempt > 0);
       img = index < list.length ? list[index] : null;
     } else if (methods.contains('page')) {
       img = ImageRef.parse(await _call('page', [
-        {'id': g.id, 'chapter': null, 'index': index, 'attempt': attempt, 'original': original},
+        {'id': g.id, 'chapter': g.chapter.isEmpty ? null : g.chapter, 'index': index, 'attempt': attempt, 'original': original},
       ]));
     } else {
       throw SourceException('$name cannot show pages');

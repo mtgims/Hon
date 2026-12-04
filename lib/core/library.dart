@@ -17,8 +17,12 @@ class LibraryItem {
   final String path; // folder or .cbz/.zip
   final DateTime added;
   final ZipPage? first; // an archive's page 1, found while scanning
-  LibraryItem(this.gallery, this.path, this.added, {this.first});
+
+  /// A series' saved chapters, in reading order; empty for anything else.
+  final List<LibraryItem> chapters;
+  LibraryItem(this.gallery, this.path, this.added, {this.first, this.chapters = const []});
   bool get isArchive => FileSystemEntity.isFileSync(path);
+  bool get isSeries => gallery.isSeries;
   bool get managed => gallery.source != 'local';
 }
 
@@ -101,7 +105,12 @@ class Library extends ChangeNotifier {
     }
     found.sort((a, b) => b.added.compareTo(a.added));
     items = found;
-    byKey = {for (final i in found) i.gallery.key: i};
+    byKey = {
+      for (final i in found) ...{
+        for (final c in i.chapters) c.gallery.key: c,
+        i.gallery.key: i,
+      },
+    };
     scanning = false;
     notifyListeners();
   }
@@ -114,6 +123,12 @@ class Library extends ChangeNotifier {
       return;
     }
     if (entries.any((e) => p.basename(e.path) == '.incomplete')) return;
+    final series = depth > 0 ? await _seriesInfo(entries) : null;
+    if (series != null) {
+      final it = await _series(d, series, entries);
+      if (it.chapters.isNotEmpty) out.add(it);
+      return;
+    }
     var images = 0;
     for (final e in entries) {
       if (e is Directory && depth < 8) {
@@ -129,6 +144,40 @@ class Library extends ChangeNotifier {
     }
   }
 
+  /// The series a folder's info.json describes, if it is one.
+  Future<Gallery?> _seriesInfo(List<FileSystemEntity> entries) async {
+    final info = entries.whereType<File>().where((e) => p.basename(e.path) == 'info.json').firstOrNull;
+    if (info == null || entries.any((e) => e is File && isImage(e.path))) return null;
+    try {
+      final g = Gallery.fromJson(jsonDecode(await info.readAsString()) as Map<String, dynamic>);
+      return g.isSeries ? g : null;
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// A series folder: each image folder or archive inside it is a chapter.
+  Future<LibraryItem> _series(Directory d, Gallery g, List<FileSystemEntity> entries) async {
+    final chapters = <LibraryItem>[];
+    for (final e in entries) {
+      if (e is Directory) {
+        // Chapters are one level down; anything deeper is ignored, as is a chapter still downloading.
+        final inside = await e.list(followLinks: false).toList().catchError((Object _) => <FileSystemEntity>[]);
+        if (inside.any((x) => p.basename(x.path) == '.incomplete')) continue;
+        final images = inside.where((x) => x is File && isImage(x.path)).length;
+        if (images > 0) chapters.add(await _item(e.path, File(p.join(e.path, 'info.json')), p.basename(e.path), images, e));
+      } else if (e is File && const {'.cbz', '.zip'}.contains(p.extension(e.path).toLowerCase())) {
+        chapters.add(await _archive(e));
+      }
+    }
+    sortChapters(chapters, g);
+    var added = (await d.stat()).modified;
+    for (final c in chapters) {
+      if (c.added.isAfter(added)) added = c.added;
+    }
+    return LibraryItem(g, d.path, added, chapters: chapters);
+  }
+
   Future<LibraryItem> _item(String path, File info, String name, int pages, FileSystemEntity e, {ZipPage? first}) async {
     Gallery? g;
     try {
@@ -137,6 +186,8 @@ class Library extends ChangeNotifier {
       g = null;
     }
     g ??= Gallery(source: 'local', id: p.relative(path, from: root()), title: name, pages: pages);
+    // It holds pages, whatever its info.json says.
+    if (g.isSeries) g.kind = 'gallery';
     return LibraryItem(g, path, (await e.stat()).modified, first: first);
   }
 
@@ -159,6 +210,7 @@ class Library extends ChangeNotifier {
     }
     if (g != null) {
       await _tidy(src, g, sum!.first);
+      if (g.isSeries) g.kind = 'gallery';
       return LibraryItem(g, src, (await f.stat()).modified, first: sum.first);
     }
     // Older downloads kept the details beside the archive.
@@ -187,6 +239,7 @@ class Library extends ChangeNotifier {
 
   /// Pages in reading order, read in place: an archive's are entries of the zip.
   Future<List<LocalPage>> pages(LibraryItem it) async {
+    if (it.isSeries) return const [];
     if (it.isArchive) return _inIsolate(archivePages, it.path);
     final files = [
       await for (final e in Directory(it.path).list()) if (e is File && isImage(e.path)) e
@@ -195,7 +248,9 @@ class Library extends ChangeNotifier {
   }
 
   /// Page 1. For an archive it was found while scanning, so nothing is opened again.
+  /// A series shows its first saved chapter's.
   Future<LocalPage?> cover(LibraryItem it) async {
+    if (it.isSeries) return it.chapters.isEmpty ? null : cover(it.chapters.first);
     if (!it.isArchive) return (await pages(it)).firstOrNull;
     final old = File('${it.path}.cover');
     if (await old.exists()) return FilePage(old);
@@ -203,7 +258,28 @@ class Library extends ChangeNotifier {
   }
 
   Future<void> delete(LibraryItem it) async {
-    if (it.isArchive) {
+    final parent = items.where((s) => s.chapters.contains(it)).firstOrNull;
+    // The last chapter takes its series with it.
+    if (parent != null && parent.chapters.length == 1) return delete(parent);
+    await _deleteFiles(it);
+    parent?.chapters.remove(it);
+    items.remove(it);
+    byKey.remove(it.gallery.key);
+    for (final c in it.chapters) {
+      byKey.remove(c.gallery.key);
+    }
+    notifyListeners();
+  }
+
+  Future<void> _deleteFiles(LibraryItem it) async {
+    if (it.isSeries) {
+      for (final c in it.chapters) {
+        await _deleteFiles(c);
+      }
+      final info = File(p.join(it.path, 'info.json'));
+      if (await info.exists()) await info.delete();
+      if (await Directory(it.path).list().isEmpty) await Directory(it.path).delete();
+    } else if (it.isArchive) {
       for (final f in [it.path, '${it.path}.json', '${it.path}.cover']) {
         if (await File(f).exists()) await File(f).delete();
       }
@@ -217,9 +293,6 @@ class Library extends ChangeNotifier {
       }
       if (await Directory(it.path).list().isEmpty) await Directory(it.path).delete();
     }
-    items.remove(it);
-    byKey.remove(it.gallery.key);
-    notifyListeners();
   }
 
   /// Older versions unpacked every opened archive into the cache and copied its cover
@@ -233,6 +306,20 @@ class Library extends ChangeNotifier {
       }
     }
   }
+}
+
+/// Reading order: the chapters [series] lists, by number when each of them has one, else in
+/// its order; then the ones it doesn't list (added by hand), by name.
+void sortChapters(List<LibraryItem> chapters, Gallery series) {
+  final order = {for (final (i, c) in series.chapters.indexed) c.id: i};
+  bool listed(LibraryItem c) => order.containsKey(c.gallery.chapter);
+  final numbered = chapters.where(listed).every((c) => c.gallery.chapterNumber != null);
+  chapters.sort((a, b) {
+    if (listed(a) != listed(b)) return listed(a) ? -1 : 1;
+    if (!listed(a)) return naturalCompare(p.basename(a.path), p.basename(b.path));
+    final n = numbered ? a.gallery.chapterNumber!.compareTo(b.gallery.chapterNumber!) : 0;
+    return n != 0 ? n : order[a.gallery.chapter]!.compareTo(order[b.gallery.chapter]!);
+  });
 }
 
 // Top level, so the closure sent to the isolate can't pick up the Library.

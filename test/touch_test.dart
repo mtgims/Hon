@@ -11,6 +11,7 @@ import 'package:hon/core/settings.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/chapters.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/feed.dart';
 import 'package:hon/ui/gallery_card.dart';
@@ -49,6 +50,32 @@ class PillSource extends Source {
   Map<String, String> get sorts => const {'': 'Newest first', 'top': 'Highest rated'};
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class ChapterSource extends Source {
+  @override
+  String get id => 'ch';
+  @override
+  String get name => 'Chapters';
+  @override
+  bool get signedIn => false;
+  @override
+  bool get hasFavorites => false;
+  static final series = Gallery(source: 'ch', id: 's', title: 'A long running series', kind: 'series', tags: [Tag.parse('tag:action')], chapters: [
+    for (var i = 1; i <= 3; i++) Chapter(id: 'c$i', title: i == 2 ? 'The middle one' : '', number: i.toDouble(), pages: 4, posted: DateTime.utc(2026, i)),
+  ]);
+  @override
+  Future<Gallery> detail(Gallery g) async => g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter));
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor}) async => ResultPage([]);
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async => ResultPage([]);
+  @override
+  Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async => Uri.parse('http://127.0.0.1:9/$index');
+  @override
+  Uri webUrl(Gallery g) => Uri.parse('http://127.0.0.1:9/');
+  @override
+  Gallery? parseLink(String text) => null;
 }
 
 Gallery g(int i) => Gallery(source: 'none', id: '$i', title: 'Gallery $i', pages: 9, tags: [Tag.parse('tag:glasses')]);
@@ -738,5 +765,103 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
-}
 
+  group('series', () {
+    final layouts = <String, (Size, Map<String, Object>)>{
+      'phone': (const Size(375, 834), {}),
+      'phone, iOS': (const Size(375, 834), {'ui.style': 'ios'}),
+      'tablet': (const Size(1180, 820), {'ui.style': 'ios'}),
+      'desktop 1400': (const Size(1400, 880), {'ui.layout': 'desktop'}),
+      'desktop 940': (const Size(940, 800), {'ui.layout': 'desktop'}),
+      'desktop 640': (const Size(640, 800), {'ui.layout': 'desktop'}),
+    };
+    for (final MapEntry(key: name, value: (size, opts)) in layouts.entries) {
+      testWidgets('gallery page lists chapters and continues after the one finished: $name', (t) async {
+        await start(t, size: size);
+        for (final MapEntry(:key, :value) in opts.entries) {
+          app.settings.set(key, value);
+        }
+        app.sources['ch'] = ChapterSource();
+        final s = ChapterSource.series;
+        app.history.record(s.chapterOf(s.chapters[0]), 3);
+        await t.pumpWidget(MaterialApp(home: DetailScreen(Gallery(source: 'ch', id: 's', title: 'A long running series', kind: 'series'))));
+        await settle(t);
+        expect(t.takeException(), isNull);
+        expect(find.textContaining('Chapters (3)'), findsOneWidget);
+        expect(find.textContaining('Continue: The middle one'), findsWidgets);
+        // Newest first by default.
+        await t.scrollUntilVisible(find.text('Chapter 1'), 200, scrollable: find.byType(Scrollable).last);
+        expect(t.getTopLeft(find.text('Chapter 3')).dy, lessThan(t.getTopLeft(find.text('Chapter 1')).dy));
+        app.settings.set('detail.chapterOrder', 'oldest');
+        await settle(t);
+        expect(t.getTopLeft(find.text('Chapter 3')).dy, greaterThan(t.getTopLeft(find.text('Chapter 1')).dy));
+        expect(find.byTooltip('Download'), findsNWidgets(3));
+        expect(t.takeException(), isNull);
+        // Opening a chapter records it in the history this page listens to.
+        await t.tap(find.text('Chapter 3'));
+        await settle(t);
+        expect(find.byType(ReaderScreen), findsOneWidget);
+        expect(t.takeException(), isNull);
+        await t.pumpWidget(const SizedBox());
+      });
+    }
+
+    testWidgets('the last page offers the next chapter', (t) async {
+      await start(t);
+      var opened = 0;
+      final link = Future<ChapterLink?>.value((label: 'Chapter 2', open: (BuildContext _) async => opened++));
+      Future<void> open(int at) async {
+        await t.pumpWidget(const SizedBox());
+        await t.pumpWidget(MaterialApp(
+            home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 3), next: link, start: at,
+                pages: [for (var i = 0; i < 3; i++) FilePage(File('/nonexistent/$i.png'))])));
+        await settle(t);
+        expect(find.text('Next: Chapter 2'), findsNothing, reason: 'only with the bars');
+        await t.pump(const Duration(seconds: 1));
+        await t.tapAt(const Offset(187, 400));
+        await t.pump(const Duration(milliseconds: 400));
+        expect(find.text('Reading'), findsOneWidget);
+      }
+
+      await open(2);
+      await t.tap(find.text('Next: Chapter 2'));
+      expect(opened, 1);
+      await open(0);
+      expect(find.text('Next: Chapter 2'), findsNothing);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  });
+
+  for (final (name, size, style) in const [('desktop', Size(1400, 880), ''), ('phone', Size(375, 834), 'material'), ('iPhone', Size(375, 834), 'ios')]) {
+    testWidgets('downloads: cancel all, after asking ($name)', (t) async {
+      await start(t, size: size);
+      if (style.isEmpty) {
+        app.settings.set('ui.layout', 'desktop');
+      } else {
+        app.settings.set('ui.style', style);
+      }
+      app.downloads.setPaused(true);
+      for (var i = 0; i < 30; i++) {
+        app.downloads.add(Gallery(source: 'none', id: '$i', title: 'G$i', pages: 2));
+      }
+      await t.pumpWidget(const MaterialApp(home: DownloadsScreen()));
+      await t.pumpAndSettle();
+      if (style.isEmpty) {
+        await t.tap(find.text('Cancel all'));
+      } else {
+        await t.tap(find.byTooltip('More'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Cancel all…'));
+      }
+      await t.pumpAndSettle();
+      expect(find.text('Cancel 30 downloads?'), findsOneWidget);
+      await t.tap(find.text('Cancel all').last);
+      await t.pumpAndSettle();
+      expect(app.downloads.tasks, isEmpty);
+      expect(find.text('No downloads here'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+}

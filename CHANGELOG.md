@@ -36,6 +36,9 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - A gallery that isn't available on one site but is on its mirror (E-Hentai and ExHentai, for example) offers **Open in** the other one, on the gallery page, in the reader and in the card menu.
 - Search filters from extensions: a site's own search options (minimum rating, categories, removed galleries…) show in the search filters and are saved with each tab and saved search, so tabs can differ. Settings › Extensions › (an extension) › Default filters sets what new searches start with.
 - Settings › Extensions shows each extension's icon and site. Its page opens with the icon, the description, where it was installed from, how many of your library's galleries came from it, and buttons to search it or open the site.
+- Series with chapters, from extensions that offer them: the gallery page lists the chapters with their date, pages, how far you've read and whether they're saved, and **Continue** picks up at the right chapter. The last page of a chapter offers the next one. Download one chapter, all of them, or only the new ones; a saved series is one folder with a folder or CBZ per chapter, and shows as one item in the Library. Settings › Gallery page › Chapters sets newest or oldest first, and Settings › Downloads › Chapter folder template names the chapter folders.
+- Downloads › Cancel all empties the queue of everything not finished, after asking; what's already saved stays. On phones and tablets it's under ⋯ with Retry failed and Clear finished, and it's also in the Downloads section's long-press or right-click menu.
+- Settings › Downloads › Download new favorites on start also downloads the new chapters of series in your favorites.
 - Settings › Network › User-Agent for extensions.
 - Settings › Search › Default source: where new searches go, instead of the site you searched last.
 - Favorites folders, for sites whose accounts have them: pick a folder in Favorites (Download all then takes only that folder), and choose one when adding a favorite. Turn the question off in Settings › Gallery page › Ask which favorites folder.
@@ -57,6 +60,11 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Downloads saved as CBZ (Settings › Downloads › Save as) are now one file each: Hon reads the details and cover from inside the archive, so you can move or rename it and it keeps its title, tags and cover. The `.cbz.json` and `.cbz.cover` files older versions left beside each archive are removed when they are exact copies.
 - CBZ and ZIP archives are read in place: opening one no longer unpacks it into the app's cache, where it took its whole size again and was never cleaned up, and covers aren't copied out either. The copies older versions left in the cache are removed on the next start.
 - The JavaScript engine that runs extensions has about 60 more fixes for memory-safety bugs a script could trigger, and an extension can no longer escape its time limit through `eval`.
+
+### Fixed
+- On phones and tablets, a page only a little taller than the screen (Settings › Backup and reset, Navigation, Extensions, a short Blacklist or Downloads list…) can be scrolled to its end. Scrolling hid the bottom bar, the page then fit, so the bar came straight back and the last button stayed under it. The bars now only hide on pages that still scroll without them; with the iOS style, the large title shrinks under the same rule.
+- The bars hide while scrolling again after visiting a short page in another section: with Settings left open on Navigation, for example, they only twitched until the app was restarted.
+- Settings › Appearance › Navigation placement › Sidebar on a phone shows the side rail instead, since the sidebar left the page too narrow to use.
 
 ### Internal
 - `tool/build_release.sh` builds with `HON_UPDATES=true`, uses fixed file names (`hon-android-<abi>.apk`, `hon-linux-x64.tar.gz`, `.AppImage`, `hon-windows-x64.zip`, `-setup.exe`, `hon-ios.ipa`), refuses files under 8 MB, and writes `update.json` signed with `~/.config/hon/update-key.pem`, then checks it with `tool/update_manifest.dart verify`.

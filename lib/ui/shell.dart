@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -279,6 +278,8 @@ class _ShellState extends State<Shell> {
       'auto' when isTablet(context) && size.width >= 600 => 'top',
       'auto' when size.width >= 640 && size.height < 600 && !iosStyle(context) => 'rail',
       'auto' => 'bottom',
+      // The sidebar is 300 wide: on a phone it left the page too narrow to lay out.
+      'sidebar' when size.width < 660 => 'rail',
       final v => v,
     };
     final labels = app.settings.b('nav.labels');
@@ -332,13 +333,7 @@ class _ShellState extends State<Shell> {
     if (iosStyle(context)) {
       return Scaffold(
         body: NotificationListener<UserScrollNotification>(
-          onNotification: (n) {
-            if (n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent > 0) {
-              if (n.direction == ScrollDirection.reverse) barsShown.value = false;
-              if (n.direction == ScrollDirection.forward) barsShown.value = true;
-            }
-            return false;
-          },
+          onNotification: barsFollowScroll,
           child: _shortPagesShowBars(_body()),
         ),
         bottomNavigationBar: HidingBar(
@@ -355,13 +350,7 @@ class _ShellState extends State<Shell> {
     final idx = bar.indexOf(nav.current);
     return Scaffold(
       body: NotificationListener<UserScrollNotification>(
-        onNotification: (n) {
-          if (n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent > 0) {
-            if (n.direction == ScrollDirection.reverse) barsShown.value = false;
-            if (n.direction == ScrollDirection.forward) barsShown.value = true;
-          }
-          return false;
-        },
+        onNotification: barsFollowScroll,
         child: _shortPagesShowBars(_body()),
       ),
       bottomNavigationBar: HidingBar(
@@ -417,7 +406,7 @@ class _ShellState extends State<Shell> {
 
 Widget _shortPagesShowBars(Widget child) => NotificationListener<ScrollMetricsNotification>(
       onNotification: (n) {
-        if (n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent <= 0) showBars();
+        if (onScreen(n.context) && n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent <= 0) showBars();
         return false;
       },
       child: child,
@@ -433,6 +422,8 @@ List<MenuAct> sectionMenu(String n, List<String> order) {
     if (n == 'downloads')
       MenuAct(app.downloads.paused ? 'Resume all' : 'Pause all', () => app.downloads.setPaused(!app.downloads.paused),
           icon: app.downloads.paused ? Icons.play_arrow : Icons.pause),
+    if (n == 'downloads' && app.downloads.tasks.any((t) => t.status != DlStatus.done))
+      MenuAct('Cancel all downloads…', () => cancelAllDownloads(null), icon: Icons.cancel_outlined, danger: true),
     if (n == 'blacklist')
       MenuAct(s.b('bl.enabled') ? 'Turn off all filtering' : 'Turn filtering on', () => s.set('bl.enabled', !s.b('bl.enabled')),
           icon: Icons.power_settings_new),

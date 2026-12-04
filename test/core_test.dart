@@ -294,4 +294,71 @@ void main() {
     await Library.dropOldCaches(d.path); // and again, with nothing there
     expect(d.listSync().map((e) => p.basename(e.path)), ['images']);
   });
+
+  test('a chapter is the series with its own key and pages, and both survive JSON', () {
+    final series = Gallery(source: 'x', id: 's', title: 'Series', kind: 'series', tags: [Tag.parse('artist:a')], chapters: [
+      Chapter(id: 'c1', title: '', number: 1, pages: 10, posted: DateTime.utc(2026, 1, 2)),
+      const Chapter(id: 'c1.5', title: 'Extra', number: 1.5),
+    ]);
+    final back = Gallery.fromJson(jsonDecode(series.encode()) as Map<String, dynamic>);
+    expect(back.isSeries, isTrue);
+    expect([for (final c in back.chapters) '${c.id} ${c.number} ${c.pages} ${c.posted?.year}'], ['c1 1.0 10 2026', 'c1.5 1.5 0 null']);
+    final ch = series.chapterOf(series.chapters.first);
+    expect((ch.key, ch.seriesKey, ch.pages, ch.chapterTitle, ch.isSeries, ch.chapters.length), ('x:s#c1', 'x:s', 10, 'Chapter 1', false, 0));
+    expect(ch.tags, series.tags);
+    final again = Gallery.fromJson(jsonDecode(ch.encode()) as Map<String, dynamic>);
+    expect((again.key, again.chapterNumber, again.series.key, again.series.isSeries), ('x:s#c1', 1.0, 'x:s', true));
+    expect(Gallery(source: 'x', id: 'g', title: 'G').toJson().keys, isNot(contains('chapter')), reason: 'plain galleries are unchanged');
+  });
+
+  test('chapter folders: padded numbers, decimals, titles, and a number from the order', () {
+    final s = Gallery(source: 'x', id: 's', title: 'S', kind: 'series');
+    expect(expandChapter('{number} {chapter}', s.chapterOf(const Chapter(id: 'a', title: '', number: 7)), 0), '007 Chapter 7');
+    expect(expandChapter('{number} {chapter}', s.chapterOf(const Chapter(id: 'a', title: 'Side/story', number: 12.5)), 0), '012.5 Side_story');
+    expect(expandChapter('{number} {chapter}', s.chapterOf(const Chapter(id: 'a/b', title: 'Prologue')), 4), '005 Prologue');
+    expect(expandChapter('ch {number} [{id}]', s.chapterOf(const Chapter(id: 'a/b', title: '')), 0), 'ch 001 [a_b]');
+  });
+
+  test('library: a series folder is one item with its chapters in reading order', () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    final root = Directory('${d.path}/lib')..createSync();
+    final series = Gallery(source: 'x', id: 's', title: 'Series', kind: 'series', chapters: [
+      const Chapter(id: 'c10', title: '', number: 10),
+      const Chapter(id: 'c2', title: '', number: 2),
+    ]);
+    final home = Directory('${root.path}/Series')..createSync();
+    File('${home.path}/info.json').writeAsStringSync(series.encode());
+    for (final c in series.chapters) {
+      final dir = Directory('${home.path}/ch ${c.id}')..createSync();
+      File('${dir.path}/001.png').writeAsBytesSync([1]);
+      File('${dir.path}/info.json').writeAsStringSync(series.chapterOf(c).encode());
+    }
+    // One the user dropped in themselves, one still downloading.
+    Directory('${home.path}/extra').createSync();
+    File('${home.path}/extra/1.png').writeAsBytesSync([2]);
+    Directory('${home.path}/partial').createSync();
+    File('${home.path}/partial/1.png').writeAsBytesSync([3]);
+    File('${home.path}/partial/.incomplete').writeAsStringSync('x:s#c3');
+    // A gallery whose info.json says series but holds pages itself stays a gallery.
+    final oddDir = Directory('${root.path}/odd')..createSync();
+    File('${oddDir.path}/1.png').writeAsBytesSync([4]);
+    File('${oddDir.path}/info.json').writeAsStringSync(Gallery(source: 'x', id: 'odd', title: 'Odd', kind: 'series').encode());
+    // A series folder with nothing saved in it isn't listed.
+    Directory('${root.path}/empty').createSync();
+    File('${root.path}/empty/info.json').writeAsStringSync(Gallery(source: 'x', id: 'e', title: 'Empty', kind: 'series').encode());
+
+    final l = Library(() => root.path);
+    await l.scan();
+    expect(l.items.map((i) => i.gallery.title).toSet(), {'Series', 'Odd'});
+    final it = l.items.firstWhere((i) => i.gallery.title == 'Series');
+    expect(it.isSeries, isTrue);
+    expect(it.chapters.map((c) => c.gallery.key), ['x:s#c2', 'x:s#c10', startsWith('local:')],
+        reason: 'by number, then what the series does not list');
+    expect(l.byKey['x:s#c10'], same(it.chapters[1]));
+    expect(await (await l.cover(it))!.read(), [1]);
+    expect(await l.pages(it), isEmpty);
+    final odd = l.items.firstWhere((i) => i.gallery.title == 'Odd');
+    expect((odd.isSeries, (await l.pages(odd)).length), (false, 1), reason: 'it holds pages, so it is read as the gallery it is');
+  });
 }

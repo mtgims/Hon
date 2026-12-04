@@ -9,6 +9,7 @@ import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../sources/source.dart';
+import 'chapters.dart';
 import 'desktop.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
@@ -42,6 +43,8 @@ class _DetailScreenState extends State<DetailScreen> {
     // Saved galleries open offline from their own metadata.
     if (item != null) {
       g = item!.gallery;
+      // A saved series still asks its source for new chapters.
+      if (g.isSeries) _load();
     } else {
       _load();
     }
@@ -67,6 +70,7 @@ class _DetailScreenState extends State<DetailScreen> {
     try {
       final d = await src!.detail(g);
       if (!mounted) return;
+      rememberSeries(d);
       setState(() {
         g = d;
         loading = false;
@@ -84,9 +88,24 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   Future<void> _read({int? page}) async {
-    await openReader(context, g, item: item, page: page);
+    await (g.isSeries ? continueSeries(context, g) : openReader(context, g, item: item, page: page));
     if (mounted) setState(() {});
   }
+
+  /// "Continue: Chapter 4" for a series; the page for anything else.
+  String _readLabel(int progress, {bool short = false}) {
+    if (g.isSeries) {
+      final list = chaptersOf(g), at = continueAt(list);
+      if (at == null) return 'Read';
+      final started = list.any((e) => app.history.entries.containsKey(e.gallery.key));
+      return '${started ? 'Continue' : 'Read'}: ${at.entry.chapter.label}';
+    }
+    if (progress == 0) return 'Read';
+    return short ? 'Continue, page ${progress + 1}' : 'Continue from page ${progress + 1}';
+  }
+
+  /// A series downloads every chapter not saved yet.
+  String get _downloadLabel => !g.isSeries ? 'Download' : item == null ? 'Download all chapters' : 'Download new chapters';
 
   Future<void> _favorite() async {
     try {
@@ -111,7 +130,7 @@ class _DetailScreenState extends State<DetailScreen> {
   Widget _download() => ListenableBuilder(
         listenable: Listenable.merge([app.downloads, app.library]),
         builder: (context, _) {
-          if (item != null) {
+          if (item != null && !(g.isSeries && src != null)) {
             return OutlinedButton.icon(
                 icon: Icon(Icons.delete_outline, size: 18, color: Palette(context).s.error), label: const Text('Delete from disk'), onPressed: _delete);
           }
@@ -126,8 +145,8 @@ class _DetailScreenState extends State<DetailScreen> {
           }
           return OutlinedButton.icon(
             icon: const Icon(Icons.download, size: 18),
-            label: Text(t?.status == DlStatus.failed ? 'Retry download' : 'Download'),
-            onPressed: () => app.downloads.add(g),
+            label: Text(t?.status == DlStatus.failed ? 'Retry download' : _downloadLabel),
+            onPressed: () => queueDownloads(context, [g]),
           );
         },
       );
@@ -142,15 +161,15 @@ class _DetailScreenState extends State<DetailScreen> {
 
   Widget _touch(BuildContext context, Widget info, Widget coverImg, int progress) {
     final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
-    final it = item, style = s.s('detail.cover'), canRead = g.pages > 0 || it != null;
+    final it = item, style = s.s('detail.cover'), readable = canRead(g, it);
     final cover = Semantics(
       button: true,
       label: 'Read',
-      child: GestureDetector(onTap: canRead ? _read : null, child: coverImg),
+      child: GestureDetector(onTap: readable ? _read : null, child: coverImg),
     );
     final facts = [
       [src?.name ?? 'Local', if (g.source != 'local') '#${g.shortId}'].join(' '),
-      if (g.pages > 0) '${g.pages} pages',
+      if (g.isSeries && g.chapters.isNotEmpty) '${g.chapters.length} chapters' else if (g.pages > 0) '${g.pages} pages',
       if (g.language.isNotEmpty) g.language,
       if (g.category.isNotEmpty) g.category,
       if (g.rating > 0) '★ ${g.rating.toStringAsFixed(1)}',
@@ -184,10 +203,12 @@ class _DetailScreenState extends State<DetailScreen> {
             final read = FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
               icon: const Icon(Icons.menu_book, size: 20),
-              label: Text(progress > 0 ? 'Continue, page ${progress + 1}' : 'Read', maxLines: 1, overflow: TextOverflow.ellipsis),
-              onPressed: canRead ? _read : null,
+              label: Text(_readLabel(progress, short: true), maxLines: 1, overflow: TextOverflow.ellipsis),
+              onPressed: readable ? _read : null,
             );
             final more = [
+              if (it != null && g.isSeries && src != null && !busy)
+                _BarButton(const Icon(Icons.download), _downloadLabel, () => queueDownloads(context, [g]), short: stacked ? 'New' : null),
               if (it != null)
                 Builder(
                     builder: (c) => _BarButton(Icon(Icons.download_done, color: p.s.primary), 'Saved', () => showActions(c, [
@@ -205,7 +226,7 @@ class _DetailScreenState extends State<DetailScreen> {
                         () => app.downloads.remove(t),
                         short: stacked ? 'Cancel' : null)
                     : _BarButton(Icon(t?.status == DlStatus.failed ? Icons.replay : Icons.download),
-                        t?.status == DlStatus.failed ? 'Retry download' : 'Download', () => queueDownloads(context, [g]),
+                        t?.status == DlStatus.failed ? 'Retry download' : _downloadLabel, () => queueDownloads(context, [g]),
                         short: stacked ? (t?.status == DlStatus.failed ? 'Retry' : 'Download') : null),
               if (src?.canEditFavorites ?? false)
                 _BarButton(Icon(favorite == true ? Icons.favorite : Icons.favorite_border, color: favorite == true ? p.s.primary : null),
@@ -229,7 +250,7 @@ class _DetailScreenState extends State<DetailScreen> {
             ]);
           },
         );
-    final resume = progress > 0 && g.pages > 0
+    final resume = progress > 0 && g.pages > 0 && !g.isSeries
         ? Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Row(children: [
@@ -361,7 +382,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: Listenable.merge([app.settings, app.library]), builder: (context, _) => _build(context));
+      listenable: Listenable.merge([app.settings, app.library, app.history]), builder: (context, _) => _build(context));
 
   Widget _build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
@@ -389,10 +410,10 @@ class _DetailScreenState extends State<DetailScreen> {
     final buttons = <Widget>[
       FilledButton.icon(
         icon: const Icon(Icons.menu_book, size: 18),
-        label: Text(progress > 0 ? 'Continue from page ${progress + 1}' : 'Read'),
-        onPressed: g.pages == 0 && it == null ? null : _read,
+        label: Text(_readLabel(progress)),
+        onPressed: !canRead(g, it) ? null : _read,
       ),
-      if (progress > 0) OutlinedButton.icon(icon: const Icon(Icons.first_page, size: 18), label: const Text('Read from the start'), onPressed: () => _read(page: 0)),
+      if (progress > 0 && !g.isSeries) OutlinedButton.icon(icon: const Icon(Icons.first_page, size: 18), label: const Text('Read from the start'), onPressed: () => _read(page: 0)),
       _download(),
       if (src?.canEditFavorites ?? false)
         OutlinedButton.icon(
@@ -434,6 +455,7 @@ class _DetailScreenState extends State<DetailScreen> {
             TextButton(onPressed: _load, child: const Text('Retry')),
           ]),
         ),
+      if (g.isSeries) ChapterList(g),
       if (groups.isNotEmpty)
         Section(
           title: 'Tags',
@@ -461,7 +483,7 @@ class _DetailScreenState extends State<DetailScreen> {
         ),
       Section(title: 'Information', children: [
         _info(context, 'Source', [src?.name ?? 'Local', if (g.source != 'local') '#${g.shortId}'].join('  ')),
-        if (g.pages > 0) _info(context, 'Pages', '${g.pages}'),
+        if (g.pages > 0 && !g.isSeries) _info(context, 'Pages', '${g.pages}'),
         if (g.category.isNotEmpty) _info(context, 'Category', g.category),
         if (g.rating > 0) _info(context, 'Rating', '${g.rating}'),
         if (g.favorites > 0) _info(context, 'Favorites', '${g.favorites}'),
@@ -499,7 +521,7 @@ class _DetailScreenState extends State<DetailScreen> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         MouseRegion(
                           cursor: SystemMouseCursors.click,
-                          child: GestureDetector(onTap: g.pages == 0 && it == null ? null : _read, child: coverImg),
+                          child: GestureDetector(onTap: !canRead(g, it) ? null : _read, child: coverImg),
                         ),
                         const SizedBox(height: 16),
                         for (final b in buttons) Padding(padding: const EdgeInsets.only(bottom: 8), child: b),

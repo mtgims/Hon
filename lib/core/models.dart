@@ -22,6 +22,41 @@ class Tag {
   String toString() => key;
 }
 
+/// One chapter of a series, as its source lists it.
+class Chapter {
+  final String id, title;
+  final double? number;
+  final DateTime? posted;
+  final int pages; // 0 = not known until it is opened
+  const Chapter({required this.id, required this.title, this.number, this.posted, this.pages = 0});
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        if (number != null) 'number': number,
+        if (posted != null) 'posted': posted!.toIso8601String(),
+        if (pages > 0) 'pages': pages,
+      };
+
+  static Chapter? fromJson(Object? j) {
+    if (j is! Map || j['id'] == null || '${j['id']}'.isEmpty) return null;
+    return Chapter(
+      id: '${j['id']}',
+      title: j['title'] is String ? j['title'] as String : '',
+      number: (j['number'] as num?)?.toDouble(),
+      posted: j['posted'] == null ? null : DateTime.tryParse('${j['posted']}'),
+      pages: (j['pages'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// "Chapter 3", or the title when the source gave one.
+  String get label {
+    final n = number == null ? '' : number! == number!.roundToDouble() ? '${number!.toInt()}' : '$number';
+    if (title.trim().isNotEmpty) return title.trim();
+    return n.isEmpty ? 'Chapter $id' : 'Chapter $n';
+  }
+}
+
 class Gallery {
   final String source;
 
@@ -39,6 +74,17 @@ class Gallery {
   /// Marked by the *account* blacklist on the site (not by this app).
   bool accountBlacklisted;
 
+  /// 'series' for a work made of chapters, else 'gallery'.
+  String kind;
+
+  /// A series' chapters, in reading order (as the source lists them).
+  List<Chapter> chapters;
+
+  /// Set when this is one chapter of the series [id]: the gallery's other fields are the
+  /// series', [pages] the chapter's.
+  String chapter, chapterTitle;
+  double? chapterNumber;
+
   Gallery({
     required this.source,
     required this.id,
@@ -54,9 +100,44 @@ class Gallery {
     this.posted,
     List<Tag>? tags,
     this.accountBlacklisted = false,
-  }) : tags = tags ?? [];
+    this.kind = 'gallery',
+    List<Chapter>? chapters,
+    this.chapter = '',
+    this.chapterTitle = '',
+    this.chapterNumber,
+  })  : tags = tags ?? [],
+        chapters = chapters ?? [];
 
-  String get key => '$source:$id';
+  /// One chapter has its own key, so progress, downloads and the library keep it apart.
+  String get key => chapter.isEmpty ? '$source:$id' : '$source:$id#$chapter';
+
+  /// The series this chapter belongs to, or this gallery's own key.
+  String get seriesKey => '$source:$id';
+  bool get isSeries => kind == 'series';
+
+  /// The series as [c]'s chapter, ready to read or download.
+  Gallery chapterOf(Chapter c) => Gallery.fromJson({
+        ...toJson(),
+        'kind': 'gallery',
+        'chapters': null,
+        'pages': c.pages,
+        'posted': (c.posted ?? posted)?.toIso8601String(),
+        'chapter': c.id,
+        'chapterTitle': c.label,
+        'chapterNumber': c.number,
+      });
+
+  /// A chapter's series, without the chapter.
+  Gallery get series => Gallery.fromJson({
+        ...toJson(),
+        'kind': 'series',
+        'pages': 0,
+        'chapter': null,
+        'chapterTitle': null,
+        'chapterNumber': null,
+      });
+
+  Chapter get asChapter => Chapter(id: chapter, title: chapterTitle, number: chapterNumber, posted: posted, pages: pages);
   String get shortId => id.split('/').first;
 
   List<String> tagsIn(String ns) =>
@@ -79,6 +160,13 @@ class Gallery {
         'rating': rating,
         'posted': posted?.toIso8601String(),
         'tags': [for (final t in tags) t.key],
+        if (isSeries) 'kind': kind,
+        if (chapters.isNotEmpty) 'chapters': [for (final c in chapters) c.toJson()],
+        if (chapter.isNotEmpty) ...{
+          'chapter': chapter,
+          'chapterTitle': chapterTitle,
+          if (chapterNumber != null) 'chapterNumber': chapterNumber,
+        },
       };
 
   factory Gallery.fromJson(Map<String, dynamic> j) => Gallery(
@@ -95,6 +183,11 @@ class Gallery {
         rating: (j['rating'] as num?)?.toDouble() ?? 0,
         posted: DateTime.tryParse('${j['posted']}'),
         tags: [for (final t in (j['tags'] as List? ?? [])) Tag.parse('$t')],
+        kind: j['kind'] == 'series' ? 'series' : 'gallery',
+        chapters: [for (final c in (j['chapters'] as List? ?? [])) ?Chapter.fromJson(c)],
+        chapter: j['chapter'] is String ? j['chapter'] as String : '',
+        chapterTitle: j['chapterTitle'] is String ? j['chapterTitle'] as String : '',
+        chapterNumber: (j['chapterNumber'] as num?)?.toDouble(),
       );
 
   String encode() => const JsonEncoder.withIndent('  ').convert(toJson());

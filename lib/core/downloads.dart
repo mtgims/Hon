@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -67,9 +68,10 @@ class Downloads extends ChangeNotifier {
   DlTask? taskFor(Gallery g) =>
       tasks.where((t) => t.gallery.key == g.key).firstOrNull;
 
-  /// False when it is already downloaded or queued.
+  /// False when it is already downloaded or queued. A series queues each chapter that
+  /// isn't saved yet, so adding it again picks up new chapters.
   bool add(Gallery g) {
-    if (library.byKey.containsKey(g.key)) return false;
+    if (!g.isSeries && library.byKey.containsKey(g.key)) return false;
     final t = taskFor(g);
     if (t != null) {
       if (t.status != DlStatus.failed && t.status != DlStatus.done) return false;
@@ -115,6 +117,18 @@ class Downloads extends ChangeNotifier {
     _changed();
   }
 
+  /// Drops everything not finished yet: waiting, running, paused and failed. Returns how many.
+  int cancelUnfinished() {
+    final gone = tasks.where((t) => t.status != DlStatus.done).toList();
+    for (final t in gone) {
+      t.run = null;
+      t.status = DlStatus.paused; // stops workers at the next page
+    }
+    tasks.removeWhere(gone.contains);
+    _changed();
+    return gone.length;
+  }
+
   void remove(DlTask t) {
     t.run = null;
     t.status = DlStatus.paused; // stops workers at the next page
@@ -147,15 +161,32 @@ class Downloads extends ChangeNotifier {
   Future<void> _run(DlTask t, Object run) async {
     try {
       final src = sources[t.gallery.source] ?? (throw SourceException('Unknown source'));
-      t.gallery = await src.detail(t.gallery);
+      if (t.gallery.isSeries) return await _expand(src, t);
+      Gallery? series;
+      if (t.gallery.chapter.isNotEmpty) {
+        series = await src.detail(t.gallery.series);
+        final listed = series.chapters.any((c) => c.id == t.gallery.chapter);
+        // A chapter the site dropped can still finish with what it knew before.
+        if (listed || t.gallery.pages == 0) t.gallery = await src.chapter(series, t.gallery.chapter);
+      } else {
+        t.gallery = await src.detail(t.gallery);
+      }
       final g = t.gallery;
-      final dir = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), g)]));
+      final Directory dir;
+      if (series != null) {
+        final home = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), series)]));
+        await _claimSeries(home, series);
+        final seg = expandChapter(settings.s('dl.chapter'), g, series.chapters.indexWhere((c) => c.id == g.chapter).clamp(0, 1 << 20));
+        // Two chapters with the same number and title (another group's release) get the id too.
+        final plain = Directory(p.join(home.path, seg));
+        dir = await _held(plain, g.key) ? Directory(p.join(home.path, safeSegment('$seg [${g.chapter}]'))) : plain;
+      } else {
+        dir = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), g)]));
+      }
       // A template without {id} can map two galleries to one folder.
       final marker = File(p.join(dir.path, '.incomplete'));
       final info = File(p.join(dir.path, 'info.json'));
-      if (await info.exists() ||
-          await File('${dir.path}.cbz').exists() ||
-          (await marker.exists() && await marker.readAsString() != g.key)) {
+      if (await _held(dir, g.key)) {
         throw SourceException('Folder already holds another gallery. Add {id} to the folder template.');
       }
       await dir.create(recursive: true);
@@ -193,6 +224,7 @@ class Downloads extends ChangeNotifier {
         return;
       }
       await info.writeAsString(g.encode());
+      if (series != null) await File(p.join(dir.parent.path, 'info.json')).writeAsString(series.encode());
       await marker.delete();
       if (settings.s('dl.format') == 'cbz') await _toCbz(dir, g);
       // Scan before marking it done: add() and the UI assume a done task is in
@@ -205,6 +237,40 @@ class Downloads extends ChangeNotifier {
           ..status = DlStatus.failed
           ..error = '$e';
       }
+    }
+  }
+
+  /// Whether [dir] already holds a gallery other than [key], or one still downloading.
+  Future<bool> _held(Directory dir, String key) async {
+    final marker = File(p.join(dir.path, '.incomplete'));
+    return await File(p.join(dir.path, 'info.json')).exists() ||
+        await File('${dir.path}.cbz').exists() ||
+        (await marker.exists() && await marker.readAsString() != key);
+  }
+
+  /// A series folder may hold only that series.
+  Future<void> _claimSeries(Directory home, Gallery series) async {
+    final info = File(p.join(home.path, 'info.json'));
+    Gallery? there;
+    if (await info.exists()) {
+      try {
+        there = Gallery.fromJson(jsonDecode(await info.readAsString()) as Map<String, dynamic>);
+      } on Exception {
+        there = null;
+      }
+      if (there == null || !there.isSeries || there.key != series.key) {
+        throw SourceException('Folder already holds another gallery. Add {id} to the folder template.');
+      }
+    }
+  }
+
+  /// A series in the queue becomes its chapters that aren't saved or queued yet.
+  Future<void> _expand(Source src, DlTask t) async {
+    final series = await src.detail(t.gallery);
+    if (series.chapters.isEmpty) throw SourceException('${src.name} lists no chapters for this series');
+    tasks.remove(t);
+    for (final c in series.chapters) {
+      add(series.chapterOf(c));
     }
   }
 

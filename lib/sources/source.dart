@@ -136,6 +136,13 @@ abstract class Source {
   Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''});
   Future<Gallery> detail(Gallery g);
 
+  /// Chapter [chapterId] of [series], with its page count, ready to read or download.
+  Future<Gallery> chapter(Gallery series, String chapterId) async {
+    final c = series.chapters.where((c) => c.id == chapterId).firstOrNull ??
+        (throw SourceException('$name no longer lists this chapter', code: 'notFound'));
+    return series.chapterOf(c);
+  }
+
   /// URL of page [index] (0-based). [attempt] > 0 asks for another server.
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false});
   /// [folder] is empty when the user didn't pick one.

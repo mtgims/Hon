@@ -133,18 +133,32 @@ Gallery itemToGallery(Object? raw, String source) {
     pages: (raw['pages'] as num?)?.toInt() ?? 0,
     favorites: (raw['favorites'] as num?)?.toInt() ?? 0,
     rating: ((raw['rating'] as num?)?.toDouble() ?? 0).clamp(0, 5),
-    posted: switch (posted) {
-      num ms => DateTime.fromMillisecondsSinceEpoch(ms.toInt()),
-      String s => DateTime.tryParse(s),
-      _ => null,
-    },
+    posted: _date(posted),
     tags: [
       for (final t in _list(raw['tags']))
         if (t is String && t.trim().isNotEmpty) Tag.parse(t),
     ],
     accountBlacklisted: raw['blacklisted'] == true,
+    kind: raw['kind'] == 'series' ? 'series' : 'gallery',
+    chapters: [
+      for (final c in _list(raw['chapters']))
+        if (c is Map && c['id'] is String && (c['id'] as String).isNotEmpty)
+          Chapter(
+            id: c['id'] as String,
+            title: _s(c['title']),
+            number: (c['number'] as num?)?.toDouble(),
+            posted: _date(c['posted']),
+            pages: (c['pages'] as num?)?.toInt() ?? 0,
+          ),
+    ],
   );
 }
+
+DateTime? _date(Object? v) => switch (v) {
+      num ms => DateTime.fromMillisecondsSinceEpoch(ms.toInt()),
+      String s => DateTime.tryParse(s),
+      _ => null,
+    };
 
 String _s(Object? v) => v is String ? v : '';
 

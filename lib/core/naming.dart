@@ -67,6 +67,19 @@ String _segment(String raw, Map<String, String> vars) {
   return safeSegment(expand(v));
 }
 
+/// A chapter's folder inside its series folder. [index] numbers chapters the source gave no
+/// number.
+String expandChapter(String template, Gallery chapter, int index) {
+  final n = chapter.chapterNumber;
+  final whole = n == null ? '${index + 1}' : '${n.truncate()}';
+  final number = whole.padLeft(3, '0') + (n == null || n == n.truncateToDouble() ? '' : '$n'.substring('$n'.indexOf('.')));
+  final out = (template.trim().isEmpty ? '{number} {chapter}' : template)
+      .replaceAll('{number}', number)
+      .replaceAll('{chapter}', chapter.chapterTitle.replaceAll('/', '_'))
+      .replaceAll('{id}', chapter.chapter.replaceAll('/', '_'));
+  return safeSegment(out);
+}
+
 /// {page} is always present so files of one gallery cannot overwrite each other.
 String expandFile(String template, Gallery g, int index) {
   final w = '${g.pages}'.length.clamp(3, 6);

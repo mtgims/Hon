@@ -50,6 +50,31 @@ class FakeSource extends Source {
   Gallery? parseLink(String text) => null;
 }
 
+/// A series whose chapter list the test can grow. Chapter 2 leaves its page count to [chapter].
+class SeriesSource extends FakeSource {
+  SeriesSource(super.port);
+  final chapters = [
+    const Chapter(id: 'c1', title: '', number: 1, pages: 2),
+    const Chapter(id: 'c2', title: 'The middle', number: 2),
+  ];
+  @override
+  Future<Gallery> detail(Gallery g) async {
+    final s = Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series', chapters: [...chapters]);
+    return g.chapter.isEmpty ? s : s.chapterOf(chapters.firstWhere((c) => c.id == g.chapter));
+  }
+
+  @override
+  Future<Gallery> chapter(Gallery series, String chapterId) async {
+    final g = await super.chapter(series, chapterId);
+    if (g.pages == 0) g.pages = 3;
+    return g;
+  }
+
+  @override
+  Future<Uri> pageUrl(Gallery g, int i, {int attempt = 0, bool original = false}) async =>
+      Uri.parse('http://127.0.0.1:$port/${g.id}-${g.chapter}/$i.png');
+}
+
 Future<App> fresh({bool persist = true}) async {
   settingsCategory.value = null;
   final d = await Directory.systemTemp.createTemp();
@@ -234,6 +259,81 @@ void main() {
       expect(await a.library.cover(it), isA<ZipPage>(), reason: 'read from inside, not copied beside the archive');
       expect((await a.library.pages(it)).length, 2);
       expect(Directory('${root.path}/elsewhere').listSync().length, 1);
+    });
+
+    for (final fmt in ['folder', 'cbz']) {
+      test('a series downloads its chapters into one folder ($fmt), then only new ones', () async {
+        final a = await fresh();
+        final src = SeriesSource(server.port);
+        a.sources['fake'] = src;
+        a.settings
+          ..set('dl.folder', '{title} [{id}]')
+          ..set('dl.format', fmt);
+        expect(a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series')), isTrue);
+        await settle(a);
+        expect(a.downloads.tasks.map((t) => (t.gallery.key, t.status, t.error)),
+            [('fake:s1#c1', DlStatus.done, ''), ('fake:s1#c2', DlStatus.done, '')]);
+        expect(hits, 5, reason: 'chapter 2 learned its 3 pages from chapter()');
+        final home = Directory('${a.library.root()}/Series [s1]');
+        final names = home.listSync().map((e) => p.basename(e.path)).toSet();
+        expect(names, fmt == 'cbz' ? {'info.json', '001 Chapter 1.cbz', '002 The middle.cbz'} : {'info.json', '001 Chapter 1', '002 The middle'});
+        final info = Gallery.fromJson(jsonDecode(File('${home.path}/info.json').readAsStringSync()) as Map<String, dynamic>);
+        expect((info.isSeries, info.chapters.length), (true, 2));
+
+        final series = a.library.items.single;
+        expect(series.isSeries, isTrue);
+        expect(series.chapters.map((c) => c.gallery.key), ['fake:s1#c1', 'fake:s1#c2']);
+        expect(a.library.byKey.keys.toSet(), {'fake:s1', 'fake:s1#c1', 'fake:s1#c2'});
+        expect(await a.library.cover(series), isNotNull);
+        expect((await a.library.pages(series.chapters.last)).length, 3);
+
+        // A new chapter appears: adding the series again fetches only that one.
+        src.chapters.add(const Chapter(id: 'c3', title: '', number: 3, pages: 1));
+        a.downloads.clearDone();
+        expect(a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series')), isTrue);
+        await settle(a);
+        expect(hits, 6);
+        expect(a.library.items.single.chapters.length, 3);
+
+        // Deleting chapters; the last one takes the series folder with it.
+        for (final c in [...a.library.items.single.chapters]) {
+          await a.library.delete(c);
+        }
+        expect(a.library.items, isEmpty);
+        expect(a.library.byKey, isEmpty);
+        expect(home.existsSync(), isFalse);
+      });
+    }
+
+    test('a series folder never takes another gallery\'s folder', () async {
+      final a = await fresh();
+      a.sources['fake'] = SeriesSource(server.port);
+      a.settings.set('dl.folder', '{title}');
+      final taken = Directory('${a.library.root()}/Series')..createSync(recursive: true);
+      File('${taken.path}/info.json').writeAsStringSync(Gallery(source: 'fake', id: 'other', title: 'Series', pages: 1).encode());
+      a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series'));
+      await settle(a);
+      expect(a.downloads.tasks.map((t) => t.status).toSet(), {DlStatus.failed});
+      expect(a.downloads.tasks.first.error, contains('{id}'));
+    });
+
+    test('cancel all empties the queue and keeps what finished', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.downloads.add(Gallery(source: 'fake', id: 'done', title: 'Done', pages: 1));
+      await settle(a);
+      a.downloads.setPaused(true);
+      for (var i = 0; i < 400; i++) {
+        a.downloads.add(Gallery(source: 'fake', id: '$i', title: 'G$i', pages: 5));
+      }
+      a.downloads.setPaused(false);
+      await Future.delayed(const Duration(milliseconds: 60));
+      expect(a.downloads.cancelUnfinished(), 400);
+      expect(a.downloads.tasks.map((t) => t.gallery.id), ['done']);
+      final before = hits;
+      await Future.delayed(const Duration(milliseconds: 300));
+      expect(hits - before, lessThanOrEqualTo(4), reason: 'running ones stop at the next page');
+      expect(a.library.byKey.keys, ['fake:done']);
     });
 
     test('parallel galleries all reach the library', () async {

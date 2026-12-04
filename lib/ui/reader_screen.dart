@@ -10,7 +10,9 @@ import '../core/library.dart';
 import '../core/models.dart';
 import '../core/settings.dart';
 import '../sources/source.dart';
+import 'chapters.dart';
 import 'desktop.dart';
+import 'gallery_card.dart' show displayTitle;
 import 'settings_screen.dart' show OptTile, readerActions;
 import 'widgets.dart';
 
@@ -37,12 +39,15 @@ class ReaderScreen extends StatefulWidget {
   final Gallery gallery;
   final List<LocalPage>? pages; // library pages; null reads from the source
   final int start;
-  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0});
+  /// The chapter after this one, offered on the last page.
+  final Future<ChapterLink?>? next;
+  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.next});
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
 
 class _ReaderScreenState extends State<ReaderScreen> {
+  ChapterLink? _next;
   late final int count = widget.pages?.length ?? widget.gallery.pages;
   late int page = widget.start.clamp(0, count > 0 ? count - 1 : 0);
   bool menu = false, zoomed = false, edge = false, ctrl = false, madeFullscreen = false;
@@ -80,10 +85,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
   @override
   void initState() {
     super.initState();
+    widget.next?.then((l) => mounted ? setState(() => _next = l) : null, onError: (Object _) {});
     _system();
     app.settings.addListener(_system);
     scroll.addListener(_onScroll);
-    app.history.record(widget.gallery, page);
+    // After the first frame: pages beneath (a series' chapter list) rebuild when it changes.
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? app.history.record(widget.gallery, page) : null);
     HardwareKeyboard.instance.addHandler(_watchCtrl);
   }
 
@@ -200,6 +207,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final anim = app.settings.b('theme.animations');
     if (webtoon) {
       if (!scroll.hasClients) return;
+      // Past the end, show the bars, which offer the next chapter.
+      if (d > 0 && scroll.offset >= scroll.position.maxScrollExtent - 1) return _setMenu(true);
       final to = (scroll.offset + d * viewH * .85).clamp(0.0, scroll.position.maxScrollExtent);
       anim
           ? scroll.animateTo(to, duration: const Duration(milliseconds: 220), curve: Curves.easeOut)
@@ -610,8 +619,28 @@ class _ReaderScreenState extends State<ReaderScreen> {
     ];
   }
 
-  String get displayName =>
-      app.settings.s('grid.titleLang') == 'alt' && widget.gallery.titleAlt.isNotEmpty ? widget.gallery.titleAlt : widget.gallery.title;
+  String get displayName => displayTitle(widget.gallery);
+
+  bool get _atEnd => webtoon
+      ? page >= count - 1 || (scroll.hasClients && scroll.offset >= scroll.position.maxScrollExtent - 1)
+      : spreads.isEmpty ? page >= count - 1 : _spreadOf(page) >= spreads.length - 1;
+
+  /// "Next: Chapter 4" over the bars on the last page.
+  Widget _nextChapter(ChapterLink link, double bottom) => Positioned(
+        bottom: bottom,
+        left: 0,
+        right: 0,
+        child: SafeArea(
+          top: false,
+          child: Center(
+            child: FilledButton.icon(
+              icon: const Icon(Icons.skip_next),
+              label: Text('Next: ${link.label}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              onPressed: () => link.open(context),
+            ),
+          ),
+        ),
+      );
 
   /// Every reader option over the page, applied as it changes.
   void _sheet() => showPanel<void>(
@@ -674,6 +703,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   ),
                 ),
               if (bars && !isDesktop(context)) ..._touchBars(context),
+              if (bars && _next != null && _atEnd) _nextChapter(_next!, isDesktop(context) ? 64 : 150),
               if (bars && isDesktop(context)) ...[
                 Positioned(
                   top: 0, left: 0, right: 0,
@@ -683,7 +713,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       bottom: false,
                       child: Row(children: [
                         const BackButton(),
-                        Expanded(child: Text(widget.gallery.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+                        Expanded(child: Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
                         MenuButton(Icons.auto_stories_outlined, 'Reading mode', label: modeNames[mode], () => [
                               for (final e in modeNames.entries) MenuAct(e.value, () => _setMode(e.key), checked: mode == e.key),
                             ]),

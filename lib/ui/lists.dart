@@ -520,6 +520,17 @@ class HistoryScreen extends StatelessWidget {
       );
 }
 
+/// Empties the queue of everything not finished, after asking. Saved galleries stay.
+Future<void> cancelAllDownloads(BuildContext? c) async {
+  c ??= nav.keys[nav.current]?.currentContext;
+  final n = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
+  if (c == null || n == 0) return;
+  final ok = await confirm(c, 'Cancel $n ${n == 1 ? 'download' : 'downloads'}?',
+      'Waiting, paused and failed downloads leave the list. What is already in your library stays.',
+      ok: 'Cancel all', danger: true);
+  if (ok) app.downloads.cancelUnfinished();
+}
+
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
   @override
@@ -543,6 +554,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             'done': ('Finished', (t) => t.status == DlStatus.done),
           };
           final l = d.tasks.where(filters[show]!.$2).toList();
+          final failed = d.tasks.any((t) => t.status == DlStatus.failed), finished = d.tasks.any((t) => t.status == DlStatus.done);
+          final unfinished = d.tasks.any((t) => t.status != DlStatus.done);
           final tools = Align(
             alignment: Alignment.centerLeft,
             child: ChipRow([
@@ -561,8 +574,17 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             subtitle: d.paused ? 'Paused' : null,
             actions: [
               BarAction(d.paused ? Icons.play_arrow : Icons.pause, d.paused ? 'Resume all' : 'Pause all', () => d.setPaused(!d.paused)),
-              BarAction(Icons.replay, 'Retry failed', d.tasks.any((t) => t.status == DlStatus.failed) ? d.retryFailed : null),
-              BarAction(Icons.cleaning_services_outlined, 'Clear finished', d.tasks.any((t) => t.status == DlStatus.done) ? d.clearDone : null),
+              if (isDesktop(context)) ...[
+                BarAction(Icons.replay, 'Retry failed', failed ? d.retryFailed : null),
+                BarAction(Icons.cleaning_services_outlined, 'Clear finished', finished ? d.clearDone : null),
+                BarAction(Icons.cancel_outlined, 'Cancel all', unfinished ? () => cancelAllDownloads(context) : null),
+              ] else
+                // A phone's bar has no room for each one beside the title.
+                MenuButton(Icons.more_horiz, 'More', () => [
+                      MenuAct('Retry failed', failed ? d.retryFailed : null, icon: Icons.replay),
+                      MenuAct('Clear finished', finished ? d.clearDone : null, icon: Icons.cleaning_services_outlined),
+                      MenuAct('Cancel all…', unfinished ? () => cancelAllDownloads(context) : null, icon: Icons.cancel_outlined, danger: true),
+                    ]),
             ],
             toolbar: tools,
             header: header == null ? null : _header,
