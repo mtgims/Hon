@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -42,6 +43,36 @@ class JsHostError implements Exception {
   @override
   String toString() => message;
 }
+
+/// JSON text a host op answers with, parsed once inside the engine instead of decoded and
+/// encoded again on the way. Text that isn't JSON rejects the script's promise with [code] and
+/// [message] followed by the parser's reason.
+class JsJsonText {
+  final String text;
+  final String code;
+  final String message;
+  const JsJsonText(this.text, {this.code = 'badJson', this.message = 'Not JSON'});
+}
+
+// How an answer reaches the engine. Strings and bytes go in as they are, which for a big page
+// is several times faster than escaping it as JSON and parsing it back.
+const _asJson = 0, _asString = 1, _asBytes = 2, _asJsonText = 3;
+
+/// [ok, kind, data, extra], sendable to the worker isolate.
+List<Object?> _answer(String op, Object? v) {
+  try {
+    return switch (v) {
+      String s => [true, _asString, s, null],
+      Uint8List b => [true, _asBytes, b, null],
+      JsJsonText j => [true, _asJsonText, j.text, [j.code, j.message]],
+      final v => [true, _asJson, jsonEncode(v), null],
+    };
+  } on JsonUnsupportedObjectError {
+    return [false, _asJson, jsonEncode(_hostFailure(StateError('The host answered $op with a value scripts cannot receive'))), null];
+  }
+}
+
+List<Object?> _failed(Object e) => [false, _asJson, jsonEncode(_hostFailure(e)), null];
 
 Map<String, Object?> _hostFailure(Object e) => {
       'message': switch (e) {
@@ -84,6 +115,13 @@ const _prelude = r'''
     var e = new Error(String(value && value.message !== undefined ? value.message : value));
     if (value && value.code) e.code = value.code;
     w[1](e);
+  };
+  globalThis.__qjs_settle_json = function (id, code, message, text) {
+    var v;
+    try { v = JSON.parse(text); } catch (e) {
+      return __qjs_settle(id, false, { message: message + ': ' + e.message, code: code });
+    }
+    __qjs_settle(id, true, v);
   };
   globalThis.__qjs_call = function (id, path, args) {
     Promise.resolve().then(function () {
@@ -307,19 +345,16 @@ class JsWorker {
   }
 
   Future<void> _op(int gen, int id, String op, List<Object?> args) async {
-    var ok = false;
-    String json;
+    List<Object?> a;
     try {
       final h = _host ?? (throw JsHostError('unknownOp', 'This script has no host for $op'));
-      json = jsonEncode(await h(op, args));
-      ok = true;
-    } on JsonUnsupportedObjectError {
-      json = jsonEncode(_hostFailure(StateError('The host answered $op with a value scripts cannot receive')));
+      final v = await h(op, args);
+      a = _answer(op, v);
     } catch (e) {
-      json = jsonEncode(_hostFailure(e));
+      a = _failed(e);
     }
     if (_disposed) return;
-    _to.send(['settle', gen, id, ok, json]);
+    _to.send(['settle', gen, id, a]);
   }
 }
 
@@ -401,9 +436,19 @@ void _main(_Boot boot) {
     }
   }
 
-  void settle(int id, bool ok, String json) {
+  void settle(int id, List<Object?> a) {
+    final [ok as bool, kind as int, data, extra] = a;
     try {
-      js.callJson('__qjs_settle', '[$id,$ok,$json]');
+      switch (kind) {
+        case _asString:
+          js.callWithString('__qjs_settle', '[$id,true]', data as String);
+        case _asBytes:
+          js.callWithBytes('__qjs_settle', '[$id,true]', data as Uint8List);
+        case _asJsonText:
+          js.callWithString('__qjs_settle_json', jsonEncode([id, ...extra as List]), data as String);
+        default:
+          js.callJson('__qjs_settle', '[$id,$ok,$data]');
+      }
     } on JsException catch (e) {
       if (e.fatal) return restart(e);
     }
@@ -411,18 +456,15 @@ void _main(_Boot boot) {
   }
 
   runLocal = (g, id, op, args) async {
-    var ok = false;
-    String json;
+    List<Object?> a;
     try {
-      json = jsonEncode(await local!.run(op, args));
-      ok = true;
-    } on JsonUnsupportedObjectError {
-      json = jsonEncode(_hostFailure(StateError('$op returned a value scripts cannot receive')));
+      final v = await local!.run(op, args);
+      a = _answer(op, v);
     } catch (e) {
-      json = jsonEncode(_hostFailure(e));
+      a = _failed(e);
     }
     if (closed || g != gen) return;
-    settle(id, ok, json);
+    settle(id, a);
   };
 
   try {
@@ -445,7 +487,7 @@ void _main(_Boot boot) {
           js.callJson('__qjs_call', '[${l[1]},${jsonEncode(l[2])},${l[3]}]');
         case 'settle':
           if (l[1] != gen) return;
-          return settle(l[2] as int, l[3] as bool, l[4] as String);
+          return settle(l[2] as int, (l[3] as List).cast());
         case 'eval':
           try {
             out.send(['result', l[1], true, js.eval(l[2] as String)]);

@@ -361,6 +361,66 @@ fail:
   return failure(e, result, result_len);
 }
 
+enum { QJS_RAW_STRING = 1, QJS_RAW_BYTES = 2 };
+
+// Calls globalThis[name](...head, value), where head is a JSON array and value is built from
+// data directly: a string from UTF-8, or an array of byte numbers. Big host answers skip being
+// written as JSON and parsed again.
+QJS_API int32_t qjs_call_raw(QjsEngine *e, const char *name, const char *head_json, int64_t head_len,
+                             int32_t kind, const uint8_t *data, int64_t len, char **result,
+                             int64_t *result_len) {
+  JSContext *ctx = e->ctx;
+  JSValue global, fn, head, value = JS_UNDEFINED, v = JS_UNDEFINED;
+  JSValue argv[8];
+  int64_t n = 0, i;
+  begin(e);
+  global = JS_GetGlobalObject(ctx);
+  fn = JS_GetPropertyStr(ctx, global, name);
+  head = JS_ParseJSON(ctx, head_json, (size_t)head_len, "<head>");
+  if (JS_IsException(head)) goto fail;
+  if (!JS_IsFunction(ctx, fn)) {
+    JS_ThrowTypeError(ctx, "%s is not a function", name);
+    goto fail;
+  }
+  if (!JS_IsArray(head) || JS_GetLength(ctx, head, &n) < 0 || n > 7) {
+    if (!JS_HasException(ctx)) JS_ThrowRangeError(ctx, "bad head");
+    goto fail;
+  }
+  if (kind == QJS_RAW_STRING) {
+    value = JS_NewStringLen(ctx, (const char *)data, (size_t)len);
+  } else if (kind == QJS_RAW_BYTES) {
+    // The array copies the values; ints need no freeing.
+    JSValue *vals;
+    if (len > INT32_MAX) {
+      JS_ThrowRangeError(ctx, "too many bytes");
+      goto fail;
+    }
+    vals = len ? js_malloc(ctx, (size_t)len * sizeof(JSValue)) : NULL;
+    if (len && !vals) goto fail;
+    for (i = 0; i < len; i++) vals[i] = JS_NewInt32(ctx, data[i]);
+    value = JS_NewArrayFrom(ctx, (int)len, vals);
+    js_free(ctx, vals);
+  } else {
+    JS_ThrowTypeError(ctx, "unknown kind %d", kind);
+    goto fail;
+  }
+  if (JS_IsException(value)) goto fail;
+  for (i = 0; i < n; i++) argv[i] = JS_GetPropertyInt64(ctx, head, i);
+  argv[n] = value;
+  v = JS_Call(ctx, fn, global, (int)n + 1, argv);
+  for (i = 0; i <= n; i++) JS_FreeValue(ctx, argv[i]);
+  JS_FreeValue(ctx, head);
+  JS_FreeValue(ctx, fn);
+  JS_FreeValue(ctx, global);
+  if (JS_IsException(v)) return failure(e, result, result_len);
+  return success(e, v, result, result_len);
+fail:
+  JS_FreeValue(ctx, head);
+  JS_FreeValue(ctx, fn);
+  JS_FreeValue(ctx, global);
+  return failure(e, result, result_len);
+}
+
 // Runs queued promise jobs until none is left, in one slice. Exceptions inside promise
 // reactions reject their promises as usual; only an interrupt or running out of memory ends
 // the slice early.

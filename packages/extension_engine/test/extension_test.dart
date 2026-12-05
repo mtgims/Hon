@@ -78,6 +78,7 @@ var extension = {
     return r.json();
   },
   async text(url) { var r = await host.fetch(url); return [r.status, r.ok, await r.text()]; },
+  async notJson(url) { try { await (await host.fetch(url)).json(); } catch (e) { return [e.code, e.message]; } },
   async post(base, kind) {
     var o = kind === 'json' ? { json: { a: 1 } } : kind === 'form' ? { form: { q: 'a b', t: ['x', 'y'] } }
       : kind === 'multipart' ? { multipart: { f: 'v' } } : { body: 'raw', method: 'PUT' };
@@ -178,6 +179,9 @@ void main() {
     final r = await e.call('json', [base]) as Map;
     expect(r['q'], {'x': ['1'], 'tags': ['a', 'b']});
     expect(r['ua'], contains('Mozilla'));
+    final bad = await e.call('notJson', ['$base/missing']) as List;
+    expect(bad[0], 'badJson');
+    expect(bad[1], startsWith('The response is not JSON: '));
   });
 
   test('request bodies', () async {

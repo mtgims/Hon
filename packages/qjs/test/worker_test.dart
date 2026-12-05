@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:qjs/qjs.dart';
 import 'package:test/test.dart';
@@ -31,6 +32,12 @@ var extension = {
   local: async function (x) { return [await __qjs.op('double', [x]), await __qjs.op('echo', ['main'])]; },
   localFails: async function () { try { await __qjs.op('localBoom', []); } catch (e) { return [e.code, e.message]; } },
   setupRan: function () { return typeof fromSetup; },
+  raw: async function (op, arg) {
+    try {
+      var v = await __qjs.op(op, [arg]);
+      return [typeof v, Array.isArray(v), v];
+    } catch (e) { return ['error', e.code, e.message]; }
+  },
 };
 ''';
 
@@ -43,6 +50,8 @@ Future<Object?> host(String op, List<Object?> args) async {
       return null;
     case 'never':
       return Completer<Object?>().future;
+    case 'text' || 'bytes' || 'json':
+      return answer(op, args.first);
     case 'locked':
       throw JsHostError('login', 'needs an account');
     default:
@@ -50,16 +59,23 @@ Future<Object?> host(String op, List<Object?> args) async {
   }
 }
 
+Object? answer(String op, Object? arg) => switch (op.replaceFirst('local', '').toLowerCase()) {
+      'text' => arg,
+      'bytes' => Uint8List.fromList((arg as List).cast()),
+      _ => JsJsonText('$arg'),
+    };
+
 class DoubleHost extends JsLocalHost {
   final int factor;
   DoubleHost(this.factor);
   static JsLocalHost create(Object? config) => DoubleHost(config as int);
 
   @override
-  bool handles(String op) => op == 'double' || op == 'localBoom';
+  bool handles(String op) => op == 'double' || op == 'localBoom' || op.startsWith('local');
 
   @override
   Future<Object?> run(String op, List<Object?> args) async {
+    if (op != 'localBoom' && op.startsWith('local')) return answer(op, args.first);
     if (op == 'localBoom') throw JsHostError('nope', 'local failure');
     await Future.delayed(const Duration(milliseconds: 5));
     final r = (args.first as num) * factor;
@@ -223,6 +239,24 @@ void main() {
     l.stop();
     expect(await l.call('extension.setupRan'), 'number', reason: 'setup runs again after a restart');
     expect(await w.call('extension.setupRan'), 'undefined');
+  });
+
+  test('strings, bytes and JSON text cross without being wrapped', () async {
+    final l = await JsWorker.spawn(ext, host: host, local: DoubleHost.create, localConfig: 1);
+    addTearDown(l.dispose);
+    const odd = 'é あ 😀 "q" \\ \u0000 </script>\n';
+    // Plain names go to the main isolate's host, local ones are answered inside the worker.
+    for (final local in [false, true]) {
+      String op(String name) => local ? 'local${name[0].toUpperCase()}${name.substring(1)}' : name;
+      expect(await l.call('extension.raw', [op('text'), odd]), ['string', false, odd]);
+      expect(await l.call('extension.raw', [op('text'), '']), ['string', false, '']);
+      expect(await l.call('extension.raw', [op('bytes'), [0, 255, 7]]), ['object', true, [0, 255, 7]]);
+      expect(await l.call('extension.raw', [op('bytes'), []]), ['object', true, []]);
+      expect(await l.call('extension.raw', [op('json'), '{"a":[1,"é"]}']), ['object', false, {'a': [1, 'é']}]);
+      final bad = await l.call('extension.raw', [op('json'), '<html>']) as List;
+      expect(bad.take(2), ['error', 'badJson']);
+      expect(bad[2], startsWith('Not JSON: '));
+    }
   });
 
   test('a script that fails to load', () async {

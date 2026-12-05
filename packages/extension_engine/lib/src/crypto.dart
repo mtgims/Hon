@@ -127,7 +127,7 @@ Object _out(Uint8List b, Object? output) => switch ('$output') {
       'base64url' => base64Url.encode(b).replaceAll('=', ''),
       'utf8' => utf8.decode(b, allowMalformed: true),
       'latin1' => latin1.decode(b),
-      'bytes' => [...b],
+      'bytes' => b,
       final o => throw JsHostError('badCrypto', 'Unknown output "$o": use hex, base64, base64url, utf8, latin1 or bytes'),
     };
 

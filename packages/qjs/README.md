@@ -23,6 +23,10 @@ await w.dispose();
 Inside the script, `await __qjs.op(name, args)` asks the host, and `__qjs.log(...)` writes to
 the host's log. `JsEngine` is the synchronous, single-isolate layer underneath.
 
+A host op that answers with a `String` or `Uint8List` hands it to the script as a string or an
+array of numbers without going through JSON, and `JsJsonText(text)` is parsed once inside the
+engine (text that isn't JSON rejects with the code it carries). Anything else is sent as JSON.
+
 When a slice runs out of time or memory, or is stopped, the worker throws the engine away
 and loads the code into a fresh one, because the old engine may hold promises that will
 never settle. Calls in flight fail with `JsException`. Ordinary script errors keep the

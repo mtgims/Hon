@@ -32,6 +32,13 @@ external int qjsEval(Pointer<QjsEngineRef> e, Pointer<Utf8> code, int len, Point
 external int qjsCall(Pointer<QjsEngineRef> e, Pointer<Utf8> name, Pointer<Utf8> argsJson, int argsLen,
     Pointer<Pointer<Utf8>> result, Pointer<Int64> resultLen);
 
+@Native<
+        Int32 Function(Pointer<QjsEngineRef>, Pointer<Utf8>, Pointer<Utf8>, Int64, Int32, Pointer<Uint8>, Int64,
+            Pointer<Pointer<Utf8>>, Pointer<Int64>)>(
+    symbol: 'qjs_call_raw')
+external int qjsCallRaw(Pointer<QjsEngineRef> e, Pointer<Utf8> name, Pointer<Utf8> headJson, int headLen, int kind,
+    Pointer<Uint8> data, int len, Pointer<Pointer<Utf8>> result, Pointer<Int64> resultLen);
+
 @Native<Int32 Function(Pointer<QjsEngineRef>, Pointer<Pointer<Utf8>>, Pointer<Int64>)>(symbol: 'qjs_run_jobs')
 external int qjsRunJobs(Pointer<QjsEngineRef> e, Pointer<Pointer<Utf8>> result, Pointer<Int64> resultLen);
 

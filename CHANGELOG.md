@@ -61,6 +61,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Extensions for sites that only answer a real browser now work on Android, iOS and macOS: Hon reads what such a site needs from a page you don't see, and shows you the site's own check (a CAPTCHA) when it asks for one.
 
 ### Changed
+- Extensions read big pages faster: a page's text, JSON or bytes reach the extension without being copied through JSON first. A 600 KB chapter list now costs about a third of the time it did, and a page read as bytes about 2 ms instead of 85.
 - Search › Filters is for the source picked in Search's Site menu, so it no longer lists every source at the top. Where a source is chosen (editing a Home tab or saved search, and the Search toolbar on computers), it is one menu instead of a row of buttons that got crowded with a few sources.
 - When an extension can't make a secure connection, the error now says why, for example that the site's certificate isn't trusted.
 - On tablets and with Settings › Appearance › Style set to iOS, menus open from the button or item you touched and grow out of it, instead of over the gallery's cover (the gallery page's ⋮ and Saved, the reader's bottom buttons, home tabs, download rows and More in the bottom bar).

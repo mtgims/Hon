@@ -196,11 +196,7 @@ class NetHost extends JsLocalHost {
             (throw JsHostError('secretHost', 'This response holds a secret, so only its text (with the secret hidden) is available'));
         return encodeBytes(b, args.elementAtOrNull(1) ?? 'bytes');
       case 'json':
-        try {
-          return jsonDecode(_page(args[0]).text);
-        } on FormatException catch (e) {
-          throw JsHostError('badJson', 'The response is not JSON: ${e.message}');
-        }
+        return JsJsonText(_page(args[0]).text, code: 'badJson', message: 'The response is not JSON');
       case 'select':
         return select(args[0], '${args[1]}', args.elementAtOrNull(2) as Map?);
       case 'release':

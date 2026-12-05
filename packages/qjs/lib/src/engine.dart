@@ -93,6 +93,26 @@ class JsEngine {
     }
   }
 
+  /// Calls the global function [name] with the JSON array [headJson] spread, then [text] as a
+  /// string. Unlike [callJson], the text is never escaped and parsed again.
+  Object? callWithString(String name, String headJson, String text) => _callRaw(name, headJson, 1, utf8.encode(text));
+
+  /// As [callWithString], with [bytes] as an array of numbers.
+  Object? callWithBytes(String name, String headJson, Uint8List bytes) => _callRaw(name, headJson, 2, bytes);
+
+  Object? _callRaw(String name, String headJson, int kind, Uint8List data) {
+    final n = name.toNativeUtf8(), h = _cString(headJson);
+    final d = calloc<Uint8>(data.isEmpty ? 1 : data.length);
+    d.asTypedList(data.length).setAll(0, data);
+    try {
+      return _result(qjsCallRaw(_live, n, h.$1, h.$2, kind, d, data.length, _out, _outLen));
+    } finally {
+      calloc.free(n);
+      calloc.free(h.$1);
+      calloc.free(d);
+    }
+  }
+
   /// Runs queued promise jobs until none is left.
   void runJobs() => _result(qjsRunJobs(_live, _out, _outLen));
 
