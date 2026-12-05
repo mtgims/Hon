@@ -8,6 +8,7 @@ import 'package:hon/core/updates.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/about_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
+import 'package:hon/ui/updates_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _Target extends UpdateTarget {
@@ -79,6 +80,20 @@ void main() {
       expect(t.getTopLeft(find.text('Restart now')).dy, lessThan(t.getTopLeft(find.text("What's new in 1.1.0")).dy));
       expect(find.text('It will be installed when you close Hon.'), findsOneWidget);
       expect(t.takeException(), isNull);
+      await finish(t);
+    });
+  }
+
+  for (final (layout, size) in [('touch', const Size(375, 834)), ('desktop', const Size(640, 800)), ('desktop', const Size(1400, 900))]) {
+    testWidgets('$layout ${size.width.toInt()}: Updates in About opens the Updates page', (t) async {
+      await openUpdates(t, layout, size, scheduled: true);
+      openSettings('About');
+      await t.pumpAndSettle();
+      expect(settingsCategory.value, 'About', reason: 'opening a page from inside Settings stays on it');
+      await t.tap(find.descendant(of: find.byType(UpdateRow), matching: find.text('Updates')));
+      await t.pumpAndSettle();
+      expect(settingsCategory.value, 'Updates');
+      expect(find.text('Restart now'), findsOneWidget);
       await finish(t);
     });
   }

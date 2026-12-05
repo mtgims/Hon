@@ -23,7 +23,8 @@ final settingsCategory = ValueNotifier<String?>(null);
 void openSettings(String category) {
   settingsCategory.value = category;
   nav.keys['settings']!.currentState?.popUntil((r) => r.isFirst);
-  nav.go('settings');
+  // From inside Settings, go() would be a second tap on it, which returns to the list.
+  if (nav.current != 'settings') nav.go('settings');
 }
 
 class _Cat {
