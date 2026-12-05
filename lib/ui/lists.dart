@@ -363,7 +363,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                   color: Palette(context).s.secondaryContainer,
                   child: ListTile(
                     leading: const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
-                    title: Text(progress!),
+                    title: WaitingText(progress!, s),
                     trailing: TextButton(onPressed: () => cancel = true, child: const Text('Stop')),
                   ),
                 ),

@@ -80,6 +80,16 @@ class ChapterSource extends Source {
   Gallery? parseLink(String text) => null;
 }
 
+class SlowSource extends ChapterSource {
+  Duration wait = Duration.zero;
+  @override
+  String get id => 'slow';
+  @override
+  String get name => 'Slow site';
+  @override
+  Duration get waiting => wait;
+}
+
 class LongSource extends ChapterSource {
   final Gallery series;
   LongSource(this.series);
@@ -755,6 +765,22 @@ void main() {
     await g.up();
     await t.pumpAndSettle();
     expect(bar(), anyOf(0, full), reason: 'never left halfway');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('progress says when a site\'s request limit holds it up, and how long', (t) async {
+    await start(t);
+    final slow = SlowSource();
+    app.sources['slow'] = slow;
+    addTearDown(() => app.sources.remove('slow'));
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: WaitingText('375 found, 375 queued…', slow))));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('375 found, 375 queued…'), findsOneWidget, reason: 'nothing to say while nothing waits');
+    slow.wait = const Duration(seconds: 40);
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text("375 found, 375 queued… Waiting for Slow site's request limit, about 40 s."), findsOneWidget);
+    // The search spinner asks the app, which counts extensions' waits too.
+    expect(app.waiting, const Duration(seconds: 40));
     await t.pumpWidget(const SizedBox());
   });
 

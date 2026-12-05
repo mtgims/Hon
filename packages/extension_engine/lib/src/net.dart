@@ -477,7 +477,11 @@ class NetHost extends JsLocalHost {
       for (final w in windows) {
         w.take(start);
       }
-      if (start.isAfter(now)) await Future<void>.delayed(start.difference(now));
+      if (start.isAfter(now)) {
+        // So the app can say why nothing is happening.
+        post(['waiting', start.millisecondsSinceEpoch]);
+        await Future<void>.delayed(start.difference(now));
+      }
       return f();
     });
   }

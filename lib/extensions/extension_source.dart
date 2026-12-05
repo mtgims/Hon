@@ -40,6 +40,8 @@ class ExtensionSource extends Source {
   @override
   bool get signedIn => ext.signedIn;
   @override
+  Duration get waiting => ext.waiting;
+  @override
   bool get hasFavorites => _caps.contains('favorites');
   @override
   bool get canEditFavorites => _caps.contains('editFavorites');

@@ -189,6 +189,15 @@ class Extension {
 
   JsWorker? _worker;
   int _gen = 0;
+  DateTime? _waitUntil;
+
+  /// How long requests are being held back to stay within the manifest's rate limits: until
+  /// the last one waiting may start. Zero when none waits.
+  Duration get waiting {
+    final w = _waitUntil?.difference(DateTime.now());
+    return w == null || w.isNegative ? Duration.zero : w;
+  }
+
   Future<JsWorker>? _starting;
   Timer? _idle;
   int _inFlight = 0;
@@ -389,6 +398,7 @@ class Extension {
     }
     _worker = null;
     _starting = null;
+    _waitUntil = null; // its waiting requests went with it
     await w?.dispose();
   }
 
@@ -418,6 +428,9 @@ class Extension {
         case 'agents':
           _agents = (m[1] as Map).cast<String, String>();
           onAgents?.call({..._agents});
+        case 'waiting':
+          final t = DateTime.fromMillisecondsSinceEpoch(m[1] as int);
+          if (_waitUntil == null || t.isAfter(_waitUntil!)) _waitUntil = t;
       }
     }).then((w) {
       _worker = w;

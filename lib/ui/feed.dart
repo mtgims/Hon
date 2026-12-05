@@ -198,6 +198,21 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
   }
 }
 
+/// [text], then how long [source]'s request limit is holding things up, when it is.
+class WaitingText extends StatelessWidget {
+  final String text;
+  final Source source;
+  const WaitingText(this.text, this.source, {super.key});
+  @override
+  Widget build(BuildContext context) => StreamBuilder<void>(
+        stream: Stream.periodic(const Duration(seconds: 1)),
+        builder: (context, _) {
+          final s = source.waiting.inSeconds;
+          return Text(s < 2 ? text : '$text Waiting for ${source.name}\'s request limit, about $s s.');
+        },
+      );
+}
+
 /// Spinner that says so when a site's request limit is what we wait for.
 class _Waiting extends StatelessWidget {
   const _Waiting();
@@ -207,7 +222,7 @@ class _Waiting extends StatelessWidget {
         StreamBuilder<void>(
           stream: Stream.periodic(const Duration(seconds: 1)),
           builder: (context, _) {
-            final s = app.net.waiting.inSeconds;
+            final s = app.waiting.inSeconds;
             return Padding(
               padding: const EdgeInsets.only(top: 14),
               child: Text(s < 2 ? '' : 'Waiting for the site\'s request limit, about $s s',

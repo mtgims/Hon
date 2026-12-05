@@ -242,8 +242,10 @@ void main() {
     expect(await limited.call('limited', ['http://127.0.0.1', 4]), [200, 200, 200, 200]);
     expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(580));
     final times = hits['/limited']!;
+    // Measured where they arrive: the first also opens the connection, so it can land late
+    // and make the next gap look short.
     for (var i = 1; i < times.length; i++) {
-      expect(times[i].difference(times[i - 1]).inMilliseconds, greaterThanOrEqualTo(180));
+      expect(times[i].difference(times[i - 1]).inMilliseconds, greaterThanOrEqualTo(i == 1 ? 120 : 180));
     }
   });
 
@@ -258,6 +260,22 @@ void main() {
     hits.clear();
     expect(await limited.call('limited', ['http://127.0.0.1', 2]), [200, 200]);
     expect(hits['/limited']![1].difference(hits['/limited']![0]).inMilliseconds, inInclusiveRange(180, 600));
+  });
+
+  test('the app can see how long a rate limit holds requests back', () async {
+    final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}'));
+    addTearDown(limited.dispose);
+    expect(limited.waiting, Duration.zero);
+    var longest = Duration.zero;
+    final watch = Timer.periodic(const Duration(milliseconds: 50), (_) {
+      if (limited.waiting > longest) longest = limited.waiting;
+    });
+    // The third /burst waits for the 1.2 s window.
+    await limited.call('limited', ['http://127.0.0.1', 3, '/burst']);
+    watch.cancel();
+    expect(longest, greaterThan(const Duration(milliseconds: 500)));
+    expect(longest, lessThanOrEqualTo(const Duration(milliseconds: 1200)));
+    expect(limited.waiting, Duration.zero, reason: 'nothing waits once the call is done');
   });
 
   test('cache is per extension and outlives the engine', () async {

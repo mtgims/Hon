@@ -173,6 +173,9 @@ class App {
   final ImageCacheDisk images;
   final Extensions extensions;
   final String defaultRoot;
+
+  /// Longest wait any site's request limit causes right now, Hon's own or an extension's.
+  Duration get waiting => [net.waiting, for (final s in sources.values) s.waiting].reduce((a, b) => a > b ? a : b);
   late Updater updates;
 
   App._(this.settings, this.secrets, this.net, this.sources, this.library, this.downloads,

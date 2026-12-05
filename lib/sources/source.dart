@@ -100,6 +100,9 @@ abstract class Source {
   bool get hasFavoriteFolders => false;
   Future<List<FavoriteFolder>> favoriteFolders() async => const [];
 
+  /// How long the site's request limits are holding this source's requests back.
+  Duration get waiting => Duration.zero;
+
   /// Lists besides normal search: key -> label.
   Map<String, String> get feeds => const {};
 
