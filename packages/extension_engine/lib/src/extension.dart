@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:qjs/qjs.dart';
 
@@ -122,6 +123,10 @@ const _hostJs = r'''
       get: function (key) { return op('cacheGet', [String(key)]); },
       set: function (key, value, seconds) { return op('cacheSet', [String(key), value === undefined ? null : value, seconds || 600]); },
     },
+    files: {
+      read: function (path, output) { return op('filesRead', [String(path), output || 'utf8']); },
+      list: function () { return op('filesList', []); },
+    },
     storage: {
       get: function (key) { return op('storageGet', [String(key)]); },
       set: function (key, value) { return op('storageSet', [String(key), value === undefined ? null : value]); },
@@ -175,6 +180,9 @@ final _methodPattern = RegExp(r'^[A-Za-z_$][\w$]*$');
 /// unused extension costs nothing.
 class Extension {
   final String code;
+
+  /// A package's data files, by path under `files/`, for `host.files`.
+  final Map<String, Uint8List> files;
   final Map<String, Object?> manifest;
   final ExtensionCache cache;
   final NetConfig net;
@@ -234,6 +242,7 @@ class Extension {
   Extension({
     required this.code,
     required this.manifest,
+    this.files = const {},
     required this.cache,
     Map<String, Object?> settings = const {},
     Map<String, String> secrets = const {},
@@ -473,7 +482,7 @@ class Extension {
       ...settings,
       for (final (i, k) in secretKeys.indexed) k: (_secrets[k] ?? '').isEmpty ? '' : creds.placeholder(i),
     };
-    return _starting = _spawn(code, manifest, shown, NetSetup(net, _jar.toJson(), creds, agents: _agents, reach: reach), limits, _host, onLog,
+    return _starting = _spawn(code, manifest, shown, NetSetup(net, _jar.toJson(), creds, agents: _agents, reach: reach, files: files), limits, _host, onLog,
         signedIn: signedIn, onLocal: (m) {
       if (gen != _gen || m is! List) return;
       switch (m.firstOrNull) {
@@ -627,7 +636,7 @@ class Extension {
         limits: limits,
         host: host,
         local: NetHost.create,
-        localConfig: NetSetup(config, net.cookies, net.credentials, agents: net.agents, reach: net.reach),
+        localConfig: NetSetup(config, net.cookies, net.credentials, agents: net.agents, reach: net.reach, files: net.files),
         onLocalMessage: onLocal,
         onLog: onLog);
   }

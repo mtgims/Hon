@@ -13,9 +13,15 @@ Builds, signs and checks extension repos.
       Makes a signing key. Keep it private and backed up: losing it means users must
       re-add your repo. An OpenSSL Ed25519 key (openssl genpkey -algorithm ed25519) works too.
 
+  dart run extension_engine:repo pack <folder> [--out <file.honx>]
+      Packs an extension that brings files of its own: <folder> holds extension.js, an
+      optional icon.png (or .jpg, .webp) and files/. Writes <folder>.honx unless told where.
+      The same files always give the same bytes.
+
   dart run extension_engine:repo build <folder> [--key <key file>] [--name <repo name>]
-      Writes <folder>/index.json for every .js extension under <folder>, and signs it into
-      index.json.sig when given a key. Upload the folder as it is.
+      Writes <folder>/index.json for every .js and .honx extension under <folder>, and signs
+      it into index.json.sig when given a key. Upload the folder as it is. Keep the folders
+      you pack from outside it, or their extension.js is listed too.
 
   dart run extension_engine:repo check <repo link or folder> [--pin <public key>]
       Downloads and checks a repo the way the app does.
@@ -62,6 +68,10 @@ Future<int> run(List<String> args) async {
       final pub = base64.encode(ed25519PublicKey(seed));
       stdout.writeln('Private key: ${f.path}\nPublic key: $pub\nFingerprint: ${keyFingerprint(pub)}');
       return 0;
+    case 'pack':
+      final out = option('--out');
+      if (args.length != 1) break;
+      return pack(Directory(args.single), out);
     case 'build':
       final keyFile = option('--key'), name = option('--name');
       if (args.length != 1) break;
@@ -93,22 +103,38 @@ List<int> readKey(File f) {
   return seed;
 }
 
+Future<int> pack(Directory dir, String? out) async {
+  if (!dir.existsSync()) throw FormatException('No folder ${dir.path}');
+  final package = ExtensionPackage.fromDirectory(dir);
+  final Map<String, Object?> m;
+  try {
+    m = await package.readManifest();
+  } on ExtensionException catch (e) {
+    throw FormatException('${dir.path}: ${e.message}');
+  }
+  final file = File(out ?? '${dir.absolute.path.replaceFirst(RegExp(r'[/\\]+$'), '')}.honx');
+  final bytes = package.encode();
+  file.writeAsBytesSync(bytes);
+  stdout.writeln('${m['id']} ${m['version']}: ${file.path} (${package.files.length} file${package.files.length == 1 ? '' : 's'}, ${(bytes.length / 1024).toStringAsFixed(1)} KB)');
+  return 0;
+}
+
 Future<int> build(Directory dir, List<int>? seed, String? name) async {
   final root = dir.absolute.uri;
   final files = dir
       .listSync(recursive: true)
       .whereType<File>()
-      .where((f) => f.path.endsWith('.js'))
+      .where((f) => f.path.endsWith('.js') || f.path.endsWith('.honx'))
       .toList()
     ..sort((a, b) => a.path.compareTo(b.path));
-  if (files.isEmpty) throw FormatException('No .js files in ${dir.path}');
+  if (files.isEmpty) throw FormatException('No .js or .honx files in ${dir.path}');
   final entries = <Map<String, Object?>>[];
   final ids = <String>{};
   for (final f in files) {
     final bytes = f.readAsBytesSync();
     final Map<String, Object?> m;
     try {
-      m = await Extension.readManifest(utf8.decode(bytes));
+      m = await ExtensionPackage.fromBytes(bytes).readManifest();
     } on ExtensionException catch (e) {
       throw FormatException('${f.path}: ${e.message}');
     }

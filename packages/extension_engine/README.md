@@ -82,6 +82,7 @@ Everything outside the script goes through `host`:
 | `await host.select(response, selector, fields?)` | elements of the page. The app parses it, so the text never enters JS. `response.select(selector, fields?)` does the same. An HTML string works in place of the response |
 | `host.settings` | the user's settings, with the defaults filled in. Password settings are placeholders, see below |
 | `await host.cache.get(key)` / `await host.cache.set(key, value, seconds)` | an in-memory cache that outlives the engine (until the app quits) |
+| `await host.files.read(path, output?)` / `await host.files.list()` | a file a package brings (see **Packages**): text by default, `'json'` parsed, `'bytes'` or another encoding. `noFile` when it isn't there |
 | `await host.storage.get(key)` / `.set(key, value)` / `.remove(key)` / `.keys()` | JSON values kept on the device, across restarts (5 MB per extension) |
 | `await host.cookies.get(url)` | `{name: value}` of the cookies a request to `url` would send |
 | `await host.cookies.set(url, cookie)` | stores `{name, value, domain?, path?, secure?, maxAge? (s), expires? (ms)}` as if `url` had set it |
@@ -245,6 +246,23 @@ when the engine starts, and signing in or out through the app restarts it.
 Keep state in `host.cache` or `host.storage`, not in globals: the engine may restart between
 calls. `host.storage.set` fails with `storageFull` past the limit.
 
+### Packages
+
+An extension that needs more than its script (a big tag list, a table of ids, its icon as a
+file) can come as a package: a zip named `.honx` that holds
+
+```
+extension.js     the script, manifest and all
+icon.png         optional (or .jpg, .webp); becomes manifest.icon when the script sets none
+files/…          anything the script reads with host.files
+```
+
+Nothing else may be in it (what a Mac adds is ignored), so later parts of the format can't be
+mistaken for files. At most 2000 files and 32 MB unpacked. Make one with
+`dart run extension_engine:repo pack my-extension/`, which always gives the same bytes for the
+same files, or with any zip tool. Apps install, update and reload a `.honx` wherever they take
+a `.js`, and read it with `ExtensionPackage.fromBytes`.
+
 ### Types
 
 `types/host.d.ts` describes `host` and the manifest for TypeScript (`"lib": ["ES2023"]`). Bundle
@@ -269,8 +287,9 @@ test). A test passes unless it throws. They reach the live site, so keep them fe
 
 ### Developing
 
-Apps can load an extension from a file or a link and reload it on every save
-(`watchExtension(source)` gives the code now and after each change). Plain HTTP works from this
+Apps can load an extension from a file, a package's folder (packed again on every change) or a
+link and reload it on every save (`watchExtension(source)` gives the file's bytes now and after
+each change). Plain HTTP works from this
 device and the local network, so a phone can load straight from your computer:
 `python3 -m http.server` in your build folder, then `http://192.168.x.y:8000/main.js`.
 
@@ -287,7 +306,7 @@ dart run extension_engine:repo check https://you.github.io/extensions/
 ```
 
 Run these from this package's folder (`dart pub get` first) until it is published.
-`build` reads every `.js` file under the folder, checks its manifest, and writes `index.json`
+`build` reads every `.js` and `.honx` file under the folder, checks its manifest, and writes `index.json`
 (with each file's SHA-256, and its manifest's `name`, `description` and `icon` so an
 app can list the repo before installing) and `index.json.sig`. An OpenSSL Ed25519 key works too
 (`openssl genpkey -algorithm ed25519`).

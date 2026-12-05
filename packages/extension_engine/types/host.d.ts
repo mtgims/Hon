@@ -71,7 +71,7 @@ declare namespace ExtensionHost {
   type ErrorCode =
     | 'network' | 'timeout' | 'tooLarge' | 'badUrl' | 'badHeader' | 'badSelector' | 'badTarget'
     | 'pageGone' | 'badJson' | 'secretHost' | 'badCookie' | 'storageFull' | 'badKey' | 'browserCheck' | 'badCrypto'
-    | 'browser' | 'hostNotListed';
+    | 'browser' | 'hostNotListed' | 'noFile';
 
   /** Bytes in: a string (UTF-8), an encoding object, or an array of numbers 0–255. */
   type Bytes = string | { hex: string } | { base64: string } | { latin1: string } | { utf8: string } | number[];
@@ -153,6 +153,13 @@ declare namespace ExtensionHost {
     cache: {
       get<T = Json>(key: string): Promise<T | null>;
       set(key: string, value: Json, seconds?: number): Promise<void>;
+    };
+    /** The data files a package (.honx) brings under files/. Empty for a plain .js. */
+    files: {
+      /** 'utf8' (default), 'json' (parsed), 'bytes' or another Output. Missing: noFile. */
+      read(path: string, output?: Output | 'json'): Promise<any>;
+      /** Every path, sorted. */
+      list(): Promise<string[]>;
     };
     /** Kept on the device. 5 MB per extension. */
     storage: {

@@ -74,7 +74,8 @@ class Installed {
 typedef ExtensionUpdate = ({Installed installed, RepoEntry entry});
 
 /// Installed extensions and the repos they come from. Each one runs as an [ExtensionSource]
-/// in the app's `sources`. Code lives in `<dir>/<id>.js`; its sign-ins and password settings
+/// in the app's `sources`. Each lives in `<dir>/<id>.js`, or `<id>.honx` when it is a package
+/// with files of its own; its sign-ins and password settings
 /// live in [Secrets] (`ext.<id>.cookies`, `ext.<id>.secret.<key>`), never in files.
 class Extensions extends ChangeNotifier {
   final Directory dir;
@@ -91,7 +92,7 @@ class Extensions extends ChangeNotifier {
   /// Why an installed extension isn't running, by id.
   final errors = <String, String>{};
   final _saveCookies = <String, Timer>{};
-  final _watches = <String, StreamSubscription<String>>{};
+  final _watches = <String, StreamSubscription<Uint8List>>{};
 
   /// Shows a site's browser check (Cloudflare's "Just a moment…", or the site's own that sets
   /// one of `cookies`) to the user, from the UI. Null where this device has no web view.
@@ -112,7 +113,12 @@ class Extensions extends ChangeNotifier {
     return ua.isEmpty ? NetConfig(proxy: proxy.isEmpty ? null : proxy) : NetConfig(userAgent: ua, proxy: proxy.isEmpty ? null : proxy);
   }
 
-  File _code(String id) => File(p.join(dir.path, '$id.js'));
+  File _file(String id, {required bool packed}) => File(p.join(dir.path, '$id.${packed ? 'honx' : 'js'}'));
+
+  Future<Uint8List> _read(String id) async {
+    final honx = _file(id, packed: true);
+    return (await honx.exists() ? honx : _file(id, packed: false)).readAsBytes();
+  }
 
   Future<void> load() async {
     final j = await file.read();
@@ -137,19 +143,23 @@ class Extensions extends ChangeNotifier {
         'installed': [for (final i in installed.values) i.toJson()],
       });
 
-  Future<void> _activate(Installed i, [String? code]) async {
+  Future<void> _activate(Installed i, [ExtensionPackage? package]) async {
     final old = sources.remove(i.id);
     if (old is ExtensionSource) await old.ext.dispose();
     errors.remove(i.id);
     try {
-      code ??= await _code(i.id).readAsString();
+      package ??= ExtensionPackage.fromBytes(await _read(i.id));
     } on FileSystemException {
       errors[i.id] = 'Its file is missing; install it again';
+      return;
+    } on ExtensionException catch (e) {
+      errors[i.id] = e.message;
       return;
     }
     final id = i.id;
     final ext = Extension(
-      code: code,
+      code: package.code,
+      files: package.files,
       manifest: i.manifest,
       cache: cache,
       storage: storage,
@@ -256,24 +266,30 @@ class Extensions extends ChangeNotifier {
 
   Future<void> install(RepoEntry entry, Repo repo) async {
     final d = await repoClient(net).download(entry);
-    await _install(d.code, repo: repo.url.toString());
+    await _install(d.bytes, repo: repo.url.toString());
   }
 
-  /// Installs code the user picked from a file.
-  Future<String> installCode(String code) => _install(code);
+  /// Installs an extension the user picked from a file (`.js` or `.honx`).
+  Future<String> installFile(Uint8List bytes) => _install(bytes);
 
-  Future<String> _install(String code, {String? repo, String? dev}) async {
-    final manifest = checkHonManifest(await Extension.readManifest(code));
+  /// Installs a plain extension from its code.
+  Future<String> installCode(String code) => _install(utf8.encode(code));
+
+  Future<String> _install(Uint8List bytes, {String? repo, String? dev}) async {
+    final package = ExtensionPackage.fromBytes(bytes);
+    final manifest = checkHonManifest(await package.readManifest());
     final id = manifest['id'] as String;
     await dir.create(recursive: true);
-    final tmp = File('${_code(id).path}.tmp');
-    await tmp.writeAsString(code, flush: true);
-    await tmp.rename(_code(id).path);
+    final file = _file(id, packed: package.packed), other = _file(id, packed: !package.packed);
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsBytes(bytes, flush: true);
+    await tmp.rename(file.path);
+    if (await other.exists()) await other.delete();
     final old = installed[id];
-    final i = installed[id] = Installed(id, manifest['version'] as String, sha256.convert(utf8.encode(code)).toString(), manifest,
+    final i = installed[id] = Installed(id, manifest['version'] as String, sha256.convert(bytes).toString(), manifest,
         repo: repo, dev: dev, settings: old?.settings, append: old?.append ?? '', filters: old?.filters);
     _save();
-    await _activate(i, code);
+    await _activate(i, package);
     notifyListeners();
     return id;
   }
@@ -292,10 +308,12 @@ class Extensions extends ChangeNotifier {
       await secrets.set('ext.$id.secret.$k', '');
     }
     await storage.write(id, const {});
-    try {
-      await _code(id).delete();
-    } on FileSystemException {
-      // already gone
+    for (final f in [_file(id, packed: true), _file(id, packed: false)]) {
+      try {
+        await f.delete();
+      } on FileSystemException {
+        // already gone
+      }
     }
     _save();
     notifyListeners();
@@ -330,7 +348,7 @@ class Extensions extends ChangeNotifier {
 
   Future<void> update(ExtensionUpdate u) async {
     final d = await repoClient(net).download(u.entry);
-    await _install(d.code, repo: u.installed.repo);
+    await _install(d.bytes, repo: u.installed.repo);
   }
 
   void setSettings(String id, Map<String, Object?> values) {
@@ -383,8 +401,8 @@ class Extensions extends ChangeNotifier {
 
   bool hasSecret(String id, String key) => secrets['ext.$id.secret.$key'].isNotEmpty;
 
-  /// Loads an extension from [source] (a file, or a link served from this device or the local
-  /// network) and reloads it whenever it changes, until [stopDev].
+  /// Loads an extension from [source] (a file, a package's folder, or a link served from this
+  /// device or the local network) and reloads it whenever it changes, until [stopDev].
   Future<String> loadDev(String source) async {
     final code = await watchExtension(source).first;
     final id = await _install(code, dev: source);
@@ -398,7 +416,7 @@ class Extensions extends ChangeNotifier {
     _watches[id] = watchExtension(source).listen((code) async {
       if (first) {
         first = false;
-        if (sha256.convert(utf8.encode(code)).toString() == installed[id]?.sha256) return;
+        if (sha256.convert(code).toString() == installed[id]?.sha256) return;
       }
       try {
         await _install(code, dev: source);

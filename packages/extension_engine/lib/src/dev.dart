@@ -1,18 +1,21 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
 import 'net.dart';
+import 'package.dart';
 
-/// For extension authors: the code at [source] now and each time it changes. [source] is a
-/// file path, a `file:` link, or a link served from the author's computer (plain HTTP is fine
-/// on this device and the local network, so a phone can load from a laptop). Polls every
-/// [interval]; a failed read is reported as an error and polling goes on.
-Stream<String> watchExtension(String source, {Duration interval = const Duration(seconds: 1), NetConfig net = const NetConfig()}) {
+/// For extension authors: the extension at [source] now and each time it changes, as a `.js` or
+/// `.honx` file's bytes (see [ExtensionPackage.fromBytes]). [source] is a file path, a folder
+/// laid out like a package (packed on every change), a `file:` link, or a link served from the
+/// author's computer (plain HTTP is fine on this device and the local network, so a phone can
+/// load from a laptop). Polls every [interval]; a failed read is reported as an error and
+/// polling goes on.
+Stream<Uint8List> watchExtension(String source, {Duration interval = const Duration(seconds: 1), NetConfig net = const NetConfig()}) {
   final uri = devUri(source);
-  late StreamController<String> out;
+  late StreamController<Uint8List> out;
   Timer? timer;
   String? lastHash;
   var lastStat = '';
@@ -23,15 +26,25 @@ Stream<String> watchExtension(String source, {Duration interval = const Duration
     if (busy) return;
     busy = true;
     try {
-      final String code;
+      final Uint8List code;
       if (client == null) {
-        final f = File.fromUri(uri);
-        final st = await f.stat();
-        if (st.type == FileSystemEntityType.notFound) throw FileSystemException('Not found', f.path);
-        final stamp = '${st.modified.microsecondsSinceEpoch}:${st.size}';
-        if (stamp == lastStat) return;
-        lastStat = stamp;
-        code = await f.readAsString();
+        final path = uri.toFilePath();
+        final st = await FileStat.stat(path);
+        if (st.type == FileSystemEntityType.notFound) throw FileSystemException('Not found', path);
+        if (st.type == FileSystemEntityType.directory) {
+          final dir = Directory(path);
+          final stamp = [
+            for (final f in dir.listSync(recursive: true).whereType<File>()) '${f.path}:${f.statSync().modified.microsecondsSinceEpoch}:${f.lengthSync()}',
+          ]..sort();
+          if (stamp.join('|') == lastStat) return;
+          lastStat = stamp.join('|');
+          code = ExtensionPackage.fromDirectory(dir).encode();
+        } else {
+          final stamp = '${st.modified.microsecondsSinceEpoch}:${st.size}';
+          if (stamp == lastStat) return;
+          lastStat = stamp;
+          code = await File(path).readAsBytes();
+        }
       } else {
         final req = await client.getUrl(uri).timeout(const Duration(seconds: 10));
         req.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
@@ -40,9 +53,14 @@ Stream<String> watchExtension(String source, {Duration interval = const Duration
           await res.drain<void>().catchError((_) {});
           throw HttpException('${uri.host} answered ${res.statusCode}', uri: uri);
         }
-        code = await utf8.decodeStream(res).timeout(const Duration(seconds: 10));
+        final b = BytesBuilder(copy: false);
+        await for (final chunk in res.timeout(const Duration(seconds: 10))) {
+          b.add(chunk);
+          if (b.length > ExtensionPackage.maxSize) throw HttpException('${uri.path} is too large', uri: uri);
+        }
+        code = b.takeBytes();
       }
-      final hash = sha256.convert(utf8.encode(code)).toString();
+      final hash = sha256.convert(code).toString();
       if (hash == lastHash) return;
       lastHash = hash;
       if (!out.isClosed) out.add(code);
@@ -56,7 +74,7 @@ Stream<String> watchExtension(String source, {Duration interval = const Duration
     }
   }
 
-  out = StreamController<String>(
+  out = StreamController<Uint8List>(
     onListen: () {
       unawaited(poll());
       timer = Timer.periodic(interval, (_) => unawaited(poll()));

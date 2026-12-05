@@ -119,7 +119,10 @@ class NetSetup {
   /// Hosts (and subdomains) `host.fetch` may reach, redirects included: the manifest's `hosts`
   /// and `fetchHosts`.
   final List<String> reach;
-  NetSetup(this.config, this.cookies, this.credentials, {this.agents = const {}, this.reach = const []});
+
+  /// A package's data files, for `host.files`.
+  final Map<String, Uint8List> files;
+  NetSetup(this.config, this.cookies, this.credentials, {this.agents = const {}, this.reach = const [], this.files = const {}});
 }
 
 /// Whether [res] is Cloudflare's browser check rather than the page: what a browser shows as
@@ -153,11 +156,13 @@ class NetHost extends JsLocalHost {
   final _windows = <int, _Window>{};
   final Map<String, String> _agents;
   final List<String> _reach;
+  final Map<String, Uint8List> _files;
   int _nextPage = 1;
 
   NetHost(NetSetup setup)
       : config = setup.config,
         _reach = setup.reach,
+        _files = setup.files,
         creds = setup.credentials,
         _agents = {...setup.agents},
         _jar = CookieJar.fromJson(setup.cookies),
@@ -178,7 +183,10 @@ class NetHost extends JsLocalHost {
   @override
   void close() => _client.close(force: true);
 
-  static const _ops = {'fetch', 'body', 'bytes', 'json', 'select', 'sleep', 'release', 'cookieGet', 'cookieSet', 'cookieClear', 'checkPassed'};
+  static const _ops = {
+    'fetch', 'body', 'bytes', 'json', 'select', 'sleep', 'release', 'cookieGet', 'cookieSet', 'cookieClear', 'checkPassed', //
+    'filesRead', 'filesList',
+  };
 
   @override
   bool handles(String op) => _ops.contains(op) || cryptoOps.contains(op);
@@ -197,6 +205,12 @@ class NetHost extends JsLocalHost {
         return encodeBytes(b, args.elementAtOrNull(1) ?? 'bytes');
       case 'json':
         return JsJsonText(_page(args[0]).text, code: 'badJson', message: 'The response is not JSON');
+      case 'filesRead':
+        final name = '${args[0]}', output = args.elementAtOrNull(1) ?? 'utf8';
+        final f = _files[name] ?? (throw JsHostError('noFile', 'The extension has no file $name'));
+        return output == 'json' ? JsJsonText(utf8.decode(f, allowMalformed: true), message: '$name is not JSON') : encodeBytes(f, output);
+      case 'filesList':
+        return _files.keys.toList()..sort();
       case 'select':
         return select(args[0], '${args[1]}', args.elementAtOrNull(2) as Map?);
       case 'release':

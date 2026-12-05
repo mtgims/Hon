@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:extension_engine/extension_engine.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
@@ -62,17 +64,24 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
       });
 
   Future<void> _installFile() => _guard(() async {
-        final f = await openFile(acceptedTypeGroups: const [
-          XTypeGroup(label: 'JavaScript', extensions: ['js'], uniformTypeIdentifiers: ['com.netscape.javascript-source']),
+        // Android knows no type for .honx and would hide those files, so it lets any file through;
+        // what isn't an extension is refused when read.
+        final f = await openFile(acceptedTypeGroups: [
+          Platform.isAndroid
+              ? const XTypeGroup(label: 'Hon extensions')
+              : const XTypeGroup(
+                  label: 'Hon extensions',
+                  extensions: ['js', 'honx'],
+                  uniformTypeIdentifiers: ['com.netscape.javascript-source', 'public.zip-archive', 'public.data']),
         ]);
         if (f == null) return;
-        final id = await ext.installCode(await f.readAsString());
+        final id = await ext.installFile(await f.readAsBytes());
         if (mounted) toast(context, 'Installed ${ext.installed[id]?.manifest['name'] ?? id}');
       });
 
   Future<void> _loadDev() => _guard(() async {
         final src = await promptText(context, 'Load for development',
-            help: 'A file path, or a link from this device or your local network (http://192.168.…:8000/main.js). '
+            help: 'A file or a package\'s folder, or a link from this device or your local network (http://192.168.…:8000/main.js). '
                 'Reloads whenever it changes');
         if (src == null || src.trim().isEmpty) return;
         final id = await ext.loadDev(src.trim());

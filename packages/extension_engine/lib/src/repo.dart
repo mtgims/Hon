@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'ed25519.dart';
 import 'extension.dart';
 import 'net.dart';
+import 'package.dart';
 
 class RepoException implements Exception {
   final String code;
@@ -52,12 +53,16 @@ class Repo {
   bool get signed => keys.isNotEmpty;
 }
 
-/// What a repo download gives: checked code and its manifest.
+/// What a repo download gives: the checked file (`.js` or `.honx`), what it holds and its
+/// manifest.
 class DownloadedExtension {
-  final String code;
+  final Uint8List bytes;
+  final ExtensionPackage package;
   final Map<String, Object?> manifest;
   final String sha256;
-  DownloadedExtension(this.code, this.manifest, this.sha256);
+  DownloadedExtension(this.bytes, this.package, this.manifest, this.sha256);
+
+  String get code => package.code;
 }
 
 /// Reads extension repos: an `index.json` and, when signed, `index.json.sig` next to it
@@ -135,15 +140,11 @@ class RepoClient {
     if (entry.sha256 != null && hash != entry.sha256) {
       throw RepoException(RepoException.hashMismatch, '${entry.name} does not match the repo index, so it was not installed');
     }
-    final String code;
-    try {
-      code = utf8.decode(bytes);
-    } on FormatException {
-      throw RepoException(RepoException.badExtension, '${entry.name} is not a text file');
-    }
+    final ExtensionPackage package;
     final Map<String, Object?> manifest;
     try {
-      manifest = await Extension.readManifest(code);
+      package = ExtensionPackage.fromBytes(bytes);
+      manifest = await package.readManifest();
     } on ExtensionException catch (e) {
       throw RepoException(RepoException.badExtension, e.message);
     }
@@ -151,7 +152,7 @@ class RepoClient {
       throw RepoException(RepoException.badExtension,
           '${entry.name} is ${manifest['id']} ${manifest['version']}, but the index says ${entry.id} ${entry.version}');
     }
-    return DownloadedExtension(code, manifest, hash);
+    return DownloadedExtension(bytes, package, manifest, hash);
   }
 
   static Uri indexUri(String url) {

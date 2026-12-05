@@ -448,6 +448,32 @@ var extension = {
       expect(secrets['ext.$id.agents'], isEmpty);
     });
 
+    test('a package: its files, its icon, kept across restarts, and replaced by a plain file', () async {
+      final code = '${extensionCode()}\nextension.tags = function () { return host.files.read("tags.json", "json"); };';
+      final png = base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==');
+      final honx = ExtensionPackage(code, icon: png, iconType: 'png', files: {'tags.json': utf8.encode('["a","b"]')}).encode();
+      final m = manager();
+      final id = await m.installFile(honx);
+      Extension ext() => (sources[id] as ExtensionSource).ext;
+      expect(await ext().call('tags'), ['a', 'b']);
+      expect(m.installed[id]!.manifest['icon'], startsWith('data:image/png;base64,'));
+      expect(m.installed[id]!.sha256, sha256.convert(honx).toString());
+      expect(File('${dir.path}/extensions/$id.honx').readAsBytesSync(), honx);
+      await m.flush();
+
+      sources.clear();
+      final again = manager();
+      await again.load();
+      expect(await ext().call('tags'), ['a', 'b'], reason: 'read back from the .honx on disk');
+
+      await again.installCode(extensionCode(version: '1.0.1'));
+      expect(File('${dir.path}/extensions/$id.honx').existsSync(), isFalse);
+      expect(File('${dir.path}/extensions/$id.js').existsSync(), isTrue);
+      expect(await ext().call('tags').then((_) => 'read', onError: (Object e) => '$e'), contains('tags'));
+      await again.uninstall(id);
+      expect(Directory('${dir.path}/extensions').listSync(), isEmpty);
+    });
+
     test('refuses what is not a Hon extension', () async {
       final m = manager();
       await expectLater(m.installCode("var extension = { manifest: { id: 'x.y', name: 'X', version: '1.0.0' } };"),

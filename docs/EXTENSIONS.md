@@ -1,7 +1,7 @@
 # Writing a Hon extension
 
-Hon ships with no sites. Each site comes as an extension: one JavaScript file that runs on the
-user's device, in a sandbox, and tells Hon how to search the site, describe its works and fetch
+Hon ships with no sites. Each site comes as an extension: one JavaScript file (or a `.honx`
+package of it with its icon and data files) that runs on the user's device, in a sandbox, and tells Hon how to search the site, describe its works and fetch
 their pages. This is Hon's protocol, **api 1**.
 
 The sandbox and its `host` toolkit (fetching, reading pages, cookies, sign-in, secrets,
@@ -26,6 +26,7 @@ var extension = {
     api: 1,
     description: 'Galleries from example.com',
     // Square, as a data: link: PNG, JPEG or WebP, at most 64 KB. 256 px looks sharp everywhere.
+    // In a package, an icon.png beside the script does the same.
     icon: 'data:image/png;base64,iVBORw0KGgo…',
     // The site's home page, for "Open site". Defaults to the first of `hosts`.
     site: 'https://example.com/',

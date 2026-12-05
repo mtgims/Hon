@@ -59,6 +59,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - While a site's request limit holds things up, the spinner and Favorites › Download all say so, with about how long it will take.
 - Settings › Downloads › Find every favorite before downloading (on by default): Favorites › Download all reads the whole list first, so downloads don't use up the site's request limit while it reads.
 - Extensions for sites that only answer a real browser now work on Android, iOS and macOS: Hon reads what such a site needs from a page you don't see, and shows you the site's own check (a CAPTCHA) when it asks for one.
+- Extensions can come as `.honx` packages that bring their icon and data files along. Settings › Extensions › Install from file, repos, updates and Load for development take them wherever they take a `.js` file; for development a package's folder works too.
 
 ### Changed
 - Extensions read big pages faster: a page's text, JSON or bytes reach the extension without being copied through JSON first. A 600 KB chapter list now costs about a third of the time it did, and a page read as bytes about 2 ms instead of 85.
