@@ -87,4 +87,19 @@ void main() {
     addTearDown(plain.dispose);
     expect(await plain.call('page', ['$base/a']), [403, 'plain 403 page'], reason: 'an ordinary 403 is just a response');
   });
+
+  test('time on the check page does not count against the call', () async {
+    final e = Extension(
+      code: _code,
+      manifest: await Extension.readManifest(_code),
+      cache: ExtensionCache(),
+      callTimeout: const Duration(seconds: 1),
+      onBrowserCheck: (u, _) async {
+        await Future.delayed(const Duration(milliseconds: 2500));
+        return (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser);
+      },
+    );
+    addTearDown(e.dispose);
+    expect(await e.call('page', ['$base/slow']), [200, 'page /slow']);
+  });
 }

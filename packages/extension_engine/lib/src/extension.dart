@@ -203,6 +203,9 @@ class Extension {
   final void Function(Map<String, String> agents)? onAgents;
   Map<String, String> _agents;
   final _checks = <String, Future<BrowserCheckPass>>{};
+
+  /// Browser check pages open now: calls don't time out while the user is on one.
+  int _userWaits = 0;
   final ExtensionStorage storage;
   Map<String, Object?> _settings;
   Map<String, String> _secrets;
@@ -374,13 +377,34 @@ class Extension {
     _inFlight++;
     try {
       final w = await _start();
-      return await w.call(path, args, callTimeout);
+      return await _timed(w.call(path, args), path);
     } on JsException catch (e) {
       throw _wrap(e);
     } finally {
       _inFlight--;
       _scheduleIdle();
     }
+  }
+
+  /// [callTimeout] for a call, not counting time the user spends on a browser check page.
+  Future<Object?> _timed(Future<Object?> call, String path) {
+    final c = Completer<Object?>();
+    var used = Duration.zero;
+    const tick = Duration(milliseconds: 250);
+    final timer = Timer.periodic(tick, (t) {
+      if (_userWaits > 0) return;
+      used += tick;
+      if (used >= callTimeout && !c.isCompleted) {
+        t.cancel();
+        c.completeError(JsException(JsStatus.timeout, '$path took longer than ${callTimeout.inSeconds} s'));
+      }
+    });
+    call.then((v) {
+      if (!c.isCompleted) c.complete(v);
+    }, onError: (Object e, StackTrace st) {
+      if (!c.isCompleted) c.completeError(e, st);
+    }).whenComplete(timer.cancel);
+    return c.future;
   }
 
   /// Names of the functions `extension` has (its own and inherited).
@@ -516,12 +540,15 @@ class Extension {
         // Several requests can hit the check at once: one browser for them all.
         final pass = await (_checks[url.host] ??= () async {
           final BrowserCheckPass? p;
+          _userWaits++;
           try {
             p = await solve(url, names);
           } on JsHostError {
             rethrow;
           } catch (e) {
             throw JsHostError('browserCheck', e is StateError ? e.message : '$e');
+          } finally {
+            _userWaits--;
           }
           if (p == null) throw JsHostError('browserCheck', '${url.host} asks to check the browser first$who, and the check was not passed');
           return p;
