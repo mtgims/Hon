@@ -72,6 +72,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Extensions can only connect to the sites they list, and each extension's page shows them under **Connects to**.
 
 ### Fixed
+- A site that blocks your network outright (Cloudflare's "Sorry, you have been blocked", common with VPNs) no longer opens as a browser check you can't pass; the extension says it was refused.
 - On phones and tablets, a page only a little taller than the screen (Settings › Backup and reset, Navigation, Extensions, a short Blacklist or Downloads list…) can be scrolled to its end. Scrolling hid the bottom bar, the page then fit, so the bar came straight back and the last button stayed under it. The bars now only hide on pages that still scroll without them; with the iOS style, the large title shrinks under the same rule.
 - The bars hide while scrolling again after visiting a short page in another section: with Settings left open on Navigation, for example, they only twitched until the app was restarted.
 - Settings › Appearance › Navigation placement › Sidebar on a phone shows the side rail instead, since the sidebar left the page too narrow to use.

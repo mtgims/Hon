@@ -130,6 +130,9 @@ bool isBrowserCheck(int status, HttpHeaders headers, String body) {
   final server = (headers.value('server') ?? '').toLowerCase();
   if (!server.contains('cloudflare') && !server.contains('ddos-guard')) return false;
   final head = body.length > 20000 ? body.substring(0, 20000) : body;
+  // Cloudflare's "you have been blocked" page carries the challenge script too, but there is
+  // nothing to pass on it: the request just fails.
+  if (head.contains('cf-error-details') || head.contains('you have been blocked')) return false;
   return head.contains('/cdn-cgi/challenge-platform/') ||
       head.contains('<title>Just a moment') ||
       head.contains('cf-browser-verification') ||

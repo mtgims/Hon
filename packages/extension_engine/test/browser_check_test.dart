@@ -26,7 +26,14 @@ void main() {
     server.listen((r) async {
       final res = r.response;
       final cleared = r.cookies.any((c) => c.name == 'cf_clearance' && c.value == 'ok') && r.headers.value('user-agent') == _browser;
-      if (cleared || !answer) {
+      if (r.uri.path == '/blocked') {
+        res.statusCode = 403;
+        res.headers
+          ..set('server', 'cloudflare')
+          ..contentType = ContentType.html;
+        res.write('<html><head><title>Attention Required! | Cloudflare</title></head><body><div id="cf-error-details">'
+            '<h1>Sorry, you have been blocked</h1></div><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script></body></html>');
+      } else if (cleared || !answer) {
         if (!cleared) res.statusCode = 403;
         res.write(cleared ? 'page ${r.uri.path}' : 'plain 403 page');
       } else {
@@ -101,5 +108,16 @@ void main() {
     );
     addTearDown(e.dispose);
     expect(await e.call('page', ['$base/slow']), [200, 'page /slow']);
+  });
+
+  test("a block page is a plain response: there is no check to pass", () async {
+    var asked = false;
+    final e = await make(solve: (_, _) async {
+      asked = true;
+      return null;
+    });
+    addTearDown(e.dispose);
+    expect(await e.call('page', ['$base/blocked']), [403, contains('you have been blocked')]);
+    expect(asked, isFalse);
   });
 }
