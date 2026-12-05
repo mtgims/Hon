@@ -156,7 +156,7 @@ class Pane extends StatelessWidget {
     // from it keep the compact bar with a back button.
     if (isTablet(context) && onBack == null && !Navigator.of(context).canPop()) {
       return Scaffold(
-        floatingActionButton: fab,
+        floatingActionButton: fab == null ? null : UncoveredBottom(child: fab!),
         body: SafeArea(
           bottom: false,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -202,7 +202,7 @@ class Pane extends StatelessWidget {
           ]),
           actions: [...actions, const SizedBox(width: 4)],
         ),
-        floatingActionButton: fab,
+        floatingActionButton: fab == null ? null : UncoveredBottom(child: fab!),
         body: Column(children: [
           if (toolbar != null) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: SizedBox(width: double.infinity, child: toolbar)),
           Expanded(child: body),
@@ -288,7 +288,7 @@ class _LargeTitleState extends State<_LargeTitle> {
     final d = app.settings.b('theme.animations') ? const Duration(milliseconds: 200) : Duration.zero;
     final small = Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium);
     return Scaffold(
-      floatingActionButton: widget.fab,
+      floatingActionButton: widget.fab == null ? null : UncoveredBottom(child: widget.fab!),
       body: SafeArea(
         bottom: false,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1416,6 +1416,13 @@ class HidingBar extends StatefulWidget {
 }
 
 class _HidingBarState extends State<HidingBar> {
+  /// The screen's bottom inset, which a bottom bar covers while it is shown.
+  double inset = 0;
+
+  /// Its last laid-out height. Coming back on screen (after the reader, say) rebuilds the bar
+  /// without always laying it out again, so it counts again from this.
+  double? _height;
+
   @override
   void dispose() {
     _barHeights.remove(this);
@@ -1425,7 +1432,12 @@ class _HidingBarState extends State<HidingBar> {
   @override
   Widget build(BuildContext context) {
     // A section kept in the background doesn't count.
-    if (!TickerMode.valuesOf(context).enabled) _barHeights.remove(this);
+    if (!TickerMode.valuesOf(context).enabled) {
+      _barHeights.remove(this);
+    } else if (_height != null) {
+      _barHeights[this] = _height!;
+    }
+    inset = widget.top ? 0 : MediaQuery.viewPaddingOf(context).bottom;
     return ListenableBuilder(
       listenable: Listenable.merge([barsShown, app.settings]),
       builder: (context, child) {
@@ -1443,10 +1455,44 @@ class _HidingBarState extends State<HidingBar> {
         );
       },
       child: _Measured((h) {
+        _height = h;
         if (mounted && TickerMode.valuesOf(context).enabled) _barHeights[this] = h;
       }, widget.child),
     );
   }
+}
+
+/// How much of the screen's bottom inset (Android's gesture pill, the iPhone's home indicator)
+/// the bottom bar leaves uncovered as it folds away. A page under the bar gets no bottom inset
+/// of its own, since the bar was meant to cover it.
+double get uncoveredBottom {
+  final hide = app.settings.b('ui.hideBars') ? barsShown.hidden : 0.0;
+  var inset = 0.0, shown = 0.0;
+  for (final MapEntry(key: bar, value: height) in _barHeights.entries) {
+    if (bar.widget.top) continue;
+    inset = math.max(inset, bar.inset);
+    shown += height * (1 - hide);
+  }
+  return math.max(0.0, inset - shown);
+}
+
+/// Pads [child] by [uncoveredBottom], following the bar as it folds: for buttons that float
+/// at the bottom of a page.
+class UncoveredBottom extends StatelessWidget {
+  final Widget child;
+  const UncoveredBottom({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: barsShown,
+        builder: (context, child) => AnimatedPadding(
+          duration: app.settings.b('theme.animations') && barsShown.animated ? const Duration(milliseconds: 180) : Duration.zero,
+          curve: Curves.easeOut,
+          padding: EdgeInsets.only(bottom: uncoveredBottom),
+          child: child,
+        ),
+        child: child,
+      );
 }
 
 /// Reports its child's laid-out height, which stays whole while the bar is folded away.

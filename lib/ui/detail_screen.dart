@@ -345,13 +345,16 @@ class _DetailScreenState extends State<DetailScreen> {
             ? null
             : Material(
                 type: MaterialType.transparency,
-                child: SafeArea(
-                  top: false,
-                  child: Center(
-                    heightFactor: 1,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 792),
-                      child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: bar()),
+                // Clear of the gesture pill also while the shell's bar is folded away.
+                child: UncoveredBottom(
+                  child: SafeArea(
+                    top: false,
+                    child: Center(
+                      heightFactor: 1,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 792),
+                        child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: bar()),
+                      ),
                     ),
                   ),
                 ),

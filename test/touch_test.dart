@@ -891,6 +891,59 @@ void main() {
   });
 
   for (final style in ['material', 'ios']) {
+    testWidgets('$style: the bar still folds after a page that covered the whole app', (t) async {
+      await start(t);
+      app.settings
+        ..set('ui.hideBars', true)
+        ..set('ui.style', style)
+        ..nav = ['history', 'home', 'search', 'settings'];
+      final tags = [for (var i = 0; i < 60; i++) Tag.parse('tag:t$i')];
+      app.history.record(Gallery(source: 'none', id: '0', title: 'Gallery 0', pages: 9, tags: tags), 0);
+      await t.pumpWidget(const ReaderApp());
+      await t.pumpAndSettle();
+      // As the reader does: a page on the root navigator, over the shell and its bar.
+      final root = Navigator.of(t.element(find.text('Gallery 0')), rootNavigator: true);
+      root.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('covering'))));
+      await t.pumpAndSettle();
+      root.pop();
+      await t.pumpAndSettle();
+      await t.tap(find.text('Gallery 0'));
+      await t.pumpAndSettle();
+      await t.drag(find.text('t5'), const Offset(0, -600));
+      await t.pumpAndSettle();
+      expect(barsShown.hidden, 1);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('$style: the floating buttons stay clear of the gesture pill when the bar folds', (t) async {
+      await start(t);
+      // A phone with gesture navigation.
+      t.view.padding = const FakeViewPadding(bottom: 48);
+      t.view.viewPadding = const FakeViewPadding(bottom: 48);
+      app.settings
+        ..set('ui.hideBars', true)
+        ..set('ui.style', style)
+        ..nav = ['history', 'home', 'search', 'settings'];
+      final tags = [for (var i = 0; i < 60; i++) Tag.parse('tag:t$i')];
+      app.history.record(Gallery(source: 'none', id: '0', title: 'Gallery 0', pages: 9, tags: tags), 0);
+      await t.pumpWidget(const ReaderApp());
+      await t.pumpAndSettle();
+      await t.tap(find.text('Gallery 0'));
+      await t.pumpAndSettle();
+      final buttons = find.descendant(of: find.byType(UncoveredBottom), matching: find.byType(FilledButton));
+      final bar = find.byType(HidingBar);
+      expect(t.getBottomLeft(buttons).dy, lessThanOrEqualTo(t.getTopLeft(bar).dy), reason: 'above the shown bar');
+      await t.drag(find.text('t5'), const Offset(0, -600));
+      await t.pumpAndSettle();
+      expect(barsShown.hidden, 1);
+      expect(t.getBottomLeft(buttons).dy, lessThanOrEqualTo(834 - 48), reason: 'above the gesture pill');
+      await t.drag(find.text('t40'), const Offset(0, 300));
+      await t.pumpAndSettle();
+      expect(barsShown.hidden, 0);
+      expect(t.getBottomLeft(buttons).dy, lessThanOrEqualTo(t.getTopLeft(bar).dy), reason: 'back above the bar');
+      await t.pumpWidget(const SizedBox());
+    });
+
     testWidgets('$style: back from a scrolled gallery page shows the bar over a short history', (t) async {
       await start(t);
       app.settings

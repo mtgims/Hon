@@ -75,6 +75,9 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Extensions can only connect to the sites they list, and each extension's page shows them under **Connects to**.
 
 ### Fixed
+- Downloads › Cancel all (and removing a single download) stops at once: a chapter still waiting on its site no longer goes on to create its series folder afterwards, so a series you deleted right after cancelling stays deleted, and a page that arrives after the cancel isn't saved.
+- The bottom bar folds away while scrolling again after reading: coming back from the reader (or anything else that covered the whole app) left it standing until another list was scrolled.
+- With the bottom bar folded away while scrolling, the gallery page's floating buttons and the round buttons on Favorites and Blacklist stay above Android's gesture bar and the iPhone's home indicator instead of sitting on it.
 - Back from reading a series always returns to its page with the chapters, even when you started from a card's Read button in Search or another list.
 - A site that blocks your network outright (Cloudflare's "Sorry, you have been blocked", common with VPNs) no longer opens as a browser check you can't pass; the extension says it was refused.
 - On phones and tablets, a page only a little taller than the screen (Settings › Backup and reset, Navigation, Extensions, a short Blacklist or Downloads list…) can be scrolled to its end. Scrolling hid the bottom bar, the page then fit, so the bar came straight back and the last button stayed under it. The bars now only hide on pages that still scroll without them; with the iOS style, the large title shrinks under the same rule.

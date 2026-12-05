@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -73,6 +74,17 @@ class SeriesSource extends FakeSource {
   @override
   Future<Uri> pageUrl(Gallery g, int i, {int attempt = 0, bool original = false}) async =>
       Uri.parse('http://127.0.0.1:$port/${g.id}-${g.chapter}/$i.png');
+}
+
+/// A series whose details wait for [gate], as a site's rate limit makes them wait.
+class HeldSeriesSource extends SeriesSource {
+  HeldSeriesSource(super.port);
+  final gate = Completer<void>();
+  @override
+  Future<Gallery> detail(Gallery g) async {
+    await gate.future;
+    return super.detail(g);
+  }
 }
 
 Future<App> fresh({bool persist = true}) async {
@@ -354,6 +366,37 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 300));
       expect(hits - before, lessThanOrEqualTo(4), reason: 'running ones stop at the next page');
       expect(a.library.byKey.keys, ['fake:done']);
+    });
+
+    test('a chapter cancelled while the site makes it wait never makes its folder', () async {
+      final a = await fresh();
+      final src = HeldSeriesSource(server.port);
+      a.sources['fake'] = src;
+      a.settings.set('dl.folder', '{title}');
+      final series = Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series', chapters: [...src.chapters]);
+      a.downloads.add(series.chapterOf(src.chapters.first));
+      await Future.delayed(const Duration(milliseconds: 50));
+      expect(a.downloads.tasks.single.status, DlStatus.running);
+      expect(a.downloads.cancelUnfinished(), 1);
+      src.gate.complete();
+      await Future.delayed(const Duration(milliseconds: 300));
+      expect(Directory('${a.library.root()}/Series').existsSync(), isFalse);
+      expect(hits, 0);
+    });
+
+    test('a page that arrives after cancel all is not written', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.settings.set('dl.folder', '{title}');
+      a.downloads.add(Gallery(source: 'fake', id: 'g', title: 'Slow', pages: 1));
+      for (var i = 0; i < 100 && hits == 0; i++) {
+        await Future.delayed(const Duration(milliseconds: 2));
+      }
+      expect(hits, 1, reason: 'the page is on its way');
+      a.downloads.cancelUnfinished();
+      await Future.delayed(const Duration(milliseconds: 200));
+      final dir = Directory('${a.library.root()}/Slow');
+      expect(dir.listSync().where((f) => !f.path.endsWith('.incomplete')), isEmpty);
     });
 
     test('parallel galleries all reach the library', () async {

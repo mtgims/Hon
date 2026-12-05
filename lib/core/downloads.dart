@@ -26,6 +26,9 @@ class DlTask {
   DlTask(this.gallery, [this.status = DlStatus.queued]);
 }
 
+/// A task was paused, removed or cancelled while it waited.
+class _Stopped implements Exception {}
+
 class Downloads extends ChangeNotifier {
   final Net net;
   final Settings settings;
@@ -167,6 +170,12 @@ class Downloads extends ChangeNotifier {
       paused || t.run != run || t.status != DlStatus.running;
 
   Future<void> _run(DlTask t, Object run) async {
+    // Asking the site can wait out a rate limit for a while. A task stopped meanwhile must not
+    // go on to touch the disk: the user may have deleted the folder since.
+    void check() {
+      if (_stopped(t, run)) throw _Stopped();
+    }
+
     try {
       final src = sources[t.gallery.source] ?? (throw SourceException('Unknown source'));
       if (t.gallery.isSeries) return await _expand(src, t);
@@ -175,10 +184,12 @@ class Downloads extends ChangeNotifier {
         series = await src.detail(t.gallery.series);
         final listed = series.chapters.any((c) => c.id == t.gallery.chapter);
         // A chapter the site dropped can still finish with what it knew before.
+        check();
         if (listed || t.gallery.pages == 0) t.gallery = await src.chapter(series, t.gallery.chapter);
       } else {
         t.gallery = await src.detail(t.gallery);
       }
+      check();
       final g = t.gallery;
       final Directory dir;
       if (series != null) {
@@ -197,6 +208,7 @@ class Downloads extends ChangeNotifier {
       if (await _held(dir, g.key)) {
         throw SourceException('Folder already holds another gallery. Add {id} to the folder template.');
       }
+      check();
       await dir.create(recursive: true);
       await marker.writeAsString(g.key);
 
@@ -216,7 +228,7 @@ class Downloads extends ChangeNotifier {
         while (next < todo.length && failure == null && !_stopped(t, run)) {
           final i = todo[next++];
           try {
-            await _page(src, g, i, dir);
+            await _page(src, g, i, dir, stopped: () => _stopped(t, run), removed: () => !tasks.contains(t));
             t.done++;
             _progressed();
           } catch (e) {
@@ -227,10 +239,7 @@ class Downloads extends ChangeNotifier {
 
       await Future.wait([for (var k = 0; k < settings.i('dl.pages'); k++) worker()]);
       if (failure != null) throw failure!;
-      if (_stopped(t, run)) {
-        if (t.status == DlStatus.running) t.status = DlStatus.queued;
-        return;
-      }
+      check();
       await info.writeAsString(g.encode());
       if (series != null) await File(p.join(dir.parent.path, 'info.json')).writeAsString(series.encode());
       await marker.delete();
@@ -239,6 +248,9 @@ class Downloads extends ChangeNotifier {
       // the library already.
       await library.scan();
       t.status = DlStatus.done;
+    } on _Stopped {
+      // Paused (with everything, or alone) waits its turn again; removed ones are gone.
+      if (t.status == DlStatus.running) t.status = DlStatus.queued;
     } catch (e) {
       if (t.status == DlStatus.running) {
         t
@@ -282,9 +294,13 @@ class Downloads extends ChangeNotifier {
     }
   }
 
-  Future<void> _page(Source src, Gallery g, int i, Directory dir) async {
+  /// Saves page [i]. Stops before each try once [stopped]; a page that arrives after its task
+  /// was [removed] is dropped (a paused one keeps it, so resuming doesn't fetch it again).
+  Future<void> _page(Source src, Gallery g, int i, Directory dir,
+      {required bool Function() stopped, required bool Function() removed}) async {
     final tries = settings.i('dl.retries');
     for (var attempt = 0;; attempt++) {
+      if (stopped()) throw _Stopped();
       try {
         final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
         final r = await net.get(u);
@@ -294,11 +310,14 @@ class Downloads extends ChangeNotifier {
         final bytes = await src.fixPage(u, r.bytes);
         final ext = imageExt(bytes, u.path);
         if (ext.isEmpty) throw NetException('Page ${i + 1}: server sent no image');
+        if (removed()) throw _Stopped();
         final name = expandFile(settings.s('dl.file'), g, i);
         final tmp = File(p.join(dir.path, '$name.part'));
         await tmp.writeAsBytes(bytes, flush: true);
         await tmp.rename(p.join(dir.path, '$name.$ext'));
         return;
+      } on _Stopped {
+        rethrow;
       } on Exception {
         if (attempt >= tries) rethrow;
         await Future.delayed(Duration(seconds: 1 + attempt));
