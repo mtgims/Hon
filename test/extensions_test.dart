@@ -67,6 +67,7 @@ String extensionCode({String version = '1.0.0', bool pagesAtOnce = false}) => ''
 var extension = {
   manifest: {
     id: 'example.site', name: 'Example', version: '$version', api: 1,
+    fetchHosts: ['127.0.0.1'],
     links: [{ match: '^https?://example\\\\.com/w/(\\\\d+)', id: '\$1' }],
     sorts: [{ key: 'new', label: 'Newest' }, { key: 'top', label: 'Top' }],
     feeds: [{ key: 'popular', label: 'Popular' }, { key: 'mine', label: 'Mine', login: true }],
@@ -87,6 +88,12 @@ var extension = {
   },
   async guarded() {
     try { return await (await host.fetch(host.settings.base + '/guarded')).json(); } catch (e) { return e.code + ': ' + e.message; }
+  },
+  async keyPage() {
+    try { return await host.browser.run({ url: 'https://127.0.0.1/', html: '<p>', expression: 'window.key' }); } catch (e) { return e.code + ': ' + e.message; }
+  },
+  async ownCheck() {
+    try { await host.browser.check('https://127.0.0.1/challenge', { cookies: ['pass'] }); return 'passed'; } catch (e) { return e.code + ': ' + e.message; }
   },
   async search(query, cursor) {
     var r = await host.fetch(host.settings.base + '/api/search', { query: { q: query.text + '|' + query.sort + '|' + query.feed + '|' + query.include.join(','), page: cursor || 1 } });
@@ -385,6 +392,30 @@ var extension = {
       expect(File('${dir.path}/extensions/$id.js').existsSync(), isFalse);
     });
 
+    test("hidden pages and a site's own check go through the app", () async {
+      final m = manager();
+      final id = await m.installCode(extensionCode());
+      Extension ext() => (sources[id] as ExtensionSource).ext;
+
+      expect(await ext().call('keyPage'), contains('Hon has none on this device'));
+      final runs = <BrowserRun>[];
+      m.browserRun = (r) async {
+        runs.add(r);
+        return '{"kid":"k"}';
+      };
+      expect(await ext().call('keyPage'), {'kid': 'k'});
+      expect(runs.single.html, '<p>');
+
+      final asked = <List<String>>[];
+      m.browserCheck = (name, url, cookies) async {
+        asked.add(cookies);
+        return (cookies: [{'name': 'pass', 'value': '1'}], userAgent: 'Browser/1');
+      };
+      expect(await ext().call('ownCheck'), 'passed');
+      expect(asked, [['pass']]);
+      expect(ext().agentFor(Uri.parse('https://127.0.0.1/x')), 'Browser/1');
+    });
+
     test('browser checks: the app passes them, or says why not', () async {
       final m = manager();
       final id = await m.installCode(extensionCode());
@@ -398,7 +429,7 @@ var extension = {
       settings.set('ext.browserCheck', true);
 
       final asked = <String>[];
-      m.browserCheck = (name, url) async {
+      m.browserCheck = (name, url, _) async {
         asked.add('$name ${url.path}');
         return (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': host}], userAgent: 'Browser/1');
       };

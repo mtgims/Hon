@@ -48,6 +48,10 @@ declare namespace ExtensionHost {
     json<T = any>(): Promise<T>;
     select(selector: string): Promise<Element[]>;
     select<F extends Fields>(selector: string, fields: F): Promise<Picked<F>[]>;
+    /** The body as it came: numbers 0–255 unless output names an encoding. Not for responses
+     * a secret was hidden from. */
+    bytes(): Promise<number[]>;
+    bytes(output: Output): Promise<any>;
   }
 
   interface Cookie {
@@ -66,7 +70,8 @@ declare namespace ExtensionHost {
   /** Error codes the host uses; extensions add their own through host.error. */
   type ErrorCode =
     | 'network' | 'timeout' | 'tooLarge' | 'badUrl' | 'badHeader' | 'badSelector' | 'badTarget'
-    | 'pageGone' | 'badJson' | 'secretHost' | 'badCookie' | 'storageFull' | 'badKey' | 'browserCheck' | 'badCrypto';
+    | 'pageGone' | 'badJson' | 'secretHost' | 'badCookie' | 'storageFull' | 'badKey' | 'browserCheck' | 'badCrypto'
+    | 'browser' | 'hostNotListed';
 
   /** Bytes in: a string (UTF-8), an encoding object, or an array of numbers 0–255. */
   type Bytes = string | { hex: string } | { base64: string } | { latin1: string } | { utf8: string } | number[];
@@ -105,6 +110,27 @@ declare namespace ExtensionHost {
     /** Converts between encodings: encode({ base64: '…' }, 'hex'). */
     encode(data: Bytes, output: Output): Promise<any>;
     random(length: number, output?: Output): Promise<any>;
+    /** Undoes deflate; 'zlib' by default. Text unless output says otherwise. */
+    inflate(data: Bytes, format?: 'zlib' | 'raw' | 'gzip', output?: Output): Promise<any>;
+  }
+
+  interface BrowserRunOptions {
+    /** The page's address: HTTPS, on one of the manifest's hosts. */
+    url: string;
+    /** This page in place of loading url, as if it came from url. */
+    html?: string;
+    /** Evaluated in the page until it gives something other than null or undefined. */
+    expression: string;
+    /** Milliseconds, 1000 to 50000. Default 20000. */
+    timeout?: number;
+  }
+
+  interface Browser {
+    /** A value from a page the user doesn't see; null if none came in time. */
+    run<T = Json>(options: BrowserRunOptions): Promise<T | null>;
+    /** Shows the site's own check page (HTTPS, on one of the hosts) until one of `cookies` is
+     * set; then keeps those cookies and the browser's User-Agent for the site. */
+    check(url: string, options: { cookies: string[] }): Promise<void>;
   }
 
   interface HostError extends Error {
@@ -115,6 +141,8 @@ declare namespace ExtensionHost {
     /** HTTP errors come back as responses; failures throw a HostError. */
     /** Hashes, HMAC, PBKDF2, AES and encodings, done by the app. */
     crypto: Crypto;
+    /** Real browser pages, for sites whose code only runs there. */
+    browser: Browser;
     fetch(url: string, options?: FetchOptions): Promise<Response>;
     /** Parses in the app; pass a response (its page never enters JS) or an HTML string. */
     select(from: Response | string, selector: string): Promise<Element[]>;
@@ -166,10 +194,14 @@ declare namespace ExtensionHost {
     description?: string;
     settings?: Setting[];
     /** The site's documented limits: at most `requests` in any `seconds`, for a host and its
-     * subdomains, or only for URL paths matching the regular expression `path`. */
-    rateLimits?: Array<{ host: string; requests: number; seconds: number; path?: string }>;
-    /** Hosts (and subdomains) that may receive secrets and sign-in cookies, over HTTPS. */
+     * subdomains, or only for URL paths matching the regular expression `path`. `signedIn`:
+     * true holds only while the user is signed in, false only while not. */
+    rateLimits?: Array<{ host: string; requests: number; seconds: number; path?: string; signedIn?: boolean }>;
+    /** Hosts (and subdomains) host.fetch may reach, and that may receive secrets and sign-in
+     * cookies, over HTTPS. */
     hosts?: string[];
+    /** More hosts (and subdomains) host.fetch may reach; they never receive secrets. */
+    fetchHosts?: string[];
     login?: {
       /** The sign-in page the app opens; HTTPS, on one of hosts. */
       url?: string;

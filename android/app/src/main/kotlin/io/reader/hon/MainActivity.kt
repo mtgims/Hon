@@ -25,6 +25,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         LoginWeb.register(flutterEngine)
+        HiddenWeb.register(flutterEngine, this)
         MethodChannel(messenger, "hon/window")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

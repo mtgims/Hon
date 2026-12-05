@@ -48,7 +48,8 @@ Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int
     }
   }
   if (!context.mounted) return;
-  final start = page ?? (app.settings.b('reader.resume') ? app.history.entries[g.key]?.page ?? 0 : 0);
+  final h = app.history.entries[g.key];
+  final start = page ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.page : 0);
   final saved = savedSeries(g.key);
   final next = g.chapter.isNotEmpty || saved != null ? nextChapter(g) : null;
   final route = MaterialPageRoute<void>(builder: (_) => ReaderScreen(g, pages: pages, start: start, next: next));

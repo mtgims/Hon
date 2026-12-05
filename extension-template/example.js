@@ -44,8 +44,9 @@ var extension = {
     sorts: [{ key: 'new', label: 'Newest' }, { key: 'popular', label: 'Most popular' }],
     feeds: [{ key: 'trending', label: 'Trending' }],
     capabilities: ['suggest'],
-    // To sign in, declare where, and which cookies hold the sign-in:
-    // hosts: ['example.com'],
+    // host.fetch only reaches these hosts and their subdomains (fetchHosts: more, never sent secrets).
+    hosts: ['example.com'],
+    // To sign in, say which cookies hold the sign-in:
     // login: { url: 'https://example.com/login', cookies: ['session'] },
     settings: [{ key: 'lang', type: 'select', label: 'Language', default: 'en', options: [{ value: 'en', label: 'English' }, { value: 'ja', label: 'Japanese' }] }],
   },

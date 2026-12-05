@@ -253,12 +253,13 @@ class _ReaderAppState extends State<ReaderApp> {
     super.initState();
     // Extensions ask for browser checks from wherever the user is; the page opens on top.
     app.extensions.browserCheck = webLoginAvailable
-        ? (name, url) async {
+        ? (name, url, cookies) async {
             final c = _navigator.currentContext;
             if (c == null) throw StateError('${url.host} asks to check the browser first, and Hon is not showing a window');
-            return browserCheck(c, name: name, url: url);
+            return browserCheck(c, name: name, url: url, cookies: cookies);
           }
         : null;
+    app.extensions.browserRun = webLoginAvailable ? browserRun : null;
     _life = AppLifecycleListener(
       onHide: () => app.flush(),
       onExitRequested: () async {

@@ -25,7 +25,10 @@ class HistoryEntry {
   final Gallery gallery;
   int page;
   DateTime at;
-  HistoryEntry(this.gallery, this.page, this.at);
+
+  /// Marked read by hand rather than read: counts as read, but History doesn't list it.
+  bool marked;
+  HistoryEntry(this.gallery, this.page, this.at, {this.marked = false});
 }
 
 class History extends ChangeNotifier {
@@ -40,14 +43,14 @@ class History extends ChangeNotifier {
     for (final e in j) {
       final g = Gallery.fromJson((e['gallery'] as Map).cast<String, dynamic>());
       entries[g.key] = HistoryEntry(g, (e['page'] as num).toInt(),
-          DateTime.tryParse('${e['at']}') ?? DateTime(2000));
+          DateTime.tryParse('${e['at']}') ?? DateTime(2000), marked: e['marked'] == true);
     }
   }
 
   void _save({bool notify = true}) {
     file.schedule(() => [
           for (final e in entries.values)
-            {'gallery': e.gallery.toJson(), 'page': e.page, 'at': e.at.toIso8601String()}
+            {'gallery': e.gallery.toJson(), 'page': e.page, 'at': e.at.toIso8601String(), if (e.marked) 'marked': true}
         ]);
     if (notify) notifyListeners();
   }
@@ -75,6 +78,36 @@ class History extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Marks [galleries] read by hand. One being read moves to its last page; the rest get a
+  /// mark. Nothing is kept while history is off.
+  void markRead(Iterable<Gallery> galleries) {
+    if (!settings.b('priv.history')) return;
+    final now = DateTime.now();
+    for (final g in galleries) {
+      final e = entries[g.key];
+      if (e == null) {
+        entries[g.key] = HistoryEntry(g, g.pages > 0 ? g.pages - 1 : 0, now, marked: true);
+        continue;
+      }
+      final pages = e.gallery.pages > 0 ? e.gallery.pages : g.pages;
+      if (pages > 0) {
+        e.page = pages - 1;
+      } else {
+        e.marked = true;
+      }
+    }
+    _save();
+  }
+
+  /// Forgets [keys]: read and marked chapters become unread.
+  void markUnread(Iterable<String> keys) {
+    var changed = false;
+    for (final k in keys) {
+      changed = entries.remove(k) != null || changed;
+    }
+    if (changed) _save();
+  }
+
   HistoryEntry? remove(String key) {
     final e = entries.remove(key);
     _save();
@@ -91,8 +124,8 @@ class History extends ChangeNotifier {
     _save();
   }
 
-  List<HistoryEntry> get sorted =>
-      entries.values.toList()..sort((a, b) => b.at.compareTo(a.at));
+  /// What History lists: readings, newest first, without hand marks.
+  List<HistoryEntry> get sorted => entries.values.where((e) => !e.marked).toList()..sort((a, b) => b.at.compareTo(a.at));
 }
 
 /// Disk cache for thumbnails and streamed pages.

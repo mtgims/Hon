@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
@@ -62,33 +63,83 @@ List<ChapterEntry> chaptersOf(Gallery series) {
 
 /// How many chapters of [series] are neither saved nor on their way: what downloading the
 /// series again would fetch.
-int missingChapters(Gallery series) => chaptersOf(series).where((e) {
-      if (e.item != null) return false;
-      final t = app.downloads.taskFor(e.gallery);
-      return t == null || t.status == DlStatus.failed || t.status == DlStatus.done;
-    }).length;
+int missingChapters(Gallery series) => chaptersOf(series).where((e) => e.item == null && _notQueued(e)).length;
 
-/// Whether [e] was read to its last page.
-bool finished(ChapterEntry e) {
-  final h = app.history.entries[e.gallery.key];
-  final pages = h?.gallery.pages ?? e.gallery.pages;
-  return h != null && pages > 0 && h.page >= pages - 1;
+bool _notQueued(ChapterEntry e) {
+  final t = app.downloads.taskFor(e.gallery);
+  return t == null || t.status == DlStatus.failed || t.status == DlStatus.done;
 }
 
-/// Where to pick a series up: the chapter read last, or the one after it once that one is
-/// finished, else the first. Null when nothing can be opened.
+/// Whether [e] was read to its last page, or marked read.
+bool finished(ChapterEntry e) {
+  final h = app.history.entries[e.gallery.key];
+  if (h == null) return false;
+  final pages = h.gallery.pages > 0 ? h.gallery.pages : e.gallery.pages;
+  return h.marked || (pages > 0 && h.page >= pages - 1);
+}
+
+/// Where to pick a series up: the chapter read last, or once that one is finished, the next
+/// one not finished (marked read counts), else the first one not finished. Null when nothing
+/// can be opened.
 ({ChapterEntry entry, int page})? continueAt(List<ChapterEntry> list) {
   final readable = [for (final e in list) if (e.readable) e];
   if (readable.isEmpty) return null;
   ChapterEntry? last;
   for (final e in readable) {
     final h = app.history.entries[e.gallery.key];
-    if (h != null && (last == null || h.at.isAfter(app.history.entries[last.gallery.key]!.at))) last = e;
+    if (h != null && !h.marked && (last == null || h.at.isAfter(app.history.entries[last.gallery.key]!.at))) last = e;
   }
-  if (last == null) return (entry: readable.first, page: 0);
-  if (!finished(last)) return (entry: last, page: app.history.entries[last.gallery.key]!.page);
-  final i = readable.indexOf(last);
-  return i + 1 < readable.length ? (entry: readable[i + 1], page: 0) : (entry: last, page: 0);
+  if (last != null && !finished(last)) return (entry: last, page: app.history.entries[last.gallery.key]!.page);
+  final from = last == null ? 0 : readable.indexOf(last) + 1;
+  final next = readable.skip(from).where((e) => !finished(e)).firstOrNull ?? readable.where((e) => !finished(e)).firstOrNull;
+  return (entry: next ?? last ?? readable.first, page: 0);
+}
+
+/// What can be done with the chapters picked in [sel], for its selection bar.
+List<Widget> chapterActions(BuildContext context, Gallery series, Selection sel) {
+  final picked = [for (final e in chaptersOf(series)) if (sel.keys.contains(e.gallery.key)) e];
+  final src = app.sources[series.source];
+  final saved = [for (final e in picked) if (e.item != null) e.item!];
+  final missing = [
+    for (final e in picked)
+      if (e.item == null && src != null && _notQueued(e)) e.gallery,
+  ];
+  return [
+    BarAction(Icons.done_all, 'Mark as read', () => markChapters(context, picked, read: true, sel: sel)),
+    BarAction(Icons.remove_done, 'Mark as unread', () => markChapters(context, picked, read: false, sel: sel)),
+    if (missing.isNotEmpty)
+      BarAction(Icons.download, 'Download', () {
+        missing.forEach(app.downloads.add);
+        toast(context, missing.length == 1 ? '1 chapter queued' : '${missing.length} chapters queued');
+        sel.clear();
+      }),
+    if (saved.isNotEmpty) BarAction(Icons.delete_outline, 'Delete from disk', () => deleteChapters(context, saved, sel: sel)),
+  ];
+}
+
+void markChapters(BuildContext context, List<ChapterEntry> list, {required bool read, Selection? sel}) {
+  if (read && !app.settings.b('priv.history')) {
+    return toast(context, 'History is off in Settings › Privacy, so Hon keeps nothing as read');
+  }
+  read ? app.history.markRead([for (final e in list) e.gallery]) : app.history.markUnread([for (final e in list) e.gallery.key]);
+  sel?.clear();
+}
+
+Future<void> deleteChapters(BuildContext context, List<LibraryItem> items, {Selection? sel}) async {
+  final n = items.length;
+  if (!await confirm(context, n == 1 ? 'Delete 1 chapter from disk?' : 'Delete $n chapters from disk?', 'Reading positions stay.',
+      ok: 'Delete', danger: true)) {
+    return;
+  }
+  sel?.clear();
+  for (final it in items) {
+    try {
+      await app.library.delete(it);
+    } catch (e) {
+      if (context.mounted) toast(context, 'Could not delete: $e');
+      return;
+    }
+  }
 }
 
 /// Opens [e]: its saved copy when there is one, else the chapter from its source.
@@ -154,23 +205,39 @@ Future<ChapterLink?> nextChapter(Gallery chapter) async {
 /// hundreds of chapters scrolls as lightly as a short one. Looks like a [Section].
 class ChapterList extends StatelessWidget {
   final Gallery series;
-  const ChapterList(this.series, {super.key});
+  final Selection? selection;
+  const ChapterList(this.series, {super.key, this.selection});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.library, app.history, app.settings]),
+        listenable: Listenable.merge([app.library, app.history, app.settings, ?selection]),
         builder: (context, _) {
           var list = chaptersOf(series);
           if (app.settings.s('detail.chapterOrder') == 'newest') list = list.reversed.toList();
-          final p = Palette(context), text = Theme.of(context).textTheme;
+          final p = Palette(context), text = Theme.of(context).textTheme, sel = selection;
+          sel?.order = [for (final e in list) e.gallery.key];
           final rows = list.isEmpty ? 1 : list.length;
           return SliverList.builder(
             itemCount: rows + 2,
             itemBuilder: (context, i) {
               if (i == 0) {
                 return Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                  child: Text(list.isEmpty ? 'Chapters' : 'Chapters (${list.length})', style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                  padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
+                  child: Row(children: [
+                    Expanded(
+                        child: Text(list.isEmpty ? 'Chapters' : 'Chapters (${list.length})',
+                            style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+                    // Or Select in a chapter's menu (long-press, right-click).
+                    if (sel != null && list.isNotEmpty && !sel.active)
+                      TextButton(
+                        style: TextButton.styleFrom(
+                            minimumSize: Size.zero,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                        onPressed: sel.all,
+                        child: const Text('Select all'),
+                      ),
+                  ]),
                 );
               }
               if (i == rows + 1) return const SizedBox(height: 24);
@@ -180,7 +247,7 @@ class ChapterList extends StatelessWidget {
                 last: last,
                 child: list.isEmpty
                     ? Padding(padding: const EdgeInsets.all(16), child: Text('No chapters yet', style: TextStyle(color: p.muted)))
-                    : _ChapterRow(series, list[i - 1]),
+                    : _ChapterRow(series, list[i - 1], sel, list),
               );
             },
           );
@@ -230,7 +297,41 @@ class _CardRow extends StatelessWidget {
 class _ChapterRow extends StatelessWidget {
   final Gallery series;
   final ChapterEntry e;
-  const _ChapterRow(this.series, this.e);
+  final Selection? sel;
+  final List<ChapterEntry> shown; // the list as shown, for "Mark the ones above as read"
+  const _ChapterRow(this.series, this.e, this.sel, this.shown);
+
+  void _tap(BuildContext context, {required bool done, int? page}) {
+    final sel = this.sel, k = HardwareKeyboard.instance;
+    if (sel != null && k.isShiftPressed) return sel.extendTo(e.gallery.key);
+    if (sel != null && (sel.active || k.isControlPressed || k.isMetaPressed)) return sel.toggle(e.gallery.key);
+    if (e.readable) openChapter(context, series, e, page: done ? 0 : page);
+  }
+
+  void _longPress(BuildContext context, {required bool done}) {
+    final sel = this.sel;
+    haptic();
+    if (sel != null && sel.active) return sel.extendTo(e.gallery.key);
+    if (sel != null && app.settings.s('detail.chapterLongPress') == 'select') return sel.toggle(e.gallery.key);
+    _menu(context, null, done: done);
+  }
+
+  void _menu(BuildContext context, Offset? at, {required bool done}) {
+    final i = shown.indexOf(e);
+    final earlier = i < 0
+        ? const <ChapterEntry>[]
+        : app.settings.s('detail.chapterOrder') == 'newest' ? shown.sublist(i + 1) : shown.sublist(0, i);
+    showActions(context, at: at, [
+      MenuAct.header(e.chapter.label),
+      if (e.readable) MenuAct('Read', () => openChapter(context, series, e, page: 0), icon: Icons.menu_book, quick: true),
+      if (sel != null) MenuAct('Select', () => sel!.toggle(e.gallery.key), icon: Icons.check_circle_outline, quick: true),
+      done
+          ? MenuAct('Mark as unread', () => markChapters(context, [e], read: false), icon: Icons.remove_done)
+          : MenuAct('Mark as read', () => markChapters(context, [e], read: true), icon: Icons.done_all),
+      if (earlier.isNotEmpty) MenuAct('Mark earlier ones as read', () => markChapters(context, earlier, read: true), icon: Icons.playlist_add_check),
+      if (e.item != null) MenuAct('Delete from disk…', () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
+    ]);
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -248,8 +349,15 @@ class _ChapterRow extends StatelessWidget {
             if (h != null && !done && pages > 0) 'Page ${h.page + 1} of $pages' else if (pages > 0) '$pages pages',
             if (e.item != null) 'Saved',
           ];
+          final picking = sel?.active ?? false, picked = sel?.keys.contains(e.gallery.key) ?? false;
           Widget trailing;
-          if (e.item != null) {
+          if (picking) {
+            // Same size as the buttons it stands in for.
+            trailing = SizedBox(
+                width: 48,
+                height: 48,
+                child: Icon(picked ? Icons.check_circle : Icons.radio_button_unchecked, color: picked ? p.s.primary : p.muted));
+          } else if (e.item != null) {
             trailing = IconButton(
                 tooltip: 'Saved',
                 icon: Icon(Icons.download_done, color: p.s.primary),
@@ -276,8 +384,12 @@ class _ChapterRow extends StatelessWidget {
             trailing = const SizedBox(width: 48);
           }
           return InkWell(
-            onTap: e.readable ? () => openChapter(context, series, e, page: done ? 0 : h?.page) : null,
-            child: Padding(
+            onTap: e.readable || sel != null ? () => _tap(context, done: done, page: h?.page) : null,
+            onLongPress: () => _longPress(context, done: done),
+            onSecondaryTapUp: (d) => _menu(context, d.globalPosition, done: done),
+            child: Ink(
+             color: picked ? p.s.primaryContainer.withValues(alpha: .45) : null,
+             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
               child: Row(children: [
                 Expanded(
@@ -293,6 +405,7 @@ class _ChapterRow extends StatelessWidget {
                 ),
                 trailing,
               ]),
+             ),
             ),
           );
         },

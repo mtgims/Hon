@@ -50,6 +50,9 @@ Future<void> serve(HttpRequest r) async {
     case '/latin1':
       res.headers.contentType = ContentType('text', 'plain', charset: 'iso-8859-1');
       res.add(latin1.encode('café'));
+    case '/away':
+      res.statusCode = 302;
+      res.headers.set('location', 'http://localhost:${server.port}/echo');
     case '/limited' || '/burst':
       res.write('ok');
   }
@@ -60,6 +63,7 @@ const ext = r'''
 var extension = {
   manifest: {
     id: 'test.site', name: 'Test site', version: '1.0.0',
+    fetchHosts: ['127.0.0.1', 'limited.test'],
     settings: [{ key: 'lang', type: 'text', default: 'en' }, { key: 'nsfw', type: 'toggle', default: false }],
     rateLimits: [{ host: 'limited.test', requests: 1, seconds: 0.2 }, { host: 'limited.test', path: '^/burst', requests: 2, seconds: 1.2 }],
   },
@@ -215,6 +219,20 @@ void main() {
     expect((await e.call('fail', ['http://127.0.0.1:1/']) as List).first, 'network');
   });
 
+  test('only the hosts the manifest lists can be fetched, redirects included', () async {
+    expect(e.reach, ['127.0.0.1', 'limited.test']);
+    expect(await e.call('fail', ['http://localhost:${server.port}/echo']), ['hostNotListed', contains('localhost is not one of')]);
+    hits.remove('/echo');
+    expect(await e.call('fail', ['$base/away']), ['hostNotListed', contains('localhost')]);
+    expect(hits['/echo'], isNull);
+    final none = Extension(code: ext, manifest: {...e.manifest}..remove('fetchHosts'), cache: cache);
+    addTearDown(none.dispose);
+    expect(await none.call('fail', ['$base/echo']), ['hostNotListed', contains('lists no hosts')]);
+    await expectLater(
+        Extension.readManifest('var extension = {manifest: {id: "a.b", name: "x", version: "1.0.0", fetchHosts: ["Bad Host"]}};'),
+        throwsA(isA<ExtensionException>().having((x) => x.message, 'message', contains('manifest.fetchHosts'))));
+  });
+
   test('size limit', () async {
     final small = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(maxBody: 1 << 20));
     addTearDown(small.dispose);
@@ -260,6 +278,34 @@ void main() {
     hits.clear();
     expect(await limited.call('limited', ['http://127.0.0.1', 2]), [200, 200]);
     expect(hits['/limited']![1].difference(hits['/limited']![0]).inMilliseconds, inInclusiveRange(180, 600));
+  });
+
+  test('a rate limit can hold only while signed in, or only while not', () async {
+    Future<int> gap(Map<String, String> secrets) async {
+      final ext2 = Extension(
+          code: ext,
+          manifest: {
+            ...e.manifest,
+            'hosts': ['limited.test'],
+            'login': {'secrets': ['key']},
+            'settings': [{'key': 'key', 'type': 'password'}],
+            'rateLimits': [
+              {'host': 'limited.test', 'requests': 1, 'seconds': 0.8, 'signedIn': false},
+              {'host': 'limited.test', 'requests': 1, 'seconds': 0.2, 'signedIn': true},
+            ],
+          },
+          cache: cache,
+          secrets: secrets,
+          net: NetConfig(proxy: '127.0.0.1:${server.port}'));
+      addTearDown(ext2.dispose);
+      hits.clear();
+      expect(await ext2.call('limited', ['http://127.0.0.1', 2]), [200, 200]);
+      return hits['/limited']![1].difference(hits['/limited']![0]).inMilliseconds;
+    }
+
+    expect(await gap(const {}), greaterThanOrEqualTo(700));
+    expect(await gap(const {'key': 'k3y-value'}), inInclusiveRange(150, 600));
+    expect(RateLimit.fromJson({'host': 'a.com', 'requests': 1, 'seconds': 1, 'signedIn': 'yes'}), isNull);
   });
 
   test('the app can see how long a rate limit holds requests back', () async {

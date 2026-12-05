@@ -27,6 +27,11 @@ class ExtensionException implements Exception {
 /// User-Agent, which the site ties them to.
 typedef BrowserCheckPass = ({List<Map<String, Object?>> cookies, String userAgent});
 
+/// What `host.browser.run` asks for: open [url] in a hidden browser page, or [html] as if it
+/// came from [url], and evaluate [expression] there until it gives something other than null,
+/// for at most [timeout]. The answer is that value as JSON text.
+typedef BrowserRun = ({Uri url, String? html, String expression, Duration timeout});
+
 /// How one of an extension's `tests` went.
 class SelfTestResult {
   final String name;
@@ -79,6 +84,7 @@ const _hostJs = r'''
   }
   Response.prototype.text = function () { return op('body', [this.page]); };
   Response.prototype.json = function () { return op('json', [this.page]); };
+  Response.prototype.bytes = function (output) { return op('bytes', [this.page, output || 'bytes']); };
   Response.prototype.select = function (selector, fields) { return host.select(this, selector, fields); };
   function target(t) { return t instanceof Response ? t.page : t; }
   globalThis.host = {
@@ -88,7 +94,7 @@ const _hostJs = r'''
       return op('fetch', [String(url), options]).then(function (r) {
         // A browser check (Cloudflare): the app may pass it in a browser, then this tries once more.
         if (!r.check || options.browserCheck === false) return new Response(r);
-        return op('browserCheck', [r.url]).then(function (passed) {
+        return op('browserCheck', [r.url, []]).then(function (passed) {
           return op('checkPassed', [r.url, passed.cookies, passed.userAgent]);
         }).then(function () {
           return op('fetch', [String(url), options]);
@@ -97,6 +103,17 @@ const _hostJs = r'''
           return new Response(again);
         });
       });
+    },
+    browser: {
+      run: function (options) {
+        return op('browserRun', [options || {}]).then(function (json) { return json == null ? null : JSON.parse(json); });
+      },
+      check: function (url, options) {
+        var names = (options && options.cookies) || [];
+        return op('browserCheck', [String(url), names]).then(function (passed) {
+          return op('checkPassed', [String(url), passed.cookies, passed.userAgent]);
+        });
+      },
     },
     select: function (from, selector, fields) {
       return op('select', fields ? [target(from), String(selector), fields] : [target(from), String(selector)]);
@@ -125,6 +142,7 @@ const _hostJs = r'''
       decrypt: function (options) { return op('cryptoDecrypt', [options]); },
       encode: function (data, output) { return op('cryptoEncode', [{ data: data, output: output }]); },
       random: function (length, output) { return op('cryptoRandom', [{ length: length, output: output }]); },
+      inflate: function (data, format, output) { return op('cryptoInflate', [{ data: data, format: format, output: output }]); },
     },
     log: __qjs.log,
     error: error,
@@ -171,8 +189,15 @@ class Extension {
 
   /// Passes a site's browser check (Cloudflare's "Just a moment…") for [url], usually by
   /// showing the page in a real browser, and returns what that left; null if it wasn't passed.
-  /// Without it, such requests fail with the code `browserCheck`.
-  final Future<BrowserCheckPass?> Function(Uri url)? onBrowserCheck;
+  /// [cookies] names the cookies that mean it was passed, when the extension asked for a check
+  /// of its own (`host.browser.check`); empty for Cloudflare's and DDoS-Guard's. Without it,
+  /// such requests fail with the code `browserCheck`.
+  final Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? onBrowserCheck;
+
+  /// Runs `host.browser.run` in a hidden browser page and returns the JSON text of what the
+  /// expression gave, or null if it gave nothing in time. Without it, the call fails with the
+  /// code `browser`.
+  final Future<String?> Function(BrowserRun run)? onBrowserRun;
 
   /// Called with [agents] when a passed check adds one, to keep them for the next start.
   final void Function(Map<String, String> agents)? onAgents;
@@ -218,6 +243,7 @@ class Extension {
     this.onLog,
     this.onCookies,
     this.onBrowserCheck,
+    this.onBrowserRun,
     this.onAgents,
     Map<String, String> agents = const {},
   })  : _agents = {...agents},
@@ -232,6 +258,10 @@ class Extension {
 
   /// Hosts (and their subdomains) that may receive secrets and sign-in cookies, over HTTPS.
   List<String> get hosts => hostsOf(manifest);
+
+  /// Every host (and its subdomains) `host.fetch` may reach: [hosts] plus `fetchHosts`, which
+  /// never get secrets.
+  List<String> get reach => reachOf(manifest);
 
   /// Keys of the password settings. Their values live in [secrets], never in [settings].
   List<String> get secretKeys => secretKeysOf(manifest);
@@ -419,7 +449,8 @@ class Extension {
       ...settings,
       for (final (i, k) in secretKeys.indexed) k: (_secrets[k] ?? '').isEmpty ? '' : creds.placeholder(i),
     };
-    return _starting = _spawn(code, manifest, shown, NetSetup(net, _jar.toJson(), creds, agents: _agents), limits, _host, onLog, (m) {
+    return _starting = _spawn(code, manifest, shown, NetSetup(net, _jar.toJson(), creds, agents: _agents, reach: reach), limits, _host, onLog,
+        signedIn: signedIn, onLocal: (m) {
       if (gen != _gen || m is! List) return;
       switch (m.firstOrNull) {
         case 'cookies':
@@ -472,23 +503,27 @@ class Extension {
         }
         await storage.write(id, values);
         return null;
+      case 'browserRun':
+        return _browserRun((args.elementAtOrNull(0) as Map?) ?? const {});
       case 'browserCheck':
-        final url = Uri.parse('${args[0]}');
+        final names = [for (final n in (args.elementAtOrNull(1) as List?) ?? const []) '$n'];
+        final url = names.isEmpty ? Uri.parse('${args[0]}') : _browserUrl(args[0]);
+        final who = names.isEmpty ? ' (Cloudflare)' : '';
         final solve = onBrowserCheck;
         if (solve == null) {
-          throw JsHostError('browserCheck', '${url.host} asks to check the browser first (Cloudflare), and this app cannot show one');
+          throw JsHostError('browserCheck', '${url.host} asks to check the browser first$who, and this app cannot show one');
         }
         // Several requests can hit the check at once: one browser for them all.
         final pass = await (_checks[url.host] ??= () async {
           final BrowserCheckPass? p;
           try {
-            p = await solve(url);
+            p = await solve(url, names);
           } on JsHostError {
             rethrow;
           } catch (e) {
             throw JsHostError('browserCheck', e is StateError ? e.message : '$e');
           }
-          if (p == null) throw JsHostError('browserCheck', '${url.host} asks to check the browser first (Cloudflare), and the check was not passed');
+          if (p == null) throw JsHostError('browserCheck', '${url.host} asks to check the browser first$who, and the check was not passed');
           return p;
         }()
             .whenComplete(() {
@@ -503,6 +538,33 @@ class Extension {
         return null;
     }
     throw JsHostError('unknownOp', 'Unknown host call $op');
+  }
+
+  Uri _browserUrl(Object? raw) {
+    final u = Uri.tryParse('$raw');
+    if (u == null || !u.isScheme('https') || u.host.isEmpty) throw JsHostError('badUrl', 'A browser page needs an https link, not $raw');
+    if (!Credentials.listed(reach, u.host)) {
+      throw JsHostError('hostNotListed', '${u.host} is not one of this extension\'s hosts (${reach.join(', ')})');
+    }
+    return u;
+  }
+
+  Future<String?> _browserRun(Map<Object?, Object?> o) async {
+    final url = _browserUrl(o['url']);
+    final expression = o['expression'];
+    if (expression is! String || expression.trim().isEmpty) throw JsHostError('browser', 'browser.run needs an expression');
+    final html = o['html'];
+    if (html != null && html is! String) throw JsHostError('browser', 'browser.run: html must be a string');
+    final ms = ((o['timeout'] as num?) ?? 20000).toInt().clamp(1000, 50000);
+    final run = onBrowserRun;
+    if (run == null) throw JsHostError('browser', '${url.host} needs a browser page, and this app cannot open one here');
+    try {
+      return await run((url: url, html: html as String?, expression: expression, timeout: Duration(milliseconds: ms)));
+    } on JsHostError {
+      rethrow;
+    } catch (e) {
+      throw JsHostError('browser', e is StateError ? e.message : '$e');
+    }
   }
 
   Future<Map<String, Object?>> _store() async {
@@ -525,9 +587,11 @@ class Extension {
   }
 
   static Future<JsWorker> _spawn(String code, Map<String, Object?> manifest, Map<String, Object?> settings, NetSetup net,
-      JsLimits limits, JsHostHandler? host, void Function(String)? onLog, [void Function(Object?)? onLocal]) {
+      JsLimits limits, JsHostHandler? host, void Function(String)? onLog, {void Function(Object?)? onLocal, bool signedIn = false}) {
+    // Picked at start: signing in or out through the app restarts the engine.
     final limitsFromManifest = [
-      for (final r in (manifest['rateLimits'] as List?) ?? const []) ?RateLimit.fromJson(r),
+      for (final r in (manifest['rateLimits'] as List?) ?? const [])
+        if (RateLimit.fromJson(r) case final l? when l.signedIn == null || l.signedIn == signedIn) l,
     ];
     final config = net.config.copyWith(rateLimits: [...limitsFromManifest, ...net.config.rateLimits]);
     return JsWorker.spawn(code,
@@ -536,7 +600,7 @@ class Extension {
         limits: limits,
         host: host,
         local: NetHost.create,
-        localConfig: NetSetup(config, net.cookies, net.credentials, agents: net.agents),
+        localConfig: NetSetup(config, net.cookies, net.credentials, agents: net.agents, reach: net.reach),
         onLocalMessage: onLocal,
         onLog: onLog);
   }
@@ -569,11 +633,13 @@ class Extension {
     }
     final limits = man['rateLimits'];
     if (limits != null && (limits is! List || limits.any((r) => RateLimit.fromJson(r) == null))) {
-      bad('manifest.rateLimits entries need host, requests and seconds, and path must be a valid regular expression');
+      bad('manifest.rateLimits entries need host, requests and seconds; path must be a valid regular expression and signedIn true or false');
     }
-    final hosts = man['hosts'];
-    if (hosts != null && (hosts is! List || hosts.any((h) => h is! String || !_hostPattern.hasMatch(h)))) {
-      bad('manifest.hosts must be lowercase host names, such as example.com');
+    for (final key in ['hosts', 'fetchHosts']) {
+      final hosts = man[key];
+      if (hosts != null && (hosts is! List || hosts.any((h) => h is! String || !_hostPattern.hasMatch(h)))) {
+        bad('manifest.$key must be lowercase host names, such as example.com');
+      }
     }
     final settings = man['settings'];
     if (settings != null && (settings is! List || settings.any((s) => s is! Map || s['key'] is! String))) {
@@ -603,6 +669,9 @@ class Extension {
   }
 
   static List<String> hostsOf(Map<String, Object?> manifest) => [for (final h in (manifest['hosts'] as List?) ?? const []) '$h'];
+
+  static List<String> reachOf(Map<String, Object?> manifest) =>
+      {...hostsOf(manifest), for (final h in (manifest['fetchHosts'] as List?) ?? const []) '$h'}.toList();
 
   static List<String> secretKeysOf(Map<String, Object?> manifest) => [
         for (final s in (manifest['settings'] as List?) ?? const [])

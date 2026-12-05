@@ -232,6 +232,19 @@ their own browser.
 `browserCheck: true` in the manifest shows that section on the extension's page from the start,
 for sites that always check.
 
+A site with a check of its own (a CAPTCHA page of its own that sets a cookie) is passed the
+same way, when the extension asks: `await host.browser.check(url, { cookies: ['name'] })`
+shows that page and returns once one of the named cookies is set.
+
+## Pages the user doesn't see
+
+Some sites hide what a request needs, such as a signing key, in code that only runs in a
+browser. `await host.browser.run({ url, html?, expression, timeout? })` opens `url` (or `html`
+as if it came from `url`) where the user doesn't see it, evaluates `expression` until it gives
+something other than null, and returns that value. Android, iOS and macOS have such pages;
+on Linux and Windows the call fails with the code `browser`, so say in the extension's
+description that it needs one of those. See the engine README for the details.
+
 A site that signs in with an API key instead: declare a password setting for it and
 `login: { secrets: ['apiKey'] }`. The user counts as signed in once it is filled in, and
 the extension's page tells them where to enter it. When a call needs an account, `throw host.error('login', 'Sign in to see favorites')`.

@@ -55,6 +55,10 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Sites behind Cloudflare's "checking your browser" page: on Android, iOS and macOS, Hon shows that page so you can pass it, then carries on with what you were doing. Requests to that site, Hon's own image downloads included, then go as that browser, which the site requires. Elsewhere, Settings › Extensions › (an extension) › Browser check takes the cookie and User-Agent from your own browser; it also passes the check ahead of time or forgets it. Settings › Network › Pass browser checks turns it off.
 - Sites that scramble their pages (cut into shuffled pieces, or with the file encoded) read, cache and download like any other, when their extension supports it: Hon puts each page back together itself.
 - The gallery page shows what the site says about a work, under About: a few lines, with More for the rest.
+- Chapters have their own actions: long-press one (right-click on a computer) to read it, mark it read or unread, **Mark earlier ones as read**, or delete it. **Select** there picks several: long-press another to take the ones between, or use Select all, then mark them read or unread, download them or delete them from disk. Continue skips chapters marked read, and History doesn't list them. Settings › Gallery page › Long-press on a chapter can select right away instead.
+- While a site's request limit holds things up, the spinner and Favorites › Download all say so, with about how long it will take.
+- Settings › Downloads › Find every favorite before downloading (on by default): Favorites › Download all reads the whole list first, so downloads don't use up the site's request limit while it reads.
+- Extensions for sites that only answer a real browser now work on Android, iOS and macOS: Hon reads what such a site needs from a page you don't see, and shows you the site's own check (a CAPTCHA) when it asks for one.
 
 ### Changed
 - When an extension can't make a secure connection, the error now says why, for example that the site's certificate isn't trusted.
@@ -63,6 +67,9 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Downloads saved as CBZ (Settings › Downloads › Save as) are now one file each: Hon reads the details and cover from inside the archive, so you can move or rename it and it keeps its title, tags and cover. The `.cbz.json` and `.cbz.cover` files older versions left beside each archive are removed when they are exact copies.
 - CBZ and ZIP archives are read in place: opening one no longer unpacks it into the app's cache, where it took its whole size again and was never cleaned up, and covers aren't copied out either. The copies older versions left in the cache are removed on the next start.
 - The JavaScript engine that runs extensions has about 60 more fixes for memory-safety bugs a script could trigger, and an extension can no longer escape its time limit through `eval`.
+
+### Security
+- Extensions can only connect to the sites they list, and each extension's page shows them under **Connects to**.
 
 ### Fixed
 - On phones and tablets, a page only a little taller than the screen (Settings › Backup and reset, Navigation, Extensions, a short Blacklist or Downloads list…) can be scrolled to its end. Scrolling hid the bottom bar, the page then fit, so the bar came straight back and the last button stayed under it. The bars now only hide on pages that still scroll without them; with the iOS style, the large title shrinks under the same rule.
@@ -81,4 +88,5 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Extensions get `host.crypto`: hashes, HMAC, PBKDF2, AES (CBC, ECB, CTR, GCM) and CryptoJS's passphrase format, with hex, base64 and byte encodings (`packages/extension_engine/README.md`, Crypto).
 - Browser checks: `host.fetch` recognizes Cloudflare and DDoS-Guard check pages, asks the app to pass them (`onBrowserCheck`), keeps the cookie with that browser's User-Agent per host and retries once; `browserCheck: false` opts a request out. A manifest's `browserCheck: true` shows the section on the extension's page from the start.
 - Images from extensions can carry `xor` and `scramble`; Hon undoes the XOR, asks the extension's `unscramble` where each piece goes and rebuilds the page in a background isolate (`lib/core/unscramble.dart`, docs/EXTENSIONS.md, Scrambled pages). Items' `description` is now kept and shown.
+- Extensions get `host.browser.run` (a value from a hidden page: Android's own WebView in `HiddenWeb.kt`, WebKit on Apple), `host.browser.check(url, { cookies })` for a site's own check page, `response.bytes()` and `host.crypto.inflate`. `onBrowserCheck` now also gets the cookie names (empty for Cloudflare's).
 - Extension manifests can carry an `icon` (a data: link, at most 64 KB) and a `site` for Open site. The `repo` tool copies the icon into `index.json`, so a repo page shows them before you install.

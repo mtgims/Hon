@@ -324,20 +324,41 @@ class Downloads extends ChangeNotifier {
   }
 
   /// Queues every favorite not yet saved. Returns (seen, queued).
+  /// Queues every favorite not saved or queued yet. With `dl.listFirst` the whole list is read
+  /// before anything is queued, so downloads don't compete with it for the site's request
+  /// limits, and stopping while reading queues nothing. [onProgress] gets `queued` null while
+  /// it is only reading.
   Future<(int, int)> syncFavorites(Source s,
-      {String query = '', String folder = '', void Function(int seen, int queued)? onProgress, bool Function()? cancelled}) async {
+      {String query = '', String folder = '', void Function(int seen, int? queued)? onProgress, bool Function()? cancelled}) async {
+    final first = settings.b('dl.listFirst');
     var seen = 0, queued = 0;
+    final found = <Gallery>[];
+    bool queue(Gallery g) {
+      if (settings.b('bl.downloads') && settings.verdict(g, 'downloads').action?.name == 'hide') return false;
+      return add(g);
+    }
+
     String? cursor;
     do {
       final r = await s.favorites(cursor: cursor, query: query, folder: folder);
-      for (final g in r.items) {
-        seen++;
-        if (settings.b('bl.downloads') && settings.verdict(g, 'downloads').action?.name == 'hide') continue;
-        if (add(g)) queued++;
+      seen += r.items.length;
+      if (first) {
+        found.addAll(r.items);
+        onProgress?.call(seen, null);
+      } else {
+        for (final g in r.items) {
+          if (queue(g)) queued++;
+        }
+        onProgress?.call(seen, queued);
       }
-      onProgress?.call(seen, queued);
       cursor = r.next;
     } while (cursor != null && !(cancelled?.call() ?? false));
+    if (first && cursor == null) {
+      for (final g in found) {
+        if (queue(g)) queued++;
+      }
+      onProgress?.call(seen, queued);
+    }
     return (seen, queued);
   }
 }

@@ -17,7 +17,8 @@ final ext = Extension(
   onCookies: (jar) => saveToKeyring(jar),
   agents: savedAgents,            // what onAgents last gave
   onAgents: (agents) => saveToKeyring(agents),
-  onBrowserCheck: (url) => showInWebView(url),  // optional; see Browser checks below
+  onBrowserCheck: (url, cookies) => showInWebView(url),  // optional; see Browser checks below
+  onBrowserRun: (run) => evaluateInHiddenWebView(run),   // optional; see Browser pages below
 );
 final page = await ext.call('search', [query, cursor]);
 ext.stop();            // interrupt now
@@ -25,7 +26,7 @@ await ext.dispose();
 ```
 
 Signing in, from the app's side:
-- `ext.hosts`, `ext.secretKeys`, `ext.loginCookies` and `ext.loginSecrets` come from the manifest.
+- `ext.hosts`, `ext.reach` (`hosts` plus `fetchHosts`), `ext.secretKeys`, `ext.loginCookies` and `ext.loginSecrets` come from the manifest.
 - `ext.addCookies(url, cookies)` stores what a web-page sign-in (or the user pasting their
   cookies) produced, each as `{name, value, domain?, path?, secure?, expires?}`.
 - `ext.signedIn` is true once every `login.cookies` cookie is set for one of `hosts`, or
@@ -36,12 +37,17 @@ Signing in, from the app's side:
 The cookie jar holds sign-ins, so keep what `onCookies` gives with the other credentials (the
 OS keyring), not in settings or exports.
 
-Browser checks, from the app's side: `onBrowserCheck(url)` shows the check page in a real
-browser (a web view) and returns `(cookies: [...], userAgent: '...')` once it is passed, or
-null. Throwing a `StateError` fails the request with its message, for example when the user
+Browser checks, from the app's side: `onBrowserCheck(url, cookies)` shows the check page in a
+real browser (a web view) and returns `(cookies: [...], userAgent: '...')` once it is passed
+(any of `cookies` is set; Cloudflare's or DDoS-Guard's when it is empty), or null. Throwing a `StateError` fails the request with its message, for example when the user
 turned checks off. `ext.agents` and `onAgents` are the User-Agents of passed checks by host,
 which the cookies depend on; `ext.agentFor(uri)` is the one the app should send when it loads
 images from that site itself, and `ext.setAgent(host, ua)` sets one the user pasted.
+
+Browser pages, from the app's side: `onBrowserRun(run)` opens `run.url` (or `run.html` as if it
+came from `run.url`) in a browser page the user doesn't see, evaluates `run.expression` there
+until it gives something other than null or undefined, and returns that value's JSON text, or
+null once `run.timeout` passes.
 
 The engine starts on the first call and shuts down after two idle minutes. A call fails with
 `ExtensionException`, whose `code` is one of:
@@ -81,9 +87,22 @@ Everything outside the script goes through `host`:
 | `await host.cookies.set(url, cookie)` | stores `{name, value, domain?, path?, secure?, maxAge? (s), expires? (ms)}` as if `url` had set it |
 | `await host.cookies.clear(url?)` | removes the cookies for `url`'s host, or all of them |
 | `await host.sleep(ms)` | |
-| `await host.crypto.…` | hashes, HMAC, PBKDF2, AES and encodings; see **Crypto** |
+| `await host.crypto.…` | hashes, HMAC, PBKDF2, AES, inflate and encodings; see **Crypto** |
+| `await host.browser.run(options)` | a value from a hidden browser page; see **Browser pages** |
+| `await host.browser.check(url, { cookies })` | shows the site's own check to the user; see **Browser checks** |
 | `host.log(...)` | debug output |
 | `throw host.error(code, message)` | an error the app can act on, for example `host.error('login', 'Sign in to see favorites')` |
+
+`host.fetch` only reaches the hosts the manifest lists, and their subdomains: `hosts`, plus
+`fetchHosts` for hosts that should never get secrets (a CDN, a public API). Redirects are held
+to the same list. The app shows the list to the user.
+
+```js
+manifest: {
+  hosts: ['example.com'],             // and its subdomains; may receive secrets
+  fetchHosts: ['api.example-cdn.net'], // fetched, never sent secrets
+}
+```
 
 **`fetch` options**
 - `method`, `headers`, `query` (an object; arrays repeat the key), `timeout` (ms, default 15000).
@@ -95,9 +114,13 @@ Everything outside the script goes through `host`:
 HTTP errors are responses, not exceptions. Failures throw with a `code`:
 - `network`, `timeout` or `tooLarge` (bodies are capped at 16 MB);
 - `badUrl` (only http and https can be fetched);
+- `hostNotListed`: the URL, or a redirect, leads to a host the manifest doesn't list;
 - `secretHost`: a secret was headed somewhere other than HTTPS to `hosts`;
 - `pageGone`: the app keeps your last 8 pages, so read what you need before fetching more;
 - `browserCheck`: the site checks browsers first and the app could not get past it.
+
+`await response.bytes(output?)` gives the body as it came (an array of numbers, or the
+encoding `output` names; see **Crypto**), unless a secret had to be hidden from it.
 
 **`select` fields** pick strings out of each match. For example,
 `{ title: '.caption', link: 'a@href', tags: ['.tag'] }` gives one object per match:
@@ -122,6 +145,8 @@ out as `'hex'`, `'base64'`, `'base64url'`, `'utf8'`, `'latin1'` or `'bytes'`:
   is what `CryptoJS.AES.decrypt(text, 'passphrase')` on a site does:
   `host.crypto.decrypt({ passphrase, data: { base64: text } })`.
 - `host.crypto.encode(data, output)` converts between encodings; `host.crypto.random(n)`.
+- `host.crypto.inflate(data, format?, output?)` undoes deflate: `'zlib'` (the default),
+  `'raw'` or `'gzip'`; text out unless `output` says otherwise.
 
 Wrong keys and changed data throw `badCrypto` with what went wrong.
 
@@ -132,6 +157,29 @@ the request again, and from then on sends that User-Agent to that site (unless t
 its own), since the clearance cookie only works with it. Checks met by several requests at
 once share one pass. An app that can't pass checks, or a check that wasn't passed, fails the
 request with `browserCheck`.
+
+A site with a check of its own (a CAPTCHA page that sets a cookie) can ask for it:
+`await host.browser.check('https://example.com/challenge', { cookies: ['pass'] })` shows the
+page to the user and returns once one of the named cookies is set; that cookie and the
+browser's User-Agent are then kept as above. The link must be HTTPS on one of the manifest's
+hosts.
+
+**Browser pages.** Some sites hide what a request needs (a signing key) behind code that only
+runs in a real browser. `host.browser.run` opens a page the user doesn't see and reads a value
+out of it:
+
+```js
+const key = await host.browser.run({
+  url: 'https://example.com/',            // the page's address; HTTPS on one of the hosts
+  html: '<script src="/key.js"></script>', // optional: this page in place of loading url
+  expression: 'window.siteKey || null',   // evaluated until it isn't null or undefined
+  timeout: 20000,                         // ms, 1000 to 50000; default 20000
+});
+```
+
+It returns the value (JSON-safe), or null if none came in time. The page shares nothing with
+the extension's cookie jar. An app that can't open such pages, such as one on Linux or
+Windows, fails the call with `browser`.
 
 **Cookies** that sites set are kept per extension and sent back automatically, including
 across redirects (a POST becomes a GET on 301, 302 and 303, as in browsers). They are kept on
@@ -183,6 +231,15 @@ rateLimits: [
   { host: 'example.com', requests: 2, seconds: 1 },                  // the whole site
   { host: 'example.com', path: '^/api/search', requests: 10, seconds: 60 },
 ]
+```
+
+A site that allows more with an account or key gets two entries: `signedIn: false` holds
+only while the user isn't signed in, `signedIn: true` only while they are. The app picks them
+when the engine starts, and signing in or out through the app restarts it.
+
+```js
+  { host: 'example.com', path: '^/api/search', requests: 10, seconds: 60, signedIn: false },
+  { host: 'example.com', path: '^/api/search', requests: 20, seconds: 60, signedIn: true },
 ```
 
 Keep state in `host.cache` or `host.storage`, not in globals: the engine may restart between

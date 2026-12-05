@@ -401,6 +401,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
                   children: [for (final f in running.filters) _filterDefault(i, f)],
                 ),
               if (running != null) _tests(running),
+              _reach(i),
               Section(children: [
                 if (i.dev != null)
                   FieldRow(
@@ -429,6 +430,25 @@ class _ExtensionPageState extends State<ExtensionPage> {
           );
         },
       );
+
+  Widget _reach(Installed i) {
+    final reach = Extension.reachOf(i.manifest), secret = Extension.hostsOf(i.manifest).toSet();
+    final signs = i.manifest['login'] != null || Extension.secretKeysOf(i.manifest).isNotEmpty;
+    return Section(
+      title: 'Connects to',
+      help: reach.isEmpty
+          ? 'Nothing: Hon refuses every request it makes'
+          : 'Hon refuses its requests to any other site. Images load from wherever the site sends them',
+      children: [
+        for (final h in reach)
+          FieldRow(
+            title: h,
+            help: signs && secret.contains(h) ? 'And its subdomains. Gets your sign-in' : 'And its subdomains',
+            control: const SizedBox(),
+          ),
+      ],
+    );
+  }
 
   Widget _account(Installed i, ExtensionSource src) {
     if (src.ext.loginCookies.isEmpty) return _keyAccount(i, src);

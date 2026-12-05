@@ -289,8 +289,10 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
           query: query,
           folder: folder,
           cancelled: () => cancel || !mounted,
-          onProgress: (a, b) => mounted ? setState(() => progress = '$a found, $b queued…') : null);
-      if (mounted) toast(context, '$seen favorites, $queued new downloads queued');
+          onProgress: (a, b) => mounted ? setState(() => progress = b == null ? '$a found…' : '$a found, $b queued…') : null);
+      if (mounted) {
+        toast(context, cancel && queued == 0 ? 'Stopped after $seen favorites, nothing queued' : '$seen favorites, $queued new downloads queued');
+      }
     } catch (e) {
       if (mounted) toast(context, '$e');
     }
@@ -500,7 +502,7 @@ class HistoryScreen extends StatelessWidget {
             actions: [
               if (l.isNotEmpty)
                 BarAction(Icons.delete_sweep_outlined, 'Clear history', () async {
-                  if (await confirm(context, 'Clear history?', 'Reading positions are removed too.', ok: 'Clear', danger: true)) app.history.clear();
+                  if (await confirm(context, 'Clear history?', 'Reading positions and chapters marked read are removed too.', ok: 'Clear', danger: true)) app.history.clear();
                 }),
               const GridTools(),
             ],

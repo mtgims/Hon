@@ -173,6 +173,26 @@ void main() {
     await a.flush();
   });
 
+  test('favorites are all found before any is queued, unless that is turned off', () async {
+    final a = await fresh();
+    final src = FavSource();
+    a.downloads.paused = true;
+    final steps = <(int, int?, int)>[];
+    expect(await a.downloads.syncFavorites(src, onProgress: (s, q) => steps.add((s, q, a.downloads.tasks.length))), (6, 6));
+    expect(steps, [(2, null, 0), (4, null, 0), (6, null, 0), (6, 6, 6)]);
+
+    a.downloads.tasks.clear();
+    var pages = 0;
+    expect(await a.downloads.syncFavorites(src, onProgress: (_, _) => pages++, cancelled: () => pages >= 2), (4, 0));
+    expect(a.downloads.tasks, isEmpty, reason: 'stopped while reading the list');
+
+    a.settings.set('dl.listFirst', false);
+    steps.clear();
+    expect(await a.downloads.syncFavorites(src, onProgress: (s, q) => steps.add((s, q, a.downloads.tasks.length))), (6, 6));
+    expect(steps, [(2, 2, 2), (4, 4, 4), (6, 6, 6)]);
+    await a.flush();
+  });
+
   test('no built-in sources, and secrets reach no host by themselves', () async {
     final a = await fresh();
     expect(a.sources, isEmpty);

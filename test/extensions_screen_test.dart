@@ -69,7 +69,7 @@ Future<void> openExtension(WidgetTester t) async {
   await t.pumpAndSettle();
   expect(find.text('example.com · Version 1.0.0 · Installed from a file'), findsOneWidget);
   final mid = t.view.physicalSize.center(Offset.zero) / t.view.devicePixelRatio;
-  for (final s in ['Search Example', 'Open site', 'Hon only sends your sign-in to example.com, encrypted', 'Account', 'Paste cookies…', 'Settings', 'API key', 'English', 'Large images', 'Always add to searches', 'Default filters', 'Any rating', 'Removed ones', 'Self-tests', 'Uninstall…']) {
+  for (final s in ['Search Example', 'Open site', 'Hon only sends your sign-in to example.com, encrypted', 'Account', 'Paste cookies…', 'Settings', 'API key', 'English', 'Large images', 'Always add to searches', 'Default filters', 'Any rating', 'Removed ones', 'Self-tests', 'Connects to', 'And its subdomains. Gets your sign-in', 'Uninstall…']) {
     for (var i = 0; i < 20 && find.text(s).evaluate().isEmpty; i++) {
       await t.dragFrom(mid, const Offset(0, -200));
       await t.pump();
@@ -118,6 +118,8 @@ void main() {
   testWidgets('settings and the search text are saved where they belong', (t) async {
     await start(t, const Size(1400, 860));
     await openExtension(t);
+    await t.ensureVisible(find.text('Large images'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Large images'));
     await t.pump();
     final hd = find.descendant(of: find.ancestor(of: find.text('Large images'), matching: find.byType(FieldRow)), matching: find.byType(Switch));
@@ -232,7 +234,7 @@ var extension = {
     testWidgets('browser check section: $name', (t) async {
       webLoginForTests = web;
       Uri? opened;
-      fakeBrowserCheck = (u) async {
+      fakeBrowserCheck = (u, _) async {
         opened = u;
         return (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': 'checked.example', 'secure': true, 'maxAge': 3600}], userAgent: 'Browser/1');
       };

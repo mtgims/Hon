@@ -890,6 +890,74 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
 
+    testWidgets('chapters can be picked together and marked read or unread', (t) async {
+      // Wide enough for the bar's buttons in the test font.
+      await start(t, size: const Size(520, 900));
+      app.sources['ch'] = ChapterSource();
+      final s = ChapterSource.series;
+      await t.pumpWidget(MaterialApp(home: DetailScreen(Gallery(source: 'ch', id: 's', title: 'A long running series', kind: 'series'))));
+      await settle(t);
+      expect(find.textContaining('Read: Chapter 1'), findsOneWidget);
+
+      // Long-press shows the chapter's actions; Select there starts picking, and a long-press
+      // then picks the range up to it.
+      await t.longPress(find.text('Chapter 1'));
+      await settle(t);
+      await t.tap(find.text('Select'));
+      await settle(t);
+      expect(find.text('1 selected'), findsOneWidget);
+      await t.longPress(find.text('The middle one'));
+      await settle(t);
+      expect(find.text('2 selected'), findsOneWidget);
+      await t.tap(find.byTooltip('Mark as read'));
+      await settle(t);
+      expect(find.textContaining('selected'), findsNothing);
+      expect(app.history.entries.values.map((e) => e.marked), [true, true]);
+      expect(app.history.sorted, isEmpty, reason: 'History lists readings, not marks');
+      expect(find.textContaining('Continue: Chapter 3'), findsOneWidget, reason: 'the first chapter not read');
+
+      // A chapter being read is picked up again, even before marked ones.
+      app.history.record(s.chapterOf(s.chapters[2]), 1);
+      app.history.markUnread([s.chapterOf(s.chapters[1]).key]);
+      await settle(t);
+      expect(find.textContaining('Continue: Chapter 3'), findsOneWidget);
+      expect(find.text('2026-03-01  ·  Page 2 of 4'), findsOneWidget);
+      app.settings.set('detail.chapterLongPress', 'select');
+      await t.longPress(find.text('Chapter 3'));
+      await settle(t);
+      await t.tap(find.byTooltip('Mark as read'));
+      await settle(t);
+      app.settings.set('detail.chapterLongPress', 'menu');
+      expect(app.history.entries[s.chapterOf(s.chapters[2]).key]!.page, 3, reason: 'a reading moves to its end');
+      expect(find.textContaining('Continue: The middle one'), findsOneWidget, reason: 'unread again, so next after the last reading');
+
+      // The menu (long-press, or right-click on a computer) marks everything before a chapter.
+      app.history.clear();
+      await settle(t);
+      await t.longPress(find.text('Chapter 3'));
+      await settle(t);
+      await t.tap(find.text('Mark earlier ones as read'));
+      await settle(t);
+      expect(app.history.entries.keys.toSet(), {for (final c in s.chapters.take(2)) s.chapterOf(c).key});
+
+      // Select all from the list's header.
+      await t.tap(find.text('Select all'));
+      await settle(t);
+      expect(find.text('3 selected'), findsOneWidget);
+      await t.tap(find.byTooltip('Mark as unread'));
+      await settle(t);
+      expect(app.history.entries, isEmpty);
+
+      app.settings.set('priv.history', false);
+      await t.longPress(find.text('Chapter 1'));
+      await settle(t);
+      await t.tap(find.text('Mark as read'));
+      await settle(t);
+      expect(app.history.entries, isEmpty);
+      expect(find.textContaining('History is off'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+
     testWidgets('the end of the page scrolls out from under the floating buttons', (t) async {
       await start(t, size: const Size(375, 834));
       app.sources['ch'] = ChapterSource();

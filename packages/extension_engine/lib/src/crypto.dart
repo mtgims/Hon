@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show ZLibDecoder, gzip;
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -30,6 +31,20 @@ Object? cryptoOp(String op, List<Object?> args) {
       return _out(_aes(o, encrypt: false), o['output'] ?? 'utf8');
     case 'cryptoEncode':
       return _out(_bytes(o['data'], 'data'), o['output'] ?? 'hex');
+    case 'cryptoInflate':
+      final format = '${o['format'] ?? 'zlib'}';
+      final data = _bytes(o['data'], 'data');
+      try {
+        final out = switch (format) {
+          'raw' => ZLibDecoder(raw: true).convert(data),
+          'zlib' => ZLibDecoder().convert(data),
+          'gzip' => gzip.decode(data),
+          _ => throw JsHostError('badCrypto', 'Unknown format "$format": use raw, zlib or gzip'),
+        };
+        return _out(Uint8List.fromList(out), o['output'] ?? 'utf8');
+      } on FormatException catch (e) {
+        throw JsHostError('badCrypto', 'Could not inflate: ${e.message}');
+      }
     case 'cryptoRandom':
       final n = (o['length'] as num?)?.toInt() ?? 16;
       if (n < 1 || n > 1024) throw JsHostError('badCrypto', 'length must be 1 to 1024 bytes');
@@ -38,7 +53,7 @@ Object? cryptoOp(String op, List<Object?> args) {
   throw JsHostError('unknownOp', 'Unknown host call $op');
 }
 
-const cryptoOps = {'cryptoDigest', 'cryptoHmac', 'cryptoPbkdf2', 'cryptoEncrypt', 'cryptoDecrypt', 'cryptoEncode', 'cryptoRandom'};
+const cryptoOps = {'cryptoDigest', 'cryptoHmac', 'cryptoPbkdf2', 'cryptoEncrypt', 'cryptoDecrypt', 'cryptoEncode', 'cryptoRandom', 'cryptoInflate'};
 
 String _name(Object? a) => '${a ?? ''}'.toLowerCase().replaceAll('-', '');
 
@@ -102,6 +117,9 @@ Uint8List _base64(String s) {
   t = t.padRight((t.length + 3) ~/ 4 * 4, '=');
   return base64.decode(t);
 }
+
+/// [b] in the encoding a script named (`hex`, `base64`, `bytes`…).
+Object encodeBytes(Uint8List b, Object? output) => _out(b, output);
 
 Object _out(Uint8List b, Object? output) => switch ('$output') {
       'hex' => [for (final x in b) x.toRadixString(16).padLeft(2, '0')].join(),

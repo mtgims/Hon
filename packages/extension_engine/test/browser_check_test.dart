@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 const _browser = 'Mozilla/5.0 (Test browser)';
 const _code = r'''
 var extension = {
-  manifest: { id: 'check.test', name: 'Check', version: '1.0.0' },
+  manifest: { id: 'check.test', name: 'Check', version: '1.0.0', fetchHosts: ['127.0.0.1', 'localhost'] },
   async page(url, opts) {
     try { var r = await host.fetch(url, opts); return [r.status, await r.text()]; } catch (e) { return ['error', e.code, e.message]; }
   },
@@ -44,14 +44,14 @@ void main() {
   tearDownAll(() => server.close(force: true));
   setUp(() => answer = true);
 
-  Future<Extension> make({Future<BrowserCheckPass?> Function(Uri)? solve, Map<String, String>? agents, void Function(Map<String, String>)? onAgents}) async =>
+  Future<Extension> make({Future<BrowserCheckPass?> Function(Uri, List<String>)? solve, Map<String, String>? agents, void Function(Map<String, String>)? onAgents}) async =>
       Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserCheck: solve, agents: agents ?? const {}, onAgents: onAgents);
 
   test('a passed check gives the cookie and the browser identity, then the request goes through', () async {
     final asked = <Uri>[];
     Map<String, String>? kept;
     final e = await make(
-      solve: (u) async {
+      solve: (u, _) async {
         asked.add(u);
         await Future.delayed(const Duration(milliseconds: 50));
         return (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser);
@@ -73,17 +73,17 @@ void main() {
   });
 
   test('without a pass, or when asked not to, the check is an error or the raw page', () async {
-    final none = await make(solve: (_) async => null);
+    final none = await make(solve: (_, _) async => null);
     addTearDown(none.dispose);
     expect(await none.call('page', ['$base/a']), ['error', 'browserCheck', contains('was not passed')]);
     expect(await none.call('page', ['$base/a', {'browserCheck': false}]), [403, contains('Just a moment')]);
 
-    final useless = await make(solve: (_) async => (cookies: <Map<String, Object?>>[], userAgent: _browser));
+    final useless = await make(solve: (_, _) async => (cookies: <Map<String, Object?>>[], userAgent: _browser));
     addTearDown(useless.dispose);
     expect(await useless.call('page', ['$base/a']), ['error', 'browserCheck', contains('still asks')]);
 
     answer = false;
-    final plain = await make(solve: (_) => throw StateError('not a check'));
+    final plain = await make(solve: (_, _) => throw StateError('not a check'));
     addTearDown(plain.dispose);
     expect(await plain.call('page', ['$base/a']), [403, 'plain 403 page'], reason: 'an ordinary 403 is just a response');
   });

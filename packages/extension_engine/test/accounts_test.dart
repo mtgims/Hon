@@ -60,6 +60,7 @@ var extension = {
   manifest: {
     id: 'secure.site', name: 'Secure', version: '1.0.0',
     hosts: ['127.0.0.1'],
+    fetchHosts: ['localhost'],
     login: { url: 'https://127.0.0.1/login', cookies: ['sid', 'uid'] },
     settings: [{ key: 'apiKey', type: 'password', label: 'API key' }, { key: 'lang', type: 'text', default: 'en' }],
   },

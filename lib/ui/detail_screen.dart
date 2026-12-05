@@ -33,6 +33,7 @@ class _DetailScreenState extends State<DetailScreen> {
   bool loading = false;
   bool? favorite;
   final _scroll = ScrollController();
+  final _sel = Selection();
 
   Source? get src => app.sources[g.source];
   LibraryItem? get item => app.library.byKey[g.key] ?? _given;
@@ -55,6 +56,7 @@ class _DetailScreenState extends State<DetailScreen> {
   void dispose() {
     refreshSignal.removeListener(_onRefresh);
     _scroll.dispose();
+    _sel.dispose();
     super.dispose();
   }
 
@@ -159,6 +161,10 @@ class _DetailScreenState extends State<DetailScreen> {
           );
         },
       );
+
+  /// A series' chapters can be picked; the bar for them sits over the scrolling part.
+  Widget _selecting(Widget child) =>
+      g.isSeries ? SelectionScope(selection: _sel, actions: (c) => chapterActions(c, g, _sel), child: child) : child;
 
   Widget _info(BuildContext context, String k, String v) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -323,8 +329,8 @@ class _DetailScreenState extends State<DetailScreen> {
                 ),
               ),
               Expanded(
-                child: scroller([titles(large: true), const SizedBox(height: 20)], const EdgeInsets.fromLTRB(16, 4, 20, 20),
-                    maxWidth: 820, center: false),
+                child: _selecting(scroller([titles(large: true), const SizedBox(height: 20)], const EdgeInsets.fromLTRB(16, 4, 20, 20),
+                    maxWidth: 820, center: false)),
               ),
             ]),
           ),
@@ -350,7 +356,7 @@ class _DetailScreenState extends State<DetailScreen> {
                   ),
                 ),
               ),
-        body: scroller(
+        body: _selecting(scroller(
           [
                 if (style == 'side')
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -371,7 +377,7 @@ class _DetailScreenState extends State<DetailScreen> {
           ],
           const EdgeInsets.fromLTRB(16, 4, 16, 16),
           maxWidth: 760,
-        ),
+        )),
       );
     });
   }
@@ -504,7 +510,7 @@ class _DetailScreenState extends State<DetailScreen> {
                   left: padding.left + (center ? spare / 2 : 0), right: padding.right + (center ? spare / 2 : spare), bottom: padding.bottom + under),
               sliver: SliverMainAxisGroup(slivers: [
                 SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...head, ...infoTop])),
-                if (g.isSeries) ChapterList(g),
+                if (g.isSeries) ChapterList(g, selection: _sel),
                 SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: infoBottom)),
               ]),
             ),
@@ -546,14 +552,14 @@ class _DetailScreenState extends State<DetailScreen> {
                       ]),
                     ),
                   ),
-                  Expanded(child: info(const [], padding: const EdgeInsets.all(28), maxWidth: 860, center: false)),
+                  Expanded(child: _selecting(info(const [], padding: const EdgeInsets.all(28), maxWidth: 860, center: false))),
                 ])
-              : info([
+              : _selecting(info([
                   Center(child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 340), child: coverImg)),
                   const SizedBox(height: 16),
                   Wrap(spacing: 8, runSpacing: 8, children: buttons),
                   const SizedBox(height: 16),
-                ], padding: const EdgeInsets.all(16)),
+                ], padding: const EdgeInsets.all(16))),
         ),
       ),
     );

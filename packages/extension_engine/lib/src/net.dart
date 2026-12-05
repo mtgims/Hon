@@ -20,7 +20,11 @@ class RateLimit {
 
   /// Only requests whose URL path matches count; null counts the whole host.
   final RegExp? path;
-  const RateLimit(this.host, this.requests, this.per, {this.path});
+
+  /// true: only while the user is signed in; false: only while not; null: always. For sites
+  /// that allow more requests with an account or key.
+  final bool? signedIn;
+  const RateLimit(this.host, this.requests, this.per, {this.path, this.signedIn});
 
   bool covers(String h) => h == host || h.endsWith('.$host');
 
@@ -29,8 +33,8 @@ class RateLimit {
   static RateLimit? fromJson(Object? j) {
     if (j is! Map) return null;
     final host = '${j['host'] ?? ''}'.toLowerCase();
-    final n = j['requests'], s = j['seconds'], p = j['path'];
-    if (host.isEmpty || n is! num || s is! num || n <= 0 || s <= 0) return null;
+    final n = j['requests'], s = j['seconds'], p = j['path'], signedIn = j['signedIn'];
+    if (host.isEmpty || n is! num || s is! num || n <= 0 || s <= 0 || (signedIn != null && signedIn is! bool)) return null;
     RegExp? path;
     if (p != null) {
       if (p is! String || p.isEmpty) return null;
@@ -40,11 +44,16 @@ class RateLimit {
         return null;
       }
     }
-    return RateLimit(host, n.toInt(), Duration(milliseconds: (s * 1000).round()), path: path);
+    return RateLimit(host, n.toInt(), Duration(milliseconds: (s * 1000).round()), path: path, signedIn: signedIn as bool?);
   }
 
-  Map<String, Object?> toJson() =>
-      {'host': host, 'requests': requests, 'seconds': per.inMilliseconds / 1000, if (path != null) 'path': path!.pattern};
+  Map<String, Object?> toJson() => {
+        'host': host,
+        'requests': requests,
+        'seconds': per.inMilliseconds / 1000,
+        if (path != null) 'path': path!.pattern,
+        if (signedIn != null) 'signedIn': signedIn,
+      };
 }
 
 /// Settings for the network side, sent to the worker isolate.
@@ -106,7 +115,11 @@ class NetSetup {
 
   /// User-Agents by host, from passed browser checks (see [Extension.agents]).
   final Map<String, String> agents;
-  NetSetup(this.config, this.cookies, this.credentials, {this.agents = const {}});
+
+  /// Hosts (and subdomains) `host.fetch` may reach, redirects included: the manifest's `hosts`
+  /// and `fetchHosts`.
+  final List<String> reach;
+  NetSetup(this.config, this.cookies, this.credentials, {this.agents = const {}, this.reach = const []});
 }
 
 /// Whether [res] is Cloudflare's browser check rather than the page: what a browser shows as
@@ -136,10 +149,12 @@ class NetHost extends JsLocalHost {
   final _hosts = <String, _HostQueue>{};
   final _windows = <int, _Window>{};
   final Map<String, String> _agents;
+  final List<String> _reach;
   int _nextPage = 1;
 
   NetHost(NetSetup setup)
       : config = setup.config,
+        _reach = setup.reach,
         creds = setup.credentials,
         _agents = {...setup.agents},
         _jar = CookieJar.fromJson(setup.cookies),
@@ -160,7 +175,7 @@ class NetHost extends JsLocalHost {
   @override
   void close() => _client.close(force: true);
 
-  static const _ops = {'fetch', 'body', 'json', 'select', 'sleep', 'release', 'cookieGet', 'cookieSet', 'cookieClear', 'checkPassed'};
+  static const _ops = {'fetch', 'body', 'bytes', 'json', 'select', 'sleep', 'release', 'cookieGet', 'cookieSet', 'cookieClear', 'checkPassed'};
 
   @override
   bool handles(String op) => _ops.contains(op) || cryptoOps.contains(op);
@@ -173,6 +188,10 @@ class NetHost extends JsLocalHost {
         return fetch('${args[0]}', (args.elementAtOrNull(1) as Map?) ?? const {});
       case 'body':
         return _page(args[0]).text;
+      case 'bytes':
+        final b = _page(args[0]).bytes ??
+            (throw JsHostError('secretHost', 'This response holds a secret, so only its text (with the secret hidden) is available'));
+        return encodeBytes(b, args.elementAtOrNull(1) ?? 'bytes');
       case 'json':
         try {
           return jsonDecode(_page(args[0]).text);
@@ -241,6 +260,7 @@ class NetHost extends JsLocalHost {
     if (target == null || !(target.isScheme('http') || target.isScheme('https')) || target.host.isEmpty) {
       throw JsHostError('badUrl', 'Only http and https links can be fetched: $url');
     }
+    _checkReach(target);
     var inHead = false, inBody = false;
     String fill(String s, {bool body = false, bool encode = false}) {
       if (!creds.mentions(s)) return s;
@@ -284,6 +304,7 @@ class NetHost extends JsLocalHost {
       if (follow && const {301, 302, 303, 307, 308}.contains(res.statusCode) && location != null && hops < 10) {
         await res.drain<void>().catchError((_) {});
         uri = uri.resolve(location);
+        _checkReach(uri);
         if (!scriptAgent) headers['user-agent'] = agentFor(uri.host);
         if ((res.statusCode == 303 && method != 'HEAD') || ((res.statusCode == 301 || res.statusCode == 302) && method == 'POST')) {
           method = 'GET';
@@ -301,7 +322,8 @@ class NetHost extends JsLocalHost {
       final bytes = await _readBody(res, timeout);
       final secrets = _secretValues();
       final text = _decode(bytes, res.headers.contentType);
-      final id = _keep(_Page(creds.mask(text, secrets)));
+      final masked = creds.mask(text, secrets);
+      final id = _keep(_Page(masked, masked == text ? bytes : null));
       return {
         'status': res.statusCode,
         if (isBrowserCheck(res.statusCode, res.headers, text)) 'check': true,
@@ -313,6 +335,15 @@ class NetHost extends JsLocalHost {
         'page': id,
       };
     }
+  }
+
+  void _checkReach(Uri uri) {
+    if (Credentials.listed(_reach, uri.host)) return;
+    throw JsHostError(
+        'hostNotListed',
+        _reach.isEmpty
+            ? 'This extension lists no hosts, so it cannot fetch $uri (add it to manifest.hosts or manifest.fetchHosts)'
+            : '${uri.host} is not one of this extension\'s hosts (${_reach.join(', ')}); add it to manifest.hosts or manifest.fetchHosts');
   }
 
   JsHostError _refused(Uri uri) => JsHostError(
@@ -394,7 +425,7 @@ class NetHost extends JsLocalHost {
     }
   }
 
-  Future<List<int>> _readBody(HttpClientResponse res, Duration timeout) async {
+  Future<Uint8List> _readBody(HttpClientResponse res, Duration timeout) async {
     final out = BytesBuilder(copy: false);
     try {
       await for (final chunk in res.timeout(timeout)) {
@@ -564,8 +595,11 @@ class NetHost extends JsLocalHost {
 
 class _Page {
   final String text;
+
+  /// The body as it came, unless a secret had to be masked out of it.
+  final Uint8List? bytes;
   dom.Document? _doc;
-  _Page(this.text);
+  _Page(this.text, [this.bytes]);
   dom.Document get doc => _doc ??= html_parser.parse(text);
 }
 

@@ -28,9 +28,12 @@ class Credentials {
   String placeholder(int i) => '__secret_${nonce}_${i}__';
   String cookiePlaceholder(int i) => '__secret_${nonce}_c${i}__';
 
-  bool covers(String host) {
+  bool covers(String host) => listed(hosts, host);
+
+  /// Whether [host] is one of [list] or a subdomain of one.
+  static bool listed(List<String> list, String host) {
     final h = host.toLowerCase();
-    return hosts.any((d) => h == d || (!_isIp(h) && h.endsWith('.$d')));
+    return list.any((d) => h == d || (!_isIp(h) && h.endsWith('.$d')));
   }
 
   /// Whether a request to [uri] may carry secrets.

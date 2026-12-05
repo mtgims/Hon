@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass;
+import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass, BrowserRun;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
@@ -20,7 +21,7 @@ Future<Map<String, List<Map<String, Object?>>>?> Function(Uri start)? fakeWebLog
 
 /// Replaces the browser check page in tests.
 @visibleForTesting
-Future<BrowserCheckPass?> Function(Uri url)? fakeBrowserCheck;
+Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? fakeBrowserCheck;
 
 /// Whether this device can show a sign-in page inside Hon. Linux and Windows
 /// have no web view that can read cookies, so they paste them instead.
@@ -55,14 +56,106 @@ Future<Map<String, List<Map<String, Object?>>>?> webLogin(BuildContext context,
 /// The cookies a browser check leaves (Cloudflare's, DDoS-Guard's).
 const _checkCookies = ['cf_clearance', '__ddg2_', '__ddg1_'];
 
-/// Opens [url] for the user to pass the site's browser check (Cloudflare's "Just a moment…"),
-/// and returns the cookies it left with the web view's User-Agent; null if they backed out.
-Future<BrowserCheckPass?> browserCheck(BuildContext context, {required String name, required Uri url}) async {
-  if (fakeBrowserCheck != null) return fakeBrowserCheck!(url);
+/// Opens [url] for the user to pass the site's browser check (Cloudflare's "Just a moment…",
+/// or the site's own, done once one of [cookies] is set), and returns the cookies it left with
+/// the web view's User-Agent; null if they backed out.
+Future<BrowserCheckPass?> browserCheck(BuildContext context, {required String name, required Uri url, List<String> cookies = const []}) async {
+  if (fakeBrowserCheck != null) return fakeBrowserCheck!(url, cookies);
+  final needed = cookies.isEmpty ? _checkCookies : cookies;
   final got = await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<_Got>(
-      builder: (_) => _WebLoginPage(name: name, start: url, hosts: [url.host], needed: _checkCookies, check: true)));
+      builder: (_) => _WebLoginPage(name: name, start: url, hosts: [url.host], needed: needed, check: true)));
   if (got == null || got.userAgent == null) return null;
   return (cookies: [for (final l in got.cookies.values) ...l], userAgent: got.userAgent!);
+}
+
+/// Replaces the hidden page in tests.
+@visibleForTesting
+Future<String?> Function(BrowserRun run)? fakeBrowserRun;
+
+/// Runs `host.browser.run`: opens the page where the user doesn't see it and evaluates the
+/// expression every quarter second until it gives a value, which comes back as JSON text.
+Future<String?> browserRun(BrowserRun run) async {
+  if (fakeBrowserRun != null) return fakeBrowserRun!(run);
+  final js = '(function(){try{var v=(${run.expression});'
+      'return v===undefined||v===null?null:JSON.stringify(v);}catch(e){return null;}})()';
+  final page = Platform.isAndroid ? _AndroidHidden() : _AppleHidden();
+  await page.open(run.url, run.html);
+  try {
+    final until = DateTime.now().add(run.timeout);
+    while (DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      final v = await page.eval(js);
+      if (v != null) return v;
+    }
+    return null;
+  } finally {
+    await page.close();
+  }
+}
+
+abstract class _Hidden {
+  Future<void> open(Uri url, String? html);
+
+  /// What the wrapped expression returned: JSON text, or null.
+  Future<String?> eval(String js);
+  Future<void> close();
+}
+
+class _AndroidHidden implements _Hidden {
+  static const _ch = MethodChannel('hon/hidden-web');
+  int? _id;
+
+  @override
+  Future<void> open(Uri url, String? html) async => _id = await _ch.invokeMethod<int>('open', {'url': '$url', 'html': html});
+
+  @override
+  Future<String?> eval(String js) async {
+    // Android hands back the value as JSON, so a string comes quoted.
+    final raw = await _ch.invokeMethod<String>('eval', {'id': _id, 'js': js});
+    if (raw == null) return null;
+    try {
+      final v = jsonDecode(raw);
+      return v is String ? v : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    if (_id != null) await _ch.invokeMethod('close', {'id': _id});
+  }
+}
+
+class _AppleHidden implements _Hidden {
+  final _web = PlatformWebViewController(const PlatformWebViewControllerCreationParams());
+
+  @override
+  Future<void> open(Uri url, String? html) async {
+    await _web.setJavaScriptMode(JavaScriptMode.unrestricted);
+    if (html != null) {
+      await _web.loadHtmlString(html, baseUrl: '$url');
+    } else {
+      await _web.loadRequest(LoadRequestParams(uri: url));
+    }
+  }
+
+  @override
+  Future<String?> eval(String js) async {
+    try {
+      final v = await _web.runJavaScriptReturningResult(js);
+      return v is String ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    try {
+      await _web.loadHtmlString('<html></html>');
+    } catch (_) {}
+  }
 }
 
 typedef _Got = ({Map<String, List<Map<String, Object?>>> cookies, String? userAgent});
