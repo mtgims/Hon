@@ -247,18 +247,16 @@ class _SearchScreenState extends State<SearchScreen> {
             SearchBox('Keywords, gallery code or link',
                 controller: text, focus: focus, width: 460, onSubmitted: (_) => _go(),
                 suffix: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close, size: 16), onPressed: _clear)),
-            SegmentedButton<String>(
-              showSelectedIcon: false,
-              segments: [for (final x in app.sources.values) ButtonSegment(value: x.id, label: Text(x.name))],
-              selected: {tab.source},
-              onSelectionChanged: (v) {
-                setState(() {
-                  tab.source = lastSource = v.first;
-                  formGen++;
-                });
-                if (ran) _go();
-              },
-            ),
+            MenuButton(Icons.public, 'Site', label: app.sources[tab.source]?.name ?? tab.source, () => [
+                  for (final x in app.sources.values)
+                    MenuAct(x.name, () {
+                      setState(() {
+                        tab.source = lastSource = x.id;
+                        formGen++;
+                      });
+                      if (ran) _go();
+                    }, checked: x.id == tab.source),
+                ]),
             if (desk) FilledButton(onPressed: _go, child: const Text('Search')),
           ]),
           if (q.include.isNotEmpty || q.exclude.isNotEmpty)
@@ -571,7 +569,7 @@ class _QueryEditorState extends State<QueryEditor> {
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.border))),
             child: Row(children: [
               Expanded(
-                  child: Text(widget.withName ? 'Edit tab' : 'Search filters',
+                  child: Text(widget.withName ? 'Edit tab' : 'Filters for ${app.sources[t.source]?.name ?? t.source}',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
               TextButton(
                   onPressed: () => setState(() {
@@ -585,7 +583,8 @@ class _QueryEditorState extends State<QueryEditor> {
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
-              child: QueryForm(t, key: ValueKey(gen), showName: widget.withName, onChanged: () => setState(() {})),
+              // From Search, the source is the one picked there.
+              child: QueryForm(t, key: ValueKey(gen), showName: widget.withName, showSource: widget.withName, onChanged: () => setState(() {})),
             ),
           ),
           Container(
@@ -659,11 +658,11 @@ class _QueryFormState extends State<QueryForm> {
       ],
       if (widget.showSource) ...[
         _label('Source'),
-        SegmentedButton<String>(
-          showSelectedIcon: false,
-          segments: [for (final s in app.sources.values) ButtonSegment(value: s.id, label: Text(s.name))],
-          selected: {t.source},
-          onSelectionChanged: (s) => _set(() => t.source = s.first),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: MenuButton(Icons.public, 'Source', label: src?.name ?? t.source, pill: true, () => [
+                for (final s in app.sources.values) MenuAct(s.name, () => _set(() => t.source = s.id), checked: s.id == t.source),
+              ]),
         ),
       ],
       if (widget.showText) ...[

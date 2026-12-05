@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' show max;
 
@@ -78,6 +79,12 @@ class ChapterSource extends Source {
   Uri webUrl(Gallery g) => Uri.parse('http://127.0.0.1:9/');
   @override
   Gallery? parseLink(String text) => null;
+}
+
+class NamedSource extends ChapterSource {
+  @override
+  final String id, name;
+  NamedSource(this.id, this.name);
 }
 
 class SlowSource extends ChapterSource {
@@ -175,6 +182,86 @@ void main() {
     expect(calls, contains('SystemNavigator.pop'));
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets("back from a chapter's reader returns to the series' page in Search", (t) async {
+    await start(t);
+    app.sources['ch'] = ChapterSource();
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    nav.go('search');
+    await t.pumpAndSettle();
+    nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(ChapterSource.series)));
+    await settle(t);
+    await t.scrollUntilVisible(find.text('Chapter 1'), 200, scrollable: find.byType(Scrollable).last);
+    await t.tap(find.text('Chapter 1'));
+    await settle(t);
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    // Turned sideways and back while reading.
+    t.view.physicalSize = const Size(834, 375);
+    await settle(t);
+    t.view.physicalSize = const Size(375, 834);
+    await settle(t);
+    // Android's predictive back: start, then commit.
+    Future<void> gesture(String method, [Object? args]) => t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/backgesture', const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)), (_) {});
+    await gesture('startBackGesture', {'touchOffset': [10.0, 400.0], 'progress': 0.0, 'swipeEdge': 0});
+    await t.pump();
+    await gesture('commitBackGesture');
+    await settle(t);
+    expect(find.byType(ReaderScreen), findsNothing);
+    expect(find.byType(DetailScreen), findsOneWidget, reason: "the series' page is still there");
+    expect(nav.current, 'search');
+
+    // Read straight from a card: the series' page opens under the reader.
+    nav.keys['search']!.currentState!.pop();
+    await settle(t);
+    expect(find.byType(DetailScreen), findsNothing);
+    unawaited(continueSeries(nav.keys['search']!.currentContext!, ChapterSource.series));
+    await settle(t);
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await settle(t);
+    expect(find.byType(ReaderScreen), findsNothing);
+    expect(find.byType(DetailScreen), findsOneWidget, reason: 'Back leads to the chapters');
+    await t.binding.handlePopRoute();
+    await settle(t);
+    expect(find.byType(DetailScreen), findsNothing);
+    expect(nav.current, 'search');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final style in ['material', 'ios']) {
+    testWidgets('$style: search filters are for the source picked; a tab picks its source from one menu', (t) async {
+      await start(t);
+      app.settings.set('ui.style', style);
+      app.sources['ch'] = ChapterSource();
+      for (final (i, n) in ['One site with a long name', 'Another long-named site', 'A third site'].indexed) {
+        app.sources['s$i'] = NamedSource('s$i', n);
+      }
+      await t.pumpWidget(MaterialApp(home: Builder(builder: (c) => Scaffold(body: Column(children: [
+            TextButton(onPressed: () => editQuery(c, FeedTab('', 'ch', SearchQuery())), child: const Text('filters')),
+            TextButton(onPressed: () => editQuery(c, FeedTab('Tab', 'ch', SearchQuery()), withName: true), child: const Text('tab')),
+          ])))));
+      await t.tap(find.text('filters'));
+      await settle(t);
+      expect(t.takeException(), isNull);
+      expect(find.text('Filters for Chapters'), findsOneWidget);
+      expect(find.text('Source'), findsNothing, reason: 'Search already picked it');
+      await t.tap(find.byTooltip('Close'));
+      await settle(t);
+
+      await t.tap(find.text('tab'));
+      await settle(t);
+      expect(t.takeException(), isNull);
+      expect(find.text('Source'), findsOneWidget);
+      expect(find.byType(SegmentedButton<String>), findsNothing);
+      await t.tap(find.byTooltip('Source'));
+      await settle(t);
+      expect(find.text('Another long-named site'), findsOneWidget, reason: 'every source in the menu');
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('covers: long-press sheet, select several, back clears, pinch resizes', (t) async {
     await start(t);

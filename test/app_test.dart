@@ -566,8 +566,12 @@ void main() {
     await t.pumpWidget(const ReaderApp());
     await t.pump();
     expect(newSearch('x').source, 'first');
-    await t.tap(find.text('Test'));
-    await t.pump();
+    // One menu for the sources, however many there are.
+    await t.tap(find.byTooltip('Site'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Test').last);
+    await t.pumpAndSettle();
+    expect(find.text('Test'), findsOneWidget, reason: 'the menu shows the source picked');
     final form = find.byType(QueryForm);
     await t.enterText(find.descendant(of: form, matching: find.widgetWithText(TextFormField, 'From')), '25');
     expect(asked, isEmpty);

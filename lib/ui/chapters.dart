@@ -6,6 +6,7 @@ import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import 'desktop.dart';
+import 'detail_screen.dart';
 import 'gallery_card.dart';
 import 'widgets.dart';
 
@@ -173,6 +174,11 @@ Future<void> continueSeries(BuildContext context, Gallery series) async {
   final at = continueAt(chaptersOf(s));
   if (!context.mounted) return;
   if (at == null) return toast(context, 'No chapter to read');
+  // Read from a card or a list: open the series' page under the reader, so Back leads to its
+  // chapters rather than to where the card was.
+  if (context.findAncestorWidgetOfExactType<DetailScreen>()?.gallery.key != s.key) {
+    openDetail(context, series, item: app.library.byKey[series.key]);
+  }
   await openChapter(context, s, at.entry, page: at.page);
 }
 
