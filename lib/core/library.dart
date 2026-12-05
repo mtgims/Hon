@@ -8,19 +8,25 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'naming.dart';
 
 const imageExts = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'};
 bool isImage(String path) => imageExts.contains(p.extension(path).toLowerCase());
+
+/// A series folder's cover image (cover.jpg, cover.png...), not a page.
+bool isSeriesArt(String path) => isImage(path) && p.basenameWithoutExtension(path).toLowerCase() == 'cover';
 
 class LibraryItem {
   final Gallery gallery;
   final String path; // folder or .cbz/.zip
   final DateTime added;
   final ZipPage? first; // an archive's page 1, found while scanning
+  final File? art; // a series' own cover, saved in its folder
+
 
   /// A series' saved chapters, in reading order; empty for anything else.
   final List<LibraryItem> chapters;
-  LibraryItem(this.gallery, this.path, this.added, {this.first, this.chapters = const []});
+  LibraryItem(this.gallery, this.path, this.added, {this.first, this.art, this.chapters = const []});
   bool get isArchive => FileSystemEntity.isFileSync(path);
   bool get isSeries => gallery.isSeries;
   bool get managed => gallery.source != 'local';
@@ -147,7 +153,7 @@ class Library extends ChangeNotifier {
   /// The series a folder's info.json describes, if it is one.
   Future<Gallery?> _seriesInfo(List<FileSystemEntity> entries) async {
     final info = entries.whereType<File>().where((e) => p.basename(e.path) == 'info.json').firstOrNull;
-    if (info == null || entries.any((e) => e is File && isImage(e.path))) return null;
+    if (info == null || entries.any((e) => e is File && isImage(e.path) && !isSeriesArt(e.path))) return null;
     try {
       final g = Gallery.fromJson(jsonDecode(await info.readAsString()) as Map<String, dynamic>);
       return g.isSeries ? g : null;
@@ -171,11 +177,13 @@ class Library extends ChangeNotifier {
       }
     }
     sortChapters(chapters, g);
-    var added = (await d.stat()).modified;
+    // By its chapters: saving the cover later must not make it look newly added.
+    var added = chapters.isEmpty ? (await d.stat()).modified : chapters.first.added;
     for (final c in chapters) {
       if (c.added.isAfter(added)) added = c.added;
     }
-    return LibraryItem(g, d.path, added, chapters: chapters);
+    final art = entries.whereType<File>().where((e) => isSeriesArt(e.path)).firstOrNull;
+    return LibraryItem(g, d.path, added, art: art, chapters: chapters);
   }
 
   Future<LibraryItem> _item(String path, File info, String name, int pages, FileSystemEntity e, {ZipPage? first}) async {
@@ -263,13 +271,29 @@ class Library extends ChangeNotifier {
   }
 
   /// Page 1. For an archive it was found while scanning, so nothing is opened again.
-  /// A series shows its first saved chapter's.
+  /// A series shows its own cover, or else its first saved chapter's.
   Future<LocalPage?> cover(LibraryItem it) async {
+    if (it.art case final art?) return FilePage(art);
     if (it.isSeries) return it.chapters.isEmpty ? null : cover(it.chapters.first);
     if (!it.isArchive) return (await pages(it)).firstOrNull;
     final old = File('${it.path}.cover');
     if (await old.exists()) return FilePage(old);
     return it.first;
+  }
+
+  /// Saves [bytes] as the cover of the series in [folder], unless it has one. Returns whether it wrote it.
+  Future<bool> saveArt(String folder, List<int> bytes, String url) async {
+    final ext = imageExt(bytes, url);
+    if (ext.isEmpty) return false;
+    final dir = Directory(folder);
+    if (!await dir.exists()) return false;
+    await for (final e in dir.list(followLinks: false)) {
+      if (e is File && isSeriesArt(e.path)) return false;
+    }
+    final tmp = File(p.join(folder, 'cover.part'));
+    await tmp.writeAsBytes(bytes, flush: true);
+    await tmp.rename(p.join(folder, 'cover.$ext'));
+    return true;
   }
 
   Future<void> delete(LibraryItem it) async {
@@ -293,6 +317,7 @@ class Library extends ChangeNotifier {
       }
       final info = File(p.join(it.path, 'info.json'));
       if (await info.exists()) await info.delete();
+      if (it.art case final art? when await art.exists()) await art.delete();
       if (await Directory(it.path).list().isEmpty) await Directory(it.path).delete();
     } else if (it.isArchive) {
       for (final f in [it.path, '${it.path}.json', '${it.path}.cover']) {

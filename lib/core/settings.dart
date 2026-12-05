@@ -185,6 +185,8 @@ const options = <Opt>[
   Opt('dl.retries', 'Downloads', 'Retries per page', SType.slider, 3.0, min: 0, max: 10, divisions: 10),
   Opt('dl.original', 'Downloads', 'Original images', SType.toggle, false,
       help: 'When the source offers them. Some sites need an account or count them against a quota'),
+  Opt('dl.seriesCover', 'Downloads', "Save a series' cover", SType.toggle, true,
+      help: "The site's cover, as cover.jpg in the series folder. Off: series without one show their first chapter's first page"),
   Opt('dl.autoResume', 'Downloads', 'Resume unfinished downloads on start', SType.toggle, true),
   Opt('dl.listFirst', 'Downloads', 'Find every favorite before downloading', SType.toggle, true,
       help: 'Faster in total: downloads don\'t compete with the list for the site\'s request limit. Off: downloads start as favorites are found'),

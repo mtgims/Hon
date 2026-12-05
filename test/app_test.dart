@@ -76,6 +76,17 @@ class SeriesSource extends FakeSource {
       Uri.parse('http://127.0.0.1:$port/${g.id}-${g.chapter}/$i.png');
 }
 
+/// A series with its own cover on the site.
+class CoveredSeriesSource extends SeriesSource {
+  CoveredSeriesSource(super.port);
+  @override
+  Future<Gallery> detail(Gallery g) async {
+    final d = await super.detail(g);
+    if (d.isSeries) d.thumb = 'http://127.0.0.1:$port/s1/cover.png';
+    return d;
+  }
+}
+
 /// A series whose details wait for [gate], as a site's rate limit makes them wait.
 class HeldSeriesSource extends SeriesSource {
   HeldSeriesSource(super.port);
@@ -336,6 +347,38 @@ void main() {
         expect(home.existsSync(), isFalse);
       });
     }
+
+    test("a series keeps the site's cover in its folder, not its first page", () async {
+      final a = await fresh();
+      a.sources['fake'] = CoveredSeriesSource(server.port);
+      a.settings.set('dl.folder', '{title} [{id}]');
+      a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series'));
+      await settle(a);
+      final home = Directory('${a.library.root()}/Series [s1]');
+      expect(home.listSync().map((e) => p.basename(e.path)).toSet(), {'info.json', 'cover.png', '001 Chapter 1', '002 The middle'});
+      final series = a.library.items.single;
+      expect((series.isSeries, series.chapters.length), (true, 2), reason: 'the cover is not a page, so the folder stays a series');
+      expect((await a.library.cover(series) as FilePage).file.path, endsWith('cover.png'));
+      expect((await a.library.cover(series.chapters.first) as FilePage).file.path, isNot(endsWith('cover.png')));
+
+      for (final c in [...series.chapters]) {
+        await a.library.delete(c);
+      }
+      expect(home.existsSync(), isFalse, reason: 'the cover goes with the last chapter');
+    });
+
+    test('without saved covers a series shows its first page', () async {
+      final a = await fresh();
+      a.sources['fake'] = CoveredSeriesSource(server.port);
+      a.settings
+        ..set('dl.folder', '{title} [{id}]')
+        ..set('dl.seriesCover', false);
+      a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series'));
+      await settle(a);
+      final series = a.library.items.single;
+      expect(series.art, isNull);
+      expect((await a.library.cover(series) as FilePage).file.path, contains('001 Chapter 1'));
+    });
 
     test('a series folder never takes another gallery\'s folder', () async {
       final a = await fresh();

@@ -241,7 +241,10 @@ class Downloads extends ChangeNotifier {
       if (failure != null) throw failure!;
       check();
       await info.writeAsString(g.encode());
-      if (series != null) await File(p.join(dir.parent.path, 'info.json')).writeAsString(series.encode());
+      if (series != null) {
+        await File(p.join(dir.parent.path, 'info.json')).writeAsString(series.encode());
+        await _seriesArt(series, dir.parent.path, check);
+      }
       await marker.delete();
       if (settings.s('dl.format') == 'cbz') await _toCbz(dir, g);
       // Scan before marking it done: add() and the UI assume a done task is in
@@ -257,6 +260,21 @@ class Downloads extends ChangeNotifier {
           ..status = DlStatus.failed
           ..error = '$e';
       }
+    }
+  }
+
+  /// The site's cover for a series, kept in its folder. A missing one never fails the chapter.
+  Future<void> _seriesArt(Gallery series, String folder, void Function() check) async {
+    if (series.thumb.isEmpty || !settings.b('dl.seriesCover')) return;
+    try {
+      final r = await net.get(Uri.parse(series.thumb));
+      if (r.status >= 400 || r.bytes.isEmpty) return;
+      check();
+      await library.saveArt(folder, r.bytes, series.thumb);
+    } on _Stopped {
+      rethrow;
+    } on Exception {
+      // Covers are a nicety; the chapter is what was asked for.
     }
   }
 

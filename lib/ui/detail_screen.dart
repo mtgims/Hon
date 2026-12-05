@@ -64,6 +64,19 @@ class _DetailScreenState extends State<DetailScreen> {
     if (TickerMode.valuesOf(context).enabled && (ModalRoute.of(context)?.isCurrent ?? true)) _load();
   }
 
+  /// Series saved before covers were kept get theirs when opened.
+  Future<void> _saveArt(Gallery d) async {
+    final it = item;
+    if (it == null || !it.isSeries || it.art != null || d.thumb.isEmpty || !app.settings.b('dl.seriesCover')) return;
+    try {
+      final bytes = await app.images.get(d.thumb, (_) async => Uri.parse(d.thumb));
+      if (!app.library.items.contains(it)) return; // deleted meanwhile
+      if (await app.library.saveArt(it.path, bytes, d.thumb)) await app.library.scan();
+    } on Exception {
+      // The first page stays the cover.
+    }
+  }
+
   Future<void> _load() async {
     if (src == null) return;
     setState(() {
@@ -79,6 +92,7 @@ class _DetailScreenState extends State<DetailScreen> {
         loading = false;
         favorite = src!.isFavorite(g);
       });
+      _saveArt(d);
     } catch (e) {
       if (mounted) {
         setState(() {
