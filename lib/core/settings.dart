@@ -108,7 +108,7 @@ const options = <Opt>[
   Opt('grid.badgeSource', 'Gallery grid', 'Show source', SType.toggle, false),
   Opt('grid.badgeRating', 'Gallery grid', 'Show rating / favorites', SType.toggle, false),
   Opt('grid.badgeUnread', 'Gallery grid', 'Show unread chapters in the library', SType.toggle, true,
-      help: 'On series: how many chapters you have not read'),
+      help: 'On series, in place of the chapter count while some are left to read'),
   Opt('grid.badgeLibrary', 'Gallery grid', 'Mark titles in your library', SType.toggle, true),
   Opt('grid.badgeSaved', 'Gallery grid', 'Mark downloaded galleries', SType.toggle, true),
   Opt('grid.hideSaved', 'Gallery grid', 'Hide already downloaded while browsing', SType.toggle, false),

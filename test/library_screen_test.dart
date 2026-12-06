@@ -223,4 +223,20 @@ void main() {
     expect(find.byType(ChoiceChip), findsNothing, reason: 'the sidebar has them');
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('a series shows one chapter count: unread while there are some, else the total', (t) async {
+    await start(t);
+    final alpha = series('1', 'Alpha');
+    app.shelf.add(alpha);
+    await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
+    await t.pumpAndSettle();
+    expect(find.text('3'), findsOneWidget);
+    expect(find.text('3 ch'), findsNothing);
+
+    app.history.markRead([for (final c in alpha.chapters) alpha.chapterOf(c)]);
+    await t.pumpAndSettle();
+    expect(find.text('3'), findsNothing);
+    expect(find.text('3 ch'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
 }

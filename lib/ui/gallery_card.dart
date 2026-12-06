@@ -351,14 +351,16 @@ class _GalleryCardState extends State<GalleryCard> {
       final b = s.d('bl.blur');
       cover = ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover));
     }
+    final unread = s.b('grid.badgeUnread') && g.isSeries && (widget.unread ?? 0) > 0;
     final badges = <Widget>[
-      if (s.b('grid.badgeUnread') && g.isSeries && (widget.unread ?? 0) > 0) _badge('${widget.unread}', color: p.s.primary, ink: p.s.onPrimary),
+      if (unread) _badge('${widget.unread}', color: p.s.primary, ink: p.s.onPrimary),
       if (s.b('grid.badgeLibrary') && widget.where != 'library')
         ListenableBuilder(
             listenable: app.shelf,
             builder: (_, _) => app.shelf.contains(g) ? _badge('', icon: Icons.bookmark) : const SizedBox.shrink()),
       if (s.b('grid.badgeSaved') && saved) _badge('', icon: Icons.download_done),
-      if (s.b('grid.badgePages') && g.isSeries) _badge(_chapterCount(g))
+      // One chapter count: what is left to read, else how many there are.
+      if (s.b('grid.badgePages') && g.isSeries && !unread) _badge(_chapterCount(g))
       else if (s.b('grid.badgePages') && g.pages > 0) _badge('${g.pages}p'),
       if (s.b('grid.badgeLang') && g.language.isNotEmpty) _badge(g.language),
       if (s.b('grid.badgeSource')) _badge(app.sources[g.source]?.name ?? 'Local'),
