@@ -376,7 +376,7 @@ class _DetailScreenState extends State<DetailScreen> {
           [
                 if (style == 'side')
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    ConstrainedBox(constraints: const BoxConstraints(maxWidth: 124, maxHeight: 200), child: cover),
+                    SizedBox(width: 124, child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 200), child: cover)),
                     const SizedBox(width: 14),
                     Expanded(child: titles()),
                   ])
@@ -407,12 +407,26 @@ class _DetailScreenState extends State<DetailScreen> {
     final desk = isDesktop(context);
     final progress = app.history.entries[g.key]?.page ?? 0;
     final it = item;
-    Widget sized(ImageProvider i) => LayoutBuilder(builder: (context, box) {
+    // Until the cover arrives, a box of a usual cover's shape holds its place, so the title
+    // beside it and everything below don't move when it does.
+    Widget coverSpace(BoxConstraints box, {bool remote = true}) {
+      final w = box.maxWidth.isFinite ? box.maxWidth : 200.0, h = w * 1.42;
+      // The card's smaller cover, already loaded, stands in until the site's full one arrives.
+      final small = widget.gallery.thumb;
+      return Container(
+          width: w,
+          height: box.maxHeight.isFinite ? min(h, box.maxHeight) : h,
+          color: p.raised,
+          child: !remote || small.isEmpty || small == g.thumb ? null : Image(image: AppImage.url(small), fit: BoxFit.cover, gaplessPlayback: true));
+    }
+
+    Widget sized(ImageProvider i, {bool remote = true}) => LayoutBuilder(builder: (context, box) {
           final w = box.maxWidth.isFinite ? box.maxWidth : 400.0;
           return Image(
               image: BoxImage.of(context, i, Size(w, box.maxHeight.isFinite ? box.maxHeight : w * 2), BoxFit.contain),
               fit: BoxFit.contain,
               filterQuality: FilterQuality.medium,
+              frameBuilder: (_, child, frame, sync) => frame != null || sync ? child : coverSpace(box, remote: remote),
               errorBuilder: (_, _, _) => const SizedBox(height: 200));
         });
     final coverImg = ClipRRect(
@@ -420,7 +434,7 @@ class _DetailScreenState extends State<DetailScreen> {
       child: it != null
           ? FutureBuilder<LocalPage?>(
               future: app.library.cover(it),
-              builder: (_, f) => f.data == null ? const SizedBox(height: 200) : sized(pageImage(f.data!)))
+              builder: (_, f) => f.data == null ? LayoutBuilder(builder: (_, box) => coverSpace(box, remote: false)) : sized(pageImage(f.data!), remote: false))
           : g.thumb.isEmpty
               ? Container(height: 200, color: p.raised, child: const Center(child: Icon(Icons.image_outlined)))
               : sized(AppImage.url(g.thumb)),

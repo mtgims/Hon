@@ -315,7 +315,7 @@ class _SearchScreenState extends State<SearchScreen> {
         titleSpacing: 0,
         toolbarHeight: 62,
         title: Row(children: [
-          Navigator.of(context).canPop() ? const BackButton() : const SizedBox(width: 16),
+          hasPageBelow(context) ? const BackButton() : const SizedBox(width: 16),
           Expanded(
             child: TextField(
               controller: text,

@@ -1,0 +1,85 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/main.dart';
+import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/ui/search_screen.dart';
+import 'package:hon/ui/shell.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'touch_test.dart' show start, ChapterSource;
+
+void main() {
+  // The owner flung the ⋯ menu down and it stayed put: its list took the drag, so only the
+  // handle could move the sheet.
+  testWidgets('a menu sheet closes when flung down from anywhere on it', (t) async {
+    await start(t, size: const Size(412, 915));
+    app.sources['ch'] = ChapterSource();
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    nav.go('search');
+    await t.pumpAndSettle();
+    nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(ChapterSource.series)));
+    await t.pumpAndSettle();
+    for (final from in ['A long running series', 'Copy link']) {
+      for (final speed in [300.0, 3000.0]) {
+        await t.tap(find.byIcon(Icons.more_vert).last);
+        await t.pumpAndSettle();
+        final on = find.descendant(of: find.byType(BottomSheet), matching: find.text(from));
+        expect(on, findsOneWidget);
+        await t.flingFrom(t.getCenter(on), const Offset(0, 300), speed);
+        await t.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsNothing, reason: 'flung from "$from" at $speed');
+      }
+    }
+  });
+
+  // Swiping back from a series opened in Search showed a back arrow in Search's bar behind it,
+  // as if Search itself could go back.
+  testWidgets("back from a series leaves no back arrow in Search's bar", (t) async {
+    await start(t, size: const Size(412, 915));
+    app.settings.set('theme.animations', true);
+    app.sources['ch'] = ChapterSource();
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    nav.go('search');
+    await t.pumpAndSettle();
+    final arrow = find.descendant(of: find.byType(SearchScreen), matching: find.byType(BackButton));
+    expect(arrow, findsNothing);
+    nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(ChapterSource.series)));
+    await t.pumpAndSettle();
+    Future<void> gesture(String method, [Object? args]) => t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/backgesture', const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)), (_) {});
+    await gesture('startBackGesture', {'touchOffset': [10.0, 400.0], 'progress': 0.0, 'swipeEdge': 0});
+    await t.pump();
+    for (var i = 1; i <= 5; i++) {
+      await gesture('updateBackGestureProgress', {'touchOffset': [10.0 + i * 40, 400.0], 'progress': i / 10, 'swipeEdge': 0});
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.byType(SearchScreen), findsOneWidget, reason: 'seen behind the page being swiped away');
+    expect(arrow, findsNothing, reason: 'during the swipe');
+    await gesture('commitBackGesture');
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 600));
+    expect(find.byType(DetailScreen), findsNothing);
+    expect(arrow, findsNothing);
+  });
+
+  // Before its cover arrived, a gallery's title sat where the cover goes, then jumped aside.
+  testWidgets("the title beside the cover doesn't move while the cover loads", (t) async {
+    await start(t, size: const Size(412, 915));
+    app.sources['ch'] = _AsIs();
+    final g = Gallery(source: 'ch', id: 'late', title: 'Slow cover', thumb: 'http://127.0.0.1:9/never.jpg', pages: 3);
+    await t.pumpWidget(MaterialApp(home: DetailScreen(g)));
+    await t.pump(const Duration(milliseconds: 100));
+    final title = find.text('Slow cover').first;
+    expect(t.getTopLeft(title).dx, greaterThan(124 + 14), reason: 'the cover keeps its place while it loads');
+    expect(t.getSize(find.byType(Image).first).width, 124);
+  });
+}
+
+class _AsIs extends ChapterSource {
+  @override
+  Future<Gallery> detail(Gallery g) async => g;
+}

@@ -128,7 +128,7 @@ class Pane extends StatelessWidget {
   /// Which touch layout this page gets; [PaneHeader] matches it.
   String _mode(BuildContext context) {
     if (isDesktop(context)) return 'desktop';
-    final top = onBack == null && !Navigator.of(context).canPop();
+    final top = onBack == null && !hasPageBelow(context);
     if (top && isTablet(context)) return 'tablet';
     if (top && iosStyle(context)) return 'ios';
     return 'phone';
@@ -154,7 +154,7 @@ class Pane extends StatelessWidget {
     final actions = link == null || compact.isEmpty ? this.actions : [link.compact(compact), ...this.actions];
     // Tablets: a large title at the top of a section, as on iPad; pages opened
     // from it keep the compact bar with a back button.
-    if (isTablet(context) && onBack == null && !Navigator.of(context).canPop()) {
+    if (isTablet(context) && onBack == null && !hasPageBelow(context)) {
       return Scaffold(
         floatingActionButton: fab == null ? null : UncoveredBottom(child: fab!),
         body: SafeArea(
@@ -179,7 +179,7 @@ class Pane extends StatelessWidget {
         ),
       );
     }
-    if (iosStyle(context) && onBack == null && !Navigator.of(context).canPop()) {
+    if (iosStyle(context) && onBack == null && !hasPageBelow(context)) {
       // The small title is centered, so the compact icons go on the other side, as iOS bars do.
       return _LargeTitle(
           title: title,
@@ -209,7 +209,7 @@ class Pane extends StatelessWidget {
         ]),
       );
     }
-    final canPop = Navigator.of(context).canPop();
+    final canPop = hasPageBelow(context);
     return Scaffold(
       backgroundColor: p.page,
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -729,7 +729,8 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
       return SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * .78),
-          child: ListView(shrinkWrap: true, padding: const EdgeInsets.only(bottom: 8), children: [
+          // Not primary: a primary list always scrolls, so it took every drag and only the handle closed the sheet.
+          child: ListView(primary: false, shrinkWrap: true, padding: const EdgeInsets.only(bottom: 8), children: [
             if (top != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: top),
             if (quick.isNotEmpty)
               Padding(
@@ -938,6 +939,10 @@ class _NextTo extends SingleChildLayoutDelegate {
   @override
   bool shouldRelayout(_NextTo old) => old.anchor != anchor || old.pad != pad;
 }
+
+/// Whether the page at [context] has one below it to go back to. Not `Navigator.canPop`: that is
+/// also true for a page seen behind another being swiped away, which then grew a back arrow.
+bool hasPageBelow(BuildContext context) => ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
 
 /// Phones: a sheet from the bottom. Tablets: a centered card, like an iPadOS
 /// form sheet, since a bottom sheet stretched over a large screen is hard to reach.
