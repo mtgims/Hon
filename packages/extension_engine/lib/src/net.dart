@@ -178,12 +178,16 @@ class NetHost extends JsLocalHost {
 
   /// The browser's User-Agent for [host] once a check was passed there: Cloudflare ties its
   /// clearance cookie to it.
-  String agentFor(String host) {
+  String agentFor(String host) => _checkAgent(host) ?? config.userAgent;
+
+  /// The User-Agent of the browser that passed a check for [host], if one did. It goes with
+  /// every request there, even over one the script set: any other voids the pass.
+  String? _checkAgent(String host) {
     final h = host.toLowerCase();
     for (final e in _agents.entries) {
       if (h == e.key || h.endsWith('.${e.key}')) return e.value;
     }
-    return config.userAgent;
+    return null;
   }
 
   static JsLocalHost create(Object? setup) => NetHost(setup as NetSetup);
@@ -267,7 +271,13 @@ class NetHost extends JsLocalHost {
         _changed(changed);
         final ua = '${args.elementAtOrNull(2) ?? ''}';
         if (ua.isNotEmpty && !ua.contains('\n') && !ua.contains('\r')) {
-          _agents[uri.host.toLowerCase()] = ua;
+          // Also for the domain the pass cookie covers: the site's other hosts send that cookie too.
+          final h = uri.host.toLowerCase();
+          for (final c in (args.elementAtOrNull(1) as List?) ?? const []) {
+            final d = c is Map ? '${c['domain'] ?? ''}'.toLowerCase().replaceFirst(RegExp(r'^\.'), '') : '';
+            if (d.contains('.') && h.endsWith('.$d')) _agents[d] = ua;
+          }
+          _agents[h] = ua;
           post(['agents', {..._agents}]);
         }
         return null;
@@ -310,6 +320,7 @@ class NetHost extends JsLocalHost {
       }
     }
     final scriptAgent = (options['headers'] as Map?)?.keys.any((k) => '$k'.toLowerCase() == 'user-agent') ?? false;
+    if (_checkAgent(uri.host) case final a?) headers['user-agent'] = a;
     final (body, contentType) = _body(options, (s) => fill(s, body: true));
     if (contentType != null) headers.putIfAbsent('content-type', () => contentType);
     if ((inHead || inBody) && !creds.allows(uri)) throw _refused(uri);
@@ -326,7 +337,11 @@ class NetHost extends JsLocalHost {
         await res.drain<void>().catchError((_) {});
         uri = uri.resolve(location);
         _checkReach(uri);
-        if (!scriptAgent) headers['user-agent'] = agentFor(uri.host);
+        if (_checkAgent(uri.host) case final a?) {
+          headers['user-agent'] = a;
+        } else if (!scriptAgent) {
+          headers['user-agent'] = config.userAgent;
+        }
         if ((res.statusCode == 303 && method != 'HEAD') || ((res.statusCode == 301 || res.statusCode == 302) && method == 'POST')) {
           method = 'GET';
           sendBody = null;

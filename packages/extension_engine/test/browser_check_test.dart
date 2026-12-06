@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 const _browser = 'Mozilla/5.0 (Test browser)';
 const _code = r'''
 var extension = {
-  manifest: { id: 'check.test', name: 'Check', version: '1.0.0', fetchHosts: ['127.0.0.1', 'localhost'] },
+  manifest: { id: 'check.test', name: 'Check', version: '1.0.0', fetchHosts: ['127.0.0.1', 'localhost', 'site.test'] },
   async page(url, opts) {
     try { var r = await host.fetch(url, opts); return [r.status, await r.text()]; } catch (e) { return ['error', e.code, e.message]; }
   },
@@ -77,6 +77,40 @@ void main() {
     addTearDown(again.dispose);
     // (its jar starts empty here, so the check comes back; with no solver that is a clear error)
     expect(await again.call('page', ['$base/a']), ['error', 'browserCheck', contains('cannot show one')]);
+  });
+
+  // A script that sets its own User-Agent, or a request to another of the site's hosts, voided
+  // the pass and brought the check straight back.
+  test("a passed check's browser identity goes with every request the pass covers", () async {
+    final asked = <Uri>[];
+    Map<String, String>? kept;
+    final e = await make(
+      solve: (u, _) async {
+        asked.add(u);
+        return (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser);
+      },
+      onAgents: (a) => kept = a,
+    );
+    addTearDown(e.dispose);
+    expect(await e.call('page', ['$base/a']), [200, 'page /a']);
+    expect(await e.call('page', ['$base/b', {'headers': {'User-Agent': 'Script/1'}}]), [200, 'page /b']);
+    expect(asked, hasLength(1), reason: "the script's own User-Agent would have voided the pass");
+    expect(kept!['127.0.0.1'], _browser);
+
+    // Passed at www: the cookie covers the whole site, and so does the identity (the test
+    // server stands in for site.test as a proxy).
+    final w = Extension(
+      code: _code,
+      manifest: await Extension.readManifest(_code),
+      cache: ExtensionCache(),
+      net: NetConfig(proxy: '127.0.0.1:${server.port}'),
+      onBrowserCheck: (u, _) async => (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': '.site.test'}], userAgent: _browser),
+      onAgents: (a) => kept = a,
+    );
+    addTearDown(w.dispose);
+    expect(await w.call('page', ['http://www.site.test/a']), [200, 'page /a']);
+    expect(kept, {'site.test': _browser, 'www.site.test': _browser});
+    expect(await w.call('page', ['http://api.site.test/b']), [200, 'page /b'], reason: 'no second check at another host');
   });
 
   test('a check met by a data request is shown on the site\'s home page; a page request shows that page', () async {

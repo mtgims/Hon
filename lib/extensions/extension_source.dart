@@ -315,9 +315,9 @@ class ExtensionSource extends Source {
     }
     final cookies = ext.cookieHeader(u);
     if (cookies.isNotEmpty) out['cookie'] = out['cookie'] == null ? cookies : '${out['cookie']}; $cookies';
-    // A passed browser check ties its cookie to the browser that passed it.
+    // A passed browser check ties its cookie to the browser that passed it: no other will do.
     final agent = ext.agentFor(u);
-    if (agent != null && !out.containsKey('user-agent')) out['user-agent'] = agent;
+    if (agent != null) out['user-agent'] = agent;
     return out;
   }
 }

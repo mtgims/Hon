@@ -25,7 +25,7 @@ Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? fakeBrowserCh
 
 /// Replaces the out-of-sight browser check in tests.
 @visibleForTesting
-Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? fakeHiddenCheck;
+Future<BrowserCheckPass?> Function(Uri url, List<String> cookies, void Function() sawChallenge)? fakeHiddenCheck;
 
 /// Whether this device can show a sign-in page inside Hon. Linux and Windows open it in a
 /// window of its own, unless [checkDesktopWeb] found their web engine missing; then the
@@ -108,12 +108,14 @@ Future<BrowserCheckPass?> browserCheck(BuildContext context, {required String na
 /// real browser to run their script. Done once one of the check's cookies is newly set, or,
 /// for a check Hon met on its own ([cookies] empty), once the page loads with no challenge on
 /// it, since sites often let a browser straight through. Null when it hasn't passed by
-/// [timeout]: then the check usually wants a person.
-Future<BrowserCheckPass?> hiddenBrowserCheck(Uri url, {List<String> cookies = const [], Duration timeout = const Duration(seconds: 20)}) async {
-  if (fakeHiddenCheck != null) return fakeHiddenCheck!(url, cookies);
+/// [timeout]: then the check usually wants a person. [sawChallenge] is told once the page
+/// shows a challenge.
+Future<BrowserCheckPass?> hiddenBrowserCheck(Uri url,
+    {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) async {
+  if (fakeHiddenCheck != null) return fakeHiddenCheck!(url, cookies, sawChallenge ?? () {});
   final needed = cookies.isEmpty ? _checkCookies : cookies;
   final page = Platform.isAndroid
-      ? _AndroidHidden()
+      ? _AndroidHidden(check: true)
       : _desktop
           ? _DesktopHidden('')
           : _AppleHidden();
@@ -128,7 +130,10 @@ Future<BrowserCheckPass?> hiddenBrowserCheck(Uri url, {List<String> cookies = co
       await Future<void>.delayed(const Duration(milliseconds: 500));
       final now = await page.cookies(url);
       final state = _pageState(await page.eval(pageStateJs));
-      if (state == 'check') sawCheck = true;
+      if (state == 'check' && !sawCheck) {
+        sawCheck = true;
+        sawChallenge?.call();
+      }
       looks = state == 'page' ? looks + 1 : 0;
       final fresh = now.any((c) => needed.contains(c.name) && before[c.name] != c.value);
       if (fresh || cookies.isEmpty && !sawCheck && looks >= 2) {
@@ -143,6 +148,14 @@ Future<BrowserCheckPass?> hiddenBrowserCheck(Uri url, {List<String> cookies = co
   }
 }
 
+/// How long each look out of sight lasts: 30 s as Mihon waits, then once more on a fresh page
+/// after [hiddenRetryPause], but only when the first never got to show its challenge (a slow
+/// or VPN connection). One that sat on its challenge wants a person (Cloudflare's checkbox).
+@visibleForTesting
+List<Duration> hiddenTries = const [Duration(seconds: 30), Duration(seconds: 20)];
+@visibleForTesting
+Duration hiddenRetryPause = const Duration(seconds: 3);
+
 /// Passes a browser check for extension [name]: out of sight first, then on screen when it
 /// wants a person, only if [openWhenNeeded]; otherwise that fails and the user can open it
 /// from where it failed, which comes back with [show].
@@ -154,13 +167,17 @@ Future<BrowserCheckPass?> passBrowserCheck(BuildContext? Function() context, Str
         "Or open the site in your browser and paste its cookies on the extension's page");
   }
   if (!show) {
-    BrowserCheckPass? pass;
-    try {
-      pass = await hiddenBrowserCheck(url, cookies: cookies);
-    } catch (_) {
-      // Then as if it hadn't passed.
+    var challenged = false;
+    for (final (i, time) in hiddenTries.indexed) {
+      if (challenged) break;
+      if (i > 0) await Future<void>.delayed(hiddenRetryPause);
+      try {
+        final pass = await hiddenBrowserCheck(url, cookies: cookies, timeout: time, sawChallenge: () => challenged = true);
+        if (pass != null) return pass;
+      } catch (_) {
+        // Then as if it hadn't passed.
+      }
     }
-    if (pass != null) return pass;
     if (!openWhenNeeded) throw StateError('${url.host} wants a person to pass its browser check. Open it to answer it');
   }
   if (fakeBrowserCheck != null) return fakeBrowserCheck!(url, cookies);
@@ -227,8 +244,13 @@ class _AndroidHidden implements _Hidden {
   static const _ch = MethodChannel('hon/hidden-web');
   int? _id;
 
+  /// For a browser check: the page is laid out and drawn (under Hon, unseen) with its images,
+  /// since a check's script waits for a page that renders.
+  final bool check;
+  _AndroidHidden({this.check = false});
+
   @override
-  Future<void> open(Uri url, String? html) async => _id = await _ch.invokeMethod<int>('open', {'url': '$url', 'html': html});
+  Future<void> open(Uri url, String? html) async => _id = await _ch.invokeMethod<int>('open', {'url': '$url', 'html': html, 'check': check});
 
   @override
   Future<String?> eval(String js) async => _unquote(await _ch.invokeMethod<String>('eval', {'id': _id, 'js': js}));

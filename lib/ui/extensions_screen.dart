@@ -572,7 +572,11 @@ class _ExtensionPageState extends State<ExtensionPage> {
       children: [
         FieldRow(
           title: agents.isEmpty ? 'Not passed' : 'Passed for ${agents.keys.join(', ')}',
-          help: agents.isEmpty ? 'Nothing kept yet' : 'Requests there go as that browser: ${agents.values.first}',
+          help: [
+            agents.isEmpty ? 'Nothing kept yet' : 'Requests there go as that browser: ${agents.values.first}',
+            for (final e in (app.extensions.installed[src.id]?.checks ?? const <String, ({int? passed, int? lasted})>{}).entries)
+              if (checkTimes(e.value) case final t?) '${e.key}: $t',
+          ].join('\n'),
           control: Wrap(spacing: 8, runSpacing: 8, children: [
             if (host != null && webLoginAvailable)
               OutlinedButton(onPressed: () => _passCheck(src, host), child: Text(agents.isEmpty ? 'Pass it…' : 'Pass it again…'))
@@ -603,7 +607,13 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final got = await browserCheck(context, name: src.name, url: Uri.https(host, '/'));
     if (got == null || !mounted) return;
     src.ext.addCookies('https://$host/', got.cookies);
+    // For the whole domain its cookie covers, as checks met while browsing are.
+    for (final c in got.cookies) {
+      final d = '${c['domain'] ?? ''}'.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+      if (d.contains('.') && host.endsWith('.$d')) src.ext.setAgent(d, got.userAgent);
+    }
     src.ext.setAgent(host, got.userAgent);
+    app.extensions.checkPassed(src.id, host);
     setState(() {});
     toast(context, 'Passed');
   }
@@ -853,3 +863,18 @@ class _Readable extends StatelessWidget {
       });
 }
 
+/// When a site's browser check last passed, and how long the one before lasted, so the user
+/// knows when to expect the next: "passed 2 h ago; the one before lasted about 1 day".
+String? checkTimes(({int? passed, int? lasted}) c) {
+  String span(Duration d) => d.inMinutes < 60
+      ? '${d.inMinutes.clamp(1, 59)} min'
+      : d.inHours < 48
+          ? '${d.inHours} h'
+          : '${d.inDays} days';
+  final passed = c.passed == null ? null : DateTime.fromMillisecondsSinceEpoch(c.passed!);
+  final ago = passed == null ? null : DateTime.now().difference(passed);
+  final lasted = c.lasted == null ? null : 'about ${span(Duration(milliseconds: c.lasted!))}';
+  if (ago == null) return lasted == null ? null : 'the last pass lasted $lasted';
+  final when = ago.inMinutes < 1 ? 'just now' : '${span(ago)} ago';
+  return lasted == null ? 'passed $when' : 'passed $when; the one before lasted $lasted';
+}

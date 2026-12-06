@@ -42,10 +42,15 @@ class Installed {
 
   /// The user's defaults for the extension's search filters.
   Map<String, Object?> filters;
+
+  /// Browser checks by host: when the last one passed, and how long the one before lasted
+  /// (from its pass to the next check there), in ms since 1970 and ms.
+  Map<String, ({int? passed, int? lasted})> checks;
   Installed(this.id, this.version, this.sha256, this.manifest,
-      {this.repo, this.dev, Map<String, Object?>? settings, this.append = '', Map<String, Object?>? filters})
+      {this.repo, this.dev, Map<String, Object?>? settings, this.append = '', Map<String, Object?>? filters, Map<String, ({int? passed, int? lasted})>? checks})
       : settings = settings ?? {},
-        filters = filters ?? {};
+        filters = filters ?? {},
+        checks = checks ?? {};
 
   Map<String, Object?> toJson() => {
         'id': id,
@@ -57,6 +62,7 @@ class Installed {
         if (settings.isNotEmpty) 'settings': settings,
         if (append.isNotEmpty) 'append': append,
         if (filters.isNotEmpty) 'filters': filters,
+        if (checks.isNotEmpty) 'checks': {for (final e in checks.entries) e.key: {'passed': ?e.value.passed, 'lasted': ?e.value.lasted}},
       };
 
   static Installed? fromJson(Object? j) {
@@ -66,7 +72,11 @@ class Installed {
         dev: j['dev'] as String?,
         settings: (j['settings'] as Map?)?.cast(),
         append: j['append'] as String? ?? '',
-        filters: (j['filters'] as Map?)?.cast());
+        filters: (j['filters'] as Map?)?.cast(),
+        checks: {
+          for (final e in ((j['checks'] as Map?) ?? const {}).entries)
+            if (e.value is Map) '${e.key}': (passed: (e.value as Map)['passed'] as int?, lasted: (e.value as Map)['lasted'] as int?),
+        });
   }
 }
 
@@ -102,6 +112,23 @@ class Extensions extends ChangeNotifier {
   /// Extensions whose next browser check opens on screen, until when: the user pressed Open
   /// on one that failed out of sight.
   final _showCheck = <String, DateTime>{};
+
+  /// A browser check of extension [id] passed for [host] (a site keeps it for a while).
+  void checkPassed(String id, String host) {
+    final i = installed[id];
+    if (i == null) return;
+    i.checks[host] = (passed: DateTime.now().millisecondsSinceEpoch, lasted: i.checks[host]?.lasted);
+    _save();
+    notifyListeners();
+  }
+
+  /// [host] asks extension [id] for a check again: the last pass there lasted until now.
+  void _checkNeeded(String id, String host) {
+    final i = installed[id], was = i?.checks[host];
+    if (i == null || was?.passed == null) return;
+    i.checks[host] = (passed: null, lasted: DateTime.now().millisecondsSinceEpoch - was!.passed!);
+    _save();
+  }
 
   /// The next browser check of extension [id] opens on screen, if it comes within a minute.
   void showNextCheck(String id) => _showCheck[id] = DateTime.now().add(const Duration(minutes: 1));
@@ -193,7 +220,10 @@ class Extensions extends ChangeNotifier {
               'Open the site in your browser and paste its cookies on the extension\'s page');
         }
         final asked = _showCheck.remove(id);
-        return pass(i.manifest['name'] as String? ?? id, url, cookies, show: asked != null && asked.isAfter(DateTime.now()));
+        _checkNeeded(id, url.host);
+        final got = await pass(i.manifest['name'] as String? ?? id, url, cookies, show: asked != null && asked.isAfter(DateTime.now()));
+        if (got != null) checkPassed(id, url.host);
+        return got;
       },
       onBrowserRun: (r) async {
         final run = browserRun;

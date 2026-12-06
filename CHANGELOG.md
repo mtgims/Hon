@@ -70,6 +70,9 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Library: it opens on the category you left it on. Settings › Library › Library opens on can bring back All every time.
 
 ### Changed
+- Browser checks ask you less: Hon gives a check 30 seconds out of sight (was 20), and tries once more on a fresh page when the site was too slow to show its check at all. A check that asks you to tick Cloudflare's box is handed to you right away.
+- A passed browser check keeps working across the whole site: Hon's requests to its other addresses, and ones where an extension sets its own browser name, now go as the browser that passed it, so the site doesn't ask again.
+- Extensions › (an extension) › Browser check says when the check last passed and how long the one before lasted, so you know when the next is due.
 - Browse is your list of sources with one search bar on top: type and press Enter to search every source at once. Tapping the bar on a phone shows your saved and recent searches first. Each source's page has its own bar that searches only that source. Settings › Appearance › Search bar on Browse turns it off.
 - Your own lists and searches kept as tabs are now **Feeds**, a section of their own you can add to the navigation (it's added after Browse if you had any). Settings › Feeds › Where feeds go puts them back as tabs in Browse. "Pin to Browse" is now **Add to Feeds**.
 - Search is no longer in the navigation by default (add it back in Settings › Navigation). Without it, the search box, Ctrl+K and the iPhone's search button search all sources from Browse.
@@ -88,6 +91,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Extensions can only connect to the sites they list, and each extension's page shows them under **Connects to**.
 
 ### Fixed
+- Android: browser checks can pass out of sight. The hidden page was never drawn, so Cloudflare's check never finished there and always came back to you.
 - Android's back swipe from a series' chapter returns to the series' page again, instead of to the Library (or wherever the series was opened).
 - Downloads › Cancel all (and removing a single download) stops at once: a chapter still waiting on its site no longer goes on to create its series folder afterwards, so a series you deleted right after cancelling stays deleted, and a page that arrives after the cancel isn't saved.
 - The bottom bar folds away while scrolling again after reading: coming back from the reader (or anything else that covered the whole app) left it standing until another list was scrolled.

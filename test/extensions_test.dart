@@ -16,6 +16,7 @@ import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/extensions/extensions.dart';
 import 'package:hon/extensions/protocol.dart';
 import 'package:hon/sources/source.dart';
+import 'package:hon/ui/extensions_screen.dart' show checkTimes;
 import 'package:hon/ui/web_login.dart';
 
 // A made-up site served from loopback, and an extension for it written to the protocol.
@@ -477,16 +478,19 @@ var extension = {
       Extension ext() => (sources[id] as ExtensionSource).ext;
       final host = Uri.parse(base).host;
       webLoginForTests = true;
+      hiddenRetryPause = Duration.zero;
       addTearDown(() {
         webLoginForTests = null;
         fakeHiddenCheck = fakeBrowserCheck = null;
+        hiddenRetryPause = const Duration(seconds: 3);
       });
       final seen = <String>[];
       BrowserCheckPass passed() => (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': host}], userAgent: 'Browser/1');
-      var hiddenPasses = false;
-      fakeHiddenCheck = (url, _) async {
+      var hiddenPasses = false, secondPasses = false, challenge = false;
+      fakeHiddenCheck = (url, _, sawChallenge) async {
         seen.add('hidden');
-        return hiddenPasses ? passed() : null;
+        if (challenge) sawChallenge();
+        return hiddenPasses || secondPasses && seen.where((s) => s == 'hidden').length == 2 ? passed() : null;
       };
       fakeBrowserCheck = (url, _) async {
         seen.add('shown');
@@ -506,25 +510,58 @@ var extension = {
           passBrowserCheck(() => null, name, url, cookies, show: show, openWhenNeeded: open);
 
       expect(await ext().call('guarded'), contains('wants a person'));
-      expect(seen, ['hidden'], reason: 'nothing on screen by surprise');
+      expect(seen, ['hidden', 'hidden'], reason: 'nothing on screen by surprise; one more try out of sight first');
+      expect(m.installed[id]!.checks, isEmpty, reason: 'nothing passed yet');
 
       seen.clear();
       m.showNextCheck(id);
       expect(await ext().call('guarded'), 'through');
       expect(seen, ['shown'], reason: 'the user asked for it');
+      final first = m.installed[id]!.checks[host]!;
+      expect(first.passed, isNotNull);
+      expect(first.lasted, isNull);
 
       forget();
       seen.clear();
       hiddenPasses = true;
       expect(await ext().call('guarded'), 'through');
       expect(seen, ['hidden']);
+      expect(m.installed[id]!.checks[host]!.lasted, isNotNull, reason: 'the site asked again: the last pass ended');
+      expect(m.installed[id]!.checks[host]!.passed, greaterThanOrEqualTo(first.passed!));
+      expect(Installed.fromJson(m.installed[id]!.toJson())!.checks[host], m.installed[id]!.checks[host], reason: 'kept across restarts');
+
+      // A check that hung on the first look passes on the second.
+      forget();
+      seen.clear();
+      hiddenPasses = false;
+      secondPasses = true;
+      expect(await ext().call('guarded'), 'through');
+      expect(seen, ['hidden', 'hidden']);
+      secondPasses = false;
+
+      // One that sat on its challenge (Cloudflare's checkbox) wants a person: no second wait.
+      forget();
+      seen.clear();
+      challenge = true;
+      expect(await ext().call('guarded'), contains('wants a person'));
+      expect(seen, ['hidden']);
+      challenge = false;
 
       forget();
       seen.clear();
       hiddenPasses = false;
       open = true;
       expect(await ext().call('guarded'), 'through');
-      expect(seen, ['hidden', 'shown'], reason: 'set to open right away');
+      expect(seen, ['hidden', 'hidden', 'shown'], reason: 'set to open right away (after the looks out of sight)');
+    });
+
+    test('says when a check passed and how long the one before lasted', () {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      expect(checkTimes((passed: null, lasted: null)), isNull);
+      expect(checkTimes((passed: now, lasted: null)), 'passed just now');
+      expect(checkTimes((passed: now - 2 * 3600000, lasted: 26 * 3600000)), 'passed 2 h ago; the one before lasted about 26 h');
+      expect(checkTimes((passed: null, lasted: 3 * 86400000)), 'the last pass lasted about 3 days');
+      expect(checkTimes((passed: now - 20 * 60000, lasted: 30000)), 'passed 20 min ago; the one before lasted about 1 min');
     });
 
     test('a package: its files, its icon, kept across restarts, and replaced by a plain file', () async {
