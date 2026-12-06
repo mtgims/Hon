@@ -6,6 +6,7 @@ import '../core/models.dart';
 import '../sources/source.dart';
 import 'desktop.dart';
 import 'gallery_card.dart';
+import 'shelf_ui.dart';
 
 /// Bumped by F5; only the visible feed reacts.
 final refreshSignal = ValueNotifier<int>(0);
@@ -127,6 +128,11 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
       actions: (context) => [
         BarAction(Icons.download, 'Download', () {
           queueDownloads(context, _picked);
+          selection.clear();
+        }),
+        BarAction(Icons.bookmark_add_outlined, 'Add to library', () async {
+          final l = _picked;
+          await addToLibrary(context, l);
           selection.clear();
         }),
         BarAction(Icons.visibility_off_outlined, 'Hide', () {

@@ -16,6 +16,7 @@ import 'desktop.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
 import 'search_screen.dart';
+import 'shelf_ui.dart';
 import 'widgets.dart';
 
 class DetailScreen extends StatefulWidget {
@@ -146,6 +147,9 @@ class _DetailScreenState extends State<DetailScreen> {
     }
   }
 
+  Future<void> _libraryMenu(BuildContext anchor) =>
+      showActions(anchor, [MenuAct.header(displayTitle(g)), ...libraryActions(anchor, g)]);
+
   Future<void> _delete() async {
     final it = item!;
     await deleteItem(context, it);
@@ -227,7 +231,7 @@ class _DetailScreenState extends State<DetailScreen> {
         ]);
     // Stacked: Read on its own row, the other buttons labelled under it.
     Widget bar({bool stacked = false}) => ListenableBuilder(
-          listenable: Listenable.merge([app.downloads, app.library]),
+          listenable: Listenable.merge([app.downloads, app.library, app.shelf]),
           builder: (context, _) {
             final it = item, t = app.downloads.taskFor(g);
             final busy = t != null && t.status != DlStatus.failed && t.status != DlStatus.done;
@@ -260,6 +264,12 @@ class _DetailScreenState extends State<DetailScreen> {
                     : _BarButton(Icon(t?.status == DlStatus.failed ? Icons.replay : Icons.download),
                         t?.status == DlStatus.failed ? 'Retry download' : _downloadLabel, () => queueDownloads(context, [g]),
                         short: stacked ? (t?.status == DlStatus.failed ? 'Retry' : 'Download') : null),
+              Builder(builder: (c) {
+                final kept = app.shelf.contains(g);
+                return _BarButton(Icon(kept ? Icons.bookmark : Icons.bookmark_border, color: kept ? p.s.primary : null),
+                    kept ? 'In library' : 'Add to library', () => kept ? _libraryMenu(c) : addToLibrary(context, [g]),
+                    short: stacked ? (kept ? 'In library' : 'Library') : null);
+              }),
               if (src?.canEditFavorites ?? false)
                 _BarButton(Icon(favorite == true ? Icons.favorite : Icons.favorite_border, color: favorite == true ? p.s.primary : null),
                     favorite == true ? 'Remove favorite' : 'Add to favorites', _favorite,
@@ -457,6 +467,17 @@ class _DetailScreenState extends State<DetailScreen> {
       ),
       if (progress > 0 && !g.isSeries) OutlinedButton.icon(icon: const Icon(Icons.first_page, size: 18), label: const Text('Read from the start'), onPressed: () => _read(page: 0)),
       _download(),
+      ListenableBuilder(
+        listenable: app.shelf,
+        builder: (c, _) {
+          final kept = app.shelf.contains(g);
+          return OutlinedButton.icon(
+            icon: Icon(kept ? Icons.bookmark : Icons.bookmark_border, size: 18),
+            label: Text(kept ? 'In library' : 'Add to library'),
+            onPressed: () => kept ? _libraryMenu(c) : addToLibrary(context, [g]),
+          );
+        },
+      ),
       if (src?.canEditFavorites ?? false)
         OutlinedButton.icon(
           icon: Icon(favorite == true ? Icons.favorite : Icons.favorite_border, size: 18),

@@ -17,6 +17,7 @@ import 'desktop.dart';
 import 'detail_screen.dart';
 import 'reader_screen.dart';
 import 'search_screen.dart';
+import 'shelf_ui.dart';
 import 'widgets.dart';
 
 void openDetail(BuildContext c, Gallery g, {LibraryItem? item}) => Navigator.of(c).push(
@@ -140,6 +141,7 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
       MenuAct(g.isSeries ? (it == null ? 'Download all chapters' : 'Download new chapters') : 'Download', () => queueDownloads(context, [g]),
           icon: Icons.download, quick: true),
     if (selection != null) MenuAct('Select', () => selection.toggle(g.key), icon: Icons.check_circle_outline, quick: true),
+    ...libraryActions(context, g),
     if ((src?.canEditFavorites ?? false) && src!.isFavorite(g) == true)
       MenuAct('Remove from favorites', () async {
         try {
@@ -347,6 +349,10 @@ class _GalleryCardState extends State<GalleryCard> {
       cover = ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover));
     }
     final badges = <Widget>[
+      if (s.b('grid.badgeLibrary') && widget.where != 'library')
+        ListenableBuilder(
+            listenable: app.shelf,
+            builder: (_, _) => app.shelf.contains(g) ? _badge('', icon: Icons.bookmark) : const SizedBox.shrink()),
       if (s.b('grid.badgeSaved') && saved && widget.where != 'library') _badge('', icon: Icons.download_done),
       if (s.b('grid.badgePages') && g.isSeries) _badge(_chapterCount(g))
       else if (s.b('grid.badgePages') && g.pages > 0) _badge('${g.pages}p'),
