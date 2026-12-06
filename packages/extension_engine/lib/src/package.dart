@@ -63,7 +63,13 @@ class ExtensionPackage {
     Uint8List? icon;
     String? iconType;
     final files = <String, Uint8List>{};
-    for (final MapEntry(key: name, value: data) in entries.entries) {
+    for (final MapEntry(key: raw, value: data) in entries.entries) {
+      // tar (Windows' own included) writes "./extension.js".
+      var name = raw;
+      while (name.startsWith('./')) {
+        name = name.substring(2);
+      }
+      if (name.isEmpty) continue;
       final parts = name.split('/');
       // What zipping on a Mac or browsing in Finder leaves behind.
       if (parts.first == '__MACOSX' || parts.last == '.DS_Store') continue;

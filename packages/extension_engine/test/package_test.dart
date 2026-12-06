@@ -62,7 +62,10 @@ void main() {
     File('${src.path}/files/big.txt')
       ..createSync(recursive: true)
       ..writeAsStringSync('abc' * 10000);
-    final zipped = await Process.run('zip', ['-r', '-X', '../theirs.honx', '.'], workingDirectory: src.path);
+    // Windows has no zip command; its own tar (bsdtar) writes zips.
+    final zipped = Platform.isWindows
+        ? await Process.run('tar', ['--format', 'zip', '-cf', '../theirs.honx', '.'], workingDirectory: src.path)
+        : await Process.run('zip', ['-r', '-X', '../theirs.honx', '.'], workingDirectory: src.path);
     expect(zipped.exitCode, 0, reason: '${zipped.stderr}');
     final theirs = ExtensionPackage.fromBytes(File('${dir.path}/theirs.honx').readAsBytesSync());
     expect(utf8.decode(theirs.files['big.txt']!), 'abc' * 10000);
@@ -77,6 +80,9 @@ void main() {
     expect(() => ExtensionPackage.fromBytes(zip({'extension.js': code, '/etc/x': ''})), refused('named "/etc/x"'));
     expect(() => ExtensionPackage.fromBytes(zip({'extension.js': code, 'icon.png': '', 'icon.webp': ''})), refused('more than one icon'));
     expect(() => ExtensionPackage.fromBytes(Uint8List.fromList([0xff, 0xfe, 0])), refused('neither'));
+    // What tar writes: names that start with "./".
+    expect(ExtensionPackage.fromBytes(zip({'./extension.js': code, './files/a.txt': 'x'})).files.keys, ['a.txt']);
+    expect(() => ExtensionPackage.fromBytes(zip({'./extension.js': code, './../x': ''})), refused('named "../x"'));
     // What a Mac adds is left out.
     expect(ExtensionPackage.fromBytes(zip({'extension.js': code, '__MACOSX/._extension.js': '', 'files/.DS_Store': ''})).files, isEmpty);
   });

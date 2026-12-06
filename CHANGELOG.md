@@ -11,6 +11,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 ### Changed     something works or looks different
     ### Fixed       a bug is gone
+- Extension packages (`.honx`) zipped with `tar`, such as Windows' built-in one, install instead of being refused.
 - Linux with an NVIDIA card: sign-in and browser check windows were plain white. They draw now.
     ### Removed     something is gone
     ### Deprecated  something will go away in a later version
