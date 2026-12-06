@@ -12,6 +12,7 @@ import '../core/shelf.dart';
 import 'about_screen.dart';
 import 'blacklist_screen.dart';
 import 'desktop.dart';
+import 'extensions_screen.dart';
 import 'feed.dart';
 import 'library_screen.dart';
 import 'lists.dart';
@@ -20,19 +21,20 @@ import 'settings_screen.dart';
 import 'updates_screen.dart';
 
 const sections = <String, (String, IconData, Widget)>{
-  'home': ('Home', Icons.home_outlined, HomeScreen()),
+  'home': ('Browse', Icons.explore_outlined, HomeScreen()),
   'search': ('Search', Icons.search, SearchScreen()),
   'favorites': ('Favorites', Icons.favorite_outline, FavoritesScreen()),
-  'library': ('Library', Icons.photo_library_outlined, LibraryScreen()),
+  'library': ('Library', Icons.collections_bookmark_outlined, LibraryScreen()),
   'downloads': ('Downloads', Icons.download_outlined, DownloadsScreen()),
   'history': ('History', Icons.history, HistoryScreen()),
-  'blacklist': ('Blacklist', Icons.filter_alt_outlined, BlacklistScreen()),
+  'blacklist': ('Filters', Icons.filter_alt_outlined, BlacklistScreen()),
+  'extensions': ('Extensions', Icons.extension_outlined, ExtensionsScreen()),
   'settings': ('Settings', Icons.settings_outlined, SettingsScreen()),
 };
 
 const _groupOf = {
   'home': 'Browse', 'search': 'Browse', 'favorites': 'Collection', 'library': 'Collection',
-  'history': 'Collection', 'downloads': 'Collection', 'blacklist': 'Customize', 'settings': 'Customize',
+  'history': 'Collection', 'downloads': 'Collection', 'blacklist': 'Customize', 'extensions': 'Customize', 'settings': 'Customize',
 };
 
 /// Current section. Each section has its own Navigator, so the sidebar stays
@@ -70,8 +72,8 @@ class NavState extends ChangeNotifier {
 final nav = NavState();
 
 const _filled = <String, IconData>{
-  'home': Icons.home, 'search': Icons.search, 'favorites': Icons.favorite, 'library': Icons.photo_library, 'downloads': Icons.download,
-  'history': Icons.history, 'blacklist': Icons.filter_alt, 'settings': Icons.settings,
+  'home': Icons.explore, 'search': Icons.search, 'favorites': Icons.favorite, 'library': Icons.collections_bookmark, 'downloads': Icons.download,
+  'history': Icons.history, 'blacklist': Icons.filter_alt, 'extensions': Icons.extension, 'settings': Icons.settings,
 };
 
 /// Opens [t] in the Search section.
@@ -444,7 +446,7 @@ List<MenuAct> sectionMenu(String n, List<String> order) {
   final s = app.settings;
   return [
     MenuAct.header(sections[n]!.$1),
-    if (n == 'home') MenuAct('Customize tabs…', () => openSettings('Home tabs'), icon: Icons.tab),
+    if (n == 'home') MenuAct('Customize tabs…', () => openSettings('Browse tabs'), icon: Icons.tab),
     if (n == 'library') MenuAct('Rescan folder', app.library.scan, icon: Icons.refresh),
     if (n == 'downloads')
       MenuAct(app.downloads.paused ? 'Resume all' : 'Pause all', () => app.downloads.setPaused(!app.downloads.paused),
@@ -539,7 +541,7 @@ class Sidebar extends StatelessWidget {
                         final r = await editQuery(context, t, withName: true);
                         if (r != null) s.saved = [...s.saved]..[i] = r;
                       }, icon: Icons.edit_outlined),
-                      MenuAct('Pin as home tab', () => s.tabs = [...s.tabs, t], icon: Icons.push_pin_outlined),
+                      MenuAct('Pin as Browse tab', () => s.tabs = [...s.tabs, t], icon: Icons.push_pin_outlined),
                       const MenuAct.divider(),
                       MenuAct('Delete', () => s.saved = [...s.saved]..removeAt(i), icon: Icons.delete_outline, danger: true),
                     ]),
@@ -920,7 +922,7 @@ class _TouchSidebar extends StatelessWidget {
                         onTap: () => searchFor(t),
                         menu: () => [
                           MenuAct.header(t.name),
-                          MenuAct('Pin as home tab', () => s.tabs = [...s.tabs, t], icon: Icons.push_pin_outlined),
+                          MenuAct('Pin as Browse tab', () => s.tabs = [...s.tabs, t], icon: Icons.push_pin_outlined),
                           MenuAct('Delete', () => s.saved = [...s.saved]..removeAt(i), icon: Icons.delete_outline, danger: true),
                         ],
                       ),

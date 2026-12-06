@@ -32,12 +32,12 @@ class _HomeScreenState extends State<HomeScreen> {
         listenable: Listenable.merge([app.settings, homeTab, app.extensions]),
         builder: (context, _) {
           final tabs = app.settings.tabs;
-          void edit() => openSettings('Home tabs');
-          if (app.sources.isEmpty) return Pane(title: 'Home', body: noSources);
+          void edit() => openSettings('Browse tabs');
+          if (app.sources.isEmpty) return Pane(title: 'Browse', body: noSources);
           if (tabs.isEmpty) {
             return Pane(
-              title: 'Home',
-              body: EmptyState(Icons.tab, 'No home tabs yet.', action: FilledButton(onPressed: edit, child: const Text('Add tabs'))),
+              title: 'Browse',
+              body: EmptyState(Icons.tab, 'No Browse tabs yet.', action: FilledButton(onPressed: edit, child: const Text('Add tabs'))),
             );
           }
           if (homeTab.value >= tabs.length) homeTab.value = tabs.length - 1;
@@ -158,7 +158,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
             homeTab.value = tabs.length;
             s.tabs = [...tabs, r];
           }, icon: Icons.add),
-          MenuAct('Customize tabs', () => openSettings('Home tabs'), icon: Icons.tab),
+          MenuAct('Customize tabs', () => openSettings('Browse tabs'), icon: Icons.tab),
         ]);
     final bar = TabBar(
       controller: tab,

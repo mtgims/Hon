@@ -526,7 +526,7 @@ class _DetailScreenState extends State<DetailScreen> {
     ];
     final help = app.settings.s('detail.tagTap') == 'menu'
         ? null
-        : desk ? 'Click to search. Right-click to blacklist.' : 'Tap to search. Long-press for more, including your blacklist.';
+        : desk ? 'Click to search. Right-click to filter.' : 'Tap to search. Long-press for more, including your filters.';
     // A Section built row by row: a series' tags sit below its chapters, and building their
     // hundred chips up front made opening the page drop frames.
     final infoBottom = <Widget>[
@@ -689,7 +689,7 @@ class TagChip extends StatelessWidget {
     final listed = v.action != null;
     final strong = const {'artist', 'group', 'parody', 'character'}.contains(tag.ns);
     return Tooltip(
-      message: listed ? '${tag.key}: in your blacklist (${v.action!.name})' : tag.key,
+      message: listed ? '${tag.key}: in your filters (${v.action!.name})' : tag.key,
       child: Material(
         color: listed ? p.s.errorContainer : strong ? p.s.secondaryContainer : p.raised,
         // Rounded without clipping: a clip per chip, hundreds on a long series, made scrolling lag.

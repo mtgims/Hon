@@ -45,7 +45,7 @@ class _RuleEditorState extends State<RuleEditor> {
     final numeric = numericFields.contains(r.field);
     final problem = r.problem;
     return AlertDialog(
-      title: const Text('Blacklist rule'),
+      title: const Text('Filter rule'),
       content: SizedBox(
         width: 520,
         // The top padding leaves room for the first row's labels, which sit above their fields
@@ -222,7 +222,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
           MenuAct('Import from my ${s.name} account', s.signedIn ? () => _run(() => _account(s)) : null, icon: Icons.cloud_download_outlined),
         const MenuAct.divider(),
         MenuAct('Export to file…', () => _run(() async {
-              final p = await exportText('blacklist.json', _json);
+              final p = await exportText('filters.json', _json);
               if (p != null && mounted) toast(context, 'Saved to $p');
             }), icon: Icons.save_alt),
         MenuAct('Copy all as JSON', () async {
@@ -315,11 +315,11 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
           final f = filter.toLowerCase();
           final names = {for (final r in rules) r.list}.toList()..sort();
           return Pane(
-            title: 'Blacklist',
+            title: 'Filters',
             subtitle: rules.isEmpty ? null : s.b('bl.enabled') ? '${rules.length} ${rules.length == 1 ? 'rule' : 'rules'}' : 'Filtering is off',
             actions: [
               if (isDesktop(context)) Text('Filtering', style: TextStyle(color: Palette(context).muted)),
-              Tooltip(message: 'Use my blacklists', child: AppSwitch(value: s.b('bl.enabled'), onChanged: (v) => s.set('bl.enabled', v))),
+              Tooltip(message: 'Use my filters', child: AppSwitch(value: s.b('bl.enabled'), onChanged: (v) => s.set('bl.enabled', v))),
               MenuButton(Icons.import_export, 'Import and export', _more, label: 'Import / export'),
             ],
             fab: PaneButton(Icons.add, 'New rule', () => editRule(context, BlRule())),

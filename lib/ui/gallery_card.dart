@@ -78,7 +78,7 @@ Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at
   void quick(BlAction a) {
     final before = app.settings.rules;
     app.settings.rules = [...before, BlRule(pattern: t.key, action: a)];
-    toast(context, '"${t.key}" added to your blacklist (${a.name})', undo: () => app.settings.rules = before);
+    toast(context, '"${t.key}" added to your filters (${a.name})', undo: () => app.settings.rules = before);
   }
 
   return showActions(context, at: at, [
@@ -89,7 +89,7 @@ Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at
     ],
     MenuAct('Copy', () => Clipboard.setData(ClipboardData(text: t.key)), icon: Icons.copy),
     const MenuAct.divider(),
-    const MenuAct.header('Add to my blacklist'),
+    const MenuAct.header('Add to my filters'),
     MenuAct('Hide', () => quick(BlAction.hide), icon: Icons.visibility_off_outlined),
     MenuAct('Blur', () => quick(BlAction.blur), icon: Icons.blur_on),
     MenuAct('Dim', () => quick(BlAction.dim), icon: Icons.opacity),
@@ -367,7 +367,7 @@ class _GalleryCardState extends State<GalleryCard> {
       if (s.b('grid.badgeRating') && (g.rating > 0 || g.favorites > 0))
         _badge(g.rating > 0 ? '★ ${g.rating.toStringAsFixed(1)}' : '♡ ${g.favorites}'),
     ];
-    final name = blurred ? 'Blurred by your blacklist' : displayTitle(g);
+    final name = blurred ? 'Blurred by your filters' : displayTitle(g);
     Widget title(TextStyle? st) => Tooltip(
         message: desk ? name : '',
         waitDuration: const Duration(milliseconds: 600),

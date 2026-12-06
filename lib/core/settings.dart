@@ -62,7 +62,7 @@ const options = <Opt>[
       choices: {'auto': 'Collapse when narrow', 'full': 'Always full', 'icons': 'Icons only'}, help: 'Desktop interface', ui: 'desktop'),
   Opt('side.width', 'Appearance', 'Sidebar width', SType.slider, 224.0, min: 170, max: 360, divisions: 19, help: 'Desktop interface', ui: 'desktop'),
   Opt('side.groups', 'Appearance', 'Sidebar group headings', SType.toggle, true),
-  Opt('side.feeds', 'Appearance', 'Show home tabs in the sidebar', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
+  Opt('side.feeds', 'Appearance', 'Show Browse tabs in the sidebar', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
   Opt('side.saved', 'Appearance', 'Show saved searches in the sidebar', SType.toggle, true),
   Opt('side.categories', 'Appearance', 'Show library categories in the sidebar', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
   Opt('side.badges', 'Appearance', 'Show counts in the sidebar', SType.toggle, true),
@@ -175,16 +175,16 @@ const options = <Opt>[
       help: 'Sends what you type to the source to look up tags'),
   Opt('search.history', 'Search', 'Remember recent searches', SType.toggle, true),
   Opt('search.historyMax', 'Search', 'Recent searches to keep', SType.slider, 30.0, min: 5, max: 200, divisions: 39),
-  Opt('bl.enabled', 'Blacklist behavior', 'Use my blacklists', SType.toggle, true,
+  Opt('bl.enabled', 'Filter behavior', 'Use my filters', SType.toggle, true,
       help: 'Master switch. The app ships with no rules at all'),
-  Opt('bl.browse', 'Blacklist behavior', 'Apply while browsing', SType.toggle, true),
-  Opt('bl.favorites', 'Blacklist behavior', 'Apply to favorites', SType.toggle, false),
-  Opt('bl.library', 'Blacklist behavior', 'Apply to my library', SType.toggle, false),
-  Opt('bl.downloads', 'Blacklist behavior', 'Skip hidden galleries in bulk downloads', SType.toggle, false),
-  Opt('bl.showCount', 'Blacklist behavior', 'Show how many were hidden', SType.toggle, true),
-  Opt('bl.blur', 'Blacklist behavior', 'Blur strength', SType.slider, 14.0, min: 2, max: 40, divisions: 38),
-  Opt('bl.dim', 'Blacklist behavior', 'Dimmed opacity', SType.slider, .3, min: .05, max: .9, divisions: 17),
-  Opt('bl.account', 'Blacklist behavior', 'Blacklists of my site accounts', SType.choice, 'ignore',
+  Opt('bl.browse', 'Filter behavior', 'Apply while browsing', SType.toggle, true),
+  Opt('bl.favorites', 'Filter behavior', 'Apply to favorites', SType.toggle, false),
+  Opt('bl.library', 'Filter behavior', 'Apply to my library', SType.toggle, false),
+  Opt('bl.downloads', 'Filter behavior', 'Skip hidden galleries in bulk downloads', SType.toggle, false),
+  Opt('bl.showCount', 'Filter behavior', 'Show how many were hidden', SType.toggle, true),
+  Opt('bl.blur', 'Filter behavior', 'Blur strength', SType.slider, 14.0, min: 2, max: 40, divisions: 38),
+  Opt('bl.dim', 'Filter behavior', 'Dimmed opacity', SType.slider, .3, min: .05, max: .9, divisions: 17),
+  Opt('bl.account', 'Filter behavior', 'Blacklists of my site accounts', SType.choice, 'ignore',
       help: 'Galleries a source marks as blacklisted by your account there', choices: {
     'ignore': 'Ignore', 'hide': 'Hide', 'blur': 'Blur', 'dim': 'Dim',
   }),
@@ -248,9 +248,16 @@ const options = <Opt>[
 
 final _byKey = {for (final o in options) o.key: o};
 
-const defaultNav = [
-  'home', 'search', 'favorites', 'library', 'downloads', 'history', 'blacklist', 'settings'
+/// Every section, and which of them are shown and in what order unless the user changed it.
+const allSections = [
+  'library', 'home', 'search', 'favorites', 'history', 'downloads', 'blacklist', 'extensions', 'settings'
 ];
+const defaultNav = ['library', 'home', 'search', 'history', 'downloads', 'favorites', 'blacklist', 'extensions', 'settings'];
+
+/// Sections added after an order could be saved, with the version that added them. A saved
+/// order from before gets them at the end (before Settings), so nothing new stays out of reach.
+const _newSections = {'extensions': 2};
+const _navVersion = 2;
 
 /// Actions and their default keys, written as chords: `Ctrl+Shift+B`, `F5`, `D`.
 const defaultKeys = <String, List<String>>{
@@ -372,15 +379,24 @@ class Settings extends ChangeNotifier with Generation {
   }
 
   List<String> get nav {
-    final l = (_v['nav'] as List?)?.cast<String>().where(defaultNav.contains).toSet().toList() ??
-        [...defaultNav];
+    final saved = (_v['nav'] as List?)?.cast<String>();
+    final l = saved?.where(allSections.contains).toSet().toList() ?? [...defaultNav];
+    if (saved != null) {
+      final was = (_v['navVersion'] as num?)?.toInt() ?? 1;
+      for (final MapEntry(key: n, value: v) in _newSections.entries) {
+        if (v > was && !l.contains(n)) l.insert(l.contains('settings') ? l.indexOf('settings') : l.length, n);
+      }
+    }
     // Settings always stays reachable, and the bars need two entries.
     if (!l.contains('settings')) l.add('settings');
     if (l.length < 2) l.insert(0, 'home');
     return l;
   }
 
-  set nav(List<String> l) => set('nav', l);
+  set nav(List<String> l) {
+    _v['navVersion'] = _navVersion;
+    set('nav', l);
+  }
 
   List<FeedTab> get tabs {
     return [for (final t in (_v['tabs'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];

@@ -18,6 +18,21 @@ import 'shell.dart';
 import 'web_login.dart';
 import 'widgets.dart';
 
+/// Extensions as a section of its own: the same page as Settings › Extensions.
+class ExtensionsScreen extends StatelessWidget {
+  const ExtensionsScreen({super.key});
+  @override
+  Widget build(BuildContext context) => Pane(
+        title: 'Extensions',
+        body: SingleChildScrollView(
+          padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 28 : 16)),
+          child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: const ExtensionsPage())),
+        ),
+      );
+}
+
 /// Settings › Extensions: what is installed, where it comes from, and adding more.
 class ExtensionsPage extends StatefulWidget {
   const ExtensionsPage({super.key});

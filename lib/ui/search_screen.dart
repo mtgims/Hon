@@ -207,7 +207,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _save({required bool home}) async {
     tab.query.text = text.text.trim();
-    final n = await promptText(context, home ? 'Pin as home tab' : 'Save search', initial: tab.name, help: 'Name');
+    final n = await promptText(context, home ? 'Pin as Browse tab' : 'Save search', initial: tab.name, help: 'Name');
     if (n == null || n.trim().isEmpty || !mounted) return;
     final t = FeedTab.fromJson(tab.toJson())..name = n.trim();
     if (home) {

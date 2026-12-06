@@ -43,14 +43,14 @@ final _cats = <String, List<_Cat>>{
     _Cat('Gallery page', Icons.info_outline, 'Cover, buttons and tags of one gallery'),
     _Cat('Reader', Icons.menu_book_outlined, 'Modes, fit, taps and mouse'),
     _Cat('Navigation', Icons.menu_open, 'Order and visibility of sections', NavPage.new),
-    _Cat('Home tabs', Icons.tab, 'Your own feeds', TabsPage.new),
+    _Cat('Browse tabs', Icons.tab, 'Your own feeds', TabsPage.new),
     _Cat('Library', Icons.collections_bookmark_outlined, 'Categories and adding titles', LibraryPage.new),
     _Cat('Shortcuts', Icons.keyboard_outlined, 'Every key, rebindable', KeysPage.new, 'desktop'),
   ],
   'Content': [
     _Cat('Extensions', Icons.extension_outlined, 'Sites, repos and sign-ins', ExtensionsPage.new),
     _Cat('Search', Icons.search, 'Defaults and suggestions'),
-    _Cat('Blacklist behavior', Icons.filter_alt_outlined, 'Where your rules apply'),
+    _Cat('Filter behavior', Icons.filter_alt_outlined, 'Where your rules apply'),
   ],
   'System': [
     _Cat('Privacy', Icons.lock_outline, 'What the app remembers'),
@@ -514,7 +514,7 @@ class BackupPage extends StatelessWidget {
       final j = jsonDecode(await f.readAsString());
       if (j is! Map<String, dynamic>) throw const FormatException('Not a settings file');
       if (!context.mounted ||
-          !await confirm(context, 'Replace all settings?', 'Your current settings and blacklists will be overwritten.', ok: 'Replace', danger: true)) {
+          !await confirm(context, 'Replace all settings?', 'Your current settings and filters will be overwritten.', ok: 'Replace', danger: true)) {
         return;
       }
       app.settings.import(j);
@@ -553,7 +553,7 @@ class BackupPage extends StatelessWidget {
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Section(title: 'Backup', children: [
           FieldRow(
-              title: 'Export settings and blacklists',
+              title: 'Export settings and filters',
               help: 'API keys, cookies and proxy logins are never included',
               control: OutlinedButton(onPressed: () => _export(context), child: const Text('Export…'))),
           FieldRow(
@@ -581,11 +581,11 @@ class BackupPage extends StatelessWidget {
                   child: const Text('Clear'))),
           FieldRow(
               title: 'Reset everything',
-              help: 'Settings, blacklists, tabs and saved searches go back to defaults. Downloads and accounts are kept',
+              help: 'Settings, filters, tabs and saved searches go back to defaults. Downloads and accounts are kept',
               control: OutlinedButton(
                   style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                   onPressed: () async {
-                    if (await confirm(context, 'Reset everything?', 'All settings, blacklists, tabs and saved searches go back to defaults.', ok: 'Reset', danger: true)) {
+                    if (await confirm(context, 'Reset everything?', 'All settings, filters, tabs and saved searches go back to defaults.', ok: 'Reset', danger: true)) {
                       app.settings.resetAll();
                     }
                   },
@@ -746,7 +746,7 @@ class NavPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final order = app.settings.nav;
-    final off = defaultNav.where((n) => !order.contains(n)).toList();
+    final off = allSections.where((n) => !order.contains(n)).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Section(
         title: 'Shown',
@@ -790,7 +790,7 @@ const readerActions = {
 
 const appActions = {
   'app.search': 'Search', 'app.back': 'Go back', 'app.refresh': 'Refresh', 'app.sidebar': 'Collapse or expand sidebar',
-  'app.fullscreen': 'Full screen', 'app.settings': 'Open settings', 'app.blacklist': 'Open blacklist',
+  'app.fullscreen': 'Full screen', 'app.settings': 'Open settings', 'app.blacklist': 'Open filters',
   'app.selectAll': 'Select all galleries', 'app.zoomIn': 'Bigger covers', 'app.zoomOut': 'Smaller covers',
 };
 

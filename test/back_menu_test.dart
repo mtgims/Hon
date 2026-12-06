@@ -117,7 +117,7 @@ void main() {
       final before = find.text('Uploader').evaluate().length;
       await back(t, kind);
       await t.pumpAndSettle();
-      expect(find.text('Blacklist rule'), findsOneWidget, reason: 'the editor stays, with what was typed');
+      expect(find.text('Filter rule'), findsOneWidget, reason: 'the editor stays, with what was typed');
       expect(find.text('Uploader').evaluate().length, lessThan(before), reason: 'list closed');
       await t.pumpWidget(const SizedBox());
     });

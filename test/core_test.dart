@@ -162,6 +162,22 @@ void main() {
     expect(s.nav.length, greaterThanOrEqualTo(2));
   });
 
+  test('navigation starts at the library; Extensions is a section', () {
+    final s = Settings();
+    expect(s.nav.first, 'library');
+    expect(s.nav, containsAll(['home', 'search', 'favorites', 'blacklist', 'extensions']));
+  });
+
+  test('an order saved before Extensions was a section gets it, once', () {
+    final s = Settings()..import({'nav': ['home', 'favorites', 'library', 'settings']});
+    expect(s.nav, ['home', 'favorites', 'library', 'extensions', 'settings']);
+
+    s.nav = [...s.nav]..remove('extensions');
+    expect(s.nav, ['home', 'favorites', 'library', 'settings']);
+    final again = Settings()..import(s.export());
+    expect(again.nav, isNot(contains('extensions')));
+  });
+
   test('library: scan, cbz, hostile archive paths, delete', () async {
     final d = await Directory.systemTemp.createTemp();
     final root = Directory('${d.path}/lib');

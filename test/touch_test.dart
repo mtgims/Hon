@@ -480,17 +480,17 @@ void main() {
     openSettings('Appearance');
     await t.pumpAndSettle();
     expect(find.text('Back button in a section'), findsOneWidget);
-    expect(find.text('Show home tabs in the sidebar'), findsNothing);
-    for (final c in ['Gallery grid', 'Gallery page', 'Reader', 'Search', 'Navigation', 'Home tabs', 'Privacy', 'Network', 'Backup and reset']) {
+    expect(find.text('Show Browse tabs in the sidebar'), findsNothing);
+    for (final c in ['Gallery grid', 'Gallery page', 'Reader', 'Search', 'Navigation', 'Browse tabs', 'Library', 'Privacy', 'Network', 'Backup and reset']) {
       openSettings(c);
       await t.pumpAndSettle();
       expect(t.takeException(), isNull, reason: c);
     }
     settingsCategory.value = null;
     await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField), 'home tabs in the sidebar');
+    await t.enterText(find.byType(TextField), 'browse tabs in the sidebar');
     await t.pumpAndSettle();
-    expect(find.text('Show home tabs in the sidebar'), findsOneWidget);
+    expect(find.text('Show Browse tabs in the sidebar'), findsOneWidget);
     // Choices open as a sheet.
     await t.enterText(find.byType(TextField), 'volume buttons');
     await t.pumpAndSettle();
@@ -661,7 +661,7 @@ void main() {
       expect(find.byType(NavigationBar), findsNothing);
       expect(find.byTooltip('Show sidebar'), findsOneWidget);
       // Every section, Settings at the trailing edge.
-      expect(find.text('Blacklist'), findsOneWidget);
+      expect(find.text('Filters'), findsOneWidget);
       await t.tap(find.text('Downloads'));
       await t.pumpAndSettle();
       expect(nav.current, 'downloads');
@@ -671,7 +671,7 @@ void main() {
       // Portrait: still at the top, icons over labels so all of them fit.
       await resize(t, const Size(820, 1180));
       expect(find.byTooltip('Show sidebar'), findsOneWidget);
-      expect(find.text('Blacklist'), findsOneWidget);
+      expect(find.text('Filters'), findsOneWidget);
       // Long-press: a menu next to the tab, not a sheet from the bottom.
       await t.longPress(find.text('Downloads').first); // the settings list has one too
       await t.pumpAndSettle();
@@ -796,7 +796,7 @@ void main() {
       await t.tap(find.text('More'));
       await t.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
-      await t.tap(find.text('Blacklist'));
+      await t.tap(find.text('Filters'));
       await t.pumpAndSettle();
       expect(nav.current, 'blacklist');
       expect(find.text('More'), findsNothing); // the tab names where you are
