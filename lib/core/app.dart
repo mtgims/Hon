@@ -225,6 +225,7 @@ class App {
   /// Longest wait any site's request limit causes right now, Hon's own or an extension's.
   Duration get waiting => [net.waiting, for (final s in sources.values) s.waiting].reduce((a, b) => a > b ? a : b);
   late Updater updates;
+  Timer? _updateTimer;
 
   App._(this.settings, this.secrets, this.net, this.sources, this.library, this.shelf, this.downloads,
       this.history, this.images, this.extensions, this.defaultRoot);
@@ -293,6 +294,14 @@ class App {
       });
       downloads.beforeWrite = () => markNoMedia(a.root, settings.b('dl.nomedia'));
     }
+    shelf.onNewChapters = (e, fresh) {
+      if (!shelf.autoDownloads(e)) return;
+      final s = e.gallery;
+      for (final c in pickChapters(fresh, settings.chapterFilterFor(s.key), (c) => c,
+          isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key))) {
+        downloads.add(s.chapterOf(c));
+      }
+    };
     downloads.chaptersToGet = (s) => pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
         isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
     final exe = Platform.resolvedExecutable, image = Platform.environment['APPIMAGE'] ?? '';
@@ -351,6 +360,12 @@ class App {
     await downloads.load();
     unawaited(images.trim());
     unawaited(shelf.pullImports(sources));
+    void checkIfDue({bool starting = false}) {
+      if (shelf.checkDue(settings.s('upd.every'), starting: starting)) unawaited(shelf.checkUpdates(sources));
+    }
+
+    checkIfDue(starting: true);
+    _updateTimer ??= Timer.periodic(const Duration(minutes: 30), (_) => checkIfDue());
     if (settings.b('dl.syncFavs')) {
       for (final s in sources.values.where((s) => s.signedIn && s.hasFavorites)) {
         unawaited(downloads.syncFavorites(s).then((_) {}, onError: (_) {}));

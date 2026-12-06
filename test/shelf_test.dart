@@ -43,6 +43,31 @@ class FavSource extends Source {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// Answers detail() with [chapters] for each series id; [onDetail] runs while it "waits".
+class SeriesSource extends Source {
+  final chapters = <String, List<String>>{};
+  final asked = <String>[];
+  void Function(String id)? onDetail;
+  @override
+  String get id => 'site';
+  @override
+  String get name => 'Site';
+  @override
+  bool get signedIn => true;
+  @override
+  bool get hasFavorites => false;
+  @override
+  Future<Gallery> detail(Gallery g) async {
+    asked.add(g.id);
+    onDetail?.call(g.id);
+    if (!chapters.containsKey(g.id)) throw SourceException('gone');
+    return series(g.id, chapters: chapters[g.id]!);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 void main() {
   late Directory dir;
   setUp(() async => dir = await Directory.systemTemp.createTemp('shelf'));
@@ -230,6 +255,105 @@ void main() {
       final t = Shelf(JsonFile(path));
       await t.load();
       expect(t.categories.single.imports.single.keep, isTrue);
+    });
+  });
+
+  group('updates', () {
+    test('new chapters are recorded, newest first; a series seen for the first time records none', () {
+      final s = Shelf();
+      s.add(series('1'));
+      s.refresh(series('1', chapters: ['a', 'b']));
+      expect(s.updates, isEmpty);
+      s.refresh(series('1', chapters: ['a', 'b', 'c', 'd']));
+      expect(s.updates.map((u) => u.chapter.id), ['d', 'c']);
+      expect(s.unseen, 2);
+      s.markSeen();
+      expect(s.unseen, 0);
+    });
+
+    test('a check asks for the series of checked categories only, and records what is new', () async {
+      final s = Shelf(), src = SeriesSource();
+      final on = s.addCategory('On'), off = s.addCategory('Off')..check = false;
+      s.add(series('1', chapters: ['a']), categories: [on.id]);
+      s.add(series('2', chapters: ['a']), categories: [off.id]);
+      s.add(series('3', chapters: ['a']));
+      s.add(single('4'));
+      src.chapters.addAll({'1': ['a', 'b'], '2': ['a', 'b'], '3': ['a', 'b', 'c']});
+      final fresh = <String>[];
+      s.onNewChapters = (e, l) => fresh.addAll(l.map((c) => '${e.key}#${c.id}'));
+
+      expect(await s.checkUpdates({'site': src}), 3);
+      expect(src.asked.toSet(), {'1', '3'});
+      expect(fresh, ['site:1#b', 'site:3#b', 'site:3#c']);
+      expect(s.lastCheck, isNotNull);
+      expect(s.checking, isNull);
+
+      s.all.check = false;
+      src.asked.clear();
+      await s.checkUpdates({'site': src});
+      expect(src.asked, ['1']);
+    });
+
+    test('a series removed while its site answers is left alone; a stop ends the check', () async {
+      final s = Shelf(), src = SeriesSource();
+      s.add(series('1', chapters: ['a']));
+      s.add(series('2', chapters: ['a']));
+      src.chapters.addAll({'1': ['a', 'b'], '2': ['a', 'b']});
+      src.onDetail = (id) {
+        if (id == '1') s.remove('site:1');
+        if (id == '2') s.stopCheck();
+      };
+      expect(await s.checkUpdates({'site': src}), 0);
+      expect(s.contains(series('1')), isFalse);
+      expect(s['site:2']!.gallery.chapters, hasLength(1));
+      expect(s.lastCheck, isNull, reason: 'a stopped check does not count');
+    });
+
+    test('a site that fails leaves its series as they were', () async {
+      final s = Shelf(), src = SeriesSource();
+      s.add(series('1', chapters: ['a']));
+      expect(await s.checkUpdates({'site': src}), 0);
+      expect(s['site:1']!.gallery.chapters, hasLength(1));
+    });
+
+    test('auto-download follows the categories, All for titles without one', () {
+      final s = Shelf();
+      final c = s.addCategory('Auto')..autoDownload = true;
+      s.add(series('1'), categories: [c.id]);
+      s.add(series('2'));
+      expect(s.autoDownloads(s['site:1']!), isTrue);
+      expect(s.autoDownloads(s['site:2']!), isFalse);
+      s.all.autoDownload = true;
+      expect(s.autoDownloads(s['site:2']!), isTrue);
+    });
+
+    test('when a check is due', () {
+      final s = Shelf();
+      expect(s.checkDue('off', starting: true), isFalse);
+      expect(s.checkDue('start'), isFalse);
+      expect(s.checkDue('start', starting: true), isTrue);
+      expect(s.checkDue('24'), isTrue);
+      s.lastCheck = DateTime.now().subtract(const Duration(hours: 5));
+      expect(s.checkDue('6'), isFalse);
+      expect(s.checkDue('6', starting: true), isFalse);
+      s.lastCheck = DateTime.now().subtract(const Duration(hours: 7));
+      expect(s.checkDue('6'), isTrue);
+    });
+
+    test('updates and category choices survive a restart', () async {
+      final path = p.join(dir.path, 'library.json');
+      final s = Shelf(JsonFile(path));
+      final c = s.addCategory('A')..autoDownload = true..check = false;
+      s.changed(c);
+      s.add(series('1', chapters: ['a']));
+      s.refresh(series('1', chapters: ['a', 'b']));
+      s.markSeen();
+      await s.file!.flush();
+      final t = Shelf(JsonFile(path));
+      await t.load();
+      expect(t.updates.single.chapter.id, 'b');
+      expect(t.unseen, 0);
+      expect((t.categories.single.check, t.categories.single.autoDownload), (false, true));
     });
   });
 }

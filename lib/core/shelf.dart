@@ -37,7 +37,11 @@ class ShelfCategory {
   /// Site favorites pulled in again on every start.
   List<ShelfImport> imports;
 
-  ShelfCategory(this.id, this.name, {this.sort = 'added', this.display = '', Map<String, Object?>? filter, List<ShelfImport>? imports})
+  /// Its series are checked for new chapters; new ones are downloaded when [autoDownload].
+  bool check, autoDownload;
+
+  ShelfCategory(this.id, this.name,
+      {this.sort = 'added', this.display = '', Map<String, Object?>? filter, List<ShelfImport>? imports, this.check = true, this.autoDownload = false})
       : filter = filter ?? {},
         imports = imports ?? [];
 
@@ -48,6 +52,8 @@ class ShelfCategory {
         if (display.isNotEmpty) 'display': display,
         if (filter.isNotEmpty) 'filter': filter,
         if (imports.isNotEmpty) 'imports': [for (final i in imports) i.toJson()],
+        if (!check) 'check': false,
+        if (autoDownload) 'autoDownload': true,
       };
 
   static ShelfCategory? fromJson(Object? j) {
@@ -56,7 +62,25 @@ class ShelfCategory {
         sort: j['sort'] is String ? j['sort'] as String : 'added',
         display: j['display'] is String ? j['display'] as String : '',
         filter: j['filter'] is Map ? (j['filter'] as Map).cast<String, Object?>() : null,
-        imports: [for (final i in j['imports'] is List ? j['imports'] as List : const []) ?ShelfImport.fromJson(i)]);
+        imports: [for (final i in j['imports'] is List ? j['imports'] as List : const []) ?ShelfImport.fromJson(i)],
+        check: j['check'] != false,
+        autoDownload: j['autoDownload'] == true);
+  }
+}
+
+/// A chapter that appeared in a series of the library.
+class ShelfUpdate {
+  final String key; // the series'
+  final Chapter chapter;
+  final DateTime at;
+  const ShelfUpdate(this.key, this.chapter, this.at);
+
+  Map<String, dynamic> toJson() => {'key': key, 'chapter': chapter.toJson(), 'at': at.toIso8601String()};
+
+  static ShelfUpdate? fromJson(Object? j) {
+    if (j is! Map || j['key'] is! String) return null;
+    final c = Chapter.fromJson(j['chapter']), at = DateTime.tryParse('${j['at']}');
+    return c == null || at == null ? null : ShelfUpdate(j['key'] as String, c, at);
   }
 }
 
@@ -112,6 +136,20 @@ class Shelf extends ChangeNotifier with Generation {
   ShelfCategory all = ShelfCategory(allId, 'All');
   static const allId = 'all';
 
+  /// New chapters found, newest first.
+  List<ShelfUpdate> updates = [];
+  static const maxUpdates = 2000;
+
+  /// When the library was last checked, and when Updates was last looked at.
+  DateTime? lastCheck, lastSeen;
+
+  /// Told about chapters that just appeared in a series (auto-download).
+  void Function(ShelfEntry e, List<Chapter> fresh)? onNewChapters;
+
+  /// A check running: how far it got.
+  ({int done, int total})? checking;
+  bool _stop = false;
+
   Future<void> load() async => _read(await file?.read());
 
   void _read(Object? j) {
@@ -121,6 +159,9 @@ class Shelf extends ChangeNotifier with Generation {
         if (ShelfCategory.fromJson(c) case final x? when x.id != allId) x,
     ];
     all = ShelfCategory.fromJson(j['all']) ?? ShelfCategory(allId, 'All');
+    updates = [for (final u in j['updates'] is List ? j['updates'] as List : const []) ?ShelfUpdate.fromJson(u)];
+    lastCheck = DateTime.tryParse('${j['lastCheck']}');
+    lastSeen = DateTime.tryParse('${j['lastSeen']}');
     final known = {for (final c in categories) c.id};
     entries = {};
     for (final e in j['entries'] is List ? j['entries'] as List : const []) {
@@ -136,6 +177,9 @@ class Shelf extends ChangeNotifier with Generation {
         'all': all.toJson(),
         'categories': [for (final c in categories) c.toJson()],
         'entries': [for (final e in entries.values) e.toJson()],
+        if (updates.isNotEmpty) 'updates': [for (final u in updates) u.toJson()],
+        if (lastCheck != null) 'lastCheck': lastCheck!.toIso8601String(),
+        if (lastSeen != null) 'lastSeen': lastSeen!.toIso8601String(),
       };
 
   void _save() {
@@ -201,9 +245,90 @@ class Shelf extends ChangeNotifier with Generation {
     if (g.chapter.isNotEmpty) return false;
     final next = _summary(g, keep: e.gallery);
     if (_same(next, e.gallery)) return false;
+    final known = {for (final c in e.gallery.chapters) c.id};
+    final fresh = known.isEmpty ? const <Chapter>[] : [for (final c in next.chapters) if (!known.contains(c.id)) c];
     e.gallery = next;
+    if (fresh.isNotEmpty) {
+      final now = DateTime.now();
+      updates.insertAll(0, [for (final c in fresh.reversed) ShelfUpdate(e.key, c, now)]);
+      if (updates.length > maxUpdates) updates.removeRange(maxUpdates, updates.length);
+      onNewChapters?.call(e, fresh);
+    }
     return true;
   }
+
+  /// Chapters found since Updates was last looked at.
+  int get unseen {
+    final since = lastSeen;
+    return since == null ? updates.length : updates.takeWhile((u) => u.at.isAfter(since)).length;
+  }
+
+  void markSeen() {
+    if (unseen == 0 && lastSeen != null) return;
+    lastSeen = DateTime.now();
+    _save();
+  }
+
+  /// Whether [e] is in a category that gets checked (All for titles without one).
+  bool checks(ShelfEntry e) => e.categories.isEmpty ? all.check : e.categories.any((id) => category(id)?.check ?? false);
+
+  /// Whether new chapters of [e] are downloaded by themselves.
+  bool autoDownloads(ShelfEntry e) =>
+      e.categories.isEmpty ? all.autoDownload : e.categories.any((id) => category(id)?.autoDownload ?? false);
+
+  /// Asks each source again for the series the library checks, and records new chapters.
+  /// Titles of one source go one after another (their site's limits), sources side by side.
+  /// Returns how many chapters were new; null when a check was already running.
+  Future<int?> checkUpdates(Map<String, Source> sources) async {
+    if (checking != null) return null;
+    final bySource = <Source, List<ShelfEntry>>{};
+    for (final e in entries.values) {
+      final s = sources[e.gallery.source];
+      if (s != null && e.gallery.isSeries && checks(e)) (bySource[s] ??= []).add(e);
+    }
+    final total = bySource.values.fold(0, (a, l) => a + l.length);
+    var done = 0, found = 0;
+    _stop = false;
+    checking = (done: 0, total: total);
+    notifyListeners();
+    Future<void> run(Source s, List<ShelfEntry> l) async {
+      for (final e in l) {
+        if (_stop) return;
+        try {
+          final d = await s.detail(e.gallery);
+          // Removed from the library, or stopped, while the site answered.
+          if (!_stop && identical(entries[e.key], e)) {
+            final before = updates.length;
+            if (_absorb(e, d)) file?.schedule(toJson);
+            found += updates.length - before;
+          }
+        } on Exception {
+          // That series stays as it was; the next check tries again.
+        }
+        done++;
+        checking = (done: done, total: total);
+        notifyListeners();
+      }
+    }
+
+    try {
+      await Future.wait([for (final MapEntry(:key, :value) in bySource.entries) run(key, value)]);
+    } finally {
+      if (!_stop) lastCheck = DateTime.now();
+      checking = null;
+      _save();
+    }
+    return found;
+  }
+
+  void stopCheck() => _stop = true;
+
+  /// Whether a check is due by [every] (`off`, `start`, or hours).
+  bool checkDue(String every, {bool starting = false}) => switch (every) {
+        'off' => false,
+        'start' => starting,
+        _ => lastCheck == null || DateTime.now().difference(lastCheck!) >= Duration(hours: int.tryParse(every) ?? 24),
+      };
 
   static bool _same(Gallery a, Gallery b) => mapEquals(_flat(a), _flat(b));
   static Map<String, Object?> _flat(Gallery g) => {

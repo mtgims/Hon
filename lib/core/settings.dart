@@ -164,6 +164,13 @@ const options = <Opt>[
   Opt('reader.autoSeconds', 'Reader', 'Auto-advance speed, seconds', SType.slider, 5.0, min: 1, max: 60, divisions: 59),
   Opt('lib.askCategory', 'Library', 'Ask for categories when adding a title', SType.toggle, true,
       help: 'Only once you have made categories. Off: titles go to All'),
+  Opt('upd.every', 'Library', 'Check for new chapters', SType.choice, '24', choices: {
+    'off': 'Only when I ask',
+    'start': 'Every time Hon starts',
+    '6': 'Every 6 hours',
+    '24': 'Once a day',
+    '168': 'Once a week',
+  }, help: 'Series in categories that are checked (see each category). Only your library is checked'),
   Opt('lib.showAll', 'Library', 'Show the All tab', SType.toggle, true,
       help: 'Everything in the library, whatever its categories. Always shown while there are no categories'),
   Opt('search.source', 'Search', 'Default source', SType.choice, '', open: true,
