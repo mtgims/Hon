@@ -18,6 +18,8 @@ void main() {
     app.sources['ch'] = ChapterSource();
     await t.pumpWidget(const ReaderApp());
     await t.pump();
+    app.settings.nav = [...app.settings.nav, 'search']; // not in the default bar
+    await t.pump();
     nav.go('search');
     await t.pumpAndSettle();
     nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(ChapterSource.series)));
@@ -41,6 +43,8 @@ void main() {
     await start(t, size: const Size(412, 915));
     app.sources['ch'] = ChapterSource();
     await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    app.settings.nav = [...app.settings.nav, 'search']; // not in the default bar
     await t.pump();
     nav.go('search');
     await t.pumpAndSettle();
@@ -68,6 +72,8 @@ void main() {
     app.settings.set('theme.animations', true);
     app.sources['ch'] = ChapterSource();
     await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    app.settings.nav = [...app.settings.nav, 'search']; // not in the default bar
     await t.pump();
     nav.go('search');
     await t.pumpAndSettle();

@@ -23,6 +23,10 @@ Future<Map<String, List<Map<String, Object?>>>?> Function(Uri start)? fakeWebLog
 @visibleForTesting
 Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? fakeBrowserCheck;
 
+/// Replaces the out-of-sight browser check in tests.
+@visibleForTesting
+Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? fakeHiddenCheck;
+
 /// Whether this device can show a sign-in page inside Hon. Linux and Windows open it in a
 /// window of its own, unless [checkDesktopWeb] found their web engine missing; then the
 /// user pastes cookies instead.
@@ -100,6 +104,71 @@ Future<BrowserCheckPass?> browserCheck(BuildContext context, {required String na
   return (cookies: [for (final l in got.cookies.values) ...l], userAgent: got.userAgent!);
 }
 
+/// Passes a browser check in a page the user doesn't see, as Mihon does: most only want a
+/// real browser to run their script. Done once one of the check's cookies is newly set, or,
+/// for a check Hon met on its own ([cookies] empty), once the page loads with no challenge on
+/// it, since sites often let a browser straight through. Null when it hasn't passed by
+/// [timeout]: then the check usually wants a person.
+Future<BrowserCheckPass?> hiddenBrowserCheck(Uri url, {List<String> cookies = const [], Duration timeout = const Duration(seconds: 20)}) async {
+  if (fakeHiddenCheck != null) return fakeHiddenCheck!(url, cookies);
+  final needed = cookies.isEmpty ? _checkCookies : cookies;
+  final page = Platform.isAndroid
+      ? _AndroidHidden()
+      : _desktop
+          ? _DesktopHidden('')
+          : _AppleHidden();
+  // Android and Apple pages share the app's cookies: one left from before isn't a pass.
+  final before = {for (final c in await page.cookies(url)) c.name: c.value};
+  await page.open(url, null);
+  try {
+    var looks = 0;
+    var sawCheck = false;
+    final until = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final now = await page.cookies(url);
+      final state = _pageState(await page.eval(pageStateJs));
+      if (state == 'check') sawCheck = true;
+      looks = state == 'page' ? looks + 1 : 0;
+      final fresh = now.any((c) => needed.contains(c.name) && before[c.name] != c.value);
+      if (fresh || cookies.isEmpty && !sawCheck && looks >= 2) {
+        final ua = await page.userAgent();
+        if (ua == null || ua.isEmpty) return null;
+        return (cookies: [for (final c in now) if (c.name.isNotEmpty) jarCookie(c, url.host)], userAgent: ua);
+      }
+    }
+    return null;
+  } finally {
+    await page.close();
+  }
+}
+
+/// Passes a browser check for extension [name]: out of sight first, then on screen when it
+/// wants a person, only if [openWhenNeeded]; otherwise that fails and the user can open it
+/// from where it failed, which comes back with [show].
+Future<BrowserCheckPass?> passBrowserCheck(BuildContext? Function() context, String name, Uri url, List<String> cookies,
+    {required bool show, required bool openWhenNeeded}) async {
+  await checkDesktopWeb();
+  if (!webLoginAvailable) {
+    throw StateError("${url.host} asks to check the browser first, and Hon can't show it here${desktopWebMissing == null ? '' : ': $desktopWebMissing'}. "
+        "Or open the site in your browser and paste its cookies on the extension's page");
+  }
+  if (!show) {
+    BrowserCheckPass? pass;
+    try {
+      pass = await hiddenBrowserCheck(url, cookies: cookies);
+    } catch (_) {
+      // Then as if it hadn't passed.
+    }
+    if (pass != null) return pass;
+    if (!openWhenNeeded) throw StateError('${url.host} wants a person to pass its browser check. Open it to answer it');
+  }
+  if (fakeBrowserCheck != null) return fakeBrowserCheck!(url, cookies);
+  final c = context();
+  if (c == null || !c.mounted) throw StateError('${url.host} asks to check the browser first, and Hon is not showing a window');
+  return browserCheck(c, name: name, url: url, cookies: cookies);
+}
+
 /// Replaces the hidden page in tests.
 @visibleForTesting
 Future<String?> Function(BrowserRun run)? fakeBrowserRun;
@@ -148,6 +217,10 @@ abstract class _Hidden {
   /// What the wrapped expression returned: JSON text, or null.
   Future<String?> eval(String js);
   Future<void> close();
+
+  /// The cookies the page holds for [url].
+  Future<List<WebViewCookie>> cookies(Uri url);
+  Future<String?> userAgent();
 }
 
 class _AndroidHidden implements _Hidden {
@@ -164,6 +237,12 @@ class _AndroidHidden implements _Hidden {
   Future<void> close() async {
     if (_id != null) await _ch.invokeMethod('close', {'id': _id});
   }
+
+  @override
+  Future<List<WebViewCookie>> cookies(Uri url) => _AndroidWeb.cookiesOf(url);
+
+  @override
+  Future<String?> userAgent() => _ch.invokeMethod<String>('userAgent', {'id': _id});
 }
 
 /// Native web pages on Linux (linux/runner/web_pages.cc) and Windows, over one channel.
@@ -227,10 +306,29 @@ class _DesktopHidden implements _Hidden {
   Future<void> close() async {
     if (_id != null) await _Desktop.close(_id!);
   }
+
+  @override
+  Future<List<WebViewCookie>> cookies(Uri url) async => _id == null ? const [] : _desktopCookies(_id!, url);
+
+  @override
+  Future<String?> userAgent() async => _id == null ? null : _Desktop.ch.invokeMethod<String>('userAgent', {'id': _id});
 }
+
+/// A desktop page's cookies for [url].
+Future<List<WebViewCookie>> _desktopCookies(int id, Uri url) async => [
+      for (final c in await _Desktop.ch.invokeMethod<List<Object?>>('cookies', {'id': id, 'url': '$url'}) ?? const [])
+        if (c is Map) WebViewCookie(name: '${c['name']}', value: '${c['value']}', domain: '${c['domain']}', path: '${c['path']}'),
+    ];
 
 class _AppleHidden implements _Hidden {
   final _web = PlatformWebViewController(const PlatformWebViewControllerCreationParams());
+  final _jar = PlatformWebViewCookieManager(const PlatformWebViewCookieManagerCreationParams());
+
+  @override
+  Future<List<WebViewCookie>> cookies(Uri url) => _jar.getCookies(url);
+
+  @override
+  Future<String?> userAgent() => _web.getUserAgent();
 
   @override
   Future<void> open(Uri url, String? html) async {
@@ -442,7 +540,10 @@ class _AndroidWeb implements _Web {
   Future<String?> userAgent() async => _view?.invokeMethod<String>('userAgent');
 
   @override
-  Future<List<WebViewCookie>> cookies(Uri url) async {
+  Future<List<WebViewCookie>> cookies(Uri url) => cookiesOf(url);
+
+  /// Android's web view cookies for [url], which every web view in the app shares.
+  static Future<List<WebViewCookie>> cookiesOf(Uri url) async {
     final raw = await _jar.invokeMethod<String>('get', url.toString()) ?? '';
     return [
       for (final part in raw.split(';'))
@@ -531,11 +632,7 @@ class _DesktopWeb implements _Web {
   Future<void> reload() async => _call<void>('reload');
 
   @override
-  Future<List<WebViewCookie>> cookies(Uri url) async => [
-        for (final c in await _call<List<Object?>>('cookies', {'url': '$url'}) ?? const [])
-          if (c is Map)
-            WebViewCookie(name: '${c['name']}', value: '${c['value']}', domain: '${c['domain']}', path: '${c['path']}'),
-      ];
+  Future<List<WebViewCookie>> cookies(Uri url) async => _id == null ? const [] : _desktopCookies(_id!, url);
 
   @override
   Future<String?> userAgent() => _call<String>('userAgent');

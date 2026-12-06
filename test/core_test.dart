@@ -165,19 +165,29 @@ void main() {
   test('navigation starts at the library; Extensions is a section', () {
     final s = Settings();
     expect(s.nav.first, 'library');
-    expect(s.nav, containsAll(['home', 'search', 'blacklist', 'extensions']));
+    expect(s.nav, containsAll(['home', 'blacklist', 'extensions']));
     expect(s.nav, isNot(contains('favorites')), reason: 'on each source\'s page instead');
-    expect(allSections, contains('favorites'));
+    expect(s.nav, isNot(contains('search')), reason: "Browse's bar instead");
+    expect(s.nav, isNot(contains('feeds')), reason: 'optional');
+    expect(allSections, containsAll(['favorites', 'search', 'feeds']));
   });
 
   test('an order saved before Extensions was a section gets it, once', () {
     final s = Settings()..import({'nav': ['home', 'favorites', 'library', 'settings']});
-    expect(s.nav, ['home', 'favorites', 'library', 'updates', 'extensions', 'settings']);
+    expect(s.nav, ['home', 'feeds', 'favorites', 'library', 'updates', 'extensions', 'settings']);
 
     s.nav = [...s.nav]..remove('extensions');
-    expect(s.nav, ['home', 'favorites', 'library', 'updates', 'settings']);
+    expect(s.nav, ['home', 'feeds', 'favorites', 'library', 'updates', 'settings']);
     final again = Settings()..import(s.export());
     expect(again.nav, isNot(contains('extensions')));
+  });
+
+  // Browse's tabs became the Feeds section: an order saved before keeps them in reach.
+  test('an order saved before Feeds gets it beside Browse, once', () {
+    final s = Settings()..import({'nav': ['library', 'home', 'search', 'settings'], 'navVersion': 3});
+    expect(s.nav, ['library', 'home', 'feeds', 'search', 'settings']);
+    s.nav = [...s.nav]..remove('feeds');
+    expect((Settings()..import(s.export())).nav, isNot(contains('feeds')));
   });
 
   test('library: scan, cbz, hostile archive paths, delete', () async {

@@ -7,7 +7,9 @@ import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/shelf.dart';
+import 'package:hon/sources/source.dart';
 import 'package:hon/main.dart';
+import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/library_screen.dart';
 import 'package:hon/ui/lists.dart';
@@ -64,6 +66,18 @@ void fill() {
 
 Iterable<String> shown() => find.byType(GalleryCard).evaluate().map((e) => (e.widget as GalleryCard).gallery.title);
 
+/// The site of [series]: one chapter more than the library knows.
+class _Grown extends Source {
+  @override
+  String get id => 'plain';
+  @override
+  String get name => 'Plain';
+  @override
+  Future<Gallery> detail(Gallery g) async => series(g.id, g.title, chapters: 4);
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 void main() {
   for (final (layout, size, style) in const [
     ('desktop', Size(1400, 860), 'auto'),
@@ -96,25 +110,108 @@ void main() {
     });
   }
 
-  testWidgets('without categories there are no tabs; All can be hidden once there are', (t) async {
+  // The owner: the library should always show All, and let you make categories from there.
+  testWidgets('All is always a tab, and + makes a category; counts on tabs when wanted', (t) async {
     await start(t);
     app.shelf.add(single('3', 'Gamma'));
     await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
     await t.pumpAndSettle();
-    expect(find.byType(TabBar), findsNothing);
+    expect(find.byType(TabBar), findsOneWidget);
+    expect(find.text('All'), findsOneWidget);
     expect(shown(), ['Gamma']);
 
-    app.settings.set('lib.showAll', false);
+    await t.tap(find.byTooltip('New category'));
     await t.pumpAndSettle();
-    expect(shown(), ['Gamma'], reason: 'All stays while there are no categories');
-
-    final c = app.shelf.addCategory('Later');
+    await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Later');
+    await t.tap(find.widgetWithText(FilledButton, 'OK'));
     await t.pumpAndSettle();
-    expect(find.byType(TabBar), findsNothing, reason: 'one tab only');
+    expect(app.shelf.categories.single.name, 'Later');
+    await t.tap(find.text('Later'));
+    await t.pumpAndSettle();
     expect(find.text('Nothing in Later yet.'), findsOneWidget);
-    app.shelf.setCategories(['plain:3'], [c.id]);
+
+    app.settings.set('lib.tabCounts', true);
     await t.pumpAndSettle();
-    expect(shown(), ['Gamma']);
+    expect(find.text('All  1'), findsOneWidget);
+    expect(find.text('Later  0'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  // The owner: the big search bar is little used in the library; an icon is enough.
+  for (final (layout, size, style) in const [
+    ('desktop', Size(1400, 860), 'auto'),
+    ('desktop', Size(640, 700), 'auto'),
+    ('touch', Size(390, 844), 'material'),
+    ('touch', Size(390, 844), 'ios'),
+    ('touch', Size(1024, 1366), 'ios'),
+  ]) {
+    testWidgets('search is an icon that opens a field, and closing it shows everything again ($layout $style)', (t) async {
+      await start(t, layout: layout, size: size, style: style);
+      app.settings.set('side.categories', false);
+      fill();
+      await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
+      await t.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      await t.tap(find.byTooltip('Search the library').first);
+      await t.pumpAndSettle();
+      // It covers the bar it grew over: the title is under it.
+      final bar = t.getRect(find.byType(BarSearch));
+      expect(t.getRect(find.byType(TextField)).width, greaterThan(bar.width * .8));
+      await t.enterText(find.byType(TextField), 'bet');
+      await t.pumpAndSettle();
+      expect(shown(), ['Beta']);
+      await t.tapAt(t.getCenter(find.byType(GalleryCard).first) + const Offset(0, 300));
+      await t.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget, reason: 'with text, a tap elsewhere only hides the keyboard');
+      expect(shown(), ['Beta']);
+      await t.tap(find.byTooltip('Close search').first);
+      await t.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(shown(), hasLength(3));
+
+      // Empty, a tap anywhere else puts it away.
+      await t.tap(find.byTooltip('Search the library').first);
+      await t.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      await t.tapAt(t.getBottomLeft(find.byType(GalleryCard).first) + const Offset(4, 30));
+      await t.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  // As in Mihon: pull the library down to check what's shown for new chapters.
+  testWidgets('pulling a category down checks its series for new chapters; ⋯ edits categories', (t) async {
+    await start(t);
+    fill();
+    app.sources['plain'] = _Grown();
+    await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
+    await t.pumpAndSettle();
+    Future<void> pull() async {
+      await t.fling(find.byType(GalleryCard).first, const Offset(0, 400), 1200);
+      await t.pumpAndSettle();
+    }
+
+    await t.tap(find.text('Done'));
+    await t.pumpAndSettle();
+    await pull();
+    expect(find.text('No series in Done to check'), findsOneWidget);
+
+    await t.tap(find.text('Reading'));
+    await t.pumpAndSettle();
+    await pull();
+    expect(find.text('1 new chapter'), findsOneWidget);
+    expect(app.shelf.updates, hasLength(1));
+
+    await t.tap(find.byTooltip('More'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Edit categories'));
+    await t.pumpAndSettle();
+    expect(find.byType(CategoriesScreen), findsOneWidget);
+    expect(find.text('Reading'), findsOneWidget);
+    expect(find.text('Done'), findsOneWidget);
+    expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -130,38 +227,50 @@ void main() {
     expect(unread, {'Alpha': 2, 'Beta': 0, 'Gamma': 1});
     expect(find.text('2'), findsOneWidget);
 
-    await t.tap(find.byTooltip('Filter'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Unread'));
-    await t.pumpAndSettle();
-    expect(shown().toSet(), {'Alpha', 'Gamma'});
+    // One sheet for filter, sort and display, as Mihon has; changes apply as they are made.
+    Future<void> sheet([String tab = '']) async {
+      await t.tap(find.byIcon(Icons.filter_list).first);
+      await t.pumpAndSettle();
+      if (tab.isNotEmpty) {
+        await t.tap(find.text(tab));
+        await t.pumpAndSettle();
+      }
+    }
 
-    await t.tap(find.byTooltip('Filter'));
+    Future<void> close() async {
+      await t.tapAt(const Offset(5, 5));
+      await t.pumpAndSettle();
+    }
+
+    await sheet();
+    await t.tap(find.text('Unread'));
     await t.pumpAndSettle();
     await t.tap(find.text('Downloaded'));
     await t.pumpAndSettle();
+    await close();
     expect(shown(), ['Gamma']);
+    expect(find.text('Filters: 2'), findsOneWidget);
 
-    await t.tap(find.byTooltip('Filter'));
-    await t.pumpAndSettle();
+    await sheet();
     await t.tap(find.text('Clear filters'));
     await t.pumpAndSettle();
+    await close();
     expect(shown(), hasLength(3));
 
-    await t.tap(find.byTooltip('Sort'));
-    await t.pumpAndSettle();
+    await sheet('Sort');
     await t.tap(find.text('Title'));
     await t.pumpAndSettle();
+    await close();
     expect(shown(), ['Alpha', 'Beta', 'Gamma']);
     expect(app.shelf.all.sort, 'title');
     expect(reading.sort, 'added');
 
     await t.tap(find.text('Reading').first);
     await t.pumpAndSettle();
-    await t.tap(find.byTooltip('Layout'));
-    await t.pumpAndSettle();
+    await sheet('Display');
     await t.tap(find.text('Detailed list'));
     await t.pumpAndSettle();
+    await close();
     expect(reading.display, 'list');
     expect(app.shelf.all.display, '');
     expect(app.settings.s('grid.layout'), 'cover');
@@ -212,9 +321,11 @@ void main() {
       expect(shown().toSet(), {'Gamma', 'Delta'}, reason: 'nothing downloading, so Saved first');
       expect(find.text('Saved  2'), findsOneWidget);
 
-      await t.tap(find.byTooltip('Filter'));
+      await t.tap(find.byIcon(Icons.filter_list).first);
       await t.pumpAndSettle();
       await t.tap(find.text('Not in the library'));
+      await t.pumpAndSettle();
+      await t.tapAt(const Offset(5, 5));
       await t.pumpAndSettle();
       expect(shown(), ['Delta']);
 
@@ -300,15 +411,15 @@ void main() {
     await start(t, layout: 'desktop', size: const Size(1400, 860));
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: LibraryPage()))));
     await t.pumpAndSettle();
-    expect(find.text('No categories yet'), findsOneWidget);
-    await t.tap(find.text('New category'));
+    expect(find.text('All'), findsOneWidget);
+    await t.tap(find.text('New'));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), 'Doujins');
     await t.tap(find.widgetWithText(FilledButton, 'OK'));
     await t.pumpAndSettle();
     expect(app.shelf.categories.single.name, 'Doujins');
-    expect(find.text('0 titles'), findsOneWidget);
-    expect(find.text('Show the All tab'), findsOneWidget);
+    expect(find.text('0 titles · checked for new chapters'), findsNWidgets(2), reason: 'All and Doujins');
+    expect(find.text('Show how many titles each tab holds'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 

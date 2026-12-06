@@ -110,6 +110,8 @@ void main() {
     app.sources['ch'] = _LongSeries();
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
+    app.settings.nav = [...app.settings.nav, 'search']; // not in the default bar
+    await t.pump();
     nav.go('search');
     await t.pumpAndSettle();
     nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_LongSeries.series)));
@@ -177,6 +179,8 @@ void main() {
     app.sources['ch'] = _LongSeries();
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
+    app.settings.nav = [...app.settings.nav, 'search']; // not in the default bar
+    await t.pump();
     nav.go('search');
     await t.pumpAndSettle();
     nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_LongSeries.series)));

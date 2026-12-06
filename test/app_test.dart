@@ -592,7 +592,8 @@ void main() {
       app.settings
         ..set('ui.layout', 'desktop')
         ..rules = [BlRule(pattern: 'a'), BlRule(pattern: '(', match: BlMatch.regex, list: 'L')]
-        ..saved = [FeedTab('Saved one', 'gone', SearchQuery(text: 'x'))];
+        ..saved = [FeedTab('Saved one', 'gone', SearchQuery(text: 'x'))]
+        ..nav = [...sections.keys];
       app.settings.tabs = [];
       await t.pumpWidget(const ReaderApp());
       await t.pump();
@@ -601,12 +602,12 @@ void main() {
         await t.pump();
         expect(t.takeException(), isNull, reason: n);
       }
-      for (final n in ['home', 'search']) {
+      for (final n in ['home', 'feeds', 'search']) {
         nav.go(n);
         await t.pump();
         expect(find.textContaining('No source'), findsWidgets, reason: n);
       }
-      for (final c in ['Privacy', 'Appearance', 'Gallery grid', 'Reader', 'Navigation', 'Browse tabs', 'Shortcuts', 'Extensions', 'Search', 'Filter behavior', 'Downloads', 'Network', 'Backup and reset', 'About']) {
+      for (final c in ['Privacy', 'Appearance', 'Gallery grid', 'Reader', 'Navigation', 'Feeds', 'Shortcuts', 'Extensions', 'Search', 'Filter behavior', 'Downloads', 'Network', 'Backup and reset', 'About']) {
         openSettings(c);
         await t.pump();
         expect(t.takeException(), isNull, reason: c);

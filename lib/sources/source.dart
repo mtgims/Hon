@@ -84,7 +84,13 @@ class SourceException implements Exception {
 
   /// Why, when the source says: `login`, `notFound`, `limit` or its own.
   final String? code;
-  SourceException(this.message, {this.code});
+
+  /// The source that failed, when known: a browser check is passed for it.
+  final String? source;
+  SourceException(this.message, {this.code, this.source});
+
+  /// The site wants its browser check passed (Cloudflare's, or its own).
+  bool get needsCheck => code == 'browserCheck';
   @override
   String toString() => message;
 }

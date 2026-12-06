@@ -37,6 +37,8 @@ void main() {
       app.sources['ch'] = _Mixed();
       await t.pumpWidget(const ReaderApp());
       await t.pump();
+      app.settings.nav = [...app.settings.nav, 'search']; // not in the default bar
+      await t.pump();
       nav.go('search');
       await t.pumpAndSettle();
       nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_Mixed.series)));

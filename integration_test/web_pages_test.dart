@@ -28,6 +28,22 @@ void main() {
           res.headers.contentType = ContentType.html;
           res.cookies.add(Cookie('session', 'abc')..httpOnly = true);
           res.write('<img src="/img.png"><script>setTimeout(() => window.answer = {host: location.host}, 300)</script>');
+        // A "Just a moment…" page whose script passes by itself, one that waits for a person,
+        // and a site that lets a browser straight through.
+        case '/check':
+          res.headers.contentType = ContentType.html;
+          if (r.cookies.any((c) => c.name == 'cf_clearance')) {
+            res.write('<p>Welcome</p>');
+          } else {
+            res.write('<title>Just a moment...</title><script>window._cf_chl_opt = {};'
+                'setTimeout(() => { document.cookie = "cf_clearance=passed; path=/"; location.reload(); }, 800)</script>');
+          }
+        case '/stuck':
+          res.headers.contentType = ContentType.html;
+          res.write('<title>Just a moment...</title><div class="cf-turnstile"></div>');
+        case '/open':
+          res.headers.contentType = ContentType.html;
+          res.write('<p>Nothing to check here</p>');
         case '/img.png':
           images++;
           res.headers.contentType = ContentType('image', 'png');
@@ -62,6 +78,20 @@ void main() {
     final none = await browserRun((url: base, html: null, expression: 'window.nothing', timeout: const Duration(seconds: 2)));
     expect(none, isNull);
     expect(DateTime.now().difference(started), lessThan(const Duration(seconds: 5)));
+  });
+
+  testWidgets('a browser check passes out of sight, or gives up on one that wants a person', (t) async {
+    final pass = await hiddenBrowserCheck(base.resolve('/check'), timeout: const Duration(seconds: 15));
+    expect(pass, isNotNull);
+    expect(pass!.cookies.map((c) => '${c['name']}=${c['value']}'), contains('cf_clearance=passed'));
+    expect(pass.userAgent, contains('AppleWebKit'));
+
+    final through = await hiddenBrowserCheck(base.resolve('/open'), timeout: const Duration(seconds: 10));
+    expect(through, isNotNull, reason: 'the site let the browser straight through');
+
+    final started = DateTime.now();
+    expect(await hiddenBrowserCheck(base.resolve('/stuck'), timeout: const Duration(seconds: 3)), isNull);
+    expect(DateTime.now().difference(started), lessThan(const Duration(seconds: 6)));
   });
 
   testWidgets('a window: its progress, its cookies (HttpOnly too), its User-Agent, and closing it', (t) async {

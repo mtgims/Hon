@@ -19,14 +19,21 @@ import 'shelf_ui.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
-/// Selected Browse tab, shared with the sidebar: an index into the user's tabs, or
+/// Selected Browse tab, shared with the sidebar: an index into the user's feeds, or
 /// [sourcesTab].
 final homeTab = ValueNotifier<int>(sourcesTab);
 const sourcesTab = -1;
 
-/// Browse's tabs in the order shown: the user's (by index) and [sourcesTab] where
-/// `browse.sources` puts it.
+/// Selected feed in the Feeds section, shared with the sidebar.
+final feedsTab = ValueNotifier<int>(0);
+
+/// Feeds as tabs in Browse, beside Sources; otherwise they have their own section.
+bool get feedsInBrowse => app.settings.s('browse.feeds') == 'tabs';
+
+/// Browse's tabs in the order shown: the user's feeds (by index) and [sourcesTab] where
+/// `browse.sources` puts it. Only Sources while feeds have their own section.
 List<int> browseTabs() {
+  if (!feedsInBrowse) return const [sourcesTab];
   final n = app.settings.tabs.length, place = app.settings.s('browse.sources');
   return [
     if (place == 'first') sourcesTab,
@@ -35,39 +42,102 @@ List<int> browseTabs() {
   ];
 }
 
+List<int> feedTabs() => [for (var i = 0; i < app.settings.tabs.length; i++) i];
+
+int _shown(ValueNotifier<int> at, List<int> l) => l.contains(at.value) ? at.value : l.firstOrNull ?? 0;
+
 /// The tab Browse shows: [homeTab] when it still exists, else the first one.
-int shownBrowseTab() {
-  final l = browseTabs();
-  return l.contains(homeTab.value) ? homeTab.value : l.firstOrNull ?? 0;
+int shownBrowseTab() => _shown(homeTab, browseTabs());
+
+int shownFeedTab() => _shown(feedsTab, feedTabs());
+
+/// Adds a feed the user builds, and shows it.
+Future<void> addFeed(BuildContext context, ValueNotifier<int> at) async {
+  final r = await editQuery(context, FeedTab('New feed', searchSource, SearchQuery()), withName: true);
+  if (r == null) return;
+  app.settings.tabs = [...app.settings.tabs, r];
+  at.value = app.settings.tabs.length - 1;
 }
 
-class HomeScreen extends StatefulWidget {
+/// Adds [t] to the user's feeds, with a way to see it when Feeds isn't in the navigation.
+void keepAsFeed(BuildContext context, FeedTab t) {
+  final s = app.settings;
+  s.tabs = [...s.tabs, t];
+  final i = s.tabs.length - 1;
+  void show() {
+    if (feedsInBrowse) {
+      homeTab.value = i;
+      nav.go('home');
+    } else {
+      if (!s.nav.contains('feeds')) s.nav = [...s.nav]..insert(s.nav.contains('home') ? s.nav.indexOf('home') + 1 : 0, 'feeds');
+      feedsTab.value = i;
+      nav.go('feeds');
+    }
+  }
+
+  toast(context, feedsInBrowse ? 'Added to Browse' : 'Added to Feeds', action: ('Show', show));
+}
+
+/// Browse: the installed sources, or with feeds as tabs, those beside them.
+class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
-  @override
-  State<HomeScreen> createState() => _HomeScreenState();
-}
-
-class _HomeScreenState extends State<HomeScreen> {
-  final visited = <int>{};
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.settings, homeTab, app.extensions]),
+        listenable: Listenable.merge([app.settings, app.extensions]),
         builder: (context, _) {
-          final tabs = app.settings.tabs;
-          void edit() => openSettings('Browse tabs');
           if (app.sources.isEmpty) return const Pane(title: 'Browse', body: NoSources());
-          final order = browseTabs();
+          if (!feedsInBrowse) return const BrowseSources();
+          return const _Tabbed(browse: true);
+        },
+      );
+}
+
+/// The user's feeds, as tabs.
+class FeedsScreen extends StatelessWidget {
+  const FeedsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: app.extensions,
+        builder: (context, _) => app.sources.isEmpty ? const Pane(title: 'Feeds', body: NoSources()) : const _Tabbed(browse: false),
+      );
+}
+
+/// Feeds as tabs: Browse's (with Sources) or the Feeds section's.
+class _Tabbed extends StatefulWidget {
+  final bool browse;
+  const _Tabbed({required this.browse});
+  @override
+  State<_Tabbed> createState() => _TabbedState();
+}
+
+class _TabbedState extends State<_Tabbed> {
+  final visited = <int>{};
+
+  ValueNotifier<int> get at => widget.browse ? homeTab : feedsTab;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([app.settings, at, app.extensions]),
+        builder: (context, _) {
+          final tabs = app.settings.tabs, browse = widget.browse;
+          final title = browse ? 'Browse' : 'Feeds';
+          void edit() => openSettings('Feeds');
+          final order = browse ? browseTabs() : feedTabs();
           if (order.isEmpty) {
             return Pane(
-              title: 'Browse',
-              body: EmptyState(Icons.tab, 'No Browse tabs yet.', action: FilledButton(onPressed: edit, child: const Text('Add tabs'))),
+              title: title,
+              actions: [BarAction(Icons.tune, 'Customize feeds', edit, iconOnly: true)],
+              body: EmptyState(Icons.dynamic_feed_outlined,
+                  'No feeds yet.\nA feed is a source\'s list or a search you keep, to open in one tap.',
+                  action: FilledButton(onPressed: () => addFeed(context, at), child: const Text('Add a feed'))),
             );
           }
-          final at = shownBrowseTab();
+          final shown = browse ? shownBrowseTab() : shownFeedTab();
           final desk = isDesktop(context);
-          if (!desk) return _TouchHome(tabs, order, key: ValueKey('${tabs.length} ${order.first}'));
-          visited.add(at);
+          if (!desk) return _TouchHome(tabs, order, at, browse: browse, key: ValueKey('${tabs.length} ${order.first}'));
+          visited.add(shown);
           final inSidebar = app.settings.b('side.feeds') && app.settings.s('side.mode') != 'icons' && MediaQuery.sizeOf(context).width >= 900;
           final chips = inSidebar
               ? null
@@ -76,12 +146,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Wrap(spacing: 6, runSpacing: 6, children: [
                     for (final i in order)
                       ChoiceChip(
-                          label: Text(i == sourcesTab ? 'Sources' : tabs[i].name), selected: i == at, onSelected: (_) => homeTab.value = i),
-                    ActionChip(avatar: const Icon(Icons.edit_outlined, size: 16), label: const Text('Tabs'), onPressed: edit),
+                          label: Text(i == sourcesTab ? 'Sources' : tabs[i].name), selected: i == shown, onSelected: (_) => at.value = i),
+                    ActionChip(avatar: const Icon(Icons.edit_outlined, size: 16), label: const Text('Feeds'), onPressed: edit),
                   ]),
                 );
           final body = IndexedStack(
-            index: order.indexOf(at),
+            index: order.indexOf(shown),
             children: [
               for (final i in order)
                 !visited.contains(i)
@@ -89,19 +159,27 @@ class _HomeScreenState extends State<HomeScreen> {
                     : i == sourcesTab
                         ? const SourcesView()
                         : TickerMode(
-                            enabled: i == at && TickerMode.valuesOf(context).enabled,
+                            enabled: i == shown && TickerMode.valuesOf(context).enabled,
                             child: feedFor(tabs[i], key: ValueKey('${tabs[i].source}${tabs[i].query.toJson()}'))),
             ],
           );
-          if (at == sourcesTab) return Pane(title: 'Sources', toolbar: chips, body: body);
-          final t = tabs[at];
+          if (shown == sourcesTab) {
+            return Pane(
+                title: 'Sources',
+                toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (app.settings.b('nav.search')) const Padding(padding: EdgeInsets.only(bottom: 10), child: SearchLauncher()),
+                  ?chips,
+                ]),
+                body: body);
+          }
+          final t = tabs[shown];
           return Pane(
             title: t.name,
             subtitle: describe(t),
             actions: [
-              BarAction(Icons.edit_outlined, 'Edit tab', () async {
+              BarAction(Icons.edit_outlined, 'Edit feed', () async {
                 final r = await editQuery(context, t, withName: true);
-                if (r != null) app.settings.tabs = [...tabs]..[at] = r;
+                if (r != null) app.settings.tabs = [...tabs]..[shown] = r;
               }),
               BarAction(Icons.refresh, 'Refresh (F5)', () => refreshSignal.value++, iconOnly: true),
               const GridTools(),
@@ -113,13 +191,14 @@ class _HomeScreenState extends State<HomeScreen> {
       );
 }
 
-List<MenuAct> homeTabActions(BuildContext context, int i) {
+/// A feed's menu; [at] is the selection of the screen showing it.
+List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at) {
   final s = app.settings, tabs = s.tabs, t = tabs[i];
   void move(int d) {
     s.tabs = [...tabs]
       ..removeAt(i)
       ..insert(i + d, t);
-    if (homeTab.value == i) homeTab.value = i + d;
+    if (at.value == i) at.value = i + d;
   }
 
   return [
@@ -143,61 +222,61 @@ List<MenuAct> homeTabActions(BuildContext context, int i) {
 class _TouchHome extends StatefulWidget {
   final List<FeedTab> tabs;
 
-  /// [browseTabs], in order.
+  /// [browseTabs] or [feedTabs], in order.
   final List<int> order;
-  const _TouchHome(this.tabs, this.order, {super.key});
+  final ValueNotifier<int> at;
+  final bool browse;
+  const _TouchHome(this.tabs, this.order, this.at, {required this.browse, super.key});
   @override
   State<_TouchHome> createState() => _TouchHomeState();
 }
 
 class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMixin {
-  late final tab = TabController(length: widget.order.length, initialIndex: widget.order.indexOf(shownBrowseTab()), vsync: this);
+  ValueNotifier<int> get at => widget.at;
+  late final tab = TabController(
+      length: widget.order.length, initialIndex: widget.order.indexOf(widget.browse ? shownBrowseTab() : shownFeedTab()), vsync: this);
 
   @override
   void initState() {
     super.initState();
     tab.addListener(_moved);
-    homeTab.addListener(_asked);
+    at.addListener(_asked);
   }
 
   @override
   void dispose() {
-    homeTab.removeListener(_asked);
+    at.removeListener(_asked);
     tab.dispose();
     super.dispose();
   }
 
   void _moved() {
-    if (tab.indexIsChanging || homeTab.value == widget.order[tab.index]) return;
+    if (tab.indexIsChanging || at.value == widget.order[tab.index]) return;
     barsShown.value = true;
-    homeTab.value = widget.order[tab.index];
+    at.value = widget.order[tab.index];
   }
 
   void _asked() {
-    final i = widget.order.indexOf(homeTab.value);
+    final i = widget.order.indexOf(at.value);
     if (i >= 0 && i != tab.index && !tab.indexIsChanging) tab.index = i;
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context), s = app.settings, tabs = widget.tabs, order = widget.order;
+    final s = app.settings, tabs = widget.tabs, order = widget.order;
     Widget more() => MenuButton(Icons.more_vert, 'Options', () => [
           MenuAct('Refresh', () => refreshSignal.value++, icon: Icons.refresh),
           ...layoutActions(),
           const MenuAct.divider(),
-          MenuAct('Add a tab', () async {
-            final r = await editQuery(context, FeedTab('New tab', searchSource, SearchQuery()), withName: true);
-            if (r == null) return;
-            s.tabs = [...tabs, r];
-            homeTab.value = tabs.length;
-          }, icon: Icons.add),
-          MenuAct('Customize tabs', () => openSettings('Browse tabs'), icon: Icons.tab),
+          MenuAct('Add a feed', () => addFeed(context, at), icon: Icons.add),
+          MenuAct('Customize feeds', () => openSettings('Feeds'), icon: Icons.tab),
         ]);
+    final searchBar = widget.browse && s.b('nav.search');
     final bar = TabBar(
       controller: tab,
       isScrollable: true,
       tabAlignment: TabAlignment.start,
-      onTap: (i) => tab.indexIsChanging ? homeTab.value = order[i] : topSignal.value++,
+      onTap: (i) => tab.indexIsChanging ? at.value = order[i] : topSignal.value++,
       tabs: [
         for (final i in order)
           if (i == sourcesTab)
@@ -207,7 +286,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
               behavior: HitTestBehavior.opaque,
               onLongPress: () {
                 haptic();
-                showActions(c, homeTabActions(context, i));
+                showActions(c, feedActions(context, i, at));
               },
               child: Tab(text: tabs[i].name, height: 42),
             )),
@@ -217,50 +296,24 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
       body: SafeArea(
         bottom: false,
         child: Column(children: [
-          if (s.b('nav.search'))
+          if (searchBar)
             HidingBar(
               top: true,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 8, 2),
-                child: Row(children: [
-                  Expanded(
-                    child: Material(
-                      color: p.s.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(24),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () {
-                          nav.go('search');
-                          searchFocusRequest.value++;
-                        },
-                        child: SizedBox(
-                          height: 46,
-                          child: Row(children: [
-                            const SizedBox(width: 16),
-                            Icon(Icons.search, size: 21, color: p.muted),
-                            const SizedBox(width: 12),
-                            Expanded(
-                                child: Text('Search $searchTargetName',
-                                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.muted, fontSize: 15))),
-                          ]),
-                        ),
-                      ),
-                    ),
-                  ),
-                  more(),
-                ]),
+                child: Row(children: [const Expanded(child: SearchLauncher()), more()]),
               ),
             ),
-          Row(children: [Expanded(child: bar), if (!s.b('nav.search')) more()]),
+          Row(children: [Expanded(child: bar), if (!searchBar) more()]),
           Expanded(
             child: ListenableBuilder(
-              listenable: homeTab,
+              listenable: at,
               builder: (context, _) => TabBarView(controller: tab, children: [
                 for (final i in order)
                   i == sourcesTab
                       ? const SourcesView()
                       : TickerMode(
-                          enabled: i == homeTab.value && TickerMode.valuesOf(context).enabled,
+                          enabled: i == at.value && TickerMode.valuesOf(context).enabled,
                           child: feedFor(tabs[i], key: ValueKey('${tabs[i].source}${tabs[i].query.toJson()}'))),
               ]),
             ),

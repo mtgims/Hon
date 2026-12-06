@@ -308,13 +308,15 @@ class Shelf extends ChangeNotifier with Generation {
   /// Series in [downloaded] that the library doesn't keep yet join it first (in All), unless
   /// they were removed with their files kept.
   /// Returns how many chapters were new; null when a check was already running.
-  Future<int?> checkUpdates(Map<String, Source> sources, {Iterable<LibraryItem> downloaded = const []}) async {
+  Future<int?> checkUpdates(Map<String, Source> sources, {Iterable<LibraryItem> downloaded = const [], ShelfCategory? only}) async {
     if (checking != null) return null;
     _adopt(sources, downloaded);
     final bySource = <Source, List<ShelfEntry>>{};
     for (final e in entries.values) {
       final s = sources[e.gallery.source];
-      if (s != null && e.gallery.isSeries && checks(e)) (bySource[s] ??= []).add(e);
+      // One category the user asked for: every series in it, whether or not it is checked on its own.
+      final wanted = only == null || only.id == allId ? checks(e) : e.categories.contains(only.id);
+      if (s != null && e.gallery.isSeries && wanted) (bySource[s] ??= []).add(e);
     }
     final total = bySource.values.fold(0, (a, l) => a + l.length);
     var done = 0, found = 0;

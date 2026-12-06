@@ -188,6 +188,8 @@ void main() {
     app.sources['ch'] = ChapterSource();
     await t.pumpWidget(const ReaderApp());
     await t.pump();
+    app.settings.nav = [...app.settings.nav, 'search']; // not in the default bar
+    await t.pump();
     nav.go('search');
     await t.pumpAndSettle();
     nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(ChapterSource.series)));
@@ -480,17 +482,17 @@ void main() {
     openSettings('Appearance');
     await t.pumpAndSettle();
     expect(find.text('Back button in a section'), findsOneWidget);
-    expect(find.text('Show Browse tabs in the sidebar'), findsNothing);
-    for (final c in ['Gallery grid', 'Gallery page', 'Reader', 'Search', 'Navigation', 'Browse tabs', 'Library', 'Privacy', 'Network', 'Backup and reset']) {
+    expect(find.text('Show feeds in the sidebar'), findsNothing);
+    for (final c in ['Gallery grid', 'Gallery page', 'Reader', 'Search', 'Navigation', 'Feeds', 'Library', 'Privacy', 'Network', 'Backup and reset']) {
       openSettings(c);
       await t.pumpAndSettle();
       expect(t.takeException(), isNull, reason: c);
     }
     settingsCategory.value = null;
     await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField), 'browse tabs in the sidebar');
+    await t.enterText(find.byType(TextField), 'feeds in the sidebar');
     await t.pumpAndSettle();
-    expect(find.text('Show Browse tabs in the sidebar'), findsOneWidget);
+    expect(find.text('Show feeds in the sidebar'), findsOneWidget);
     // Choices open as a sheet.
     await t.enterText(find.byType(TextField), 'volume buttons');
     await t.pumpAndSettle();
@@ -792,7 +794,7 @@ void main() {
       await t.pumpAndSettle();
       expect(Theme.of(t.element(find.byType(Scaffold).first)).platform, TargetPlatform.iOS);
       expect(find.byType(NavigationBar), findsNothing);
-      expect(find.byTooltip('Search'), findsOneWidget);
+      expect(find.byTooltip('Search'), findsOneWidget); // the bar's; the library's is 'Search the library'
       await t.tap(find.text('More'));
       await t.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
@@ -800,9 +802,11 @@ void main() {
       await t.pumpAndSettle();
       expect(nav.current, 'blacklist');
       expect(find.text('More'), findsNothing); // the tab names where you are
+      // Search isn't in the default bar: the button searches from Browse.
       await t.tap(find.byTooltip('Search'));
       await t.pumpAndSettle();
-      expect(nav.current, 'search');
+      expect(nav.current, 'home');
+      expect(find.byType(SearchScreen), findsOneWidget);
       t.view.physicalSize = const Size(852, 393);
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);

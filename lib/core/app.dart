@@ -383,9 +383,10 @@ class App {
     }
   }
 
-  /// Checks the library for new chapters, with downloaded series when the user wants those.
-  Future<int?> checkUpdates() =>
-      shelf.checkUpdates(sources, downloaded: settings.b('upd.downloaded') ? library.items : const []);
+  /// Checks the library, or only category [only], for new chapters, with downloaded series
+  /// when the user wants those.
+  Future<int?> checkUpdates({ShelfCategory? only}) =>
+      shelf.checkUpdates(sources, downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only);
 
   Future<void> flush() async {
     await settings.flush();

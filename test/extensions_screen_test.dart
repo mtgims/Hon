@@ -8,6 +8,7 @@ import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/extension_look.dart';
+import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:hon/ui/web_login.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart' show WebViewCookie;
@@ -111,7 +112,10 @@ void main() {
     await t.tap(find.text('Search Example'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 100));
-    expect(nav.current, 'search');
+    // Search isn't in the default bar: it opens over Browse.
+    expect(nav.current, 'home');
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.byType(SearchScreen), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 

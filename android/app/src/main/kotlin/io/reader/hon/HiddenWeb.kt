@@ -39,6 +39,8 @@ object HiddenWeb {
                     val web = pages[args["id"] as Int]
                     if (web == null) result.success(null) else web.evaluateJavascript(args["js"] as String) { result.success(it) }
                 }
+                // What the page sends, kept with a check's cookie: Cloudflare ties the two.
+                "userAgent" -> result.success(pages[args["id"] as Int]?.settings?.userAgentString)
                 "close" -> {
                     pages.remove(args["id"] as Int)?.let { web ->
                         Handler(Looper.getMainLooper()).post {

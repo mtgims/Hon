@@ -77,7 +77,7 @@ class ExtensionSource extends Source {
     try {
       return await ext.call(method, args);
     } on ExtensionException catch (e) {
-      throw SourceException(e.message, code: e.code);
+      throw SourceException(e.message, code: e.code, source: id);
     }
   }
 

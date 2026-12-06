@@ -19,7 +19,7 @@ import 'scroll_header_test.dart' show openFavorites;
 
 const pages = [
   'library', 'updates', 'downloads', 'history', 'blacklist', 'extensions', 'settings',
-  'Appearance', 'Gallery grid', 'Gallery page', 'Reader', 'Navigation', 'Browse tabs', 'Library', 'Shortcuts', 'Extensions', 'Search',
+  'Appearance', 'Gallery grid', 'Gallery page', 'Reader', 'Navigation', 'Feeds', 'Library', 'Shortcuts', 'Extensions', 'Search',
   'Filter behavior', 'Privacy', 'Downloads', 'Network', 'Backup and reset', 'Hon updates', 'About',
 ];
 

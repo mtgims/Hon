@@ -94,9 +94,17 @@ class Extensions extends ChangeNotifier {
   final _saveCookies = <String, Timer>{};
   final _watches = <String, StreamSubscription<Uint8List>>{};
 
-  /// Shows a site's browser check (Cloudflare's "Just a moment…", or the site's own that sets
-  /// one of `cookies`) to the user, from the UI. Null where this device has no web view.
-  Future<BrowserCheckPass?> Function(String name, Uri url, List<String> cookies)? browserCheck;
+  /// Passes a site's browser check (Cloudflare's "Just a moment…", or the site's own that sets
+  /// one of `cookies`): out of sight first, then on screen if it needs a person, unless
+  /// [show], when the user asked for the page. Null where this device has no web view.
+  Future<BrowserCheckPass?> Function(String name, Uri url, List<String> cookies, {required bool show})? browserCheck;
+
+  /// Extensions whose next browser check opens on screen, until when: the user pressed Open
+  /// on one that failed out of sight.
+  final _showCheck = <String, DateTime>{};
+
+  /// The next browser check of extension [id] opens on screen, if it comes within a minute.
+  void showNextCheck(String id) => _showCheck[id] = DateTime.now().add(const Duration(minutes: 1));
 
   /// Opens a page the user doesn't see for `host.browser.run`, with `cookie`: what the
   /// extension's jar sends to that address, such as a passed browser check. Null where this
@@ -179,12 +187,13 @@ class Extensions extends ChangeNotifier {
           throw StateError('${url.host} asks to check the browser first${cookies.isEmpty ? ' (Cloudflare)' : ''}. '
               'Turn on Settings › Network › Pass browser checks, or paste the cookies from your browser');
         }
-        final show = browserCheck;
-        if (show == null) {
+        final pass = browserCheck;
+        if (pass == null) {
           throw StateError('${url.host} asks to check the browser first${cookies.isEmpty ? ' (Cloudflare)' : ''}, and this device has no browser Hon can show. '
               'Open the site in your browser and paste its cookies on the extension\'s page');
         }
-        return show(i.manifest['name'] as String? ?? id, url, cookies);
+        final asked = _showCheck.remove(id);
+        return pass(i.manifest['name'] as String? ?? id, url, cookies, show: asked != null && asked.isAfter(DateTime.now()));
       },
       onBrowserRun: (r) async {
         final run = browserRun;

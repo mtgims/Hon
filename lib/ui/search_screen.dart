@@ -11,6 +11,7 @@ import 'browse.dart';
 import 'desktop.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
+import 'lists.dart';
 import 'widgets.dart';
 
 /// Search to run in the Search section, set by the sidebar.
@@ -76,7 +77,13 @@ Widget feedFor(FeedTab t, {Key? key, ValueChanged<int?>? onTotal}) {
 
 class SearchScreen extends StatefulWidget {
   final FeedTab? initial;
-  const SearchScreen({super.key, this.initial});
+
+  /// Opens with the keyboard up over saved and recent searches, [initial] not run yet.
+  final bool focus;
+
+  /// Runs [initial] as if typed: links open, and it joins recent searches.
+  final bool go;
+  const SearchScreen({super.key, this.initial, this.focus = false, this.go = false});
   @override
   State<SearchScreen> createState() => _SearchScreenState();
 }
@@ -85,7 +92,7 @@ class _SearchScreenState extends State<SearchScreen> {
   late FeedTab tab = widget.initial ?? newSearch('');
   late final text = TextEditingController(text: tab.query.text);
   final focus = FocusNode();
-  late bool ran = widget.initial != null;
+  late bool ran = widget.initial != null && !widget.focus && !widget.go;
   late FeedTab shown = FeedTab.fromJson(tab.toJson()); // what the results belong to
   Timer? auto, typing;
   List<({Tag tag, int count})> tips = [];
@@ -101,6 +108,8 @@ class _SearchScreenState extends State<SearchScreen> {
       // The section may be created by the request itself.
       if (searchRequest.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => _requested());
     }
+    if (widget.go) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _go() : null);
+    if (widget.focus) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? focus.requestFocus() : null);
   }
 
   @override
@@ -216,16 +225,15 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _save({required bool home}) async {
     tab.query.text = text.text.trim();
-    final n = await promptText(context, home ? 'Pin as Browse tab' : 'Save search', initial: tab.name, help: 'Name');
+    final n = await promptText(context, home ? _keepLabel : 'Save search', initial: tab.name, help: 'Name');
     if (n == null || n.trim().isEmpty || !mounted) return;
     final t = FeedTab.fromJson(tab.toJson())..name = n.trim();
-    if (home) {
-      app.settings.tabs = [...app.settings.tabs, t];
-    } else {
-      app.settings.saved = [...app.settings.saved, t];
-    }
-    toast(context, home ? 'Added to Browse tabs' : 'Search saved');
+    if (home) return keepAsFeed(context, t);
+    app.settings.saved = [...app.settings.saved, t];
+    toast(context, 'Search saved');
   }
+
+  String get _keepLabel => feedsInBrowse ? 'Pin to Browse' : 'Add to Feeds';
 
   @override
   Widget build(BuildContext context) =>
@@ -248,7 +256,7 @@ class _SearchScreenState extends State<SearchScreen> {
         subtitle: total == null ? null : '$total results',
         actions: [
           BarAction(Icons.bookmark_add_outlined, 'Save search', () => _save(home: false)),
-          BarAction(Icons.push_pin_outlined, 'Pin to Browse', () => _save(home: true)),
+          BarAction(Icons.dynamic_feed_outlined, _keepLabel, () => _save(home: true)),
           if (desk) const GridTools(),
           BarAction(Icons.tune, 'Filters', every ? null : panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
         ],
@@ -367,7 +375,7 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           MenuButton(Icons.more_vert, 'Options', () => [
                 MenuAct('Save this search', () => _save(home: false), icon: Icons.bookmark_add_outlined),
-                MenuAct('Pin to Browse', () => _save(home: true), icon: Icons.push_pin_outlined),
+                MenuAct(_keepLabel, () => _save(home: true), icon: Icons.dynamic_feed_outlined),
                 MenuAct('Refresh', ran ? () => refreshSignal.value++ : null, icon: Icons.refresh),
                 ...layoutActions(),
               ]),

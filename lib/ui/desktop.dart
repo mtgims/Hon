@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -113,6 +114,8 @@ class Pane extends StatelessWidget {
   /// as it goes.
   final GlobalKey? header;
   final List<Widget> compact;
+  /// A [BarSearch] drawn over the title bar while it is open.
+  final Widget? search;
   const Pane(
       {super.key,
       required this.title,
@@ -123,7 +126,8 @@ class Pane extends StatelessWidget {
       this.fab,
       this.onBack,
       this.header,
-      this.compact = const []});
+      this.compact = const [],
+      this.search});
 
   /// Which touch layout this page gets; [PaneHeader] matches it.
   String _mode(BuildContext context) {
@@ -161,7 +165,7 @@ class Pane extends StatelessWidget {
         body: SafeArea(
           bottom: false,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Padding(
+            _covered(search, Theme.of(context).scaffoldBackgroundColor, Padding(
               padding: const EdgeInsets.fromLTRB(24, 14, 14, 6),
               child: Row(children: [
                 Expanded(
@@ -173,7 +177,7 @@ class Pane extends StatelessWidget {
                 ),
                 ...actions,
               ]),
-            ),
+            )),
             if (toolbar != null) Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 10), child: SizedBox(width: double.infinity, child: toolbar)),
             Expanded(child: body),
           ]),
@@ -190,11 +194,11 @@ class Pane extends StatelessWidget {
           toolbar: toolbar,
           body: body,
           fab: fab,
-          link: link);
+          link: link,
+          search: search);
     }
     if (!isDesktop(context)) {
-      return Scaffold(
-        appBar: AppBar(
+      final bar = AppBar(
           leading: onBack == null ? null : BackButton(onPressed: onBack),
           title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -202,7 +206,20 @@ class Pane extends StatelessWidget {
               Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.muted)),
           ]),
           actions: [...actions, const SizedBox(width: 4)],
-        ),
+        );
+      return Scaffold(
+        appBar: search == null
+            ? bar
+            : PreferredSize(
+                preferredSize: bar.preferredSize,
+                child: Stack(children: [
+                  bar,
+                  Positioned.fill(
+                      child: SafeArea(
+                          bottom: false,
+                          child: _BarColor(
+                              color: AppBarTheme.of(context).backgroundColor ?? Theme.of(context).colorScheme.surface, child: search!))),
+                ])),
         floatingActionButton: fab == null ? null : UncoveredBottom(child: fab!),
         body: Column(children: [
           if (toolbar != null) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: SizedBox(width: double.infinity, child: toolbar)),
@@ -214,7 +231,7 @@ class Pane extends StatelessWidget {
     return Scaffold(
       backgroundColor: p.page,
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Container(
+        _covered(search, p.page, Container(
           constraints: const BoxConstraints(minHeight: 60),
           padding: EdgeInsets.only(left: canPop ? 8 : 24, right: 16),
           decoration: BoxDecoration(border: Border(bottom: toolbar == null ? BorderSide(color: p.border) : BorderSide.none)),
@@ -251,7 +268,7 @@ class Pane extends StatelessWidget {
             ),
             if (fab != null) Padding(padding: const EdgeInsets.only(left: 8), child: fab),
           ]),
-        ),
+        )),
         if (toolbar != null)
           Container(
             padding: const EdgeInsets.fromLTRB(24, 0, 16, 12),
@@ -272,9 +289,9 @@ class _LargeTitle extends StatefulWidget {
   final Widget? toolbar, fab;
   final Widget body;
   final _Link? link; // the large title is in the list's header instead, see PaneHeader
-  final Widget? leading;
+  final Widget? leading, search;
   const _LargeTitle(
-      {required this.title, this.subtitle, required this.actions, this.leading, this.toolbar, required this.body, this.fab, this.link});
+      {required this.title, this.subtitle, required this.actions, this.leading, this.toolbar, required this.body, this.fab, this.link, this.search});
   @override
   State<_LargeTitle> createState() => _LargeTitleState();
 }
@@ -293,7 +310,7 @@ class _LargeTitleState extends State<_LargeTitle> {
       body: SafeArea(
         bottom: false,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SizedBox(
+          _covered(widget.search, Theme.of(context).scaffoldBackgroundColor, SizedBox(
             height: 44,
             // Centered while it fits, otherwise moved or shortened: never under the buttons.
             child: NavigationToolbar(
@@ -306,7 +323,7 @@ class _LargeTitleState extends State<_LargeTitle> {
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [...widget.actions, const SizedBox(width: 6)]),
               middleSpacing: 8,
             ),
-          ),
+          )),
           if (link == null)
             ClipRect(
               child: AnimatedAlign(
@@ -1154,6 +1171,118 @@ class ChipRow extends StatelessWidget {
         );
 }
 
+Widget _covered(Widget? search, Color color, Widget bar) =>
+    search == null ? bar : Stack(children: [bar, Positioned.fill(child: _BarColor(color: color, child: search))]);
+
+/// The bar's color, so a [BarSearch] hides what it grows over.
+class _BarColor extends InheritedWidget {
+  final Color color;
+  const _BarColor({required this.color, required super.child});
+  @override
+  bool updateShouldNotify(_BarColor old) => old.color != color;
+}
+
+/// A search field that grows out of its icon ([from]) over the whole title bar of a [Pane]
+/// and shrinks back into it. A tap elsewhere, Escape or back closes it while it is empty;
+/// with text it only lets go of the keyboard, so the results keep showing what they match.
+class BarSearch extends StatefulWidget {
+  final String hint;
+  final TextEditingController controller;
+  final FocusNode focus;
+  final GlobalKey? from;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClosed; // once shrunk away; the text is cleared by then
+  const BarSearch(this.hint,
+      {super.key, required this.controller, required this.focus, this.from, required this.onChanged, required this.onClosed});
+  @override
+  State<BarSearch> createState() => BarSearchState();
+}
+
+class BarSearchState extends State<BarSearch> with SingleTickerProviderStateMixin {
+  late final _grow = AnimationController(
+      vsync: this, duration: app.settings.b('theme.animations') ? const Duration(milliseconds: 220) : Duration.zero);
+  late final _curve = CurvedAnimation(parent: _grow, curve: Curves.easeOutCubic);
+  Rect? _icon; // where [BarSearch.from] sits in this box
+  var _closing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final me = context.findRenderObject() as RenderBox?, icon = widget.from?.currentContext?.findRenderObject() as RenderBox?;
+      if (me != null && icon != null && icon.attached && icon.hasSize) {
+        setState(() => _icon = MatrixUtils.transformRect(icon.getTransformTo(me), Offset.zero & icon.size));
+      }
+      _grow.forward();
+      widget.focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    _grow.dispose();
+    super.dispose();
+  }
+
+  /// Clears the text and shrinks back into the icon.
+  Future<void> close() async {
+    if (_closing) return;
+    _closing = true;
+    widget.focus.unfocus();
+    if (widget.controller.text.isNotEmpty) {
+      widget.controller.clear();
+      widget.onChanged('');
+    }
+    await _grow.reverse();
+    if (mounted) widget.onClosed();
+  }
+
+  void _away() => widget.controller.text.isEmpty ? close() : widget.focus.unfocus();
+
+  @override
+  Widget build(BuildContext context) {
+    final color = context.dependOnInheritedWidgetOfExactType<_BarColor>()?.color ?? Theme.of(context).scaffoldBackgroundColor;
+    final field = TapRegion(
+      onTapOutside: (_) => _away(),
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+        child: SearchBox(widget.hint,
+            controller: widget.controller,
+            focus: widget.focus,
+            width: double.infinity,
+            onChanged: widget.onChanged,
+            suffix: IconButton(tooltip: 'Close search', icon: const Icon(Icons.close, size: 18), onPressed: close)),
+      ),
+    );
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (done, _) => done ? null : close(),
+      child: LayoutBuilder(builder: (_, box) {
+        final w = box.maxWidth, side = isDesktop(context) ? 16.0 : 12.0;
+        final icon = _icon ?? Rect.fromLTWH(w - 56, 0, 40, box.maxHeight);
+        return AnimatedBuilder(
+          animation: _curve,
+          builder: (_, child) {
+            final t = _curve.value;
+            return Stack(children: [
+              Positioned(
+                left: lerpDouble(icon.left, 0, t),
+                right: lerpDouble(w - icon.right, 0, t),
+                top: 0,
+                bottom: 0,
+                child: ColoredBox(color: color, child: Opacity(opacity: t.clamp(0, 1), child: child)),
+              ),
+            ]);
+          },
+          child: Padding(padding: EdgeInsets.symmetric(horizontal: side), child: Center(child: field)),
+        );
+      }),
+    );
+  }
+}
+
 class SearchBox extends StatelessWidget {
   final String hint;
   final ValueChanged<String>? onChanged, onSubmitted;
@@ -1180,6 +1309,9 @@ const _layouts = {
   'cover': ('Cover and title', Icons.grid_view), 'overlay': ('Title over cover', Icons.photo),
   'bare': ('Cover only', Icons.apps), 'list': ('Detailed list', Icons.view_list),
 };
+
+/// Cover layouts: key to name and icon.
+const gridLayouts = _layouts;
 
 List<MenuAct> layoutActions() => [
       const MenuAct.divider(),

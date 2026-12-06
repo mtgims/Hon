@@ -257,16 +257,8 @@ class _ReaderAppState extends State<ReaderApp> {
     desktopWebDir = p.join(app.images.dir.parent.path, 'webview');
     // Extensions ask for browser checks from wherever the user is; the page opens on top.
     // On Linux and Windows the web engine may turn out to be missing, so this is asked each time.
-    app.extensions.browserCheck = (name, url, cookies) async {
-      await checkDesktopWeb();
-      if (!webLoginAvailable) {
-        throw StateError("${url.host} asks to check the browser first, and Hon can't show it here${desktopWebMissing == null ? '' : ': $desktopWebMissing'}. "
-            "Or open the site in your browser and paste its cookies on the extension's page");
-      }
-      final c = _navigator.currentContext;
-      if (c == null || !c.mounted) throw StateError('${url.host} asks to check the browser first, and Hon is not showing a window');
-      return browserCheck(c, name: name, url: url, cookies: cookies);
-    };
+    app.extensions.browserCheck = (name, url, cookies, {required show}) => passBrowserCheck(() => _navigator.currentContext, name, url, cookies,
+        show: show, openWhenNeeded: app.settings.s('ext.checkShow') == 'open');
     app.extensions.browserRun = (run, cookie) async {
       await checkDesktopWeb();
       if (!webLoginAvailable) {

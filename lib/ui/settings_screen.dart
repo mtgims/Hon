@@ -44,7 +44,7 @@ final _cats = <String, List<_Cat>>{
     _Cat('Gallery page', Icons.info_outline, 'Cover, buttons and tags of one gallery'),
     _Cat('Reader', Icons.menu_book_outlined, 'Modes, fit, taps and mouse'),
     _Cat('Navigation', Icons.menu_open, 'Order and visibility of sections', NavPage.new),
-    _Cat('Browse tabs', Icons.tab, 'Your own feeds', TabsPage.new),
+    _Cat('Feeds', Icons.dynamic_feed_outlined, 'Lists and searches you keep', TabsPage.new),
     _Cat('Library', Icons.collections_bookmark_outlined, 'Categories and adding titles', LibraryPage.new),
     _Cat('Shortcuts', Icons.keyboard_outlined, 'Every key, rebindable', KeysPage.new, 'desktop'),
   ],
@@ -608,7 +608,7 @@ class TabsPage extends StatelessWidget {
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Section(children: [
-        for (final o in options.where((o) => o.group == 'Browse tabs')) OptTile(o, key: ValueKey(o.key)),
+        for (final o in options.where((o) => o.group == 'Feeds')) OptTile(o, key: ValueKey(o.key)),
       ]),
       Section(
         title: 'Drag to reorder',
@@ -663,41 +663,7 @@ class LibraryPage extends StatelessWidget {
         builder: (context, _) {
           final cats = app.shelf.categories;
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Section(
-              title: 'Categories',
-              children: [
-                if (cats.isEmpty)
-                  const FieldRow(title: 'No categories yet', help: 'Everything is in All. Make categories to sort titles into tabs', control: SizedBox.shrink())
-                else
-                  ReorderableListView(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    buildDefaultDragHandles: false,
-                    onReorderItem: (a, b) => app.shelf.moveCategory(a, b),
-                    children: [
-                      for (final (i, c) in cats.indexed)
-                        _DragRow(
-                          key: ValueKey(c.id),
-                          index: i,
-                          title: c.name,
-                          help: switch (app.shelf.entries.values.where((e) => e.categories.contains(c.id)).length) {
-                            1 => '1 title',
-                            final n => '$n titles',
-                          },
-                          onTap: () => renameCategory(context, c),
-                          actions: [
-                            IconButton(tooltip: 'Rename', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => renameCategory(context, c)),
-                            IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => deleteCategory(context, c)),
-                          ],
-                        ),
-                    ],
-                  ),
-              ],
-            ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.icon(icon: const Icon(Icons.add, size: 18), label: const Text('New category'), onPressed: () => newCategory(context)),
-            ),
+            const CategoryEditor(),
             const SizedBox(height: 16),
             Section(
               title: 'Site favorites',
@@ -734,6 +700,88 @@ class LibraryPage extends StatelessWidget {
             ]),
           ]);
         },
+      );
+}
+
+/// The library's categories: All, then the user's, to reorder, rename, delete, and choose
+/// which are checked for new chapters. In Settings › Library and on the Categories page.
+class CategoryEditor extends StatelessWidget {
+  const CategoryEditor({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: app.shelf,
+        builder: (context, _) {
+          final cats = app.shelf.categories;
+          String help(ShelfCategory c) {
+            final n = c.id == Shelf.allId ? app.shelf.entries.length : app.shelf.entries.values.where((e) => e.categories.contains(c.id)).length;
+            return [
+              n == 1 ? '1 title' : '$n titles',
+              if (c.check) 'checked for new chapters',
+              if (c.autoDownload) 'downloads them',
+            ].join(' · ');
+          }
+
+          Widget options(ShelfCategory c) => MenuButton(Icons.more_vert, 'Options for ${c.name}', () => [
+                MenuAct('Check for new chapters', () {
+                  c.check = !c.check;
+                  app.shelf.changed(c);
+                }, icon: Icons.new_releases_outlined, checked: c.check),
+                MenuAct('Download new chapters', () {
+                  c.autoDownload = !c.autoDownload;
+                  app.shelf.changed(c);
+                }, icon: Icons.download_outlined, checked: c.autoDownload),
+                if (c.id != Shelf.allId) ...[
+                  const MenuAct.divider(),
+                  MenuAct('Rename…', () => renameCategory(context, c), icon: Icons.edit_outlined),
+                  MenuAct('Delete', () => deleteCategory(context, c), icon: Icons.delete_outline, danger: true),
+                ],
+              ]);
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Section(
+              title: 'Categories',
+              help: 'All holds every title in the library, whatever its categories. Titles in none are only in All',
+              trailing: TextButton.icon(icon: const Icon(Icons.add, size: 18), label: const Text('New'), onPressed: () => newCategory(context)),
+              children: [
+                // Lined up with the rows below, past their drag handles; always first, so none of its own.
+                FieldRow(title: 'All', help: help(app.shelf.all), small: true, leading: const SizedBox(width: 16), control: options(app.shelf.all)),
+                if (cats.isNotEmpty)
+                  ReorderableListView(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    onReorderItem: (a, b) => app.shelf.moveCategory(a, b),
+                    children: [
+                      for (final (i, c) in cats.indexed)
+                        _DragRow(
+                          key: ValueKey(c.id),
+                          index: i,
+                          title: c.name,
+                          help: help(c),
+                          onTap: () => renameCategory(context, c),
+                          actions: [options(c)],
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ]);
+        },
+      );
+}
+
+/// The library's categories on a page of their own, from the library's menu and tabs.
+class CategoriesScreen extends StatelessWidget {
+  const CategoriesScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => Pane(
+        title: 'Categories',
+        onBack: () => Navigator.of(context).maybePop(),
+        body: ListView(
+          padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 24 : 16)),
+          children: const [CategoryEditor()],
+        ),
       );
 }
 

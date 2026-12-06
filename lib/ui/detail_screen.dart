@@ -519,6 +519,13 @@ class _DetailScreenState extends State<DetailScreen> {
             if (errorCode == 'notFound')
               for (final o in elsewhere(g, app.sources))
                 TextButton(onPressed: () => openDetail(context, galleryOn(g, o)), child: Text('Open in ${o.name}')),
+            if (errorCode == 'browserCheck')
+              TextButton(
+                  onPressed: () {
+                    app.extensions.showNextCheck(g.source);
+                    _load();
+                  },
+                  child: const Text('Open the check')),
             TextButton(onPressed: _load, child: const Text('Retry')),
           ]),
         ),

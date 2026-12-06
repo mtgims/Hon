@@ -17,6 +17,7 @@ import 'feed.dart';
 import 'gallery_card.dart';
 import 'lists.dart';
 import 'search_screen.dart';
+import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'shell.dart';
 import 'widgets.dart';
@@ -56,6 +57,92 @@ List<MenuAct> sourceActions(BuildContext context, Source s) => [
       if (s.hasFavorites) MenuAct('Favorites', () => openFavorites(context, s), icon: Icons.favorite_outline),
       MenuAct('Extension settings', () => openExtensionPage(context, s), icon: Icons.tune),
     ];
+
+/// Browse while feeds have their own section: the search bar over the sources.
+class BrowseSources extends StatelessWidget {
+  const BrowseSources({super.key});
+
+  @override
+  Widget build(BuildContext context) => Pane(
+        title: 'Browse',
+        actions: [
+          MenuButton(Icons.more_vert, 'More', () => [
+                MenuAct('Extensions', () => nav.go('extensions'), icon: Icons.extension_outlined),
+                MenuAct('Where feeds go…', () => openSettings('Feeds'), icon: Icons.dynamic_feed_outlined),
+              ]),
+        ],
+        toolbar: app.settings.b('nav.search') ? const SearchLauncher() : null,
+        body: const SourcesView(),
+      );
+}
+
+/// Where Browse's bar searches: every source at once, or the only one.
+String get _everySource => app.sources.length > 1 ? allSources : searchSource;
+
+/// The search bar of Browse, or of one [source]'s page. Touch: a button that opens Search
+/// ready to type, over saved and recent searches. Desktop: a field; Enter searches.
+class SearchLauncher extends StatefulWidget {
+  final String? source;
+  const SearchLauncher({super.key, this.source});
+  @override
+  State<SearchLauncher> createState() => _SearchLauncherState();
+}
+
+class _SearchLauncherState extends State<SearchLauncher> {
+  final text = TextEditingController();
+
+  @override
+  void dispose() {
+    text.dispose();
+    super.dispose();
+  }
+
+  String get target => widget.source ?? _everySource;
+
+  void _open({String words = '', bool go = false}) => Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => SearchScreen(initial: FeedTab('', target, SearchQuery(text: words)), focus: !go, go: go)));
+
+  Future<void> _build() async {
+    final r = await editQuery(context, FeedTab('', target, SearchQuery(text: text.text.trim())));
+    if (r != null && mounted) {
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SearchScreen(initial: r, go: true)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    final hint = target == allSources ? 'Search all sources' : 'Search ${app.sources[target]?.name ?? ''}';
+    if (isDesktop(context)) {
+      return Row(children: [
+        Flexible(
+          child: SearchBox(hint, controller: text, width: 460, onSubmitted: (v) {
+            if (v.trim().isNotEmpty) _open(words: v.trim(), go: true);
+          }),
+        ),
+        const SizedBox(width: 4),
+        IconButton(tooltip: 'Search with filters', icon: const Icon(Icons.tune, size: 20), onPressed: _build),
+      ]);
+    }
+    return Material(
+      color: p.s.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(24),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: _open,
+        child: SizedBox(
+          height: 46,
+          child: Row(children: [
+            const SizedBox(width: 16),
+            Icon(Icons.search, size: 21, color: p.muted),
+            const SizedBox(width: 12),
+            Expanded(child: Text(hint, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.muted, fontSize: 15))),
+          ]),
+        ),
+      ),
+    );
+  }
+}
 
 /// The sources list: Browse's Sources tab.
 class SourcesView extends StatefulWidget {
@@ -213,17 +300,14 @@ class _SourceScreenState extends State<SourceScreen> {
                 MenuAct(s.signedIn ? 'Account and settings' : 'Sign in and settings', () => openExtensionPage(context, s), icon: Icons.tune),
               ];
           final actions = <Widget>[
-            BarAction(Icons.search, 'Search ${s.name}', () => openSearch(context, s.id), iconOnly: true),
             if (s.hasFavorites)
               MenuButton(Icons.account_circle_outlined, 'Account', account)
             else
               BarAction(Icons.tune, 'Extension settings', () => openExtensionPage(context, s), iconOnly: true),
             MenuButton(Icons.more_vert, 'More', () => [
                   MenuAct('Refresh', () => refreshSignal.value++, icon: Icons.refresh),
-                  MenuAct('Add "${t.name}" to Browse tabs', () {
-                    app.settings.tabs = [...app.settings.tabs, FeedTab('${s.name} ${t.name}', s.id, t.query)];
-                    toast(context, 'Added to Browse');
-                  }, icon: Icons.tab),
+                  MenuAct(feedsInBrowse ? 'Add "${t.name}" to Browse' : 'Add "${t.name}" to Feeds',
+                      () => keepAsFeed(context, FeedTab('${s.name} ${t.name}', s.id, t.query)), icon: Icons.dynamic_feed_outlined),
                   MenuAct(pinned ? 'Unpin' : 'Pin to the top', () => togglePin(s), icon: Icons.push_pin_outlined),
                   ...layoutActions(),
                 ]),
@@ -238,14 +322,19 @@ class _SourceScreenState extends State<SourceScreen> {
             subtitle: desk && many ? t.name : null,
             onBack: back,
             actions: actions,
-            toolbar: desk && many
-                ? Align(
+            toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SearchLauncher(source: s.id),
+              if (desk && many)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Align(
                     alignment: Alignment.centerLeft,
                     child: Wrap(spacing: 6, runSpacing: 6, children: [
                       for (final (i, x) in tabs.indexed) ChoiceChip(label: Text(x.name), selected: i == at, onSelected: (_) => _pick(i)),
                     ]),
-                  )
-                : null,
+                  ),
+                ),
+            ]),
             body: !many
                 ? feed(0)
                 : desk
@@ -304,21 +393,23 @@ class AllSourcesResults extends StatefulWidget {
 
 class _AllSourcesResultsState extends State<AllSourcesResults> {
   /// Per source id: the first page, an error, or null while it loads.
-  final results = <String, ({List<Gallery> items, String? error})?>{};
+  final results = <String, ({List<Gallery> items, Object? error})?>{};
   late final List<Source> sources = sortedSources();
 
   @override
   void initState() {
     super.initState();
-    for (final s in sources) {
-      results[s.id] = null;
-      // Each source keeps its own request limits, so all of them go at once.
-      s.search(_forEach()).then((r) {
-        if (mounted) setState(() => results[s.id] = (items: r.items, error: null));
-      }, onError: (Object e) {
-        if (mounted) setState(() => results[s.id] = (items: const <Gallery>[], error: '$e'));
-      });
-    }
+    // Each source keeps its own request limits, so all of them go at once.
+    sources.forEach(_run);
+  }
+
+  void _run(Source s) {
+    results[s.id] = null;
+    s.search(_forEach()).then((r) {
+      if (mounted) setState(() => results[s.id] = (items: r.items, error: null));
+    }, onError: (Object e) {
+      if (mounted) setState(() => results[s.id] = (items: const <Gallery>[], error: e));
+    });
   }
 
   SearchQuery _forEach() {
@@ -371,8 +462,16 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
                               const SizedBox(width: 12),
                               Expanded(child: WaitingText('Searching…', s)),
                             ])),
-                        (error: final String e, items: _) =>
-                          Padding(padding: EdgeInsets.symmetric(horizontal: edge), child: Text(e, maxLines: 3, style: TextStyle(color: p.s.error))),
+                        (error: final Object e, items: _) => Padding(
+                            padding: EdgeInsets.symmetric(horizontal: edge),
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('$e', maxLines: 3, style: TextStyle(color: p.s.error)),
+                              if (checkSourceOf(e) case final id?)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: openCheckButton(id, () => setState(() => _run(s))),
+                                ),
+                            ])),
                         (items: final l, error: _) => switch ([for (final g in l) if (!_hidden(g)) g]) {
                             [] => Padding(
                                 padding: EdgeInsets.symmetric(horizontal: edge),

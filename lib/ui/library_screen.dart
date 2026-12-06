@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
@@ -10,16 +12,24 @@ import 'desktop.dart';
 import 'gallery_card.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
+import 'shell.dart';
 import 'widgets.dart';
 
 /// The category the library shows, shared with the sidebar.
 final libraryTab = ValueNotifier<String>(Shelf.allId);
 
-/// All (unless hidden while there are categories), then the user's categories.
-List<ShelfCategory> libraryTabs() {
-  final cats = app.shelf.categories;
-  return [if (cats.isEmpty || app.settings.b('lib.showAll')) app.shelf.all, ...cats];
-}
+/// All, then the user's categories.
+List<ShelfCategory> libraryTabs() => [app.shelf.all, ...app.shelf.categories];
+
+/// How many titles [c] holds, whatever its filters.
+int categoryCount(ShelfCategory c) =>
+    c.id == Shelf.allId ? libraryCount(app.shelf) : app.shelf.entries.values.where((e) => e.categories.contains(c.id)).length;
+
+/// A tab's name, with its count when the user wants counts.
+String tabLabel(ShelfCategory c) => app.settings.b('lib.tabCounts') ? '${c.name}  ${categoryCount(c)}' : c.name;
+
+void openCategories(BuildContext context) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CategoriesScreen()));
 
 ShelfCategory shownCategory() {
   final tabs = libraryTabs();
@@ -82,9 +92,7 @@ List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
   final cats = app.shelf.categories, i = cats.indexOf(c);
   return [
     MenuAct.header(c.name),
-    if (c.id == Shelf.allId)
-      MenuAct('Hide this tab', cats.isEmpty ? null : () => app.settings.set('lib.showAll', false), icon: Icons.visibility_off_outlined)
-    else ...[
+    if (c.id != Shelf.allId) ...[
       MenuAct('Rename…', () => renameCategory(context, c), icon: Icons.edit_outlined),
       MenuAct('Move left', i == 0 ? null : () => app.shelf.moveCategory(i, i - 1), icon: Icons.arrow_back),
       MenuAct('Move right', i == cats.length - 1 ? null : () => app.shelf.moveCategory(i, i + 1), icon: Icons.arrow_forward),
@@ -101,7 +109,7 @@ List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
     if (favoriteSources().isNotEmpty) MenuAct('Import favorites…', () => importFavoritesDialog(context, into: c), icon: Icons.favorite_outline),
     const MenuAct.divider(),
     MenuAct('New category…', () => newCategory(context), icon: Icons.add),
-    MenuAct('Manage categories', () => openSettings('Library'), icon: Icons.tune),
+    MenuAct('Edit categories', () => openCategories(context), icon: Icons.tune),
     if (c.id != Shelf.allId) ...[
       const MenuAct.divider(),
       MenuAct('Delete', () => deleteCategory(context, c), icon: Icons.delete_outline, danger: true),
@@ -120,8 +128,9 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   String query = '';
+  bool searching = false;
   final selection = Selection();
-  final _header = GlobalKey(), _search = FocusNode();
+  final _header = GlobalKey(), _icon = GlobalKey(), _search = FocusNode(), _text = TextEditingController();
 
   // The last rows, kept until anything they come from changes: a build per scroll frame
   // shouldn't merge and sort the whole library again.
@@ -132,6 +141,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void dispose() {
     selection.dispose();
     _search.dispose();
+    _text.dispose();
     super.dispose();
   }
 
@@ -160,54 +170,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
     selection.clear();
   }
 
-  List<MenuAct> _filterItems(ShelfCategory c) {
-    final f = c.filter;
-    void set(String k, Object? v) {
-      v == null ? f.remove(k) : f[k] = v;
-      app.shelf.changed(c);
+  void _openSearch() => setState(() => searching = true);
+
+  /// Checks [c]'s series for new chapters, saying how it went.
+  Future<void> _checkNow(ShelfCategory c) async {
+    final series = app.shelf.entries.values
+        .where((e) => e.gallery.isSeries && app.sources.containsKey(e.gallery.source) && (c.id == Shelf.allId ? app.shelf.checks(e) : e.categories.contains(c.id)))
+        .length;
+    if (series == 0) {
+      toast(context, c.id == Shelf.allId ? 'No series in the library are checked for new chapters' : 'No series in ${c.name} to check');
+      return;
     }
-
-    final all = titlesFor(c), saved = c.id == Shelf.savedId;
-    final sources = {for (final t in all) t.gallery.source}.toList()..sort();
-    final langs = {for (final t in all) ..._languages(t.gallery)}.toList()..sort();
-    return [
-      MenuAct('Unread', () => set('unread', f['unread'] == true ? null : true), icon: Icons.mark_email_unread_outlined, checked: f['unread'] == true),
-      if (saved) ...[
-        MenuAct('In the library', () => set('library', f['library'] == 'yes' ? null : 'yes'),
-            icon: Icons.collections_bookmark_outlined, checked: f['library'] == 'yes'),
-        MenuAct('Not in the library', () => set('library', f['library'] == 'no' ? null : 'no'),
-            icon: Icons.bookmark_add_outlined, checked: f['library'] == 'no'),
-      ] else ...[
-        MenuAct('Downloaded', () => set('downloaded', f['downloaded'] == 'yes' ? null : 'yes'),
-            icon: Icons.download_done, checked: f['downloaded'] == 'yes'),
-        MenuAct('Not downloaded', () => set('downloaded', f['downloaded'] == 'no' ? null : 'no'),
-            icon: Icons.cloud_outlined, checked: f['downloaded'] == 'no'),
-      ],
-      if (sources.length > 1) ...[
-        const MenuAct.header('Source'),
-        for (final s in sources)
-          MenuAct(app.sources[s]?.name ?? (s == 'local' ? 'Local' : s), () => set('source', f['source'] == s ? null : s), checked: f['source'] == s),
-      ],
-      if (langs.length > 1) ...[
-        const MenuAct.header('Language'),
-        for (final l in langs) MenuAct(l, () => set('language', f['language'] == l ? null : l), checked: f['language'] == l),
-      ],
-      if (f.isNotEmpty) ...[const MenuAct.divider(), MenuAct('Clear filters', () => setAll(c), icon: Icons.filter_alt_off_outlined)],
-    ];
+    toast(context, 'Checking ${series == 1 ? '1 series' : '$series series'} for new chapters…');
+    final n = await app.checkUpdates(only: c);
+    if (!mounted) return;
+    // In place of "Checking…" at once, even when the check took no time.
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    toast(
+        context,
+        switch (n) {
+          null => 'Already checking for new chapters',
+          0 => 'No new chapters',
+          1 => '1 new chapter',
+          _ => '$n new chapters',
+        },
+        action: (n ?? 0) > 0 ? ('Show', () => nav.go('updates')) : null);
   }
-
-  void setAll(ShelfCategory c) {
-    c.filter.clear();
-    app.shelf.changed(c);
-  }
-
-  List<MenuAct> _sortItems(ShelfCategory c) => [
-        for (final e in librarySorts.entries)
-          MenuAct(e.value, () {
-            c.sort = e.key;
-            app.shelf.changed(c);
-          }, checked: c.sort == e.key),
-      ];
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -220,24 +208,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
           final total = saved ? savedTitles(app.shelf, app.library).length : libraryCount(app.shelf);
           final filters = c.filter.length;
           final inSidebar = desk && app.settings.b('side.categories') && app.settings.s('side.mode') != 'icons' && MediaQuery.sizeOf(context).width >= 900;
-          final showTabs = !saved && tabs.length > 1 && !inSidebar;
+          final showTabs = !saved && !inSidebar;
           final moved = saved ? 0 : app.shelf.movedDownloads;
           final banner = moved == 0 ? null : _MovedBanner(moved);
 
-          final filterButton = MenuButton(Icons.filter_list, 'Filter', label: filters == 0 ? null : 'Filters: $filters', () => _filterItems(c));
-          final sortButton = MenuButton(Icons.sort, 'Sort', label: librarySorts[c.sort], () => _sortItems(c));
-          final tools = Row(children: [
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SearchBox(desk ? 'Filter: text, artist:name, -tag, pages:>20' : 'Filter: text, artist:x, -tag',
-                    width: 420, focus: _search, onChanged: (v) => setState(() => query = v)),
-              ),
-            ),
-            if (!desk) const SizedBox(width: 4),
-            filterButton,
-            sortButton,
-          ]);
           final header = desk
               ? null
               : PaneHeader(
@@ -246,7 +220,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ?banner,
                     if (widget.switcher case final w?) Padding(padding: const EdgeInsets.only(bottom: 8), child: w),
                     if (showTabs) _CategoryTabs(tabs, c, key: ValueKey(tabs.map((t) => '${t.id}:${t.name}').join('\n'))),
-                    tools,
                   ]));
           final chips = !desk || !showTabs
               ? null
@@ -256,11 +229,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       builder: (b) => GestureDetector(
                         onSecondaryTapUp: (d) => showActions(b, at: d.globalPosition, categoryActions(context, t)),
                         onLongPress: () => showActions(b, categoryActions(context, t)),
-                        child: ChoiceChip(label: Text(t.name), selected: t == c, onSelected: (_) => libraryTab.value = t.id),
+                        child: ChoiceChip(label: Text(tabLabel(t)), selected: t == c, onSelected: (_) => libraryTab.value = t.id),
                       ),
                     ),
                   ActionChip(avatar: const Icon(Icons.add, size: 16), label: const Text('Category'), onPressed: () => newCategory(context)),
                 ]);
+          final deskBar = [
+            ?banner,
+            ?widget.switcher,
+            ?chips,
+          ];
           Widget withHeader(Widget w) => header == null ? w : Column(children: [header, Expanded(child: w)]);
           final empty = total == 0
               ? saved
@@ -269,6 +247,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
               : query.isNotEmpty || filters > 0
                   ? 'No matches'
                   : 'Nothing in ${c.name} yet.';
+          final options = BarAction(Icons.filter_list, filters == 0 ? 'Filter, sort and display' : 'Filters: $filters',
+              () => showLibraryOptions(context, c), iconOnly: filters == 0);
+          final label = saved ? 'Search downloads' : 'Search the library';
+          final search = BarAction(Icons.search, label, _openSearch, iconOnly: true);
+          final grid = ListenableBuilder(
+            listenable: selection,
+            builder: (_, _) => GalleryGrid(
+                rows.length,
+                (i) => GalleryCard(rows[i].title.gallery,
+                    key: ValueKey(rows[i].title.key),
+                    where: 'library',
+                    markKept: saved,
+                    item: rows[i].title.item,
+                    unread: rows[i].unread,
+                    selection: selection),
+                header: header),
+          );
           return Pane(
             title: saved ? 'Downloads' : desk && c.id != Shelf.allId ? c.name : 'Library',
             subtitle: total == 0
@@ -276,32 +271,40 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 : rows.length == total && (c.id == Shelf.allId || saved)
                     ? '$total ${total == 1 ? 'title' : 'titles'}'
                     : '${rows.length} of $total',
+            search: !searching
+                ? null
+                : BarSearch(desk ? 'Search: text, artist:name, -tag, pages:>20' : 'Search: text, artist:x, -tag',
+                    controller: _text,
+                    focus: _search,
+                    from: _icon,
+                    onChanged: (v) => setState(() => query = v),
+                    onClosed: () => setState(() => searching = false)),
             actions: [
-              BarAction(Icons.casino_outlined, 'Random', rows.isEmpty ? null : () {
-                final r = (rows.toList()..shuffle()).first.title;
-                openDetail(context, r.gallery, item: r.item);
-              }, iconOnly: true),
-              BarAction(Icons.refresh, 'Rescan folder', app.library.scan, iconOnly: true),
-              GridTools(layout: c.display, onLayout: (l) {
-                c.display = l;
-                app.shelf.changed(c);
-              }),
+              KeyedSubtree(key: _icon, child: search),
+              options,
+              MenuButton(Icons.more_vert, 'More', () => [
+                    if (!saved) MenuAct('Check ${c.id == Shelf.allId ? 'the library' : c.name} for new chapters', () => _checkNow(c), icon: Icons.new_releases_outlined),
+                    MenuAct('Open a random title', rows.isEmpty ? null : () {
+                      final r = (rows.toList()..shuffle()).first.title;
+                      openDetail(context, r.gallery, item: r.item);
+                    }, icon: Icons.casino_outlined),
+                    MenuAct('Rescan folder', app.library.scan, icon: Icons.refresh),
+                    if (!saved) ...[
+                      const MenuAct.divider(),
+                      MenuAct('Edit categories', () => openCategories(context), icon: Icons.label_outline),
+                    ],
+                  ]),
             ],
             toolbar: desk
-                ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    ?banner,
-                    if (widget.switcher case final w?) ...[w, const SizedBox(height: 10)],
-                    ?chips,
-                    if (chips != null) const SizedBox(height: 10),
-                    tools,
-                  ])
-                : tools,
+                ? deskBar.isEmpty
+                    ? null
+                    : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        for (final (i, w) in deskBar.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 10), child: w),
+                      ])
+                : null,
             header: header == null ? null : _header,
-            compact: [
-              BarAction(Icons.search, 'Filter', () => revealHeader(_header, _search), iconOnly: true),
-              // "Downloads" is a longer title: on a phone's folded bar, the sort icon would sit on it.
-              if (!saved) MenuButton(Icons.sort, 'Sort: ${librarySorts[c.sort]}', () => _sortItems(c)),
-            ],
+            // "Downloads" is a longer title: on a phone's folded bar, a second icon would sit on it.
+            compact: [search, if (!saved) options],
             body: GridLayout(
               layout: c.display,
               child: app.library.scanning && rows.isEmpty
@@ -330,23 +333,134 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               if (picked.any((g) => savedFor(g) != null)) BarAction(Icons.delete_outline, 'Delete', _deletePicked),
                             ];
                           },
-                          child: ListenableBuilder(
-                            listenable: selection,
-                            builder: (_, _) => GalleryGrid(
-                                rows.length,
-                                (i) => GalleryCard(rows[i].title.gallery,
-                                    key: ValueKey(rows[i].title.key),
-                                    where: 'library',
-                                    markKept: saved,
-                                    item: rows[i].title.item,
-                                    unread: rows[i].unread,
-                                    selection: selection),
-                                header: header),
-                          ),
+                          // Pull down to check what's shown for new chapters, as other readers do.
+                          child: saved || desk ? grid : RefreshIndicator(onRefresh: () async => unawaited(_checkNow(c)), child: grid),
                         ),
             ),
           );
         },
+      );
+}
+
+void setAll(ShelfCategory c) {
+  c.filter.clear();
+  app.shelf.changed(c);
+}
+
+/// Filter, sort and display for one category (or Downloads › Saved) in one sheet, as Mihon
+/// has it. Changes apply as they are made.
+Future<void> showLibraryOptions(BuildContext context, ShelfCategory c) {
+  final w = _LibraryOptions(c);
+  return isDesktop(context)
+      ? showDialog<void>(
+          context: context,
+          builder: (_) => Dialog(
+              clipBehavior: Clip.antiAlias, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520, maxHeight: 560), child: w)))
+      : showPanel<void>(context, heightFactor: .7, handle: true, builder: (_) => w);
+}
+
+class _LibraryOptions extends StatelessWidget {
+  final ShelfCategory c;
+  const _LibraryOptions(this.c);
+
+  void _set(String k, Object? v) {
+    v == null ? c.filter.remove(k) : c.filter[k] = v;
+    app.shelf.changed(c);
+  }
+
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+        length: 3,
+        child: ListenableBuilder(
+          listenable: Listenable.merge([app.shelf, app.settings]),
+          builder: (context, _) {
+            final p = Palette(context);
+            Widget mark(bool on) => SizedBox(width: 40, child: on ? Icon(Icons.check, color: p.s.primary) : null);
+            Widget pick(String title, bool on, VoidCallback tap, {IconData? icon}) =>
+                FieldRow(title: title, leading: icon == null ? null : Icon(icon, size: 20), small: true, onTap: tap, control: mark(on));
+            Widget page(List<Widget> children) => ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: children);
+            final f = c.filter, saved = c.id == Shelf.savedId;
+            final all = titlesFor(c);
+            final sources = {for (final t in all) t.gallery.source}.toList()..sort();
+            final langs = {for (final t in all) ..._languages(t.gallery)}.toList()..sort();
+            String sourceName(String s) => app.sources[s]?.name ?? (s == 'local' ? 'Local' : s);
+            final (key, yes, no) = saved ? ('library', 'In the library', 'Not in the library') : ('downloaded', 'Downloaded', 'Not downloaded');
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+                child: Row(children: [
+                  Expanded(child: Text(c.name, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+                  if (f.isNotEmpty) TextButton(onPressed: () => setAll(c), child: const Text('Clear filters')),
+                ]),
+              ),
+              TabBar(tabs: [Tab(text: f.isEmpty ? 'Filter' : 'Filter (${f.length})'), const Tab(text: 'Sort'), const Tab(text: 'Display')]),
+              Expanded(
+                child: TabBarView(children: [
+                  page([
+                    Section(children: [
+                      FieldRow(
+                          title: 'Unread',
+                          small: true,
+                          onTap: () => _set('unread', f['unread'] == true ? null : true),
+                          control: AppSwitch(value: f['unread'] == true, onChanged: (v) => _set('unread', v ? true : null))),
+                      pick(yes, f[key] == 'yes', () => _set(key, f[key] == 'yes' ? null : 'yes')),
+                      pick(no, f[key] == 'no', () => _set(key, f[key] == 'no' ? null : 'no')),
+                    ]),
+                    if (sources.length > 1)
+                      Section(title: 'Source', children: [
+                        for (final s in sources) pick(sourceName(s), f['source'] == s, () => _set('source', f['source'] == s ? null : s)),
+                      ]),
+                    if (langs.length > 1)
+                      Section(title: 'Language', children: [
+                        for (final l in langs) pick(l, f['language'] == l, () => _set('language', f['language'] == l ? null : l)),
+                      ]),
+                  ]),
+                  page([
+                    Section(children: [
+                      for (final e in librarySorts.entries)
+                        pick(e.value, c.sort == e.key, () {
+                          c.sort = e.key;
+                          app.shelf.changed(c);
+                        }),
+                    ]),
+                  ]),
+                  page([
+                    Section(title: 'Covers', children: [
+                      pick('Same as everywhere (${gridLayouts[app.settings.s('grid.layout')]?.$1.toLowerCase()})', c.display.isEmpty, () {
+                        c.display = '';
+                        app.shelf.changed(c);
+                      }, icon: Icons.settings_outlined),
+                      for (final e in gridLayouts.entries)
+                        pick(e.value.$1, c.display == e.key, () {
+                          c.display = e.key;
+                          app.shelf.changed(c);
+                        }, icon: e.value.$2),
+                      FieldRow(
+                        title: 'Cover size',
+                        small: true,
+                        control: SizedBox(
+                          width: 180,
+                          child: Slider(
+                              value: app.settings.d('grid.width').clamp(90, 420),
+                              min: 90,
+                              max: 420,
+                              onChanged: (v) => app.settings.set('grid.width', v)),
+                        ),
+                      ),
+                    ]),
+                    if (!saved)
+                      Section(title: 'Tabs', children: [
+                        FieldRow(
+                            title: 'Show how many titles each tab holds',
+                            small: true,
+                            control: AppSwitch(value: app.settings.b('lib.tabCounts'), onChanged: (v) => app.settings.set('lib.tabCounts', v))),
+                      ]),
+                  ]),
+                ]),
+              ),
+            ]);
+          },
+        ),
       );
 }
 
@@ -375,25 +489,33 @@ class _CategoryTabsState extends State<_CategoryTabs> with SingleTickerProviderS
   }
 
   @override
-  Widget build(BuildContext context) => TabBar(
-        controller: tab,
-        isScrollable: true,
-        tabAlignment: TabAlignment.start,
-        onTap: (i) => libraryTab.value = widget.tabs[i].id,
-        tabs: [
-          for (final t in widget.tabs)
-            Builder(
-              builder: (c) => GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onLongPress: () {
-                  haptic();
-                  showActions(c, categoryActions(context, t));
-                },
-                child: Tab(text: t.name, height: 42),
-              ),
+  Widget build(BuildContext context) => Row(children: [
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TabBar(
+              controller: tab,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              onTap: (i) => libraryTab.value = widget.tabs[i].id,
+              tabs: [
+                for (final t in widget.tabs)
+                  Builder(
+                    builder: (c) => GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onLongPress: () {
+                        haptic();
+                        showActions(c, categoryActions(context, t));
+                      },
+                      child: Tab(text: tabLabel(t), height: 42),
+                    ),
+                  ),
+              ],
             ),
-        ],
-      );
+          ),
+        ),
+        IconButton(tooltip: 'New category', icon: const Icon(Icons.add), onPressed: () => newCategory(context)),
+      ]);
 }
 
 /// Once, after downloads stopped being part of the library: where they went, and a way back.

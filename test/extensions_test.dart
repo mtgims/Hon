@@ -16,6 +16,7 @@ import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/extensions/extensions.dart';
 import 'package:hon/extensions/protocol.dart';
 import 'package:hon/sources/source.dart';
+import 'package:hon/ui/web_login.dart';
 
 // A made-up site served from loopback, and an extension for it written to the protocol.
 
@@ -426,7 +427,7 @@ var extension = {
       expect(runs.single.html, '<p>');
 
       final asked = <List<String>>[];
-      m.browserCheck = (name, url, cookies) async {
+      m.browserCheck = (name, url, cookies, {required show}) async {
         asked.add(cookies);
         return (cookies: [{'name': 'pass', 'value': '1'}], userAgent: 'Browser/1');
       };
@@ -448,7 +449,7 @@ var extension = {
       settings.set('ext.browserCheck', true);
 
       final asked = <String>[];
-      m.browserCheck = (name, url, _) async {
+      m.browserCheck = (name, url, _, {required show}) async {
         asked.add('$name ${url.path}');
         return (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': host}], userAgent: 'Browser/1');
       };
@@ -465,6 +466,65 @@ var extension = {
       expect(await ext().call('guarded'), 'through', reason: 'the cookie and the browser are kept across restarts');
       await again.uninstall(id);
       expect(secrets['ext.$id.agents'], isEmpty);
+    });
+
+    // Mihon passes checks in a web view nobody sees; one that needs a person waits for the
+    // user to open it from where it failed, instead of jumping in front of them.
+    test('browser checks: out of sight first; one that needs a person opens when asked', () async {
+      final m = manager();
+      final id = await m.installCode(extensionCode());
+      m.setSettings(id, {'base': base});
+      Extension ext() => (sources[id] as ExtensionSource).ext;
+      final host = Uri.parse(base).host;
+      webLoginForTests = true;
+      addTearDown(() {
+        webLoginForTests = null;
+        fakeHiddenCheck = fakeBrowserCheck = null;
+      });
+      final seen = <String>[];
+      BrowserCheckPass passed() => (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': host}], userAgent: 'Browser/1');
+      var hiddenPasses = false;
+      fakeHiddenCheck = (url, _) async {
+        seen.add('hidden');
+        return hiddenPasses ? passed() : null;
+      };
+      fakeBrowserCheck = (url, _) async {
+        seen.add('shown');
+        return passed();
+      };
+      void forget() {
+        for (final c in [...ext().cookies]) {
+          if (c['name'] != 'cf_clearance') continue;
+          ext().addCookies('https://${c['domain']}/', [
+            {'name': c['name'], 'value': '', 'domain': c['domain'], 'path': c['path'], 'maxAge': 0},
+          ]);
+        }
+      }
+
+      var open = false;
+      m.browserCheck = (name, url, cookies, {required show}) =>
+          passBrowserCheck(() => null, name, url, cookies, show: show, openWhenNeeded: open);
+
+      expect(await ext().call('guarded'), contains('wants a person'));
+      expect(seen, ['hidden'], reason: 'nothing on screen by surprise');
+
+      seen.clear();
+      m.showNextCheck(id);
+      expect(await ext().call('guarded'), 'through');
+      expect(seen, ['shown'], reason: 'the user asked for it');
+
+      forget();
+      seen.clear();
+      hiddenPasses = true;
+      expect(await ext().call('guarded'), 'through');
+      expect(seen, ['hidden']);
+
+      forget();
+      seen.clear();
+      hiddenPasses = false;
+      open = true;
+      expect(await ext().call('guarded'), 'through');
+      expect(seen, ['hidden', 'shown'], reason: 'set to open right away');
     });
 
     test('a package: its files, its icon, kept across restarts, and replaced by a plain file', () async {

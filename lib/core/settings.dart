@@ -62,7 +62,7 @@ const options = <Opt>[
       choices: {'auto': 'Collapse when narrow', 'full': 'Always full', 'icons': 'Icons only'}, help: 'Desktop interface', ui: 'desktop'),
   Opt('side.width', 'Appearance', 'Sidebar width', SType.slider, 224.0, min: 170, max: 360, divisions: 19, help: 'Desktop interface', ui: 'desktop'),
   Opt('side.groups', 'Appearance', 'Sidebar group headings', SType.toggle, true),
-  Opt('side.feeds', 'Appearance', 'Show Browse tabs in the sidebar', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
+  Opt('side.feeds', 'Appearance', 'Show feeds in the sidebar', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
   Opt('side.saved', 'Appearance', 'Show saved searches in the sidebar', SType.toggle, true),
   Opt('side.categories', 'Appearance', 'Show library categories in the sidebar', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
   Opt('side.badges', 'Appearance', 'Show counts in the sidebar', SType.toggle, true),
@@ -83,7 +83,7 @@ const options = <Opt>[
       help: 'The floating tab bar (iOS style, and tablets) blurs the page behind it. Off: a solid bar'),
   Opt('nav.labels', 'Appearance', 'Show navigation labels', SType.toggle, true, help: 'Touch interface', ui: 'touch'),
   Opt('nav.badges', 'Appearance', 'Show download and new chapter counts', SType.toggle, true, ui: 'touch'),
-  Opt('nav.search', 'Appearance', 'Search bar on Home', SType.toggle, true, ui: 'touch'),
+  Opt('nav.search', 'Appearance', 'Search bar on Browse', SType.toggle, true, help: 'Searches all sources at once'),
   Opt('nav.back', 'Appearance', 'Back button in a section', SType.choice, 'first', ui: 'touch',
       help: 'When there is nothing left to go back to',
       choices: {'first': 'Go to the first section', 'previous': 'Go to the previous section', 'exit': 'Leave the app'}),
@@ -162,9 +162,12 @@ const options = <Opt>[
   Opt('reader.orientation', 'Reader', 'Rotation', SType.choice, 'auto', ui: 'touch',
       choices: {'auto': 'Follow system', 'portrait': 'Portrait', 'landscape': 'Landscape'}),
   Opt('reader.autoSeconds', 'Reader', 'Auto-advance speed, seconds', SType.slider, 5.0, min: 1, max: 60, divisions: 59),
-  Opt('browse.sources', 'Browse tabs', 'Sources tab', SType.choice, 'first',
-      choices: {'first': 'First', 'last': 'After my tabs', 'off': 'Hidden'},
-      help: 'The list of installed sites, each with its own listings, search and account'),
+  Opt('browse.feeds', 'Feeds', 'Where feeds go', SType.choice, 'section',
+      choices: {'section': 'Their own section', 'tabs': 'Tabs in Browse'},
+      help: 'Own section: add Feeds in Navigation, or leave it out to turn feeds off'),
+  Opt('browse.sources', 'Feeds', 'Sources tab', SType.choice, 'first',
+      choices: {'first': 'First', 'last': 'After my feeds', 'off': 'Hidden'},
+      help: 'With feeds as tabs in Browse: the list of installed sites'),
   Opt('dl.addToLibrary', 'Library', 'Downloading also adds to the library', SType.choice, 'never',
       choices: {'never': 'Never', 'ask': 'Offer it each time', 'always': 'Always'},
       help: 'Downloads are always in Downloads › Saved. The library holds what you add to it'),
@@ -179,8 +182,7 @@ const options = <Opt>[
   }, help: 'Series in categories that are checked (see each category). Only your library is checked'),
   Opt('upd.downloaded', 'Library', 'Check downloaded series too', SType.toggle, false,
       help: 'Downloaded series not in the library join All on the next check. Ones you removed keeping the files stay out'),
-  Opt('lib.showAll', 'Library', 'Show the All tab', SType.toggle, true,
-      help: 'Everything in the library, whatever its categories. Always shown while there are no categories'),
+  Opt('lib.tabCounts', 'Library', 'Show how many titles each tab holds', SType.toggle, false),
   Opt('search.source', 'Search', 'Default source', SType.choice, '', open: true,
       choices: {'': 'The one I searched last'}, help: 'Where new searches go. You can still switch in Search'),
   Opt('search.panel', 'Search', 'Show the filter panel', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
@@ -235,8 +237,12 @@ const options = <Opt>[
   Opt('ext.ua', 'Network', 'User-Agent for extensions', SType.text, '',
       help: "What extensions tell sites they are. Empty = a common browser's, which most sites expect"),
   Opt('ext.browserCheck', 'Network', 'Pass browser checks', SType.toggle, true,
-      help: 'When a site asks to check the browser first (Cloudflare), open it in a browser page so you can pass it. '
-          'Hon then keeps that cookie for the extension. Off: such sites fail with an error'),
+      help: 'When a site asks to check the browser first (Cloudflare), Hon passes it in a page you don\'t see, '
+          'and keeps that cookie for the extension. Off: such sites fail with an error'),
+  Opt('ext.checkShow', 'Network', 'When a check needs you', SType.choice, 'inline',
+      choices: {'inline': 'Say so, with a button to open it', 'open': 'Open it right away'},
+      help: 'Some checks want a person to answer them (a captcha), more often over a VPN. '
+          'Hon tries out of sight first either way'),
   Opt('net.timeout', 'Network', 'Timeout, seconds', SType.slider, 30.0, min: 5, max: 120, divisions: 23),
   Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, min: 0, max: 4000, divisions: 40,
       help: '0 disables the disk cache'),
@@ -265,17 +271,18 @@ final _byKey = {for (final o in options) o.key: o};
 
 /// Every section, and which of them are shown and in what order unless the user changed it.
 const allSections = [
-  'library', 'updates', 'home', 'search', 'favorites', 'history', 'downloads', 'blacklist', 'extensions', 'settings'
+  'library', 'updates', 'home', 'feeds', 'search', 'favorites', 'history', 'downloads', 'blacklist', 'extensions', 'settings'
 ];
 
-// Phones show four and More: Library, Updates, Browse, History. iOS keeps Search apart.
-// Favorites is on each source's page (Browse › source › Account); it can still be shown.
-const defaultNav = ['library', 'updates', 'home', 'history', 'search', 'downloads', 'blacklist', 'extensions', 'settings'];
+// Phones show four and More: Library, Updates, Browse, History. Search is Browse's bar, and
+// Favorites is on each source's page (Browse › source › Account); both can still be shown,
+// as can Feeds.
+const defaultNav = ['library', 'updates', 'home', 'history', 'downloads', 'blacklist', 'extensions', 'settings'];
 
 /// Sections added after an order could be saved, with the version that added them. A saved
 /// order from before gets them at the end (before Settings), so nothing new stays out of reach.
-const _newSections = {'extensions': 2, 'updates': 3};
-const _navVersion = 3;
+const _newSections = {'extensions': 2, 'updates': 3, 'feeds': 4};
+const _navVersion = 4;
 
 /// Actions and their default keys, written as chords: `Ctrl+Shift+B`, `F5`, `D`.
 const defaultKeys = <String, List<String>>{
@@ -403,9 +410,12 @@ class Settings extends ChangeNotifier with Generation {
       final was = (_v['navVersion'] as num?)?.toInt() ?? 1;
       for (final MapEntry(key: n, value: v) in _newSections.entries) {
         if (v <= was || l.contains(n)) continue;
-        // Updates goes next to the library; anything else before Settings.
+        // Updates goes next to the library, Feeds (Browse's tabs before) next to Browse;
+        // anything else before Settings.
         final at = n == 'updates' && l.contains('library')
             ? l.indexOf('library') + 1
+            : n == 'feeds' && l.contains('home')
+                ? l.indexOf('home') + 1
             : l.contains('settings')
                 ? l.indexOf('settings')
                 : l.length;

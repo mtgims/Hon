@@ -11,6 +11,19 @@ import 'shelf_ui.dart';
 /// Bumped by F5; only the visible feed reacts.
 final refreshSignal = ValueNotifier<int>(0);
 
+/// The source whose browser check [e] is, when it failed out of sight and wants a person.
+String? checkSourceOf(Object? e) => e is SourceException && e.needsCheck ? e.source : null;
+
+/// "Open the check": [retry] then shows source [id]'s browser check on screen.
+Widget openCheckButton(String id, VoidCallback retry) => FilledButton.icon(
+      icon: const Icon(Icons.verified_user_outlined, size: 18),
+      label: const Text('Open the check'),
+      onPressed: () {
+        app.extensions.showNextCheck(id);
+        retry();
+      },
+    );
+
 /// Infinite, locally filtered list of galleries.
 class Feed extends StatefulWidget {
   final Future<ResultPage> Function(String? cursor) load;
@@ -28,6 +41,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
   final scroll = ScrollController();
   final selection = Selection();
   String? cursor, error;
+  Object? failure; // what [error] says
   bool loading = false, end = false, showHidden = false;
   int idle = 0; // consecutive pages that added nothing visible
   int gen = 0;
@@ -79,7 +93,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
     final my = gen;
     setState(() {
       loading = true;
-      error = null;
+      error = failure = null;
       if (manual) idle = burst = 0;
     });
     try {
@@ -101,6 +115,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
       setState(() {
         loading = false;
         error = '$e';
+        failure = e;
       });
     }
   }
@@ -111,7 +126,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
       items.clear();
       seen.clear();
       selection.clear();
-      cursor = error = null;
+      cursor = error = failure = null;
       end = loading = false;
       idle = burst = 0;
     });
@@ -159,7 +174,10 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
               if (error != null && items.isNotEmpty) ...[
                 Text(error!, textAlign: TextAlign.center, style: TextStyle(color: p.s.error)),
                 const SizedBox(height: 8),
-                FilledButton.tonal(onPressed: () => _load(manual: true), child: const Text('Retry')),
+                if (checkSourceOf(failure) case final id?)
+                  openCheckButton(id, () => _load(manual: true))
+                else
+                  FilledButton.tonal(onPressed: () => _load(manual: true), child: const Text('Retry')),
               ] else if (!loading && !end && items.isNotEmpty)
                 OutlinedButton(onPressed: () => _load(manual: true), child: const Text('Load more'))
               else if (end && items.isNotEmpty)
@@ -180,7 +198,12 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
                           child: SelectableText(error ?? 'Nothing found', textAlign: TextAlign.center),
                         ),
                         const SizedBox(height: 16),
-                        FilledButton.tonal(onPressed: _refresh, child: const Text('Try again')),
+                        if (checkSourceOf(failure) case final id?) ...[
+                          openCheckButton(id, _refresh),
+                          const SizedBox(height: 8),
+                          TextButton(onPressed: _refresh, child: const Text('Try again')),
+                        ] else
+                          FilledButton.tonal(onPressed: _refresh, child: const Text('Try again')),
                       ]),
               ),
             );
