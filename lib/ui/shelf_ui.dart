@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/shelf.dart';
 import 'chapters.dart';
 import 'desktop.dart';
 import 'widgets.dart';
@@ -77,12 +78,12 @@ Future<void> changeCategories(BuildContext context, List<Gallery> gs) async {
 /// What is saved on disk for [g]'s series (or [g] itself).
 LibraryItem? savedFor(Gallery g) => app.library.byKey[g.seriesKey] ?? savedSeries(g.key) ?? app.library.byKey[g.key];
 
-/// Takes [g] out of the library. A downloaded title asks whether its files go too; kept files
-/// leave it in All as a download. [context] is the tapped control's, for the menu.
-Future<void> removeFromLibrary(BuildContext context, Gallery g) async {
-  final it = savedFor(g);
+/// Takes [gs] out of the library. Downloaded ones ask whether their files go too; kept files
+/// leave them in All as downloads. [context] is the tapped control's, for the menu.
+Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
+  final saved = [for (final g in gs) ?savedFor(g)];
   var delete = false;
-  if (it != null) {
+  if (saved.isNotEmpty) {
     bool? choice;
     await showActions(context, [
       const MenuAct.header('Also delete the files?'),
@@ -92,20 +93,42 @@ Future<void> removeFromLibrary(BuildContext context, Gallery g) async {
     if (choice == null) return;
     delete = choice!;
   }
-  final e = app.shelf.remove(g.seriesKey);
+  final removed = [for (final g in gs) ?app.shelf.remove(g.seriesKey)];
   if (delete) {
-    try {
-      await app.library.delete(it!);
-    } catch (err) {
-      if (context.mounted) toast(context, 'Could not delete: $err');
-      return;
+    for (final it in saved) {
+      try {
+        await app.library.delete(it);
+      } catch (err) {
+        if (context.mounted) toast(context, 'Could not delete ${it.gallery.title}: $err');
+        return;
+      }
     }
   }
   if (!context.mounted) return;
   if (delete) {
     toast(context, 'Removed and deleted');
-  } else if (e != null) {
-    toast(context, 'Removed from library', undo: () => app.shelf.restore(e));
+  } else if (removed.isNotEmpty) {
+    toast(context, removed.length == 1 ? 'Removed from library' : 'Removed ${removed.length} from library', undo: () {
+      for (final e in removed) {
+        app.shelf.restore(e);
+      }
+    });
+  }
+}
+
+Future<void> newCategory(BuildContext context) async {
+  final name = await promptText(context, 'New category');
+  if (name != null && name.trim().isNotEmpty) app.shelf.addCategory(name);
+}
+
+Future<void> renameCategory(BuildContext context, ShelfCategory c) async {
+  final name = await promptText(context, 'Rename category', initial: c.name);
+  if (name != null && name.trim().isNotEmpty) app.shelf.renameCategory(c.id, name);
+}
+
+Future<void> deleteCategory(BuildContext context, ShelfCategory c) async {
+  if (await confirm(context, 'Delete "${c.name}"?', 'Its titles stay in the library.', ok: 'Delete', danger: true)) {
+    app.shelf.deleteCategory(c.id);
   }
 }
 
@@ -113,6 +136,6 @@ Future<void> removeFromLibrary(BuildContext context, Gallery g) async {
 List<MenuAct> libraryActions(BuildContext context, Gallery g) => app.shelf.contains(g)
     ? [
         if (app.shelf.categories.isNotEmpty) MenuAct('Categories…', () => changeCategories(context, [g]), icon: Icons.label_outline),
-        MenuAct('Remove from library', () => removeFromLibrary(context, g), icon: Icons.bookmark),
+        MenuAct('Remove from library', () => removeFromLibrary(context, [g]), icon: Icons.bookmark),
       ]
     : [MenuAct('Add to library', () => addToLibrary(context, [g]), icon: Icons.bookmark_add_outlined)];

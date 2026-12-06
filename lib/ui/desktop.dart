@@ -1187,16 +1187,42 @@ List<MenuAct> layoutActions() => [
         MenuAct(e.value.$1, () => app.settings.set('grid.layout', e.key), icon: e.value.$2, checked: app.settings.s('grid.layout') == e.key),
     ];
 
-/// Layout picker and cover-size slider, for every screen with a grid.
+/// A layout for one list's covers instead of the app's `grid.layout`; empty follows the app.
+class GridLayout extends InheritedWidget {
+  final String layout;
+  const GridLayout({super.key, required this.layout, required super.child});
+
+  static String of(BuildContext c) {
+    final l = c.dependOnInheritedWidgetOfExactType<GridLayout>()?.layout ?? '';
+    return _layouts.containsKey(l) ? l : app.settings.s('grid.layout');
+  }
+
+  @override
+  bool updateShouldNotify(GridLayout old) => old.layout != layout;
+}
+
+/// Layout picker and cover-size slider, for every screen with a grid. With [onLayout], the
+/// picker sets [layout] for that list only.
 class GridTools extends StatelessWidget {
-  const GridTools({super.key});
+  final String layout;
+  final void Function(String)? onLayout;
+  const GridTools({super.key, this.layout = '', this.onLayout});
+
+  List<MenuAct> _own() => [
+        MenuAct('Same as everywhere (${_layouts[app.settings.s('grid.layout')]!.$1.toLowerCase()})', () => onLayout!(''),
+            icon: Icons.settings_outlined, checked: layout.isEmpty),
+        const MenuAct.divider(),
+        for (final e in _layouts.entries) MenuAct(e.value.$1, () => onLayout!(e.key), icon: e.value.$2, checked: layout == e.key),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final s = app.settings;
     return ListenableBuilder(
       listenable: s,
       builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
-        MenuButton(_layouts[s.s('grid.layout')]!.$2, 'Layout', () => layoutActions().sublist(1)),
+        MenuButton(_layouts[_layouts.containsKey(layout) ? layout : s.s('grid.layout')]!.$2, 'Layout',
+            () => onLayout == null ? layoutActions().sublist(1) : _own()),
         if (isDesktop(context) && !_Narrow.of(context))
           Tooltip(
             message: 'Cover size (Ctrl + wheel)',

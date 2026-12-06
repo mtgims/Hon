@@ -3,9 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
-import '../core/blacklist.dart';
 import '../core/downloads.dart';
-import '../core/library.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../sources/source.dart';
@@ -379,111 +377,6 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                       ]),
               ),
             ]),
-          );
-        },
-      );
-}
-
-class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key});
-  @override
-  State<LibraryScreen> createState() => _LibraryScreenState();
-}
-
-class _LibraryScreenState extends State<LibraryScreen> {
-  String query = '', sort = 'added';
-  final selection = Selection();
-  final _header = GlobalKey(), _search = FocusNode();
-
-  @override
-  void dispose() {
-    selection.dispose();
-    _search.dispose();
-    super.dispose();
-  }
-
-  Future<void> _deletePicked() async {
-    final l = [for (final i in app.library.items) if (selection.keys.contains(i.gallery.key)) i];
-    if (!await confirm(context, 'Delete ${l.length} galleries from disk?', 'This cannot be undone.', ok: 'Delete', danger: true)) return;
-    for (final i in l) {
-      try {
-        await app.library.delete(i);
-      } catch (e) {
-        if (mounted) toast(context, 'Could not delete ${i.gallery.title}: $e');
-      }
-    }
-    selection.clear();
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.library, app.settings]),
-        builder: (context, _) {
-          final l = [
-            for (final i in app.library.items)
-              if (matchesLocal(i.gallery, query) && app.settings.verdict(i.gallery, 'library').action != BlAction.hide) i
-          ];
-          String artist(LibraryItem i) => i.gallery.tagsIn('artist').join();
-          l.sort((a, b) => switch (sort) {
-                'title' => a.gallery.title.toLowerCase().compareTo(b.gallery.title.toLowerCase()),
-                'artist' => artist(a).compareTo(artist(b)),
-                'pages' => b.gallery.pages.compareTo(a.gallery.pages),
-                _ => b.added.compareTo(a.added),
-              });
-          selection.order = [for (final i in l) i.gallery.key];
-          const sorts = {'added': 'Recently added', 'title': 'Title', 'artist': 'Artist', 'pages': 'Most pages'};
-          final all = app.library.items.length;
-          List<MenuAct> sortItems() => [
-                for (final e in sorts.entries) MenuAct(e.value, () => setState(() => sort = e.key), checked: sort == e.key),
-              ];
-          final tools = Row(children: [
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SearchBox(isDesktop(context) ? 'Filter: text, artist:name, -tag, pages:>20' : 'Filter: text, artist:x, -tag',
-                    width: 420, focus: _search, onChanged: (v) => setState(() => query = v)),
-              ),
-            ),
-            if (!isDesktop(context)) const SizedBox(width: 4),
-            MenuButton(Icons.sort, 'Sort', label: sorts[sort], sortItems),
-          ]);
-          final header = isDesktop(context) ? null : PaneHeader(key: _header, child: tools);
-          Widget withHeader(Widget w) => header == null ? w : Column(children: [header, Expanded(child: w)]);
-          return Pane(
-            title: 'Library',
-            subtitle: all == 0 ? null : query.isEmpty ? '$all saved' : '${l.length} of $all',
-            actions: [
-              BarAction(Icons.casino_outlined, 'Random', l.isEmpty ? null : () {
-                final i = (l.toList()..shuffle()).first;
-                openDetail(context, i.gallery, item: i);
-              }, iconOnly: true),
-              BarAction(Icons.refresh, 'Rescan folder', app.library.scan, iconOnly: true),
-              const GridTools(),
-            ],
-            toolbar: tools,
-            header: header == null ? null : _header,
-            compact: [
-              BarAction(Icons.search, 'Filter', () => revealHeader(_header, _search), iconOnly: true),
-              MenuButton(Icons.sort, 'Sort: ${sorts[sort]}', sortItems),
-            ],
-            body: app.library.scanning && l.isEmpty
-                ? withHeader(const Center(child: CircularProgressIndicator()))
-                : l.isEmpty
-                    ? withHeader(EmptyState(Icons.photo_library_outlined,
-                        all == 0
-                            ? 'Nothing saved yet.\nDownloads, image folders, CBZ and ZIP files placed in\n${app.root}\nappear here.'
-                            : 'No matches'))
-                    : SelectionScope(
-                        selection: selection,
-                        actions: (_) => [BarAction(Icons.delete_outline, 'Delete', _deletePicked)],
-                        child: ListenableBuilder(
-                          listenable: selection,
-                          builder: (_, _) => GalleryGrid(
-                              l.length,
-                              (i) => GalleryCard(l[i].gallery, key: ValueKey(l[i].path), where: 'library', item: l[i], selection: selection),
-                              header: header),
-                        ),
-                      ),
           );
         },
       );

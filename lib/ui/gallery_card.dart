@@ -263,7 +263,10 @@ class GalleryCard extends StatefulWidget {
   final String? note;
   final Selection? selection;
   final List<MenuAct> extra;
-  const GalleryCard(this.gallery, {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const []});
+
+  /// Chapters not read yet, shown on the cover in the library.
+  final int? unread;
+  const GalleryCard(this.gallery, {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.unread});
   @override
   State<GalleryCard> createState() => _GalleryCardState();
 }
@@ -278,13 +281,13 @@ class _GalleryCardState extends State<GalleryCard> {
     return GalleryCover(g, item: widget.item, width: s.d('grid.width'), fit: s.s('grid.fit') == 'contain' ? BoxFit.contain : BoxFit.cover);
   }
 
-  Widget _badge(String t, {IconData? icon}) => Container(
+  Widget _badge(String t, {IconData? icon, Color? color, Color ink = Colors.white}) => Container(
         margin: const EdgeInsets.only(left: 4, top: 4),
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(color: Colors.black.withValues(alpha: .78), borderRadius: BorderRadius.circular(5)),
+        decoration: BoxDecoration(color: color ?? Colors.black.withValues(alpha: .78), borderRadius: BorderRadius.circular(5)),
         child: icon != null
             ? Icon(icon, size: 14, color: Colors.white)
-            : Text(t, style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w600)),
+            : Text(t, style: TextStyle(color: ink, fontSize: 11.5, fontWeight: FontWeight.w600)),
       );
 
   void _tap(bool blurred) {
@@ -334,7 +337,7 @@ class _GalleryCardState extends State<GalleryCard> {
 
   @override
   Widget build(BuildContext context) {
-    final s = app.settings, layout = s.s('grid.layout'), p = Palette(context);
+    final s = app.settings, layout = GridLayout.of(context), p = Palette(context);
     final desk = isDesktop(context);
     final v = revealed ? null : s.verdict(g, widget.where).action;
     final lines = s.i('grid.titleLines');
@@ -349,11 +352,12 @@ class _GalleryCardState extends State<GalleryCard> {
       cover = ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover));
     }
     final badges = <Widget>[
+      if (s.b('grid.badgeUnread') && g.isSeries && (widget.unread ?? 0) > 0) _badge('${widget.unread}', color: p.s.primary, ink: p.s.onPrimary),
       if (s.b('grid.badgeLibrary') && widget.where != 'library')
         ListenableBuilder(
             listenable: app.shelf,
             builder: (_, _) => app.shelf.contains(g) ? _badge('', icon: Icons.bookmark) : const SizedBox.shrink()),
-      if (s.b('grid.badgeSaved') && saved && widget.where != 'library') _badge('', icon: Icons.download_done),
+      if (s.b('grid.badgeSaved') && saved) _badge('', icon: Icons.download_done),
       if (s.b('grid.badgePages') && g.isSeries) _badge(_chapterCount(g))
       else if (s.b('grid.badgePages') && g.pages > 0) _badge('${g.pages}p'),
       if (s.b('grid.badgeLang') && g.language.isNotEmpty) _badge(g.language),
@@ -539,7 +543,7 @@ class _GalleryGridState extends State<GalleryGrid> {
   void _move(PointerMoveEvent e) {
     if (!_fingers.containsKey(e.pointer)) return;
     _fingers[e.pointer] = e.position;
-    if (!_pinching || _span <= 0 || app.settings.s('grid.layout') == 'list') return;
+    if (!_pinching || _span <= 0 || GridLayout.of(context) == 'list') return;
     final r = _distance() / _span;
     final d = r > 1.28 ? -1 : r < .78 ? 1 : 0;
     if (d == 0 || _cols + d < 1) return;
@@ -554,8 +558,8 @@ class _GalleryGridState extends State<GalleryGrid> {
   @override
   Widget build(BuildContext context) {
     final s = app.settings, gap = s.d('grid.gap') + (isDesktop(context) ? 4 : 0), w = s.d('grid.width');
-    final list = s.s('grid.layout') == 'list';
-    final captions = s.s('grid.layout') == 'cover' ? captionHeight(context) : 0.0;
+    final layout = GridLayout.of(context), list = layout == 'list';
+    final captions = layout == 'cover' ? captionHeight(context) : 0.0;
     final edge = isDesktop(context) ? 24.0 : gap.clamp(2.0, 32.0);
     return Listener(
       onPointerDown: _down,

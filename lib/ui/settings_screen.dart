@@ -13,6 +13,7 @@ import 'blacklist_screen.dart';
 import 'desktop.dart';
 import 'extensions_screen.dart';
 import 'search_screen.dart';
+import 'shelf_ui.dart';
 import 'shell.dart';
 import 'updates_screen.dart';
 import 'widgets.dart';
@@ -43,6 +44,7 @@ final _cats = <String, List<_Cat>>{
     _Cat('Reader', Icons.menu_book_outlined, 'Modes, fit, taps and mouse'),
     _Cat('Navigation', Icons.menu_open, 'Order and visibility of sections', NavPage.new),
     _Cat('Home tabs', Icons.tab, 'Your own feeds', TabsPage.new),
+    _Cat('Library', Icons.collections_bookmark_outlined, 'Categories and adding titles', LibraryPage.new),
     _Cat('Shortcuts', Icons.keyboard_outlined, 'Every key, rebindable', KeysPage.new, 'desktop'),
   ],
   'Content': [
@@ -646,6 +648,58 @@ class TabsPage extends StatelessWidget {
       ),
     ]);
   }
+}
+
+class LibraryPage extends StatelessWidget {
+  const LibraryPage({super.key});
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([app.shelf, app.settings]),
+        builder: (context, _) {
+          final cats = app.shelf.categories;
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Section(
+              title: 'Categories',
+              children: [
+                if (cats.isEmpty)
+                  const FieldRow(title: 'No categories yet', help: 'Everything is in All. Make categories to sort titles into tabs', control: SizedBox.shrink())
+                else
+                  ReorderableListView(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    onReorderItem: (a, b) => app.shelf.moveCategory(a, b),
+                    children: [
+                      for (final (i, c) in cats.indexed)
+                        _DragRow(
+                          key: ValueKey(c.id),
+                          index: i,
+                          title: c.name,
+                          help: switch (app.shelf.entries.values.where((e) => e.categories.contains(c.id)).length) {
+                            1 => '1 title',
+                            final n => '$n titles',
+                          },
+                          onTap: () => renameCategory(context, c),
+                          actions: [
+                            IconButton(tooltip: 'Rename', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => renameCategory(context, c)),
+                            IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => deleteCategory(context, c)),
+                          ],
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(icon: const Icon(Icons.add, size: 18), label: const Text('New category'), onPressed: () => newCategory(context)),
+            ),
+            const SizedBox(height: 16),
+            Section(title: 'Adding and showing', children: [
+              for (final o in options.where((o) => o.group == 'Library')) OptTile(o, key: ValueKey(o.key)),
+            ]),
+          ]);
+        },
+      );
 }
 
 class _DragRow extends StatelessWidget {

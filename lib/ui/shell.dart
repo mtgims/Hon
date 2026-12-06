@@ -8,10 +8,12 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/downloads.dart';
 import '../core/settings.dart';
+import '../core/shelf.dart';
 import 'about_screen.dart';
 import 'blacklist_screen.dart';
 import 'desktop.dart';
 import 'feed.dart';
+import 'library_screen.dart';
 import 'lists.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
@@ -394,7 +396,7 @@ class _ShellState extends State<Shell> {
                           'downloads' when open > 0 => '$open',
                           'blacklist' when !app.settings.b('bl.enabled') => 'off',
                           'blacklist' when app.settings.rules.isNotEmpty => '${app.settings.rules.length}',
-                          'library' when app.library.items.isNotEmpty => '${app.library.items.length}',
+                          'library' when libraryCount(app.shelf, app.library) > 0 => '${libraryCount(app.shelf, app.library)}',
                           _ => '',
                         }),
                   const MenuAct.divider(),
@@ -462,7 +464,7 @@ String sectionBadge(String n) {
   final s = app.settings;
   return switch (n) {
     'downloads' => switch (app.downloads.tasks.where((t) => t.status != DlStatus.done).length) { 0 => '', final c => '$c' },
-    'library' => app.library.items.isEmpty ? '' : '${app.library.items.length}',
+    'library' => switch (libraryCount(app.shelf, app.library)) { 0 => '', final n => '$n' },
     'blacklist' => !s.b('bl.enabled') ? 'off' : s.rules.isEmpty ? '' : '${s.rules.length}',
     'settings' => app.updates.wantsAttention ? '1' : '',
     _ => '',
@@ -519,6 +521,7 @@ class Sidebar extends StatelessWidget {
                   _section(context, n),
                   if (n == 'home' && !collapsed && s.b('side.feeds'))
                     for (final (i, t) in s.tabs.indexed) _feed(context, i, t),
+                  if (n == 'library' && !collapsed && s.b('side.categories')) _categories(context),
                 ],
               ],
               if (saved.isNotEmpty) ...[
@@ -565,7 +568,8 @@ class Sidebar extends StatelessWidget {
 
   Widget _section(BuildContext context, String n) {
     final s = app.settings;
-    final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && s.tabs.isNotEmpty;
+    final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && s.tabs.isNotEmpty ||
+        n == 'library' && !collapsed && s.b('side.categories') && app.shelf.categories.isNotEmpty;
     Widget item({String badge = '', double? progress}) => SideItem(
           icon: sections[n]!.$2,
           label: sections[n]!.$1,
@@ -590,12 +594,34 @@ class Sidebar extends StatelessWidget {
                 progress: total == 0 ? null : run.fold<int>(0, (a, t) => a + t.done) / total);
           }),
       'library' => ListenableBuilder(
-          listenable: app.library, builder: (_, _) => item(badge: app.library.items.isEmpty ? '' : '${app.library.items.length}')),
+          listenable: Listenable.merge([app.library, app.shelf]),
+          builder: (_, _) => item(badge: switch (libraryCount(app.shelf, app.library)) { 0 => '', final n => '$n' })),
       'blacklist' => item(badge: !s.b('bl.enabled') ? 'off' : s.rules.isEmpty ? '' : '${s.rules.length}'),
       'settings' => ListenableBuilder(listenable: app.updates, builder: (_, _) => item(badge: app.updates.wantsAttention ? '1' : '')),
       _ => item(),
     };
   }
+
+  Widget _categories(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([app.shelf, libraryTab, app.settings]),
+        builder: (context, _) {
+          if (app.shelf.categories.isEmpty) return const SizedBox.shrink();
+          final at = shownCategory();
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (final c in libraryTabs())
+              SideItem(
+                label: c.name,
+                indent: true,
+                selected: nav.current == 'library' && c == at,
+                onTap: () {
+                  libraryTab.value = c.id;
+                  nav.go('library');
+                },
+                onMenu: (pos) => showActions(context, at: pos, categoryActions(context, c)),
+              ),
+          ]);
+        },
+      );
 
   Widget _feed(BuildContext context, int i, FeedTab t) => ListenableBuilder(
         listenable: homeTab,

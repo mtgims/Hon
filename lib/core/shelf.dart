@@ -11,23 +11,23 @@ class ShelfCategory {
   final String id;
   String name;
 
-  /// `added`, `read`, `title` or `updated`.
+  /// `added`, `read`, `title`, `artist` or `unread`.
   String sort;
 
-  /// `grid` or `list`.
+  /// A `grid.layout` choice, or empty for the app's.
   String display;
 
   /// Filter keys (`unread`, `downloaded`, `source`, `language`) to their values.
   Map<String, Object?> filter;
 
-  ShelfCategory(this.id, this.name, {this.sort = 'added', this.display = 'grid', Map<String, Object?>? filter})
+  ShelfCategory(this.id, this.name, {this.sort = 'added', this.display = '', Map<String, Object?>? filter})
       : filter = filter ?? {};
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         if (sort != 'added') 'sort': sort,
-        if (display != 'grid') 'display': display,
+        if (display.isNotEmpty) 'display': display,
         if (filter.isNotEmpty) 'filter': filter,
       };
 
@@ -35,7 +35,7 @@ class ShelfCategory {
     if (j is! Map || j['id'] is! String || j['name'] is! String) return null;
     return ShelfCategory(j['id'] as String, j['name'] as String,
         sort: j['sort'] is String ? j['sort'] as String : 'added',
-        display: j['display'] == 'list' ? 'list' : 'grid',
+        display: j['display'] is String ? j['display'] as String : '',
         filter: j['filter'] is Map ? (j['filter'] as Map).cast<String, Object?>() : null);
   }
 }
@@ -88,11 +88,19 @@ class Shelf extends ChangeNotifier with Generation {
   List<ShelfCategory> categories = [];
   Map<String, ShelfEntry> entries = {};
 
+  /// Everything in the library; its sort, filter and layout are kept like a category's.
+  ShelfCategory all = ShelfCategory(allId, 'All');
+  static const allId = 'all';
+
   Future<void> load() async => _read(await file?.read());
 
   void _read(Object? j) {
     if (j is! Map) return;
-    categories = [for (final c in j['categories'] is List ? j['categories'] as List : const []) ?ShelfCategory.fromJson(c)];
+    categories = [
+      for (final c in j['categories'] is List ? j['categories'] as List : const [])
+        if (ShelfCategory.fromJson(c) case final x? when x.id != allId) x,
+    ];
+    all = ShelfCategory.fromJson(j['all']) ?? ShelfCategory(allId, 'All');
     final known = {for (final c in categories) c.id};
     entries = {};
     for (final e in j['entries'] is List ? j['entries'] as List : const []) {
@@ -105,6 +113,7 @@ class Shelf extends ChangeNotifier with Generation {
 
   Map<String, dynamic> toJson() => {
         'version': version,
+        'all': all.toJson(),
         'categories': [for (final c in categories) c.toJson()],
         'entries': [for (final e in entries.values) e.toJson()],
       };
@@ -194,7 +203,7 @@ class Shelf extends ChangeNotifier with Generation {
 
   List<String> _known(List<String> ids) => [for (final id in ids.toSet()) if (categories.any((c) => c.id == id)) id];
 
-  ShelfCategory? category(String id) => categories.where((c) => c.id == id).firstOrNull;
+  ShelfCategory? category(String id) => id == allId ? all : categories.where((c) => c.id == id).firstOrNull;
 
   ShelfCategory addCategory(String name) {
     final used = {for (final c in categories) c.id};
@@ -252,6 +261,10 @@ List<LibraryTitle> libraryTitles(Shelf shelf, Library disk) {
       if (!shelf.entries.containsKey(key)) LibraryTitle(key, item: value),
   ];
 }
+
+/// How many titles the library lists.
+int libraryCount(Shelf shelf, Library disk) =>
+    shelf.entries.length + {for (final i in disk.items) i.gallery.seriesKey}.where((k) => !shelf.entries.containsKey(k)).length;
 
 /// Chapters of [t] not read yet, among the ones [filter] shows; null when the library doesn't
 /// know its chapters. A title without chapters counts as one. [finished] takes a key and the
