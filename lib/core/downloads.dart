@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
@@ -40,6 +41,12 @@ class Downloads extends ChangeNotifier with Generation {
 
   final tasks = <DlTask>[];
   final _active = <String>{}; // gallery keys with live workers
+  final _targets = <String, String>{}; // library path being filled -> gallery key
+
+  /// Where unfinished CBZ downloads collect their pages (in the cache dir), so the library
+  /// folder only ever shows finished archives. Null keeps them beside their archive.
+  String? workRoot;
+  Directory _work(String key) => Directory(p.join(workRoot!, sha1.convert(utf8.encode(key)).toString()));
   bool paused = false;
 
   Future<void> load() async {
@@ -56,7 +63,32 @@ class Downloads extends ChangeNotifier with Generation {
                   ? DlStatus.queued
                   : DlStatus.paused));
     }
+    await _sweep();
     _pump();
+  }
+
+  /// Drops the pages fetched for downloads that are no longer in the list.
+  Future<void> _sweep() async {
+    final root = workRoot;
+    if (root == null || !await Directory(root).exists()) return;
+    final keep = {for (final t in tasks) _work(t.gallery.key).path};
+    await for (final e in Directory(root).list()) {
+      if (e is Directory && !keep.contains(e.path)) await _drop(e);
+    }
+  }
+
+  Future<void> _drop(Directory d) async {
+    try {
+      await d.delete(recursive: true);
+    } on FileSystemException {
+      // Gone already; or busy, and the next start sweeps it.
+    }
+  }
+
+  /// A removed task's fetched pages go once nothing works on it and it wasn't added again.
+  void _forget(String key) {
+    if (workRoot == null || _active.contains(key) || tasks.any((t) => t.gallery.key == key)) return;
+    unawaited(_drop(_work(key)));
   }
 
   void _save() => file?.schedule(() => [
@@ -137,6 +169,9 @@ class Downloads extends ChangeNotifier with Generation {
       t.status = DlStatus.paused; // stops workers at the next page
     }
     tasks.removeWhere(gone.contains);
+    for (final t in gone) {
+      _forget(t.gallery.key);
+    }
     _changed();
     return gone.length;
   }
@@ -145,6 +180,7 @@ class Downloads extends ChangeNotifier with Generation {
     t.run = null;
     t.status = DlStatus.paused; // stops workers at the next page
     tasks.remove(t);
+    _forget(t.gallery.key);
     _changed();
   }
 
@@ -161,6 +197,7 @@ class Downloads extends ChangeNotifier with Generation {
       final run = t.run = Object();
       _run(t, run).whenComplete(() {
         _active.remove(key);
+        _forget(key);
         _changed();
         _pump();
       });
@@ -177,6 +214,7 @@ class Downloads extends ChangeNotifier with Generation {
       if (_stopped(t, run)) throw _Stopped();
     }
 
+    String? claimed;
     try {
       final src = sources[t.gallery.source] ?? (throw SourceException('Unknown source'));
       if (t.gallery.isSeries) return await _expand(src, t);
@@ -205,18 +243,24 @@ class Downloads extends ChangeNotifier with Generation {
       }
       // A template without {id} can map two galleries to one folder.
       final marker = File(p.join(dir.path, '.incomplete'));
-      final info = File(p.join(dir.path, 'info.json'));
-      if (await _held(dir, g.key)) {
-        throw SourceException('Folder already holds another gallery. Add {id} to the folder template.');
-      }
+      if (await _held(dir, g.key)) throw _taken();
+      check();
+      if (_targets[dir.path] case final other? when other != g.key) throw _taken();
+      _targets[dir.path] = g.key;
+      claimed = dir.path;
+      final cbz = settings.s('dl.format') == 'cbz';
+      // A CBZ fills a folder in the cache; one an older version started in the library
+      // finishes there.
+      final work = cbz && workRoot != null && settings.b('dl.inCache') && !await _startedIn(dir, g.key) ? _work(g.key) : dir;
+      final info = File(p.join(work.path, 'info.json'));
       check();
       await beforeWrite?.call();
       check();
-      await dir.create(recursive: true);
-      await marker.writeAsString(g.key);
+      await work.create(recursive: true);
+      if (work == dir) await marker.writeAsString(g.key);
 
       final have = <String>{
-        await for (final e in dir.list()) if (e is File && isImage(e.path)) p.basenameWithoutExtension(e.path)
+        await for (final e in work.list()) if (e is File && isImage(e.path)) p.basenameWithoutExtension(e.path)
       };
       final todo = [
         for (var i = 0; i < g.pages; i++)
@@ -231,7 +275,7 @@ class Downloads extends ChangeNotifier with Generation {
         while (next < todo.length && failure == null && !_stopped(t, run)) {
           final i = todo[next++];
           try {
-            await _page(src, g, i, dir, stopped: () => _stopped(t, run), removed: () => !tasks.contains(t));
+            await _page(src, g, i, work, stopped: () => _stopped(t, run), removed: () => !tasks.contains(t));
             t.done++;
             _progressed();
           } catch (e) {
@@ -245,11 +289,12 @@ class Downloads extends ChangeNotifier with Generation {
       check();
       await info.writeAsString(g.encode());
       if (series != null) {
+        await dir.parent.create(recursive: true);
         await File(p.join(dir.parent.path, 'info.json')).writeAsString(series.encode());
         await _seriesArt(series, dir.parent.path, check);
       }
-      await marker.delete();
-      if (settings.s('dl.format') == 'cbz') await _toCbz(dir, g);
+      if (work == dir) await marker.delete();
+      if (cbz) await _toCbz(work, dir.path);
       // Scan before marking it done: add() and the UI assume a done task is in
       // the library already.
       await library.scan();
@@ -263,7 +308,16 @@ class Downloads extends ChangeNotifier with Generation {
           ..status = DlStatus.failed
           ..error = '$e';
       }
+    } finally {
+      if (claimed != null) _targets.remove(claimed);
     }
+  }
+
+  static SourceException _taken() => SourceException('Folder already holds another gallery. Add {id} to the folder template.');
+
+  Future<bool> _startedIn(Directory dir, String key) async {
+    final marker = File(p.join(dir.path, '.incomplete'));
+    return await marker.exists() && await marker.readAsString() == key;
   }
 
   /// The site's cover for a series, kept in its folder. A missing one never fails the chapter.
@@ -283,6 +337,7 @@ class Downloads extends ChangeNotifier with Generation {
 
   /// Whether [dir] already holds a gallery other than [key], or one still downloading.
   Future<bool> _held(Directory dir, String key) async {
+    if (_targets[dir.path] case final other? when other != key) return true;
     final marker = File(p.join(dir.path, '.incomplete'));
     return await File(p.join(dir.path, 'info.json')).exists() ||
         await File('${dir.path}.cbz').exists() ||
@@ -300,7 +355,7 @@ class Downloads extends ChangeNotifier with Generation {
         there = null;
       }
       if (there == null || !there.isSeries || there.key != series.key) {
-        throw SourceException('Folder already holds another gallery. Add {id} to the folder template.');
+        throw _taken();
       }
     }
   }
@@ -352,9 +407,11 @@ class Downloads extends ChangeNotifier with Generation {
     }
   }
 
-  Future<void> _toCbz(Directory dir, Gallery g) async {
-    final cbz = '${dir.path}.cbz';
+  /// Packs the pages in [dir] into `[to].cbz`, then drops the folder.
+  Future<void> _toCbz(Directory dir, String to) async {
+    final cbz = '$to.cbz';
     final src = dir.path;
+    await Directory(p.dirname(cbz)).create(recursive: true);
     // One self-contained file: the details travel inside as info.json.
     await Isolate.run(() {
       final files = Directory(src).listSync().whereType<File>().where((f) => isImage(f.path) || p.basename(f.path) == 'info.json').toList()

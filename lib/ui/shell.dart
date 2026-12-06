@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -744,7 +745,7 @@ class _Tabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-        final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
+        final text = Theme.of(context).textTheme, s = app.settings;
         final labels = s.b('nav.labels'), scaler = MediaQuery.textScalerOf(context);
         final wideStyle = text.labelLarge!.copyWith(fontWeight: FontWeight.w600);
         final tallStyle = text.labelSmall!.copyWith(fontWeight: FontWeight.w600);
@@ -765,16 +766,16 @@ class _Tabs extends StatelessWidget {
           shown--;
         }
         return Center(
-          child: Container(
-            padding: const EdgeInsets.all(4),
-            decoration: ShapeDecoration(
-              color: p.s.surfaceContainerHigh,
-              shape: StadiumBorder(side: BorderSide(color: p.border.withValues(alpha: .6))),
-              shadows: [BoxShadow(color: Colors.black.withValues(alpha: .18), blurRadius: 14, offset: const Offset(0, 3))],
+          child: BackdropGroup(
+            child: _glass(
+              context,
+              const StadiumBorder(),
+              padding: const EdgeInsets.all(4),
+              shadow: .18,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                for (final n in tabs.take(shown)) _tab(context, n, beside: beside, labels: labels, style: beside ? wideStyle : tallStyle),
+              ]),
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              for (final n in tabs.take(shown)) _tab(context, n, beside: beside, labels: labels, style: beside ? wideStyle : tallStyle),
-            ]),
           ),
         );
       });
@@ -943,6 +944,36 @@ class _SidebarRow extends StatelessWidget {
   }
 }
 
+/// A floating bar's surface: frosted glass over the page (`nav.frosted`), or solid. Frosted
+/// ones need a [BackdropGroup] above them.
+Widget _glass(BuildContext context, OutlinedBorder shape,
+    {double? width, double? height, EdgeInsets? padding, double shadow = .22, required Widget child}) {
+  final p = Palette(context), frost = app.settings.b('nav.frosted');
+  final surface = Container(
+    width: width,
+    height: height,
+    padding: padding,
+    decoration: ShapeDecoration(
+      color: frost ? p.s.surfaceContainerHigh.withValues(alpha: .7) : p.s.surfaceContainerHigh,
+      shape: shape.copyWith(side: BorderSide(color: p.border.withValues(alpha: frost ? .45 : .6))),
+    ),
+    child: child,
+  );
+  // The shadow sits outside the clip; a light one, since it shows through the glass.
+  return DecoratedBox(
+    decoration: ShapeDecoration(
+      shape: shape,
+      shadows: [BoxShadow(color: Colors.black.withValues(alpha: frost ? shadow / 2 : shadow), blurRadius: 16, offset: const Offset(0, 4))],
+    ),
+    child: !frost
+        ? surface
+        : ClipPath(
+            clipper: ShapeBorderClipper(shape: shape),
+            child: BackdropFilter.grouped(filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20), child: surface),
+          ),
+  );
+}
+
 /// iPhone: a tab bar floating near the bottom, with Search as its own button at
 /// the trailing end, as on iOS. Sections that don't fit go under More.
 class _IosTabBar extends StatelessWidget {
@@ -989,12 +1020,6 @@ class _IosTabBar extends StatelessWidget {
         final rest = tabs.skip(bar.length).toList();
         final current = nav.current;
         final inRest = rest.contains(current);
-        ShapeDecoration glass(OutlinedBorder shape) => ShapeDecoration(
-              color: p.s.surfaceContainerHigh,
-              shape: shape.copyWith(side: BorderSide(color: p.border.withValues(alpha: .6))),
-              shadows: [BoxShadow(color: Colors.black.withValues(alpha: .22), blurRadius: 16, offset: const Offset(0, 4))],
-            );
-
         Widget item(String label, IconData icon, bool on, VoidCallback tap, {VoidCallback? hold, String badge = ''}) {
           final fg = on ? p.s.primary : p.s.onSurface;
           final i = Badge(isLabelVisible: badge.isNotEmpty, label: Text(badge), child: Icon(icon, size: flat ? 20 : 24, color: fg));
@@ -1049,7 +1074,8 @@ class _IosTabBar extends StatelessWidget {
           ),
         );
 
-        return Material(
+        return BackdropGroup(
+          child: Material(
           type: MaterialType.transparency,
           child: SafeArea(
             top: false,
@@ -1058,10 +1084,11 @@ class _IosTabBar extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
               child: Row(mainAxisAlignment: flat ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween, children: [
                 Flexible(
-                  child: Container(
+                  child: _glass(
+                    context,
+                    const StadiumBorder(),
                     height: height,
                     padding: const EdgeInsets.all(4),
-                    decoration: glass(const StadiumBorder()),
                     child: Row(mainAxisSize: flat ? MainAxisSize.min : MainAxisSize.max, children: [
                       for (final n in bar) flat ? tab(n) : Expanded(child: tab(n)),
                       if (rest.isNotEmpty) flat ? moreTab : Expanded(child: moreTab),
@@ -1070,10 +1097,11 @@ class _IosTabBar extends StatelessWidget {
                 ),
                 if (search) ...[
                   const SizedBox(width: 10),
-                  Container(
+                  _glass(
+                    context,
+                    const CircleBorder(),
                     width: height,
                     height: height,
-                    decoration: glass(const CircleBorder()),
                     child: Builder(
                       builder: (c) => IconButton(
                         tooltip: sections['search']!.$1,
@@ -1092,6 +1120,7 @@ class _IosTabBar extends StatelessWidget {
               ]),
             ),
           ),
+        ),
         );
       });
 }

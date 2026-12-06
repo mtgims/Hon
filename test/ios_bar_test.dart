@@ -36,6 +36,7 @@ double _bottom(BuildContext e) {
 }
 
 void main() {
+  frostedTests();
   testWidgets('iPhone: pages run under the floating bar, and their ends scroll clear of it', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
     t.view.padding = const FakeViewPadding(top: 47, bottom: 34);
@@ -172,4 +173,24 @@ void main() {
       expect((r! as RenderBox).size, (e.findRenderObject()! as RenderBox).size, reason: 'its own layer, not the whole page');
     }
   });
+}
+
+void frostedTests() {
+  for (final (name, size, nav) in [('iPhone', const Size(390, 844), 'bottom'), ('tablet', const Size(1024, 1366), 'top')]) {
+    testWidgets('$name: the floating tab bar is frosted glass, or solid when turned off', (t) async {
+      await start(t, layout: 'touch', size: size, style: 'ios');
+      app.settings.set('nav.style', nav);
+      await t.pumpWidget(const ReaderApp());
+      await t.pumpAndSettle();
+      final glass = find.byWidgetPredicate((w) => w is BackdropFilter && w.enabled);
+      expect(glass, findsAtLeast(1));
+      for (final e in glass.evaluate()) {
+        expect(find.ancestor(of: find.byWidget(e.widget), matching: find.byType(BackdropGroup)), findsAtLeast(1),
+            reason: 'one backdrop read for the whole bar');
+      }
+      app.settings.set('nav.frosted', false);
+      await t.pumpAndSettle();
+      expect(glass, findsNothing);
+    });
+  }
 }

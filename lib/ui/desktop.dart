@@ -135,7 +135,8 @@ class Pane extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => _PaneScope(
+  Widget build(BuildContext context) => _FabFold(
+      child: _PaneScope(
       mode: _mode(context),
       title: title,
       subtitle: subtitle,
@@ -145,7 +146,7 @@ class Pane extends StatelessWidget {
           child: Builder(
               builder: (c) => header == null || isDesktop(c)
                   ? _build(c, width, null)
-                  : _Linked(header: header!, builder: (c, link) => _build(c, width, link))))));
+                  : _Linked(header: header!, builder: (c, link) => _build(c, width, link)))))));
 
   Widget _build(BuildContext context, double width, _Link? link) {
     final p = Palette(context), text = Theme.of(context).textTheme;
@@ -504,17 +505,87 @@ class _Narrow extends InheritedWidget {
   bool updateShouldNotify(_Narrow old) => old.value != value;
 }
 
-/// Main button of a screen: labelled button on desktop, FAB on touch.
+/// How far a page's list has scrolled from its top, as 0 to 1 over the first
+/// [_FabFold.span] px, for its [PaneButton] to fold its label away with the finger.
+class _FabFold extends StatefulWidget {
+  static const span = 72.0;
+  final Widget child;
+  const _FabFold({required this.child});
+  static ValueListenable<double>? of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<_FabFoldScope>()?.notifier;
+  @override
+  State<_FabFold> createState() => _FabFoldState();
+}
+
+class _FabFoldState extends State<_FabFold> {
+  final _fold = ValueNotifier(0.0);
+
+  @override
+  void dispose() {
+    _fold.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => NotificationListener<Notification>(
+        onNotification: (n) {
+          // The page's own list: vertical, and not one nested in it.
+          final m = switch (n) {
+            ScrollNotification(depth: 0, :final metrics) => metrics,
+            ScrollMetricsNotification(depth: 0, :final metrics) => metrics,
+            _ => null,
+          };
+          if (m == null || m.axis != Axis.vertical) return false;
+          final v = ((m.pixels - m.minScrollExtent) / _FabFold.span).clamp(0.0, 1.0);
+          // A resized page corrects its offset during layout: the button follows after the frame.
+          if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+            SchedulerBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _fold.value = v;
+            });
+          } else {
+            _fold.value = v;
+          }
+          return false;
+        },
+        child: _FabFoldScope(notifier: _fold, child: widget.child),
+      );
+}
+
+class _FabFoldScope extends InheritedNotifier<ValueNotifier<double>> {
+  const _FabFoldScope({required super.notifier, required super.child});
+  @override
+  bool updateShouldNotify(_FabFoldScope old) => old.notifier != notifier;
+}
+
+/// Main button of a screen: labelled button on desktop, FAB on touch. The FAB's label
+/// folds away as the page scrolls down (`ui.fabFold`) and comes back at the top.
 class PaneButton extends StatelessWidget {
   final IconData icon;
   final String label;
   final VoidCallback? onPressed;
   const PaneButton(this.icon, this.label, this.onPressed, {super.key});
   @override
-  Widget build(BuildContext context) => isDesktop(context)
-      ? FilledButton.icon(icon: Icon(icon, size: 18), label: Text(label), onPressed: onPressed)
-      : FloatingActionButton.extended(
-          icon: Icon(icon), label: Text(label), onPressed: onPressed, shape: iosStyle(context) ? const StadiumBorder() : null);
+  Widget build(BuildContext context) {
+    if (isDesktop(context)) return FilledButton.icon(icon: Icon(icon, size: 18), label: Text(label), onPressed: onPressed);
+    final fold = app.settings.b('ui.fabFold') ? _FabFold.of(context) : null;
+    Widget fab(double t) => FloatingActionButton.extended(
+          tooltip: t > .5 ? label : null,
+          icon: Icon(icon),
+          extendedIconLabelSpacing: 8 * (1 - t),
+          // Folded, it is as wide as it is tall.
+          extendedPadding: EdgeInsetsDirectional.only(start: 16, end: 20 - 4 * t),
+          label: ClipRect(
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              widthFactor: 1 - t,
+              child: Opacity(opacity: (1 - t * 1.6).clamp(0.0, 1.0), child: Text(label)),
+            ),
+          ),
+          onPressed: onPressed,
+          shape: iosStyle(context) ? const StadiumBorder() : null,
+        );
+    if (fold == null) return fab(0);
+    return ValueListenableBuilder(valueListenable: fold, builder: (_, t, _) => fab(t));
+  }
 }
 
 /// Secondary action: icon with label on desktop, icon only on touch.

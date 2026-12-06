@@ -344,7 +344,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => 'Mouse and touch',
           'reader.mode' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => 'Pages',
           _ when k.startsWith('reader.') => 'Behavior',
-          'dl.dir' || 'dl.format' || 'dl.folder' || 'dl.file' => 'Files',
+          'dl.dir' || 'dl.format' || 'dl.inCache' || 'dl.folder' || 'dl.file' => 'Files',
           'dl.autoResume' || 'dl.syncFavs' => 'On start',
           _ when k.startsWith('dl.') => 'Transfers',
           _ when k.startsWith('net.') => 'Connection',

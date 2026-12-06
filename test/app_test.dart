@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -303,6 +304,86 @@ void main() {
       expect(await a.library.cover(it), isA<ZipPage>(), reason: 'read from inside, not copied beside the archive');
       expect((await a.library.pages(it)).length, 2);
       expect(Directory('${root.path}/elsewhere').listSync().length, 1);
+    });
+
+    Future<void> started(App a) async {
+      for (var i = 0; i < 200 && hits == 0; i++) {
+        await Future.delayed(const Duration(milliseconds: 5));
+      }
+      expect(hits, greaterThan(0), reason: 'the first page is on its way');
+      await Future.delayed(const Duration(milliseconds: 60));
+    }
+
+    List<String> under(String dir) => Directory(dir).existsSync()
+        ? [for (final e in Directory(dir).listSync(recursive: true)) p.relative(e.path, from: dir)]
+        : [];
+
+    test('an unfinished CBZ fills the cache; the library only ever gets the archive', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.settings
+        ..set('dl.folder', '{source}/{title} [{id}]')
+        ..set('dl.format', 'cbz')
+        ..set('dl.pages', 1.0);
+      a.downloads.add(Gallery(source: 'fake', id: '7', title: 'Busy', pages: 6));
+      await started(a);
+      final root = a.library.root(), work = a.downloads.workRoot!;
+      expect(under(root), isEmpty);
+      expect(under(work).where((f) => f.endsWith('.png')), isNotEmpty);
+      await settle(a);
+      expect(a.downloads.tasks.single.status, DlStatus.done, reason: a.downloads.tasks.single.error);
+      expect(under(root), ['fake', 'fake/Busy [7].cbz']);
+      expect(under(work), isEmpty);
+      expect((await a.library.pages(a.library.byKey['fake:7']!)).length, 6);
+    });
+
+    test("a removed CBZ download drops the cache's pages; a paused one keeps them", () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.settings
+        ..set('dl.format', 'cbz')
+        ..set('dl.pages', 1.0);
+      a.downloads.add(Gallery(source: 'fake', id: '1', title: 'Kept', pages: 20));
+      a.downloads.add(Gallery(source: 'fake', id: '2', title: 'Gone', pages: 20));
+      await started(a);
+      final [kept, gone] = a.downloads.tasks;
+      a.downloads
+        ..pause(kept)
+        ..remove(gone);
+      await Future.delayed(const Duration(milliseconds: 200));
+      final work = a.downloads.workRoot!;
+      expect(under(work).where((f) => f.endsWith('.png')).map(p.dirname).toSet(), {sha1.convert(utf8.encode('fake:1')).toString()});
+      expect(under(a.library.root()), isEmpty);
+    });
+
+    test('a CBZ an older version started in the library finishes there', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.settings
+        ..set('dl.folder', '{title}')
+        ..set('dl.format', 'cbz');
+      final old = Directory('${a.library.root()}/Old')..createSync(recursive: true);
+      File('${old.path}/.incomplete').writeAsStringSync('fake:3');
+      File('${old.path}/001.png').writeAsBytesSync([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]);
+      a.downloads.add(Gallery(source: 'fake', id: '3', title: 'Old', pages: 3));
+      await settle(a);
+      expect(hits, 2, reason: 'the page already there is kept');
+      expect(under(a.library.root()), ['Old.cbz']);
+    });
+
+    test('with the cache off, a CBZ fills a folder beside its archive', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.settings
+        ..set('dl.folder', '{title}')
+        ..set('dl.format', 'cbz')
+        ..set('dl.inCache', false)
+        ..set('dl.pages', 1.0);
+      a.downloads.add(Gallery(source: 'fake', id: '4', title: 'Beside', pages: 6));
+      await started(a);
+      expect(under(a.library.root()), contains('Beside/.incomplete'));
+      await settle(a);
+      expect(under(a.library.root()), ['Beside.cbz']);
     });
 
     for (final fmt in ['folder', 'cbz']) {

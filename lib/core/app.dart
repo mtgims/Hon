@@ -258,7 +258,7 @@ class App {
     late App a;
     final library = Library(() => a.root);
     if (persist) unawaited(Library.dropOldCaches(cache));
-    final downloads = Downloads(net, settings, library, sources, jf('downloads.json'));
+    final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
     final history = History(jf('history.json'), settings);
     await history.load();
     final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
