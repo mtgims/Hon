@@ -56,7 +56,7 @@ Future<void> openUpdates(WidgetTester t, String layout, Size size, {required boo
     ..scheduled = scheduled;
   await t.pumpWidget(const ReaderApp());
   await t.pump();
-  openSettings('Updates');
+  openSettings('Hon updates');
   await t.pumpAndSettle();
 }
 
@@ -90,9 +90,9 @@ void main() {
       openSettings('About');
       await t.pumpAndSettle();
       expect(settingsCategory.value, 'About', reason: 'opening a page from inside Settings stays on it');
-      await t.tap(find.descendant(of: find.byType(UpdateRow), matching: find.text('Updates')));
+      await t.tap(find.descendant(of: find.byType(UpdateRow), matching: find.text('Hon updates')));
       await t.pumpAndSettle();
-      expect(settingsCategory.value, 'Updates');
+      expect(settingsCategory.value, 'Hon updates');
       expect(find.text('Restart now'), findsOneWidget);
       await finish(t);
     });

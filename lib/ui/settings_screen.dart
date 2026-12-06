@@ -58,7 +58,7 @@ final _cats = <String, List<_Cat>>{
     _Cat('Downloads', Icons.download_outlined, 'Folder, format and naming'),
     _Cat('Network', Icons.public, 'Proxy, limits and cache'),
     _Cat('Backup and reset', Icons.settings_backup_restore, 'Export, import, reset', BackupPage.new),
-    _Cat('Updates', Icons.system_update_alt, 'New versions of Hon', UpdatesPage.new),
+    _Cat('Hon updates', Icons.system_update_alt, 'New versions of Hon', UpdatesPage.new),
     _Cat('About', Icons.new_releases_outlined, "Version, what's new and licenses", AboutPage.new),
   ],
 };
@@ -67,7 +67,7 @@ final _cats = <String, List<_Cat>>{
 bool _applies(Opt o) => switch (o.group) {
       _ when o.key == 'ui.renderer' => Platform.isLinux,
       _ when o.key == 'dl.nomedia' => Platform.isAndroid,
-      'Updates' => app.updates.supported && updateOptApplies(o),
+      'Hon updates' => app.updates.supported && updateOptApplies(o),
       _ => true,
     };
 

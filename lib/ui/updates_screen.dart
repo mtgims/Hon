@@ -103,7 +103,7 @@ class UpdatesPage extends StatelessWidget {
             ]),
             Section(title: 'Settings', children: [
               for (final o in options)
-                if (o.group == 'Updates' && updateOptApplies(o)) OptTile(o, key: ValueKey(o.key)),
+                if (o.group == 'Hon updates' && updateOptApplies(o)) OptTile(o, key: ValueKey(o.key)),
             ]),
           ]);
         },
@@ -218,7 +218,7 @@ class UpdateNotices {
     if (!c.mounted) return;
     String? message;
     String label = 'See';
-    VoidCallback action = () => openSettings('Updates');
+    VoidCallback action = () => openSettings('Hon updates');
     if (u.wantsAttention) {
       if (u.phase == UpdatePhase.available) {
         message = 'Hon ${m.version} is out';
@@ -259,7 +259,7 @@ class UpdateRow extends StatelessWidget {
         builder: (context, _) {
           final u = app.updates;
           return FieldRow(
-            title: 'Updates',
+            title: 'Hon updates',
             help: !u.supported
                 ? "This copy doesn't update itself"
                 : u.offer != null && u.phase.index >= UpdatePhase.available.index
@@ -267,7 +267,7 @@ class UpdateRow extends StatelessWidget {
                     : u.phase == UpdatePhase.upToDate
                         ? 'Up to date'
                         : 'How Hon gets new versions',
-            onTap: () => openSettings('Updates'),
+            onTap: () => openSettings('Hon updates'),
             small: true,
             control: const Icon(Icons.chevron_right),
           );

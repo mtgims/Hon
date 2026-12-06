@@ -170,10 +170,10 @@ void main() {
 
   test('an order saved before Extensions was a section gets it, once', () {
     final s = Settings()..import({'nav': ['home', 'favorites', 'library', 'settings']});
-    expect(s.nav, ['home', 'favorites', 'library', 'extensions', 'settings']);
+    expect(s.nav, ['home', 'favorites', 'library', 'updates', 'extensions', 'settings']);
 
     s.nav = [...s.nav]..remove('extensions');
-    expect(s.nav, ['home', 'favorites', 'library', 'settings']);
+    expect(s.nav, ['home', 'favorites', 'library', 'updates', 'settings']);
     final again = Settings()..import(s.export());
     expect(again.nav, isNot(contains('extensions')));
   });

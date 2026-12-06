@@ -16,6 +16,7 @@ import 'extensions_screen.dart';
 import 'feed.dart';
 import 'library_screen.dart';
 import 'lists.dart';
+import 'new_chapters_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'updates_screen.dart';
@@ -25,6 +26,7 @@ const sections = <String, (String, IconData, Widget)>{
   'search': ('Search', Icons.search, SearchScreen()),
   'favorites': ('Favorites', Icons.favorite_outline, FavoritesScreen()),
   'library': ('Library', Icons.collections_bookmark_outlined, LibraryScreen()),
+  'updates': ('Updates', Icons.new_releases_outlined, NewChaptersScreen()),
   'downloads': ('Downloads', Icons.download_outlined, DownloadsScreen()),
   'history': ('History', Icons.history, HistoryScreen()),
   'blacklist': ('Filters', Icons.filter_alt_outlined, BlacklistScreen()),
@@ -34,7 +36,7 @@ const sections = <String, (String, IconData, Widget)>{
 
 const _groupOf = {
   'home': 'Browse', 'search': 'Browse', 'favorites': 'Collection', 'library': 'Collection',
-  'history': 'Collection', 'downloads': 'Collection', 'blacklist': 'Customize', 'extensions': 'Customize', 'settings': 'Customize',
+  'history': 'Collection', 'updates': 'Collection', 'downloads': 'Collection', 'blacklist': 'Customize', 'extensions': 'Customize', 'settings': 'Customize',
 };
 
 /// Current section. Each section has its own Navigator, so the sidebar stays
@@ -71,8 +73,11 @@ class NavState extends ChangeNotifier {
 
 final nav = NavState();
 
+/// Sections whose count shows on the bar's icons.
+const _counted = {'downloads', 'updates'};
+
 const _filled = <String, IconData>{
-  'home': Icons.explore, 'search': Icons.search, 'favorites': Icons.favorite, 'library': Icons.collections_bookmark, 'downloads': Icons.download,
+  'home': Icons.explore, 'search': Icons.search, 'favorites': Icons.favorite, 'library': Icons.collections_bookmark, 'updates': Icons.new_releases, 'downloads': Icons.download,
   'history': Icons.history, 'blacklist': Icons.filter_alt, 'extensions': Icons.extension, 'settings': Icons.settings,
 };
 
@@ -294,7 +299,7 @@ class _ShellState extends State<Shell> {
     final labels = app.settings.b('nav.labels');
     if (style == 'top' || style == 'sidebar') {
       return ListenableBuilder(
-        listenable: Listenable.merge([app.downloads, app.library, app.updates]),
+        listenable: Listenable.merge([app.downloads, app.library, app.updates, app.shelf]),
         builder: (context, _) => style == 'top'
             ? Scaffold(
                 body: Column(children: [
@@ -359,7 +364,7 @@ class _ShellState extends State<Shell> {
         bottomNavigationBar: HidingBar(
           overlay: true,
           child: ListenableBuilder(
-            listenable: Listenable.merge([app.downloads, app.library, app.updates]),
+            listenable: Listenable.merge([app.downloads, app.library, app.updates, app.shelf]),
             builder: (context, _) => _IosTabBar(order: order),
           ),
         ),
@@ -376,11 +381,16 @@ class _ShellState extends State<Shell> {
       ),
       bottomNavigationBar: HidingBar(
         child: ListenableBuilder(
-          listenable: app.downloads,
+          listenable: Listenable.merge([app.downloads, app.shelf]),
           builder: (context, _) {
             final open = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
-            Widget icon(IconData i, bool badge) =>
-                Badge(isLabelVisible: badge && open > 0 && app.settings.b('nav.badges'), label: Text('$open'), child: Icon(i));
+            String badgeOf(Iterable<String> ns) => !app.settings.b('nav.badges')
+                ? ''
+                : ns.where(_counted.contains).map(sectionBadge).firstWhere((b) => b.isNotEmpty, orElse: () => '');
+            Widget icon(IconData i, Iterable<String> ns) {
+              final b = badgeOf(ns);
+              return Badge(isLabelVisible: b.isNotEmpty, label: Text(b), child: Icon(i));
+            }
             return NavigationBar(
               labelBehavior: labels ? NavigationDestinationLabelBehavior.alwaysShow : NavigationDestinationLabelBehavior.alwaysHide,
               selectedIndex: idx < 0 ? bar.length : idx,
@@ -408,13 +418,13 @@ class _ShellState extends State<Shell> {
               destinations: [
                 for (final n in bar)
                   NavigationDestination(
-                      icon: icon(sections[n]!.$2, n == 'downloads'),
-                      selectedIcon: icon(_filled[n]!, n == 'downloads'),
+                      icon: icon(sections[n]!.$2, [n]),
+                      selectedIcon: icon(_filled[n]!, [n]),
                       label: sections[n]!.$1),
                 if (rest.isNotEmpty)
                   NavigationDestination(
-                      icon: icon(Icons.more_horiz, rest.contains('downloads')),
-                      selectedIcon: icon(_filled[nav.current] ?? Icons.more_horiz, rest.contains('downloads')),
+                      icon: icon(Icons.more_horiz, rest),
+                      selectedIcon: icon(_filled[nav.current] ?? Icons.more_horiz, rest),
                       label: idx < 0 ? sections[nav.current]!.$1 : 'More'),
               ],
             );
@@ -466,6 +476,7 @@ String sectionBadge(String n) {
   final s = app.settings;
   return switch (n) {
     'downloads' => switch (app.downloads.tasks.where((t) => t.status != DlStatus.done).length) { 0 => '', final c => '$c' },
+    'updates' => switch (app.shelf.unseen) { 0 => '', final c => '$c' },
     'library' => switch (libraryCount(app.shelf, app.library)) { 0 => '', final n => '$n' },
     'blacklist' => !s.b('bl.enabled') ? 'off' : s.rules.isEmpty ? '' : '${s.rules.length}',
     'settings' => app.updates.wantsAttention ? '1' : '',
@@ -595,6 +606,8 @@ class Sidebar extends StatelessWidget {
                 badge: open.isEmpty ? '' : '${open.length}',
                 progress: total == 0 ? null : run.fold<int>(0, (a, t) => a + t.done) / total);
           }),
+      'updates' => ListenableBuilder(
+          listenable: app.shelf, builder: (_, _) => item(badge: switch (app.shelf.unseen) { 0 => '', final n => '$n' })),
       'library' => ListenableBuilder(
           listenable: Listenable.merge([app.library, app.shelf]),
           builder: (_, _) => item(badge: switch (libraryCount(app.shelf, app.library)) { 0 => '', final n => '$n' })),
@@ -824,7 +837,7 @@ class _Tabs extends StatelessWidget {
     final p = Palette(context), on = nav.current == n, fg = on ? p.s.primary : p.s.onSurface;
     final badge = app.settings.b('nav.badges') ? sectionBadge(n) : '';
     final icon = Badge(
-      isLabelVisible: badge.isNotEmpty && n == 'downloads',
+      isLabelVisible: badge.isNotEmpty && _counted.contains(n),
       label: Text(badge),
       child: Icon(on ? _filled[n] : sections[n]!.$2, size: 22, color: fg),
     );
@@ -1095,7 +1108,7 @@ class _IosTabBar extends StatelessWidget {
                     haptic();
                     showActions(c, sectionMenu(n, s.nav));
                   },
-                  badge: s.b('nav.badges') && n == 'downloads' ? sectionBadge(n) : ''),
+                  badge: s.b('nav.badges') && _counted.contains(n) ? sectionBadge(n) : ''),
             );
 
         final moreTab = Builder(
@@ -1110,7 +1123,7 @@ class _IosTabBar extends StatelessWidget {
               const MenuAct.divider(),
               MenuAct('Customize this bar', () => openSettings('Navigation'), icon: Icons.tune),
             ]),
-            badge: s.b('nav.badges') && rest.contains('downloads') ? sectionBadge('downloads') : '',
+            badge: !s.b('nav.badges') ? '' : rest.where(_counted.contains).map(sectionBadge).firstWhere((b) => b.isNotEmpty, orElse: () => ''),
           ),
         );
 

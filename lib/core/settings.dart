@@ -82,7 +82,7 @@ const options = <Opt>[
   Opt('nav.frosted', 'Appearance', 'Frosted tab bar', SType.toggle, true, ui: 'touch',
       help: 'The floating tab bar (iOS style, and tablets) blurs the page behind it. Off: a solid bar'),
   Opt('nav.labels', 'Appearance', 'Show navigation labels', SType.toggle, true, help: 'Touch interface', ui: 'touch'),
-  Opt('nav.badges', 'Appearance', 'Show download count', SType.toggle, true, ui: 'touch'),
+  Opt('nav.badges', 'Appearance', 'Show download and new chapter counts', SType.toggle, true, ui: 'touch'),
   Opt('nav.search', 'Appearance', 'Search bar on Home', SType.toggle, true, ui: 'touch'),
   Opt('nav.back', 'Appearance', 'Back button in a section', SType.choice, 'first', ui: 'touch',
       help: 'When there is nothing left to go back to',
@@ -233,18 +233,18 @@ const options = <Opt>[
   Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, min: 0, max: 4000, divisions: 40,
       help: '0 disables the disk cache'),
   Opt('priv.history', 'Privacy', 'Keep reading history', SType.toggle, true),
-  Opt('update.mode', 'Updates', 'New versions', SType.choice, 'auto', choices: {
+  Opt('update.mode', 'Hon updates', 'New versions', SType.choice, 'auto', choices: {
     'auto': 'Install automatically',
     'ask': 'Ask before installing',
     'notify': 'Only tell me',
     'off': "Don't check",
   }, help: 'Automatically: installed when you close Hon (Android: when you leave it). '
       'Nothing about you or your library is sent'),
-  Opt('update.every', 'Updates', 'Look for new versions', SType.choice, '24',
+  Opt('update.every', 'Hon updates', 'Look for new versions', SType.choice, '24',
       choices: {'0': 'Every time Hon starts', '24': 'Once a day', '168': 'Once a week'}),
-  Opt('update.metered', 'Updates', 'Download updates on mobile data', SType.toggle, false,
+  Opt('update.metered', 'Hon updates', 'Download updates on mobile data', SType.toggle, false,
       help: 'Off: wait for Wi-Fi. Checking for a new version always works'),
-  Opt('update.url', 'Updates', 'Update address', SType.text, defaultUpdateUrl,
+  Opt('update.url', 'Hon updates', 'Update address', SType.text, defaultUpdateUrl,
       help: 'Where new versions come from: a web address, or a folder with the files of a release. '
           'Updates are only installed when signed by the Hon developers, so a mirror cannot change them'),
   Opt('about.whatsNew', 'About', "Show what's new after an update", SType.toggle, true,
@@ -257,14 +257,16 @@ final _byKey = {for (final o in options) o.key: o};
 
 /// Every section, and which of them are shown and in what order unless the user changed it.
 const allSections = [
-  'library', 'home', 'search', 'favorites', 'history', 'downloads', 'blacklist', 'extensions', 'settings'
+  'library', 'updates', 'home', 'search', 'favorites', 'history', 'downloads', 'blacklist', 'extensions', 'settings'
 ];
-const defaultNav = ['library', 'home', 'search', 'history', 'downloads', 'favorites', 'blacklist', 'extensions', 'settings'];
+
+// Phones show four and More: Library, Updates, Browse, History. iOS keeps Search apart.
+const defaultNav = ['library', 'updates', 'home', 'history', 'search', 'downloads', 'favorites', 'blacklist', 'extensions', 'settings'];
 
 /// Sections added after an order could be saved, with the version that added them. A saved
 /// order from before gets them at the end (before Settings), so nothing new stays out of reach.
-const _newSections = {'extensions': 2};
-const _navVersion = 2;
+const _newSections = {'extensions': 2, 'updates': 3};
+const _navVersion = 3;
 
 /// Actions and their default keys, written as chords: `Ctrl+Shift+B`, `F5`, `D`.
 const defaultKeys = <String, List<String>>{
@@ -391,7 +393,14 @@ class Settings extends ChangeNotifier with Generation {
     if (saved != null) {
       final was = (_v['navVersion'] as num?)?.toInt() ?? 1;
       for (final MapEntry(key: n, value: v) in _newSections.entries) {
-        if (v > was && !l.contains(n)) l.insert(l.contains('settings') ? l.indexOf('settings') : l.length, n);
+        if (v <= was || l.contains(n)) continue;
+        // Updates goes next to the library; anything else before Settings.
+        final at = n == 'updates' && l.contains('library')
+            ? l.indexOf('library') + 1
+            : l.contains('settings')
+                ? l.indexOf('settings')
+                : l.length;
+        l.insert(at, n);
       }
     }
     // Settings always stays reachable, and the bars need two entries.

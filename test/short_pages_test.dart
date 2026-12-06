@@ -18,9 +18,9 @@ import 'scroll_header_test.dart' show openFavorites;
 // On touch screens the bars hide while scrolling down, which gives the page their height.
 
 const pages = [
-  'library', 'downloads', 'history', 'blacklist', 'settings',
-  'Appearance', 'Gallery grid', 'Gallery page', 'Reader', 'Navigation', 'Home tabs', 'Shortcuts', 'Extensions', 'Search',
-  'Blacklist behavior', 'Privacy', 'Downloads', 'Network', 'Backup and reset', 'Updates', 'About',
+  'library', 'updates', 'downloads', 'history', 'blacklist', 'extensions', 'settings',
+  'Appearance', 'Gallery grid', 'Gallery page', 'Reader', 'Navigation', 'Browse tabs', 'Library', 'Shortcuts', 'Extensions', 'Search',
+  'Filter behavior', 'Privacy', 'Downloads', 'Network', 'Backup and reset', 'Hon updates', 'About',
 ];
 
 Future<void> open(String page) async =>

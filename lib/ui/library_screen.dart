@@ -81,6 +81,15 @@ List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
       MenuAct('Move left', i == 0 ? null : () => app.shelf.moveCategory(i, i - 1), icon: Icons.arrow_back),
       MenuAct('Move right', i == cats.length - 1 ? null : () => app.shelf.moveCategory(i, i + 1), icon: Icons.arrow_forward),
     ],
+    const MenuAct.divider(),
+    MenuAct('Check for new chapters', () {
+      c.check = !c.check;
+      app.shelf.changed(c);
+    }, icon: Icons.new_releases_outlined, checked: c.check),
+    MenuAct('Download new chapters', () {
+      c.autoDownload = !c.autoDownload;
+      app.shelf.changed(c);
+    }, icon: Icons.download_outlined, checked: c.autoDownload),
     if (favoriteSources().isNotEmpty) MenuAct('Import favorites…', () => importFavoritesDialog(context, into: c), icon: Icons.favorite_outline),
     const MenuAct.divider(),
     MenuAct('New category…', () => newCategory(context), icon: Icons.add),
