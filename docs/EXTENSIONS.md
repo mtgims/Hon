@@ -212,10 +212,12 @@ Planned, not in api 1 yet: ratings, comments, archive downloads and reading-prog
 
 ## Signing in
 
-Declare `hosts` and `login` (see the engine README). On Android, iOS and macOS, Hon opens
-`login.url` inside the app, in the system's own web view (with its own User-Agent: Cloudflare
+Declare `hosts` and `login` (see the engine README). Hon opens `login.url` in the system's
+own web view: inside the app on Android, iOS and macOS, in a window of its own on Linux
+(WebKitGTK) and Windows (WebView2) (with its own User-Agent: Cloudflare
 keeps re-checking a browser whose User-Agent doesn't match it), and closes it once every `login.cookies` cookie is set; it keeps every cookie the page set for
-`hosts`, not only those. Elsewhere, and always as an alternative, the user pastes the cookies.
+`hosts`, not only those. Where the web engine is missing (WebKitGTK isn't installed), and
+always as an alternative, the user pastes the cookies.
 Hon counts the user as signed in once every `login.cookies` cookie is set. A Cloudflare
 clearance cookie from that page rarely helps your own requests, since Cloudflare ties it to the
 browser that earned it; don't rely on it. Web views don't
@@ -224,12 +226,12 @@ report expiry, so these cookies are kept a year unless the site replaces them.
 ## Browser checks
 
 When a request meets Cloudflare's (or DDoS-Guard's) "checking your browser" page, Hon shows
-that page to the user in a web view on Android, iOS and macOS, keeps the clearance cookie it
+that page to the user in the same web view as sign-in, keeps the clearance cookie it
 leaves and that browser's User-Agent (the cookie only works with it), and sends the request
 again. Requests to that site, and Hon's own image downloads from it, then go as that browser.
 Several requests that meet the check at once share one page. Nothing to write for it; to skip
 it for one request, `host.fetch(url, { browserCheck: false })` returns the check page as a
-response. Elsewhere, or with the check turned off in Settings, the request fails with the code
+response. Without a web engine, or with the check turned off in Settings, the request fails with the code
 `browserCheck`, and the extension's page lets the user paste the cookie and User-Agent from
 their own browser.
 
@@ -245,9 +247,12 @@ shows that page and returns once one of the named cookies is set.
 Some sites hide what a request needs, such as a signing key, in code that only runs in a
 browser. `await host.browser.run({ url, html?, expression, timeout? })` opens `url` (or `html`
 as if it came from `url`) where the user doesn't see it, evaluates `expression` until it gives
-something other than null, and returns that value. Android, iOS and macOS have such pages;
-on Linux and Windows the call fails with the code `browser`, so say in the extension's
-description that it needs one of those. See the engine README for the details.
+something other than null, and returns that value. Every platform has such pages. On Linux
+and Windows each one has a fresh profile that starts with the extension's own cookies for
+`url` (a passed browser check, say), and skips images, media and fonts; on Android and
+Apple devices it shares the app's web view cookies. Where the web engine is missing the call
+fails with the code `browser` and a message that says what to install. See the engine
+README for the details.
 
 A site that signs in with an API key instead: declare a password setting for it and
 `login: { secrets: ['apiKey'] }`. The user counts as signed in once it is filled in, and

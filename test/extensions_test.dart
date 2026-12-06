@@ -418,7 +418,7 @@ var extension = {
 
       expect(await ext().call('keyPage'), contains('Hon has none on this device'));
       final runs = <BrowserRun>[];
-      m.browserRun = (r) async {
+      m.browserRun = (r, _) async {
         runs.add(r);
         return '{"kid":"k"}';
       };

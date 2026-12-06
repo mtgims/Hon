@@ -7,12 +7,17 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 - Add your change under "## [Unreleased]", in the section that fits:
     ### Added       something new
-    ### Changed     something works or looks different
+    - Linux and Windows: signing in on a site's own page, its browser checks (Cloudflare's "checking your browser"), and extensions that need a hidden browser page (Comix) now work there too. The page opens in a window of its own, with a fresh profile that is gone once it closes. Linux uses WebKitGTK when it is installed (`webkit2gtk-4.1`); Hon says so when it isn't and still lets you paste cookies. Windows uses the WebView2 Runtime that comes with it. The window says at the top what it is for and that it closes by itself; when the page fails, stays blank for 10 seconds, or a browser check hasn't passed after 20 seconds (a VPN or blocker can stop it), it says so and offers Reload. Hon's own page shows the same.
+
+### Changed     something works or looks different
     ### Fixed       a bug is gone
+- Linux with an NVIDIA card: sign-in and browser check windows were plain white. They draw now.
     ### Removed     something is gone
     ### Deprecated  something will go away in a later version
     ### Security    a security fix
     ### Internal    only matters to developers (hidden in the app unless the user turns it on)
+- Linux: `HON_WEB_LOG=1` (or a file path) logs what each web page loads and which requests fail.
+- Desktop web pages over the `hon/web` channel: `linux/runner/web_pages.cc` (WebKitGTK through `dlopen`, loaded off the main thread on first need) and `windows/runner/web_pages.cpp` (WebView2 SDK pinned by hash, static loader, InPrivate profile per page). Hidden pages take the extension's cookies for the site (`Extensions.browserRun` gets them) and skip images, also on Android. `integration_test/web_pages_test.dart` drives the real runner (Linux under Xvfb; Windows in CI).
 - One "- " line per change. Write it for someone who uses the app, not for
   someone who reads the code: say what they will notice, and where.
     Good: "- Settings › Reader: choose how far a tap turns the page."

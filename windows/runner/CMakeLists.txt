@@ -10,6 +10,7 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "main.cpp"
   "utils.cpp"
+  "web_pages.cpp"
   "win32_window.cpp"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
   "Runner.rc"
@@ -34,6 +35,25 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
+
+# The WebView2 SDK for web_pages.cpp: its headers and the static loader, so no extra DLL
+# ships. Pinned by hash; downloaded once per build folder.
+set(WEBVIEW2_VERSION "1.0.4370.26")
+set(WEBVIEW2_SHA256 "1c0dacac84b70109b3fd42f90c53a0ba942abc3a87590d7a4e0ccd86e4a06cf4")
+set(WEBVIEW2_DIR "${CMAKE_BINARY_DIR}/webview2-${WEBVIEW2_VERSION}")
+if(NOT EXISTS "${WEBVIEW2_DIR}/build/native/include/WebView2.h")
+  file(DOWNLOAD "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${WEBVIEW2_VERSION}"
+    "${CMAKE_BINARY_DIR}/webview2.nupkg" EXPECTED_HASH SHA256=${WEBVIEW2_SHA256} TLS_VERIFY ON)
+  file(ARCHIVE_EXTRACT INPUT "${CMAKE_BINARY_DIR}/webview2.nupkg" DESTINATION "${WEBVIEW2_DIR}")
+endif()
+if(FLUTTER_TARGET_PLATFORM STREQUAL "windows-arm64")
+  set(WEBVIEW2_ARCH "arm64")
+else()
+  set(WEBVIEW2_ARCH "x64")
+endif()
+target_include_directories(${BINARY_NAME} SYSTEM PRIVATE "${WEBVIEW2_DIR}/build/native/include")
+target_link_libraries(${BINARY_NAME} PRIVATE
+  "${WEBVIEW2_DIR}/build/native/${WEBVIEW2_ARCH}/WebView2LoaderStatic.lib" "shlwapi.lib" "version.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

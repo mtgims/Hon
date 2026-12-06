@@ -3,6 +3,7 @@
 #include <flutter_linux/flutter_linux.h>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "web_pages.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
@@ -95,6 +96,8 @@ static void my_application_activate(GApplication* application) {
       "hon/window", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->window_channel, window_method_call_cb, window, nullptr);
+
+  web_pages_register(fl_engine_get_binary_messenger(fl_view_get_engine(view)), window);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

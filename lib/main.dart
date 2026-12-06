@@ -4,6 +4,7 @@ import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import 'core/app.dart';
 import 'ui/desktop.dart';
@@ -251,15 +252,28 @@ class _ReaderAppState extends State<ReaderApp> {
   @override
   void initState() {
     super.initState();
+    desktopWebDir = p.join(app.images.dir.parent.path, 'webview');
     // Extensions ask for browser checks from wherever the user is; the page opens on top.
-    app.extensions.browserCheck = webLoginAvailable
-        ? (name, url, cookies) async {
-            final c = _navigator.currentContext;
-            if (c == null) throw StateError('${url.host} asks to check the browser first, and Hon is not showing a window');
-            return browserCheck(c, name: name, url: url, cookies: cookies);
-          }
-        : null;
-    app.extensions.browserRun = webLoginAvailable ? browserRun : null;
+    desktopWebDir = p.join(app.images.dir.parent.path, 'webview');
+    // Extensions ask for browser checks from wherever the user is; the page opens on top.
+    // On Linux and Windows the web engine may turn out to be missing, so this is asked each time.
+    app.extensions.browserCheck = (name, url, cookies) async {
+      await checkDesktopWeb();
+      if (!webLoginAvailable) {
+        throw StateError("${url.host} asks to check the browser first, and Hon can't show it here${desktopWebMissing == null ? '' : ': $desktopWebMissing'}. "
+            "Or open the site in your browser and paste its cookies on the extension's page");
+      }
+      final c = _navigator.currentContext;
+      if (c == null || !c.mounted) throw StateError('${url.host} asks to check the browser first, and Hon is not showing a window');
+      return browserCheck(c, name: name, url: url, cookies: cookies);
+    };
+    app.extensions.browserRun = (run, cookie) async {
+      await checkDesktopWeb();
+      if (!webLoginAvailable) {
+        throw StateError('${run.url.host} needs a web page to run in${desktopWebMissing == null ? ', and Hon has none on this device' : ': $desktopWebMissing'}');
+      }
+      return browserRun(run, cookie: cookie);
+    };
     _life = AppLifecycleListener(
       onHide: () => app.flush(),
       onExitRequested: () async {

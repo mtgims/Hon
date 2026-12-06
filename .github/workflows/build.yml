@@ -65,6 +65,9 @@ jobs:
       - run: flutter --disable-analytics && flutter pub get
       - name: Updater tests (including the Windows helper)
         run: flutter test test/updates_test.dart --reporter expanded
+      - name: Web pages in WebView2 (the real runner)
+        timeout-minutes: 15
+        run: flutter test integration_test/web_pages_test.dart -d windows --reporter expanded
       - name: Script engine tests (QuickJS-ng built with MSVC)
         working-directory: packages/qjs
         timeout-minutes: 10

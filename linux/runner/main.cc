@@ -66,6 +66,10 @@ int main(int argc, char** argv) {
   if (strcmp(renderer, "software") == 0) {
     g_setenv("FLUTTER_LINUX_RENDERER", "software", FALSE);
   }
+  // WebKitGTK's DMABUF renderer draws sign-in and check windows plain white on
+  // NVIDIA (seen with 2.54 on an RTX 3060, X11 and Wayland). Those pages are
+  // light, so they always draw the older way. Set before any thread starts.
+  g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
   // Sets the program name, which GTK copies into the window class.
   g_autoptr(MyApplication) app = my_application_new();
   choose_backend(renderer);

@@ -26,6 +26,8 @@ object HiddenWeb {
                     val web = WebView(context)
                     web.settings.javaScriptEnabled = true
                     web.settings.domStorageEnabled = true
+                    // Only the site's scripts are needed.
+                    web.settings.blockNetworkImage = true
                     web.webViewClient = WebViewClient()
                     if (html != null) web.loadDataWithBaseURL(url, html, "text/html", "utf-8", null) else web.loadUrl(url)
                     val id = next++

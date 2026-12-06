@@ -375,6 +375,15 @@ class _ExtensionPageState extends State<ExtensionPage> {
   Extensions get ext => app.extensions;
 
   @override
+  void initState() {
+    super.initState();
+    // Whether this computer can show the sign-in and check pages decides the buttons.
+    checkDesktopWeb().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: ext,
         builder: (context, _) {

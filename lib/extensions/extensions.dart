@@ -98,9 +98,10 @@ class Extensions extends ChangeNotifier {
   /// one of `cookies`) to the user, from the UI. Null where this device has no web view.
   Future<BrowserCheckPass?> Function(String name, Uri url, List<String> cookies)? browserCheck;
 
-  /// Opens a page the user doesn't see for `host.browser.run`. Null where this device has no
-  /// web view.
-  Future<String?> Function(BrowserRun run)? browserRun;
+  /// Opens a page the user doesn't see for `host.browser.run`, with `cookie`: what the
+  /// extension's jar sends to that address, such as a passed browser check. Null where this
+  /// device has no web view.
+  Future<String?> Function(BrowserRun run, String cookie)? browserRun;
 
   Extensions(this.dir, this.secrets, this.settings, this.sources,
       {required this.file, required this.storage, RepoClient Function(NetConfig)? repoClient})
@@ -188,9 +189,10 @@ class Extensions extends ChangeNotifier {
       onBrowserRun: (r) async {
         final run = browserRun;
         if (run == null) {
-          throw StateError('${r.url.host} needs a web page to run in, and Hon has none on this device yet (Android, iPhone, iPad and Mac do)');
+          throw StateError('${r.url.host} needs a web page to run in, and Hon has none on this device');
         }
-        return run(r);
+        final src = sources[id];
+        return run(r, src is ExtensionSource ? src.ext.cookieHeader(r.url) : '');
       },
       onLog: kDebugMode ? (line) => debugPrint('[$id] $line') : null,
     );

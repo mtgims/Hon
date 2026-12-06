@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "web_pages.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -55,6 +56,8 @@ bool FlutterWindow::OnCreate() {
         }
       });
 
+  WebPagesRegister(flutter_controller_->engine()->messenger(), GetHandle());
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -92,6 +95,7 @@ void FlutterWindow::SetFullscreen(bool on) {
 }
 
 void FlutterWindow::OnDestroy() {
+  WebPagesShutdown();
   window_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;

@@ -23,9 +23,41 @@ Future<Map<String, List<Map<String, Object?>>>?> Function(Uri start)? fakeWebLog
 @visibleForTesting
 Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? fakeBrowserCheck;
 
-/// Whether this device can show a sign-in page inside Hon. Linux and Windows
-/// have no web view that can read cookies, so they paste them instead.
-bool get webLoginAvailable => _available ?? (Platform.isAndroid || Platform.isIOS || Platform.isMacOS);
+/// Whether this device can show a sign-in page inside Hon. Linux and Windows open it in a
+/// window of its own, unless [checkDesktopWeb] found their web engine missing; then the
+/// user pastes cookies instead.
+bool get webLoginAvailable =>
+    _available ?? (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || (_desktop && _desktopMissing == null));
+
+bool get _desktop => Platform.isLinux || Platform.isWindows;
+String? _desktopMissing;
+bool _desktopChecked = false;
+
+@visibleForTesting
+void forgetDesktopWebCheck() {
+  _desktopChecked = false;
+  _desktopMissing = null;
+}
+
+/// Where WebView2 keeps its own files on Windows (Hon's cache). Pages themselves leave
+/// nothing behind.
+String? desktopWebDir;
+
+/// Why Linux or Windows can't show web pages, once [checkDesktopWeb] knows.
+String? get desktopWebMissing => _desktopMissing;
+
+/// On Linux and Windows, finds out whether the web engine is there (WebKitGTK, WebView2), so
+/// [webLoginAvailable] can say. Until it answers, Hon assumes it is. The engine loads off
+/// the main thread.
+Future<void> checkDesktopWeb() async {
+  if (!_desktop || _available != null || _desktopChecked) return;
+  _desktopChecked = true;
+  try {
+    _desktopMissing = await _Desktop.ch.invokeMethod<String>('available');
+  } on MissingPluginException {
+    _desktopMissing = 'This build of Hon has no web pages';
+  }
+}
 
 /// A web view cookie as a cookie jar entry for [host]. Web views don't say when
 /// a cookie expires, so it is kept a year, as pasted ones are.
@@ -74,11 +106,17 @@ Future<String?> Function(BrowserRun run)? fakeBrowserRun;
 
 /// Runs `host.browser.run`: opens the page where the user doesn't see it and evaluates the
 /// expression every quarter second until it gives a value, which comes back as JSON text.
-Future<String?> browserRun(BrowserRun run) async {
+/// On Linux and Windows the page has a profile of its own, so it starts with [cookie] (a
+/// `Cookie` header's text); elsewhere it shares the app's web view cookies, as checks do.
+Future<String?> browserRun(BrowserRun run, {String cookie = ''}) async {
   if (fakeBrowserRun != null) return fakeBrowserRun!(run);
   final js = '(function(){try{var v=(${run.expression});'
       'return v===undefined||v===null?null:JSON.stringify(v);}catch(e){return null;}})()';
-  final page = Platform.isAndroid ? _AndroidHidden() : _AppleHidden();
+  final page = Platform.isAndroid
+      ? _AndroidHidden()
+      : _desktop
+          ? _DesktopHidden(cookie)
+          : _AppleHidden();
   await page.open(run.url, run.html);
   try {
     final until = DateTime.now().add(run.timeout);
@@ -90,6 +128,17 @@ Future<String?> browserRun(BrowserRun run) async {
     return null;
   } finally {
     await page.close();
+  }
+}
+
+/// Native web views hand back a script's value as JSON, so the wrapped expression's text comes quoted.
+String? _unquote(String? raw) {
+  if (raw == null) return null;
+  try {
+    final v = jsonDecode(raw);
+    return v is String ? v : null;
+  } on FormatException {
+    return null;
   }
 }
 
@@ -109,21 +158,74 @@ class _AndroidHidden implements _Hidden {
   Future<void> open(Uri url, String? html) async => _id = await _ch.invokeMethod<int>('open', {'url': '$url', 'html': html});
 
   @override
-  Future<String?> eval(String js) async {
-    // Android hands back the value as JSON, so a string comes quoted.
-    final raw = await _ch.invokeMethod<String>('eval', {'id': _id, 'js': js});
-    if (raw == null) return null;
+  Future<String?> eval(String js) async => _unquote(await _ch.invokeMethod<String>('eval', {'id': _id, 'js': js}));
+
+  @override
+  Future<void> close() async {
+    if (_id != null) await _ch.invokeMethod('close', {'id': _id});
+  }
+}
+
+/// Native web pages on Linux (linux/runner/web_pages.cc) and Windows, over one channel.
+/// They report on themselves by page id.
+class _Desktop {
+  static const ch = MethodChannel('hon/web');
+  static final _listeners = <int, void Function(String method, Object? value)>{};
+
+  static Future<int> open(Uri url, {String? html, bool hidden = false, String? title,
+      List<Map<String, String>> cookies = const [], void Function(String method, Object? value)? listen}) async {
+    _handle();
     try {
-      final v = jsonDecode(raw);
-      return v is String ? v : null;
-    } on FormatException {
+      final id = (await ch.invokeMethod<int>('open', {'url': '$url', 'html': html, 'hidden': hidden, 'title': title, 'cookies': cookies, 'dir': desktopWebDir}))!;
+      if (listen != null) _listeners[id] = listen;
+      return id;
+    } on PlatformException catch (e) {
+      if (e.code == 'missing') _desktopMissing = e.message;
+      throw StateError(e.message ?? e.code);
+    }
+  }
+
+  static Future<void> close(int id) async {
+    _listeners.remove(id);
+    await ch.invokeMethod('close', {'id': id});
+  }
+
+  static bool _handling = false;
+  static void _handle() {
+    if (_handling) return;
+    _handling = true;
+    ch.setMethodCallHandler((call) async {
+      final a = call.arguments as Map;
+      _listeners[a['id'] as int]?.call(call.method, a['value']);
+    });
+  }
+}
+
+class _DesktopHidden implements _Hidden {
+  final String cookie;
+  int? _id;
+  _DesktopHidden(this.cookie);
+
+  @override
+  Future<void> open(Uri url, String? html) async => _id = await _Desktop.open(url, html: html, hidden: true, cookies: [
+        for (final part in cookie.split(';'))
+          if (part.contains('='))
+            {'name': part.substring(0, part.indexOf('=')).trim(), 'value': part.substring(part.indexOf('=') + 1).trim(), 'domain': url.host, 'path': '/'},
+      ]);
+
+  @override
+  Future<String?> eval(String js) async {
+    try {
+      return _unquote(await _Desktop.ch.invokeMethod<String>('eval', {'id': _id, 'js': js}));
+    } on PlatformException catch (e) {
+      if (e.code == 'crashed') throw StateError('The hidden page stopped working');
       return null;
     }
   }
 
   @override
   Future<void> close() async {
-    if (_id != null) await _ch.invokeMethod('close', {'id': _id});
+    if (_id != null) await _Desktop.close(_id!);
   }
 }
 
@@ -166,11 +268,18 @@ abstract class _Web {
   void Function(Uri? at, {required bool finished})? onPage;
   void Function(String error)? onError;
 
-  factory _Web() => Platform.isAndroid ? _AndroidWeb() : _AppleWeb();
+  /// The user closed the page's own window (desktop).
+  void Function()? onClosed;
+
+  factory _Web() => Platform.isAndroid
+      ? _AndroidWeb()
+      : _desktop
+          ? _DesktopWeb()
+          : _AppleWeb();
 
   /// Wipes cookies and storage, then opens [url] once [view] is on screen. The web view keeps
   /// its own User-Agent: Cloudflare loops forever when it doesn't match the engine underneath.
-  Future<void> start(Uri url);
+  Future<void> start(Uri url, String title);
   Widget view(BuildContext context);
   Future<void> reload();
   Future<List<WebViewCookie>> cookies(Uri url);
@@ -178,12 +287,42 @@ abstract class _Web {
 
   /// Removes everything the page left: cookies, cache and storage.
   Future<void> wipe();
+
+  /// Shows [text] where the user is looking, with a way to reload; null hides it. Desktop
+  /// windows show it themselves (the page in Hon is behind them); elsewhere the page does.
+  Future<void> notice(String text, {required bool warning});
+
+  /// The user reloaded from the page's own window (desktop).
+  void Function()? onReloaded;
+
+  /// Whether the page shows nothing at all; null where that can't be asked.
+  Future<bool?> blank();
 }
+
+/// True when the page has no visible text and nothing visible to look at or press.
+@visibleForTesting
+const blankPageJs = '(function(){var b=document.body;if(!b)return true;if((b.innerText||"").trim())return false;'
+    'var e=b.querySelectorAll("iframe,img,canvas,video,svg,input,button,textarea,select");'
+    'for(var i=0;i<e.length;i++){var r=e[i].getBoundingClientRect();if(r.width>4&&r.height>4)return false}return true})()';
 
 /// WebKit on iOS and macOS, through webview_flutter's own implementation.
 class _AppleWeb implements _Web {
   @override
   void Function(int)? onProgress;
+  @override
+  void Function()? onReloaded;
+
+  @override
+  Future<bool?> blank() async {
+    final v = await web.runJavaScriptReturningResult(blankPageJs);
+    return v is bool ? v : (v is num ? v != 0 : null);
+  }
+
+  @override
+  Future<void> notice(String text, {required bool warning}) async {}
+
+  @override
+  void Function()? onClosed;
   @override
   void Function(Uri?, {required bool finished})? onPage;
   @override
@@ -193,7 +332,7 @@ class _AppleWeb implements _Web {
   final jar = PlatformWebViewCookieManager(const PlatformWebViewCookieManagerCreationParams());
 
   @override
-  Future<void> start(Uri url) async {
+  Future<void> start(Uri url, String title) async {
     final nav = PlatformNavigationDelegate(const PlatformNavigationDelegateCreationParams());
     await nav.setOnProgress((v) => onProgress?.call(v));
     await nav.setOnPageStarted((u) => onPage?.call(Uri.tryParse(u), finished: false));
@@ -233,6 +372,17 @@ class _AndroidWeb implements _Web {
   @override
   void Function(int)? onProgress;
   @override
+  void Function()? onReloaded;
+
+  @override
+  Future<bool?> blank() async => null;
+
+  @override
+  Future<void> notice(String text, {required bool warning}) async {}
+
+  @override
+  void Function()? onClosed;
+  @override
   void Function(Uri?, {required bool finished})? onPage;
   @override
   void Function(String)? onError;
@@ -242,7 +392,7 @@ class _AndroidWeb implements _Web {
   Uri? _url;
 
   @override
-  Future<void> start(Uri url) async {
+  Future<void> start(Uri url, String title) async {
     _url = url;
     await wipe();
   }
@@ -297,6 +447,95 @@ class _AndroidWeb implements _Web {
   }
 }
 
+/// A window of its own on Linux and Windows, where Flutter can't hold a web view. Each one
+/// has a fresh profile that is gone once the window closes.
+class _DesktopWeb implements _Web {
+  @override
+  void Function(int)? onProgress;
+  @override
+  void Function(Uri?, {required bool finished})? onPage;
+  @override
+  void Function(String)? onError;
+  @override
+  void Function()? onClosed;
+  @override
+  void Function()? onReloaded;
+
+  int? _id;
+
+  @override
+  Future<void> notice(String text, {required bool warning}) async => _call<void>('notice', {'text': text, 'warning': warning});
+
+  @override
+  Future<bool?> blank() async => switch (await _call<String>('eval', {'js': blankPageJs})) {
+        'true' => true,
+        'false' => false,
+        _ => null,
+      };
+
+  @override
+  Future<void> start(Uri url, String title) async {
+    _id = await _Desktop.open(url, title: title, listen: (method, v) {
+      switch (method) {
+        case 'progress':
+          onProgress?.call(v as int);
+        case 'page':
+          final m = v as Map;
+          onPage?.call(Uri.tryParse('${m['url']}'), finished: m['finished'] == true);
+        case 'error':
+          onError?.call('$v');
+        case 'reloaded':
+          onReloaded?.call();
+        case 'closed':
+          _id = null;
+          onClosed?.call();
+      }
+    });
+  }
+
+  Future<T?> _call<T>(String method, [Map<String, Object?> args = const {}]) async =>
+      _id == null ? null : _Desktop.ch.invokeMethod<T>(method, {'id': _id, ...args});
+
+  @override
+  Widget view(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.open_in_new, size: 40, color: Palette(context).muted),
+          const SizedBox(height: 12),
+          Text('The page is open in its own window', style: t.titleMedium, textAlign: TextAlign.center),
+          const SizedBox(height: 4),
+          Text('Close that window to cancel.', style: t.bodySmall?.copyWith(color: Palette(context).muted), textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          OutlinedButton(onPressed: () => _call<void>('present'), child: const Text('Show the window')),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Future<void> reload() async => _call<void>('reload');
+
+  @override
+  Future<List<WebViewCookie>> cookies(Uri url) async => [
+        for (final c in await _call<List<Object?>>('cookies', {'url': '$url'}) ?? const [])
+          if (c is Map)
+            WebViewCookie(name: '${c['name']}', value: '${c['value']}', domain: '${c['domain']}', path: '${c['path']}'),
+      ];
+
+  @override
+  Future<String?> userAgent() => _call<String>('userAgent');
+
+  @override
+  Future<void> wipe() async {
+    final id = _id;
+    _id = null;
+    if (id != null) await _Desktop.close(id);
+  }
+}
+
 class _WebLoginPage extends StatefulWidget {
   final String name;
   final Uri start;
@@ -312,7 +551,19 @@ class _WebLoginPage extends StatefulWidget {
 class _WebLoginPageState extends State<_WebLoginPage> {
   final web = _Web();
   Timer? poll;
-  String? error;
+  String? error, shown;
+
+  /// Polls in a row (2 s apart) that found the page showing nothing. A VPN or blocker often
+  /// stalls a site's check scripts, which leaves the page blank with no error, whether or
+  /// not it counts as loaded.
+  int blankPolls = 0;
+  static const blankFor = 5;
+  bool get stalled => blankPolls >= blankFor;
+
+  /// Polls since the page opened or was reloaded. A check that hasn't passed by [waitFor]
+  /// says so, whatever the page shows: a blocked check can look like anything.
+  int polls = 0;
+  static const waitFor = 10;
   Uri? at;
   int progress = 0;
   bool ready = false, done = false;
@@ -324,24 +575,75 @@ class _WebLoginPageState extends State<_WebLoginPage> {
       if (mounted) setState(() => progress = v);
     };
     web.onPage = (u, {required finished}) {
-      if (mounted) setState(() => at = u);
+      if (!mounted) return;
+      setState(() => at = u);
       if (finished) _check();
     };
     web.onError = (e) {
       if (mounted) setState(() => error = e);
+      _notify();
+    };
+    web.onReloaded = _reloaded;
+    web.onClosed = () {
+      if (mounted && !done) Navigator.of(context).maybePop();
     };
     _start();
   }
 
   Future<void> _start() async {
     try {
-      await web.start(widget.start);
+      await web.start(widget.start, widget.check ? 'Browser check for ${widget.name}' : 'Sign in to ${widget.name}');
     } catch (e) {
       error = '$e';
     }
     if (!mounted) return;
     setState(() => ready = true);
-    poll = Timer.periodic(const Duration(seconds: 2), (_) => _check());
+    _notify();
+    poll = Timer.periodic(const Duration(seconds: 2), (_) => _check(look: true));
+  }
+
+  /// What went wrong, or null.
+  String? get _notice {
+    final host = at?.host.isNotEmpty == true ? at!.host : widget.start.host;
+    if (error != null) return '$error. Reload to try again.';
+    if (stalled) return '$host has shown a blank page for ${blankFor * 2} seconds. A VPN, proxy or blocker can stop it: try without it, then Reload.';
+    if (widget.check && polls >= waitFor) {
+      return "Not passed yet. If there's nothing to click, a VPN, proxy or blocker may be stopping the check: try without it, then Reload.";
+    }
+    return null;
+  }
+
+  /// What the page is for and what to do there, when nothing is wrong.
+  String get _guide {
+    final hosts = widget.hosts.join(', ');
+    return widget.check
+        ? '$hosts checks that a browser is visiting before it answers ${widget.name}. Pass the check below: this window closes by itself once it has passed.'
+        : "Sign in to ${widget.name} below. This window closes by itself once you're signed in; Hon keeps only the cookies for $hosts.";
+  }
+
+  /// Keeps the page's own window telling the user what to do, or what went wrong.
+  void _notify() {
+    final warning = _notice;
+    final text = warning ?? _guide;
+    if (text == shown) return;
+    shown = text;
+    unawaited(web.notice(text, warning: warning != null).catchError((_) {}));
+  }
+
+  void _reloaded() {
+    if (mounted) {
+      setState(() {
+        error = null;
+        blankPolls = 0;
+        polls = 0;
+      });
+    }
+    _notify();
+  }
+
+  void _reload() {
+    _reloaded();
+    web.reload();
   }
 
   Future<Map<String, List<Map<String, Object?>>>> _collect() async => {
@@ -352,14 +654,26 @@ class _WebLoginPageState extends State<_WebLoginPage> {
           ],
       };
 
-  Future<void> _check() async {
+  /// Finishes once the cookies are there; with [look], also counts how long the page stays blank.
+  Future<void> _check({bool look = false}) async {
     if (done || !ready) return;
     try {
       final got = await _collect();
       final names = {for (final l in got.values) for (final c in l) c['name']};
       final there = widget.check ? widget.needed.any(names.contains) : widget.needed.every(names.contains);
-      if (widget.needed.isNotEmpty && there) await _finish(got);
+      if (widget.needed.isNotEmpty && there) return await _finish(got);
     } catch (_) {}
+    if (!look) return;
+    bool? blank;
+    try {
+      blank = await web.blank();
+    } catch (_) {}
+    if (!mounted || done) return;
+    setState(() {
+      polls++;
+      if (blank != null) blankPolls = blank ? blankPolls + 1 : 0;
+    });
+    _notify();
   }
 
   Future<void> _done() async {
@@ -396,7 +710,7 @@ class _WebLoginPageState extends State<_WebLoginPage> {
       subtitle: host,
       onBack: () => Navigator.of(context).maybePop(),
       actions: [
-        BarAction(Icons.refresh, 'Reload', ready ? web.reload : null, iconOnly: true),
+        BarAction(Icons.refresh, 'Reload', ready ? _reload : null, iconOnly: true),
         BarAction(Icons.check, 'Done', ready ? _done : null),
       ],
       body: Column(children: [
@@ -414,19 +728,14 @@ class _WebLoginPageState extends State<_WebLoginPage> {
           ),
         ),
         if (ready && progress < 100) LinearProgressIndicator(value: progress / 100, minHeight: 2),
-        if (error != null)
+        if (_notice case final notice?)
           Material(
             color: p.s.errorContainer,
             child: ListTile(
               dense: true,
               leading: const Icon(Icons.error_outline),
-              title: Text(error!),
-              trailing: TextButton(
-                  onPressed: () {
-                    setState(() => error = null);
-                    web.reload();
-                  },
-                  child: const Text('Retry')),
+              title: Text(notice),
+              trailing: TextButton(onPressed: _reload, child: const Text('Reload')),
             ),
           ),
         Expanded(child: ready ? web.view(context) : const Center(child: CircularProgressIndicator())),
