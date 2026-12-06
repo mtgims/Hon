@@ -27,6 +27,7 @@ final _seen = <String, Gallery>{};
 
 void rememberSeries(Gallery series) {
   if (series.isSeries && series.chapters.isNotEmpty) _seen[series.seriesKey] = series;
+  app.shelf.refresh(series);
 }
 
 /// The saved series [key] belongs to: the series item itself, or the one holding that chapter.

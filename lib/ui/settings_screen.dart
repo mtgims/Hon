@@ -521,6 +521,32 @@ class BackupPage extends StatelessWidget {
     }
   }
 
+  Future<void> _exportLibrary(BuildContext context) async {
+    try {
+      final p = await exportText('hon_library.json', const JsonEncoder.withIndent('  ').convert(app.shelf.toJson()));
+      if (p != null && context.mounted) toast(context, 'Saved to $p');
+    } catch (e) {
+      if (context.mounted) toast(context, '$e');
+    }
+  }
+
+  Future<void> _importLibrary(BuildContext context) async {
+    try {
+      final f = await openFile();
+      if (f == null) return;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map || j['entries'] is! List) throw const FormatException('Not a library file');
+      if (!context.mounted ||
+          !await confirm(context, 'Replace your library list?', 'Titles and categories are replaced by the file\'s. Nothing on disk is deleted.',
+              ok: 'Replace', danger: true)) {
+        return;
+      }
+      app.shelf.import(j);
+    } catch (e) {
+      if (context.mounted) toast(context, 'Import failed: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Section(title: 'Backup', children: [
@@ -532,6 +558,14 @@ class BackupPage extends StatelessWidget {
               title: 'Import settings',
               help: 'Replaces everything except accounts and downloads',
               control: OutlinedButton(onPressed: () => _import(context), child: const Text('Import…'))),
+          FieldRow(
+              title: 'Export library',
+              help: 'The titles you keep and their categories. Downloaded files stay where they are',
+              control: OutlinedButton(onPressed: () => _exportLibrary(context), child: const Text('Export…'))),
+          FieldRow(
+              title: 'Import library',
+              help: 'Replaces the titles and categories',
+              control: OutlinedButton(onPressed: () => _importLibrary(context), child: const Text('Import…'))),
         ]),
         Section(title: 'Reset', children: [
           FieldRow(

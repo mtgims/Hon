@@ -16,6 +16,7 @@ import 'models.dart';
 import 'net.dart';
 import 'secrets.dart';
 import 'settings.dart';
+import 'shelf.dart';
 import 'store.dart';
 import 'updates.dart';
 import 'chapter_filter.dart';
@@ -74,11 +75,14 @@ class History extends ChangeNotifier with Generation {
   bool _quiet = false;
 
   /// Read to its last page, or marked read.
-  bool finished(Gallery g) {
-    final h = entries[g.key];
+  bool finished(Gallery g) => finishedKey(g.key, g.pages);
+
+  /// [finished] by key; [pages] is used when the reading didn't record a page count.
+  bool finishedKey(String key, int pages) {
+    final h = entries[key];
     if (h == null) return false;
-    final pages = h.gallery.pages > 0 ? h.gallery.pages : g.pages;
-    return h.marked || (pages > 0 && h.page >= pages - 1);
+    final n = h.gallery.pages > 0 ? h.gallery.pages : pages;
+    return h.marked || (n > 0 && h.page >= n - 1);
   }
 
   /// Tells listeners about quiet page turns.
@@ -211,6 +215,7 @@ class App {
   final Net net;
   final Map<String, Source> sources;
   final Library library;
+  final Shelf shelf;
   final Downloads downloads;
   final History history;
   final ImageCacheDisk images;
@@ -221,7 +226,7 @@ class App {
   Duration get waiting => [net.waiting, for (final s in sources.values) s.waiting].reduce((a, b) => a > b ? a : b);
   late Updater updates;
 
-  App._(this.settings, this.secrets, this.net, this.sources, this.library, this.downloads,
+  App._(this.settings, this.secrets, this.net, this.sources, this.library, this.shelf, this.downloads,
       this.history, this.images, this.extensions, this.defaultRoot);
 
   String get root {
@@ -261,6 +266,8 @@ class App {
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
     final history = History(jf('history.json'), settings);
     await history.load();
+    final shelf = Shelf(jf('library.json'));
+    await shelf.load();
     final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
     final extDir = Directory(p.join(data, 'extensions'));
     final extensions = Extensions(extDir, sec, settings, sources,
@@ -275,7 +282,7 @@ class App {
       extNet = now;
       unawaited(extensions.reconfigure());
     });
-    a = App._(settings, sec, net, sources, library, downloads, history, images, extensions, lib);
+    a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions, lib);
     if (Platform.isAndroid && persist) {
       var media = (a.root, settings.b('dl.nomedia'));
       settings.addListener(() {
@@ -353,6 +360,7 @@ class App {
   Future<void> flush() async {
     await settings.flush();
     await history.file.flush();
+    await shelf.file?.flush();
     await downloads.file?.flush();
     await extensions.flush();
   }
