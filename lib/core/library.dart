@@ -16,6 +16,17 @@ bool isImage(String path) => imageExts.contains(p.extension(path).toLowerCase())
 /// A series folder's cover image (cover.jpg, cover.png...), not a page.
 bool isSeriesArt(String path) => isImage(path) && p.basenameWithoutExtension(path).toLowerCase() == 'cover';
 
+/// Counts notifications, so work derived from a notifier can be reused until the next one.
+mixin Generation on ChangeNotifier {
+  int generation = 0;
+
+  @override
+  void notifyListeners() {
+    generation++;
+    super.notifyListeners();
+  }
+}
+
 class LibraryItem {
   final Gallery gallery;
   final String path; // folder or .cbz/.zip
@@ -72,7 +83,7 @@ final class ZipPage extends LocalPage {
 
 /// The library *is* the folder on disk. Anything readable dropped into it
 /// (image folders, CBZ, ZIP) shows up; nothing is locked in a database.
-class Library extends ChangeNotifier {
+class Library extends ChangeNotifier with Generation {
   final String Function() root;
   Library(this.root);
 

@@ -34,9 +34,27 @@ LibraryItem? savedSeries(String key) {
   return app.library.items.where((s) => s.isSeries && s.chapters.any((c) => c.gallery.key == key)).firstOrNull;
 }
 
+({Gallery series, List<Chapter> chapters, int count, Library library, int generation, List<ChapterEntry> list})? _lastChapters;
+
 /// Every chapter of [series] in reading order: the ones its source lists (or listed when it was
-/// saved), and saved ones it doesn't list.
+/// saved), and saved ones it doesn't list. A series page asks several times per frame, and a long
+/// series has thousands, so the last answer is kept until the series or the library changes.
 List<ChapterEntry> chaptersOf(Gallery series) {
+  final last = _lastChapters, lib = app.library;
+  if (last != null &&
+      identical(last.series, series) &&
+      identical(last.chapters, series.chapters) &&
+      last.count == series.chapters.length &&
+      identical(last.library, lib) &&
+      last.generation == lib.generation) {
+    return last.list;
+  }
+  final list = List<ChapterEntry>.unmodifiable(_chaptersOf(series));
+  _lastChapters = (series: series, chapters: series.chapters, count: series.chapters.length, library: lib, generation: lib.generation, list: list);
+  return list;
+}
+
+List<ChapterEntry> _chaptersOf(Gallery series) {
   final saved = savedSeries(series.key);
   final known = series.chapters.isNotEmpty ? series.chapters : saved?.gallery.chapters ?? const <Chapter>[];
   final out = <ChapterEntry>[];
@@ -64,7 +82,33 @@ List<ChapterEntry> chaptersOf(Gallery series) {
 
 /// How many chapters of [series] are neither saved nor on their way: what downloading the
 /// series again would fetch.
-int missingChapters(Gallery series) => chaptersOf(series).where((e) => e.item == null && _notQueued(e)).length;
+int missingChapters(Gallery series) {
+  final list = chaptersOf(series), dl = app.downloads, last = _lastMissing;
+  if (last != null && identical(last.list, list) && identical(last.downloads, dl) && last.generation == dl.generation) return last.n;
+  final busy = {
+    for (final t in dl.tasks)
+      if (t.status != DlStatus.failed && t.status != DlStatus.done) t.gallery.key,
+  };
+  final n = list.where((e) => e.item == null && !busy.contains(e.gallery.key)).length;
+  _lastMissing = (list: list, downloads: dl, generation: dl.generation, n: n);
+  return n;
+}
+
+({List<ChapterEntry> list, Downloads downloads, int generation, int n})? _lastMissing;
+
+/// [continueAt] for a whole series, and whether any of its chapters was opened. Kept until the
+/// chapters, the history or the installed sources change: a series page asks on every rebuild.
+({({ChapterEntry entry, int page})? at, bool started}) seriesProgress(Gallery series) {
+  final list = chaptersOf(series), h = app.history, src = app.sources[series.source], last = _lastProgress;
+  if (last != null && identical(last.list, list) && identical(last.history, h) && last.generation == h.generation && identical(last.source, src)) {
+    return last.progress;
+  }
+  final progress = (at: continueAt(list), started: list.any((e) => h.entries.containsKey(e.gallery.key)));
+  _lastProgress = (list: list, history: h, generation: h.generation, source: src, progress: progress);
+  return progress;
+}
+
+({List<ChapterEntry> list, History history, int generation, Object? source, ({({ChapterEntry entry, int page})? at, bool started}) progress})? _lastProgress;
 
 bool _notQueued(ChapterEntry e) {
   final t = app.downloads.taskFor(e.gallery);
@@ -171,7 +215,7 @@ Future<void> continueSeries(BuildContext context, Gallery series) async {
       return;
     }
   }
-  final at = continueAt(chaptersOf(s));
+  final at = seriesProgress(s).at;
   if (!context.mounted) return;
   if (at == null) return toast(context, 'No chapter to read');
   // Read from a card or a list: open the series' page under the reader, so Back leads to its
@@ -206,6 +250,22 @@ Future<ChapterLink?> nextChapter(Gallery chapter) async {
   return (label: next.chapter.label, open: (BuildContext c) => openChapter(c, s, next, page: 0, replace: true));
 }
 
+List<ChapterEntry>? _ordered, _orderedFrom;
+List<String>? _orderKeys;
+bool? _newest;
+
+/// [chaptersOf] in the order the page shows, and the keys a selection goes by, reused while they hold.
+List<ChapterEntry> _inOrder(Gallery series) {
+  final list = chaptersOf(series), newest = app.settings.s('detail.chapterOrder') == 'newest';
+  if (!identical(list, _orderedFrom) || newest != _newest) {
+    _orderedFrom = list;
+    _newest = newest;
+    _ordered = newest ? List.unmodifiable(list.reversed) : list;
+    _orderKeys = List.unmodifiable([for (final e in _ordered!) e.gallery.key]);
+  }
+  return _ordered!;
+}
+
 /// A series' chapters on its page: read state, saved state, and a download per chapter.
 /// A series' chapters as a sliver: only the rows on screen are built, so a series with
 /// hundreds of chapters scrolls as lightly as a short one. Looks like a [Section].
@@ -218,10 +278,9 @@ class ChapterList extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.library, app.history, app.settings, ?selection]),
         builder: (context, _) {
-          var list = chaptersOf(series);
-          if (app.settings.s('detail.chapterOrder') == 'newest') list = list.reversed.toList();
+          final list = _inOrder(series);
           final p = Palette(context), text = Theme.of(context).textTheme, sel = selection;
-          sel?.order = [for (final e in list) e.gallery.key];
+          if (sel != null && !identical(sel.order, _orderKeys)) sel.order = _orderKeys!;
           final rows = list.isEmpty ? 1 : list.length;
           return SliverList.builder(
             itemCount: rows + 2,

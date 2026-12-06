@@ -112,9 +112,8 @@ class _DetailScreenState extends State<DetailScreen> {
   /// "Continue: Chapter 4" for a series; the page for anything else.
   String _readLabel(int progress, {bool short = false}) {
     if (g.isSeries) {
-      final list = chaptersOf(g), at = continueAt(list);
+      final (:at, :started) = seriesProgress(g);
       if (at == null) return 'Read';
-      final started = list.any((e) => app.history.entries.containsKey(e.gallery.key));
       return '${started ? 'Continue' : 'Read'}: ${at.entry.chapter.label}';
     }
     if (progress == 0) return 'Read';

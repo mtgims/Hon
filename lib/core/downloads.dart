@@ -29,7 +29,7 @@ class DlTask {
 /// A task was paused, removed or cancelled while it waited.
 class _Stopped implements Exception {}
 
-class Downloads extends ChangeNotifier {
+class Downloads extends ChangeNotifier with Generation {
   final Net net;
   final Settings settings;
   final Library library;

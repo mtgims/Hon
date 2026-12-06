@@ -31,7 +31,7 @@ class HistoryEntry {
   HistoryEntry(this.gallery, this.page, this.at, {this.marked = false});
 }
 
-class History extends ChangeNotifier {
+class History extends ChangeNotifier with Generation {
   final JsonFile file;
   final Settings settings;
   History(this.file, this.settings);
