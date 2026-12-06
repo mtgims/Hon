@@ -79,6 +79,25 @@ void main() {
     expect(await again.call('page', ['$base/a']), ['error', 'browserCheck', contains('cannot show one')]);
   });
 
+  test('a check met by a data request is shown on the site\'s home page; a page request shows that page', () async {
+    final asked = <Uri>[];
+    final e = await make(solve: (u, _) async {
+      asked.add(u);
+      return (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser);
+    });
+    addTearDown(e.dispose);
+    expect(await e.call('page', ['$base/api/list?x=1', {'headers': {'Accept': 'application/json'}}]), [200, 'page /api/list']);
+    expect(asked.single.toString(), '$base/', reason: 'raw data in the check window says nothing to the user');
+
+    final p = await make(solve: (u, _) async {
+      asked.add(u);
+      return (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser);
+    });
+    addTearDown(p.dispose);
+    expect(await p.call('page', ['$base/manga/1', {'headers': {'Accept': 'text/html,*/*'}}]), [200, 'page /manga/1']);
+    expect(asked.last.toString(), '$base/manga/1');
+  });
+
   test('without a pass, or when asked not to, the check is an error or the raw page', () async {
     final none = await make(solve: (_, _) async => null);
     addTearDown(none.dispose);

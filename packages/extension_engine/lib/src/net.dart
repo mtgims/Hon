@@ -143,6 +143,14 @@ bool isBrowserCheck(int status, HttpHeaders headers, String body) {
       head.contains('ddos-guard');
 }
 
+/// Where to show the user a check that [method] [uri] met: that page when it asked for one,
+/// else the site's home page, since raw data or a picture in a browser tells them nothing.
+/// Clearance cookies cover the whole site.
+Uri checkPage(Uri uri, String method, String? accept) {
+  final wantsPage = method == 'GET' && (accept == null || accept.trim().isEmpty || accept.contains('text/html'));
+  return wantsPage ? uri : Uri(scheme: uri.scheme, host: uri.host, port: uri.hasPort ? uri.port : null, path: '/');
+}
+
 /// The ops that touch the network or pages. Runs inside the extension's worker isolate, so
 /// page text and parsed documents stay there; JS only gets what it selects.
 class NetHost extends JsLocalHost {
@@ -337,9 +345,11 @@ class NetHost extends JsLocalHost {
       final text = _decode(bytes, res.headers.contentType);
       final masked = creds.mask(text, secrets);
       final id = _keep(_Page(masked, masked == text ? bytes : null));
+      final check = isBrowserCheck(res.statusCode, res.headers, text);
       return {
         'status': res.statusCode,
-        if (isBrowserCheck(res.statusCode, res.headers, text)) 'check': true,
+        if (check) 'check': true,
+        if (check) 'checkAt': creds.mask(checkPage(uri, method, headers['accept']).toString(), secrets),
         'url': creds.mask(uri.toString(), secrets),
         'headers': {
           for (final n in _headerNames(res.headers))

@@ -93,18 +93,24 @@ void main() {
     expect(jsonDecode(got!), 'theme=dark; pass=1');
   });
 
-  testWidgets('a page that shows nothing is told from one that does', (t) async {
-    Future<String?> blank(String html) async {
+  testWidgets('a page that shows nothing, a check, and a page are told apart', (t) async {
+    Future<String?> state(String html) async {
       final id = (await ch.invokeMethod<int>('open', {'url': 'https://hon.test/', 'html': html, 'hidden': true}))!;
       await Future<void>.delayed(const Duration(milliseconds: 800));
-      final v = await ch.invokeMethod<String>('eval', {'id': id, 'js': blankPageJs});
+      final v = await ch.invokeMethod<String>('eval', {'id': id, 'js': pageStateJs});
       await ch.invokeMethod('close', {'id': id});
-      return v;
+      return v == null ? null : jsonDecode(v) as String;
     }
 
-    expect(await blank('<body><script>/* a check whose scripts never came */</script><div style="display:none">x</div>'), 'true');
-    expect(await blank('<body><h1>Performing security verification</h1>'), 'false');
-    expect(await blank('<body><iframe style="width:300px;height:65px"></iframe>'), 'false');
+    expect(await state('<body><script>/* a check whose scripts never came */</script><div style="display:none">x</div>'), 'blank');
+    expect(await state('<body><h1>Performing security verification</h1>'), 'check');
+    expect(await state('<body><h1>Latest chapters</h1>'), 'page');
+    expect(await state('<body><iframe style="width:300px;height:65px"></iframe>'), 'page');
+    expect(await state('<head><title>Just a moment...</title></head><body><div id="challenge-running">Verifying</div>'), 'check');
+    expect(await state('<head><title>Attention Required! | Cloudflare</title></head><body><div id="cf-error-details">You have been blocked</div>'), 'page');
+    expect(await state('<body><pre>{"manga_list":[{"id":8997}]}</pre>'), 'page');
+    // A challenge whose page was redrawn in another language still has Cloudflare's options.
+    expect(await state('<head><title>Un momento…</title><script>window._cf_chl_opt={cType:"managed"}</script></head><body><h1>Verificando</h1>'), 'check');
   });
 
   testWidgets('each page has its own profile', (t) async {

@@ -125,7 +125,8 @@ void main() {
   testWidgets("the window says what it's for, and what went wrong: a blank page, a check not passed, a failure", (t) async {
     var blank = true;
     final context = await start(t);
-    answer = (c) => c.method == 'eval' ? '$blank' : null;
+    // What the page shows: nothing, or a challenge that doesn't pass.
+    answer = (c) => c.method == 'eval' ? jsonEncode(blank ? 'blank' : 'check') : null;
     browserCheck(context, name: 'Comix', url: Uri.parse('https://comix.to/'));
     await t.pump();
     await t.pump();
@@ -164,6 +165,69 @@ void main() {
     await t.pump();
     expect(last()['warning'], false);
     expect(calls.last.method, 'reload');
+    await t.pumpWidget(const SizedBox());
+  }, skip: !desktop);
+
+  testWidgets('a check the site never shows ends once a page without one has loaded', (t) async {
+    var state = 'blank';
+    final context = await start(t);
+    answer = (c) => c.method == 'eval' ? jsonEncode(state) : null;
+    BrowserCheckPass? got;
+    var done = false;
+    browserCheck(context, name: 'MangaDot', url: Uri.parse('https://mangadot.net/')).then((v) {
+      got = v;
+      done = true;
+    });
+    await t.pump();
+    await t.pump();
+    await fromNative(t, 'page', {'id': 7, 'value': {'url': 'https://mangadot.net/', 'finished': true}});
+    await t.pump(const Duration(seconds: 6));
+    expect(done, isFalse, reason: 'nothing shown yet');
+
+    // The site let the browser through without a challenge, so no clearance cookie comes.
+    state = 'page';
+    cookies = [{'name': 'session', 'value': 's', 'domain': 'mangadot.net', 'path': '/'}];
+    await t.pump(const Duration(seconds: 2));
+    expect(done, isFalse, reason: 'one look could catch the challenge between two steps');
+    await t.pump(const Duration(seconds: 2));
+    await t.pumpAndSettle();
+    expect(done, isTrue);
+    expect(got!.userAgent, 'WebKitGTK/1');
+    expect(got!.cookies.single, containsPair('name', 'session'));
+    await t.pumpWidget(const SizedBox());
+  }, skip: !desktop);
+
+  testWidgets('once a challenge has shown, only its cookie ends the check, whatever the page shows next', (t) async {
+    var state = 'check';
+    final context = await start(t);
+    answer = (c) => c.method == 'eval' ? jsonEncode(state) : null;
+    var done = false;
+    browserCheck(context, name: 'MangaDot', url: Uri.parse('https://mangadot.net/')).then((_) => done = true);
+    await t.pump();
+    await t.pump();
+    await fromNative(t, 'page', {'id': 7, 'value': {'url': 'https://mangadot.net/', 'finished': true}});
+    await t.pump(const Duration(seconds: 2));
+    // A captcha the probe doesn't recognise (translated, or redrawn by the challenge's scripts).
+    state = 'page';
+    await t.pump(const Duration(seconds: 12));
+    expect(done, isFalse, reason: 'the user may be answering it');
+    cookies = [{'name': 'cf_clearance', 'value': 'ok', 'domain': '.mangadot.net', 'path': '/'}];
+    await t.pump(const Duration(seconds: 2));
+    await t.pumpAndSettle();
+    expect(done, isTrue);
+    await t.pumpWidget(const SizedBox());
+  }, skip: !desktop);
+
+  testWidgets("an extension's own check still waits for the cookie it named", (t) async {
+    final context = await start(t);
+    answer = (c) => c.method == 'eval' ? jsonEncode('page') : null;
+    var done = false;
+    browserCheck(context, name: 'Site', url: Uri.parse('https://site.test/'), cookies: ['pass']).then((_) => done = true);
+    await t.pump();
+    await t.pump();
+    await fromNative(t, 'page', {'id': 7, 'value': {'url': 'https://site.test/', 'finished': true}});
+    await t.pump(const Duration(seconds: 10));
+    expect(done, isFalse);
     await t.pumpWidget(const SizedBox());
   }, skip: !desktop);
 

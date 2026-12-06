@@ -95,7 +95,7 @@ Future<BrowserCheckPass?> browserCheck(BuildContext context, {required String na
   if (fakeBrowserCheck != null) return fakeBrowserCheck!(url, cookies);
   final needed = cookies.isEmpty ? _checkCookies : cookies;
   final got = await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<_Got>(
-      builder: (_) => _WebLoginPage(name: name, start: url, hosts: [url.host], needed: needed, check: true)));
+      builder: (_) => _WebLoginPage(name: name, start: url, hosts: [url.host], needed: needed, check: true, pageIsEnough: cookies.isEmpty)));
   if (got == null || got.userAgent == null) return null;
   return (cookies: [for (final l in got.cookies.values) ...l], userAgent: got.userAgent!);
 }
@@ -295,15 +295,34 @@ abstract class _Web {
   /// The user reloaded from the page's own window (desktop).
   void Function()? onReloaded;
 
-  /// Whether the page shows nothing at all; null where that can't be asked.
-  Future<bool?> blank();
+  /// What the page shows ([pageStateJs]); null where that can't be asked.
+  Future<String?> pageState();
 }
 
-/// True when the page has no visible text and nothing visible to look at or press.
+/// `check` while a browser check (Cloudflare's, DDoS-Guard's) is on screen, `blank` when the
+/// page has no visible text and nothing to look at or press, else `page`. Cloudflare's "you
+/// have been blocked" page is a page: there is nothing to pass on it.
 @visibleForTesting
-const blankPageJs = '(function(){var b=document.body;if(!b)return true;if((b.innerText||"").trim())return false;'
+const pageStateJs = '(function(){var d=document,b=d.body,h=d.documentElement?d.documentElement.outerHTML:"";'
+    'if(!/cf-error-details|you have been blocked/i.test(h)&&(typeof window._cf_chl_opt!=="undefined"||'
+    'd.querySelector("script[src*=\'/cdn-cgi/challenge-platform/\']")&&/Just a moment|_cf_chl/.test(h)||'
+    '/<title>(Just a moment|DDoS-Guard)|cf_chl_opt|cf-browser-verification|'
+    'challenge-form|challenge-running|cf-turnstile|ddg-captcha|Performing security verification|Verifying you are human/i.test(h)))return "check";'
+    'if(!b)return "blank";if((b.innerText||"").trim())return "page";'
     'var e=b.querySelectorAll("iframe,img,canvas,video,svg,input,button,textarea,select");'
-    'for(var i=0;i<e.length;i++){var r=e[i].getBoundingClientRect();if(r.width>4&&r.height>4)return false}return true})()';
+    'for(var i=0;i<e.length;i++){var r=e[i].getBoundingClientRect();if(r.width>4&&r.height>4)return "page"}return "blank"})()';
+
+/// A [pageStateJs] answer, which web views hand back as JSON text or as the string itself.
+String? _pageState(Object? v) {
+  if (v is! String) return null;
+  try {
+    final d = jsonDecode(v);
+    if (d is String) return d;
+  } on FormatException {
+    // Already the string.
+  }
+  return const {'check', 'blank', 'page'}.contains(v) ? v : null;
+}
 
 /// WebKit on iOS and macOS, through webview_flutter's own implementation.
 class _AppleWeb implements _Web {
@@ -313,10 +332,7 @@ class _AppleWeb implements _Web {
   void Function()? onReloaded;
 
   @override
-  Future<bool?> blank() async {
-    final v = await web.runJavaScriptReturningResult(blankPageJs);
-    return v is bool ? v : (v is num ? v != 0 : null);
-  }
+  Future<String?> pageState() async => _pageState(await web.runJavaScriptReturningResult(pageStateJs));
 
   @override
   Future<void> notice(String text, {required bool warning}) async {}
@@ -375,7 +391,7 @@ class _AndroidWeb implements _Web {
   void Function()? onReloaded;
 
   @override
-  Future<bool?> blank() async => null;
+  Future<String?> pageState() async => _pageState(await _view?.invokeMethod<String>('eval', pageStateJs));
 
   @override
   Future<void> notice(String text, {required bool warning}) async {}
@@ -467,11 +483,7 @@ class _DesktopWeb implements _Web {
   Future<void> notice(String text, {required bool warning}) async => _call<void>('notice', {'text': text, 'warning': warning});
 
   @override
-  Future<bool?> blank() async => switch (await _call<String>('eval', {'js': blankPageJs})) {
-        'true' => true,
-        'false' => false,
-        _ => null,
-      };
+  Future<String?> pageState() async => _pageState(await _call<String>('eval', {'js': pageStateJs}));
 
   @override
   Future<void> start(Uri url, String title) async {
@@ -543,7 +555,13 @@ class _WebLoginPage extends StatefulWidget {
 
   /// A browser check: done once any of [needed] is there, rather than all.
   final bool check;
-  const _WebLoginPage({required this.name, required this.start, required this.hosts, required this.needed, this.check = false});
+
+  /// A check Hon met on its own (not one the extension asked for with its own cookies): also
+  /// done once a page without a challenge has loaded. Sites often let a browser straight
+  /// through, and then no clearance cookie ever comes.
+  final bool pageIsEnough;
+  const _WebLoginPage(
+      {required this.name, required this.start, required this.hosts, required this.needed, this.check = false, this.pageIsEnough = false});
   @override
   State<_WebLoginPage> createState() => _WebLoginPageState();
 }
@@ -564,6 +582,19 @@ class _WebLoginPageState extends State<_WebLoginPage> {
   /// says so, whatever the page shows: a blocked check can look like anything.
   int polls = 0;
   static const waitFor = 10;
+
+  /// Polls in a row that found a loaded page with no challenge on it; two end a check
+  /// ([_WebLoginPage.pageIsEnough]), so one look between two steps of a check doesn't.
+  int pageLooks = 0;
+  bool loaded = false;
+
+  /// A challenge was on screen: only its cookie ends the check from then on, since the page
+  /// can look like anything while the user answers it.
+  bool sawCheck = false;
+
+  /// The user touched the page lately (touch screens): it never closes under their finger.
+  DateTime? touched;
+  static const touchCalm = Duration(seconds: 10);
   Uri? at;
   int progress = 0;
   bool ready = false, done = false;
@@ -576,7 +607,10 @@ class _WebLoginPageState extends State<_WebLoginPage> {
     };
     web.onPage = (u, {required finished}) {
       if (!mounted) return;
-      setState(() => at = u);
+      setState(() {
+        at = u;
+        if (finished) loaded = true;
+      });
       if (finished) _check();
     };
     web.onError = (e) {
@@ -636,6 +670,8 @@ class _WebLoginPageState extends State<_WebLoginPage> {
         error = null;
         blankPolls = 0;
         polls = 0;
+        pageLooks = 0;
+        loaded = false;
       });
     }
     _notify();
@@ -664,15 +700,23 @@ class _WebLoginPageState extends State<_WebLoginPage> {
       if (widget.needed.isNotEmpty && there) return await _finish(got);
     } catch (_) {}
     if (!look) return;
-    bool? blank;
+    String? state;
     try {
-      blank = await web.blank();
+      state = await web.pageState();
     } catch (_) {}
     if (!mounted || done) return;
     setState(() {
       polls++;
-      if (blank != null) blankPolls = blank ? blankPolls + 1 : 0;
+      if (state != null) blankPolls = state == 'blank' ? blankPolls + 1 : 0;
+      if (state == 'check') sawCheck = true;
+      pageLooks = state == 'page' && loaded ? pageLooks + 1 : 0;
     });
+    final calm = touched == null || DateTime.now().difference(touched!) > touchCalm;
+    if (widget.check && widget.pageIsEnough && !sawCheck && calm && pageLooks >= 2) {
+      try {
+        return await _finish(await _collect());
+      } catch (_) {}
+    }
     _notify();
   }
 
@@ -738,7 +782,10 @@ class _WebLoginPageState extends State<_WebLoginPage> {
               trailing: TextButton(onPressed: _reload, child: const Text('Reload')),
             ),
           ),
-        Expanded(child: ready ? web.view(context) : const Center(child: CircularProgressIndicator())),
+        Expanded(
+            child: ready
+                ? Listener(onPointerDown: (_) => touched = DateTime.now(), child: web.view(context))
+                : const Center(child: CircularProgressIndicator())),
       ]),
     );
   }

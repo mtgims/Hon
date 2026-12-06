@@ -97,6 +97,8 @@ private class LoginWebView(context: Context, val channel: MethodChannel, url: St
                 }
                 // A passed browser check is tied to this.
                 "userAgent" -> result.success(web.settings.userAgentString)
+                // The JSON Android gives for the expression's value.
+                "eval" -> web.evaluateJavascript(call.arguments as String) { result.success(it) }
                 else -> result.notImplemented()
             }
         }

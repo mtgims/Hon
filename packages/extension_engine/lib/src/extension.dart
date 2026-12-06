@@ -95,7 +95,7 @@ const _hostJs = r'''
       return op('fetch', [String(url), options]).then(function (r) {
         // A browser check (Cloudflare): the app may pass it in a browser, then this tries once more.
         if (!r.check || options.browserCheck === false) return new Response(r);
-        return op('browserCheck', [r.url, []]).then(function (passed) {
+        return op('browserCheck', [r.checkAt || r.url, []]).then(function (passed) {
           return op('checkPassed', [r.url, passed.cookies, passed.userAgent]);
         }).then(function () {
           return op('fetch', [String(url), options]);
