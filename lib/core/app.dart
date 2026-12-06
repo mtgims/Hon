@@ -361,7 +361,7 @@ class App {
     unawaited(images.trim());
     unawaited(shelf.pullImports(sources));
     void checkIfDue({bool starting = false}) {
-      if (shelf.checkDue(settings.s('upd.every'), starting: starting)) unawaited(shelf.checkUpdates(sources));
+      if (shelf.checkDue(settings.s('upd.every'), starting: starting)) unawaited(checkUpdates());
     }
 
     checkIfDue(starting: true);
@@ -372,6 +372,10 @@ class App {
       }
     }
   }
+
+  /// Checks the library for new chapters, with downloaded series when the user wants those.
+  Future<int?> checkUpdates() =>
+      shelf.checkUpdates(sources, downloaded: settings.b('upd.downloaded') ? library.items : const []);
 
   Future<void> flush() async {
     await settings.flush();

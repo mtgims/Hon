@@ -171,6 +171,8 @@ const options = <Opt>[
     '24': 'Once a day',
     '168': 'Once a week',
   }, help: 'Series in categories that are checked (see each category). Only your library is checked'),
+  Opt('upd.downloaded', 'Library', 'Check downloaded series too', SType.toggle, true,
+      help: 'Downloaded series not in the library join All on the next check. Ones you removed keeping the files stay out'),
   Opt('lib.showAll', 'Library', 'Show the All tab', SType.toggle, true,
       help: 'Everything in the library, whatever its categories. Always shown while there are no categories'),
   Opt('search.source', 'Search', 'Default source', SType.choice, '', open: true,

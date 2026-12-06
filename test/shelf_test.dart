@@ -316,6 +316,27 @@ void main() {
       expect(s['site:1']!.gallery.chapters, hasLength(1));
     });
 
+    test('downloaded series join the library on a check, unless removed keeping the files', () async {
+      final s = Shelf(), src = SeriesSource();
+      LibraryItem saved(Gallery g) => LibraryItem(g, '/lib/${g.id}', DateTime(2026));
+      final disk = [saved(series('1', chapters: ['a'])), saved(series('2', chapters: ['a'])), saved(single('3')), saved(Gallery(source: 'gone', id: '9', title: 'Gone', kind: 'series'))];
+      s.add(series('2', chapters: ['a']));
+      s.remove('site:2', filesKept: true);
+      src.chapters.addAll({'1': ['a', 'b'], '2': ['a', 'b']});
+
+      expect(await s.checkUpdates({'site': src}, downloaded: disk), 1);
+      expect(s.entries.keys, ['site:1'], reason: 'not the one removed, a single gallery or an unknown source');
+      expect(s['site:1']!.categories, isEmpty);
+      expect(s.updates.single.chapter.id, 'b');
+
+      s.add(series('2'));
+      expect(s.leftOut, isEmpty, reason: 'adding it again takes it back');
+
+      final t = Shelf()..all.check = false;
+      await t.checkUpdates({'site': src}, downloaded: disk);
+      expect(t.entries, isEmpty, reason: 'All is not checked');
+    });
+
     test('auto-download follows the categories, All for titles without one', () {
       final s = Shelf();
       final c = s.addCategory('Auto')..autoDownload = true;
@@ -348,12 +369,14 @@ void main() {
       s.add(series('1', chapters: ['a']));
       s.refresh(series('1', chapters: ['a', 'b']));
       s.markSeen();
+      s.remove('site:9', filesKept: true);
       await s.file!.flush();
       final t = Shelf(JsonFile(path));
       await t.load();
       expect(t.updates.single.chapter.id, 'b');
       expect(t.unseen, 0);
       expect((t.categories.single.check, t.categories.single.autoDownload), (false, true));
+      expect(t.leftOut, {'site:9'});
     });
   });
 }

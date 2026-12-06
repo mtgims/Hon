@@ -143,6 +143,10 @@ class Shelf extends ChangeNotifier with Generation {
   /// When the library was last checked, and when Updates was last looked at.
   DateTime? lastCheck, lastSeen;
 
+  /// Downloaded series removed from the library with their files kept: a check doesn't add
+  /// them back.
+  Set<String> leftOut = {};
+
   /// Told about chapters that just appeared in a series (auto-download).
   void Function(ShelfEntry e, List<Chapter> fresh)? onNewChapters;
 
@@ -162,6 +166,7 @@ class Shelf extends ChangeNotifier with Generation {
     updates = [for (final u in j['updates'] is List ? j['updates'] as List : const []) ?ShelfUpdate.fromJson(u)];
     lastCheck = DateTime.tryParse('${j['lastCheck']}');
     lastSeen = DateTime.tryParse('${j['lastSeen']}');
+    leftOut = {for (final k in j['leftOut'] is List ? j['leftOut'] as List : const []) if (k is String) k};
     final known = {for (final c in categories) c.id};
     entries = {};
     for (final e in j['entries'] is List ? j['entries'] as List : const []) {
@@ -180,6 +185,7 @@ class Shelf extends ChangeNotifier with Generation {
         if (updates.isNotEmpty) 'updates': [for (final u in updates) u.toJson()],
         if (lastCheck != null) 'lastCheck': lastCheck!.toIso8601String(),
         if (lastSeen != null) 'lastSeen': lastSeen!.toIso8601String(),
+        if (leftOut.isNotEmpty) 'leftOut': leftOut.toList(),
       };
 
   void _save() {
@@ -193,6 +199,7 @@ class Shelf extends ChangeNotifier with Generation {
   /// Adds [g]'s series (or [g] itself), or moves it to [categories] when it is already in.
   void add(Gallery g, {List<String>? categories}) {
     final e = entries[g.seriesKey];
+    leftOut.remove(g.seriesKey);
     if (e != null) {
       if (categories != null) e.categories = _known(categories);
       if (_absorb(e, g) || categories != null) _save();
@@ -205,6 +212,7 @@ class Shelf extends ChangeNotifier with Generation {
   void addAll(Iterable<Gallery> gs, {List<String>? categories}) {
     final now = DateTime.now();
     for (final g in gs) {
+      leftOut.remove(g.seriesKey);
       final e = entries[g.seriesKey];
       if (e == null) {
         entries[g.seriesKey] = ShelfEntry(_summary(g), now, categories: _known(categories ?? const []));
@@ -215,14 +223,17 @@ class Shelf extends ChangeNotifier with Generation {
     _save();
   }
 
-  ShelfEntry? remove(String seriesKey) {
+  /// [filesKept]: the title stays on disk, and checks for new chapters leave it out.
+  ShelfEntry? remove(String seriesKey, {bool filesKept = false}) {
     final e = entries.remove(seriesKey);
-    if (e != null) _save();
+    if (filesKept) leftOut.add(seriesKey);
+    if (e != null || filesKept) _save();
     return e;
   }
 
   void restore(ShelfEntry e) {
     entries[e.key] = e;
+    leftOut.remove(e.key);
     _save();
   }
 
@@ -278,9 +289,12 @@ class Shelf extends ChangeNotifier with Generation {
 
   /// Asks each source again for the series the library checks, and records new chapters.
   /// Titles of one source go one after another (their site's limits), sources side by side.
+  /// Series in [downloaded] that the library doesn't keep yet join it first (in All), unless
+  /// they were removed with their files kept.
   /// Returns how many chapters were new; null when a check was already running.
-  Future<int?> checkUpdates(Map<String, Source> sources) async {
+  Future<int?> checkUpdates(Map<String, Source> sources, {Iterable<LibraryItem> downloaded = const []}) async {
     if (checking != null) return null;
+    _adopt(sources, downloaded);
     final bySource = <Source, List<ShelfEntry>>{};
     for (final e in entries.values) {
       final s = sources[e.gallery.source];
@@ -322,6 +336,19 @@ class Shelf extends ChangeNotifier with Generation {
   }
 
   void stopCheck() => _stop = true;
+
+  void _adopt(Map<String, Source> sources, Iterable<LibraryItem> downloaded) {
+    if (!all.check) return;
+    var any = false;
+    for (final i in downloaded) {
+      final g = i.gallery, key = g.seriesKey;
+      if (!i.isSeries || !sources.containsKey(g.source) || entries.containsKey(key) || leftOut.contains(key)) continue;
+      // Its info.json lists the chapters there were when it was saved, so newer ones show as new.
+      entries[key] = ShelfEntry(_summary(g), i.added);
+      any = true;
+    }
+    if (any) _save();
+  }
 
   /// Whether a check is due by [every] (`off`, `start`, or hours).
   bool checkDue(String every, {bool starting = false}) => switch (every) {
@@ -400,6 +427,7 @@ class Shelf extends ChangeNotifier with Generation {
       var fresh = 0;
       final now = DateTime.now();
       for (final g in r.items) {
+        leftOut.remove(g.seriesKey);
         final e = entries[g.seriesKey];
         if (e == null) {
           entries[g.seriesKey] = ShelfEntry(_summary(g), now, categories: [if (into != allId) into]);

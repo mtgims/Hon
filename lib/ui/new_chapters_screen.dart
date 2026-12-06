@@ -59,7 +59,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
   }
 
   Future<void> _check() async {
-    final n = await app.shelf.checkUpdates(app.sources);
+    final n = await app.checkUpdates();
     if (!mounted || n == null) return;
     toast(context, n == 0 ? 'No new chapters' : n == 1 ? '1 new chapter' : '$n new chapters');
   }

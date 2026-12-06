@@ -118,7 +118,8 @@ Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
     if (choice == null) return;
     delete = choice!;
   }
-  final removed = [for (final g in gs) ?app.shelf.remove(g.seriesKey)];
+  final kept = {for (final it in saved) if (!delete) it.gallery.seriesKey};
+  final removed = [for (final g in gs) ?app.shelf.remove(g.seriesKey, filesKept: kept.contains(g.seriesKey))];
   if (delete) {
     for (final it in saved) {
       try {
