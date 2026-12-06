@@ -210,6 +210,8 @@ class Downloads extends ChangeNotifier with Generation {
         throw SourceException('Folder already holds another gallery. Add {id} to the folder template.');
       }
       check();
+      await beforeWrite?.call();
+      check();
       await dir.create(recursive: true);
       await marker.writeAsString(g.key);
 
@@ -305,6 +307,9 @@ class Downloads extends ChangeNotifier with Generation {
 
   /// Which of a series' chapters downloading it fetches: the ones its chapter filter shows.
   List<Chapter> Function(Gallery series) chaptersToGet = (s) => s.chapters;
+
+  /// Runs before a download first writes to the library (Android's `.nomedia`).
+  Future<void> Function()? beforeWrite;
 
   /// A series in the queue becomes its chapters that aren't saved or queued yet.
   Future<void> _expand(Source src, DlTask t) async {

@@ -189,6 +189,23 @@ void main() {
     await d.delete(recursive: true);
   });
 
+  test('library: .nomedia is made, kept out of the library and removed when turned off', () async {
+    final d = await Directory.systemTemp.createTemp();
+    final root = '${d.path}/not yet';
+    await markNoMedia(root, true);
+    final f = File('$root/.nomedia');
+    expect(await f.length(), 0);
+    await Directory('$root/a').create();
+    await File('$root/a/1.png').writeAsBytes([1]);
+    final l = Library(() => root);
+    await l.scan();
+    expect(l.items.map((i) => i.gallery.title), ['a']);
+    await markNoMedia(root, false);
+    expect(await f.exists(), isFalse);
+    await markNoMedia(root, false);
+    await d.delete(recursive: true);
+  });
+
   test('library: a CBZ is read from inside; copies older versions left beside it go only if identical', () async {
     final d = await Directory.systemTemp.createTemp();
     final root = Directory('${d.path}/lib')..createSync();

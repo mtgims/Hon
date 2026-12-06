@@ -63,6 +63,7 @@ final _cats = <String, List<_Cat>>{
 /// Options that mean nothing on this system or build stay out of sight.
 bool _applies(Opt o) => switch (o.group) {
       _ when o.key == 'ui.renderer' => Platform.isLinux,
+      _ when o.key == 'dl.nomedia' => Platform.isAndroid,
       'Updates' => app.updates.supported && updateOptApplies(o),
       _ => true,
     };

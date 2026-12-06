@@ -276,6 +276,16 @@ class App {
       unawaited(extensions.reconfigure());
     });
     a = App._(settings, sec, net, sources, library, downloads, history, images, extensions, lib);
+    if (Platform.isAndroid && persist) {
+      var media = (a.root, settings.b('dl.nomedia'));
+      settings.addListener(() {
+        final now = (a.root, settings.b('dl.nomedia'));
+        if (now == media) return;
+        media = now;
+        unawaited(markNoMedia(now.$1, now.$2));
+      });
+      downloads.beforeWrite = () => markNoMedia(a.root, settings.b('dl.nomedia'));
+    }
     downloads.chaptersToGet = (s) => pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
         isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
     final exe = Platform.resolvedExecutable, image = Platform.environment['APPIMAGE'] ?? '';
@@ -327,6 +337,9 @@ class App {
 
   /// Work that should not delay the first frame.
   Future<void> start() async {
+    if (Platform.isAndroid && settings.b('dl.nomedia') && await Directory(root).exists()) {
+      await markNoMedia(root, true);
+    }
     await library.scan();
     await downloads.load();
     unawaited(images.trim());

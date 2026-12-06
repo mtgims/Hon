@@ -15,6 +15,20 @@ const imageExts = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'};
 bool isImage(String path) => imageExts.contains(p.extension(path).toLowerCase());
 
 /// A series folder's cover image (cover.jpg, cover.png...), not a page.
+/// Android's media scanner skips a folder holding `.nomedia`, and everything under it.
+Future<void> markNoMedia(String root, bool on) async {
+  final f = File(p.join(root, '.nomedia'));
+  try {
+    if (on) {
+      if (!await f.exists()) await (await f.create(recursive: true)).writeAsBytes(const []);
+    } else if (await f.exists()) {
+      await f.delete();
+    }
+  } on FileSystemException {
+    // A library folder Hon can't write to: gallery apps may list it.
+  }
+}
+
 bool isSeriesArt(String path) => isImage(path) && p.basenameWithoutExtension(path).toLowerCase() == 'cover';
 
 class LibraryItem {
