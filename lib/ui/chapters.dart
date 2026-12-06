@@ -2,9 +2,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/chapter_filter.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import 'chapter_filter_sheet.dart';
 import 'desktop.dart';
 import 'detail_screen.dart';
 import 'gallery_card.dart';
@@ -54,6 +56,18 @@ List<ChapterEntry> chaptersOf(Gallery series) {
   return list;
 }
 
+({List<ChapterEntry> from, int settings, int history, List<ChapterEntry> list})? _lastShown;
+
+/// [chaptersOf] through the series' chapter filter: what its page lists, downloading it
+/// fetches, and reading goes through.
+List<ChapterEntry> shownChapters(Gallery series) {
+  final all = chaptersOf(series), s = app.settings, h = app.history, last = _lastShown;
+  if (last != null && identical(last.from, all) && last.settings == s.generation && last.history == h.generation) return last.list;
+  final list = pickChapters(all, s.chapterFilterFor(series.key), (e) => e.chapter, isRead: finished, isSaved: (e) => e.item != null);
+  _lastShown = (from: all, settings: s.generation, history: h.generation, list: identical(list, all) ? all : List.unmodifiable(list));
+  return _lastShown!.list;
+}
+
 List<ChapterEntry> _chaptersOf(Gallery series) {
   final saved = savedSeries(series.key);
   final known = series.chapters.isNotEmpty ? series.chapters : saved?.gallery.chapters ?? const <Chapter>[];
@@ -83,7 +97,7 @@ List<ChapterEntry> _chaptersOf(Gallery series) {
 /// How many chapters of [series] are neither saved nor on their way: what downloading the
 /// series again would fetch.
 int missingChapters(Gallery series) {
-  final list = chaptersOf(series), dl = app.downloads, last = _lastMissing;
+  final list = shownChapters(series), dl = app.downloads, last = _lastMissing;
   if (last != null && identical(last.list, list) && identical(last.downloads, dl) && last.generation == dl.generation) return last.n;
   final busy = {
     for (final t in dl.tasks)
@@ -99,7 +113,7 @@ int missingChapters(Gallery series) {
 /// [continueAt] for a whole series, and whether any of its chapters was opened. Kept until the
 /// chapters, the history or the installed sources change: a series page asks on every rebuild.
 ({({ChapterEntry entry, int page})? at, bool started}) seriesProgress(Gallery series) {
-  final list = chaptersOf(series), h = app.history, src = app.sources[series.source], last = _lastProgress;
+  final list = shownChapters(series), h = app.history, src = app.sources[series.source], last = _lastProgress;
   if (last != null && identical(last.list, list) && identical(last.history, h) && last.generation == h.generation && identical(last.source, src)) {
     return last.progress;
   }
@@ -116,12 +130,7 @@ bool _notQueued(ChapterEntry e) {
 }
 
 /// Whether [e] was read to its last page, or marked read.
-bool finished(ChapterEntry e) {
-  final h = app.history.entries[e.gallery.key];
-  if (h == null) return false;
-  final pages = h.gallery.pages > 0 ? h.gallery.pages : e.gallery.pages;
-  return h.marked || (pages > 0 && h.page >= pages - 1);
-}
+bool finished(ChapterEntry e) => app.history.finished(e.gallery);
 
 /// Where to pick a series up: the chapter read last, or once that one is finished, the next
 /// one not finished (marked read counts), else the first one not finished. Null when nothing
@@ -242,9 +251,10 @@ Future<ChapterLink?> nextChapter(Gallery chapter) async {
     }
   }
   if (series == null) return null;
-  final list = chaptersOf(series);
+  // From where the chapter is among all of them: the one being read may be filtered out by now.
+  final list = chaptersOf(series), shown = {for (final e in shownChapters(series)) e.gallery.key};
   final i = list.indexWhere((e) => e.gallery.key == chapter.key);
-  final next = i < 0 ? null : list.skip(i + 1).where((e) => e.readable).firstOrNull;
+  final next = i < 0 ? null : list.skip(i + 1).where((e) => e.readable && shown.contains(e.gallery.key)).firstOrNull;
   if (next == null) return null;
   final s = series;
   return (label: next.chapter.label, open: (BuildContext c) => openChapter(c, s, next, page: 0, replace: true));
@@ -256,7 +266,7 @@ bool? _newest;
 
 /// [chaptersOf] in the order the page shows, and the keys a selection goes by, reused while they hold.
 List<ChapterEntry> _inOrder(Gallery series) {
-  final list = chaptersOf(series), newest = app.settings.s('detail.chapterOrder') == 'newest';
+  final list = shownChapters(series), newest = app.settings.s('detail.chapterOrder') == 'newest';
   if (!identical(list, _orderedFrom) || newest != _newest) {
     _orderedFrom = list;
     _newest = newest;
@@ -278,7 +288,8 @@ class ChapterList extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.library, app.history, app.settings, ?selection]),
         builder: (context, _) {
-          final list = _inOrder(series);
+          final list = _inOrder(series), total = chaptersOf(series).length;
+          final filter = app.settings.chapterFilterFor(series.key);
           final p = Palette(context), text = Theme.of(context).textTheme, sel = selection;
           if (sel != null && !identical(sel.order, _orderKeys)) sel.order = _orderKeys!;
           final rows = list.isEmpty ? 1 : list.length;
@@ -290,8 +301,16 @@ class ChapterList extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
                   child: Row(children: [
                     Expanded(
-                        child: Text(list.isEmpty ? 'Chapters' : 'Chapters (${list.length})',
+                        child: Text(
+                            total == 0 ? 'Chapters' : list.length == total ? 'Chapters ($total)' : 'Chapters (${list.length} of $total)',
                             style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+                    if (total > 0)
+                      IconButton(
+                        tooltip: filter.active ? 'Filter chapters (on)' : 'Filter chapters',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(filter.active ? Icons.filter_alt : Icons.filter_alt_outlined, size: 20, color: filter.active ? p.s.primary : p.muted),
+                        onPressed: () => editChapterFilter(context, series),
+                      ),
                     // Or Select in a chapter's menu (long-press, right-click).
                     if (sel != null && list.isNotEmpty && !sel.active)
                       TextButton(
@@ -310,7 +329,14 @@ class ChapterList extends StatelessWidget {
               return _CardRow(
                 first: first,
                 last: last,
-                child: list.isEmpty
+                child: list.isEmpty && total > 0
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                        child: Row(children: [
+                          Expanded(child: Text('No chapters match the filter', style: TextStyle(color: p.muted))),
+                          TextButton(onPressed: () => showAllChapters(series), child: const Text('Show all')),
+                        ]))
+                    : list.isEmpty
                     ? Padding(padding: const EdgeInsets.all(16), child: Text('No chapters yet', style: TextStyle(color: p.muted)))
                     : _ChapterRow(series, list[i - 1], sel, list),
               );
@@ -411,6 +437,8 @@ class _ChapterRow extends StatelessWidget {
           final busy = task != null && task.status != DlStatus.failed && task.status != DlStatus.done;
           final facts = [
             if (e.chapter.posted != null && e.chapter.posted!.year > 2000) e.chapter.posted!.toIso8601String().substring(0, 10),
+            if (e.chapter.groups.isNotEmpty) e.chapter.groups.join(', '),
+            if (e.chapter.language.isNotEmpty) e.chapter.language.toUpperCase(),
             if (h != null && !done && pages > 0) 'Page ${h.page + 1} of $pages' else if (pages > 0) '$pages pages',
             if (e.item != null) 'Saved',
           ];

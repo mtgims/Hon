@@ -14,6 +14,7 @@ import 'naming.dart';
 import 'net.dart';
 import 'settings.dart';
 import 'store.dart';
+import 'generation.dart';
 
 enum DlStatus { queued, running, paused, failed, done }
 
@@ -302,12 +303,15 @@ class Downloads extends ChangeNotifier with Generation {
     }
   }
 
+  /// Which of a series' chapters downloading it fetches: the ones its chapter filter shows.
+  List<Chapter> Function(Gallery series) chaptersToGet = (s) => s.chapters;
+
   /// A series in the queue becomes its chapters that aren't saved or queued yet.
   Future<void> _expand(Source src, DlTask t) async {
     final series = await src.detail(t.gallery);
     if (series.chapters.isEmpty) throw SourceException('${src.name} lists no chapters for this series');
     tasks.remove(t);
-    for (final c in series.chapters) {
+    for (final c in chaptersToGet(series)) {
       add(series.chapterOf(c));
     }
   }

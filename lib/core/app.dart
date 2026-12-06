@@ -18,6 +18,8 @@ import 'secrets.dart';
 import 'settings.dart';
 import 'store.dart';
 import 'updates.dart';
+import 'chapter_filter.dart';
+import 'generation.dart';
 
 late App app;
 
@@ -70,6 +72,14 @@ class History extends ChangeNotifier with Generation {
   }
 
   bool _quiet = false;
+
+  /// Read to its last page, or marked read.
+  bool finished(Gallery g) {
+    final h = entries[g.key];
+    if (h == null) return false;
+    final pages = h.gallery.pages > 0 ? h.gallery.pages : g.pages;
+    return h.marked || (pages > 0 && h.page >= pages - 1);
+  }
 
   /// Tells listeners about quiet page turns.
   void settle() {
@@ -266,6 +276,8 @@ class App {
       unawaited(extensions.reconfigure());
     });
     a = App._(settings, sec, net, sources, library, downloads, history, images, extensions, lib);
+    downloads.chaptersToGet = (s) => pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
+        isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
     final exe = Platform.resolvedExecutable, image = Platform.environment['APPIMAGE'] ?? '';
     List<String> keep() => [a.root, data, cache];
     final UpdateTarget? target = switch (Platform.operatingSystem) {

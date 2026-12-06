@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/sources/source.dart';
@@ -72,6 +73,73 @@ void main() {
     app.downloads.paused = true;
     app.downloads.add(s.chapterOf(s.chapters.last));
     expect(missingChapters(s), 5);
+  });
+
+  group('chapter filter', () {
+    final day = DateTime.utc(2026);
+    Chapter ch(String id, double? n, {String lang = '', List<String> groups = const [], int days = 0}) =>
+        Chapter(id: id, title: '', number: n, language: lang, groups: groups, posted: day.add(Duration(days: days)));
+    final all = [
+      ch('a1', 1, lang: 'en', groups: ['A']),
+      ch('b1', 1, lang: 'en', groups: ['B'], days: 5),
+      ch('a2', 2, lang: 'en', groups: ['A']),
+      ch('e1', 1, lang: 'es', groups: ['C']),
+      ch('x1', 1, groups: ['B']), // no language given
+      ch('o', null, lang: 'en'),
+    ];
+    List<String> ids(ChapterFilter f, {Set<String> read = const {}, Set<String> saved = const {}}) =>
+        [for (final c in pickChapters(all, f, (c) => c, isRead: (c) => read.contains(c.id), isSaved: (c) => saved.contains(c.id))) c.id];
+
+    test('nothing hidden by default', () {
+      expect(identical(pickChapters(all, const ChapterFilter(), (c) => c, isRead: (_) => false, isSaved: (_) => false), all), isTrue);
+    });
+
+    test('languages, keeping chapters whose language nobody gave', () {
+      expect(ids(const ChapterFilter(languages: {'es'})), ['e1', 'x1']);
+    });
+
+    test('groups, read and downloaded', () {
+      expect(ids(const ChapterFilter(hiddenGroups: {'B', ''})), ['a1', 'a2', 'e1']);
+      expect(ids(const ChapterFilter(read: 'unread'), read: {'a1', 'b1'}), ['a2', 'e1', 'x1', 'o']);
+      expect(ids(const ChapterFilter(read: 'read'), read: {'a1'}), ['a1']);
+      expect(ids(const ChapterFilter(saved: 'saved'), saved: {'a2'}), ['a2']);
+      expect(ids(const ChapterFilter(saved: 'missing'), saved: {'a2'}), ['a1', 'b1', 'e1', 'x1', 'o']);
+    });
+
+    test('one copy of each chapter: preferred, then downloaded, then the biggest group, then the newest', () {
+      const en = ChapterFilter(languages: {'en'}, onePerNumber: true);
+      // A and B have two chapters each among en (x1 has no language, so it stays): the newest wins.
+      expect(ids(en), ['b1', 'a2', 'o']);
+      expect(ids(en.copyWith(preferred: {'A'})), ['a1', 'a2', 'o']);
+      expect(ids(en, saved: {'x1'}), ['a2', 'x1', 'o'], reason: 'the one downloaded, in its place');
+      expect(ids(en.copyWith(hiddenGroups: {'B'})), ['a1', 'a2', 'o']);
+    });
+
+    test('defaults come from Settings; a series keeps its own until reset', () {
+      final s = app.settings;
+      expect(s.chapterFilterFor('x:1').active, isFalse);
+      s
+        ..set('chapters.languages', 'EN, pt-br')
+        ..set('chapters.onePerNumber', true);
+      expect(s.chapterFilterFor('x:1'), const ChapterFilter(languages: {'en', 'pt-br'}, onePerNumber: true));
+      s.setChapterFilter('x:1', const ChapterFilter(read: 'unread'));
+      expect(s.chapterFilterFor('x:1').read, 'unread');
+      expect(s.chapterFilterFor('x:2').languages, {'en', 'pt-br'});
+      expect(s.export()['chapterFilters'], {'x:1': {'read': 'unread'}}, reason: 'exported with the settings');
+      s.setChapterFilter('x:1', null);
+      expect(s.hasChapterFilter('x:1'), isFalse);
+      expect(s.raw('chapterFilters'), isNull);
+    });
+
+    test("a series page lists, counts and continues through its filter", () {
+      app.sources['x'] = _Src();
+      final g = Gallery(source: 'x', id: 'f', title: 'F', kind: 'series', chapters: all);
+      expect(shownChapters(g), hasLength(6));
+      app.settings.setChapterFilter(g.key, const ChapterFilter(languages: {'es'}));
+      expect([for (final e in shownChapters(g)) e.chapter.id], ['e1', 'x1']);
+      expect(missingChapters(g), 2);
+      expect(seriesProgress(g).at!.entry.chapter.id, 'e1');
+    });
   });
 }
 

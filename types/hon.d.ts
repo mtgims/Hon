@@ -38,6 +38,10 @@ declare namespace Hon {
     number?: number;
     posted?: number | string;
     pages?: number;
+    /** The chapter's language as a code, like `en` or `pt-br`. */
+    language?: string;
+    /** Who translated or uploaded it (scanlation groups). Hon lets people filter by both. */
+    groups?: string[];
   }
 
   interface Item {

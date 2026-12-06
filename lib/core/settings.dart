@@ -4,6 +4,7 @@ import 'blacklist.dart';
 import 'query.dart';
 import 'store.dart';
 import 'update_manifest.dart' show defaultUpdateUrl;
+import 'generation.dart';
 
 enum SType { toggle, slider, choice, text, color }
 
@@ -110,6 +111,10 @@ const options = <Opt>[
       help: 'When adding to favorites on a site whose account has folders. Off: the site picks'),
   Opt('detail.chapterOrder', 'Gallery page', 'Chapters', SType.choice, 'newest',
       choices: {'newest': 'Newest first', 'oldest': 'Oldest first'}),
+  Opt('chapters.languages', 'Gallery page', 'Chapter languages', SType.text, '',
+      help: "Language codes like en, es, pt-br, for series you haven't filtered yourself. Empty = every language"),
+  Opt('chapters.onePerNumber', 'Gallery page', 'One copy of each chapter', SType.toggle, false,
+      help: "When several groups have the same chapter, for series you haven't filtered yourself"),
   Opt('detail.chapterLongPress', 'Gallery page', 'Long-press on a chapter', SType.choice, 'menu', ui: 'touch',
       choices: {'menu': 'Show actions', 'select': 'Select several'}),
   Opt('detail.tagTap', 'Gallery page', 'Tapping a tag', SType.choice, 'search',
@@ -254,7 +259,7 @@ const defaultKeys = <String, List<String>>{
   'app.zoomOut': ['Ctrl+-'],
 };
 
-class Settings extends ChangeNotifier {
+class Settings extends ChangeNotifier with Generation {
   final JsonFile? _file;
   Map<String, dynamic> _v = {};
   Settings([this._file]);

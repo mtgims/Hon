@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/query.dart';
@@ -347,6 +348,21 @@ void main() {
         expect(home.existsSync(), isFalse);
       });
     }
+
+    test("downloading a series fetches only the chapters its filter shows", () async {
+      final a = await fresh();
+      final src = SeriesSource(server.port);
+      src.chapters
+        ..[0] = const Chapter(id: 'c1', title: '', number: 1, pages: 2, language: 'en')
+        ..[1] = const Chapter(id: 'c2', title: 'The middle', number: 2, language: 'es');
+      a.sources['fake'] = src;
+      a.settings
+        ..set('dl.folder', '{title} [{id}]')
+        ..setChapterFilter('fake:s1', const ChapterFilter(languages: {'en'}));
+      expect(a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series')), isTrue);
+      await settle(a);
+      expect(a.downloads.tasks.map((t) => (t.gallery.key, t.status)), [('fake:s1#c1', DlStatus.done)]);
+    });
 
     test("a series keeps the site's cover in its folder, not its first page", () async {
       final a = await fresh();

@@ -1,0 +1,95 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/core/chapter_filter.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/main.dart';
+import 'package:hon/ui/chapter_filter_sheet.dart';
+import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/ui/shell.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'touch_test.dart' show start, ChapterSource;
+
+class _Mixed extends ChapterSource {
+  static final series = Gallery(source: 'ch', id: 'm', title: 'Mixed', kind: 'series', chapters: [
+    for (var i = 1; i <= 3; i++) ...[
+      Chapter(id: 'en$i', title: 'Chapter $i', number: i.toDouble(), pages: 4, language: 'en', groups: ['Alpha Scans']),
+      Chapter(id: 'es$i', title: 'Capítulo $i', number: i.toDouble(), pages: 4, language: 'es', groups: ['Beta']),
+    ],
+  ]);
+  @override
+  Future<Gallery> detail(Gallery g) async => series;
+}
+
+void main() {
+  for (final (name, size, layout, style) in [
+    ('phone', const Size(412, 915), 'touch', 'material'),
+    ('phone, iOS style', const Size(390, 844), 'touch', 'ios'),
+    ('tablet', const Size(1024, 1366), 'touch', 'material'),
+    ('desktop 640', const Size(640, 800), 'desktop', 'material'),
+    ('desktop 1400', const Size(1400, 900), 'desktop', 'material'),
+  ]) {
+    testWidgets("a series' chapters filter by language from its page ($name)", (t) async {
+      await start(t, size: size);
+      app.settings
+        ..set('ui.layout', layout)
+        ..set('ui.style', style);
+      app.sources['ch'] = _Mixed();
+      await t.pumpWidget(const ReaderApp());
+      await t.pump();
+      nav.go('search');
+      await t.pumpAndSettle();
+      nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_Mixed.series)));
+      await t.pumpAndSettle();
+      Future<void> show(Finder f) => t.scrollUntilVisible(f, 200, scrollable: find.byType(Scrollable).at(find.byType(Scrollable).evaluate().length > 1 ? 1 : 0));
+
+      await show(find.text('Chapters (6)'));
+      await t.tap(find.byTooltip('Filter chapters'));
+      await t.pumpAndSettle();
+      expect(find.byType(ChapterFilterPanel), findsOneWidget);
+      expect(find.text('Showing all 6'), findsOneWidget);
+      Future<void> inPanel(Finder f) async {
+        await t.scrollUntilVisible(f, 100,
+            scrollable: find.descendant(of: find.byType(ChapterFilterPanel), matching: find.byType(Scrollable)).first);
+        await t.ensureVisible(f);
+        await t.pumpAndSettle();
+      }
+      await inPanel(find.text('Spanish'));
+      final spanish = find.ancestor(of: find.text('Spanish'), matching: find.byType(Row)).first;
+      await t.tap(find.descendant(of: spanish, matching: find.byType(Switch)));
+      await t.pumpAndSettle();
+      expect(find.text('Showing 3 of 6'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      // Tapping a language's name shows only it; again, every language.
+      await inPanel(find.text('Spanish'));
+      await t.tap(find.text('Spanish'));
+      await t.pumpAndSettle();
+      expect(app.settings.chapterFilterFor(_Mixed.series.key).languages, {'es'});
+      await t.tap(find.text('Spanish'));
+      await t.pumpAndSettle();
+      expect(find.text('Showing all 6'), findsOneWidget);
+      await inPanel(find.text('English'));
+      await t.tap(find.text('English'));
+      await t.pumpAndSettle();
+      expect(find.text('Showing 3 of 6'), findsOneWidget);
+
+      Navigator.of(t.element(find.byType(ChapterFilterPanel))).pop();
+      await t.pumpAndSettle();
+      expect(find.text('Chapters (3 of 6)'), findsOneWidget);
+      expect(find.byTooltip('Filter chapters (on)'), findsOneWidget);
+      expect(find.text('Capítulo 1'), findsNothing);
+      final label = find.byWidgetPredicate((w) =>
+          (w is Text && (w.data ?? '').contains('Download 3 chapters')) || (w is Tooltip && w.message == 'Download 3 chapters'));
+      expect(label, findsWidgets, reason: 'only what is shown');
+
+      // Hiding the last group too leaves nothing, and says how to get them back.
+      app.settings.setChapterFilter(_Mixed.series.key, app.settings.chapterFilterFor(_Mixed.series.key).copyWith(hiddenGroups: {'Alpha Scans'}));
+      await t.pumpAndSettle();
+      await show(find.text('No chapters match the filter'));
+      await t.tap(find.text('Show all'));
+      await t.pumpAndSettle();
+      await show(find.text('Chapters (6)'));
+      expect(app.settings.hasChapterFilter(_Mixed.series.key), isFalse);
+    });
+  }
+}

@@ -161,7 +161,7 @@ class ExtensionSource extends Source {
     // A chapter keeps being that chapter, with the series' newest details.
     if (g.chapter.isEmpty) return d;
     final c = d.chapters.where((c) => c.id == g.chapter).firstOrNull ?? g.asChapter;
-    return d.chapterOf(c.pages > 0 ? c : Chapter(id: c.id, title: c.title, number: c.number, posted: c.posted, pages: g.pages));
+    return d.chapterOf(c.pages > 0 ? c : c.withPages(g.pages));
   }
 
   Future<Set<String>> get _methodSet => _methods ??= ext.methods().catchError((Object e) {

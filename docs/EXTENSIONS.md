@@ -84,7 +84,7 @@ Everything Hon shows is an item:
   description: '…',
   favorite: true,               // in the signed-in user's favorites
   blacklisted: false,           // hidden by the user's own blacklist on the site
-  chapters: [{ id: 'c1', title: 'Chapter 1', number: 1, posted: …, pages: 20 }],
+  chapters: [{ id: 'c1', title: 'Chapter 1', number: 1, posted: …, pages: 20, language: 'en', groups: ['Some Scans'] }],
 }
 ```
 
@@ -106,6 +106,9 @@ or blurs it only if the user chose that (Settings › Blacklist behavior).
 - A chapter's `id` is stable and unique within its series; `title` can be empty (Hon shows
   "Chapter 4" from `number`, or the position). Give `number` when the site has one: Hon sorts
   by it and names download folders with it. Decimals like `12.5` are fine.
+- When a site lists the same chapter in several languages or from several groups, give each
+  one's `language` (a code like `en`, `pt-br`) and `groups` (scanlators) instead of putting them
+  in `title`: Hon shows them under the title, and people filter a series' chapters by them.
 - Hon asks for a chapter's pages with `page({ id, chapter, index })` and `pages({ id, chapter })`,
   where `id` is the series and `chapter` the chapter's id. Give each chapter's `pages`, or
   implement `pages()` so Hon can count them.

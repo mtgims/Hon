@@ -9,23 +9,13 @@ import 'package:path/path.dart' as p;
 
 import 'models.dart';
 import 'naming.dart';
+import 'generation.dart';
 
 const imageExts = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'};
 bool isImage(String path) => imageExts.contains(p.extension(path).toLowerCase());
 
 /// A series folder's cover image (cover.jpg, cover.png...), not a page.
 bool isSeriesArt(String path) => isImage(path) && p.basenameWithoutExtension(path).toLowerCase() == 'cover';
-
-/// Counts notifications, so work derived from a notifier can be reused until the next one.
-mixin Generation on ChangeNotifier {
-  int generation = 0;
-
-  @override
-  void notifyListeners() {
-    generation++;
-    super.notifyListeners();
-  }
-}
 
 class LibraryItem {
   final Gallery gallery;

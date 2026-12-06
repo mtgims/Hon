@@ -165,6 +165,11 @@ Gallery itemToGallery(Object? raw, String source) {
             number: (c['number'] as num?)?.toDouble(),
             posted: _date(c['posted']),
             pages: (c['pages'] as num?)?.toInt() ?? 0,
+            language: _s(c['language']).trim().toLowerCase(),
+            groups: [
+              for (final g in _list(c['groups']))
+                if (g is String && g.trim().isNotEmpty) g.trim(),
+            ],
           ),
     ],
   );

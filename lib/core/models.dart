@@ -28,7 +28,12 @@ class Chapter {
   final double? number;
   final DateTime? posted;
   final int pages; // 0 = not known until it is opened
-  const Chapter({required this.id, required this.title, this.number, this.posted, this.pages = 0});
+  final String language; // a code like "en"; empty when the site doesn't say
+  final List<String> groups; // who translated or uploaded it (scanlators)
+  const Chapter({required this.id, required this.title, this.number, this.posted, this.pages = 0, this.language = '', this.groups = const []});
+
+  Chapter withPages(int pages) =>
+      Chapter(id: id, title: title, number: number, posted: posted, pages: pages, language: language, groups: groups);
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -36,6 +41,8 @@ class Chapter {
         if (number != null) 'number': number,
         if (posted != null) 'posted': posted!.toIso8601String(),
         if (pages > 0) 'pages': pages,
+        if (language.isNotEmpty) 'language': language,
+        if (groups.isNotEmpty) 'groups': groups,
       };
 
   static Chapter? fromJson(Object? j) {
@@ -46,6 +53,8 @@ class Chapter {
       number: (j['number'] as num?)?.toDouble(),
       posted: j['posted'] == null ? null : DateTime.tryParse('${j['posted']}'),
       pages: (j['pages'] as num?)?.toInt() ?? 0,
+      language: j['language'] is String ? j['language'] as String : '',
+      groups: [for (final g in j['groups'] is List ? j['groups'] as List : const []) if (g is String) g],
     );
   }
 

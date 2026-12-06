@@ -185,6 +185,25 @@ void main() {
       expect(() => itemToGallery({'title': 'no id'}, 'a.b'), throwsFormatException);
     });
 
+    test("a chapter's language and groups are kept, and saved with the series", () {
+      final g = itemToGallery({
+        'id': 's', 'title': 'S', 'kind': 'series',
+        'chapters': [
+          {'id': 'a', 'title': 'Chapter 1', 'number': 1, 'language': ' PT-BR ', 'groups': ['Some Scans', ' ', 4, 'Other']},
+          {'id': 'b', 'title': 'Chapter 1', 'number': 1},
+        ],
+      }, 'a.b');
+      final a = g.chapters.first;
+      expect(a.language, 'pt-br');
+      expect(a.groups, ['Some Scans', 'Other']);
+      expect(g.chapters.last.language, '');
+      expect(g.chapters.last.groups, isEmpty);
+      final back = Gallery.fromJson(g.toJson()).chapters.first;
+      expect(back.language, 'pt-br');
+      expect(back.groups, ['Some Scans', 'Other']);
+      expect(a.withPages(9).groups, ['Some Scans', 'Other']);
+    });
+
     test('links', () {
       final l = LinkPatterns({
         'links': [{'match': r'example\.com/g/(\d+)/(\w+)', 'id': r'$1/$2'}],
