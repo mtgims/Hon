@@ -313,7 +313,7 @@ class _LargeTitleState extends State<_LargeTitle> {
                 curve: Curves.easeOut,
                 alignment: Alignment.bottomLeft,
                 heightFactor: _small ? 0 : 1,
-                child: _Measured((h) => _titleHeight = h, largeTitle(context, widget.title, widget.subtitle)),
+                child: Measured((h) => _titleHeight = h, largeTitle(context, widget.title, widget.subtitle)),
               ),
             ),
           if (widget.toolbar != null)
@@ -1376,8 +1376,10 @@ bool onScreen(BuildContext? c) => c != null && c.mounted && TickerMode.valuesOf(
 final _barHeights = <_HidingBarState, double>{};
 
 /// What all the hiding bars give a page when they're gone, and what they give it now.
-double get _barsGained => _barHeights.values.fold(0.0, (a, b) => a + b);
+// A bar floating over the page gives it no room as it folds.
+double get _barsGained => _barHeights.entries.where((e) => !e.key.widget.overlay).fold(0.0, (a, e) => a + e.value);
 double get _barsGiven => _barHeights.entries
+    .where((e) => !e.key.widget.overlay)
     .fold(0.0, (a, e) => a + e.value * (e.key.widget.top ? (barsShown.hidden > 0 ? 1 : 0) : barsShown.hidden));
 
 var _userScrolling = false;
@@ -1415,7 +1417,10 @@ bool barsFollowScroll(ScrollNotification n) {
 class HidingBar extends StatefulWidget {
   final Widget child;
   final bool top;
-  const HidingBar({super.key, required this.child, this.top = false});
+
+  /// Floats over the page instead of taking room from it (the iOS tab bar).
+  final bool overlay;
+  const HidingBar({super.key, required this.child, this.top = false, this.overlay = false});
   @override
   State<HidingBar> createState() => _HidingBarState();
 }
@@ -1459,7 +1464,7 @@ class _HidingBarState extends State<HidingBar> {
           ),
         );
       },
-      child: _Measured((h) {
+      child: Measured((h) {
         _height = h;
         if (mounted && TickerMode.valuesOf(context).enabled) _barHeights[this] = h;
       }, widget.child),
@@ -1467,19 +1472,38 @@ class _HidingBarState extends State<HidingBar> {
   }
 }
 
-/// How much of the screen's bottom inset (Android's gesture pill, the iPhone's home indicator)
-/// the bottom bar leaves uncovered as it folds away. A page under the bar gets no bottom inset
-/// of its own, since the bar was meant to cover it.
+/// How far up from the bottom of a page something floating there must sit: the screen's
+/// bottom inset (Android's gesture pill, the iPhone's home indicator) that the bottom bar
+/// leaves uncovered as it folds away, or all of a bar that floats over the page. A page under
+/// the bar gets no bottom inset of its own, since the bar was meant to cover it.
 double get uncoveredBottom {
   final hide = app.settings.b('ui.hideBars') ? barsShown.hidden : 0.0;
-  var inset = 0.0, shown = 0.0;
+  var inset = 0.0, shown = 0.0, over = 0.0;
   for (final MapEntry(key: bar, value: height) in _barHeights.entries) {
     if (bar.widget.top) continue;
     inset = math.max(inset, bar.inset);
-    shown += height * (1 - hide);
+    if (bar.widget.overlay) {
+      over += height * (1 - hide);
+    } else {
+      shown += height * (1 - hide);
+    }
   }
-  return math.max(0.0, inset - shown);
+  return math.max(0.0, inset - shown - over) + over;
 }
+
+/// The height of a bar floating over the bottom of the page (the iOS tab bar), which a page's
+/// list leaves free at its end so its last rows can scroll out from under it. It stays the
+/// same while the bar folds, so lists don't change length as it goes.
+class BarRoom extends InheritedWidget {
+  final double height;
+  const BarRoom({super.key, required this.height, required super.child});
+  static double of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<BarRoom>()?.height ?? 0;
+  @override
+  bool updateShouldNotify(BarRoom old) => old.height != height;
+}
+
+/// [e] with [BarRoom] added at the bottom.
+EdgeInsets withBarRoom(BuildContext c, EdgeInsets e) => e.copyWith(bottom: e.bottom + BarRoom.of(c));
 
 /// Pads [child] by [uncoveredBottom], following the bar as it folds: for buttons that float
 /// at the bottom of a page.
@@ -1501,18 +1525,18 @@ class UncoveredBottom extends StatelessWidget {
 }
 
 /// Reports its child's laid-out height, which stays whole while the bar is folded away.
-class _Measured extends SingleChildRenderObjectWidget {
+class Measured extends SingleChildRenderObjectWidget {
   final void Function(double) onHeight;
-  const _Measured(this.onHeight, Widget child) : super(child: child);
+  const Measured(this.onHeight, Widget child, {super.key}) : super(child: child);
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderMeasured(onHeight);
+  RenderObject createRenderObject(BuildContext context) => RenderMeasured(onHeight);
   @override
-  void updateRenderObject(BuildContext context, _RenderMeasured r) => r.onHeight = onHeight;
+  void updateRenderObject(BuildContext context, RenderMeasured renderObject) => renderObject.onHeight = onHeight;
 }
 
-class _RenderMeasured extends RenderProxyBox {
+class RenderMeasured extends RenderProxyBox {
   void Function(double) onHeight;
-  _RenderMeasured(this.onHeight);
+  RenderMeasured(this.onHeight);
   @override
   void performLayout() {
     super.performLayout();

@@ -1,0 +1,175 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/core/blacklist.dart';
+import 'package:hon/core/downloads.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/main.dart';
+import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/ui/shell.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+
+import 'favorites_test.dart' show start;
+import 'short_pages_test.dart' show mainList, open, pages;
+import 'touch_test.dart' show ChapterSource;
+
+class _LongSeries extends ChapterSource {
+  static final series = Gallery(source: 'ch', id: 'long', title: 'Long', kind: 'series', tags: [
+    for (var i = 0; i < 150; i++) Tag.parse('tag:tag $i'),
+  ], chapters: [
+    for (var i = 1; i <= 3000; i++) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 4),
+  ]);
+  @override
+  Future<Gallery> detail(Gallery g) async => series;
+}
+
+// The iOS tab bar floats: pages go on under it, and each list ends clear of it.
+
+double _top(BuildContext e) => (e.findRenderObject()! as RenderBox).localToGlobal(Offset.zero).dy;
+
+double _bottom(BuildContext e) {
+  final b = e.findRenderObject()! as RenderBox;
+  return b.localToGlobal(Offset(0, b.size.height)).dy;
+}
+
+void main() {
+  testWidgets('iPhone: pages run under the floating bar, and their ends scroll clear of it', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+    t.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+    t.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+    app.settings.nav = ['home', 'library', 'downloads', 'history', 'blacklist', 'settings'];
+    await t.runAsync(() async {
+      for (var i = 0; i < 30; i++) {
+        final d = await Directory(p.join(app.library.root(), 'Saved $i')).create(recursive: true);
+        await File(p.join(d.path, '1.png')).writeAsBytes([0x89, 0x50, 0x4E, 0x47]);
+      }
+      await app.library.scan();
+    });
+    for (var i = 0; i < 30; i++) {
+      final g = Gallery(source: 'none', id: '$i', title: 'Item $i', pages: 3);
+      app.downloads.tasks.add(DlTask(g, DlStatus.paused));
+      app.history.record(g, 1);
+    }
+    app.settings.rules = [for (var i = 0; i < 30; i++) BlRule(pattern: 'tag $i')];
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+
+    final bar = find.byWidgetPredicate((w) => w is HidingBar && !w.top);
+    final hidden = <String>[];
+    for (final page in pages) {
+      await open(page);
+      await t.pumpAndSettle();
+      showBars();
+      await t.pumpAndSettle();
+      expect(bar, findsOneWidget, reason: page);
+      final pill = t.getRect(bar).top + 6;
+      final pos = mainList(t);
+      if (pos == null) continue;
+      final list = (pos.context as ScrollableState).context;
+      expect(_bottom(list), 844, reason: '$page goes on under the bar');
+      pos.jumpTo(pos.maxScrollExtent);
+      await t.pumpAndSettle();
+      showBars();
+      await t.pumpAndSettle();
+      var end = 0.0;
+      void visit(Element e) {
+        if (e.widget is RichText) end = end > _bottom(e) ? end : _bottom(e);
+        e.visitChildren(visit);
+      }
+      list.visitChildElements(visit);
+      if (end > pill) hidden.add('$page: text to $end, pill from $pill');
+      expect(t.takeException(), isNull, reason: page);
+    }
+    expect(hidden, isEmpty);
+
+    // A floating button sits over the bar, and comes down with it as it folds.
+    await open('blacklist');
+    await t.pumpAndSettle();
+    showBars();
+    await t.pumpAndSettle();
+    final fab = find.widgetWithIcon(FloatingActionButton, Icons.add);
+    expect(t.getRect(fab).bottom, lessThanOrEqualTo(t.getRect(bar).top + 6));
+    final shown = t.getRect(fab).bottom;
+    await t.dragFrom(const Offset(195, 500), const Offset(0, -300));
+    await t.pumpAndSettle();
+    expect(t.getRect(fab).bottom, greaterThan(shown), reason: 'follows the bar down');
+    expect(t.getRect(fab).bottom, lessThanOrEqualTo(844 - 34), reason: 'clear of the home indicator');
+  });
+
+  // ONE PIECE (12k chapters) lagged at its end: the room left under the list followed the
+  // floating buttons, which rise and fall with the bar, so the whole list was laid out again
+  // on every frame of the fold.
+  testWidgets("iPhone: a long series keeps its length while the bar folds, and its end clears the buttons", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+    t.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+    t.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+    app.sources['ch'] = _LongSeries();
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    nav.go('search');
+    await t.pumpAndSettle();
+    nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_LongSeries.series)));
+    await t.pumpAndSettle();
+    final pos = mainList(t)!;
+    pos.jumpTo(pos.maxScrollExtent);
+    await t.pumpAndSettle();
+    showBars();
+    await t.pumpAndSettle();
+    final length = pos.maxScrollExtent;
+    final lengths = <double>{};
+    final g = await t.startGesture(const Offset(195, 500));
+    for (var i = 0; i < 12; i++) {
+      await g.moveBy(const Offset(0, 12));
+      await t.pump(const Duration(milliseconds: 16));
+      lengths.add(pos.maxScrollExtent);
+    }
+    for (var i = 0; i < 24; i++) {
+      await g.moveBy(const Offset(0, -12));
+      await t.pump(const Duration(milliseconds: 16));
+      lengths.add(pos.maxScrollExtent);
+    }
+    await g.up();
+    await t.pumpAndSettle();
+    expect(lengths, {length}, reason: 'the list kept its length while the bar folded');
+
+    pos.jumpTo(pos.maxScrollExtent);
+    showBars();
+    await t.pumpAndSettle();
+    var end = 0.0;
+    void visit(Element e) {
+      if (e.widget is RichText) end = end > _bottom(e) ? end : _bottom(e);
+      e.visitChildren(visit);
+    }
+    (pos.context as ScrollableState).context.visitChildElements(visit);
+    final buttons = find.byWidgetPredicate((w) => w is Measured).evaluate().map((e) => _top(e)).reduce((a, b) => a < b ? a : b);
+    expect(end, lessThanOrEqualTo(buttons), reason: 'the last chapter scrolls clear of the floating buttons');
+  });
+
+  // Scrolling through ONE PIECE's hundreds of tags lagged (25-36 ms frames on the owner's phone):
+  // the whole block was painted again on every frame. Chips keep their own layer, as list rows do.
+  testWidgets('tag chips keep their painting while a series page scrolls', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+    app.sources['ch'] = _LongSeries();
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    nav.go('search');
+    await t.pumpAndSettle();
+    nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_LongSeries.series)));
+    await t.pumpAndSettle();
+    final pos = mainList(t)!;
+    pos.jumpTo(pos.maxScrollExtent);
+    await t.pumpAndSettle();
+    final chips = find.byType(TagChip);
+    expect(chips, findsWidgets);
+    for (final e in chips.evaluate()) {
+      RenderObject? r = e.findRenderObject();
+      while (r != null && !r.isRepaintBoundary) {
+        r = r.parent;
+      }
+      expect((r! as RenderBox).size, (e.findRenderObject()! as RenderBox).size, reason: 'its own layer, not the whole page');
+    }
+  });
+}

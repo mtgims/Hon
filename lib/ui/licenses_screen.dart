@@ -87,7 +87,7 @@ class _LicensesPageState extends State<LicensesPage> {
               body: shown.isEmpty
                   ? const _NoMatch()
                   : ListView.builder(
-                      padding: EdgeInsets.all(desk ? 28 : 16),
+                      padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)),
                       itemCount: shown.length,
                       itemBuilder: (context, i) => CardPiece(
                         first: i == 0,
@@ -123,7 +123,7 @@ class _LicensesPageState extends State<LicensesPage> {
                       child: shown.isEmpty
                           ? const _NoMatch()
                           : ListView.builder(
-                              padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
+                              padding: withBarRoom(context, const EdgeInsets.fromLTRB(8, 8, 8, 16)),
                               itemCount: shown.length,
                               itemBuilder: (_, i) => SideItem(
                                 label: shown[i].name,
@@ -210,7 +210,7 @@ class _LicenseText extends StatelessWidget {
     }
     return SelectionArea(
       child: ListView.builder(
-        padding: padding,
+        padding: withBarRoom(context, padding),
         itemCount: items.length,
         itemBuilder: (_, i) => Align(
           alignment: Alignment.topLeft,

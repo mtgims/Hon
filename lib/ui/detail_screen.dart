@@ -27,6 +27,9 @@ class DetailScreen extends StatefulWidget {
 }
 
 class _DetailScreenState extends State<DetailScreen> {
+  /// The floating buttons' own height, without the room under them that changes as the
+  /// shell's bar folds: the list's end room comes from it, so the list keeps its length.
+  double _barHeight = 0;
   late Gallery g = widget.gallery;
   late LibraryItem? _given = widget.item;
   String? error;
@@ -314,9 +317,10 @@ class _DetailScreenState extends State<DetailScreen> {
         const SizedBox(width: 4),
       ],
     );
-    Widget scroller(List<Widget> head, EdgeInsets padding, {required double maxWidth, bool center = true}) => RefreshIndicator(
+    Widget scroller(List<Widget> head, EdgeInsets padding, {required double maxWidth, bool center = true, bool floating = false}) => RefreshIndicator(
           onRefresh: _load,
-          child: info(head, padding: padding, maxWidth: maxWidth, center: center, controller: _scroll, physics: const AlwaysScrollableScrollPhysics()),
+          child: info(head,
+              padding: padding, maxWidth: maxWidth, center: center, floating: floating, controller: _scroll, physics: const AlwaysScrollableScrollPhysics()),
         );
 
     return WidthBuilder(builder: (context, width) {
@@ -332,7 +336,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 width: side,
                 child: LayoutBuilder(
                   builder: (context, column) => SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(20, 4, 8, 20),
+                    padding: withBarRoom(context, const EdgeInsets.fromLTRB(20, 4, 8, 20)),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Center(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: column.maxHeight * .58), child: cover)),
                       const SizedBox(height: 16),
@@ -367,7 +371,9 @@ class _DetailScreenState extends State<DetailScreen> {
                       heightFactor: 1,
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 792),
-                        child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: bar()),
+                        child: Measured((h) {
+                          if (h != _barHeight) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _barHeight = h) : null);
+                        }, Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: bar())),
                       ),
                     ),
                   ),
@@ -394,6 +400,7 @@ class _DetailScreenState extends State<DetailScreen> {
           ],
           const EdgeInsets.fromLTRB(16, 4, 16, 16),
           maxWidth: 760,
+          floating: below,
         )),
       );
     });
@@ -467,7 +474,11 @@ class _DetailScreenState extends State<DetailScreen> {
     }
     const labels = {'artist': 'Artist', 'group': 'Circle', 'parody': 'Parody', 'character': 'Characters', 'language': 'Language', 'category': 'Category', 'female': 'Female', 'male': 'Male', 'mixed': 'Mixed', 'other': 'Other', 'tag': 'Tags'};
 
-    Widget chips(List<Tag> l) => Wrap(spacing: desk ? 6 : 8, runSpacing: desk ? 6 : 8, children: [for (final t in l) TagChip(t, g.source)]);
+    // Each chip keeps its own painting while the page scrolls, as list rows do: a series' hundreds
+    // of tags drawn again on every frame made its end lag (one layer for all of them was too big
+    // for the phone and stayed blank).
+    Widget chips(List<Tag> l) =>
+        Wrap(spacing: desk ? 6 : 8, runSpacing: desk ? 6 : 8, children: [for (final t in l) RepaintBoundary(child: TagChip(t, g.source))]);
     final above = !desk && app.settings.s('detail.tagLabels') == 'above';
     final infoTop = <Widget>[
       if (desk) SelectableText(displayTitle(g), style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.25)),
@@ -530,11 +541,13 @@ class _DetailScreenState extends State<DetailScreen> {
 
     // Slivers, so a series' chapters are only built as they scroll into view.
     Widget info(List<Widget> head, {required EdgeInsets padding, double maxWidth = double.infinity, bool center = true,
-            ScrollController? controller, ScrollPhysics? physics}) =>
+            bool floating = false, ScrollController? controller, ScrollPhysics? physics}) =>
         WidthBuilder(builder: (context, width) {
           final spare = width.isFinite ? max(0.0, width - padding.horizontal - maxWidth) : 0.0;
-          // Room to scroll the end out from under the floating buttons.
-          final under = MediaQuery.paddingOf(context).bottom;
+          // Room to scroll the end out from under the floating buttons and the shell's bar. It
+          // doesn't follow the bar as it folds: a 12k-chapter list relaid out on every frame lagged.
+          final room = max(BarRoom.of(context), MediaQueryData.fromView(View.of(context)).viewPadding.bottom);
+          final under = floating ? _barHeight + room : BarRoom.of(context);
           return CustomScrollView(controller: controller, physics: physics, slivers: [
             SliverPadding(
               padding: padding.copyWith(
@@ -650,9 +663,10 @@ class TagChip extends StatelessWidget {
       message: listed ? '${tag.key}: in your blacklist (${v.action!.name})' : tag.key,
       child: Material(
         color: listed ? p.s.errorContainer : strong ? p.s.secondaryContainer : p.raised,
+        // Rounded without clipping: a clip per chip, hundreds on a long series, made scrolling lag.
         borderRadius: BorderRadius.circular(6),
-        clipBehavior: Clip.antiAlias,
         child: InkWell(
+          borderRadius: BorderRadius.circular(6),
           onTap: app.settings.s('detail.tagTap') == 'menu'
               ? () => showTagMenu(context, tag, source)
               : app.sources.containsKey(source) ? () => openSearch(context, source, include: [tag.key]) : null,
@@ -719,4 +733,4 @@ class _AboutState extends State<_About> {
 }
 
 typedef _Content = Widget Function(List<Widget> head,
-    {required EdgeInsets padding, double maxWidth, bool center, ScrollController? controller, ScrollPhysics? physics});
+    {required EdgeInsets padding, double maxWidth, bool center, bool floating, ScrollController? controller, ScrollPhysics? physics});

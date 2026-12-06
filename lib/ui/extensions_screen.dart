@@ -825,7 +825,7 @@ class _Readable extends StatelessWidget {
   Widget build(BuildContext context) => WidthBuilder(builder: (context, width) {
         final pad = desk ? 28.0 : 16.0;
         final side = ((width - 900) / 2).clamp(pad, double.infinity);
-        return ListView(padding: EdgeInsets.fromLTRB(side, pad, side, pad), children: children);
+        return ListView(padding: withBarRoom(context, EdgeInsets.fromLTRB(side, pad, side, pad)), children: children);
       });
 }
 

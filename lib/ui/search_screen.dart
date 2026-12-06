@@ -425,7 +425,7 @@ class _SearchScreenState extends State<SearchScreen> {
     ];
     return Material(
       color: p.page,
-      child: ListView(padding: const EdgeInsets.only(bottom: 24), keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: [
+      child: ListView(padding: withBarRoom(context, const EdgeInsets.only(bottom: 24)), keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: [
         ListTile(
             leading: const Icon(Icons.search),
             title: Text('Search "$v"', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -470,7 +470,7 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
         Expanded(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            padding: withBarRoom(context, const EdgeInsets.fromLTRB(16, 4, 16, 16)),
             child: QueryForm(tab, key: ValueKey(formGen), showText: false, showSource: false, onChanged: _changed),
           ),
         ),
@@ -507,7 +507,7 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
         );
     return SingleChildScrollView(
-      padding: EdgeInsets.all(isDesktop(context) ? 24 : 16),
+      padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 24 : 16)),
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(

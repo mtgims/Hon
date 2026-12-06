@@ -331,12 +331,24 @@ class _ShellState extends State<Shell> {
       );
     }
     if (iosStyle(context)) {
-      return Scaffold(
-        body: NotificationListener<ScrollNotification>(
+      // Pages go on under the floating bar, as on iOS.
+      final body = BarRoom(
+        height: _IosTabBar.heightOf(context),
+        child: NotificationListener<ScrollNotification>(
           onNotification: barsFollowScroll,
           child: _shortPagesShowBars(_body()),
         ),
+      );
+      return Scaffold(
+        extendBody: true,
+        // extendBody would pad the page by the bar's height, changing on every frame as it
+        // folds: lists leave BarRoom at their end instead.
+        body: Builder(builder: (c) {
+          final mq = MediaQuery.of(c);
+          return MediaQuery(data: mq.copyWith(padding: mq.padding.copyWith(bottom: 0)), child: body);
+        }),
         bottomNavigationBar: HidingBar(
+          overlay: true,
           child: ListenableBuilder(
             listenable: Listenable.merge([app.downloads, app.library, app.updates]),
             builder: (context, _) => _IosTabBar(order: order),
@@ -937,6 +949,12 @@ class _IosTabBar extends StatelessWidget {
   final List<String> order;
   const _IosTabBar({required this.order});
 
+  static double _height(BuildContext context, bool flat) => flat ? 44.0 : (app.settings.b('nav.labels') ? 56.0 : 50.0);
+
+  /// Its whole height, from the top of the pill to the bottom of the screen.
+  static double heightOf(BuildContext context) =>
+      6 + _height(context, MediaQuery.sizeOf(context).height < 500) + math.max(8.0, MediaQuery.paddingOf(context).bottom);
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
@@ -954,7 +972,7 @@ class _IosTabBar extends StatelessWidget {
           return flat ? 22 + 6 + w + 26 : math.max(w + 18, 62);
         }
 
-        final height = flat ? 44.0 : (labels ? 56.0 : 50.0);
+        final height = _height(context, flat);
         final room = box.maxWidth - 28 - 8 - (search ? height + 10 : 0);
         double sum(Iterable<String> l) => l.fold(0, (a, n) => a + width(sections[n]!.$1));
         var bar = tabs;
@@ -1032,7 +1050,7 @@ class _IosTabBar extends StatelessWidget {
         );
 
         return Material(
-          color: p.page,
+          type: MaterialType.transparency,
           child: SafeArea(
             top: false,
             minimum: const EdgeInsets.only(bottom: 8),

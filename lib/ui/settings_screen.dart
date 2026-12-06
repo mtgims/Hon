@@ -401,7 +401,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Widget scroll(Widget w, {bool list = false}) => SingleChildScrollView(
                 key: list ? const PageStorageKey('settings-list') : ValueKey('${settingsCategory.value}${filter.isEmpty}'),
                 controller: list ? _list : null,
-                padding: pad,
+                padding: withBarRoom(context, pad),
                 child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: w)),
               );
           final search = SearchBox('Search settings', width: 600, onChanged: (v) => setState(() => filter = v));
@@ -470,7 +470,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Column(children: [
                     Padding(padding: const EdgeInsets.fromLTRB(12, 14, 12, 4), child: search),
                     Expanded(
-                      child: ListView(controller: _list, padding: const EdgeInsets.fromLTRB(8, 4, 8, 16), children: [
+                      child: ListView(controller: _list, padding: withBarRoom(context, const EdgeInsets.fromLTRB(8, 4, 8, 16)), children: [
                         for (final g in _cats.entries) ...[
                           Padding(
                             padding: EdgeInsets.fromLTRB(desk ? 10 : 14, desk ? 14 : 18, 10, desk ? 4 : 6),

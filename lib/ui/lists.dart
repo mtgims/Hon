@@ -598,7 +598,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             body: l.isEmpty
                 ? Column(children: [?header, const Expanded(child: EmptyState(Icons.download_outlined, 'No downloads here'))])
                 : ListView.separated(
-                    padding: EdgeInsets.only(top: header == null ? edge : 0, bottom: edge),
+                    padding: withBarRoom(context, EdgeInsets.only(top: header == null ? edge : 0, bottom: edge)),
                     itemCount: l.length + off,
                     separatorBuilder: (_, i) => SizedBox(height: i < off ? 0 : 8),
                     itemBuilder: (_, at) {

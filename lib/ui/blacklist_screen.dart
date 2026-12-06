@@ -362,7 +362,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                 ? EmptyState(Icons.filter_alt_off_outlined,
                     'No rules: nothing is filtered.\nAdd one above, or ${isDesktop(context) ? 'right-click' : 'long-press'} any tag.')
                 : SingleChildScrollView(
-                    padding: EdgeInsets.fromLTRB(isDesktop(context) ? 24 : 12, 20, isDesktop(context) ? 24 : 12, 90),
+                    padding: withBarRoom(context, EdgeInsets.fromLTRB(isDesktop(context) ? 24 : 12, 20, isDesktop(context) ? 24 : 12, 90)),
                     child: Align(
                       alignment: Alignment.topLeft,
                       child: ConstrainedBox(

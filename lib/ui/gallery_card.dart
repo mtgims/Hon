@@ -590,6 +590,7 @@ class _GalleryGridState extends State<GalleryGrid> {
             }),
           ),
           if (widget.footer != null) SliverToBoxAdapter(child: widget.footer),
+          SliverToBoxAdapter(child: SizedBox(height: BarRoom.of(context))),
         ],
       ),
     );
