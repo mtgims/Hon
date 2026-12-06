@@ -327,6 +327,8 @@ class _DetailScreenState extends State<DetailScreen> {
       // Tablets: cover and buttons stay put on the left while the details scroll.
       if (style != 'none' && touchColumns(context, width)) {
         final side = (width * .34).clamp(250.0, 380.0);
+        // The cover takes 58 % of the page's height, measured from the column under the app bar.
+        final above = appBar.preferredSize.height + MediaQuery.paddingOf(context).top;
         return Scaffold(
           appBar: appBar,
           body: SafeArea(
@@ -338,7 +340,7 @@ class _DetailScreenState extends State<DetailScreen> {
                   builder: (context, column) => SingleChildScrollView(
                     padding: withBarRoom(context, const EdgeInsets.fromLTRB(20, 4, 8, 20)),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Center(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: column.maxHeight * .58), child: cover)),
+                      Center(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: (column.maxHeight + above) * .58), child: cover)),
                       const SizedBox(height: 16),
                       ?resume,
                       bar(stacked: true),
@@ -501,32 +503,38 @@ class _DetailScreenState extends State<DetailScreen> {
         ),
       if (g.description.isNotEmpty) Section(title: 'About', children: [_About(g.description)]),
     ];
+    final help = app.settings.s('detail.tagTap') == 'menu'
+        ? null
+        : desk ? 'Click to search. Right-click to blacklist.' : 'Tap to search. Long-press for more, including your blacklist.';
+    // A Section built row by row: a series' tags sit below its chapters, and building their
+    // hundred chips up front made opening the page drop frames.
     final infoBottom = <Widget>[
-      if (groups.isNotEmpty)
-        Section(
-          title: 'Tags',
-          help: app.settings.s('detail.tagTap') == 'menu'
-              ? null
-              : desk ? 'Click to search. Right-click to blacklist.' : 'Tap to search. Long-press for more, including your blacklist.',
-          children: [
-            for (final e in groups.entries)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: above
-                    ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(labels[e.key] ?? e.key, style: text.labelMedium?.copyWith(color: p.muted)),
-                        const SizedBox(height: 7),
-                        chips(e.value),
-                      ])
-                    : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        SizedBox(
-                            width: desk ? 110 : 84,
-                            child: Padding(padding: const EdgeInsets.only(top: 5), child: Text(labels[e.key] ?? e.key, style: TextStyle(color: p.muted)))),
-                        Expanded(child: chips(e.value)),
-                      ]),
-              ),
-          ],
-        ),
+      if (groups.isNotEmpty) ...[
+        Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text('Tags', style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+        if (help != null) Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text(help, style: text.bodySmall?.copyWith(color: p.muted))),
+        for (final (i, e) in groups.entries.indexed)
+          SectionRow(
+            first: i == 0,
+            last: i == groups.length - 1,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: above
+                  ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(labels[e.key] ?? e.key, style: text.labelMedium?.copyWith(color: p.muted)),
+                      const SizedBox(height: 7),
+                      chips(e.value),
+                    ])
+                  : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      SizedBox(
+                          width: desk ? 110 : 84,
+                          child: Padding(padding: const EdgeInsets.only(top: 5), child: Text(labels[e.key] ?? e.key, style: TextStyle(color: p.muted)))),
+                      Expanded(child: chips(e.value)),
+                    ]),
+            ),
+          ),
+        const SizedBox(height: 24),
+      ],
       Section(title: 'Information', children: [
         _info(context, 'Source', [src?.name ?? 'Local', if (g.source != 'local') '#${g.shortId}'].join('  ')),
         if (g.pages > 0 && !g.isSeries) _info(context, 'Pages', '${g.pages}'),
@@ -555,7 +563,7 @@ class _DetailScreenState extends State<DetailScreen> {
               sliver: SliverMainAxisGroup(slivers: [
                 SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...head, ...infoTop])),
                 if (g.isSeries) ChapterList(g, selection: _sel),
-                SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: infoBottom)),
+                SliverList.list(children: infoBottom),
               ]),
             ),
           ]);

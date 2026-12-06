@@ -326,7 +326,7 @@ class ChapterList extends StatelessWidget {
               }
               if (i == rows + 1) return const SizedBox(height: 24);
               final first = i == 1, last = i == rows;
-              return _CardRow(
+              return SectionRow(
                 first: first,
                 last: last,
                 child: list.isEmpty && total > 0
@@ -344,43 +344,6 @@ class ChapterList extends StatelessWidget {
           );
         },
       );
-}
-
-/// One row of a [Section]-looking card that is built row by row.
-class _CardRow extends StatelessWidget {
-  final bool first, last;
-  final Widget child;
-  const _CardRow({required this.first, required this.last, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette(context);
-    const r = Radius.circular(10);
-    final radius = BorderRadius.vertical(top: first ? r : Radius.zero, bottom: last ? r : Radius.zero);
-    return ClipRect(
-      child: Stack(children: [
-        // The card's outline, cut to this row: middle rows only show its sides.
-        Positioned(
-          left: 0,
-          right: 0,
-          top: first ? 0 : -12,
-          bottom: last ? 0 : -12,
-          child: DecoratedBox(
-              decoration: ShapeDecoration(color: p.card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: p.side))),
-        ),
-        ClipRRect(
-          borderRadius: radius,
-          child: Material(
-            type: MaterialType.transparency,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (!first) Divider(height: 1, thickness: 1, color: p.border.withValues(alpha: .6)),
-              child,
-            ]),
-          ),
-        ),
-      ]),
-    );
-  }
 }
 
 /// A chapter: its own listener on downloads, so a page downloaded rebuilds only what is on

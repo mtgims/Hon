@@ -569,13 +569,11 @@ class _GalleryGridState extends State<GalleryGrid> {
           if (widget.header != null) SliverToBoxAdapter(child: widget.header),
           SliverPadding(
             padding: EdgeInsets.symmetric(horizontal: edge, vertical: isDesktop(context) ? 16 : edge),
-            sliver: SliverLayoutBuilder(builder: (c, box) {
-              final cols = list
-                  ? (box.crossAxisExtent / 720).floor().clamp(1, 6)
-                  : ((box.crossAxisExtent + gap) / (w + gap)).round().clamp(1, 40);
+            sliver: SliverWidthBuilder(builder: (c, width) {
+              final cols = list ? (width / 720).floor().clamp(1, 6) : ((width + gap) / (w + gap)).round().clamp(1, 40);
               _cols = cols;
-              _inner = box.crossAxisExtent;
-              final cell = (box.crossAxisExtent - gap * (cols - 1)) / cols;
+              _inner = width;
+              final cell = (width - gap * (cols - 1)) / cols;
               return SliverGrid.builder(
                 gridDelegate: _CountedGrid(
                   count: widget.count,

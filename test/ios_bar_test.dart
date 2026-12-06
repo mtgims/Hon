@@ -115,8 +115,11 @@ void main() {
     nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_LongSeries.series)));
     await t.pumpAndSettle();
     final pos = mainList(t)!;
-    pos.jumpTo(pos.maxScrollExtent);
-    await t.pumpAndSettle();
+    for (var last = -1.0; last != pos.maxScrollExtent;) {
+      last = pos.maxScrollExtent;
+      pos.jumpTo(last);
+      await t.pumpAndSettle();
+    }
     showBars();
     await t.pumpAndSettle();
     final length = pos.maxScrollExtent;
@@ -149,6 +152,24 @@ void main() {
     expect(end, lessThanOrEqualTo(buttons), reason: 'the last chapter scrolls clear of the floating buttons');
   });
 
+  // Opening a series dropped frames building its tags, out of sight below the chapters.
+  testWidgets('a series page builds its tags only when they come near', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+    app.sources['ch'] = _LongSeries();
+    await t.pumpWidget(MaterialApp(home: DetailScreen(_LongSeries.series)));
+    await t.pumpAndSettle();
+    expect(find.byType(TagChip, skipOffstage: false), findsNothing);
+    final pos = mainList(t)!;
+    for (var last = -1.0; last != pos.maxScrollExtent;) {
+      last = pos.maxScrollExtent;
+      pos.jumpTo(last);
+      await t.pumpAndSettle();
+    }
+    expect(find.text('Tags'), findsOneWidget);
+    expect(find.byType(TagChip), findsNWidgets(150));
+    await t.pumpWidget(const SizedBox());
+  });
+
   // Scrolling through ONE PIECE's hundreds of tags lagged (25-36 ms frames on the owner's phone):
   // the whole block was painted again on every frame. Chips keep their own layer, as list rows do.
   testWidgets('tag chips keep their painting while a series page scrolls', (t) async {
@@ -161,9 +182,12 @@ void main() {
     nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_LongSeries.series)));
     await t.pumpAndSettle();
     final pos = mainList(t)!;
-    pos.jumpTo(pos.maxScrollExtent);
-    await t.pumpAndSettle();
-    final chips = find.byType(TagChip);
+    for (var last = -1.0; last != pos.maxScrollExtent;) {
+      last = pos.maxScrollExtent;
+      pos.jumpTo(last);
+      await t.pumpAndSettle();
+    }
+    final chips = find.byType(TagChip, skipOffstage: false);
     expect(chips, findsWidgets);
     for (final e in chips.evaluate()) {
       RenderObject? r = e.findRenderObject();

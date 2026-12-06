@@ -35,6 +35,32 @@ void main() {
     }
   });
 
+  // Closing the ⋯ sheet over ONE PIECE dropped frames: the shell rebuilt as its route became
+  // current again, gave each section a new Navigator, and Flutter then rebuilt every page in it.
+  testWidgets('closing a sheet, or changing a setting, leaves the pages under it alone', (t) async {
+    await start(t, size: const Size(412, 915));
+    app.sources['ch'] = ChapterSource();
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    nav.go('search');
+    await t.pumpAndSettle();
+    nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(ChapterSource.series)));
+    await t.pumpAndSettle();
+    var built = 0;
+    debugOnRebuildDirtyWidget = (e, _) => e.widget is DetailScreen ? built++ : null;
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    await t.tap(find.byIcon(Icons.more_vert).last);
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(built, 0, reason: 'the series page under the sheet was built again');
+    // Once for what it depends on (the theme is made again), not once more per route.
+    app.settings.set('grid.gap', 9.0);
+    await t.pumpAndSettle();
+    expect(built, lessThanOrEqualTo(1));
+  });
+
   // Swiping back from a series opened in Search showed a back arrow in Search's bar behind it,
   // as if Search itself could go back.
   testWidgets("back from a series leaves no back arrow in Search's bar", (t) async {

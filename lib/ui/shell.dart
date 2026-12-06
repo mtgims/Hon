@@ -89,6 +89,10 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   final _heroes = {for (final k in sections.keys) k: HeroController()};
   final _bars = {for (final k in sections.keys) k: ShowBarsOnNavigation()};
+  // The same Navigator widget every build: a new one makes Flutter rebuild every page in it
+  // from scratch (Navigator.didUpdateWidget), and the shell rebuilds whenever a sheet or
+  // dialog closes, or a setting changes.
+  final _sections = <String, Widget>{};
   final _searchFocus = FocusNode();
   final _searchText = TextEditingController();
   final _inner = <String>{}; // sections with something to go back to
@@ -199,7 +203,7 @@ class _ShellState extends State<Shell> {
             nav.visited.contains(e.key)
                 ? TickerMode(
                     enabled: e.key == nav.current,
-                    child: NotificationListener<NavigationNotification>(
+                    child: _sections[e.key] ??= NotificationListener<NavigationNotification>(
                       onNotification: (n) {
                         if (_inner.contains(e.key) != n.canHandlePop) {
                           n.canHandlePop ? _inner.add(e.key) : _inner.remove(e.key);
@@ -419,11 +423,19 @@ class _ShellState extends State<Shell> {
 
 Widget _shortPagesShowBars(Widget child) => NotificationListener<ScrollMetricsNotification>(
       onNotification: (n) {
-        if (onScreen(n.context) && n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent <= 0) showBars();
+        if (onScreen(n.context) && n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent <= 0 && !_inVerticalPage(n.context)) showBars();
         return false;
       },
       child: child,
     );
+
+// A scrollable inside a page that scrolls the same way, like a SelectableText's, isn't the page:
+// one built as the page scrolls brought the bars back mid-scroll.
+bool _inVerticalPage(BuildContext c) {
+  final own = Scrollable.maybeOf(c);
+  final outer = own == null ? null : Scrollable.maybeOf(own.context);
+  return outer != null && outer.position.axis == Axis.vertical;
+}
 
 /// Long-press or right-click on a section, wherever navigation shows it.
 List<MenuAct> sectionMenu(String n, List<String> order) {

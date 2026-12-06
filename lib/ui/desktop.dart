@@ -655,6 +655,43 @@ class Section extends StatelessWidget {
   }
 }
 
+/// One row of a [Section]-looking card, for sections built row by row in a sliver list.
+class SectionRow extends StatelessWidget {
+  final bool first, last;
+  final Widget child;
+  const SectionRow({super.key, required this.first, required this.last, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    const r = Radius.circular(10);
+    final radius = BorderRadius.vertical(top: first ? r : Radius.zero, bottom: last ? r : Radius.zero);
+    return ClipRect(
+      child: Stack(children: [
+        // The card's outline, cut to this row: middle rows only show its sides.
+        Positioned(
+          left: 0,
+          right: 0,
+          top: first ? 0 : -12,
+          bottom: last ? 0 : -12,
+          child: DecoratedBox(
+              decoration: ShapeDecoration(color: p.card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: p.side))),
+        ),
+        ClipRRect(
+          borderRadius: radius,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (!first) Divider(height: 1, thickness: 1, color: p.border.withValues(alpha: .6)),
+              child,
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
 /// Label and help on the left, control on the right (below when narrow).
 class FieldRow extends StatelessWidget {
   final String title, help;
@@ -1308,6 +1345,15 @@ class WidthBuilder extends StatelessWidget {
   const WidthBuilder({super.key, required this.builder});
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (_, box) => _ByWidth(box.maxWidth, builder));
+}
+
+/// [WidthBuilder] for slivers: a SliverLayoutBuilder runs on every scroll frame, since the
+/// scroll offset is part of its constraints.
+class SliverWidthBuilder extends StatelessWidget {
+  final Widget Function(BuildContext context, double width) builder;
+  const SliverWidthBuilder({super.key, required this.builder});
+  @override
+  Widget build(BuildContext context) => SliverLayoutBuilder(builder: (_, box) => _ByWidth(box.crossAxisExtent, builder));
 }
 
 class _ByWidth extends StatefulWidget {

@@ -586,6 +586,30 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('scrolling a grid builds only the covers that come into view', (t) async {
+    await start(t);
+    final built = <int>[];
+    await t.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: GalleryGrid(200, (i) {
+      built.add(i);
+      return Container(color: const Color(0xff808080), child: Text('$i'));
+    }))));
+    await t.pumpAndSettle();
+    final first = built.toSet();
+    built.clear();
+    // A few pixels: nothing new comes into view (a cached row covers it).
+    final drag = await t.startGesture(const Offset(180, 500));
+    for (var i = 0; i < 5; i++) {
+      await drag.moveBy(const Offset(0, -4));
+      await t.pump();
+    }
+    await drag.up();
+    await t.pumpAndSettle();
+    expect(built.where(first.contains), isEmpty, reason: 'covers already built were built again');
+    await t.pumpWidget(const SizedBox());
+  });
+
   group('tablet', () {
     Future<void> resize(WidgetTester t, Size size) async {
       t.view.physicalSize = size;
@@ -601,6 +625,12 @@ void main() {
       await t.pumpAndSettle();
       expect(readWidth(t), lessThan(400));
       expect(t.widget<Scaffold>(find.byType(Scaffold)).bottomNavigationBar, isNull);
+      // The cover may take 58 % of the page, app bar and status bar included.
+      t.view.padding = const FakeViewPadding(top: 24);
+      await t.pumpAndSettle();
+      final caps = t.widgetList<ConstrainedBox>(find.byType(ConstrainedBox)).map((c) => c.constraints.maxHeight);
+      expect(caps, contains(closeTo(820 * .58, .01)));
+      t.view.resetPadding();
       await resize(t, const Size(820, 1180));
       expect(readWidth(t), lessThan(400));
       // A phone keeps the bar at the bottom.
