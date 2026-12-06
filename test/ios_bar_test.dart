@@ -89,6 +89,7 @@ void main() {
     // A floating button sits over the bar, and comes down with it as it folds.
     await open('blacklist');
     await t.pumpAndSettle();
+    mainList(t)!.jumpTo(0); // left at its end above, where the bar stays
     showBars();
     await t.pumpAndSettle();
     final fab = find.widgetWithIcon(FloatingActionButton, Icons.add);

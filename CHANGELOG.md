@@ -92,6 +92,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 ### Fixed
 - Android: browser checks can pass out of sight. The hidden page was never drawn, so Cloudflare's check never finished there and always came back to you.
+- Phones: on a page only a little taller than the screen (Browse with a few sources), scrolling down left the bottom bar half folded, its icons over the gesture bar, until the finger lifted. The bar now stays up on such pages and folds only where the page scrolls far enough to hide all of it.
 - Android's back swipe from a series' chapter returns to the series' page again, instead of to the Library (or wherever the series was opened).
 - Downloads › Cancel all (and removing a single download) stops at once: a chapter still waiting on its site no longer goes on to create its series folder afterwards, so a series you deleted right after cancelling stays deleted, and a page that arrives after the cancel isn't saved.
 - The bottom bar folds away while scrolling again after reading: coming back from the reader (or anything else that covered the whole app) left it standing until another list was scrolled.

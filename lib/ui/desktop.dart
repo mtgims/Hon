@@ -1682,13 +1682,19 @@ bool barsFollowScroll(ScrollNotification n) {
         barsShown.follow(0);
       } else if (m.pixels > m.maxScrollExtent && scrollDelta < 0) {
         // Springing back from past the end isn't scrolling up.
-      } else if (scrollDelta < 0 || m.maxScrollExtent + _barsGiven > _barsGained) {
+      } else if (scrollDelta < 0 || _canFold(m, scrollDelta, bottom)) {
         barsShown.follow(barsShown.hidden + scrollDelta / bottom);
       }
     default:
   }
   return false;
 }
+
+/// Whether the list still scrolls far enough, once the bars are gone, to fold what's left of
+/// them. Each pixel folded also lengthens the view, so a page with less than twice the bar to
+/// scroll ran out with the bar half folded under the finger.
+bool _canFold(ScrollMetrics m, double delta, double bottom) =>
+    m.maxScrollExtent + _barsGiven - _barsGained - (m.pixels - delta) >= (1 - barsShown.hidden) * bottom - .5;
 
 /// Slides [child] out of the layout while the bars are hidden.
 class HidingBar extends StatefulWidget {
