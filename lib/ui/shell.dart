@@ -145,6 +145,7 @@ class _ShellState extends State<Shell> {
       ..add(nav.current);
     nav.trail.clear();
     barsShown.value = true;
+    restoreLibraryTab();
     HardwareKeyboard.instance.addHandler(_key);
     WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? checkWhatsNew(context) : null);
     app.updates.addListener(_notices.call);

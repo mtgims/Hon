@@ -494,7 +494,8 @@ class GalleryGrid extends StatefulWidget {
   final Widget? footer;
   final ScrollController? controller;
   final Widget? header; // scrolls with the covers (a page's toolbar on touch screens)
-  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller, this.header});
+  final Clip clip;
+  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller, this.header, this.clip = Clip.hardEdge});
   @override
   State<GalleryGrid> createState() => _GalleryGridState();
 }
@@ -580,6 +581,7 @@ class _GalleryGridState extends State<GalleryGrid> {
       },
       child: CustomScrollView(
         controller: _scroll,
+        clipBehavior: widget.clip,
         // Ctrl + wheel and pinching resize covers instead of scrolling.
         physics: _pinching ? const NeverScrollableScrollPhysics() : const _NoCtrlScroll(),
         slivers: [

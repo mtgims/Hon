@@ -1609,10 +1609,12 @@ class RootPopups extends NavigatorObserver {
 
 final rootPopups = RootPopups();
 
-/// [inner], except that a page refuses Back while a menu or sheet is open over it.
-/// Android's back swipe goes to the page transition of the top page of its own navigator,
-/// which can't see a menu on the root navigator, so a section page went back under an
-/// open menu. Refusing it lets Back fall through to the root navigator, which closes the menu.
+/// [inner], except that a page refuses Back while a menu or sheet is open over it, or while
+/// it is off screen (under the reader, or in a hidden section).
+/// Android's back swipe goes to the page transition of the top page of every navigator,
+/// which can't see what the root navigator shows over it: a section page went back under an
+/// open menu, and a series' page went back together with the reader over it. Refusing it lets
+/// Back fall through to the root navigator.
 class PopupAwareTransitions extends PageTransitionsBuilder {
   final PageTransitionsBuilder inner;
   const PopupAwareTransitions(this.inner);
@@ -1627,7 +1629,7 @@ class PopupAwareTransitions extends PageTransitionsBuilder {
           Animation<double> secondaryAnimation, Widget child) =>
       ValueListenableBuilder<int>(
         valueListenable: rootPopups.count,
-        builder: (_, open, c) => PopScope(canPop: open == 0, child: c!),
+        builder: (context, open, c) => PopScope(canPop: open == 0 && TickerMode.valuesOf(context).enabled, child: c!),
         child: inner.buildTransitions(route, context, animation, secondaryAnimation, child),
       );
 }

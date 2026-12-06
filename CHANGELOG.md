@@ -66,6 +66,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Settings › Downloads › Find every favorite before downloading (on by default): Favorites › Download all reads the whole list first, so downloads don't use up the site's request limit while it reads.
 - Extensions for sites that only answer a real browser now work on Android, iOS and macOS: Hon reads what such a site needs from a page you don't see, and shows you the site's own check (a CAPTCHA) when it asks for one.
 - Extensions can come as `.honx` packages that bring their icon and data files along. Settings › Extensions › Install from file, repos, updates and Load for development take them wherever they take a `.js` file; for development a package's folder works too.
+- Library: swipe sideways to move between categories; the next one's titles follow your finger. Turn it off in Settings › Library › Swipe between categories.
+- Library: it opens on the category you left it on. Settings › Library › Library opens on can bring back All every time.
 
 ### Changed
 - Browse is your list of sources with one search bar on top: type and press Enter to search every source at once. Tapping the bar on a phone shows your saved and recent searches first. Each source's page has its own bar that searches only that source. Settings › Appearance › Search bar on Browse turns it off.
@@ -86,6 +88,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Extensions can only connect to the sites they list, and each extension's page shows them under **Connects to**.
 
 ### Fixed
+- Android's back swipe from a series' chapter returns to the series' page again, instead of to the Library (or wherever the series was opened).
 - Downloads › Cancel all (and removing a single download) stops at once: a chapter still waiting on its site no longer goes on to create its series folder afterwards, so a series you deleted right after cancelling stays deleted, and a page that arrives after the cancel isn't saved.
 - The bottom bar folds away while scrolling again after reading: coming back from the reader (or anything else that covered the whole app) left it standing until another list was scrolled.
 - With the bottom bar folded away while scrolling, the gallery page's floating buttons and the round buttons on Favorites and Blacklist stay above Android's gesture bar and the iPhone's home indicator instead of sitting on it.

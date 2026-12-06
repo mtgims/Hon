@@ -232,6 +232,51 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  // Android's back swipe went to every navigator's top page: the series' page under the reader
+  // went back with it, and the owner landed on the library.
+  testWidgets("back swipe from a chapter's reader opened in the library returns to the series' page", (t) async {
+    await start(t);
+    app.settings.set('theme.animations', true); // predictive back needs the page transitions
+    app.sources['ch'] = ChapterSource();
+    app.shelf.add(ChapterSource.series);
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    // A page left open in Browse, a hidden section, keeps its place too.
+    nav.go('home');
+    await settle(t);
+    nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Text('left open in Browse')));
+    await settle(t);
+    nav.go('library');
+    await settle(t);
+    await t.tap(find.byType(GalleryCard).first);
+    await settle(t);
+    expect(find.byType(DetailScreen), findsOneWidget);
+    await t.scrollUntilVisible(find.text('Chapter 1'), 200, scrollable: find.byType(Scrollable).last);
+    await t.tap(find.text('Chapter 1'));
+    await settle(t);
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    Future<void> swipe() async {
+      Future<void> gesture(String method, [Object? args]) => t.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'flutter/backgesture', const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)), (_) {});
+      await gesture('startBackGesture', {'touchOffset': [10.0, 400.0], 'progress': 0.0, 'swipeEdge': 0});
+      await t.pump();
+      await gesture('commitBackGesture');
+      await settle(t);
+    }
+
+    await swipe();
+    expect(find.byType(ReaderScreen), findsNothing);
+    expect(find.byType(DetailScreen), findsOneWidget, reason: "Back leads to the series' page");
+    expect(nav.current, 'library');
+    await swipe();
+    expect(find.byType(DetailScreen), findsNothing);
+    expect(nav.current, 'library');
+    nav.go('home');
+    await settle(t);
+    expect(find.text('left open in Browse'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   for (final style in ['material', 'ios']) {
     testWidgets('$style: search filters are for the source picked; a tab picks its source from one menu', (t) async {
       await start(t);

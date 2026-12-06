@@ -110,6 +110,109 @@ void main() {
     });
   }
 
+  // The owner: move through categories by swiping, as other readers do.
+  for (final style in ['material', 'ios']) {
+    testWidgets('swiping sideways moves through the categories ($style)', (t) async {
+      await start(t, style: style);
+      fill();
+      await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
+      await t.pumpAndSettle();
+      final grid = find.byType(GalleryGrid);
+      expect(shown(), hasLength(3));
+
+      await t.fling(grid, const Offset(-300, 0), 1000);
+      await t.pumpAndSettle();
+      expect(shown(), ['Alpha'], reason: 'All → Reading');
+      expect(libraryTab.value, reading.id);
+      await t.fling(grid, const Offset(-300, 0), 1000);
+      await t.pumpAndSettle();
+      expect(shown(), ['Beta'], reason: 'Reading → Done');
+      await t.fling(grid, const Offset(-300, 0), 1000);
+      await t.pumpAndSettle();
+      expect(shown(), ['Beta'], reason: 'nothing after the last');
+      await t.fling(grid, const Offset(300, 0), 1000);
+      await t.pumpAndSettle();
+      expect(shown(), ['Alpha'], reason: 'back to Reading');
+
+      // A short, slow drag springs back; the tabs stay put while the list moves.
+      final tabAt = t.getTopLeft(find.text('All'));
+      final g = await t.startGesture(t.getCenter(grid));
+      for (var i = 0; i < 6; i++) {
+        await g.moveBy(const Offset(-10, 0));
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(t.getTopLeft(find.text('All')), tabAt);
+      expect(t.getTopLeft(find.text('+').evaluate().isEmpty ? find.byTooltip('New category') : find.text('+')).dx, lessThan(390),
+          reason: 'the tabs are not cut');
+      expect(t.getTopLeft(find.text('Alpha')).dx, lessThan(t.getTopLeft(find.text('All')).dx), reason: 'the list follows the finger');
+      // The owner saw nothing beside the list until the swipe ended.
+      expect(find.text('Beta'), findsOneWidget, reason: "Done's titles show beside Reading's while swiping");
+      expect(t.getTopLeft(find.text('Beta')).dx, lessThan(390));
+      await g.up();
+      await t.pumpAndSettle();
+      expect(libraryTab.value, reading.id);
+      expect(t.takeException(), isNull);
+
+      // Not while picking titles, nor when turned off.
+      await t.longPress(find.text('Alpha'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Select').last);
+      await t.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      await t.fling(grid, const Offset(-300, 0), 1000);
+      await t.pumpAndSettle();
+      expect(libraryTab.value, reading.id);
+      await t.tap(find.byTooltip('Clear'));
+      await t.pumpAndSettle();
+      app.settings.set('lib.swipe', false);
+      await t.pumpAndSettle();
+      await t.fling(grid, const Offset(-300, 0), 1000);
+      await t.pumpAndSettle();
+      expect(libraryTab.value, reading.id);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  // The owner: the library should come back where it was left, not on All every time.
+  testWidgets('the library opens on the category it was left on, unless the user wants All', (t) async {
+    await start(t);
+    fill();
+    Future<void> launch() async {
+      await t.pumpWidget(const SizedBox());
+      // As a new start of the app has it, with what was saved.
+      final saved = app.settings.libraryTab;
+      libraryTab.value = Shelf.allId;
+      app.settings.libraryTab = saved;
+      await t.pumpWidget(const ReaderApp());
+      await t.pump();
+      nav.go('library');
+      await t.pumpAndSettle();
+    }
+
+    await launch();
+    expect(shown().toSet(), {'Alpha', 'Beta', 'Gamma'});
+    await t.tap(find.text('Reading').first);
+    await t.pumpAndSettle();
+    expect(shown(), ['Alpha']);
+    expect(app.settings.libraryTab, reading.id);
+
+    await launch();
+    expect(shown(), ['Alpha'], reason: 'back on Reading');
+
+    app.settings.set('lib.openOn', 'all');
+    await launch();
+    expect(shown(), hasLength(3));
+
+    app.settings.set('lib.openOn', 'last');
+    await t.tap(find.text('Done').first);
+    await t.pumpAndSettle();
+    app.shelf.deleteCategory(done.id);
+    await launch();
+    expect(shown(), hasLength(3), reason: 'a deleted category leaves All');
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
   // The owner: the library should always show All, and let you make categories from there.
   testWidgets('All is always a tab, and + makes a category; counts on tabs when wanted', (t) async {
     await start(t);

@@ -183,6 +183,9 @@ const options = <Opt>[
   Opt('upd.downloaded', 'Library', 'Check downloaded series too', SType.toggle, false,
       help: 'Downloaded series not in the library join All on the next check. Ones you removed keeping the files stay out'),
   Opt('lib.tabCounts', 'Library', 'Show how many titles each tab holds', SType.toggle, false),
+  Opt('lib.swipe', 'Library', 'Swipe between categories', SType.toggle, true, help: 'Touch interface', ui: 'touch'),
+  Opt('lib.openOn', 'Library', 'Library opens on', SType.choice, 'last',
+      choices: {'last': 'The category I left it on', 'all': 'All'}),
   Opt('search.source', 'Search', 'Default source', SType.choice, '', open: true,
       choices: {'': 'The one I searched last'}, help: 'Where new searches go. You can still switch in Search'),
   Opt('search.panel', 'Search', 'Show the filter panel', SType.toggle, true, help: 'Desktop interface', ui: 'desktop'),
@@ -451,6 +454,10 @@ class Settings extends ChangeNotifier with Generation {
   /// that had them apart).
   bool get downloadsMoved => _v['lib.downloadsMoved'] == true;
   set downloadsMoved(bool v) => set('lib.downloadsMoved', v ? true : null);
+
+  /// The library category last shown.
+  String? get libraryTab => _v['lib.lastTab'] as String?;
+  set libraryTab(String? id) => set('lib.lastTab', id);
 
   /// Sources the user pinned to the top of Browse › Sources, in order.
   List<String> get pinnedSources => [...?(_v['browse.pinned'] as List?)?.whereType<String>()];
