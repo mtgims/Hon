@@ -5,10 +5,13 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
+import 'package:hon/core/shelf.dart';
 import 'package:hon/sources/source.dart';
+import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/settings_screen.dart';
+import 'package:hon/ui/shelf_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 class PlainSource extends Source {
@@ -24,6 +27,31 @@ class PlainSource extends Source {
   Future<Gallery> detail(Gallery g) async => g;
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+class FavSource extends PlainSource {
+  final favorited = <String>[];
+  @override
+  String get id => 'favs';
+  @override
+  String get name => 'Favs';
+  @override
+  bool get signedIn => true;
+  @override
+  bool get hasFavorites => true;
+  @override
+  bool get canEditFavorites => true;
+  @override
+  bool? isFavorite(Gallery g) => favorited.contains(g.id);
+  @override
+  Future<bool> setFavorite(Gallery g, bool on, {String folder = ''}) async {
+    favorited.add(g.id);
+    return on;
+  }
+
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async =>
+      ResultPage([for (var i = 0; i < 3; i++) Gallery(source: id, id: 'f$i', title: 'Fav $i', pages: 2)]);
 }
 
 late Directory dir;
@@ -192,6 +220,65 @@ void main() {
     app.settings.set('grid.badgeLibrary', false);
     await t.pumpWidget(MaterialApp(home: Scaffold(body: Center(child: SizedBox(width: 170, height: 300, child: GalleryCard(five))))));
     expect(find.byIcon(Icons.bookmark), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final style in ['material', 'ios']) {
+    testWidgets('importing favorites into a new category, kept pulling ($style)', (t) async {
+      await start(t, style: style);
+      app.sources['favs'] = FavSource();
+      await t.pumpWidget(MaterialApp(
+          home: Scaffold(body: Builder(builder: (c) => TextButton(onPressed: () => importFavoritesDialog(c), child: const Text('go'))))));
+      await t.tap(find.text('go'));
+      await t.pumpAndSettle();
+      expect(find.text('New category: Favs favorites'), findsOneWidget);
+      await t.tap(find.text('Keep pulling new favorites'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Import'));
+      await t.pumpAndSettle();
+      final c = app.shelf.categories.single;
+      expect(c.name, 'Favs favorites');
+      expect(c.imports.single.keep, isTrue);
+      expect(app.shelf.entries.values.where((e) => e.categories.contains(c.id)), hasLength(3));
+      expect(find.text('Added 3 of 3 favorites to Favs favorites'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('adding to the library favorites on the site only when chosen', (t) async {
+    await start(t);
+    final s = app.sources['favs'] = FavSource();
+    final g = Gallery(source: 'favs', id: '9', title: 'Nine', pages: 3);
+    await t.pumpWidget(MaterialApp(home: DetailScreen(g)));
+    await t.pumpAndSettle();
+    await t.tap(button('Add to library'));
+    await t.pumpAndSettle();
+    expect(s.favorited, isEmpty);
+
+    app.shelf.remove('favs:9');
+    app.settings.mirrorFavorites = {'favs'};
+    await t.pumpAndSettle();
+    await t.tap(button('Add to library'));
+    await t.pumpAndSettle();
+    expect(s.favorited, ['9']);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Settings › Library lists imports and the favorite-on-site switch', (t) async {
+    await start(t, layout: 'desktop', size: const Size(1400, 860));
+    app.sources['favs'] = FavSource();
+    final c = app.shelf.addCategory('Favs favorites')..imports.add(ShelfImport('favs', keep: true));
+    app.shelf.changed(c);
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: LibraryPage()))));
+    await t.pumpAndSettle();
+    expect(find.text('Favs → Favs favorites'), findsOneWidget);
+    await t.tap(find.byTooltip('Stop pulling'));
+    await t.pumpAndSettle();
+    expect(c.imports, isEmpty);
+    await t.tap(find.descendant(of: find.widgetWithText(FieldRow, 'Adding to the library also favorites on Favs'), matching: find.byType(AppSwitch)));
+    await t.pumpAndSettle();
+    expect(app.settings.mirrorFavorites, {'favs'});
     await t.pumpWidget(const SizedBox());
   });
 }

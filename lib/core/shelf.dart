@@ -1,10 +1,24 @@
 import 'package:flutter/foundation.dart';
 
+import '../sources/source.dart';
 import 'chapter_filter.dart';
 import 'generation.dart';
 import 'library.dart';
 import 'models.dart';
 import 'store.dart';
+
+/// A site's favorites that a category takes in: once, or again on every start ([keep]).
+class ShelfImport {
+  final String source, folder;
+  bool keep;
+  ShelfImport(this.source, {this.folder = '', this.keep = false});
+
+  Map<String, dynamic> toJson() => {'source': source, if (folder.isNotEmpty) 'folder': folder, if (keep) 'keep': true};
+
+  static ShelfImport? fromJson(Object? j) => j is Map && j['source'] is String
+      ? ShelfImport(j['source'] as String, folder: j['folder'] is String ? j['folder'] as String : '', keep: j['keep'] == true)
+      : null;
+}
 
 /// A category of the library, with how it lists its titles.
 class ShelfCategory {
@@ -20,8 +34,12 @@ class ShelfCategory {
   /// Filter keys (`unread`, `downloaded`, `source`, `language`) to their values.
   Map<String, Object?> filter;
 
-  ShelfCategory(this.id, this.name, {this.sort = 'added', this.display = '', Map<String, Object?>? filter})
-      : filter = filter ?? {};
+  /// Site favorites pulled in again on every start.
+  List<ShelfImport> imports;
+
+  ShelfCategory(this.id, this.name, {this.sort = 'added', this.display = '', Map<String, Object?>? filter, List<ShelfImport>? imports})
+      : filter = filter ?? {},
+        imports = imports ?? [];
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -29,6 +47,7 @@ class ShelfCategory {
         if (sort != 'added') 'sort': sort,
         if (display.isNotEmpty) 'display': display,
         if (filter.isNotEmpty) 'filter': filter,
+        if (imports.isNotEmpty) 'imports': [for (final i in imports) i.toJson()],
       };
 
   static ShelfCategory? fromJson(Object? j) {
@@ -36,7 +55,8 @@ class ShelfCategory {
     return ShelfCategory(j['id'] as String, j['name'] as String,
         sort: j['sort'] is String ? j['sort'] as String : 'added',
         display: j['display'] is String ? j['display'] as String : '',
-        filter: j['filter'] is Map ? (j['filter'] as Map).cast<String, Object?>() : null);
+        filter: j['filter'] is Map ? (j['filter'] as Map).cast<String, Object?>() : null,
+        imports: [for (final i in j['imports'] is List ? j['imports'] as List : const []) ?ShelfImport.fromJson(i)]);
   }
 }
 
@@ -240,6 +260,55 @@ class Shelf extends ChangeNotifier with Generation {
 
   /// Saves the category's way of listing (sort, display, filter) after it was changed in place.
   void changed(ShelfCategory c) => _save();
+
+  /// Adds [s]'s favorites (one [folder], or all) to category [into], page by page. Titles
+  /// already in the library join the category; nothing is removed on either side. With
+  /// [untilKnown], it stops at the first page that brings nothing new (favorites list newest
+  /// first). Stops when [cancelled] says so or the category was deleted meanwhile.
+  Future<({int seen, int added})> importFavorites(Source s, String into,
+      {String folder = '', bool untilKnown = false, bool Function()? cancelled, void Function(int seen, int added)? onProgress}) async {
+    var seen = 0, added = 0;
+    String? cursor;
+    do {
+      final r = await s.favorites(cursor: cursor, folder: folder);
+      if ((cancelled?.call() ?? false) || category(into) == null) break;
+      var fresh = 0;
+      final now = DateTime.now();
+      for (final g in r.items) {
+        final e = entries[g.seriesKey];
+        if (e == null) {
+          entries[g.seriesKey] = ShelfEntry(_summary(g), now, categories: [if (into != allId) into]);
+        } else if (into != allId && !e.categories.contains(into)) {
+          e.categories.add(into);
+        } else {
+          continue;
+        }
+        fresh++;
+      }
+      seen += r.items.length;
+      added += fresh;
+      if (fresh > 0) _save();
+      onProgress?.call(seen, added);
+      if (untilKnown && fresh == 0) break;
+      cursor = r.next;
+    } while (cursor != null);
+    return (seen: seen, added: added);
+  }
+
+  /// Pulls every import marked to keep going, for the sources signed in.
+  Future<void> pullImports(Map<String, Source> sources) async {
+    for (final c in [all, ...categories]) {
+      for (final i in [...c.imports.where((i) => i.keep)]) {
+        final s = sources[i.source];
+        if (s == null || !s.signedIn || !s.hasFavorites) continue;
+        try {
+          await importFavorites(s, c.id, folder: i.folder, untilKnown: true, cancelled: () => !c.imports.contains(i) || !i.keep);
+        } on Exception {
+          // Offline or signed out: next start.
+        }
+      }
+    }
+  }
 
   /// Replaces everything with an export; nothing on disk changes.
   void import(Object? j) {

@@ -6,6 +6,7 @@ import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/core/store.dart';
+import 'package:hon/sources/source.dart';
 import 'package:path/path.dart' as p;
 
 Gallery series(String id, {List<String> chapters = const []}) => Gallery(
@@ -16,6 +17,31 @@ Gallery series(String id, {List<String> chapters = const []}) => Gallery(
     chapters: [for (final (i, c) in chapters.indexed) Chapter(id: c, title: '', number: i + 1.0, pages: 10)]);
 
 Gallery single(String id) => Gallery(source: 'site', id: id, title: 'Gallery $id', pages: 5);
+
+/// Favorites in pages of two, newest first: f5, f4 | f3, f2 | f1.
+class FavSource extends Source {
+  List<String> ids = ['f5', 'f4', 'f3', 'f2', 'f1'];
+  final asked = <String?>[];
+  bool signed = true;
+  @override
+  String get id => 'site';
+  @override
+  String get name => 'Site';
+  @override
+  bool get signedIn => signed;
+  @override
+  bool get hasFavorites => true;
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+    asked.add(cursor);
+    final at = int.parse(cursor ?? '0');
+    final next = at + 2 < ids.length ? '${at + 2}' : null;
+    return ResultPage([for (final i in ids.skip(at).take(2)) single(i)], next: next);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
 
 void main() {
   late Directory dir;
@@ -149,6 +175,61 @@ void main() {
       expect(unreadIn(l['site:1']!, finished: finished, filter: const ChapterFilter()), 2);
       expect(unreadIn(l['site:2']!, finished: finished, filter: const ChapterFilter()), isNull);
       expect(unreadIn(l['site:3']!, finished: finished, filter: const ChapterFilter()), 0);
+    });
+  });
+
+  group('favorites import', () {
+    test('adds every page to the category; titles already kept join it', () async {
+      final s = Shelf(), src = FavSource();
+      final c = s.addCategory('Site favs');
+      s.add(single('f3'));
+      final r = await s.importFavorites(src, c.id);
+      expect((r.seen, r.added), (5, 5));
+      expect(s.entries, hasLength(5));
+      expect(s.entries.values.every((e) => e.categories.contains(c.id)), isTrue);
+      expect(src.asked, [null, '2', '4']);
+    });
+
+    test('a later pull stops at the first page with nothing new', () async {
+      final s = Shelf(), src = FavSource();
+      final c = s.addCategory('Site favs');
+      await s.importFavorites(src, c.id);
+      src
+        ..ids = ['f6', ...src.ids]
+        ..asked.clear();
+      final r = await s.importFavorites(src, c.id, untilKnown: true);
+      expect(r.added, 1);
+      expect(src.asked, [null, '2']);
+    });
+
+    test('stops when cancelled or when the category is deleted meanwhile; removes nothing', () async {
+      final s = Shelf(), src = FavSource();
+      final c = s.addCategory('Site favs');
+      var pages = 0;
+      await s.importFavorites(src, c.id, onProgress: (_, _) => pages++, cancelled: () => pages >= 1);
+      expect(s.entries, hasLength(2));
+
+      s.deleteCategory(c.id);
+      final r = await s.importFavorites(src, c.id);
+      expect(r.added, 0);
+      expect(s.entries, hasLength(2));
+    });
+
+    test('pullImports runs kept imports for signed-in sources only, and they are saved', () async {
+      final path = p.join(dir.path, 'library.json');
+      final s = Shelf(JsonFile(path)), src = FavSource();
+      final c = s.addCategory('Site favs')..imports.add(ShelfImport('site', keep: true));
+      s.changed(c);
+      src.signed = false;
+      await s.pullImports({'site': src});
+      expect(s.entries, isEmpty);
+      src.signed = true;
+      await s.pullImports({'site': src});
+      expect(s.entries, hasLength(5));
+      await s.file!.flush();
+      final t = Shelf(JsonFile(path));
+      await t.load();
+      expect(t.categories.single.imports.single.keep, isTrue);
     });
   });
 }

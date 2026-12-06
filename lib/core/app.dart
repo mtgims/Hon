@@ -350,6 +350,7 @@ class App {
     await library.scan();
     await downloads.load();
     unawaited(images.trim());
+    unawaited(shelf.pullImports(sources));
     if (settings.b('dl.syncFavs')) {
       for (final s in sources.values.where((s) => s.signedIn && s.hasFavorites)) {
         unawaited(downloads.syncFavorites(s).then((_) {}, onError: (_) {}));

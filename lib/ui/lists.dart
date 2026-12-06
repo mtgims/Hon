@@ -12,6 +12,7 @@ import 'feed.dart';
 import 'gallery_card.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
+import 'shelf_ui.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
@@ -342,6 +343,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
             subtitle: s.signedIn ? null : 'Not connected',
             actions: [
               if (s.signedIn) ...[
+                BarAction(Icons.bookmark_add_outlined, 'Add to library…', () => importFavoritesDialog(context, from: s, folder: folder), iconOnly: true),
                 BarAction(Icons.refresh, 'Refresh (F5)', () => refreshSignal.value++, iconOnly: true),
                 const GridTools(),
               ],

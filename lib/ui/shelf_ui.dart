@@ -4,8 +4,10 @@ import '../core/app.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/shelf.dart';
+import '../sources/source.dart';
 import 'chapters.dart';
 import 'desktop.dart';
+import 'gallery_card.dart';
 import 'widgets.dart';
 
 /// Categories picked for a title; null when cancelled. Empty is fine: the title is in All.
@@ -61,6 +63,29 @@ Future<void> addToLibrary(BuildContext context, List<Gallery> gs) async {
   }
   app.shelf.addAll(gs, categories: cats);
   if (context.mounted) toast(context, gs.length == 1 ? 'Added to library' : 'Added ${gs.length} to library');
+  if (context.mounted) await _favoriteOnSite(context, gs);
+}
+
+/// Adds [gs] to the account favorites of the sources the user chose for that.
+Future<void> _favoriteOnSite(BuildContext context, List<Gallery> gs) async {
+  final mirror = app.settings.mirrorFavorites;
+  final bySource = <Source, List<Gallery>>{};
+  for (final g in gs) {
+    final s = app.sources[g.source];
+    if (s != null && mirror.contains(s.id) && s.canEditFavorites && s.signedIn && s.isFavorite(g) != true) (bySource[s] ??= []).add(g);
+  }
+  for (final MapEntry(key: s, value: l) in bySource.entries) {
+    if (!context.mounted) return;
+    final folder = await pickFavoriteFolder(context, s);
+    if (folder == null) continue;
+    try {
+      for (final g in l) {
+        await s.setFavorite(g, true, folder: folder);
+      }
+    } catch (e) {
+      if (context.mounted) toast(context, '${s.name}: $e');
+    }
+  }
 }
 
 Future<void> changeCategories(BuildContext context, List<Gallery> gs) async {
@@ -139,3 +164,127 @@ List<MenuAct> libraryActions(BuildContext context, Gallery g) => app.shelf.conta
         MenuAct('Remove from library', () => removeFromLibrary(context, [g]), icon: Icons.bookmark),
       ]
     : [MenuAct('Add to library', () => addToLibrary(context, [g]), icon: Icons.bookmark_add_outlined)];
+
+/// Sources whose account favorites can be imported now.
+List<Source> favoriteSources() => [for (final s in app.sources.values) if (s.hasFavorites && s.signedIn) s];
+
+/// Imports a site's favorites into a category, once or to keep pulling on every start.
+Future<void> importFavoritesDialog(BuildContext context, {Source? from, String folder = '', ShelfCategory? into}) async {
+  final sources = favoriteSources();
+  if (sources.isEmpty) return toast(context, 'Sign in to a site with favorites first (Extensions)');
+  var src = from ?? sources.first, fold = folder, target = into?.id ?? (app.shelf.categories.isEmpty ? '+' : app.shelf.categories.first.id);
+  var keep = false, running = false, cancel = false, closed = false;
+  var seen = 0, added = 0;
+  String error = '';
+  final folders = <String, Future<List<FavoriteFolder>>>{};
+  Future<List<FavoriteFolder>> foldersOf(Source s) =>
+      folders[s.id] ??= s.hasFavoriteFolders ? s.favoriteFolders().catchError((_) => <FavoriteFolder>[]) : Future.value(const <FavoriteFolder>[]);
+
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (c) => StatefulBuilder(builder: (c, set) {
+      void update(void Function() f) => closed ? null : set(f);
+      Future<void> run() async {
+        update(() {
+          running = true;
+          error = '';
+        });
+        var id = target;
+        if (id == '+') id = app.shelf.addCategory('${src.name} favorites').id;
+        final cat = app.shelf.category(id)!;
+        cat.imports.removeWhere((i) => i.source == src.id && i.folder == fold);
+        if (keep) cat.imports.add(ShelfImport(src.id, folder: fold, keep: true));
+        app.shelf.changed(cat);
+        try {
+          final r = await app.shelf.importFavorites(src, id,
+              folder: fold, cancelled: () => cancel || closed, onProgress: (s, a) => update(() => (seen, added) = (s, a)));
+          if (closed) return;
+          closed = true;
+          if (c.mounted) Navigator.pop(c);
+          if (context.mounted) toast(context, 'Added ${r.added} of ${r.seen} favorites to ${cat.name}');
+        } catch (e) {
+          update(() {
+            running = false;
+            error = '$e';
+          });
+        }
+      }
+
+      final cats = [app.shelf.all, ...app.shelf.categories];
+      Widget row(String label, Widget field) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(children: [SizedBox(width: 90, child: Text(label)), Expanded(child: field)]),
+          );
+      return AlertDialog(
+        title: const Text('Import favorites'),
+        content: SizedBox(
+          width: 420,
+          child: running
+              ? Column(mainAxisSize: MainAxisSize.min, children: [
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 16),
+                  Text('$seen found, $added added'),
+                ])
+              : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  row(
+                      'From',
+                      DropdownButton<String>(
+                        isExpanded: true,
+                        value: src.id,
+                        items: [for (final s in sources) DropdownMenuItem(value: s.id, child: Text(s.name))],
+                        onChanged: (v) => update(() {
+                          src = sources.firstWhere((s) => s.id == v);
+                          fold = '';
+                        }),
+                      )),
+                  if (src.hasFavoriteFolders)
+                    FutureBuilder<List<FavoriteFolder>>(
+                      future: foldersOf(src),
+                      builder: (_, f) => row(
+                          'Folder',
+                          DropdownButton<String>(
+                            isExpanded: true,
+                            value: (f.data ?? const []).any((x) => x.id == fold) ? fold : '',
+                            items: [
+                              const DropdownMenuItem(value: '', child: Text('All folders')),
+                              for (final x in f.data ?? const <FavoriteFolder>[]) DropdownMenuItem(value: x.id, child: Text(x.name)),
+                            ],
+                            onChanged: (v) => update(() => fold = v ?? ''),
+                          )),
+                    ),
+                  row(
+                      'Into',
+                      DropdownButton<String>(
+                        isExpanded: true,
+                        value: target,
+                        items: [
+                          for (final x in cats) DropdownMenuItem(value: x.id, child: Text(x.id == Shelf.allId ? 'All (no category)' : x.name)),
+                          DropdownMenuItem(value: '+', child: Text('New category: ${src.name} favorites')),
+                        ],
+                        onChanged: (v) => update(() => target = v ?? target),
+                      )),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Keep pulling new favorites'),
+                    subtitle: const Text('Each time Hon starts. Nothing is ever removed on either side'),
+                    value: keep,
+                    onChanged: (v) => update(() => keep = v),
+                  ),
+                  if (error.isNotEmpty) Text(error, style: TextStyle(color: Theme.of(c).colorScheme.error)),
+                ]),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () {
+                cancel = true;
+                closed = true;
+                Navigator.pop(c);
+              },
+              child: Text(running ? 'Stop' : 'Cancel')),
+          if (!running) FilledButton(onPressed: run, child: const Text('Import')),
+        ],
+      );
+    }),
+  );
+}

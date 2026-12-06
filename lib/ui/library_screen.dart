@@ -81,6 +81,7 @@ List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
       MenuAct('Move left', i == 0 ? null : () => app.shelf.moveCategory(i, i - 1), icon: Icons.arrow_back),
       MenuAct('Move right', i == cats.length - 1 ? null : () => app.shelf.moveCategory(i, i + 1), icon: Icons.arrow_forward),
     ],
+    if (favoriteSources().isNotEmpty) MenuAct('Import favorites…', () => importFavoritesDialog(context, into: c), icon: Icons.favorite_outline),
     const MenuAct.divider(),
     MenuAct('New category…', () => newCategory(context), icon: Icons.add),
     MenuAct('Manage categories', () => openSettings('Library'), icon: Icons.tune),

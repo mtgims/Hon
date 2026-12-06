@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
+import '../core/shelf.dart';
 import 'about_screen.dart';
 import 'blacklist_screen.dart';
 import 'desktop.dart';
@@ -692,6 +693,36 @@ class LibraryPage extends StatelessWidget {
             Align(
               alignment: Alignment.centerLeft,
               child: FilledButton.icon(icon: const Icon(Icons.add, size: 18), label: const Text('New category'), onPressed: () => newCategory(context)),
+            ),
+            const SizedBox(height: 16),
+            Section(
+              title: 'Site favorites',
+              help: 'Imports pull new favorites each time Hon starts. Nothing is removed on either side',
+              trailing: TextButton(onPressed: favoriteSources().isEmpty ? null : () => importFavoritesDialog(context), child: const Text('Import…')),
+              children: [
+                for (final c in [app.shelf.all, ...cats])
+                  for (final i in c.imports)
+                    FieldRow(
+                      title: '${app.sources[i.source]?.name ?? i.source}${i.folder.isEmpty ? '' : ' (folder ${i.folder})'} → ${c.id == Shelf.allId ? 'All' : c.name}',
+                      help: 'Pulled on every start',
+                      control: IconButton(
+                          tooltip: 'Stop pulling',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () {
+                            c.imports.remove(i);
+                            app.shelf.changed(c);
+                          }),
+                    ),
+                for (final s in app.sources.values.where((s) => s.hasFavorites && s.canEditFavorites))
+                  FieldRow(
+                    title: 'Adding to the library also favorites on ${s.name}',
+                    help: s.signedIn ? 'Off by default' : 'Needs you signed in to ${s.name}',
+                    control: AppSwitch(
+                        value: app.settings.mirrorFavorites.contains(s.id),
+                        onChanged: (v) => app.settings.mirrorFavorites =
+                            v ? {...app.settings.mirrorFavorites, s.id} : ({...app.settings.mirrorFavorites}..remove(s.id))),
+                  ),
+              ],
             ),
             const SizedBox(height: 16),
             Section(title: 'Adding and showing', children: [

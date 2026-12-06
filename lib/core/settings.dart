@@ -412,6 +412,10 @@ class Settings extends ChangeNotifier with Generation {
       [for (final t in (_v['recentSearches'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
   set recent(List<FeedTab> t) => set('recentSearches', [for (final x in t) x.toJson()]);
 
+  /// Sources where adding a title to the library also adds it to the account's favorites.
+  Set<String> get mirrorFavorites => {...?(_v['lib.mirror'] as List?)?.whereType<String>()};
+  set mirrorFavorites(Set<String> ids) => set('lib.mirror', ids.isEmpty ? null : ids.toList());
+
   List<String> keysFor(String action) =>
       ((_v['keys'] as Map?)?[action] as List?)?.cast<String>() ?? defaultKeys[action]!;
   void setKeys(String action, List<String>? k) {
