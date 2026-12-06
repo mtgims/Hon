@@ -59,8 +59,9 @@ Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int
 }
 
 void queueDownloads(BuildContext context, Iterable<Gallery> gs) {
-  final n = gs.where(app.downloads.add).length;
-  toast(context, n == 0 ? 'Already downloaded or queued' : n == 1 ? 'Added to downloads' : '$n added to downloads');
+  final added = gs.where(app.downloads.add).toList();
+  final n = added.length;
+  downloadedToLibrary(context, added, n == 0 ? 'Already downloaded or queued' : n == 1 ? 'Added to downloads' : '$n added to downloads');
 }
 
 void hideGalleries(BuildContext context, Iterable<Gallery> gs) {
@@ -266,7 +267,11 @@ class GalleryCard extends StatefulWidget {
 
   /// Chapters not read yet, shown on the cover in the library.
   final int? unread;
-  const GalleryCard(this.gallery, {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.unread});
+
+  /// Shows the "in your library" badge; off by default in the library itself.
+  final bool? markKept;
+  const GalleryCard(this.gallery,
+      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.unread, this.markKept});
   @override
   State<GalleryCard> createState() => _GalleryCardState();
 }
@@ -354,7 +359,7 @@ class _GalleryCardState extends State<GalleryCard> {
     final unread = s.b('grid.badgeUnread') && g.isSeries && (widget.unread ?? 0) > 0;
     final badges = <Widget>[
       if (unread) _badge('${widget.unread}', color: p.s.primary, ink: p.s.onPrimary),
-      if (s.b('grid.badgeLibrary') && widget.where != 'library')
+      if (s.b('grid.badgeLibrary') && (widget.markKept ?? widget.where != 'library'))
         ListenableBuilder(
             listenable: app.shelf,
             builder: (_, _) => app.shelf.contains(g) ? _badge('', icon: Icons.bookmark) : const SizedBox.shrink()),

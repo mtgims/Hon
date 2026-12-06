@@ -6,11 +6,13 @@ import '../core/app.dart';
 import '../core/downloads.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
+import '../core/shelf.dart';
 import '../sources/source.dart';
 import 'desktop.dart';
 import 'browse.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
+import 'library_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
@@ -326,6 +328,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
           query: query,
           folder: folder,
           cancelled: () => cancel || !mounted,
+          onQueued: app.keepDownload,
           onProgress: (a, b) => mounted ? setState(() => progress = b == null ? '$a found…' : '$a found, $b queued…') : null);
       if (mounted) {
         toast(context, cancel && queued == 0 ? 'Stopped after $seen favorites, nothing queued' : '$seen favorites, $queued new downloads queued');
@@ -472,6 +475,11 @@ Future<void> cancelAllDownloads(BuildContext? c) async {
   if (ok) app.downloads.cancelUnfinished();
 }
 
+/// What Downloads shows: `queue` or `saved`; null until first opened, then the queue while
+/// something is downloading, else what is saved.
+final downloadsView = ValueNotifier<String?>(null);
+
+/// Downloads: the queue, and everything saved on disk (in the library or not).
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
   @override
@@ -479,6 +487,55 @@ class DownloadsScreen extends StatefulWidget {
 }
 
 class _DownloadsScreenState extends State<DownloadsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Decided once: the view must not jump to Saved when the queue empties under the user.
+    downloadsView.value ??= app.downloads.tasks.any((t) => t.status != DlStatus.done) ? 'queue' : 'saved';
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: downloadsView,
+        builder: (context, _) {
+          final view = downloadsView.value ?? 'queue';
+          final switcher = ListenableBuilder(
+            listenable: Listenable.merge([app.downloads, app.library]),
+            builder: (context, _) {
+              final queued = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
+              // Full width on a phone; elsewhere a compact switch, not a bar across the page.
+              final wide = MediaQuery.sizeOf(context).width >= 600;
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                width: wide ? 360 : double.infinity,
+                child: SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(value: 'queue', label: Text(queued == 0 ? 'Queue' : 'Queue  $queued')),
+                    ButtonSegment(value: 'saved', label: Text('Saved  ${savedTitles(app.shelf, app.library).length}')),
+                  ],
+                  selected: {view},
+                  onSelectionChanged: (v) => downloadsView.value = v.first,
+                ),
+              ));
+            },
+          );
+          return view == 'saved'
+              ? LibraryScreen(key: const ValueKey('saved'), saved: true, switcher: switcher)
+              : _QueueScreen(key: const ValueKey('queue'), switcher: switcher);
+        },
+      );
+}
+
+class _QueueScreen extends StatefulWidget {
+  final Widget switcher;
+  const _QueueScreen({super.key, required this.switcher});
+  @override
+  State<_QueueScreen> createState() => _QueueScreenState();
+}
+
+class _QueueScreenState extends State<_QueueScreen> {
   String show = 'all';
   final _header = GlobalKey();
 
@@ -497,7 +554,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           final l = d.tasks.where(filters[show]!.$2).toList();
           final failed = d.tasks.any((t) => t.status == DlStatus.failed), finished = d.tasks.any((t) => t.status == DlStatus.done);
           final unfinished = d.tasks.any((t) => t.status != DlStatus.done);
-          final tools = Align(
+          final tools = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            widget.switcher,
+            const SizedBox(height: 10),
+            Align(
             alignment: Alignment.centerLeft,
             child: ChipRow([
               for (final f in filters.entries)
@@ -507,7 +567,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   onSelected: (_) => setState(() => show = f.key),
                 ),
             ]),
-          );
+          ),
+          ]);
           final header = isDesktop(context) ? null : PaneHeader(key: _header, child: tools);
           final off = header == null ? 0 : 1, edge = isDesktop(context) ? 24.0 : 12.0;
           return Pane(
@@ -534,14 +595,16 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     for (final f in filters.entries) MenuAct(f.value.$1, () => setState(() => show = f.key), checked: show == f.key),
                   ]),
             ],
-            body: l.isEmpty
-                ? Column(children: [?header, const Expanded(child: EmptyState(Icons.download_outlined, 'No downloads here'))])
-                : ListView.separated(
+            // Empty or not, the same list: the header (and its switch) never changes parent.
+            body: ListView.separated(
                     padding: withBarRoom(context, EdgeInsets.only(top: header == null ? edge : 0, bottom: edge)),
-                    itemCount: l.length + off,
+                    itemCount: (l.isEmpty ? 1 : l.length) + off,
                     separatorBuilder: (_, i) => SizedBox(height: i < off ? 0 : 8),
                     itemBuilder: (_, at) {
                       if (at < off) return header!;
+                      if (l.isEmpty) {
+                        return const Padding(padding: EdgeInsets.only(top: 80), child: EmptyState(Icons.download_outlined, 'No downloads here'));
+                      }
                       final t = l[at - off], total = t.gallery.pages;
                       final (icon, color, label) = switch (t.status) {
                         DlStatus.running => (Icons.downloading, p.s.primary, '${t.done} of $total pages'),

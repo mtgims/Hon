@@ -408,7 +408,7 @@ class _ShellState extends State<Shell> {
                           'downloads' when open > 0 => '$open',
                           'blacklist' when !app.settings.b('bl.enabled') => 'off',
                           'blacklist' when app.settings.rules.isNotEmpty => '${app.settings.rules.length}',
-                          'library' when libraryCount(app.shelf, app.library) > 0 => '${libraryCount(app.shelf, app.library)}',
+                          'library' when libraryCount(app.shelf) > 0 => '${libraryCount(app.shelf)}',
                           _ => '',
                         }),
                   const MenuAct.divider(),
@@ -477,7 +477,7 @@ String sectionBadge(String n) {
   return switch (n) {
     'downloads' => switch (app.downloads.tasks.where((t) => t.status != DlStatus.done).length) { 0 => '', final c => '$c' },
     'updates' => switch (app.shelf.unseen) { 0 => '', final c => '$c' },
-    'library' => switch (libraryCount(app.shelf, app.library)) { 0 => '', final n => '$n' },
+    'library' => switch (libraryCount(app.shelf)) { 0 => '', final n => '$n' },
     'blacklist' => !s.b('bl.enabled') ? 'off' : s.rules.isEmpty ? '' : '${s.rules.length}',
     'settings' => app.updates.wantsAttention ? '1' : '',
     _ => '',
@@ -610,7 +610,7 @@ class Sidebar extends StatelessWidget {
           listenable: app.shelf, builder: (_, _) => item(badge: switch (app.shelf.unseen) { 0 => '', final n => '$n' })),
       'library' => ListenableBuilder(
           listenable: Listenable.merge([app.library, app.shelf]),
-          builder: (_, _) => item(badge: switch (libraryCount(app.shelf, app.library)) { 0 => '', final n => '$n' })),
+          builder: (_, _) => item(badge: switch (libraryCount(app.shelf)) { 0 => '', final n => '$n' })),
       'blacklist' => item(badge: !s.b('bl.enabled') ? 'off' : s.rules.isEmpty ? '' : '${s.rules.length}'),
       'settings' => ListenableBuilder(listenable: app.updates, builder: (_, _) => item(badge: app.updates.wantsAttention ? '1' : '')),
       _ => item(),

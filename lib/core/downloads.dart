@@ -432,13 +432,19 @@ class Downloads extends ChangeNotifier with Generation {
   /// limits, and stopping while reading queues nothing. [onProgress] gets `queued` null while
   /// it is only reading.
   Future<(int, int)> syncFavorites(Source s,
-      {String query = '', String folder = '', void Function(int seen, int? queued)? onProgress, bool Function()? cancelled}) async {
+      {String query = '',
+      String folder = '',
+      void Function(int seen, int? queued)? onProgress,
+      bool Function()? cancelled,
+      void Function(Gallery g)? onQueued}) async {
     final first = settings.b('dl.listFirst');
     var seen = 0, queued = 0;
     final found = <Gallery>[];
     bool queue(Gallery g) {
       if (settings.b('bl.downloads') && settings.verdict(g, 'downloads').action?.name == 'hide') return false;
-      return add(g);
+      if (!add(g)) return false;
+      onQueued?.call(g);
+      return true;
     }
 
     String? cursor;

@@ -109,7 +109,7 @@ class ShelfEntry {
   }
 }
 
-/// One title as the library shows it: kept in the library, saved on disk, or both.
+/// One title as a list shows it: kept in the library, saved on disk, or both.
 class LibraryTitle {
   final String key;
   final ShelfEntry? entry;
@@ -136,6 +136,10 @@ class Shelf extends ChangeNotifier with Generation {
   ShelfCategory all = ShelfCategory(allId, 'All');
   static const allId = 'all';
 
+  /// Downloads › Saved: everything on disk, in the library or not; listed like a category.
+  ShelfCategory saved = ShelfCategory(savedId, 'Saved');
+  static const savedId = 'saved';
+
   /// New chapters found, newest first.
   List<ShelfUpdate> updates = [];
   static const maxUpdates = 2000;
@@ -150,6 +154,16 @@ class Shelf extends ChangeNotifier with Generation {
   /// Told about chapters that just appeared in a series (auto-download).
   void Function(ShelfEntry e, List<Chapter> fresh)? onNewChapters;
 
+  /// Downloads that left the library when it stopped listing everything on disk, to tell the
+  /// user once; 0 once they've seen it.
+  int get movedDownloads => _moved;
+  set movedDownloads(int n) {
+    _moved = n;
+    notifyListeners();
+  }
+
+  int _moved = 0;
+
   /// A check running: how far it got.
   ({int done, int total})? checking;
   bool _stop = false;
@@ -160,9 +174,10 @@ class Shelf extends ChangeNotifier with Generation {
     if (j is! Map) return;
     categories = [
       for (final c in j['categories'] is List ? j['categories'] as List : const [])
-        if (ShelfCategory.fromJson(c) case final x? when x.id != allId) x,
+        if (ShelfCategory.fromJson(c) case final x? when x.id != allId && x.id != savedId) x,
     ];
     all = ShelfCategory.fromJson(j['all']) ?? ShelfCategory(allId, 'All');
+    saved = ShelfCategory.fromJson(j['saved']) ?? ShelfCategory(savedId, 'Saved');
     updates = [for (final u in j['updates'] is List ? j['updates'] as List : const []) ?ShelfUpdate.fromJson(u)];
     lastCheck = DateTime.tryParse('${j['lastCheck']}');
     lastSeen = DateTime.tryParse('${j['lastSeen']}');
@@ -180,6 +195,7 @@ class Shelf extends ChangeNotifier with Generation {
   Map<String, dynamic> toJson() => {
         'version': version,
         'all': all.toJson(),
+        'saved': saved.toJson(),
         'categories': [for (final c in categories) c.toJson()],
         'entries': [for (final e in entries.values) e.toJson()],
         if (updates.isNotEmpty) 'updates': [for (final u in updates) u.toJson()],
@@ -375,10 +391,14 @@ class Shelf extends ChangeNotifier with Generation {
 
   List<String> _known(List<String> ids) => [for (final id in ids.toSet()) if (categories.any((c) => c.id == id)) id];
 
-  ShelfCategory? category(String id) => id == allId ? all : categories.where((c) => c.id == id).firstOrNull;
+  ShelfCategory? category(String id) => switch (id) {
+        allId => all,
+        savedId => saved,
+        _ => categories.where((c) => c.id == id).firstOrNull,
+      };
 
   ShelfCategory addCategory(String name) {
-    final used = {for (final c in categories) c.id};
+    final used = {allId, savedId, for (final c in categories) c.id};
     var n = categories.length + 1;
     while (used.contains('c$n')) {
       n++;
@@ -471,22 +491,31 @@ class Shelf extends ChangeNotifier with Generation {
   }
 }
 
-/// The library as one list: titles kept in it and titles saved on disk, matched by series.
-List<LibraryTitle> libraryTitles(Shelf shelf, Library disk) {
+Map<String, LibraryItem> _bySeries(Library disk) {
   final saved = <String, LibraryItem>{};
   for (final i in disk.items) {
     saved.putIfAbsent(i.gallery.seriesKey, () => i);
   }
-  return [
-    for (final e in shelf.entries.values) LibraryTitle(e.key, entry: e, item: saved[e.key]),
-    for (final MapEntry(:key, :value) in saved.entries)
-      if (!shelf.entries.containsKey(key)) LibraryTitle(key, item: value),
-  ];
+  return saved;
 }
 
+/// The library: the titles the user added, with their files when they are saved too.
+List<LibraryTitle> libraryTitles(Shelf shelf, Library disk) {
+  final saved = _bySeries(disk);
+  return [for (final e in shelf.entries.values) LibraryTitle(e.key, entry: e, item: saved[e.key])];
+}
+
+/// Downloads › Saved: everything on disk, with its library entry when it has one.
+List<LibraryTitle> savedTitles(Shelf shelf, Library disk) => [
+      for (final MapEntry(:key, :value) in _bySeries(disk).entries) LibraryTitle(key, entry: shelf.entries[key], item: value),
+    ];
+
+/// Saved titles the library doesn't keep.
+List<LibraryItem> notInLibrary(Shelf shelf, Library disk) =>
+    [for (final MapEntry(:key, :value) in _bySeries(disk).entries) if (!shelf.entries.containsKey(key)) value];
+
 /// How many titles the library lists.
-int libraryCount(Shelf shelf, Library disk) =>
-    shelf.entries.length + {for (final i in disk.items) i.gallery.seriesKey}.where((k) => !shelf.entries.containsKey(k)).length;
+int libraryCount(Shelf shelf) => shelf.entries.length;
 
 /// Chapters of [t] not read yet, among the ones [filter] shows; null when the library doesn't
 /// know its chapters. A title without chapters counts as one. [finished] takes a key and the

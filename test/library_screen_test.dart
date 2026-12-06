@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/library.dart';
@@ -9,6 +10,7 @@ import 'package:hon/core/shelf.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/library_screen.dart';
+import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
@@ -41,7 +43,8 @@ Gallery series(String id, String title, {int chapters = 3}) => Gallery(
 
 Gallery single(String id, String title) => Gallery(source: 'plain', id: id, title: title, pages: 4);
 
-/// Reading: Alpha (series, 1 of 3 read). Done: Beta. Not in any category: Gamma. Only on disk: Delta.
+/// Reading: Alpha (series, 1 of 3 read). Done: Beta. Not in any category: Gamma, also saved.
+/// Saved but not in the library: Delta.
 late ShelfCategory reading, done;
 
 void fill() {
@@ -52,11 +55,11 @@ void fill() {
   app.shelf.add(single('2', 'Beta'), categories: [done.id]);
   app.shelf.add(single('3', 'Gamma'));
   app.history.markRead([alpha.chapterOf(alpha.chapters.first), single('2', 'Beta')]);
-  final delta = single('4', 'Delta');
-  final it = LibraryItem(delta, '${dir.path}/lib/delta', DateTime(2020));
+  final delta = single('4', 'Delta'), gamma = single('3', 'Gamma');
+  final d = LibraryItem(delta, '${dir.path}/lib/delta', DateTime(2020)), g = LibraryItem(gamma, '${dir.path}/lib/gamma', DateTime(2021));
   app.library
-    ..items = [it]
-    ..byKey = {delta.key: it};
+    ..items = [d, g]
+    ..byKey = {delta.key: d, gamma.key: g};
 }
 
 Iterable<String> shown() => find.byType(GalleryCard).evaluate().map((e) => (e.widget as GalleryCard).gallery.title);
@@ -77,7 +80,7 @@ void main() {
       fill();
       await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
       await t.pumpAndSettle();
-      expect(shown().toSet(), {'Alpha', 'Beta', 'Gamma', 'Delta'});
+      expect(shown().toSet(), {'Alpha', 'Beta', 'Gamma'}, reason: 'Delta is only downloaded');
 
       await t.tap(find.text('Reading').first);
       await t.pumpAndSettle();
@@ -87,7 +90,7 @@ void main() {
       expect(shown(), ['Beta']);
       await t.tap(find.text('All').first);
       await t.pumpAndSettle();
-      expect(shown(), hasLength(4));
+      expect(shown(), hasLength(3));
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });
@@ -122,34 +125,34 @@ void main() {
     await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
     await t.pumpAndSettle();
 
-    // Alpha has 2 of 3 chapters unread, Gamma and Delta (not series) count as one.
+    // Alpha has 2 of 3 chapters unread, Gamma (not a series) counts as one.
     final unread = {for (final e in find.byType(GalleryCard).evaluate()) (e.widget as GalleryCard).gallery.title: (e.widget as GalleryCard).unread};
-    expect(unread, {'Alpha': 2, 'Beta': 0, 'Gamma': 1, 'Delta': 1});
+    expect(unread, {'Alpha': 2, 'Beta': 0, 'Gamma': 1});
     expect(find.text('2'), findsOneWidget);
 
     await t.tap(find.byTooltip('Filter'));
     await t.pumpAndSettle();
     await t.tap(find.text('Unread'));
     await t.pumpAndSettle();
-    expect(shown().toSet(), {'Alpha', 'Gamma', 'Delta'});
+    expect(shown().toSet(), {'Alpha', 'Gamma'});
 
     await t.tap(find.byTooltip('Filter'));
     await t.pumpAndSettle();
     await t.tap(find.text('Downloaded'));
     await t.pumpAndSettle();
-    expect(shown(), ['Delta']);
+    expect(shown(), ['Gamma']);
 
     await t.tap(find.byTooltip('Filter'));
     await t.pumpAndSettle();
     await t.tap(find.text('Clear filters'));
     await t.pumpAndSettle();
-    expect(shown(), hasLength(4));
+    expect(shown(), hasLength(3));
 
     await t.tap(find.byTooltip('Sort'));
     await t.pumpAndSettle();
     await t.tap(find.text('Title'));
     await t.pumpAndSettle();
-    expect(shown(), ['Alpha', 'Beta', 'Delta', 'Gamma']);
+    expect(shown(), ['Alpha', 'Beta', 'Gamma']);
     expect(app.shelf.all.sort, 'title');
     expect(reading.sort, 'added');
 
@@ -187,7 +190,109 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Now'), findsNothing);
     expect(app.shelf.contains(series('1', 'Alpha')), isTrue);
-    expect(shown(), hasLength(4));
+    expect(shown(), hasLength(3));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final (layout, size, style) in const [
+    ('desktop', Size(1400, 860), 'auto'),
+    ('desktop', Size(640, 700), 'auto'),
+    ('touch', Size(390, 844), 'material'),
+    ('touch', Size(390, 844), 'ios'),
+    ('touch', Size(1024, 1366), 'ios'),
+  ]) {
+    testWidgets('Downloads › Saved lists what is on disk; a saved title joins the library from there ($layout ${size.width.toInt()}px $style)',
+        (t) async {
+      await start(t, layout: layout, size: size, style: style);
+      fill();
+      app.settings.set('lib.askCategory', false); // the category picker has tests of its own
+      downloadsView.value = null;
+      await t.pumpWidget(const MaterialApp(home: DownloadsScreen()));
+      await t.pumpAndSettle();
+      expect(shown().toSet(), {'Gamma', 'Delta'}, reason: 'nothing downloading, so Saved first');
+      expect(find.text('Saved  2'), findsOneWidget);
+
+      await t.tap(find.byTooltip('Filter'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Not in the library'));
+      await t.pumpAndSettle();
+      expect(shown(), ['Delta']);
+
+      if (layout == 'desktop') {
+        await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await t.tap(find.text('Delta'));
+        await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      } else {
+        await t.longPress(find.text('Delta'));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Select').last);
+      }
+      await t.pumpAndSettle();
+      expect(find.text('1 selected'), findsOneWidget);
+      final add = find.byTooltip('Add to library');
+      await t.tap(add.evaluate().isEmpty ? find.text('Add to library').last : add.last);
+      await t.pumpAndSettle();
+      expect(app.shelf.contains(single('4', 'Delta')), isTrue);
+      expect(shown(), isEmpty, reason: 'it is in the library now');
+
+      await t.tap(find.text('Queue'));
+      await t.pumpAndSettle();
+      expect(find.text('No downloads here'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('the library says once where the downloads went, and can take them back', (t) async {
+    await start(t);
+    fill();
+    app.shelf.movedDownloads = 1;
+    await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
+    await t.pumpAndSettle();
+    expect(find.textContaining('now in Downloads › Saved'), findsOneWidget);
+    await t.tap(find.text('Add it to the library'));
+    await t.pumpAndSettle();
+    expect(app.shelf.contains(single('4', 'Delta')), isTrue);
+    expect(find.textContaining('now in Downloads › Saved'), findsNothing);
+    expect(shown(), contains('Delta'));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('downloading adds to the library only as the user chose: never, offered, always', (t) async {
+    await start(t);
+    app.downloads.setPaused(true);
+    late BuildContext ctx;
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (c) {
+      ctx = c;
+      return const SizedBox();
+    }))));
+    expect(app.settings.s('dl.addToLibrary'), 'never');
+    queueDownloads(ctx, [single('1', 'One')]);
+    await t.pump();
+    expect(app.shelf.contains(single('1', 'One')), isFalse);
+    expect(find.text('Add to library'), findsNothing);
+
+    app.settings.set('dl.addToLibrary', 'ask');
+    queueDownloads(ctx, [single('2', 'Two')]);
+    await t.pumpAndSettle();
+    expect(app.shelf.contains(single('2', 'Two')), isFalse);
+    await t.tap(find.text('Add to library'));
+    await t.pumpAndSettle();
+    expect(app.shelf.contains(single('2', 'Two')), isTrue);
+
+    app.settings.set('dl.addToLibrary', 'always');
+    final s = series('3', 'Three');
+    queueDownloads(ctx, [s.chapterOf(s.chapters.first)]);
+    await t.pump();
+    expect(app.shelf.contains(s), isTrue, reason: 'a chapter brings its series');
+    expect(app.shelf.entries.containsKey('plain:3'), isTrue);
+
+    app.keepDownload(single('4', 'Synced'));
+    expect(app.shelf.contains(single('4', 'Synced')), isTrue);
+    app.settings.set('dl.addToLibrary', 'ask');
+    app.keepDownload(single('5', 'Synced too'));
+    expect(app.shelf.contains(single('5', 'Synced too')), isFalse, reason: 'a sync has nobody to ask');
+    expect(app.settings.b('upd.downloaded'), isFalse, reason: 'updates check the library only');
     await t.pumpWidget(const SizedBox());
   });
 

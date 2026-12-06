@@ -352,11 +352,21 @@ class App {
   }
 
   /// Work that should not delay the first frame.
+  /// A download started without asking (favorites sync) joins the library only when the
+  /// user chose Always: there is nobody to offer it to.
+  void keepDownload(Gallery g) {
+    if (settings.s('dl.addToLibrary') == 'always' && !shelf.contains(g)) shelf.add(g);
+  }
+
   Future<void> start() async {
     if (Platform.isAndroid && settings.b('dl.nomedia') && await Directory(root).exists()) {
       await markNoMedia(root, true);
     }
     await library.scan();
+    if (!settings.downloadsMoved) {
+      settings.downloadsMoved = true;
+      shelf.movedDownloads = notInLibrary(shelf, library).length;
+    }
     await downloads.load();
     unawaited(images.trim());
     unawaited(shelf.pullImports(sources));
@@ -368,7 +378,7 @@ class App {
     _updateTimer ??= Timer.periodic(const Duration(minutes: 30), (_) => checkIfDue());
     if (settings.b('dl.syncFavs')) {
       for (final s in sources.values.where((s) => s.signedIn && s.hasFavorites)) {
-        unawaited(downloads.syncFavorites(s).then((_) {}, onError: (_) {}));
+        unawaited(downloads.syncFavorites(s, onQueued: keepDownload).then((_) {}, onError: (_) {}));
       }
     }
   }

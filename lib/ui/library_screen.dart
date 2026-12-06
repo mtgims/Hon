@@ -26,7 +26,11 @@ ShelfCategory shownCategory() {
   return tabs.firstWhere((c) => c.id == libraryTab.value, orElse: () => tabs.first);
 }
 
-const librarySorts = {'added': 'Recently added', 'read': 'Last read', 'title': 'Title', 'artist': 'Artist', 'unread': 'Most unread'};
+const librarySorts = {'added': 'Recently added', 'read': 'Last read', 'title': 'Title', 'artist': 'Artist', 'source': 'Source', 'unread': 'Most unread'};
+
+/// The titles [c] picks from: Downloads › Saved lists the disk, everything else the library.
+List<LibraryTitle> titlesFor(ShelfCategory c) =>
+    c.id == Shelf.savedId ? savedTitles(app.shelf, app.library) : libraryTitles(app.shelf, app.library);
 
 typedef LibraryRow = ({LibraryTitle title, int? unread});
 
@@ -39,11 +43,13 @@ Set<String> _languages(Gallery g) => {
 List<LibraryRow> libraryRows(ShelfCategory c, String query) {
   final s = app.settings, h = app.history, f = c.filter;
   final rows = <LibraryRow>[];
-  for (final t in libraryTitles(app.shelf, app.library)) {
-    if (c.id != Shelf.allId && !t.categories.contains(c.id)) continue;
+  final saved = c.id == Shelf.savedId;
+  for (final t in titlesFor(c)) {
+    if (c.id != Shelf.allId && !saved && !t.categories.contains(c.id)) continue;
     final g = t.gallery;
     if (!matchesLocal(g, query) || s.verdict(g, 'library').action == BlAction.hide) continue;
-    if (f['downloaded'] == 'yes' && !t.downloaded || f['downloaded'] == 'no' && t.downloaded) continue;
+    if (!saved && (f['downloaded'] == 'yes' && !t.downloaded || f['downloaded'] == 'no' && t.downloaded)) continue;
+    if (saved && (f['library'] == 'yes' && t.entry == null || f['library'] == 'no' && t.entry != null)) continue;
     if (f['source'] case final String src when g.source != src) continue;
     if (f['language'] case final String l when !_languages(g).contains(l)) continue;
     final unread = unreadIn(t, finished: h.finishedKey, filter: s.chapterFilterFor(t.key));
@@ -59,10 +65,12 @@ List<LibraryRow> libraryRows(ShelfCategory c, String query) {
   }
   String title(LibraryRow r) => r.title.gallery.title.toLowerCase();
   String artist(LibraryRow r) => r.title.gallery.tagsIn('artist').join().toLowerCase();
+  String source(LibraryRow r) => (app.sources[r.title.gallery.source]?.name ?? r.title.gallery.source).toLowerCase();
   final never = DateTime(0);
   rows.sort((a, b) => switch (c.sort) {
         'title' => title(a).compareTo(title(b)),
         'artist' => artist(a).compareTo(artist(b)),
+        'source' => switch (source(a).compareTo(source(b))) { 0 => title(a).compareTo(title(b)), final x => x },
         'read' => (last[b.title.key] ?? never).compareTo(last[a.title.key] ?? never),
         'unread' => (b.unread ?? 0).compareTo(a.unread ?? 0),
         _ => b.title.added.compareTo(a.title.added),
@@ -102,7 +110,10 @@ List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
 }
 
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key});
+  /// Downloads › Saved instead of the library; [switcher] goes where category tabs would.
+  final bool saved;
+  final Widget? switcher;
+  const LibraryScreen({super.key, this.saved = false, this.switcher});
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
@@ -156,15 +167,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
       app.shelf.changed(c);
     }
 
-    final all = libraryTitles(app.shelf, app.library);
+    final all = titlesFor(c), saved = c.id == Shelf.savedId;
     final sources = {for (final t in all) t.gallery.source}.toList()..sort();
     final langs = {for (final t in all) ..._languages(t.gallery)}.toList()..sort();
     return [
       MenuAct('Unread', () => set('unread', f['unread'] == true ? null : true), icon: Icons.mark_email_unread_outlined, checked: f['unread'] == true),
-      MenuAct('Downloaded', () => set('downloaded', f['downloaded'] == 'yes' ? null : 'yes'),
-          icon: Icons.download_done, checked: f['downloaded'] == 'yes'),
-      MenuAct('Not downloaded', () => set('downloaded', f['downloaded'] == 'no' ? null : 'no'),
-          icon: Icons.cloud_outlined, checked: f['downloaded'] == 'no'),
+      if (saved) ...[
+        MenuAct('In the library', () => set('library', f['library'] == 'yes' ? null : 'yes'),
+            icon: Icons.collections_bookmark_outlined, checked: f['library'] == 'yes'),
+        MenuAct('Not in the library', () => set('library', f['library'] == 'no' ? null : 'no'),
+            icon: Icons.bookmark_add_outlined, checked: f['library'] == 'no'),
+      ] else ...[
+        MenuAct('Downloaded', () => set('downloaded', f['downloaded'] == 'yes' ? null : 'yes'),
+            icon: Icons.download_done, checked: f['downloaded'] == 'yes'),
+        MenuAct('Not downloaded', () => set('downloaded', f['downloaded'] == 'no' ? null : 'no'),
+            icon: Icons.cloud_outlined, checked: f['downloaded'] == 'no'),
+      ],
       if (sources.length > 1) ...[
         const MenuAct.header('Source'),
         for (final s in sources)
@@ -195,14 +213,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.library, app.shelf, app.settings, app.history, libraryTab]),
         builder: (context, _) {
-          final desk = isDesktop(context);
-          final tabs = libraryTabs(), c = shownCategory();
+          final desk = isDesktop(context), saved = widget.saved;
+          final tabs = libraryTabs(), c = saved ? app.shelf.saved : shownCategory();
           final rows = _rowsFor(c);
           selection.order = [for (final r in rows) r.title.gallery.key];
-          final total = libraryCount(app.shelf, app.library);
+          final total = saved ? savedTitles(app.shelf, app.library).length : libraryCount(app.shelf);
           final filters = c.filter.length;
           final inSidebar = desk && app.settings.b('side.categories') && app.settings.s('side.mode') != 'icons' && MediaQuery.sizeOf(context).width >= 900;
-          final showTabs = tabs.length > 1 && !inSidebar;
+          final showTabs = !saved && tabs.length > 1 && !inSidebar;
+          final moved = saved ? 0 : app.shelf.movedDownloads;
+          final banner = moved == 0 ? null : _MovedBanner(moved);
 
           final filterButton = MenuButton(Icons.filter_list, 'Filter', label: filters == 0 ? null : 'Filters: $filters', () => _filterItems(c));
           final sortButton = MenuButton(Icons.sort, 'Sort', label: librarySorts[c.sort], () => _sortItems(c));
@@ -223,6 +243,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               : PaneHeader(
                   key: _header,
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    ?banner,
+                    if (widget.switcher case final w?) Padding(padding: const EdgeInsets.only(bottom: 8), child: w),
                     if (showTabs) _CategoryTabs(tabs, c, key: ValueKey(tabs.map((t) => '${t.id}:${t.name}').join('\n'))),
                     tools,
                   ]));
@@ -241,16 +263,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ]);
           Widget withHeader(Widget w) => header == null ? w : Column(children: [header, Expanded(child: w)]);
           final empty = total == 0
-              ? 'Nothing here yet.\nAdd titles with the bookmark button on a gallery page. Downloads, image folders, '
-                  'CBZ and ZIP files placed in\n${app.root}\nappear here too.'
+              ? saved
+                  ? 'Nothing saved yet.\nDownloads, image folders, CBZ and ZIP files placed in\n${app.root}\nappear here.'
+                  : 'Nothing here yet.\nAdd titles with the bookmark button on a gallery page, or from Downloads › Saved.'
               : query.isNotEmpty || filters > 0
                   ? 'No matches'
                   : 'Nothing in ${c.name} yet.';
           return Pane(
-            title: desk && c.id != Shelf.allId ? c.name : 'Library',
+            title: saved ? 'Downloads' : desk && c.id != Shelf.allId ? c.name : 'Library',
             subtitle: total == 0
                 ? null
-                : rows.length == total && c.id == Shelf.allId
+                : rows.length == total && (c.id == Shelf.allId || saved)
                     ? '$total ${total == 1 ? 'title' : 'titles'}'
                     : '${rows.length} of $total',
             actions: [
@@ -264,11 +287,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 app.shelf.changed(c);
               }),
             ],
-            toolbar: desk ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [?chips, if (chips != null) const SizedBox(height: 10), tools]) : tools,
+            toolbar: desk
+                ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    ?banner,
+                    if (widget.switcher case final w?) ...[w, const SizedBox(height: 10)],
+                    ?chips,
+                    if (chips != null) const SizedBox(height: 10),
+                    tools,
+                  ])
+                : tools,
             header: header == null ? null : _header,
             compact: [
               BarAction(Icons.search, 'Filter', () => revealHeader(_header, _search), iconOnly: true),
-              MenuButton(Icons.sort, 'Sort: ${librarySorts[c.sort]}', () => _sortItems(c)),
+              // "Downloads" is a longer title: on a phone's folded bar, the sort icon would sit on it.
+              if (!saved) MenuButton(Icons.sort, 'Sort: ${librarySorts[c.sort]}', () => _sortItems(c)),
             ],
             body: GridLayout(
               layout: c.display,
@@ -281,8 +313,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           selection: selection,
                           actions: (b) {
                             final picked = _picked();
+                            final outside = [for (final g in picked) if (!app.shelf.contains(g)) g];
                             return [
-                              BarAction(Icons.label_outline, 'Categories', () => changeCategories(b, picked)),
+                              if (saved && outside.isNotEmpty)
+                                BarAction(Icons.bookmark_add_outlined, 'Add to library', () async {
+                                  await addToLibrary(b, outside);
+                                  selection.clear();
+                                })
+                              else
+                                BarAction(Icons.label_outline, 'Categories', () => changeCategories(b, picked)),
                               if (picked.any(app.shelf.contains))
                                 BarAction(Icons.bookmark_remove_outlined, 'Remove', () async {
                                   await removeFromLibrary(b, [for (final g in picked) if (app.shelf.contains(g)) g]);
@@ -298,6 +337,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 (i) => GalleryCard(rows[i].title.gallery,
                                     key: ValueKey(rows[i].title.key),
                                     where: 'library',
+                                    markKept: saved,
                                     item: rows[i].title.item,
                                     unread: rows[i].unread,
                                     selection: selection),
@@ -354,4 +394,39 @@ class _CategoryTabsState extends State<_CategoryTabs> with SingleTickerProviderS
             ),
         ],
       );
+}
+
+/// Once, after downloads stopped being part of the library: where they went, and a way back.
+class _MovedBanner extends StatelessWidget {
+  final int count;
+  const _MovedBanner(this.count);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final them = count == 1 ? 'Your download is' : 'Your $count downloads are';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: p.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: p.side),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('$them now in Downloads › Saved. The library holds what you add to it.', style: text.bodyMedium),
+            Wrap(alignment: WrapAlignment.end, children: [
+              TextButton(onPressed: () => app.shelf.movedDownloads = 0, child: const Text('OK')),
+              TextButton(
+                onPressed: () {
+                  app.shelf.addAll([for (final i in notInLibrary(app.shelf, app.library)) i.gallery]);
+                  app.shelf.movedDownloads = 0;
+                },
+                child: Text(count == 1 ? 'Add it to the library' : 'Add them to the library'),
+              ),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
 }

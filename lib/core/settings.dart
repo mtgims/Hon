@@ -165,6 +165,9 @@ const options = <Opt>[
   Opt('browse.sources', 'Browse tabs', 'Sources tab', SType.choice, 'first',
       choices: {'first': 'First', 'last': 'After my tabs', 'off': 'Hidden'},
       help: 'The list of installed sites, each with its own listings, search and account'),
+  Opt('dl.addToLibrary', 'Library', 'Downloading also adds to the library', SType.choice, 'never',
+      choices: {'never': 'Never', 'ask': 'Offer it each time', 'always': 'Always'},
+      help: 'Downloads are always in Downloads › Saved. The library holds what you add to it'),
   Opt('lib.askCategory', 'Library', 'Ask for categories when adding a title', SType.toggle, true,
       help: 'Only once you have made categories. Off: titles go to All'),
   Opt('upd.every', 'Library', 'Check for new chapters', SType.choice, '24', choices: {
@@ -174,7 +177,7 @@ const options = <Opt>[
     '24': 'Once a day',
     '168': 'Once a week',
   }, help: 'Series in categories that are checked (see each category). Only your library is checked'),
-  Opt('upd.downloaded', 'Library', 'Check downloaded series too', SType.toggle, true,
+  Opt('upd.downloaded', 'Library', 'Check downloaded series too', SType.toggle, false,
       help: 'Downloaded series not in the library join All on the next check. Ones you removed keeping the files stay out'),
   Opt('lib.showAll', 'Library', 'Show the All tab', SType.toggle, true,
       help: 'Everything in the library, whatever its categories. Always shown while there are no categories'),
@@ -433,6 +436,11 @@ class Settings extends ChangeNotifier with Generation {
   List<FeedTab> get recent =>
       [for (final t in (_v['recentSearches'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
   set recent(List<FeedTab> t) => set('recentSearches', [for (final x in t) x.toJson()]);
+
+  /// Whether the user was told that downloads left the library (once, on the first start
+  /// that had them apart).
+  bool get downloadsMoved => _v['lib.downloadsMoved'] == true;
+  set downloadsMoved(bool v) => set('lib.downloadsMoved', v ? true : null);
 
   /// Sources the user pinned to the top of Browse › Sources, in order.
   List<String> get pinnedSources => [...?(_v['browse.pinned'] as List?)?.whereType<String>()];

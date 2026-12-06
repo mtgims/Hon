@@ -6,6 +6,7 @@ import 'package:hon/core/downloads.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
+import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
@@ -115,7 +116,14 @@ void main() {
         }
         await app.library.scan();
       });
-      for (final (page, title) in const [('favorites', 'Favorites'), ('library', 'Library'), ('downloads', 'Downloads')]) {
+      app.shelf.addAll([for (final i in app.library.items) i.gallery]);
+      for (final (page, title, view) in const [
+        ('favorites', 'Favorites', ''),
+        ('library', 'Library', ''),
+        ('downloads', 'Downloads', 'queue'),
+        ('downloads', 'Downloads', 'saved'),
+      ]) {
+        if (view.isNotEmpty) downloadsView.value = view;
         nav.go(page);
         await t.pumpAndSettle();
         final small = find.byWidgetPredicate((w) => w is Text && w.data == title && (w.style?.fontSize ?? 0) > 14 && (w.style?.fontSize ?? 99) < 30);
@@ -154,6 +162,7 @@ void main() {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.downloads.tasks.addAll([for (var i = 0; i < 60; i++) DlTask(Gallery(source: 'none', id: '$i', title: 'Download $i', pages: 3), DlStatus.done)]);
     app.settings.nav = ['downloads', 'home', 'settings'];
+    downloadsView.value = 'queue';
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
     nav.go('downloads');

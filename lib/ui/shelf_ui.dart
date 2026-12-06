@@ -289,3 +289,18 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
     }),
   );
 }
+
+/// After [gs] were queued: tells the user [message], and adds them to the library too when
+/// they chose that (`dl.addToLibrary`), or offers it. Chapters count as their series.
+void downloadedToLibrary(BuildContext context, List<Gallery> gs, String message) {
+  final outside = {for (final g in gs) if (!app.shelf.contains(g)) g.seriesKey: g.chapter.isEmpty ? g : g.series}.values.toList();
+  switch (outside.isEmpty ? 'never' : app.settings.s('dl.addToLibrary')) {
+    case 'always':
+      app.shelf.addAll(outside);
+      toast(context, '$message, and to the library');
+    case 'ask':
+      toast(context, message, action: ('Add to library', () => addToLibrary(context, outside)));
+    default:
+      toast(context, message);
+  }
+}

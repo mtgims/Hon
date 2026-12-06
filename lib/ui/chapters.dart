@@ -10,6 +10,7 @@ import 'chapter_filter_sheet.dart';
 import 'desktop.dart';
 import 'detail_screen.dart';
 import 'gallery_card.dart';
+import 'shelf_ui.dart';
 import 'widgets.dart';
 
 /// One chapter of a series as Hon can open it: saved, or from its source.
@@ -165,7 +166,7 @@ List<Widget> chapterActions(BuildContext context, Gallery series, Selection sel)
     if (missing.isNotEmpty)
       BarAction(Icons.download, 'Download', () {
         missing.forEach(app.downloads.add);
-        toast(context, missing.length == 1 ? '1 chapter queued' : '${missing.length} chapters queued');
+        downloadedToLibrary(context, missing, missing.length == 1 ? '1 chapter queued' : '${missing.length} chapters queued');
         sel.clear();
       }),
     if (saved.isNotEmpty) BarAction(Icons.delete_outline, 'Delete from disk', () => deleteChapters(context, saved, sel: sel)),
@@ -436,7 +437,9 @@ class _ChapterRow extends StatelessWidget {
             trailing = IconButton(
                 tooltip: task?.status == DlStatus.failed ? 'Retry download: ${task!.error}' : 'Download',
                 icon: Icon(task?.status == DlStatus.failed ? Icons.replay : Icons.download_outlined),
-                onPressed: () => app.downloads.add(e.gallery));
+                onPressed: () {
+                  if (app.downloads.add(e.gallery)) downloadedToLibrary(context, [e.gallery], 'Chapter queued');
+                });
           } else {
             trailing = const SizedBox(width: 48);
           }

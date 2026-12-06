@@ -173,7 +173,7 @@ void main() {
     LibraryItem saved(Gallery g, {List<LibraryItem> chapters = const []}) =>
         LibraryItem(g, p.join(dir.path, g.id), DateTime(2026), chapters: chapters);
 
-    test('merges kept and downloaded titles by series', () {
+    test('the library lists what was added, with its files; Saved lists the disk', () {
       final s = Shelf();
       final both = series('1', chapters: ['a']), keptOnly = single('2'), diskOnly = single('3');
       s.add(both);
@@ -181,11 +181,15 @@ void main() {
       final disk = Library(() => dir.path)
         ..items = [saved(both.series, chapters: [saved(both.chapterOf(both.chapters.first))]), saved(diskOnly)];
       final l = {for (final t in libraryTitles(s, disk)) t.key: t};
-      expect(l.keys.toSet(), {'site:1', 'site:2', 'site:3'});
+      expect(l.keys.toSet(), {'site:1', 'site:2'}, reason: 'a download alone is not in the library');
       expect(l['site:1']!.downloaded && l['site:1']!.entry != null, isTrue);
       expect(l['site:2']!.downloaded, isFalse);
-      expect(l['site:3']!.entry, isNull);
-      expect(l['site:3']!.categories, isEmpty);
+      final onDisk = {for (final t in savedTitles(s, disk)) t.key: t};
+      expect(onDisk.keys.toSet(), {'site:1', 'site:3'});
+      expect(onDisk['site:1']!.entry, isNotNull);
+      expect(onDisk['site:3']!.entry, isNull);
+      expect(notInLibrary(s, disk).map((i) => i.gallery.key), ['site:3']);
+      expect(libraryCount(s), 2);
     });
 
     test('unread counts chapters not finished', () {

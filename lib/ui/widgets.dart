@@ -118,14 +118,18 @@ class BoxImageKey {
   int get hashCode => Object.hash(inner, width, height, fit);
 }
 
-void toast(BuildContext c, String m, {VoidCallback? undo}) => ScaffoldMessenger.of(c)
-  ..hideCurrentSnackBar()
-  ..showSnackBar(SnackBar(
-    content: Text(m),
-    duration: Duration(seconds: undo == null ? 3 : 6),
-    persist: false,
-    action: undo == null ? null : SnackBarAction(label: 'Undo', onPressed: undo),
-  ));
+/// [undo], or another [action], gives the message a button.
+void toast(BuildContext c, String m, {VoidCallback? undo, (String, VoidCallback)? action}) {
+  final a = undo != null ? ('Undo', undo) : action;
+  ScaffoldMessenger.of(c)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(m),
+      duration: Duration(seconds: a == null ? 3 : 6),
+      persist: false,
+      action: a == null ? null : SnackBarAction(label: a.$1, onPressed: a.$2),
+    ));
+}
 
 /// iOS-style alert: centered text, two capsule buttons side by side.
 class IosAlert extends StatelessWidget {

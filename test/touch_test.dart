@@ -1218,6 +1218,7 @@ void main() {
       for (var i = 0; i < 30; i++) {
         app.downloads.add(Gallery(source: 'none', id: '$i', title: 'G$i', pages: 2));
       }
+      downloadsView.value = null; // opens on the queue: something is waiting
       await t.pumpWidget(const MaterialApp(home: DownloadsScreen()));
       await t.pumpAndSettle();
       if (style.isEmpty) {
