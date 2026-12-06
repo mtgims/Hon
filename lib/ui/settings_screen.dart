@@ -77,6 +77,7 @@ Map<String, String> choicesOf(Opt o) {
   final v = app.settings.s(o.key);
   return {
     ...o.choices,
+    if (app.sources.length > 1) allSources: 'All sources',
     for (final s in app.sources.values) s.id: s.name,
     if (!o.choices.containsKey(v) && !app.sources.containsKey(v)) v: '$v (not installed)',
   };
@@ -606,6 +607,9 @@ class TabsPage extends StatelessWidget {
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Section(children: [
+        for (final o in options.where((o) => o.group == 'Browse tabs')) OptTile(o, key: ValueKey(o.key)),
+      ]),
       Section(
         title: 'Drag to reorder',
         trailing: TextButton(onPressed: () => app.settings.set('tabs', null), child: const Text('Reset')),

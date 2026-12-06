@@ -162,6 +162,9 @@ const options = <Opt>[
   Opt('reader.orientation', 'Reader', 'Rotation', SType.choice, 'auto', ui: 'touch',
       choices: {'auto': 'Follow system', 'portrait': 'Portrait', 'landscape': 'Landscape'}),
   Opt('reader.autoSeconds', 'Reader', 'Auto-advance speed, seconds', SType.slider, 5.0, min: 1, max: 60, divisions: 59),
+  Opt('browse.sources', 'Browse tabs', 'Sources tab', SType.choice, 'first',
+      choices: {'first': 'First', 'last': 'After my tabs', 'off': 'Hidden'},
+      help: 'The list of installed sites, each with its own listings, search and account'),
   Opt('lib.askCategory', 'Library', 'Ask for categories when adding a title', SType.toggle, true,
       help: 'Only once you have made categories. Off: titles go to All'),
   Opt('upd.every', 'Library', 'Check for new chapters', SType.choice, '24', choices: {
@@ -263,7 +266,8 @@ const allSections = [
 ];
 
 // Phones show four and More: Library, Updates, Browse, History. iOS keeps Search apart.
-const defaultNav = ['library', 'updates', 'home', 'history', 'search', 'downloads', 'favorites', 'blacklist', 'extensions', 'settings'];
+// Favorites is on each source's page (Browse › source › Account); it can still be shown.
+const defaultNav = ['library', 'updates', 'home', 'history', 'search', 'downloads', 'blacklist', 'extensions', 'settings'];
 
 /// Sections added after an order could be saved, with the version that added them. A saved
 /// order from before gets them at the end (before Settings), so nothing new stays out of reach.
@@ -429,6 +433,10 @@ class Settings extends ChangeNotifier with Generation {
   List<FeedTab> get recent =>
       [for (final t in (_v['recentSearches'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
   set recent(List<FeedTab> t) => set('recentSearches', [for (final x in t) x.toJson()]);
+
+  /// Sources the user pinned to the top of Browse › Sources, in order.
+  List<String> get pinnedSources => [...?(_v['browse.pinned'] as List?)?.whereType<String>()];
+  set pinnedSources(List<String> ids) => set('browse.pinned', ids.isEmpty ? null : ids);
 
   /// Sources where adding a title to the library also adds it to the account's favorites.
   Set<String> get mirrorFavorites => {...?(_v['lib.mirror'] as List?)?.whereType<String>()};

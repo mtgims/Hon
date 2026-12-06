@@ -533,7 +533,7 @@ class Sidebar extends StatelessWidget {
                 for (final n in groups[g]!) ...[
                   _section(context, n),
                   if (n == 'home' && !collapsed && s.b('side.feeds'))
-                    for (final (i, t) in s.tabs.indexed) _feed(context, i, t),
+                    for (final i in browseTabs()) i == sourcesTab ? _sourcesItem(context) : _feed(context, i, s.tabs[i]),
                   if (n == 'library' && !collapsed && s.b('side.categories')) _categories(context),
                 ],
               ],
@@ -581,7 +581,7 @@ class Sidebar extends StatelessWidget {
 
   Widget _section(BuildContext context, String n) {
     final s = app.settings;
-    final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && s.tabs.isNotEmpty ||
+    final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && browseTabs().isNotEmpty ||
         n == 'library' && !collapsed && s.b('side.categories') && app.shelf.categories.isNotEmpty;
     Widget item({String badge = '', double? progress}) => SideItem(
           icon: sections[n]!.$2,
@@ -638,13 +638,29 @@ class Sidebar extends StatelessWidget {
         },
       );
 
+  Widget _sourcesItem(BuildContext context) => ListenableBuilder(
+        listenable: homeTab,
+        builder: (context, _) => SideItem(
+          label: 'Sources',
+          indent: true,
+          selected: nav.current == 'home' && shownBrowseTab() == sourcesTab,
+          onTap: () {
+            homeTab.value = sourcesTab;
+            nav.go('home');
+          },
+          onMenu: (at) => showActions(context, at: at, [
+            MenuAct('Customize tabs…', () => openSettings('Browse tabs'), icon: Icons.tab),
+          ]),
+        ),
+      );
+
   Widget _feed(BuildContext context, int i, FeedTab t) => ListenableBuilder(
         listenable: homeTab,
         builder: (context, _) => SideItem(
           label: t.name,
           tooltip: describe(t),
           indent: true,
-          selected: nav.current == 'home' && homeTab.value == i,
+          selected: nav.current == 'home' && shownBrowseTab() == i,
           onTap: () {
             homeTab.value = i;
             nav.go('home');

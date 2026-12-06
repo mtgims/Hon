@@ -7,10 +7,10 @@ import '../core/models.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../sources/source.dart';
+import 'browse.dart';
 import 'desktop.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
-import 'settings_screen.dart';
 import 'widgets.dart';
 
 /// Search to run in the Search section, set by the sidebar.
@@ -20,17 +20,29 @@ final searchFocusRequest = ValueNotifier<int>(0);
 /// Source searched last in this session.
 String? lastSource;
 
-/// The default source if set, else the last one searched, else the first;
-/// empty when none is installed.
-String get searchSource {
+/// Search's "source" that sends the words to every installed source.
+const allSources = '*';
+
+/// Where a new search goes: the default if set, else the last one searched, else the first;
+/// may be [allSources], and empty when nothing is installed.
+String get searchTarget {
+  bool ok(String? x) => x != null && (app.sources.containsKey(x) || x == allSources && app.sources.length > 1);
   final d = app.settings.s('search.source');
-  if (d.isNotEmpty && app.sources.containsKey(d)) return d;
-  final l = lastSource;
-  if (l != null && app.sources.containsKey(l)) return l;
+  if (ok(d)) return d;
+  if (ok(lastSource)) return lastSource!;
   return app.sources.keys.firstOrNull ?? '';
 }
 
-FeedTab newSearch(String text) => FeedTab('', searchSource, SearchQuery(text: text));
+/// [searchTarget], or the first source when that is [allSources]: for what needs one site.
+String get searchSource => switch (searchTarget) {
+      allSources => app.sources.keys.firstOrNull ?? '',
+      final s => s,
+    };
+
+/// What the search bar says it searches.
+String get searchTargetName => searchTarget == allSources ? 'all sources' : app.sources[searchTarget]?.name ?? '';
+
+FeedTab newSearch(String text) => FeedTab('', searchTarget, SearchQuery(text: text));
 
 void openSearch(BuildContext c, String source, {List<String> include = const [], List<String> exclude = const []}) =>
     Navigator.of(c).push(MaterialPageRoute(
@@ -38,11 +50,6 @@ void openSearch(BuildContext c, String source, {List<String> include = const [],
             initial: FeedTab('', app.sources.containsKey(source) ? source : searchSource,
                 SearchQuery(include: [...include], exclude: [...exclude])))));
 
-final noSources = EmptyState(
-  Icons.extension_outlined,
-  'No sources yet.\nHon reads the galleries in your library. To search and read sites, add extensions.',
-  action: FilledButton.tonal(onPressed: () => openSettings('Extensions'), child: const Text('Add extensions')),
-);
 
 String describe(FeedTab t) {
   final q = t.query;
@@ -56,10 +63,12 @@ String describe(FeedTab t) {
     if (q.sort.isNotEmpty) app.sources[t.source]?.sorts[q.sort] ?? q.sort,
     if (app.sources[t.source] case final s?) for (final f in s.filters) ?s.filterChange(f, q),
   ];
-  return '${app.sources[t.source]?.name ?? t.source}: ${parts.isEmpty ? 'everything' : parts.join('  ')}';
+  final name = t.source == allSources ? 'All sources' : app.sources[t.source]?.name ?? t.source;
+  return '$name: ${parts.isEmpty ? 'everything' : parts.join('  ')}';
 }
 
 Widget feedFor(FeedTab t, {Key? key, ValueChanged<int?>? onTotal}) {
+  if (t.source == allSources) return AllSourcesResults(t.query, key: key);
   final s = app.sources[t.source];
   if (s == null) return const EmptyState(Icons.help_outline, 'Unknown source');
   return Feed((c) => s.search(t.query, cursor: c), key: key, onTotal: onTotal);
@@ -215,7 +224,7 @@ class _SearchScreenState extends State<SearchScreen> {
     } else {
       app.settings.saved = [...app.settings.saved, t];
     }
-    toast(context, home ? 'Pinned to Home' : 'Search saved');
+    toast(context, home ? 'Added to Browse tabs' : 'Search saved');
   }
 
   @override
@@ -224,39 +233,37 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _build(BuildContext context) {
     final q = tab.query, desk = isDesktop(context), s = app.settings;
-    if (app.sources.isEmpty) return Pane(title: 'Search', body: noSources);
-    if (!app.sources.containsKey(tab.source)) {
+    if (app.sources.isEmpty) return const Pane(title: 'Search', body: NoSources());
+    if (!app.sources.containsKey(tab.source) && (tab.source != allSources || app.sources.length < 2)) {
       // Opened before any extension was installed, or this one was removed.
       tab.source = shown.source = searchSource;
     }
     if (!desk) return _touch(context);
+    final every = tab.source == allSources;
     return WidthBuilder(builder: (context, width) {
       final panelFits = desk && width > 760;
-      final panel = panelFits && s.b('search.panel');
+      final panel = panelFits && s.b('search.panel') && !every;
       return Pane(
         title: 'Search',
         subtitle: total == null ? null : '$total results',
         actions: [
           BarAction(Icons.bookmark_add_outlined, 'Save search', () => _save(home: false)),
-          BarAction(Icons.push_pin_outlined, 'Pin to Home', () => _save(home: true)),
+          BarAction(Icons.push_pin_outlined, 'Pin to Browse', () => _save(home: true)),
           if (desk) const GridTools(),
-          BarAction(Icons.tune, 'Filters', panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
+          BarAction(Icons.tune, 'Filters', every ? null : panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
         ],
         toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             SearchBox('Keywords, gallery code or link',
                 controller: text, focus: focus, width: 460, onSubmitted: (_) => _go(),
                 suffix: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close, size: 16), onPressed: _clear)),
-            MenuButton(Icons.public, 'Site', label: app.sources[tab.source]?.name ?? tab.source, () => [
-                  for (final x in app.sources.values)
-                    MenuAct(x.name, () {
-                      setState(() {
-                        tab.source = lastSource = x.id;
-                        formGen++;
-                      });
-                      if (ran) _go();
-                    }, checked: x.id == tab.source),
-                ]),
+            MenuButton(Icons.public, 'Site', label: _siteName, () => _sites((id) {
+                  setState(() {
+                    tab.source = lastSource = id;
+                    formGen++;
+                  });
+                  if (ran) _go();
+                })),
             if (desk) FilledButton(onPressed: _go, child: const Text('Search')),
           ]),
           if (q.include.isNotEmpty || q.exclude.isNotEmpty)
@@ -287,6 +294,17 @@ class _SearchScreenState extends State<SearchScreen> {
       );
     });
   }
+
+  String get _siteName => tab.source == allSources ? 'All sources' : app.sources[tab.source]?.name ?? tab.source;
+
+  /// The site menu: every source, and all of them at once when there are several.
+  List<MenuAct> _sites(void Function(String id) pick) => [
+        if (app.sources.length > 1) ...[
+          MenuAct('All sources', () => pick(allSources), checked: tab.source == allSources, icon: Icons.travel_explore),
+          const MenuAct.divider(),
+        ],
+        for (final x in sortedSources()) MenuAct(x.name, () => pick(x.id), checked: x.id == tab.source),
+      ];
 
   int get _filterCount {
     final q = tab.query;
@@ -349,7 +367,7 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
           MenuButton(Icons.more_vert, 'Options', () => [
                 MenuAct('Save this search', () => _save(home: false), icon: Icons.bookmark_add_outlined),
-                MenuAct('Pin to Home', () => _save(home: true), icon: Icons.push_pin_outlined),
+                MenuAct('Pin to Browse', () => _save(home: true), icon: Icons.push_pin_outlined),
                 MenuAct('Refresh', ran ? () => refreshSignal.value++ : null, icon: Icons.refresh),
                 ...layoutActions(),
               ]),
@@ -361,10 +379,8 @@ class _SearchScreenState extends State<SearchScreen> {
           height: 48,
           child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), children: [
             for (final w in [
-              MenuButton(Icons.public, 'Site', label: src?.name ?? tab.source, pill: true, () => [
-                    for (final x in app.sources.values) MenuAct(x.name, () => pick(() => tab.source = lastSource = x.id), checked: x.id == tab.source),
-                  ]),
-              PillButton(Icons.tune, n == 0 ? 'Filters' : 'Filters  $n', _filters, on: n > 0, menu: false),
+              MenuButton(Icons.public, 'Site', label: _siteName, pill: true, () => _sites((id) => pick(() => tab.source = lastSource = id))),
+              if (tab.source != allSources) PillButton(Icons.tune, n == 0 ? 'Filters' : 'Filters  $n', _filters, on: n > 0, menu: false),
               if (feeds.isNotEmpty)
                 MenuButton(Icons.list, 'List', label: feeds[q.feed] ?? feeds.values.first, pill: true, () => [
                       for (final (i, e) in feeds.entries.indexed)
@@ -569,7 +585,7 @@ class _QueryEditorState extends State<QueryEditor> {
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.border))),
             child: Row(children: [
               Expanded(
-                  child: Text(widget.withName ? 'Edit tab' : 'Filters for ${app.sources[t.source]?.name ?? t.source}',
+                  child: Text(widget.withName ? 'Edit tab' : 'Filters for ${t.source == allSources ? 'all sources' : app.sources[t.source]?.name ?? t.source}',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
               TextButton(
                   onPressed: () => setState(() {
@@ -660,7 +676,8 @@ class _QueryFormState extends State<QueryForm> {
         _label('Source'),
         Align(
           alignment: Alignment.centerLeft,
-          child: MenuButton(Icons.public, 'Source', label: src?.name ?? t.source, pill: true, () => [
+          child: MenuButton(Icons.public, 'Source', label: t.source == allSources ? 'All sources' : src?.name ?? t.source, pill: true, () => [
+                if (app.sources.length > 1) MenuAct('All sources', () => _set(() => t.source = allSources), checked: t.source == allSources),
                 for (final s in app.sources.values) MenuAct(s.name, () => _set(() => t.source = s.id), checked: s.id == t.source),
               ]),
         ),

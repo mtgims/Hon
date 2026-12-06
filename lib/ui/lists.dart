@@ -8,6 +8,7 @@ import '../core/query.dart';
 import '../core/settings.dart';
 import '../sources/source.dart';
 import 'desktop.dart';
+import 'browse.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
 import 'search_screen.dart';
@@ -16,8 +17,27 @@ import 'shelf_ui.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
-/// Selected home tab, shared with the sidebar.
-final homeTab = ValueNotifier<int>(0);
+/// Selected Browse tab, shared with the sidebar: an index into the user's tabs, or
+/// [sourcesTab].
+final homeTab = ValueNotifier<int>(sourcesTab);
+const sourcesTab = -1;
+
+/// Browse's tabs in the order shown: the user's (by index) and [sourcesTab] where
+/// `browse.sources` puts it.
+List<int> browseTabs() {
+  final n = app.settings.tabs.length, place = app.settings.s('browse.sources');
+  return [
+    if (place == 'first') sourcesTab,
+    for (var i = 0; i < n; i++) i,
+    if (place == 'last') sourcesTab,
+  ];
+}
+
+/// The tab Browse shows: [homeTab] when it still exists, else the first one.
+int shownBrowseTab() {
+  final l = browseTabs();
+  return l.contains(homeTab.value) ? homeTab.value : l.firstOrNull ?? 0;
+}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -34,20 +54,45 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (context, _) {
           final tabs = app.settings.tabs;
           void edit() => openSettings('Browse tabs');
-          if (app.sources.isEmpty) return Pane(title: 'Browse', body: noSources);
-          if (tabs.isEmpty) {
+          if (app.sources.isEmpty) return const Pane(title: 'Browse', body: NoSources());
+          final order = browseTabs();
+          if (order.isEmpty) {
             return Pane(
               title: 'Browse',
               body: EmptyState(Icons.tab, 'No Browse tabs yet.', action: FilledButton(onPressed: edit, child: const Text('Add tabs'))),
             );
           }
-          if (homeTab.value >= tabs.length) homeTab.value = tabs.length - 1;
-          final at = homeTab.value;
+          final at = shownBrowseTab();
           final desk = isDesktop(context);
-          if (!desk) return _TouchHome(tabs, key: ValueKey(tabs.length));
+          if (!desk) return _TouchHome(tabs, order, key: ValueKey('${tabs.length} ${order.first}'));
           visited.add(at);
-          final t = tabs[at];
           final inSidebar = app.settings.b('side.feeds') && app.settings.s('side.mode') != 'icons' && MediaQuery.sizeOf(context).width >= 900;
+          final chips = inSidebar
+              ? null
+              : Align(
+                  alignment: Alignment.centerLeft,
+                  child: Wrap(spacing: 6, runSpacing: 6, children: [
+                    for (final i in order)
+                      ChoiceChip(
+                          label: Text(i == sourcesTab ? 'Sources' : tabs[i].name), selected: i == at, onSelected: (_) => homeTab.value = i),
+                    ActionChip(avatar: const Icon(Icons.edit_outlined, size: 16), label: const Text('Tabs'), onPressed: edit),
+                  ]),
+                );
+          final body = IndexedStack(
+            index: order.indexOf(at),
+            children: [
+              for (final i in order)
+                !visited.contains(i)
+                    ? const SizedBox()
+                    : i == sourcesTab
+                        ? const SourcesView()
+                        : TickerMode(
+                            enabled: i == at && TickerMode.valuesOf(context).enabled,
+                            child: feedFor(tabs[i], key: ValueKey('${tabs[i].source}${tabs[i].query.toJson()}'))),
+            ],
+          );
+          if (at == sourcesTab) return Pane(title: 'Sources', toolbar: chips, body: body);
+          final t = tabs[at];
           return Pane(
             title: t.name,
             subtitle: describe(t),
@@ -59,27 +104,8 @@ class _HomeScreenState extends State<HomeScreen> {
               BarAction(Icons.refresh, 'Refresh (F5)', () => refreshSignal.value++, iconOnly: true),
               const GridTools(),
             ],
-            toolbar: inSidebar
-                ? null
-                : Align(
-                    alignment: Alignment.centerLeft,
-                    child: Wrap(spacing: 6, runSpacing: 6, children: [
-                      for (final (i, x) in tabs.indexed)
-                        ChoiceChip(label: Text(x.name), selected: i == at, onSelected: (_) => homeTab.value = i),
-                      ActionChip(avatar: const Icon(Icons.edit_outlined, size: 16), label: const Text('Tabs'), onPressed: edit),
-                    ]),
-                  ),
-            body: IndexedStack(
-              index: at,
-              children: [
-                for (final (i, x) in tabs.indexed)
-                  visited.contains(i)
-                      ? TickerMode(
-                          enabled: i == at && TickerMode.valuesOf(context).enabled,
-                          child: feedFor(x, key: ValueKey('${x.source}${x.query.toJson()}')))
-                      : const SizedBox(),
-              ],
-            ),
+            toolbar: chips,
+            body: body,
           );
         },
       );
@@ -114,13 +140,16 @@ List<MenuAct> homeTabActions(BuildContext context, int i) {
 
 class _TouchHome extends StatefulWidget {
   final List<FeedTab> tabs;
-  const _TouchHome(this.tabs, {super.key});
+
+  /// [browseTabs], in order.
+  final List<int> order;
+  const _TouchHome(this.tabs, this.order, {super.key});
   @override
   State<_TouchHome> createState() => _TouchHomeState();
 }
 
 class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMixin {
-  late final tab = TabController(length: widget.tabs.length, initialIndex: homeTab.value, vsync: this);
+  late final tab = TabController(length: widget.order.length, initialIndex: widget.order.indexOf(shownBrowseTab()), vsync: this);
 
   @override
   void initState() {
@@ -137,18 +166,19 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
   }
 
   void _moved() {
-    if (tab.indexIsChanging || homeTab.value == tab.index) return;
+    if (tab.indexIsChanging || homeTab.value == widget.order[tab.index]) return;
     barsShown.value = true;
-    homeTab.value = tab.index;
+    homeTab.value = widget.order[tab.index];
   }
 
   void _asked() {
-    if (homeTab.value < tab.length && homeTab.value != tab.index && !tab.indexIsChanging) tab.index = homeTab.value;
+    final i = widget.order.indexOf(homeTab.value);
+    if (i >= 0 && i != tab.index && !tab.indexIsChanging) tab.index = i;
   }
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context), s = app.settings, tabs = widget.tabs;
+    final p = Palette(context), s = app.settings, tabs = widget.tabs, order = widget.order;
     Widget more() => MenuButton(Icons.more_vert, 'Options', () => [
           MenuAct('Refresh', () => refreshSignal.value++, icon: Icons.refresh),
           ...layoutActions(),
@@ -156,8 +186,8 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
           MenuAct('Add a tab', () async {
             final r = await editQuery(context, FeedTab('New tab', searchSource, SearchQuery()), withName: true);
             if (r == null) return;
-            homeTab.value = tabs.length;
             s.tabs = [...tabs, r];
+            homeTab.value = tabs.length;
           }, icon: Icons.add),
           MenuAct('Customize tabs', () => openSettings('Browse tabs'), icon: Icons.tab),
         ]);
@@ -165,17 +195,20 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
       controller: tab,
       isScrollable: true,
       tabAlignment: TabAlignment.start,
-      onTap: (i) => tab.indexIsChanging ? homeTab.value = i : topSignal.value++,
+      onTap: (i) => tab.indexIsChanging ? homeTab.value = order[i] : topSignal.value++,
       tabs: [
-        for (final (i, t) in tabs.indexed)
-          Builder(builder: (c) => GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onLongPress: () {
-              haptic();
-              showActions(c, homeTabActions(context, i));
-            },
-            child: Tab(text: t.name, height: 42),
-          )),
+        for (final i in order)
+          if (i == sourcesTab)
+            const Tab(text: 'Sources', height: 42)
+          else
+            Builder(builder: (c) => GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onLongPress: () {
+                haptic();
+                showActions(c, homeTabActions(context, i));
+              },
+              child: Tab(text: tabs[i].name, height: 42),
+            )),
       ],
     );
     return Scaffold(
@@ -205,7 +238,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
                             Icon(Icons.search, size: 21, color: p.muted),
                             const SizedBox(width: 12),
                             Expanded(
-                                child: Text('Search ${app.sources[searchSource]?.name ?? ''}',
+                                child: Text('Search $searchTargetName',
                                     maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.muted, fontSize: 15))),
                           ]),
                         ),
@@ -221,10 +254,12 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
             child: ListenableBuilder(
               listenable: homeTab,
               builder: (context, _) => TabBarView(controller: tab, children: [
-                for (final (i, t) in tabs.indexed)
-                  TickerMode(
-                      enabled: i == homeTab.value && TickerMode.valuesOf(context).enabled,
-                      child: feedFor(t, key: ValueKey('${t.source}${t.query.toJson()}'))),
+                for (final i in order)
+                  i == sourcesTab
+                      ? const SourcesView()
+                      : TickerMode(
+                          enabled: i == homeTab.value && TickerMode.valuesOf(context).enabled,
+                          child: feedFor(tabs[i], key: ValueKey('${tabs[i].source}${tabs[i].query.toJson()}'))),
               ]),
             ),
           ),
@@ -235,14 +270,17 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
 }
 
 class FavoritesScreen extends StatefulWidget {
-  const FavoritesScreen({super.key});
+  /// Only this source's, opened from its page; null: the Favorites section, every source.
+  final String? source;
+  const FavoritesScreen({super.key, this.source});
   @override
   State<FavoritesScreen> createState() => _FavoritesScreenState();
 }
 
 class _FavoritesScreenState extends State<FavoritesScreen> {
   final _header = GlobalKey(), _search = FocusNode();
-  String source = '', query = '', folder = '';
+  late String source = widget.source ?? '';
+  String query = '', folder = '';
   String? progress;
   bool cancel = false;
   List<FavoriteFolder> folders = const [];
@@ -302,10 +340,13 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.secrets, app.extensions]),
         builder: (context, _) {
-          final all = [...app.sources.values.where((x) => x.hasFavorites)];
+          final one = widget.source != null;
+          final all = [...app.sources.values.where((x) => x.hasFavorites && (!one || x.id == widget.source))];
+          void Function()? back = one ? () => Navigator.of(context).maybePop() : null;
           if (all.isEmpty) {
             return Pane(
                 title: 'Favorites',
+                onBack: back,
                 body: EmptyState(Icons.favorite_border, 'No source with favorites yet.\nExtensions for sites with accounts bring your favorites here.',
                     action: FilledButton.tonal(onPressed: () => openSettings('Extensions'), child: const Text('Add extensions'))));
           }
@@ -324,7 +365,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                   MenuAct(f.name, () => setState(() => folder = f.id), checked: f.id == folder, hint: f.count > 0 ? '${f.count}' : ''),
               ];
           final tools = Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SizedBox(
+            if (!one) SizedBox(
               width: isDesktop(context) ? null : double.infinity,
               child: SegmentedButton<String>(
                 showSelectedIcon: false,
@@ -340,7 +381,8 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
           final header = isDesktop(context) ? null : PaneHeader(key: _header, child: tools);
           return Pane(
             title: 'Favorites',
-            subtitle: s.signedIn ? null : 'Not connected',
+            subtitle: switch ([if (one) s.name, if (!s.signedIn) 'Not connected'].join(' · ')) { '' => null, final x => x },
+            onBack: back,
             actions: [
               if (s.signedIn) ...[
                 // Touch bars have no room; there it is in the library's tab menu and Settings › Library.

@@ -155,7 +155,7 @@ void main() {
     expect(searchSource, 'b');
     app.settings.set('search.source', 'a');
     expect(searchSource, 'a');
-    expect(choicesOf(o).values, ['The one I searched last', 'Folders a', 'Folders b']);
+    expect(choicesOf(o).values, ['The one I searched last', 'All sources', 'Folders a', 'Folders b']);
 
     // A removed source stays chosen, so it comes back with its extension.
     app.sources.remove('a');

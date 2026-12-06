@@ -601,7 +601,7 @@ void main() {
         await t.pump();
         expect(t.takeException(), isNull, reason: n);
       }
-      for (final n in ['home', 'search', 'favorites']) {
+      for (final n in ['home', 'search']) {
         nav.go(n);
         await t.pump();
         expect(find.textContaining('No source'), findsWidgets, reason: n);

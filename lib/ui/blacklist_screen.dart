@@ -208,12 +208,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
 
   String get _json => const JsonEncoder.withIndent('  ').convert([for (final r in app.settings.rules) r.toJson()]);
 
-  Future<void> _account(Source s) async {
-    final tags = await s.accountBlacklist();
-    if (!mounted) return;
-    final have = app.settings.rules.map((r) => r.pattern).toSet();
-    _add([for (final t in tags) if (!have.contains(t.key)) BlRule(pattern: t.key, list: '${s.name} account')]);
-  }
+  Future<void> _account(Source s) => importAccountBlacklist(context, s);
 
   List<MenuAct> _more() => [
         MenuAct('Paste a list…', () => _run(_paste), icon: Icons.content_paste),
@@ -402,4 +397,19 @@ Future<String?> exportText(String name, String text) async {
   if (loc == null) return null;
   await File(loc.path).writeAsString(text);
   return loc.path;
+}
+
+/// Adds the tags [s]'s account blacklists as rules of their own list, which the user can
+/// edit, turn off or delete like any other.
+Future<void> importAccountBlacklist(BuildContext context, Source s) async {
+  try {
+    final tags = await s.accountBlacklist();
+    if (!context.mounted) return;
+    final have = app.settings.rules.map((r) => r.pattern).toSet();
+    final r = [for (final t in tags) if (!have.contains(t.key)) BlRule(pattern: t.key, list: '${s.name} account')];
+    app.settings.rules = [...app.settings.rules, ...r];
+    toast(context, r.isEmpty ? 'Nothing new on your ${s.name} account' : '${r.length} ${r.length == 1 ? 'rule' : 'rules'} added to Filters');
+  } catch (e) {
+    if (context.mounted) toast(context, '$e');
+  }
 }

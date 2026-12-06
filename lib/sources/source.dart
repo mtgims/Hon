@@ -103,6 +103,9 @@ abstract class Source {
   /// How long the site's request limits are holding this source's requests back.
   Duration get waiting => Duration.zero;
 
+  /// Languages its titles come in (codes like `en`), when it says.
+  List<String> get languages => const [];
+
   /// Lists besides normal search: key -> label.
   Map<String, String> get feeds => const {};
 

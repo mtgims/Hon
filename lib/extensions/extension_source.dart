@@ -50,6 +50,9 @@ class ExtensionSource extends Source {
   bool get hasSuggestions => _caps.contains('suggest');
 
   @override
+  late final List<String> languages = [for (final l in (manifest['languages'] as List?) ?? const []) if (l is String && l.isNotEmpty) l];
+
+  @override
   Map<String, String> get feeds => {
         for (final f in (manifest['feeds'] as List?) ?? const [])
           if (f is Map && (f['login'] != true || signedIn)) '${f['key']}': '${f['label']}',

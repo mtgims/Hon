@@ -165,7 +165,9 @@ void main() {
   test('navigation starts at the library; Extensions is a section', () {
     final s = Settings();
     expect(s.nav.first, 'library');
-    expect(s.nav, containsAll(['home', 'search', 'favorites', 'blacklist', 'extensions']));
+    expect(s.nav, containsAll(['home', 'search', 'blacklist', 'extensions']));
+    expect(s.nav, isNot(contains('favorites')), reason: 'on each source\'s page instead');
+    expect(allSections, contains('favorites'));
   });
 
   test('an order saved before Extensions was a section gets it, once', () {
