@@ -343,7 +343,9 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
             subtitle: s.signedIn ? null : 'Not connected',
             actions: [
               if (s.signedIn) ...[
-                BarAction(Icons.bookmark_add_outlined, 'Add to library…', () => importFavoritesDialog(context, from: s, folder: folder), iconOnly: true),
+                // Touch bars have no room; there it is in the library's tab menu and Settings › Library.
+                if (isDesktop(context))
+                  BarAction(Icons.bookmark_add_outlined, 'Add to library…', () => importFavoritesDialog(context, from: s, folder: folder), iconOnly: true),
                 BarAction(Icons.refresh, 'Refresh (F5)', () => refreshSignal.value++, iconOnly: true),
                 const GridTools(),
               ],
