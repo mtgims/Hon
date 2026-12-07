@@ -44,17 +44,37 @@ final _linkDefRe = RegExp(r'^\[[^\]]+\]: \S');
 
 bool isVersion(String v) => _versionRe.hasMatch(v);
 
-/// Semver order: `1.2.0` < `1.10.0`, `1.2.0-beta.1` < `1.2.0`.
+/// SemVer precedence: `1.2.0` < `1.10.0`, `1.2.0-beta.2` < `1.2.0-beta.10` < `1.2.0`; `+build`
+/// is ignored.
 int compareVersions(String a, String b) {
-  List<String> split(String v) => v.split('-').first.split('.');
-  final x = split(a), y = split(b);
+  (List<String>, List<String>) split(String v) {
+    v = v.split('+').first;
+    final dash = v.indexOf('-');
+    return (
+      (dash < 0 ? v : v.substring(0, dash)).split('.'),
+      dash < 0 ? const [] : v.substring(dash + 1).split('.'),
+    );
+  }
+
+  final (x, px) = split(a);
+  final (y, py) = split(b);
   for (var i = 0; i < 3; i++) {
     final c = (int.tryParse(x.elementAtOrNull(i) ?? '') ?? 0).compareTo(int.tryParse(y.elementAtOrNull(i) ?? '') ?? 0);
     if (c != 0) return c;
   }
-  final pa = a.contains('-'), pb = b.contains('-');
-  if (pa != pb) return pa ? -1 : 1; // 1.0.0-beta < 1.0.0
-  return a.compareTo(b);
+  if (px.isEmpty || py.isEmpty) return px.isEmpty == py.isEmpty ? 0 : (px.isEmpty ? 1 : -1);
+  for (var i = 0; i < px.length && i < py.length; i++) {
+    final m = int.tryParse(px[i]), n = int.tryParse(py[i]);
+    final c = m != null && n != null
+        ? m.compareTo(n)
+        : m != null
+            ? -1 // numeric identifiers sort before words
+            : n != null
+                ? 1
+                : px[i].compareTo(py[i]);
+    if (c != 0) return c;
+  }
+  return px.length.compareTo(py.length);
 }
 
 class Changelog {
@@ -207,9 +227,10 @@ String releaseNotes(Release r, {bool internal = false}) {
 }
 
 /// Moves the Unreleased entries under a new `## [version] - date` heading and leaves an empty
-/// Unreleased block above. Throws [FormatException] if the file has problems, nothing is
-/// unreleased, or [version] isn't newer than the last release.
-String cutRelease(String text, String version, DateTime date) {
+/// Unreleased block above. With [repo] (`https://github.com/owner/name`) it also writes the
+/// comparison links at the bottom, for tags named `v1.2.0`. Throws [FormatException] if the
+/// file has problems, nothing is unreleased, or [version] isn't newer than the last release.
+String cutRelease(String text, String version, DateTime date, {String? repo}) {
   final log = Changelog.parse(text);
   if (log.problems.isNotEmpty) throw FormatException('Fix CHANGELOG.md first:\n${log.problems.join('\n')}');
   if (!isVersion(version)) throw FormatException('"$version" is not a version like 1.2.0');
@@ -223,7 +244,18 @@ String cutRelease(String text, String version, DateTime date) {
   final day = '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
   final nl = text.contains('\r\n') ? '\r\n' : '\n';
   final heading = RegExp(r'^## \[Unreleased\][ \t]*$', multiLine: true);
-  return text.replaceFirst(heading, '## [$unreleasedName]$nl$nl## [$version] - $day');
+  var out = text.replaceFirst(heading, '## [$unreleasedName]$nl$nl## [$version] - $day');
+  if (repo == null) return out;
+
+  repo = repo.replaceFirst(RegExp(r'/+$'), '');
+  final links = [
+    '[$unreleasedName]: $repo/compare/v$version...HEAD',
+    last == null ? '[$version]: $repo/releases/tag/v$version' : '[$version]: $repo/compare/v$last...v$version',
+  ].join(nl);
+  out = out.replaceFirst(RegExp(r'^\[Unreleased\]: .*(\r?\n|$)', multiLine: true), '');
+  final first = RegExp(r'^\[[^\]]+\]: \S', multiLine: true).firstMatch(out);
+  if (first != null) return out.replaceRange(first.start, first.start, '$links$nl');
+  return '${out.trimRight()}$nl$nl$links$nl';
 }
 
 /// Sets `version: x.y.z+n` with the build number raised by one (Android needs it to grow).

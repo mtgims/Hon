@@ -2,6 +2,8 @@
 
 What changed in each version of Hon, newest first. The app shows this list in Settings › About, and once after each update.
 
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Hon uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
 <!--
 How to write an entry (the app and the tests read this file, so keep the shape):
 
@@ -12,7 +14,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
     ### Removed     something is gone
     ### Deprecated  something will go away in a later version
     ### Security    a security fix
-    ### Internal    only matters to developers (hidden in the app unless the user turns it on)
+    ### Internal    only matters to developers (hidden in the app unless the user turns it on;
+                    Hon's own addition to Keep a Changelog's six)
 
 - One "- " line per change. Write it for someone who uses the app, not for
   someone who reads the code: say what they will notice, and where.
@@ -22,7 +25,19 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - `code`, **bold** and [links](https://example.org) are fine. No nested lists.
 - Don't add a version yourself. To release, run:
     dart run tool/changelog.dart release 1.2.0
-  It moves Unreleased under "## [1.2.0] - <today>" and bumps pubspec.yaml.
+  It moves Unreleased under "## [1.2.0] - <today>", updates the comparison links at the
+  bottom and bumps pubspec.yaml. Commit, then "dart run tool/changelog.dart tag" tags it v1.2.0.
+
+Versions (semver.org): MAJOR.MINOR.PATCH. What Hon promises to keep working, its public API:
+the library on disk (folders, CBZ, info.json), the extension protocol (`api` in docs/EXTENSIONS.md),
+and the files it exports and imports (settings, rules, backups).
+- MAJOR: one of those stops working as before: an old library, extension or export needs
+  converting or is refused. Also bump `api` if it's the extension protocol.
+- MINOR: something new that leaves those working (new features, settings, protocol additions an
+  older extension can ignore), or something marked Deprecated.
+- PATCH: only fixes.
+- Pre-releases: 1.2.0-beta.1, 1.2.0-beta.2… sort before 1.2.0.
+- The "+N" in pubspec.yaml is the build number (Android's version code); it only ever grows.
 -->
 
 ## [Unreleased]
@@ -144,4 +159,5 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Linux: `HON_WEB_LOG=1` (or a file path) logs what each web page loads and which requests fail.
 - Desktop web pages over the `hon/web` channel: `linux/runner/web_pages.cc` (WebKitGTK through `dlopen`, loaded off the main thread on first need) and `windows/runner/web_pages.cpp` (WebView2 SDK pinned by hash, static loader, InPrivate profile per page). Hidden pages take the extension's cookies for the site (`Extensions.browserRun` gets them) and skip images, also on Android. `integration_test/web_pages_test.dart` drives the real runner (Linux under Xvfb; Windows in CI).
 - `packages/avif`: dav1d 1.5.5 and libavif 1.4.2 built from source (C only) on Linux and Windows, where Flutter has no AVIF decoder; `HonBinding` hands AVIF to it for every image provider.
+- The changelog follows Keep a Changelog 1.1.0 and versions follow SemVer 2.0.0 (rules in the comment at the top). `tool/changelog.dart release` writes the comparison links, `tag` tags the release `vX.Y.Z`; versions compare in SemVer order (`beta.2` before `beta.10`). An extension's `manifest.version` must be a full semantic version.
 - `RowIconButton` (desktop.dart): an icon button for rows repeated down a list, a third of an `IconButton`'s widgets. `Gallery.key` and `seriesKey` are built once per gallery, and the chapter caches keep one entry per series instead of the last one only.

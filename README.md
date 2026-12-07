@@ -241,7 +241,7 @@ Bug reports and fixes are welcome.
 - **Tests:** `flutter analyze` and `flutter test` must pass.
 - **Settings:** a new behavior that someone might reasonably want differently gets an option in `lib/core/settings.dart`. It then becomes searchable, resettable and exportable automatically.
 - **Filtering:** the app must never hide anything on its own. Only rules and filters the user created or turned on may hide, blur or dim content.
-- **Changelog:** add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who use the app. The comment at the top of that file explains the format.
+- **Changelog and versions:** add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who use the app. It follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/); the comment at the top of that file explains both, including what counts as a breaking change.
 - **Extensions:** sites are JavaScript extensions; see [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) for the protocol and [`extension-template/`](extension-template/) to start one. They never go in this repository.
 - **Logo and icons:** every icon file is generated from one drawing in `tool/icons.py`. Change it there and run `python3 tool/icons.py`; don't edit the generated files.
 
@@ -250,7 +250,8 @@ Bug reports and fixes are welcome.
 
 ```sh
 dart run tool/changelog.dart check            # report mistakes
-dart run tool/changelog.dart release 1.2.0    # turn Unreleased into 1.2.0 and bump pubspec.yaml
+dart run tool/changelog.dart release 1.2.0    # turn Unreleased into 1.2.0, update the links, bump pubspec.yaml
+dart run tool/changelog.dart tag              # after committing it: tag the release v1.2.0
 dart run tool/changelog.dart notes 1.2.0      # print release notes as Markdown
 ```
 

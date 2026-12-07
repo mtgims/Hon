@@ -64,6 +64,17 @@ var extension = {
 `api` is the protocol version the extension was written for. Hon refuses extensions that need
 a newer one than it has.
 
+`version` is the extension's own version, a [semantic version](https://semver.org/)
+(`1.2.3`, or `1.2.3-beta.1` before a release); Hon refuses anything else. Hon offers an update
+when a repo has a higher one, in SemVer order, so raise it with every change you publish:
+
+- **Patch** (`1.2.3` → `1.2.4`): a fix, such as following a change on the site.
+- **Minor** (`1.2.3` → `1.3.0`): something new that leaves what users have working: a filter,
+  a feed, a setting, sign-in.
+- **Major** (`1.2.3` → `2.0.0`): something users had stops working as before: item ids change
+  (their library and history lose track), a setting or filter is removed or means something
+  else, or the extension now needs a newer `api`.
+
 ## Items
 
 Everything Hon shows is an item:

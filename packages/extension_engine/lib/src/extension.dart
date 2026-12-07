@@ -6,6 +6,7 @@ import 'package:qjs/qjs.dart';
 
 import 'credentials.dart';
 import 'net.dart';
+import 'repo.dart' show isSemVer;
 import 'storage.dart';
 
 /// [code] is one of the constants below, or whatever the script passed to
@@ -647,8 +648,8 @@ class Extension {
     final id = man['id'];
     if (id is! String || !_idPattern.hasMatch(id)) bad('manifest.id must be lowercase letters, digits, dots, dashes');
     if (man['name'] is! String || (man['name'] as String).trim().isEmpty) bad('manifest.name is missing');
-    if (man['version'] is! String || !RegExp(r'^\d+\.\d+\.\d+').hasMatch(man['version'] as String)) {
-      bad('manifest.version must look like 1.2.3');
+    if (man['version'] is! String || !isSemVer(man['version'] as String)) {
+      bad('manifest.version must be a semantic version like 1.2.3 or 1.2.3-beta.1 (semver.org)');
     }
     final limits = man['rateLimits'];
     if (limits != null && (limits is! List || limits.any((r) => RateLimit.fromJson(r) == null))) {

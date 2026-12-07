@@ -161,6 +161,18 @@ void main() {
     expect(compareVersions('1.0.0', '1.0.0'), 0);
     expect(compareVersions('1.0.0-beta', '1.0.0'), -1);
     expect(compareVersions('2.0', '1.9.9'), 1);
+    // semver.org §11's example order
+    const order = ['1.0.0-alpha', '1.0.0-alpha.1', '1.0.0-alpha.beta', '1.0.0-beta', '1.0.0-beta.2', '1.0.0-beta.11', '1.0.0-rc.1', '1.0.0'];
+    for (var i = 1; i < order.length; i++) {
+      expect(compareVersions(order[i - 1], order[i]), -1, reason: '${order[i - 1]} < ${order[i]}');
+    }
+    expect(compareVersions('1.0.0+20261207', '1.0.0'), 0);
+    for (final v in ['1.2.3', '0.0.1', '1.2.3-beta.1', '1.2.3+build.5', '1.2.3-rc.1+exp']) {
+      expect(isSemVer(v), isTrue, reason: v);
+    }
+    for (final v in ['1.2', '01.2.3', '1.2.3-', '1.2.3-01', 'v1.2.3', '1.2.3.4', '1.2.3 ']) {
+      expect(isSemVer(v), isFalse, reason: v);
+    }
     expect(keyFingerprint(pub(seed)), matches(RegExp(r'^([0-9a-f]{4} ){5}[0-9a-f]{4}$')));
   });
 }

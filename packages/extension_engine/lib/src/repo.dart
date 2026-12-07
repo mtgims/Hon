@@ -217,16 +217,24 @@ String keyFingerprint(String key) {
   return [for (var i = 0; i < hex.length; i += 4) hex.substring(i, i + 4)].join(' ');
 }
 
-/// `1.2.3` style; a `-pre` suffix sorts before the release.
+final _semVer = RegExp(r'^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)'
+    r'(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?'
+    r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$');
+
+/// semver.org 2.0.0.
+bool isSemVer(String v) => _semVer.hasMatch(v);
+
+/// SemVer precedence: `1.2.0-beta.2` < `1.2.0-beta.10` < `1.2.0`; `+build` is ignored.
 int compareVersions(String a, String b) {
-  (List<int>, String) parts(String v) {
+  (List<int>, List<String>) parts(String v) {
+    v = v.split('+').first;
     final dash = v.indexOf('-');
     final core = dash < 0 ? v : v.substring(0, dash);
     final nums = [for (final p in core.split('.')) int.tryParse(p) ?? 0];
     while (nums.length < 3) {
       nums.add(0);
     }
-    return (nums, dash < 0 ? '' : v.substring(dash + 1));
+    return (nums, dash < 0 ? const [] : v.substring(dash + 1).split('.'));
   }
 
   final (na, pa) = parts(a);
@@ -234,8 +242,17 @@ int compareVersions(String a, String b) {
   for (var i = 0; i < 3; i++) {
     if (na[i] != nb[i]) return na[i].compareTo(nb[i]);
   }
-  if (pa == pb) return 0;
-  if (pa.isEmpty) return 1;
-  if (pb.isEmpty) return -1;
-  return pa.compareTo(pb);
+  if (pa.isEmpty || pb.isEmpty) return pa.isEmpty == pb.isEmpty ? 0 : (pa.isEmpty ? 1 : -1);
+  for (var i = 0; i < pa.length && i < pb.length; i++) {
+    final x = int.tryParse(pa[i]), y = int.tryParse(pb[i]);
+    final c = x != null && y != null
+        ? x.compareTo(y)
+        : x != null
+            ? -1
+            : y != null
+                ? 1
+                : pa[i].compareTo(pb[i]);
+    if (c != 0) return c;
+  }
+  return pa.length.compareTo(pb.length);
 }

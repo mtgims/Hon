@@ -66,6 +66,8 @@ commit=$(git rev-parse --verify "$ref^{commit}")
 
 version=$(git show "$commit:pubspec.yaml" | sed -n 's/^version: *\([^+ ]*\).*/\1/p')
 [ -n "$version" ] || { echo "No version in pubspec.yaml" >&2; exit 1; }
+[ "$(git rev-parse -q --verify "refs/tags/v$version^{commit}")" = "$commit" ] ||
+  echo "Note: $ref isn't tagged v$version yet (dart run tool/changelog.dart tag)." >&2
 
 flutter_root=${FLUTTER_ROOT:-$HOME/.local/share/mise/installs/flutter/3.50.1}
 jdk=${JAVA_HOME:-$HOME/.local/share/mise/installs/java/temurin-21}

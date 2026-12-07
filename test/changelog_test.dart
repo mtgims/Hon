@@ -105,6 +105,9 @@ Some paragraph.
   test('versions compare like semver', () {
     expect(compareVersions('1.10.0', '1.9.0'), greaterThan(0));
     expect(compareVersions('1.0.0-beta.1', '1.0.0'), lessThan(0));
+    expect(compareVersions('1.0.0-beta.2', '1.0.0-beta.10'), lessThan(0));
+    expect(compareVersions('1.0.0-alpha', '1.0.0-alpha.1'), lessThan(0));
+    expect(compareVersions('1.0.0-1', '1.0.0-alpha'), lessThan(0));
     expect(compareVersions('2.0.0', '2.0.0'), 0);
     expect(isVersion('1.2.3'), isTrue);
     expect(isVersion('1.2'), isFalse);
@@ -134,6 +137,23 @@ Some paragraph.
       expect(log['1.2.0']!.groups.single.items, ['Pending fix.']);
       expect(log['1.2.0']!.date, DateTime(2026, 12, 24));
       expect(out, contains('<!--\nGuide for writers'));
+    });
+
+    test('writes comparison links for v-tags, newest first', () {
+      const repo = 'https://github.com/o/r';
+      final out = cutRelease(sample, '1.2.0', DateTime(2026, 12, 24), repo: '$repo/');
+      expect(out, endsWith('[Unreleased]: $repo/compare/v1.2.0...HEAD\n[1.2.0]: $repo/compare/v1.1.0...v1.2.0\n'
+          '[1.1.0]: https://example.org/compare/v1.0.0...v1.1.0\n'));
+      expect(Changelog.parse(out).problems, isEmpty);
+
+      final next = cutRelease(out.replaceFirst('## [Unreleased]\n', '## [Unreleased]\n\n### Fixed\n- More.\n'), '1.2.1',
+          DateTime(2026, 12, 25), repo: repo);
+      expect('[Unreleased]:'.allMatches(next), hasLength(1));
+      expect(next, contains('[Unreleased]: $repo/compare/v1.2.1...HEAD\n[1.2.1]: $repo/compare/v1.2.0...v1.2.1\n[1.2.0]:'));
+
+      const first = '# Changelog\n\n## [Unreleased]\n\n### Added\n- Everything.\n';
+      expect(cutRelease(first, '1.0.0', DateTime(2026, 12, 24), repo: repo),
+          endsWith('- Everything.\n\n[Unreleased]: $repo/compare/v1.0.0...HEAD\n[1.0.0]: $repo/releases/tag/v1.0.0\n'));
     });
 
     test('refuses an empty Unreleased, an older version or a broken file', () {
