@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,7 +38,10 @@ class CheckupRun extends ChangeNotifier {
   final List<ExtensionSource> sources;
   final results = <String, Checkup>{};
   bool running = false, _stop = false;
-  CheckupRun(this.sources);
+  /// Images another way than [appFetch], and something to do before each source's checkup.
+  final Future<Uint8List> Function(ExtensionSource s, Uri u)? fetch;
+  final Future<void> Function(ExtensionSource s)? before;
+  CheckupRun(this.sources, {this.fetch, this.before});
 
   Future<void> start({Iterable<String>? only}) async {
     if (running) return;
@@ -50,7 +54,9 @@ class CheckupRun extends ChangeNotifier {
     notifyListeners();
     for (final s in list) {
       if (_stop) break;
-      await checkSource(s, fetch: (u) => appFetch(s, u), cancelled: () => _stop, onChange: (c) {
+      await before?.call(s);
+      final f = fetch;
+      await checkSource(s, fetch: (u) => f == null ? appFetch(s, u) : f(s, u), cancelled: () => _stop, onChange: (c) {
         results[s.id] = c;
         notifyListeners();
       });
@@ -233,8 +239,45 @@ Future<void> _runRequest(Directory dir, File req) async {
   }
   await req.delete();
   final files = body is Map && body['files'] is List ? [for (final f in body['files'] as List) '$f'] : const <String>[];
-  final trials = <ExtensionSource>[];
   final problems = <String>[];
+  // Installed sources were built before any proxy was set, so only tried files are recorded.
+  final record = body is Map ? body['record'] : null;
+  if (record != null && files.isEmpty) problems.add('record: only files listed in the request can be recorded; checked without recording');
+  final rec = files.isEmpty ? null : _Recording.from(record, problems);
+  final ext = app.extensions, check = ext.browserCheck, browse = ext.browserRun;
+  if (rec != null) {
+    ext
+      ..trustedCertificates = rec.ca
+      ..proxyOverride = rec.proxy;
+    if (check != null) {
+      ext.browserCheck = (name, url, cookies, {required show}) async {
+        final got = await check(name, url, cookies, show: show);
+        if (got != null) await rec.tell('check', {'host': url.host, 'cookies': got.cookies, 'userAgent': got.userAgent});
+        return got;
+      };
+    }
+    if (browse != null) {
+      ext.browserRun = (r, cookie) async {
+        final got = await browse(r, cookie);
+        await rec.tell('run', {'url': '${r.url}', 'expression': r.expression, 'result': got});
+        return got;
+      };
+    }
+  }
+  try {
+    await _runFiles(dir, files, problems, rec);
+  } finally {
+    ext
+      ..trustedCertificates = null
+      ..proxyOverride = null
+      ..browserCheck = check
+      ..browserRun = browse;
+    rec?.close();
+  }
+}
+
+Future<void> _runFiles(Directory dir, List<String> files, List<String> problems, _Recording? rec) async {
+  final trials = <ExtensionSource>[];
   for (final f in files) {
     try {
       trials.add(await app.extensions.trial(await File('${dir.path}/$f').readAsBytes()));
@@ -242,10 +285,12 @@ Future<void> _runRequest(Directory dir, File req) async {
       problems.add('$f: $e');
     }
   }
-  final run = CheckupRun(files.isEmpty ? [for (final s in app.sources.values) if (s is ExtensionSource) s] : trials);
+  final run = CheckupRun(files.isEmpty ? [for (final s in app.sources.values) if (s is ExtensionSource) s] : trials,
+      fetch: rec?.fetch, before: rec == null ? null : (s) => rec.tell('start', {'id': s.id, 'version': '${s.ext.manifest['version'] ?? ''}'}));
   try {
     await run.start();
     final json = await run.json()..['problems'] = problems;
+    if (rec != null) json['recordedThrough'] = rec.proxy;
     await File('${dir.path}/checkup-report.json').writeAsString(const JsonEncoder.withIndent(' ').convert(json));
     await File('${dir.path}/checkup-report.txt').writeAsString([await run.text(), ...problems].join('\n'));
   } finally {
@@ -253,4 +298,56 @@ Future<void> _runRequest(Directory dir, File req) async {
       await app.extensions.endTrial(t);
     }
   }
+}
+
+/// A checkup recorded by the extensions repo's tape proxy (`tool/device_checkup.sh --record`):
+/// for this run only, the extensions tried and the checkup's images go through [proxy] on this
+/// device (adb reverse), trusting [ca], and passed browser checks and hidden-page results are
+/// told to it, so a replay needs no browser.
+class _Recording {
+  final String proxy;
+  final List<int> ca;
+  final HttpClient _http;
+  _Recording(this.proxy, this.ca)
+      : _http = HttpClient(context: SecurityContext(withTrustedRoots: true)..setTrustedCertificatesBytes(ca))
+          ..findProxy = ((_) => 'PROXY $proxy');
+
+  /// Only a proxy on this device: the CA lets it read everything the extensions send.
+  static _Recording? from(Object? r, List<String> problems) {
+    if (r is! Map) return null;
+    final proxy = '${r['proxy'] ?? ''}', ca = '${r['ca'] ?? ''}';
+    if (!RegExp(r'^(127\.0\.0\.1|localhost):\d{1,5}$').hasMatch(proxy) || !ca.contains('BEGIN CERTIFICATE')) {
+      problems.add('record: needs a proxy on 127.0.0.1 and its CA; checked without recording');
+      return null;
+    }
+    try {
+      return _Recording(proxy, utf8.encode(ca));
+    } on TlsException catch (e) {
+      problems.add('record: ${e.message}; checked without recording');
+      return null;
+    }
+  }
+
+  Future<void> tell(String what, Map<String, Object?> data) async {
+    try {
+      final req = await _http.postUrl(Uri.parse('http://hon-tape.invalid/$what'));
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode(data));
+      await (await req.close()).drain<void>();
+    } catch (_) {
+      // A recording that misses something only replays worse; the checkup itself goes on.
+    }
+  }
+
+  Future<Uint8List> fetch(ExtensionSource s, Uri u) async {
+    final req = await _http.getUrl(u);
+    if (app.net.userAgent.isNotEmpty) req.headers.set(HttpHeaders.userAgentHeader, app.net.userAgent);
+    app.net.authHeaders(u).forEach(req.headers.set);
+    final res = await req.close();
+    final bytes = await res.fold<BytesBuilder>(BytesBuilder(copy: false), (b, x) => b..add(x)).then((b) => b.takeBytes());
+    if (res.statusCode >= 400 || bytes.isEmpty) throw Exception('HTTP ${res.statusCode} for $u');
+    return s.fixPage(u, bytes);
+  }
+
+  void close() => _http.close(force: true);
 }

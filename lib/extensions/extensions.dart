@@ -141,14 +141,18 @@ class Extensions extends ChangeNotifier {
 
   Iterable<ExtensionSource> get running => sources.values.whereType<ExtensionSource>();
 
-  /// Extra CAs (PEM) extensions trust. Tests set it to record and replay sites through a local proxy.
+  /// Extra CAs (PEM) extensions trust, and a proxy that wins over Settings › Network. Tests and
+  /// recorded checkups set them to record and replay sites through a local proxy.
   List<int>? trustedCertificates;
+  String? proxyOverride;
 
   NetConfig get net {
     final ua = settings.s('ext.ua').trim(), proxy = settings.s('net.proxy').trim();
     const base = NetConfig();
     return NetConfig(
-        userAgent: ua.isEmpty ? base.userAgent : ua, proxy: proxy.isEmpty ? null : proxy, trustedCertificates: trustedCertificates);
+        userAgent: ua.isEmpty ? base.userAgent : ua,
+        proxy: proxyOverride ?? (proxy.isEmpty ? null : proxy),
+        trustedCertificates: trustedCertificates);
   }
 
   File _file(String id, {required bool packed}) => File(p.join(dir.path, '$id.${packed ? 'honx' : 'js'}'));
