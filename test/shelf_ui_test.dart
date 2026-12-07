@@ -155,7 +155,7 @@ void main() {
     await t.tap(find.text('New category'));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), 'Doujins');
-    await t.tap(find.widgetWithText(FilledButton, 'OK'));
+    await t.tap(find.widgetWithText(FilledButton, 'Create'));
     await t.pumpAndSettle();
     await t.tap(find.widgetWithText(FilledButton, 'Done'));
     await t.pumpAndSettle();
@@ -204,7 +204,7 @@ void main() {
     await t.tap(find.text('menu'));
     await t.pumpAndSettle();
     expect(find.text('Add to library'), findsNothing);
-    expect(find.text('Categories…'), findsOneWidget);
+    expect(find.text('Change categories…'), findsOneWidget);
     expect(find.text('Remove from library'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });

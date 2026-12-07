@@ -1,0 +1,455 @@
+// Tours every section, settings page, a series page and every menu on them, in each layout
+// Hon has, and checks what a user would trip over: overflow, cut-off labels, buttons without
+// a name, touch targets too small to hit, text too faint to read, menus with unclear,
+// repeated or badly cased entries, icons that mean two things.
+//
+// AUDIT_SHOTS=dir also saves a screenshot of every page and menu, to look over by eye.
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/core/library.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/core/query.dart';
+import 'package:hon/core/secrets.dart';
+import 'package:hon/core/shelf.dart';
+import 'package:hon/main.dart';
+import 'package:hon/sources/source.dart';
+import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/gallery_card.dart';
+import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/ui/library_screen.dart';
+import 'package:hon/ui/reader_screen.dart';
+import 'package:hon/ui/browse.dart';
+import 'package:hon/ui/settings_screen.dart';
+import 'package:hon/ui/shell.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'ui_rules.dart';
+
+final shots = Platform.environment['AUDIT_SHOTS'];
+final _flutter = File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path;
+final rootKey = GlobalKey();
+
+class Site extends Source {
+  @override
+  String get id => 'site';
+  @override
+  String get name => 'Example site';
+  @override
+  bool get signedIn => true;
+  @override
+  bool get hasFavorites => true;
+  @override
+  bool get canEditFavorites => true;
+  @override
+  bool get hasAccountBlacklist => true;
+  @override
+  List<String> get languages => const ['english', 'japanese'];
+  @override
+  Map<String, String> get feeds => const {'': 'Latest', 'popular': 'Popular'};
+  @override
+  Map<String, String> get sorts => const {'': 'Newest first', 'top': 'Highest rated'};
+  static final series = Gallery(
+      source: 'site',
+      id: 's',
+      title: 'A long running series with a title that needs two lines',
+      kind: 'series',
+      tags: [for (final t in ['action', 'comedy', 'drama', 'school life']) Tag.parse('tag:$t')],
+      chapters: [
+        for (var i = 1; i <= 12; i++) Chapter(id: 'c$i', title: i == 2 ? 'The middle one' : '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2026, i)),
+      ]);
+  static Gallery single(int i) => Gallery(source: 'site', id: '$i', title: 'Title number $i', pages: 20 + i, tags: [Tag.parse('tag:comedy')]);
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor}) async => ResultPage([series, for (var i = 0; i < 9; i++) single(i)]);
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async => ResultPage([for (var i = 0; i < 4; i++) single(i)]);
+  @override
+  Future<Gallery> detail(Gallery g) async => g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
+  @override
+  Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async => Uri.parse('http://127.0.0.1:9/$index');
+  @override
+  Uri webUrl(Gallery g) => Uri.parse('https://example.org/${g.id}');
+  @override
+  Gallery? parseLink(String text) => null;
+}
+
+/// [scale] is Settings › Appearance › App size.
+typedef Config = ({String name, Size size, double dpr, String layout, String style, String theme, double text, double scale});
+
+const configs = <Config>[
+  (name: 'desktop-1400', size: Size(1400, 860), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1),
+  (name: 'desktop-940-light', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'light', text: 1, scale: 1),
+  (name: 'desktop-640', size: Size(640, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1),
+  (name: 'android', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1),
+  (name: 'android-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1),
+  (name: 'ios', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1),
+  (name: 'tablet', size: Size(1024, 1366), dpr: 1, layout: 'touch', style: 'ios', theme: 'light', text: 1, scale: 1),
+  (name: 'android-app-size-150', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1.5),
+];
+
+Future<void> settle(WidgetTester t, [int n = 4]) async {
+  for (var i = 0; i < n; i++) {
+    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 20)));
+    await t.pump(const Duration(milliseconds: 100));
+  }
+}
+
+class Audit {
+  final WidgetTester t;
+  final Config c;
+  final problems = <String>[];
+  final menus = <String, List<MenuAct>>{};
+  String page = '';
+  Audit(this.t, this.c);
+
+  bool get touch => c.layout == 'touch';
+
+  void add(String what) {
+    final p = '[${c.name}] $page: $what';
+    if (!problems.contains(p)) problems.add(p);
+  }
+
+  void errors() {
+    for (Object? e = t.takeException(); e != null; e = t.takeException()) {
+      add('error: ${'$e'.split('\n').take(2).join(' ')}');
+    }
+  }
+
+  Future<void> shot(String name) async {
+    if (shots == null) return;
+    await t.runAsync(() async {
+      final ro = rootKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final img = await ro.toImage(pixelRatio: c.dpr);
+      final b = await img.toByteData(format: ui.ImageByteFormat.png);
+      final f = File('$shots/${c.name}/${name.replaceAll(RegExp(r'[^\w-]+'), '_')}.png')..createSync(recursive: true);
+      f.writeAsBytesSync(b!.buffer.asUint8List());
+    });
+  }
+
+  Iterable<Element> visible(Type type) => find.byType(type).hitTestable(at: Alignment.center).evaluate();
+
+  /// Everything a person can see and touch on this page.
+  /// [targets] off for a page caught mid-scroll: rows cut by the screen's edge and buttons
+  /// half slid in measure small though they aren't.
+  Future<void> check(String name, {bool targets = true}) async {
+    page = name;
+    await settle(t, 2);
+    errors();
+    await shot(name);
+    _texts();
+    _buttons();
+    for (final g in [labeledTapTargetGuideline, if (touch && targets) c.style == 'ios' ? iOSTapTargetGuideline : androidTapTargetGuideline]) {
+      final r = await g.evaluate(t);
+      if (!r.passed) {
+        for (final l in r.reason!.split('\n').where((l) => l.trim().isNotEmpty && !l.contains('See also'))) {
+          // Selectable text answers long presses; it isn't a button.
+          if (l.contains('isReadOnly')) continue;
+          add('${g == labeledTapTargetGuideline ? 'no name' : 'small target'}: ${_node(l)}');
+        }
+      }
+    }
+    final contrast = await textContrastGuideline.evaluate(t);
+    if (!contrast.passed) {
+      final lines = contrast.reason!.split('\n');
+      for (final (i, l) in lines.indexed) {
+        // Under about 2:1 it measured the wrong pixels (text it found no glyphs of), not faint text.
+        final found = double.tryParse(RegExp(r'found ([\d.]+)').firstMatch(l)?.group(1) ?? '');
+        if (l.startsWith('Expected contrast') && (found ?? 0) >= 2) add('faint text: ${_node(lines[i - 1])} ${l.replaceFirst('Expected contrast ratio of at least ', 'needs ')}');
+      }
+    }
+  }
+
+  static String _node(String l) {
+    final rect = RegExp(r'Rect\.fromLTRB\(([^)]*)\)').firstMatch(l)?.group(1) ?? '';
+    final label = RegExp(r'label: "([^"]{0,60})').firstMatch(l)?.group(1);
+    final size = RegExp(r'but found (Size\([^)]*\))').firstMatch(l)?.group(1);
+    final flags = l.contains('hasToggledState') ? ' switch' : l.contains('isButton') ? ' button' : '';
+    return '${label == null ? 'unnamed' : '"$label"'}$flags at ($rect)${size == null ? '' : ' $size'}';
+  }
+
+  void _texts() {
+    for (final e in find.byType(RichText).evaluate()) {
+      final r = e.renderObject;
+      if (r is! RenderParagraph || !r.attached || !r.hasSize) continue;
+      final s = r.text.toPlainText();
+      if (!r.didExceedMaxLines || s.length > 32) continue;
+      // Titles of galleries and of pages in the top bar may be cut; labels may not.
+      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is NavigationToolbar)).evaluate().isNotEmpty) {
+        continue;
+      }
+      add('cut off: "$s"');
+    }
+  }
+
+  void _buttons() {
+    final seen = <String, IconData?>{};
+    for (final e in find.byType(IconButton).evaluate()) {
+      final b = e.widget as IconButton;
+      if (b.onPressed == null) continue;
+      final ro = e.renderObject;
+      if (ro is! RenderBox || !ro.attached || !ro.hasSize) continue;
+      final icon = b.icon is Icon ? (b.icon as Icon).icon : null;
+      if (b.tooltip == null || b.tooltip!.trim().isEmpty) {
+        add('icon button without a tooltip (${icon?.codePoint.toRadixString(16)})');
+        continue;
+      }
+      for (final w in wordingProblems(b.tooltip!)) {
+        add('tooltip "${b.tooltip}": $w');
+      }
+      final before = seen[b.tooltip!];
+      if (seen.containsKey(b.tooltip!) && before != icon) add('two buttons named "${b.tooltip}" with different icons');
+      seen[b.tooltip!] = icon;
+    }
+    // One button twice in the top bar (a scrolled page's compact copies beside its own).
+    final top = <String>[];
+    for (final e in find.byType(IconButton).hitTestable().evaluate()) {
+      final b = e.widget as IconButton, ro = e.renderObject;
+      if (b.tooltip == null || ro is! RenderBox || ro.localToGlobal(Offset.zero).dy > 120 + MediaQuery.paddingOf(e).top) continue;
+      if (top.contains(b.tooltip)) add('"${b.tooltip}" twice in the top bar');
+      top.add(b.tooltip!);
+    }
+    for (final e in find.byType(Section).evaluate()) {
+      final s = e.widget as Section;
+      if (s.title != null) {
+        for (final w in wordingProblems(s.title!)) {
+          add('section "${s.title}": $w');
+        }
+      }
+    }
+    for (final e in find.byType(FieldRow).evaluate()) {
+      final f = e.widget as FieldRow;
+      for (final w in wordingProblems(f.title)) {
+        add('row "${f.title}": $w');
+      }
+    }
+  }
+
+  /// Opens each menu button on the page, checks the menu and closes it again.
+  Future<void> menusHere() async {
+    final owner = page;
+    final buttons = find.byType(MenuButton).hitTestable().evaluate().toList();
+    for (var i = 0; i < buttons.length; i++) {
+      final f = find.byType(MenuButton).hitTestable();
+      if (f.evaluate().length <= i) break;
+      final m = f.evaluate().elementAt(i).widget as MenuButton;
+      List<MenuAct>? items;
+      debugMenuShown = (x) => items = x;
+      await t.tap(f.at(i), warnIfMissed: false);
+      await settle(t, 2);
+      debugMenuShown = null;
+      page = '$owner › ${m.tooltip}';
+      errors();
+      if (items == null) {
+        add('menu button did not open a menu');
+      } else {
+        menus['$owner › ${m.tooltip}'] = items!;
+        for (final w in menuProblems(items!)) {
+          add(w);
+        }
+        await shot(page);
+        _texts();
+        final r = await labeledTapTargetGuideline.evaluate(t);
+        if (!r.passed) add('menu: ${r.reason}');
+      }
+      await close();
+      page = owner;
+    }
+  }
+
+  Future<void> close() async {
+    for (var n = 0; n < 3 && rootPopups.count.value > 0; n++) {
+      final root = t.state<NavigatorState>(find.byType(Navigator).first);
+      root.pop();
+      await settle(t, 2);
+    }
+  }
+}
+
+Future<Audit> boot(WidgetTester t, Config c) async {
+  t.view.physicalSize = c.size * c.dpr;
+  t.view.devicePixelRatio = c.dpr;
+  t.platformDispatcher.textScaleFactorTestValue = c.text;
+  // Tests draw shadows as solid outlines unless told otherwise.
+  debugDisableShadows = false;
+  addTearDown(() => debugDisableShadows = true);
+  addTearDown(t.view.reset);
+  addTearDown(t.platformDispatcher.clearAllTestValues);
+  late Directory d;
+  await t.runAsync(() async {
+    final fonts = '$_flutter/bin/cache/artifacts/material_fonts';
+    Future<ByteData> f(String p) async => ByteData.sublistView(await File(p).readAsBytes());
+    final roboto = FontLoader('Roboto');
+    for (final w in ['Regular', 'Medium', 'Bold']) {
+      roboto.addFont(f('$fonts/Roboto-$w.ttf'));
+    }
+    await roboto.load();
+    await (FontLoader('MaterialIcons')..addFont(f('$fonts/MaterialIcons-Regular.otf'))).load();
+    settingsCategory.value = null;
+    d = await Directory.systemTemp.createTemp('hon-audit');
+    app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+    await drawPages(d);
+  });
+  addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
+  app.settings
+    ..set('ui.layout', c.layout)
+    ..set('ui.style', c.style)
+    ..set('theme.mode', c.theme)
+    ..set('theme.animations', false)
+    ..set('theme.font', 'Roboto')
+    ..set('theme.uiScale', c.scale);
+  app.settings.nav = [...sections.keys];
+  app.sources['site'] = Site();
+  final items = [
+    for (var i = 0; i < 8; i++)
+      LibraryItem(Site.single(i), '${d.path}/lib/$i', DateTime(2026, 1, i + 1)),
+  ];
+  app.library
+    ..items = items
+    ..byKey = {for (final i in items) i.gallery.key: i};
+  final reading = app.shelf.addCategory('Reading');
+  app.shelf.addCategory('Plan to read');
+  app.shelf.addAll([Site.series, for (final i in items.take(5)) i.gallery]);
+  app.shelf.setCategories([Site.series.key], [reading.id]);
+  for (final i in items.take(3)) {
+    app.history.record(i.gallery, 4);
+  }
+  libraryTab.value = Shelf.allId;
+  await t.pumpWidget(RepaintBoundary(key: rootKey, child: const ReaderApp()));
+  await settle(t);
+  return Audit(t, c);
+}
+
+/// Opens every section, then every settings page, then a series page.
+Future<void> tour(Audit a) async {
+  final t = a.t;
+  for (final s in sections.keys) {
+    nav.go(s);
+    await settle(t);
+    await a.check(sections[s]!.$1);
+    await a.menusHere();
+    // Bars change as a page scrolls (compact buttons, folded titles).
+    final lists = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).hitTestable();
+    if (lists.evaluate().isNotEmpty) {
+      await t.drag(lists.first, const Offset(0, -500));
+      await settle(t);
+      await a.check('${sections[s]!.$1}, scrolled', targets: false);
+      await t.drag(lists.first, const Offset(0, 2000));
+      await settle(t);
+    }
+  }
+  nav.go('settings');
+  for (final cat in settingsPages.where((p) => p.ui != (a.touch ? 'desktop' : 'touch')).map((p) => p.name)) {
+    settingsCategory.value = cat;
+    await settle(t);
+    await a.check('Settings › $cat');
+    await a.menusHere();
+  }
+  settingsCategory.value = null;
+  nav.go('library');
+  await settle(t);
+  nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
+  await settle(t, 6);
+  await a.check('Series page');
+  await a.menusHere();
+  nav.keys['library']!.currentState!.pop();
+  await settle(t);
+
+  // A card's own menu: long press on touch, right click on desktop.
+  final card = find.byType(GalleryCard).hitTestable().first;
+  List<MenuAct>? items;
+  debugMenuShown = (x) => items = x;
+  if (a.touch) {
+    await t.longPress(card);
+  } else {
+    await t.tap(card, buttons: kSecondaryButton);
+  }
+  await settle(t, 2);
+  debugMenuShown = null;
+  a.page = 'Library › card menu';
+  if (items == null) {
+    a.add('a card has no menu');
+  } else {
+    a.menus[a.page] = items!;
+    menuProblems(items!).forEach(a.add);
+    await a.shot(a.page);
+    a._texts();
+  }
+  await a.close();
+
+  await t.tap(find.byTooltip('Filter, sort and display').hitTestable().first);
+  await settle(t, 3);
+  await a.check('Library › filter, sort and display');
+  await a.close();
+
+  nav.go('home');
+  await settle(t);
+  openSource(nav.keys['home']!.currentContext!, app.sources['site']!);
+  await settle(t, 6);
+  await a.check('Source page');
+  await a.menusHere();
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+
+  nav.go('library');
+  await settle(t);
+  // Over everything, as openReader does.
+  final root = t.state<NavigatorState>(find.byType(Navigator).first);
+  root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.single(1), pages: pages)));
+  await settle(t, 6);
+  await a.check('Reader');
+  await t.tapAt(t.getCenter(find.byType(ReaderScreen)));
+  await settle(t, 4);
+  await a.check('Reader › controls');
+  await a.menusHere();
+  root.pop();
+  await settle(t);
+}
+
+/// Pages for the reader: plain coloured pictures with a number.
+late List<LocalPage> pages;
+
+Future<void> drawPages(Directory d) async {
+  pages = [];
+  for (var i = 0; i < 4; i++) {
+    final r = ui.PictureRecorder();
+    final c = Canvas(r)..drawColor(Color.lerp(const Color(0xFFEDE6DA), const Color(0xFFC9D6E3), i / 3)!, BlendMode.src);
+    c.drawRect(const Rect.fromLTWH(60, 80, 600, 900), Paint()..color = const Color(0xFF333333).withValues(alpha: .15));
+    final img = await r.endRecording().toImage(720, 1080);
+    final png = await img.toByteData(format: ui.ImageByteFormat.png);
+    final f = File('${d.path}/p$i.png')..writeAsBytesSync(png!.buffer.asUint8List());
+    pages.add(FilePage(f));
+  }
+}
+
+void main() {
+  test('wording rules catch what they should', () {
+    expect(wordingProblems('Open in browser'), isEmpty);
+    expect(wordingProblems('Open In Browser'), isNotEmpty);
+    expect(wordingProblems('Sign in to E-Hentai'), isEmpty);
+    expect(wordingProblems('Export...'), isNotEmpty);
+    expect(wordingProblems(' Delete'), isNotEmpty);
+    expect(menuProblems([const MenuAct('Delete', null), const MenuAct('Delete', null)]), isNotEmpty);
+    expect(menuProblems([MenuAct('Delete files', () {})]), contains(contains('red')));
+  });
+
+  for (final c in configs) {
+    testWidgets('UI audit: ${c.name}', (t) async {
+      final a = await boot(t, c);
+      await tour(a);
+      final free = {for (final s in sections.values) s.$2};
+      a.problems.addAll([for (final p in iconProblems(a.menus, free: free)) '[${c.name}] $p']);
+      if (a.problems.isNotEmpty) {
+        // ignore: avoid_print
+        print(a.problems.join('\n'));
+      }
+      expect(a.problems, isEmpty, reason: '${a.problems.length} UI problems in ${c.name}');
+      await t.pumpWidget(const SizedBox());
+      await settle(t, 1);
+    }, timeout: const Timeout(Duration(minutes: 6)));
+  }
+}

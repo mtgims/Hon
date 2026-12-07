@@ -8,8 +8,8 @@ import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/shelf.dart';
 import '../sources/source.dart';
-import 'desktop.dart';
 import 'browse.dart';
+import 'desktop.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
 import 'library_screen.dart';
@@ -17,6 +17,7 @@ import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'shell.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 /// Shared with the sidebar: an index into the user's feeds, or [sourcesTab].
@@ -211,7 +212,7 @@ List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at) {
     const MenuAct.divider(),
     MenuAct('Remove', () {
       s.tabs = [...tabs]..removeAt(i);
-      toast(context, '"${t.name}" removed', undo: () => s.tabs = tabs);
+      toast(context, '“${t.name}” removed', undo: () => s.tabs = tabs);
     }, icon: Icons.delete_outline, danger: true),
   ];
 }
@@ -520,7 +521,7 @@ Future<void> cancelAllDownloads(BuildContext? c) async {
   if (c == null || n == 0) return;
   final ok = await confirm(c, 'Cancel $n ${n == 1 ? 'download' : 'downloads'}?',
       'Waiting, paused and failed downloads leave the list. What is already in your library stays.',
-      ok: 'Cancel all', danger: true);
+      ok: 'Cancel all', cancel: 'Keep them', danger: true);
   if (ok) app.downloads.cancelUnfinished();
 }
 
@@ -664,7 +665,7 @@ class _QueueScreenState extends State<_QueueScreen> {
                       return Padding(padding: EdgeInsets.symmetric(horizontal: edge), child: Builder(builder: (row) => Material(
                         color: p.card,
                         clipBehavior: Clip.antiAlias,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: p.side),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
                         child: InkWell(
                           onTap: () => openDetail(context, t.gallery),
                           onLongPress: isDesktop(context) ? null : () {
@@ -687,7 +688,7 @@ class _QueueScreenState extends State<_QueueScreen> {
                                   if (t.status == DlStatus.running)
                                     Padding(
                                         padding: const EdgeInsets.only(top: 7, right: 8),
-                                        child: LinearProgressIndicator(value: total > 0 ? t.done / total : null, minHeight: 5, borderRadius: BorderRadius.circular(3))),
+                                        child: LinearProgressIndicator(value: total > 0 ? t.done / total : null, minHeight: 5, borderRadius: BorderRadius.circular(Radii.xs))),
                                 ]),
                               ),
                               const SizedBox(width: 8),

@@ -8,6 +8,7 @@ import '../sources/source.dart';
 import 'chapters.dart';
 import 'desktop.dart';
 import 'gallery_card.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 /// Null when cancelled. Empty is fine: the title is in All.
@@ -29,7 +30,7 @@ Future<List<String>?> pickCategories(BuildContext context, {List<String> initial
             icon: const Icon(Icons.add, size: 18),
             label: const Text('New category'),
             onPressed: () async {
-              final name = await promptText(c, 'New category');
+              final name = await promptText(c, 'New category', ok: 'Create');
               if (name == null || name.trim().isEmpty) return;
               final cat = app.shelf.addCategory(name);
               set(() => picked.add(cat.id));
@@ -39,6 +40,7 @@ Future<List<String>?> pickCategories(BuildContext context, {List<String> initial
       ]);
   return showDialog<List<String>>(
     context: context,
+    animationStyle: Motion.popup,
     builder: (c) => StatefulBuilder(
       builder: (c, set) => iosStyle(c)
           ? IosAlert(title: title, ok: 'Done', content: list(c, set), onOk: () => Navigator.pop(c, picked.toList()))
@@ -143,24 +145,24 @@ Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
 }
 
 Future<void> newCategory(BuildContext context) async {
-  final name = await promptText(context, 'New category');
+  final name = await promptText(context, 'New category', ok: 'Create');
   if (name != null && name.trim().isNotEmpty) app.shelf.addCategory(name);
 }
 
 Future<void> renameCategory(BuildContext context, ShelfCategory c) async {
-  final name = await promptText(context, 'Rename category', initial: c.name);
+  final name = await promptText(context, 'Rename category', initial: c.name, ok: 'Rename');
   if (name != null && name.trim().isNotEmpty) app.shelf.renameCategory(c.id, name);
 }
 
 Future<void> deleteCategory(BuildContext context, ShelfCategory c) async {
-  if (await confirm(context, 'Delete "${c.name}"?', 'Its titles stay in the library.', ok: 'Delete', danger: true)) {
+  if (await confirm(context, 'Delete “${c.name}”?', 'Its titles stay in the library.', ok: 'Delete', danger: true)) {
     app.shelf.deleteCategory(c.id);
   }
 }
 
 List<MenuAct> libraryActions(BuildContext context, Gallery g) => app.shelf.contains(g)
     ? [
-        if (app.shelf.categories.isNotEmpty) MenuAct('Categories…', () => changeCategories(context, [g]), icon: Icons.label_outline),
+        if (app.shelf.categories.isNotEmpty) MenuAct('Change categories…', () => changeCategories(context, [g]), icon: Icons.label_outline),
         MenuAct('Remove from library', () => removeFromLibrary(context, [g]), icon: Icons.bookmark),
       ]
     : [MenuAct('Add to library', () => addToLibrary(context, [g]), icon: Icons.bookmark_add_outlined)];
@@ -180,6 +182,7 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
       folders[s.id] ??= s.hasFavoriteFolders ? s.favoriteFolders().catchError((_) => <FavoriteFolder>[]) : Future.value(const <FavoriteFolder>[]);
 
   await showDialog<void>(
+    animationStyle: Motion.popup,
     context: context,
     barrierDismissible: false,
     builder: (c) => StatefulBuilder(builder: (c, set) {

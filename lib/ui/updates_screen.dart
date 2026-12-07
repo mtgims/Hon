@@ -10,6 +10,7 @@ import '../core/updates.dart';
 import 'about_screen.dart';
 import 'desktop.dart';
 import 'settings_screen.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 bool updateOptApplies(Opt o) => o.key != 'update.metered' || Platform.isAndroid;
@@ -150,7 +151,7 @@ class _Offer extends StatelessWidget {
         notes.add(Padding(
           padding: const EdgeInsets.only(bottom: 10),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: f, minHeight: 6)),
+            ClipRRect(borderRadius: BorderRadius.circular(Radii.xs), child: LinearProgressIndicator(value: f, minHeight: 6)),
             const SizedBox(height: 6),
             Text('Downloading · ${_mb(u.done)} of ${_mb(u.total)} MB${f == null ? '' : ' · ${(f * 100).floor()}%'}',
                 style: text.bodySmall?.copyWith(color: pal.muted)),
@@ -176,7 +177,7 @@ class _Offer extends StatelessWidget {
     if (u.error.isNotEmpty) notes.add(note(u.error, error: true));
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      decoration: BoxDecoration(color: pal.s.primary.withValues(alpha: .07), borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: pal.s.primary.withValues(alpha: .07), borderRadius: BorderRadius.circular(Radii.md)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),

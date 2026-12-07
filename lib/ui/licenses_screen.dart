@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/license_text.dart';
 import 'desktop.dart';
 import 'shell.dart';
+import 'tokens.dart';
 
 /// With the distinct license texts it ships under.
 class LicensePackage {
@@ -232,7 +233,7 @@ class CardPiece extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), side = p.side;
-    const r = Radius.circular(10);
+    const r = Radius.circular(Radii.md);
     final radius = BorderRadius.vertical(top: first ? r : Radius.zero, bottom: last ? r : Radius.zero);
     return DecoratedBox(
       decoration: BoxDecoration(

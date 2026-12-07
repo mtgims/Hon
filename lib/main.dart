@@ -3,18 +3,29 @@ import 'dart:async';
 import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 
 import 'package:flutter/gestures.dart' show kTouchSlop;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'core/app.dart';
+import 'core/settings.dart' show options;
 import 'ui/checkup_screen.dart';
 import 'ui/desktop.dart';
 import 'ui/shell.dart';
 import 'ui/web_login.dart';
+import 'ui/tokens.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Frame times in the log, for measuring on a phone: --dart-define=HON_FRAMES=true
+  if (const bool.fromEnvironment('HON_FRAMES')) {
+    SchedulerBinding.instance.addTimingsCallback((l) {
+      for (final f in l) {
+        debugPrint('HONFRAME build=${f.buildDuration.inMicroseconds} raster=${f.rasterDuration.inMicroseconds} semantics=${WidgetsBinding.instance.semanticsEnabled}');
+      }
+    });
+  }
   app = await App.create();
   runApp(const ReaderApp());
   unawaited(app.start());
@@ -46,7 +57,19 @@ ColorScheme _neutral(ColorScheme s, Brightness b) => b == Brightness.dark
         outlineVariant: const Color(0xFFCFD3DA),
       );
 
+/// The theme for these settings, the same object while they stay the same: a new one, even
+/// equal, made MaterialApp animate between themes for 200 ms, rebuilding every widget each frame
+/// whenever any setting changed (the library saving its category as a swipe settled).
 ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, bool ios = false}) {
+  final s = app.settings;
+  final key = [b, desktop, large, ios, for (final o in options) if (o.key.startsWith('theme.') || o.key.startsWith('nav.')) s.raw(o.key)].join('|');
+  if (_themes.length > 8) _themes.clear();
+  return _themes[key] ??= _buildTheme(b, desktop: desktop, large: large, ios: ios);
+}
+
+final _themes = <String, ThemeData>{};
+
+ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, bool ios = false}) {
   final s = app.settings;
   var c = ColorScheme.fromSeed(
     seedColor: Color(s.i('theme.seed')),
@@ -75,10 +98,10 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
   }
   final font = s.s('theme.font').trim();
   final compact = s.b('theme.density');
-  final r = BorderRadius.circular(8);
+  final r = BorderRadius.circular(Radii.sm);
   final shape = RoundedRectangleBorder(borderRadius: r);
   final border = OutlineInputBorder(borderRadius: r, borderSide: BorderSide(color: c.outlineVariant));
-  final touchBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none);
+  final touchBorder = OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.lg), borderSide: BorderSide.none);
   final btn = desktop
       ? ButtonStyle(
           shape: WidgetStatePropertyAll(shape),
@@ -157,7 +180,7 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
             backgroundColor: c.surfaceContainerLow,
             surfaceTintColor: Colors.transparent,
             clipBehavior: Clip.antiAlias,
-            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+            shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.xl))),
           ),
     tabBarTheme: desktop ? null : TabBarThemeData(dividerColor: c.outlineVariant.withValues(alpha: .6), labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
     inputDecorationTheme: desktop
@@ -192,7 +215,7 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
     chipTheme: ChipThemeData(
       // A checkmark widens the chip and reflows the row under the pointer; the fill is enough.
       showCheckmark: false,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6), side: BorderSide(color: c.outlineVariant)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.sm), side: BorderSide(color: c.outlineVariant)),
       labelPadding: desktop ? const EdgeInsets.symmetric(horizontal: 6) : null,
     ),
     popupMenuTheme: PopupMenuThemeData(
@@ -211,7 +234,7 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
         contentTextStyle: desktop ? null : TextStyle(color: c.onSurface, fontSize: 14),
         actionTextColor: desktop ? null : c.primary,
         shape: shape),
-    tooltipTheme: const TooltipThemeData(waitDuration: Duration(milliseconds: 450)),
+    tooltipTheme: const TooltipThemeData(waitDuration: Delays.tooltip),
     sliderTheme: desktop
         ? const SliderThemeData(trackHeight: 4, thumbShape: RoundSliderThumbShape(enabledThumbRadius: 7), overlayShape: RoundSliderOverlayShape(overlayRadius: 14))
         : null,
@@ -219,7 +242,7 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
         ? ScrollbarThemeData(
             thumbVisibility: const WidgetStatePropertyAll(true),
             thickness: const WidgetStatePropertyAll(9),
-            radius: const Radius.circular(5),
+            radius: const Radius.circular(Radii.xs),
             thumbColor: WidgetStateProperty.resolveWith((st) => c.onSurface.withValues(
                 alpha: st.contains(WidgetState.hovered) || st.contains(WidgetState.dragged) ? .5 : .24)),
           )
@@ -309,7 +332,7 @@ class _ReaderAppState extends State<ReaderApp> {
             builder: (c, child) => MediaQuery(
               data: MediaQuery.of(c).copyWith(
                   textScaler: TextScaler.linear(MediaQuery.textScalerOf(c).scale(1) * app.settings.d('theme.textScale'))),
-              child: Actions(actions: _tapOutside, child: child!),
+              child: UiScale(app.settings.d('theme.uiScale'), child: Actions(actions: _tapOutside, child: child!)),
             ),
             navigatorKey: _navigator,
             navigatorObservers: [rootPopups],
@@ -317,6 +340,46 @@ class _ReaderAppState extends State<ReaderApp> {
           );
         },
       );
+}
+
+/// Draws the whole app [scale] times bigger or smaller: the app lays out on a screen that
+/// many times smaller or larger, and pictures still decode for the real pixels.
+class UiScale extends StatelessWidget {
+  final double scale;
+  final Widget child;
+  const UiScale(this.scale, {super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final k = scale.clamp(.5, 2.0); // as uiScale (tokens.dart)
+    if (k == 1) return child;
+    final m = MediaQuery.of(context);
+    final size = m.size / k;
+    return MediaQuery(
+      data: m.copyWith(
+        size: size,
+        devicePixelRatio: m.devicePixelRatio * k,
+        padding: m.padding / k,
+        viewPadding: m.viewPadding / k,
+        viewInsets: m.viewInsets / k,
+        systemGestureInsets: m.systemGestureInsets / k,
+      ),
+      child: ClipRect(
+        child: Transform.scale(
+          scale: k,
+          alignment: Alignment.topLeft,
+          child: OverflowBox(
+            alignment: Alignment.topLeft,
+            minWidth: size.width,
+            maxWidth: size.width,
+            minHeight: size.height,
+            maxHeight: size.height,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Flutter keeps a text field focused after a touch outside it, so the keyboard couldn't be

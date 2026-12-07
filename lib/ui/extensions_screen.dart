@@ -84,7 +84,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
   }
 
   Future<void> _addRepo() => _guard(() async {
-        final url = await promptText(context, 'Add a repo',
+        final url = await promptText(context, 'Add a repo', ok: 'Continue',
             help: 'The link its author gives: the repo folder or its index.json');
         if (url == null || url.trim().isEmpty || !mounted) return;
         final repo = await ext.preview(url);
@@ -119,7 +119,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
       });
 
   Future<void> _loadDev() => _guard(() async {
-        final src = await promptText(context, 'Load for development',
+        final src = await promptText(context, 'Load for development', ok: 'Load',
             help: 'A file or a package\'s folder, or a link from this device or your local network (http://192.168.…:8000/main.js). '
                 'Reloads whenever it changes');
         if (src == null || src.trim().isEmpty) return;
@@ -440,7 +440,7 @@ class _RepoPageState extends State<RepoPage> {
     final have = app.extensions.installed[e.id];
     final newer = have != null && compareVersions(e.version, have.version) > 0;
     return FieldRow(
-      title: '${e.name}  ${e.version}',
+      title: '${e.name} ${e.version}',
       leading: ExtensionIcon({'id': e.id, 'name': e.name, ...e.entry}, size: 40),
       help: [
         if (e.description != null) e.description!,
@@ -700,12 +700,13 @@ class _ExtensionPageState extends State<ExtensionPage> {
   Future<void> _pasteCheck(ExtensionSource src, String host) async {
     final raw = await promptText(context, 'Paste cookies',
         lines: 3,
+        ok: 'Next',
         help: 'Open $host in your browser and pass the check. Then, in Developer tools › Storage (or Application) › Cookies, '
             'copy cf_clearance as name=value');
     if (raw == null || !mounted) return;
     final cookies = parseCookiePaste(raw);
     if (cookies.isEmpty) return toast(context, 'No name=value pairs found');
-    final ua = await promptText(context, "Your browser's User-Agent",
+    final ua = await promptText(context, "Your browser's User-Agent", ok: 'Use cookies',
         help: 'The site ties the cookie to it. In Developer tools › Console, type navigator.userAgent and copy the answer, without quotes');
     if (ua == null || ua.trim().isEmpty || !mounted) return;
     try {
@@ -723,6 +724,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   Future<void> _pasteCookies(ExtensionSource src) async {
     final raw = await promptText(context, 'Paste cookies',
         lines: 4,
+        ok: 'Use cookies',
         obscure: false,
         help: 'As name=value pairs, separated by ; or new lines. In a desktop browser: open the site signed in, '
             'then Developer tools › Storage (or Application) › Cookies. Needed: ${src.ext.loginCookies.join(', ')}');

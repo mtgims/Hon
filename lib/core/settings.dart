@@ -44,6 +44,8 @@ const options = <Opt>[
   Opt('theme.black', 'Appearance', 'Pure black background', SType.toggle, false,
       help: 'Only affects the dark theme'),
   Opt('theme.textScale', 'Appearance', 'Text size', SType.slider, 1.0, min: .7, max: 1.8, divisions: 22),
+  Opt('theme.uiScale', 'Appearance', 'App size', SType.slider, 1.0, min: .7, max: 1.5, divisions: 16,
+      help: 'Makes everything bigger or smaller, not only the text'),
   Opt('theme.density', 'Appearance', 'Compact controls', SType.toggle, false),
   Opt('theme.surface', 'Appearance', 'Backgrounds', SType.choice, 'neutral',
       choices: {'neutral': 'Neutral gray', 'tinted': 'Tinted with accent'}),

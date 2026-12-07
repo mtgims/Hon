@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import 'tokens.dart';
 
 
 bool isDesktop(BuildContext c) => switch (app.settings.s('ui.layout')) {
@@ -299,7 +300,7 @@ class _LargeTitleState extends State<_LargeTitle> {
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme, link = widget.link;
-    final d = app.settings.b('theme.animations') ? const Duration(milliseconds: 200) : Duration.zero;
+    final d = Motion.of(Motion.medium);
     final small = Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium);
     return Scaffold(
       floatingActionButton: widget.fab == null ? null : UncoveredBottom(child: widget.fab!),
@@ -359,7 +360,7 @@ Widget largeTitle(BuildContext context, String title, String? subtitle) {
     padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: text.headlineMedium?.copyWith(fontSize: 34, fontWeight: FontWeight.w700, height: 1.15)),
+          style: text.headlineMedium?.copyWith(fontSize: TextSizes.largeTitle, fontWeight: FontWeight.w700, height: 1.15)),
       if (subtitle != null) Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
     ]),
   );
@@ -399,7 +400,7 @@ class PaneHeader extends StatelessWidget {
 final _headerList = Expando<ScrollPosition>();
 
 Future<void> revealHeader(GlobalKey header, [FocusNode? focus]) async {
-  final d = app.settings.b('theme.animations') ? const Duration(milliseconds: 250) : Duration.zero;
+  final d = Motion.of(Motion.slow);
   final c = header.currentContext, list = _headerList[header];
   if (c != null) {
     await Scrollable.ensureVisible(c, duration: d, curve: Curves.easeOut);
@@ -607,16 +608,30 @@ class BarAction extends StatelessWidget {
       : IconButton(tooltip: label, icon: Icon(icon, size: isDesktop(context) ? 20 : 23), onPressed: onPressed);
 }
 
+/// [label] is what screen readers call it; inside a [FieldRow] it's the row's title.
 class AppSwitch extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
-  const AppSwitch({super.key, required this.value, this.onChanged});
+  final String? label;
+  const AppSwitch({super.key, required this.value, this.onChanged, this.label});
   @override
-  Widget build(BuildContext context) => isDesktop(context)
-      ? SizedBox(
-          width: 42, height: 28,
-          child: FittedBox(child: Switch(value: value, onChanged: onChanged, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)))
-      : Switch.adaptive(value: value, onChanged: onChanged, activeTrackColor: Theme.of(context).colorScheme.primary);
+  Widget build(BuildContext context) => MergeSemantics(
+        child: Semantics(
+          label: label ?? context.dependOnInheritedWidgetOfExactType<_RowTitle>()?.title,
+          child: isDesktop(context)
+              ? SizedBox(
+                  width: 42, height: 28,
+                  child: FittedBox(child: Switch(value: value, onChanged: onChanged, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)))
+              : Switch.adaptive(value: value, onChanged: onChanged, activeTrackColor: Theme.of(context).colorScheme.primary),
+        ),
+      );
+}
+
+class _RowTitle extends InheritedWidget {
+  final String title;
+  const _RowTitle(this.title, {required super.child});
+  @override
+  bool updateShouldNotify(_RowTitle old) => old.title != title;
 }
 
 class Section extends StatelessWidget {
@@ -645,7 +660,7 @@ class Section extends StatelessWidget {
         Material(
           color: p.card,
           clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: p.side),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (final (i, c) in children.indexed) ...[
               if (i > 0) Divider(height: 1, thickness: 1, color: p.border.withValues(alpha: .6)),
@@ -667,7 +682,7 @@ class SectionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
-    const r = Radius.circular(10);
+    const r = Radius.circular(Radii.md);
     final radius = BorderRadius.vertical(top: first ? r : Radius.zero, bottom: last ? r : Radius.zero);
     return ClipRect(
       child: Stack(children: [
@@ -678,7 +693,7 @@ class SectionRow extends StatelessWidget {
           top: first ? 0 : -12,
           bottom: last ? 0 : -12,
           child: DecoratedBox(
-              decoration: ShapeDecoration(color: p.card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: p.side))),
+              decoration: ShapeDecoration(color: p.card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side))),
         ),
         ClipRRect(
           borderRadius: radius,
@@ -703,20 +718,42 @@ class FieldRow extends StatelessWidget {
   final bool wide; // control fills a fixed column
   final bool small; // control always stays beside the label
   final Widget? leading;
-  const FieldRow({super.key, required this.title, this.help = '', required this.control, this.onTap, this.wide = false, this.small = false, this.leading});
+  final VoidCallback? onLongPress;
+  final GestureTapUpCallback? onSecondaryTapUp;
+
+  /// One of a list of choices, and whether it's the chosen one.
+  final bool? selected;
+  const FieldRow(
+      {super.key,
+      required this.title,
+      this.help = '',
+      required this.control,
+      this.onTap,
+      this.wide = false,
+      this.small = false,
+      this.leading,
+      this.onLongPress,
+      this.onSecondaryTapUp,
+      this.selected});
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context), text = Theme.of(context).textTheme;
     Widget label = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      Text(title, style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
-      if (help.isNotEmpty)
-        Padding(padding: const EdgeInsets.only(top: 2), child: Text(help, style: text.bodySmall?.copyWith(color: p.muted))),
+      Text(title, style: RowText.title(context)),
+      if (help.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(help, style: RowText.help(context))),
     ]);
     if (leading != null) label = Row(children: [leading!, const SizedBox(width: 12), Flexible(child: label)]);
-    return InkWell(
+    final tappable = onTap != null || onLongPress != null;
+    // A row you can tap is read out by its title, and its own buttons stay apart.
+    if (tappable) label = ExcludeSemantics(child: label);
+    Widget row = InkWell(
       onTap: onTap,
-      child: Padding(
+      onLongPress: onLongPress,
+      onSecondaryTapUp: onSecondaryTapUp,
+      child: Container(
+        // A finger's width on touch.
+        constraints: BoxConstraints(minHeight: isDesktop(context) ? 0 : 48),
+        alignment: Alignment.centerLeft,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         child: LayoutBuilder(
           builder: (_, box) => !small && box.maxWidth < 560
@@ -733,6 +770,8 @@ class FieldRow extends StatelessWidget {
         ),
       ),
     );
+    if (tappable) row = Semantics(container: true, button: onTap != null, selected: selected, label: title, hint: help.isEmpty ? null : help, child: row);
+    return _RowTitle(title, child: row);
   }
 }
 
@@ -743,15 +782,16 @@ class MenuAct {
   final VoidCallback? run;
   final bool divider, danger, header, checked;
 
-  /// Touch: shown as a button at the top of the sheet.
+  /// Touch: shown as a button at the top of the sheet, named [short] there when given.
   final bool quick;
-  const MenuAct(this.label, this.run, {this.icon, this.hint = '', this.danger = false, this.checked = false, this.quick = false})
+  final String? short;
+  const MenuAct(this.label, this.run, {this.icon, this.hint = '', this.danger = false, this.checked = false, this.quick = false, this.short})
       : divider = false,
         header = false;
   const MenuAct.divider()
-      : label = '', run = null, icon = null, hint = '', divider = true, danger = false, header = false, checked = false, quick = false;
+      : label = '', run = null, icon = null, hint = '', divider = true, danger = false, header = false, checked = false, quick = false, short = null;
   const MenuAct.header(this.label)
-      : run = null, icon = null, hint = '', divider = false, danger = false, header = true, checked = false, quick = false;
+      : run = null, icon = null, hint = '', divider = false, danger = false, header = true, checked = false, quick = false, short = null;
 }
 
 List<PopupMenuEntry<MenuAct>> _entries(BuildContext context, List<MenuAct> items) {
@@ -796,7 +836,12 @@ void haptic() {
 
 /// Context menu at the pointer on desktop, bottom sheet on touch. [top] goes above the
 /// sheet's first header.
+/// Tests see every menu as it opens (the UI audit checks their wording).
+@visibleForTesting
+void Function(List<MenuAct> items)? debugMenuShown;
+
 Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at, Widget? top}) async {
+  debugMenuShown?.call(items);
   if (isDesktop(context)) {
     final overlay = Overlay.of(context, rootOverlay: true).context.findRenderObject() as RenderBox;
     final Offset pos;
@@ -807,6 +852,7 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
       pos = b.localToGlobal(Offset(0, b.size.height));
     }
     final a = await showMenu<MenuAct>(
+      popUpAnimationStyle: Motion.popup,
       context: context,
       useRootNavigator: true,
       position: RelativeRect.fromRect(pos & Size.zero, Offset.zero & overlay.size),
@@ -829,6 +875,7 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
     return;
   }
   final a = await showModalBottomSheet<MenuAct>(
+    sheetAnimationStyle: Motion.popup,
     context: context,
     useRootNavigator: true,
     showDragHandle: true,
@@ -846,14 +893,15 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
             if (quick.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                child: Row(children: [
+                // Equal tiles even when a label takes two lines.
+                child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   for (final q in quick)
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: Material(
                           color: p.s.surfaceContainerHigh,
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(Radii.lg),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             onTap: q.run == null ? null : () => Navigator.pop(c, q),
@@ -864,7 +912,7 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
                                 child: Column(children: [
                                   Icon(q.icon, color: p.s.primary),
                                   const SizedBox(height: 5),
-                                  Text(q.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelMedium),
+                                  Text(q.short ?? q.label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: text.labelMedium),
                                 ]),
                               ),
                             ),
@@ -872,7 +920,7 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
                         ),
                       ),
                     ),
-                ]),
+                ])),
               ),
             for (final (n, i) in rows.indexed)
               if (i.divider)
@@ -889,6 +937,9 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
                   minTileHeight: 50,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 20),
                   leading: i.icon == null ? null : Icon(i.icon, color: i.danger ? p.s.error : p.muted),
+                  // Ticked rows keep their colours: an accent near red would read like Delete.
+                  selectedColor: p.s.onSurface,
+                  selectedTileColor: Colors.transparent,
                   title: Text(i.label, style: TextStyle(color: i.danger ? p.s.error : null, fontWeight: i.checked ? FontWeight.w700 : null)),
                   trailing: i.checked
                       ? Icon(Icons.check, color: p.s.primary)
@@ -919,14 +970,13 @@ Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<Me
   final whole = anchor.width > screen.width * .9 && anchor.height > screen.height * .6;
   assert(!whole, 'A menu was opened with the context of a page; pass the tapped control\'s context.');
   if (whole) anchor = screen.center(Offset.zero) & Size.zero;
-  final animate = app.settings.b('theme.animations');
   return showGeneralDialog<MenuAct>(
     context: context,
     useRootNavigator: true,
     barrierDismissible: true,
     barrierLabel: 'Close menu',
     barrierColor: Colors.black38,
-    transitionDuration: animate ? const Duration(milliseconds: 200) : Duration.zero,
+    transitionDuration: Motion.of(Motion.medium),
     transitionBuilder: (c, a, _, child) {
       final size = MediaQuery.sizeOf(c), from = anchor.center;
       return FadeTransition(
@@ -979,7 +1029,7 @@ Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<Me
         color: p.s.surfaceContainerHigh,
         elevation: 14,
         shadowColor: Colors.black54,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(Radii.lg),
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
           width: math.min(300, MediaQuery.sizeOf(c).width - 24),
@@ -989,14 +1039,14 @@ Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<Me
               if (quick.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                  child: Row(children: [
+                  child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     for (final q in quick)
                       Expanded(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 3),
                           child: Material(
                             color: p.s.surfaceContainerHighest,
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(Radii.md),
                             clipBehavior: Clip.antiAlias,
                             child: InkWell(
                               onTap: q.run == null ? null : () => Navigator.pop(c, q),
@@ -1005,14 +1055,14 @@ Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<Me
                                 child: Column(children: [
                                   Icon(q.icon, size: 21, color: p.s.primary),
                                   const SizedBox(height: 4),
-                                  Text(q.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelMedium),
+                                  Text(q.short ?? q.label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: text.labelMedium),
                                 ]),
                               ),
                             ),
                           ),
                         ),
                       ),
-                  ]),
+                  ])),
                 ),
               if ((top != null || quick.isNotEmpty) && children.isNotEmpty) Container(height: 7, color: p.s.surfaceContainerLowest.withValues(alpha: .7)),
               ...children,
@@ -1059,12 +1109,13 @@ bool hasPageBelow(BuildContext context) => ModalRoute.of(context)?.impliesAppBar
 Future<T?> showPanel<T>(BuildContext context, {required WidgetBuilder builder, double heightFactor = .94, double maxWidth = 680, bool handle = false}) {
   if (isTablet(context)) {
     return showDialog<T>(
+      animationStyle: Motion.popup,
       context: context,
       useRootNavigator: true,
       builder: (c) => Dialog(
         clipBehavior: Clip.antiAlias,
         insetPadding: const EdgeInsets.all(32),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.xl)),
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: math.min(maxWidth, 620), maxHeight: math.min(MediaQuery.sizeOf(c).height * .86, 820)),
           child: builder(c),
@@ -1073,6 +1124,7 @@ Future<T?> showPanel<T>(BuildContext context, {required WidgetBuilder builder, d
     );
   }
   return showModalBottomSheet<T>(
+    sheetAnimationStyle: Motion.popup,
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
@@ -1119,7 +1171,7 @@ class PillButton extends StatelessWidget {
       message: tooltip ?? label,
       child: Material(
         color: on ? p.s.primaryContainer : p.s.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(Radii.md),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onPressed,
@@ -1129,7 +1181,7 @@ class PillButton extends StatelessWidget {
               padding: EdgeInsets.only(left: 12, right: menu ? 6 : 12),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (icon != null) ...[Icon(icon, size: 18, color: on ? fg : p.muted), const SizedBox(width: 8)],
-                Text(label, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: fg)),
+                Text(label, style: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600, color: fg)),
                 if (menu) Icon(Icons.arrow_drop_down, size: 20, color: on ? fg : p.muted),
               ]),
             ),
@@ -1182,7 +1234,7 @@ class BarSearch extends StatefulWidget {
 
 class BarSearchState extends State<BarSearch> with SingleTickerProviderStateMixin {
   late final _grow = AnimationController(
-      vsync: this, duration: app.settings.b('theme.animations') ? const Duration(milliseconds: 220) : Duration.zero);
+      vsync: this, duration: Motion.of(Motion.medium));
   late final _curve = CurvedAnimation(parent: _grow, curve: Curves.easeOutCubic);
   Rect? _icon; // where [BarSearch.from] sits in this box
   var _closing = false;
@@ -1710,7 +1762,7 @@ class _HidingBarState extends State<HidingBar> {
         final factor = !s.b('ui.hideBars') ? 1.0 : (widget.top ? (h == 0 ? 1.0 : 0.0) : 1 - h);
         return ClipRect(
           child: AnimatedAlign(
-            duration: s.b('theme.animations') && (widget.top || barsShown.animated) ? const Duration(milliseconds: 180) : Duration.zero,
+            duration: widget.top || barsShown.animated ? Motion.of(Motion.medium) : Duration.zero,
             curve: Curves.easeOut,
             alignment: widget.top ? Alignment.bottomCenter : Alignment.topCenter,
             heightFactor: factor,
@@ -1765,7 +1817,7 @@ class UncoveredBottom extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: barsShown,
         builder: (context, child) => AnimatedPadding(
-          duration: app.settings.b('theme.animations') && barsShown.animated ? const Duration(milliseconds: 180) : Duration.zero,
+          duration: barsShown.animated ? Motion.of(Motion.medium) : Duration.zero,
           curve: Curves.easeOut,
           padding: EdgeInsets.only(bottom: uncoveredBottom),
           child: child,

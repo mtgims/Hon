@@ -14,6 +14,7 @@ import 'chapters.dart';
 import 'desktop.dart';
 import 'gallery_card.dart' show displayTitle;
 import 'settings_screen.dart' show OptTile, readerActions;
+import 'tokens.dart';
 import 'widgets.dart';
 
 const modeNames = {'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous'};
@@ -207,15 +208,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   void step(int d) {
-    final anim = app.settings.b('theme.animations');
     if (webtoon) {
       if (!scroll.hasClients) return;
       // Scrolling past the end shows the bars, which offer the next chapter.
       if (d > 0 && scroll.offset >= scroll.position.maxScrollExtent - 1) return _setMenu(true);
       final to = (scroll.offset + d * viewH * .85).clamp(0.0, scroll.position.maxScrollExtent);
-      anim
-          ? scroll.animateTo(to, duration: const Duration(milliseconds: 220), curve: Curves.easeOut)
-          : scroll.jumpTo(to);
+      Motion.scroll(scroll, to, d: Motion.medium);
       return;
     }
     final i = _spreadOf(page) + d;
@@ -227,9 +225,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       }
       return;
     }
-    anim
-        ? pager?.animateToPage(i, duration: const Duration(milliseconds: 200), curve: Curves.easeOut)
-        : pager?.jumpToPage(i);
+    if (pager != null) Motion.page(pager!, i);
   }
 
   void act(String a) {
@@ -476,6 +472,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         );
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
         onTapUp: _stripTap,
         child: ClipRect(
           child: OverflowBox(
@@ -510,7 +507,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final zoomable = s.s('reader.fit') == 'contain' || two;
     return zoomable
         ? pv
-        : GestureDetector(behavior: HitTestBehavior.opaque, onTapUp: _tap, child: pv);
+        : GestureDetector(behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onTapUp: _tap, child: pv);
   }
 
   List<Widget> _touchBars(BuildContext context) {
@@ -528,7 +525,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(i, size: 23, color: on ? p.s.primary : p.s.onSurface),
                 const SizedBox(height: 4),
-                Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                Text(label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis,
                     style: text.labelSmall?.copyWith(color: on ? p.s.primary : p.muted)),
               ]),
             ),
@@ -691,7 +688,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   onPointerMove: _fingerMove,
                   onPointerUp: _fingerUp,
                   onPointerCancel: _fingerUp,
-                  child: _content(),
+                  // Screen readers hear where they are, and a tap brings the controls.
+                  child: Semantics(
+                    container: true,
+                    label: 'Page ${page + 1} of $count',
+                    onTapHint: menu ? 'Hide the controls' : 'Show the controls',
+                    onTap: () => act('menu'),
+                    child: _content(),
+                  ),
                 ),
               ),
               if (app.settings.b('reader.pageNumber') && !bars)
@@ -836,7 +840,7 @@ class _PageImageState extends State<_PageImage> {
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     const CircularProgressIndicator(),
                     const SizedBox(height: 10),
-                    Text(widget.label, style: const TextStyle(color: Colors.grey)),
+                    Text(widget.label, style: const TextStyle(color: Colors.white60)),
                   ]),
                 ),
               ),
@@ -844,7 +848,7 @@ class _PageImageState extends State<_PageImage> {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text('Page ${widget.label}: $e', textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+              Text('Page ${widget.label}: $e', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
               const SizedBox(height: 8),
               Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
                 if (e is SourceException && e.code == 'notFound')
@@ -936,6 +940,8 @@ class _ZoomState extends State<_Zoom> {
 
   @override
   Widget build(BuildContext context) => GestureDetector(
+        // The reader's page area speaks for it.
+        excludeFromSemantics: true,
         behavior: HitTestBehavior.opaque,
         onTapUp: widget.fast != null ? _fastTap : widget.onTap,
         onDoubleTapDown: widget.level > 1 && widget.fast == null ? (d) => at = d.localPosition : null,

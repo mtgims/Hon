@@ -237,7 +237,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('More'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Add "Newest" to Feeds'));
+    await t.tap(find.text('Add “Newest” to Feeds'));
     await t.pumpAndSettle();
     expect(app.settings.tabs.map((x) => x.name), ['Zeta Newest']);
     await t.tap(find.text('Show'));

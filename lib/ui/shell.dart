@@ -22,7 +22,9 @@ import 'new_chapters_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
+import 'tokens.dart';
 import 'updates_screen.dart';
+import 'widgets.dart';
 
 const sections = <String, (String, IconData, Widget)>{
   'home': ('Browse', Icons.explore_outlined, HomeScreen()),
@@ -249,6 +251,10 @@ class _ShellState extends State<Shell> {
             nav.visited.contains(e.key)
                 ? TickerMode(
                     enabled: e.key == nav.current,
+                    // Hidden sections' buttons stay out of page transitions above the shell: two
+                    // floating buttons in two sections clashed when the reader opened.
+                    child: HeroMode(
+                    enabled: e.key == nav.current,
                     child: _sections[e.key] ??= NotificationListener<NavigationNotification>(
                       onNotification: (n) {
                         if (_inner.contains(e.key) != n.canHandlePop) {
@@ -264,6 +270,7 @@ class _ShellState extends State<Shell> {
                         observers: [_heroes[e.key]!, _bars[e.key]!],
                         onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => e.value.$3),
                       ),
+                    ),
                     ),
                   )
                 : const SizedBox(),
@@ -407,8 +414,10 @@ class _ShellState extends State<Shell> {
         ),
       );
     }
-    // Five fit on a phone bar; the rest go under More.
-    final bar = order.length <= 5 ? order : order.take(4).toList();
+    // Five fit on a phone bar; the rest go under More. Fewer below 64 px a slot (small phones,
+    // large App size), where labels like "Downloads" broke over two lines.
+    final slots = (MediaQuery.sizeOf(context).width / 64).floor().clamp(3, 5);
+    final bar = order.length <= slots ? order : order.take(slots - 1).toList();
     final rest = order.skip(bar.length).toList();
     final idx = bar.indexOf(nav.current);
     return Scaffold(
@@ -592,7 +601,7 @@ class Sidebar extends StatelessWidget {
                       }, icon: Icons.edit_outlined),
                       MenuAct(feedsInBrowse ? 'Pin to Browse' : 'Add to Feeds', () => keepAsFeed(context, t), icon: Icons.dynamic_feed_outlined),
                       const MenuAct.divider(),
-                      MenuAct('Delete', () => s.saved = [...s.saved]..removeAt(i), icon: Icons.delete_outline, danger: true),
+                      MenuAct('Delete', () => forgetSearch(context, i), icon: Icons.delete_outline, danger: true),
                     ]),
                   ),
               ],
@@ -723,7 +732,7 @@ class Sidebar extends StatelessWidget {
               if (sel.value == i) sel.value = i - 1;
             }, icon: Icons.arrow_upward),
             const MenuAct.divider(),
-            MenuAct('Remove', () => app.settings.tabs = [...app.settings.tabs]..removeAt(i), icon: Icons.delete_outline, danger: true),
+            MenuAct('Remove', () => removeFeed(context, i), icon: Icons.delete_outline, danger: true),
           ]),
         ),
       );
@@ -758,7 +767,7 @@ class SideItem extends StatelessWidget {
           selected: selected,
           child: Material(
             color: selected ? p.s.primaryContainer : Colors.transparent,
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(Radii.sm),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onTap,
@@ -787,7 +796,7 @@ class SideItem extends StatelessWidget {
                             if (badge.isNotEmpty)
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-                                decoration: BoxDecoration(color: p.raised, borderRadius: BorderRadius.circular(9)),
+                                decoration: BoxDecoration(color: p.raised, borderRadius: BorderRadius.circular(Radii.pill)),
                                 child: Text(badge, style: text.labelSmall?.copyWith(color: p.s.onSurface)),
                               ),
                           ]),
@@ -915,7 +924,7 @@ class _Tabs extends StatelessWidget {
             showActions(c, sectionMenu(n, app.settings.nav));
           },
           child: AnimatedContainer(
-            duration: app.settings.b('theme.animations') ? const Duration(milliseconds: 180) : Duration.zero,
+            duration: Motion.of(Motion.medium),
             curve: Curves.easeOut,
             constraints: BoxConstraints(minHeight: beside || !labels ? 44 : 52, minWidth: 56),
             padding: EdgeInsets.symmetric(horizontal: beside ? 16 : 11),
@@ -954,7 +963,7 @@ class _TouchSidebar extends StatelessWidget {
         width: 300,
         decoration: BoxDecoration(
           color: p.s.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(Radii.xl),
           border: Border.all(color: p.border.withValues(alpha: .6)),
           boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .16), blurRadius: 18, offset: const Offset(0, 4))],
         ),
@@ -994,7 +1003,7 @@ class _TouchSidebar extends StatelessWidget {
                         menu: () => [
                           MenuAct.header(t.name),
                           MenuAct(feedsInBrowse ? 'Pin to Browse' : 'Add to Feeds', () => keepAsFeed(context, t), icon: Icons.dynamic_feed_outlined),
-                          MenuAct('Delete', () => s.saved = [...s.saved]..removeAt(i), icon: Icons.delete_outline, danger: true),
+                          MenuAct('Delete', () => forgetSearch(context, i), icon: Icons.delete_outline, danger: true),
                         ],
                       ),
                   ],
@@ -1026,7 +1035,7 @@ class _SidebarRow extends StatelessWidget {
         selected: selected,
         child: Material(
           color: selected ? p.s.primaryContainer : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(Radii.md),
           clipBehavior: Clip.antiAlias,
           child: Builder(
             builder: (c) => InkWell(
@@ -1134,7 +1143,9 @@ class _IosTabBar extends StatelessWidget {
         Widget item(String label, IconData icon, bool on, VoidCallback tap, {VoidCallback? hold, String badge = ''}) {
           final fg = on ? p.s.primary : p.s.onSurface;
           final i = Badge(isLabelVisible: badge.isNotEmpty, label: Text(badge), child: Icon(icon, size: flat ? 20 : 24, color: fg));
-          final l = Text(label, maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: style.copyWith(color: fg));
+          // The label stays in the text colour: the accent on its tint is too faint to read at this size.
+          final l = Text(label,
+              maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: style.copyWith(color: p.s.onSurface, fontWeight: on ? FontWeight.w700 : null));
           return Semantics(
             selected: on,
             button: true,
@@ -1145,7 +1156,7 @@ class _IosTabBar extends StatelessWidget {
               onTap: tap,
               onLongPress: hold,
               child: AnimatedContainer(
-                duration: s.b('theme.animations') ? const Duration(milliseconds: 180) : Duration.zero,
+                duration: Motion.of(Motion.medium),
                 curve: Curves.easeOut,
                 height: height - 8,
                 padding: EdgeInsets.symmetric(horizontal: flat ? 13 : 6),
@@ -1234,4 +1245,17 @@ class _IosTabBar extends StatelessWidget {
         ),
         );
       });
+}
+
+/// Gone at once, with Undo.
+void removeFeed(BuildContext context, int i) {
+  final before = app.settings.tabs;
+  app.settings.tabs = [...before]..removeAt(i);
+  toast(context, 'Feed removed', undo: () => app.settings.tabs = before);
+}
+
+void forgetSearch(BuildContext context, int i) {
+  final before = app.settings.saved;
+  app.settings.saved = [...before]..removeAt(i);
+  toast(context, 'Search deleted', undo: () => app.settings.saved = before);
 }

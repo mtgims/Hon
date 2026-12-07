@@ -13,6 +13,7 @@ import 'gallery_card.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'shell.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 /// Shared with the sidebar.
@@ -120,7 +121,7 @@ List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
     MenuAct('Edit categories', () => openCategories(context), icon: Icons.tune),
     if (c.id != Shelf.allId) ...[
       const MenuAct.divider(),
-      MenuAct('Delete', () => deleteCategory(context, c), icon: Icons.delete_outline, danger: true),
+      MenuAct('Delete…', () => deleteCategory(context, c), icon: Icons.delete_outline, danger: true),
     ],
   ];
 }
@@ -259,11 +260,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
               : Wrap(spacing: 6, runSpacing: 6, children: [
                   for (final t in tabs)
                     Builder(
-                      builder: (b) => GestureDetector(
+                      builder: (b) => MergeSemantics(
+                          child: GestureDetector(
                         onSecondaryTapUp: (d) => showActions(b, at: d.globalPosition, categoryActions(context, t)),
                         onLongPress: () => showActions(b, categoryActions(context, t)),
                         child: ChoiceChip(label: Text(tabLabel(t)), selected: t == c, onSelected: (_) => libraryTab.value = t.id),
-                      ),
+                      )),
                     ),
                   ActionChip(avatar: const Icon(Icons.add, size: 16), label: const Text('Category'), onPressed: () => newCategory(context)),
                 ]);
@@ -339,8 +341,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ])
                 : null,
             header: header == null ? null : _header,
-            // "Downloads" is a longer title; on a phone's folded bar a second icon would overlap it.
-            compact: [search, if (!saved) options],
             body: _SwipeCategories(
               enabled: swipes,
               swipe: _swipe,
@@ -400,6 +400,7 @@ Future<void> showLibraryOptions(BuildContext context, ShelfCategory c) {
   final w = _LibraryOptions(c);
   return isDesktop(context)
       ? showDialog<void>(
+          animationStyle: Motion.popup,
           context: context,
           builder: (_) => Dialog(
               clipBehavior: Clip.antiAlias, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520, maxHeight: 560), child: w)))
@@ -424,7 +425,7 @@ class _LibraryOptions extends StatelessWidget {
             final p = Palette(context);
             Widget mark(bool on) => SizedBox(width: 40, child: on ? Icon(Icons.check, color: p.s.primary) : null);
             Widget pick(String title, bool on, VoidCallback tap, {IconData? icon}) =>
-                FieldRow(title: title, leading: icon == null ? null : Icon(icon, size: 20), small: true, onTap: tap, control: mark(on));
+                FieldRow(title: title, leading: icon == null ? null : Icon(icon, size: 20), small: true, onTap: tap, selected: on, control: mark(on));
             Widget page(List<Widget> children) => ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: children);
             final f = c.filter, saved = c.id == Shelf.savedId;
             final all = titlesFor(c);
@@ -550,11 +551,8 @@ class _CategoryTabsState extends State<_CategoryTabs> with SingleTickerProviderS
   }
 
   @override
-  Widget build(BuildContext context) => Row(children: [
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: TabBar(
+  Widget build(BuildContext context) {
+    final bar = TabBar(
               controller: tab,
               isScrollable: true,
               tabAlignment: TabAlignment.start,
@@ -572,11 +570,14 @@ class _CategoryTabsState extends State<_CategoryTabs> with SingleTickerProviderS
                     ),
                   ),
               ],
-            ),
-          ),
-        ),
+            );
+    // A fixed box: the tabs lay out again on every frame of a swipe as they follow the finger,
+    // and without it that spread to the header and the list under it.
+    return Row(children: [
+        Expanded(child: SizedBox(height: bar.preferredSize.height, child: Align(alignment: Alignment.centerLeft, child: bar))),
         IconButton(tooltip: 'New category', icon: const Icon(Icons.add), onPressed: () => newCategory(context)),
       ]);
+  }
 }
 
 /// Swiping sideways moves between categories: the list follows the finger, and past a quarter
@@ -603,7 +604,7 @@ class _SwipeCategories extends StatefulWidget {
 }
 
 class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerProviderStateMixin {
-  late final _settle = AnimationController(vsync: this, duration: const Duration(milliseconds: 220))..addListener(_settling);
+  late final _settle = AnimationController(vsync: this, duration: Motion.medium)..addListener(_settling);
   double _from = 0;
   double get _width => widget.swipe.width;
 
@@ -647,13 +648,17 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
       _from = o;
     }
     widget.swipe.value = _from;
-    _settle.forward(from: 0);
+    _settle
+      ..duration = Motion.of(Motion.medium)
+      ..forward(from: 0);
   }
 
   @override
   Widget build(BuildContext context) {
     if (!widget.enabled) return widget.child;
-    return LayoutBuilder(builder: (context, box) {
+    // Sized by its parent, so the slide (rebuilt inside the LayoutBuilder every frame) lays out
+    // only itself, not the whole page.
+    return SizedBox.expand(child: LayoutBuilder(builder: (context, box) {
       widget.swipe.width = box.maxWidth;
       return ListenableBuilder(
         listenable: widget.selection,
@@ -678,7 +683,7 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
           ),
         ),
       );
-    });
+    }));
   }
 }
 
@@ -715,7 +720,7 @@ class _MovedBanner extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: Material(
         color: p.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: p.side),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

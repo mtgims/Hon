@@ -304,17 +304,19 @@ class ChapterList extends StatelessWidget {
                     if (total > 0)
                       IconButton(
                         tooltip: filter.active ? 'Filter chapters (on)' : 'Filter chapters',
-                        visualDensity: VisualDensity.compact,
+                        visualDensity: isDesktop(context) ? VisualDensity.compact : null,
                         icon: Icon(filter.active ? Icons.filter_alt : Icons.filter_alt_outlined, size: 20, color: filter.active ? p.s.primary : p.muted),
                         onPressed: () => editChapterFilter(context, series),
                       ),
                     // Or Select in a chapter's menu.
                     if (sel != null && list.isNotEmpty && !sel.active)
                       TextButton(
-                        style: TextButton.styleFrom(
-                            minimumSize: Size.zero,
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                        style: isDesktop(context)
+                            ? TextButton.styleFrom(
+                                minimumSize: Size.zero,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap)
+                            : TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12)),
                         onPressed: sel.all,
                         child: const Text('Select all'),
                       ),

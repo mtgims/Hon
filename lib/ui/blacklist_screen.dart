@@ -9,6 +9,7 @@ import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../sources/source.dart';
 import 'desktop.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 const _actionLabels = {
@@ -20,7 +21,7 @@ const _actionIcons = {
 
 /// Replaces [existing] when given.
 Future<void> editRule(BuildContext context, BlRule rule, {BlRule? existing}) async {
-  final r = await showDialog<BlRule>(context: context, builder: (_) => RuleEditor(rule.copy()));
+  final r = await showDialog<BlRule>(context: context, animationStyle: Motion.popup, builder: (_) => RuleEditor(rule.copy()));
   if (r == null) return;
   final l = [...app.settings.rules];
   final i = existing == null ? -1 : l.indexOf(existing);
@@ -92,7 +93,7 @@ class _RuleEditorState extends State<RuleEditor> {
                 helperText: numeric
                     ? 'e.g. <5 or >=200'
                     : r.field == BlField.tag
-                        ? '"name" matches any namespace, "namespace:name" only that one'
+                        ? '“name” matches any namespace, “namespace:name” only that one'
                         : r.match == BlMatch.wildcard ? '* = anything, ? = one character' : null,
               ),
               onChanged: (v) => setState(() => r.pattern = v),
@@ -193,7 +194,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
   }
 
   Future<void> _paste() async {
-    final s = await promptText(context, 'Paste a list', lines: 10,
+    final s = await promptText(context, 'Paste a list', lines: 10, ok: 'Add rules',
         help: 'One tag per line. Prefix: ! allow, ~ blur, ? dim. Also field=value, /regex/ and * wildcards.');
     if (s != null && mounted) _add(_parse(s));
   }
@@ -230,7 +231,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
       ];
 
   void _renameList(String n) async {
-    final v = await promptText(context, 'Rename list', initial: n);
+    final v = await promptText(context, 'Rename list', initial: n, ok: 'Rename');
     if (v == null || v.trim().isEmpty) return;
     for (final r in app.settings.rules.where((r) => r.list == n)) {
       r.list = v.trim();
@@ -288,6 +289,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
             ),
             if (MediaQuery.sizeOf(context).width > 560) SizedBox(width: 100, child: Text(_actionLabels[r.action]!, style: TextStyle(color: p.muted))),
             AppSwitch(
+              label: 'Use rule ${r.pattern}',
               value: r.enabled,
               onChanged: (v) {
                 r.enabled = v;
@@ -313,7 +315,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
             subtitle: rules.isEmpty ? null : s.b('bl.enabled') ? '${rules.length} ${rules.length == 1 ? 'rule' : 'rules'}' : 'Filtering is off',
             actions: [
               if (isDesktop(context)) Text('Filtering', style: TextStyle(color: Palette(context).muted)),
-              Tooltip(message: 'Use my filters', child: AppSwitch(value: s.b('bl.enabled'), onChanged: (v) => s.set('bl.enabled', v))),
+              Tooltip(message: 'Use my filters', child: AppSwitch(label: 'Use my filters', value: s.b('bl.enabled'), onChanged: (v) => s.set('bl.enabled', v))),
               MenuButton(Icons.import_export, 'Import and export', _more, label: 'Import / export'),
             ],
             fab: PaneButton(Icons.add, 'New rule', () => editRule(context, BlRule())),
@@ -325,6 +327,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                       onSubmitted: (_) => _quickAdd(),
                       decoration: InputDecoration(
                         hintText: 'tag, artist=name, *wildcard*',
+                        hintMaxLines: 2,
                         prefixIcon: MenuButton(_actionIcons[quickAction]!, 'What the quick rule does: ${_actionLabels[quickAction]}', () => [
                               const MenuAct.header('What the quick rule does'),
                               for (final a in BlAction.values)
@@ -364,10 +367,10 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                         child: Column(children: [
                           for (final n in names)
                             Section(
-                              title: '$n  (${rules.where((r) => r.list == n).length})',
+                              title: '$n (${rules.where((r) => r.list == n).length})',
                               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                                 Text(off.contains(n) ? 'List off' : 'List on', style: TextStyle(color: Palette(context).muted)),
-                                AppSwitch(value: !off.contains(n), onChanged: (v) => s.disabledLists = v ? ({...off}..remove(n)) : {...off, n}),
+                                AppSwitch(label: 'Use list $n', value: !off.contains(n), onChanged: (v) => s.disabledLists = v ? ({...off}..remove(n)) : {...off, n}),
                                 MenuButton(Icons.more_horiz, 'List options', () => [
                                       MenuAct('Rename list…', () => _renameList(n), icon: Icons.edit_outlined),
                                       MenuAct('Delete list', () => _remove([for (final r in rules) if (r.list == n) r]), icon: Icons.delete_outline, danger: true),

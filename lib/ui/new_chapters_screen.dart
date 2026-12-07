@@ -8,6 +8,7 @@ import 'chapters.dart';
 import 'desktop.dart';
 import 'gallery_card.dart';
 import 'shell.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 String _day(DateTime t) {
@@ -164,7 +165,7 @@ class _UpdateRow extends StatelessWidget {
       builder: (context) => GestureDetector(
         onSecondaryTapUp: (d) => _menu(context, d.globalPosition),
         child: InkWell(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(Radii.md),
           onTap: () => openChapter(context, series, ChapterEntry(update.chapter, g, saved)),
           onLongPress: () {
             haptic();
@@ -176,7 +177,7 @@ class _UpdateRow extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               child: Row(children: [
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(Radii.sm),
                   child: SizedBox(width: 42, height: 58, child: GalleryCover(series, item: app.library.byKey[series.key], width: 42)),
                 ),
                 const SizedBox(width: 14),

@@ -356,10 +356,10 @@ var extension = {
         await t.tap(find.text('Paste…'));
         await t.pumpAndSettle();
         await t.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), 'cf_clearance=ok');
-        await t.tap(find.text('OK'));
+        await t.tap(find.text('Next'));
         await t.pumpAndSettle();
         await t.enterText(find.descendant(of: find.byType(Dialog), matching: find.byType(TextField)), '"Browser/1"');
-        await t.tap(find.text('OK'));
+        await t.tap(find.text('Use cookies'));
         await t.pumpAndSettle();
       }
       expect(find.text('Passed for checked.example'), findsOneWidget);

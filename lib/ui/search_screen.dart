@@ -12,6 +12,7 @@ import 'desktop.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
 import 'lists.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 /// Set by the sidebar.
@@ -134,7 +135,7 @@ class _SearchScreenState extends State<SearchScreen> {
     setState(() {});
     auto?.cancel();
     if (!app.settings.b('search.auto')) return;
-    auto = Timer(const Duration(milliseconds: 700), () => mounted ? _go(typed: false) : null);
+    auto = Timer(Delays.autoSearch, () => mounted ? _go(typed: false) : null);
   }
 
   void _go({bool typed = true}) {
@@ -189,7 +190,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final word = v.trim().split(RegExp(r'\s+')).last;
     setState(() => tips = []);
     if (!app.settings.b('search.suggest') || word.length < 2) return;
-    typing = Timer(const Duration(milliseconds: 450), () async {
+    typing = Timer(Delays.typing, () async {
       try {
         final r = await app.sources[tab.source]?.suggest(word) ?? const [];
         if (mounted && my == tipSeq) setState(() => tips = r);
@@ -254,7 +255,7 @@ class _SearchScreenState extends State<SearchScreen> {
         title: 'Search',
         subtitle: total == null ? null : '$total results',
         actions: [
-          BarAction(Icons.bookmark_add_outlined, 'Save search', () => _save(home: false)),
+          BarAction(Icons.saved_search, 'Save search', () => _save(home: false)),
           BarAction(Icons.dynamic_feed_outlined, _keepLabel, () => _save(home: true)),
           if (desk) const GridTools(),
           BarAction(Icons.tune, 'Filters', every ? null : panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
@@ -342,19 +343,20 @@ class _SearchScreenState extends State<SearchScreen> {
         title: Row(children: [
           hasPageBelow(context) ? const BackButton() : const SizedBox(width: 16),
           Expanded(
-            child: TextField(
+            child: LayoutBuilder(builder: (context, box) => TextField(
               controller: text,
               focusNode: focus,
               textInputAction: TextInputAction.search,
-              style: const TextStyle(fontSize: 15.5),
+              style: Theme.of(context).textTheme.bodyLarge,
               onChanged: _typed,
               onSubmitted: (_) => _go(),
               decoration: InputDecoration(
-                hintText: 'Keywords, code or link',
+                // The whole hint once it fits (small phones, large App size).
+                hintText: box.maxWidth < 290 ? 'Search' : 'Keywords, code or link',
                 isDense: true,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
-                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: p.s.primary, width: 1.5)),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.xl), borderSide: BorderSide.none),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.xl), borderSide: BorderSide.none),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.xl), borderSide: BorderSide(color: p.s.primary, width: 1.5)),
                 prefixIcon: const Icon(Icons.search, size: 21),
                 suffixIcon: ListenableBuilder(
                   listenable: text,
@@ -370,10 +372,10 @@ class _SearchScreenState extends State<SearchScreen> {
                           }),
                 ),
               ),
-            ),
+            )),
           ),
           MenuButton(Icons.more_vert, 'Options', () => [
-                MenuAct('Save this search', () => _save(home: false), icon: Icons.bookmark_add_outlined),
+                MenuAct('Save this search', () => _save(home: false), icon: Icons.saved_search),
                 MenuAct(_keepLabel, () => _save(home: true), icon: Icons.dynamic_feed_outlined),
                 MenuAct('Refresh', ran ? () => refreshSignal.value++ : null, icon: Icons.refresh),
                 ...layoutActions(),
@@ -451,7 +453,7 @@ class _SearchScreenState extends State<SearchScreen> {
       child: ListView(padding: withBarRoom(context, const EdgeInsets.only(bottom: 24)), keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: [
         ListTile(
             leading: const Icon(Icons.search),
-            title: Text('Search "$v"', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            title: Text('Search “$v”', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
             onTap: _go),
         for (final f in tips)
           ListTile(
@@ -561,6 +563,7 @@ Future<FeedTab?> editQuery(BuildContext context, FeedTab t, {bool withName = fal
   final w = QueryEditor(FeedTab.fromJson(t.toJson()), withName: withName);
   return isDesktop(context)
       ? showDialog<FeedTab>(
+          animationStyle: Motion.popup,
           context: context,
           builder: (_) => Dialog(
               clipBehavior: Clip.antiAlias,
@@ -731,7 +734,7 @@ class _QueryFormState extends State<QueryForm> {
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: Text(f.label, style: Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700))),
-            AppSwitch(value: v == true, onChanged: set),
+            AppSwitch(label: f.label, value: v == true, onChanged: set),
           ]),
           if (help.isNotEmpty) ...help,
         ];
@@ -821,7 +824,7 @@ class _TagListFieldState extends State<TagListField> {
       return;
     }
     final my = seq;
-    debounce = Timer(const Duration(milliseconds: 450), () async {
+    debounce = Timer(Delays.typing, () async {
       try {
         final r = await app.sources[widget.source]?.suggest(s.trim()) ?? const [];
         if (mounted && my == seq) setState(() => found = r);

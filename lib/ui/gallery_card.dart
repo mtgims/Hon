@@ -18,6 +18,7 @@ import 'detail_screen.dart';
 import 'reader_screen.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 void openDetail(BuildContext c, Gallery g, {LibraryItem? item}) => Navigator.of(c).push(
@@ -79,7 +80,7 @@ Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at
   void quick(BlAction a) {
     final before = app.settings.rules;
     app.settings.rules = [...before, BlRule(pattern: t.key, action: a)];
-    toast(context, '"${t.key}" added to your filters (${a.name})', undo: () => app.settings.rules = before);
+    toast(context, '“${t.key}” added to your filters (${a.name})', undo: () => app.settings.rules = before);
   }
 
   return showActions(context, at: at, [
@@ -140,7 +141,7 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
     MenuAct('Details', () => openDetail(context, g, item: it), icon: Icons.info_outline, quick: true),
     if (src != null && (it == null || g.isSeries))
       MenuAct(g.isSeries ? (it == null ? 'Download all chapters' : 'Download new chapters') : 'Download', () => queueDownloads(context, [g]),
-          icon: Icons.download, quick: true),
+          icon: Icons.download, quick: true, short: g.isSeries ? (it == null ? 'Download all' : 'Download new') : null),
     if (selection != null) MenuAct('Select', () => selection.toggle(g.key), icon: Icons.check_circle_outline, quick: true),
     ...libraryActions(context, g),
     if ((src?.canEditFavorites ?? false) && src!.isFavorite(g) == true)
@@ -204,7 +205,7 @@ class _SheetHead extends StatelessWidget {
       cover = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover);
     }
     return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-      ClipRRect(borderRadius: BorderRadius.circular(8), child: SizedBox(width: 56, height: 78, child: cover)),
+      ClipRRect(borderRadius: BorderRadius.circular(Radii.sm), child: SizedBox(width: 56, height: 78, child: cover)),
       const SizedBox(width: 14),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -249,6 +250,7 @@ class GalleryCover extends StatelessWidget {
       child: it != null
           ? FutureBuilder<LocalPage?>(
               future: app.library.cover(it),
+              initialData: app.library.lastCover(it),
               builder: (_, f) => f.data != null
                   ? img(pageImage(f.data!))
                   : f.connectionState == ConnectionState.done ? broken() : const SizedBox())
@@ -289,10 +291,10 @@ class _GalleryCardState extends State<GalleryCard> {
   Widget _badge(String t, {IconData? icon, Color? color, Color ink = Colors.white}) => Container(
         margin: const EdgeInsets.only(left: 4, top: 4),
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        decoration: BoxDecoration(color: color ?? Colors.black.withValues(alpha: .78), borderRadius: BorderRadius.circular(5)),
+        decoration: BoxDecoration(color: color ?? Colors.black.withValues(alpha: .78), borderRadius: BorderRadius.circular(Radii.xs)),
         child: icon != null
             ? Icon(icon, size: 14, color: Colors.white)
-            : Text(t, style: TextStyle(color: ink, fontSize: 11.5, fontWeight: FontWeight.w600)),
+            : Text(t, style: TextStyle(color: ink, fontSize: TextSizes.badge, fontWeight: FontWeight.w600)),
       );
 
   void _tap(bool blurred) {
@@ -330,7 +332,7 @@ class _GalleryCardState extends State<GalleryCard> {
           message: tip,
           child: Material(
             color: Colors.black.withValues(alpha: .8),
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(Radii.sm),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
                 canRequestFocus: false,
@@ -375,7 +377,7 @@ class _GalleryCardState extends State<GalleryCard> {
     final name = blurred ? 'Blurred by your filters' : displayTitle(g);
     Widget title(TextStyle? st) => Tooltip(
         message: desk ? name : '',
-        waitDuration: const Duration(milliseconds: 600),
+        waitDuration: Delays.coverTooltip,
         child: Text(name, maxLines: lines, overflow: TextOverflow.ellipsis, style: st));
     final quick = desk && s.b('grid.hover') && hover && !blurred
         ? Row(mainAxisSize: MainAxisSize.min, children: [
@@ -432,8 +434,8 @@ class _GalleryCardState extends State<GalleryCard> {
             left: 0, right: 0, bottom: 0,
             child: Container(
               padding: const EdgeInsets.fromLTRB(8, 26, 8, 8),
-              decoration: const BoxDecoration(
-                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xE6000000)])),
+              decoration: BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.black.withValues(alpha: .9)])),
               child: title(text.bodySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
             ),
           ),
@@ -524,9 +526,7 @@ class _GalleryGridState extends State<GalleryGrid> {
 
   void _toTop() {
     if (!TickerMode.valuesOf(context).enabled || !(ModalRoute.of(context)?.isCurrent ?? true) || !_scroll.hasClients) return;
-    app.settings.b('theme.animations')
-        ? _scroll.animateTo(0, duration: const Duration(milliseconds: 300), curve: Curves.easeOut)
-        : _scroll.jumpTo(0);
+    Motion.scroll(_scroll, 0);
   }
 
   bool get _pinching => _fingers.length > 1;

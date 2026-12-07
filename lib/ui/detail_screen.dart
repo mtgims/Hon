@@ -17,6 +17,7 @@ import 'feed.dart';
 import 'gallery_card.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 class DetailScreen extends StatefulWidget {
@@ -222,7 +223,7 @@ class _DetailScreenState extends State<DetailScreen> {
             for (final f in facts)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: p.s.surfaceContainerHigh, borderRadius: BorderRadius.circular(6)),
+                decoration: BoxDecoration(color: p.s.surfaceContainerHigh, borderRadius: BorderRadius.circular(Radii.sm)),
                 child: Text(f, style: text.labelMedium),
               ),
           ]),
@@ -235,9 +236,9 @@ class _DetailScreenState extends State<DetailScreen> {
             final busy = t != null && t.status != DlStatus.failed && t.status != DlStatus.done;
             final total = t?.gallery.pages ?? 0;
             final read = FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.lg))),
               icon: const Icon(Icons.menu_book, size: 20),
-              label: Text(_readLabel(progress, short: true), maxLines: 1, overflow: TextOverflow.ellipsis),
+              label: ReadLabel(_readLabel(progress, short: true)),
               onPressed: readable ? _read : null,
             );
             final more = [
@@ -247,7 +248,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 Builder(
                     builder: (c) => _BarButton(Icon(Icons.download_done, color: p.s.primary), 'Saved', () => showActions(c, [
                           const MenuAct.header('Saved on this device'),
-                          MenuAct('Delete from disk', _delete, icon: Icons.delete_outline, danger: true),
+                          MenuAct('Delete from disk…', _delete, icon: Icons.delete_outline, danger: true),
                         ]), short: stacked ? 'Saved' : null))
               else if (src != null && (busy || !_allThere))
                 busy
@@ -273,21 +274,24 @@ class _DetailScreenState extends State<DetailScreen> {
                     favorite == true ? 'Remove favorite' : 'Add to favorites', _favorite,
                     short: stacked ? (favorite == true ? 'Favorited' : 'Favorite') : null),
             ];
-            if (stacked) {
-              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                read,
-                if (more.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Row(children: [
-                    for (final (i, b) in more.indexed) ...[if (i > 0) const SizedBox(width: 8), Expanded(child: b)],
-                  ]),
-                ],
-              ]);
-            }
-            return Row(children: [
-              Expanded(child: read),
-              for (final b in more) ...[const SizedBox(width: 8), b],
-            ]);
+            Widget column() => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  read,
+                  if (more.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Row(children: [
+                      for (final (i, b) in more.indexed) ...[if (i > 0) const SizedBox(width: 8), Expanded(child: b)],
+                    ]),
+                  ],
+                ]);
+            if (stacked) return column();
+            // On a narrow screen (small phone, large App size) Read gets a row of its own.
+            return LayoutBuilder(
+                builder: (_, box) => box.maxWidth - more.length * 60 < 160
+                    ? column()
+                    : Row(children: [
+                        Expanded(child: read),
+                        for (final b in more) ...[const SizedBox(width: 8), b],
+                      ]));
           },
         );
     final resume = progress > 0 && g.pages > 0 && !g.isSeries
@@ -296,7 +300,7 @@ class _DetailScreenState extends State<DetailScreen> {
             child: Row(children: [
               Expanded(
                 child: ClipRRect(
-                    borderRadius: BorderRadius.circular(3), child: LinearProgressIndicator(value: (progress + 1) / g.pages, minHeight: 5)),
+                    borderRadius: BorderRadius.circular(Radii.xs), child: LinearProgressIndicator(value: (progress + 1) / g.pages, minHeight: 5)),
               ),
               const SizedBox(width: 12),
               Text('${progress + 1} / ${g.pages}', style: text.labelMedium?.copyWith(color: p.muted)),
@@ -309,7 +313,7 @@ class _DetailScreenState extends State<DetailScreen> {
       title: ListenableBuilder(
         listenable: _scroll,
         builder: (_, _) => AnimatedOpacity(
-          duration: s.b('theme.animations') ? const Duration(milliseconds: 150) : Duration.zero,
+          duration: Motion.of(Motion.fast),
           // Rotating between layouts briefly attaches two scroll views.
           opacity: _scroll.positions.any((p) => p.hasPixels && p.pixels > 90) ? 1 : 0,
           child: Text(displayTitle(g), maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
@@ -459,7 +463,7 @@ class _DetailScreenState extends State<DetailScreen> {
     final buttons = <Widget>[
       FilledButton.icon(
         icon: const Icon(Icons.menu_book, size: 18),
-        label: Text(_readLabel(progress)),
+        label: ReadLabel(_readLabel(progress)),
         onPressed: !canRead(g, it) ? null : _read,
       ),
       if (progress > 0 && !g.isSeries) OutlinedButton.icon(icon: const Icon(Icons.first_page, size: 18), label: const Text('Read from the start'), onPressed: () => _read(page: 0)),
@@ -497,7 +501,7 @@ class _DetailScreenState extends State<DetailScreen> {
     // A repaint boundary per chip: hundreds of tags repainted every frame made long series lag,
     // and one layer for all of them was too big for the phone and stayed blank.
     Widget chips(List<Tag> l) =>
-        Wrap(spacing: desk ? 6 : 8, runSpacing: desk ? 6 : 8, children: [for (final t in l) RepaintBoundary(child: TagChip(t, g.source))]);
+        Wrap(spacing: desk ? 6 : 0, runSpacing: desk ? 6 : 0, children: [for (final t in l) RepaintBoundary(child: TagChip(t, g.source))]);
     final above = !desk && app.settings.s('detail.tagLabels') == 'above';
     final infoTop = <Widget>[
       if (desk) SelectableText(displayTitle(g), style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.25)),
@@ -578,7 +582,7 @@ class _DetailScreenState extends State<DetailScreen> {
           final spare = width.isFinite ? max(0.0, width - padding.horizontal - maxWidth) : 0.0;
           // Room to scroll the end out from under the floating buttons and the bar. Fixed rather than
           // following the fold: a 12k-chapter list relaid out every frame lagged.
-          final room = max(BarRoom.of(context), MediaQueryData.fromView(View.of(context)).viewPadding.bottom);
+          final room = max(BarRoom.of(context), MediaQueryData.fromView(View.of(context)).viewPadding.bottom / uiScale);
           final under = floating ? _barHeight + room : BarRoom.of(context);
           return CustomScrollView(controller: controller, physics: physics, slivers: [
             SliverPadding(
@@ -621,7 +625,7 @@ class _DetailScreenState extends State<DetailScreen> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         MouseRegion(
                           cursor: SystemMouseCursors.click,
-                          child: GestureDetector(onTap: !canRead(g, it) ? null : _read, child: coverImg),
+                          child: Semantics(button: true, label: 'Read', child: GestureDetector(onTap: !canRead(g, it) ? null : _read, child: coverImg)),
                         ),
                         const SizedBox(height: 16),
                         for (final b in buttons) Padding(padding: const EdgeInsets.only(bottom: 8), child: b),
@@ -642,6 +646,34 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 }
 
+/// "Continue: Chapter 12" on one line, or the verb over the chapter when that doesn't fit, so
+/// a long name or large text never splits it mid-way.
+class ReadLabel extends StatelessWidget {
+  final String text;
+  const ReadLabel(this.text, {super.key});
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final style = DefaultTextStyle.of(context).style;
+        final cut = text.indexOf(': ');
+        final fits = (TextPainter(
+                    text: TextSpan(text: text, style: style),
+                    maxLines: 1,
+                    textScaler: MediaQuery.textScalerOf(context),
+                    textDirection: Directionality.of(context))
+                  ..layout(maxWidth: box.maxWidth))
+                .didExceedMaxLines ==
+            false;
+        if (fits || cut < 0) return Text(text, maxLines: 2, overflow: TextOverflow.ellipsis);
+        return Text.rich(
+            TextSpan(children: [
+              TextSpan(text: text.substring(0, cut), style: Theme.of(context).textTheme.labelSmall?.copyWith(color: style.color)),
+              TextSpan(text: '\n${text.substring(cut + 2)}'),
+            ]),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis);
+      });
+}
+
 class _BarButton extends StatelessWidget {
   final Widget icon;
   final String label;
@@ -653,21 +685,22 @@ class _BarButton extends StatelessWidget {
         message: label,
         child: Material(
           color: Palette(context).s.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(Radii.lg),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
             child: SizedBox(
               width: short == null ? 52 : null,
-              height: 50,
+              height: short == null ? 50 : null,
               child: short == null
                   ? Center(child: icon)
+                  // Label under the icon, so three fit a narrow column whole.
                   : Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        SizedBox(width: 30, height: 30, child: Center(child: icon)),
-                        const SizedBox(width: 6),
-                        Flexible(child: Text(short!, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelLarge)),
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        SizedBox(width: 26, height: 26, child: Center(child: icon)),
+                        const SizedBox(height: 4),
+                        Text(short!, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelMedium),
                       ]),
                     ),
             ),
@@ -691,14 +724,17 @@ class TagChip extends StatelessWidget {
         : const Verdict();
     final listed = v.action != null;
     final strong = const {'artist', 'group', 'parody', 'character'}.contains(tag.ns);
+    final desk = isDesktop(context);
+    final color = listed ? p.s.errorContainer : strong ? p.s.secondaryContainer : p.raised;
+    // On touch the chip answers 4 px around itself too, so with the gap it's a 48 px target.
+    final gap = desk ? 0.0 : 4.0;
     return Tooltip(
       message: listed ? '${tag.key}: in your filters (${v.action!.name})' : tag.key,
       child: Material(
-        color: listed ? p.s.errorContainer : strong ? p.s.secondaryContainer : p.raised,
-        // Rounded without clipping: a clip per chip, hundreds on a long series, made scrolling lag.
-        borderRadius: BorderRadius.circular(6),
+        type: MaterialType.transparency,
         child: InkWell(
-          borderRadius: BorderRadius.circular(6),
+          // Rounded without clipping: a clip per chip, hundreds on a long series, made scrolling lag.
+          customBorder: _Inset(gap, Radii.sm),
           onTap: app.settings.s('detail.tagTap') == 'menu'
               ? () => showTagMenu(context, tag, source)
               : app.sources.containsKey(source) ? () => openSearch(context, source, include: [tag.key]) : null,
@@ -710,18 +746,39 @@ class TagChip extends StatelessWidget {
                 },
           onSecondaryTapUp: (d) => showTagMenu(context, tag, source, at: d.globalPosition),
           child: Padding(
-            padding: isDesktop(context) ? const EdgeInsets.symmetric(horizontal: 9, vertical: 5) : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (listed) ...[Icon(Icons.filter_alt, size: 13, color: p.s.onErrorContainer), const SizedBox(width: 4)],
-              Text(tag.name,
-                  style: text.bodyMedium?.copyWith(
-                      color: listed ? p.s.onErrorContainer : strong ? p.s.onSecondaryContainer : p.s.onSurface)),
-            ]),
+            padding: EdgeInsets.all(gap),
+            child: Ink(
+              decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(Radii.sm)),
+              padding: desk ? const EdgeInsets.symmetric(horizontal: 9, vertical: 5) : const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (listed) ...[Icon(Icons.filter_alt, size: 13, color: p.s.onErrorContainer), const SizedBox(width: 4)],
+                Text(tag.name,
+                    style: text.bodyMedium?.copyWith(
+                        color: listed ? p.s.onErrorContainer : strong ? p.s.onSecondaryContainer : p.s.onSurface)),
+              ]),
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// A rounded rectangle [inset] inside the box, so ink stays on the chip, not its margin.
+class _Inset extends ShapeBorder {
+  final double inset, radius;
+  const _Inset(this.inset, this.radius);
+  RRect _r(Rect r) => RRect.fromRectAndRadius(r.deflate(inset), Radius.circular(radius));
+  @override
+  EdgeInsetsGeometry get dimensions => EdgeInsets.zero;
+  @override
+  Path getInnerPath(Rect rect, {TextDirection? textDirection}) => Path()..addRRect(_r(rect));
+  @override
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) => Path()..addRRect(_r(rect));
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {}
+  @override
+  ShapeBorder scale(double t) => _Inset(inset * t, radius * t);
 }
 
 /// A few lines until expanded.

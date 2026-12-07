@@ -1,0 +1,135 @@
+// Reads the UI's source and holds it to Hon's scales (lib/ui/tokens.dart) and wording, so
+// new screens look, move and read like the rest. Screens as drawn are checked by
+// ui_audit_test.dart.
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/settings.dart';
+import 'package:hon/ui/settings_screen.dart';
+import 'package:hon/ui/shell.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'ui_rules.dart';
+
+final files = [
+  for (final f in Directory('lib/ui').listSync().whereType<File>())
+    if (f.path.endsWith('.dart') && !f.path.endsWith('tokens.dart')) f,
+  File('lib/main.dart'),
+];
+
+/// `file:line: text` for each line of the UI matching [re], minus [except].
+List<String> lines(RegExp re, {bool Function(String file, String line)? except}) => [
+      for (final f in files)
+        for (final (i, l) in f.readAsLinesSync().indexed)
+          if (re.hasMatch(l) && !(except?.call(f.path, l) ?? false)) '${f.path}:${i + 1}: ${l.trim()}',
+    ];
+
+/// The string literals passed as [arg] (a call like `MenuAct(` or a name like `tooltip:`).
+Iterable<(String, String)> literals(String arg) sync* {
+  final re = RegExp('${RegExp.escape(arg)}\\s*(?:Icons\\.\\w+,\\s*)?\'((?:[^\'\\\\]|\\\\.)*)\'');
+  for (final f in files) {
+    for (final m in re.allMatches(f.readAsStringSync())) {
+      // Cut short by a quote inside an interpolation: can't be read here.
+      if ('{'.allMatches(m.group(1)!).length != '}'.allMatches(m.group(1)!).length) continue;
+      // Interpolations stand for names and numbers.
+      final s = m.group(1)!.replaceAll(RegExp(r'\$\{[^}]*\}|\$\w+'), 'X').replaceAll(r"\'", "'");
+      if (s.isNotEmpty) yield ('${f.path}: ', s);
+    }
+  }
+}
+
+void main() {
+  test('corners come from Radii', () {
+    expect(lines(RegExp(r'circular\(\d')), isEmpty, reason: 'use Radii.xs … Radii.xl');
+  });
+
+  test('animations go through Motion, so turning them off stops them all', () {
+    expect(
+        lines(RegExp(r'(\bduration|transitionDuration|reverseTransitionDuration):\s*(const\s+)?Duration\(milliseconds')),
+        isEmpty,
+        reason: 'use Motion.of(Motion.fast | medium | slow)');
+    expect(lines(RegExp(r'\.(animateTo|animateToPage)\('), except: (_, l) => l.contains('Duration.zero')), isEmpty,
+        reason: 'use Motion.scroll / Motion.page, which jump when animations are off');
+    expect(lines(RegExp(r"'theme\.animations'"), except: (f, _) => f.endsWith('main.dart')), isEmpty, reason: 'ask Motion.on');
+  });
+
+  test('sheets, dialogs and menus follow the animations setting too', () {
+    final bad = <String>[];
+    for (final f in files) {
+      final src = f.readAsStringSync();
+      for (final m in RegExp(r'\b(showDialog|showModalBottomSheet|showMenu)\b(<[^(]*>)?\(').allMatches(src)) {
+        // The call's own arguments, up to its builder.
+        final args = src.substring(m.end, (src.indexOf('builder', m.end) + 1).clamp(m.end, src.length));
+        final line = src.substring(0, m.start).split('\n').length;
+        if (!args.contains('Motion.popup')) bad.add('${f.path}:$line: ${m.group(1)}');
+      }
+    }
+    expect(bad, isEmpty, reason: 'pass Motion.popup as its animation style');
+  });
+
+  test('text sizes come from the theme', () {
+    expect(lines(RegExp(r'fontSize:\s*\d'), except: (f, _) => f.endsWith('main.dart')), isEmpty,
+        reason: 'use a textTheme style, RowText or TextSizes');
+  });
+
+  test('colours come from the theme', () {
+    expect(lines(RegExp(r'(?<![\w.])Colors\.(?!transparent|black|white)\w+')), isEmpty, reason: 'use the colour scheme or StatusColors');
+    expect(lines(RegExp(r'Color\(0x'), except: (f, _) => f.endsWith('main.dart')), isEmpty, reason: 'use the colour scheme or StatusColors');
+  });
+
+  test('labels, tooltips and titles are worded alike', () {
+    final bad = <String>[];
+    for (final arg in ['MenuAct(', 'MenuAct.header(', 'tooltip:', 'MenuButton(', 'BarAction(', 'PaneButton(', 'title:', 'label:', 'Tab(text:']) {
+      for (final (at, s) in literals(arg)) {
+        for (final w in wordingProblems(s)) {
+          bad.add('$at$arg "$s": $w');
+        }
+      }
+    }
+    expect(bad, isEmpty);
+  });
+
+  test('an icon means one place in the sidebar and settings', () {
+    final named = <IconData, String>{};
+    final bad = <String>[];
+    for (final (name, icon) in [for (final s in sections.values) (s.$1, s.$2), for (final p in settingsPages) (p.name, p.icon)]) {
+      final before = named[icon];
+      if (before != null && before != name) bad.add('"$name" has the icon of "$before"');
+      named[icon] = name;
+    }
+    expect(bad, isEmpty);
+  });
+
+  test('UI text quotes with “ ”', () {
+    // A straight quote just before a name put into the text.
+    expect(lines(RegExp("'[^'\"]*\"\\\$"), except: (f, _) => f.endsWith('web_login.dart')), isEmpty);
+  });
+
+  test('dialog buttons say what they do', () {
+    // "OK" only acknowledges; a choice names its action.
+    expect(lines(RegExp(r"\b(confirm|promptText)\(.*\bok: 'OK'")), isEmpty);
+    expect(lines(RegExp(r"Text\('(Yes|No)'\)")), isEmpty, reason: 'name the action instead of Yes or No');
+  });
+
+  test('settings are titled, helped and offered alike', () {
+    final bad = <String>[];
+    final titles = <String, String>{};
+    for (final o in options) {
+      for (final w in wordingProblems(o.title)) {
+        bad.add('${o.key} title "${o.title}": $w');
+      }
+      final before = titles['${o.group}/${o.title}'];
+      if (before != null) bad.add('${o.key} and $before are both "${o.title}" in ${o.group}');
+      titles['${o.group}/${o.title}'] = o.key;
+      if (o.help.endsWith('.')) bad.add('${o.key} help ends in a full stop; the others don\'t');
+      if (o.help.contains('...')) bad.add('${o.key} help has three dots; use …');
+      for (final c in o.choices.values) {
+        for (final w in wordingProblems(c)) {
+          bad.add('${o.key} choice "$c": $w');
+        }
+      }
+      if (o.type == SType.choice && o.choices.isEmpty && !o.open) bad.add('${o.key} is a choice with nothing to choose');
+    }
+    expect(bad, isEmpty);
+  });
+}

@@ -16,6 +16,7 @@ import 'extensions_screen.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
 import 'shell.dart';
+import 'tokens.dart';
 import 'updates_screen.dart';
 import 'widgets.dart';
 
@@ -41,7 +42,7 @@ final _cats = <String, List<_Cat>>{
   'Interface': [
     _Cat('Appearance', Icons.palette_outlined, 'Theme, colors, fonts, sidebar'),
     _Cat('Gallery grid', Icons.grid_view, 'Covers, titles and badges'),
-    _Cat('Gallery page', Icons.info_outline, 'Cover, buttons and tags of one gallery'),
+    _Cat('Gallery page', Icons.article_outlined, 'Cover, buttons and tags of one gallery'),
     _Cat('Reader', Icons.menu_book_outlined, 'Modes, fit, taps and mouse'),
     _Cat('Navigation', Icons.menu_open, 'Order and visibility of sections', NavPage.new),
     _Cat('Feeds', Icons.dynamic_feed_outlined, 'Lists and searches you keep', TabsPage.new),
@@ -51,7 +52,7 @@ final _cats = <String, List<_Cat>>{
   'Content': [
     _Cat('Extensions', Icons.extension_outlined, 'Sites, repos and sign-ins', ExtensionsPage.new),
     _Cat('Search', Icons.search, 'Defaults and suggestions'),
-    _Cat('Filter behavior', Icons.filter_alt_outlined, 'Where your rules apply'),
+    _Cat('Filter behavior', Icons.rule, 'Where your rules apply'),
   ],
   'System': [
     _Cat('Privacy', Icons.lock_outline, 'What the app remembers'),
@@ -59,9 +60,13 @@ final _cats = <String, List<_Cat>>{
     _Cat('Network', Icons.public, 'Proxy, limits and cache'),
     _Cat('Backup and reset', Icons.settings_backup_restore, 'Export, import, reset', BackupPage.new),
     _Cat('Hon updates', Icons.system_update_alt, 'New versions of Hon', UpdatesPage.new),
-    _Cat('About', Icons.new_releases_outlined, "Version, what's new and licenses", AboutPage.new),
+    _Cat('About', Icons.info_outline, "Version, what's new and licenses", AboutPage.new),
   ],
 };
+
+/// Every settings page with its icon, `ui` as in [Opt.ui].
+Iterable<({String name, IconData icon, String ui})> get settingsPages =>
+    _cats.values.expand((c) => c).map((c) => (name: c.name, icon: c.icon, ui: c.ui));
 
 /// Hides options that mean nothing on this system or build.
 bool _applies(Opt o) => switch (o.group) {
@@ -113,7 +118,7 @@ class OptTile extends StatelessWidget {
           wide: true,
           Row(children: [
             Expanded(
-                child: Slider(value: v, min: o.min, max: o.max, divisions: o.divisions == 0 ? null : o.divisions, onChanged: (x) => s.set(o.key, x))),
+                child: OptSlider(o)),
             SizedBox(
               width: 56,
               child: Tooltip(
@@ -155,7 +160,7 @@ class OptTile extends StatelessWidget {
             Container(
               width: 34, height: 24,
               decoration: BoxDecoration(
-                  color: Color(s.i(o.key)), borderRadius: BorderRadius.circular(6), border: Border.all(color: Palette(context).s.outline)),
+                  color: Color(s.i(o.key)), borderRadius: BorderRadius.circular(Radii.sm), border: Border.all(color: Palette(context).s.outline)),
             ),
           ]),
         );
@@ -210,7 +215,7 @@ extension on OptTile {
               Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(o.title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+                    Text(o.title, style: RowText.title(context)),
                     if (value.isNotEmpty)
                       Padding(
                           padding: const EdgeInsets.only(top: 2),
@@ -230,7 +235,7 @@ extension on OptTile {
         );
     switch (o.type) {
       case SType.toggle:
-        return row(trailing: AppSwitch(value: s.b(k), onChanged: (v) => s.set(k, v)), onTap: () => s.set(k, !s.b(k)));
+        return row(trailing: AppSwitch(label: o.title, value: s.b(k), onChanged: (v) => s.set(k, v)), onTap: () => s.set(k, !s.b(k)));
       case SType.slider:
         final v = s.d(k).clamp(o.min, o.max);
         final label = v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
@@ -243,7 +248,7 @@ extension on OptTile {
             },
             child: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
-          below: Slider(value: v, min: o.min, max: o.max, divisions: o.divisions == 0 ? null : o.divisions, onChanged: (x) => s.set(k, x)),
+          below: OptSlider(o),
         );
       case SType.choice:
         // The choice sits where a control would, like a dropdown, so the title doesn't read as a link.
@@ -256,7 +261,7 @@ extension on OptTile {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(
                   child: Text(choicesOf(o)[s.s(k)] ?? s.s(k),
-                      textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium),
+                      textAlign: TextAlign.right, maxLines: 3, overflow: TextOverflow.ellipsis, style: text.bodyMedium),
                 ),
                 iosStyle(context) ? Icon(Icons.chevron_right, size: 20, color: p.muted) : Icon(Icons.arrow_drop_down, color: p.muted),
               ]),
@@ -274,7 +279,7 @@ extension on OptTile {
             padding: const EdgeInsets.only(right: 8),
             child: Container(
               width: 40, height: 28,
-              decoration: BoxDecoration(color: Color(s.i(k)), borderRadius: BorderRadius.circular(8), border: Border.all(color: p.s.outline)),
+              decoration: BoxDecoration(color: Color(s.i(k)), borderRadius: BorderRadius.circular(Radii.sm), border: Border.all(color: p.s.outline)),
             ),
           ),
           onTap: () async {
@@ -325,7 +330,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _toTop() {
     if (nav.current != 'settings') return;
     if (_list.hasClients) {
-      _list.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+      Motion.scroll(_list, 0);
     } else {
       setState(() => filter = '');
       settingsCategory.value = null;
@@ -452,8 +457,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           for (final c in g.value.where(_shows))
                             ListTile(
                                 leading: Icon(c.icon, color: desk ? null : p.s.primary),
-                                title: Text(c.name, style: desk ? null : const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                                subtitle: Text(c.help, maxLines: desk ? null : 1, overflow: desk ? null : TextOverflow.ellipsis),
+                                title: Text(c.name, style: desk ? null : RowText.title(context)?.copyWith(fontWeight: FontWeight.w600)),
+                                subtitle: Text(c.help, maxLines: desk ? null : 3, overflow: desk ? null : TextOverflow.ellipsis),
                                 trailing: const Icon(Icons.chevron_right),
                                 onTap: () => _open(c)),
                         ]),
@@ -471,10 +476,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 selected: on,
                 selectedTileColor: p.s.primaryContainer,
                 selectedColor: p.s.onPrimaryContainer,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md)),
                 leading: Icon(c.icon, color: on ? null : p.s.primary),
-                title: Text(c.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                subtitle: Text(c.help, maxLines: 1, overflow: TextOverflow.ellipsis),
+                title: Text(c.name, style: RowText.title(context)?.copyWith(fontWeight: FontWeight.w600)),
+                subtitle: Text(c.help, maxLines: 3, overflow: TextOverflow.ellipsis),
                 onTap: () => _open(c),
               ),
             );
@@ -628,8 +633,15 @@ class TabsPage extends StatelessWidget {
         for (final o in options.where((o) => o.group == 'Feeds')) OptTile(o, key: ValueKey(o.key)),
       ]),
       Section(
-        title: 'Drag to reorder',
-        trailing: TextButton(onPressed: () => app.settings.set('tabs', null), child: const Text('Reset')),
+        title: 'Your feeds',
+        help: 'Drag to reorder',
+        trailing: TextButton(
+            onPressed: () async {
+              if (await confirm(context, 'Reset your feeds?', 'Your feeds go back to the ones Hon starts with.', ok: 'Reset', danger: true)) {
+                app.settings.set('tabs', null);
+              }
+            },
+            child: const Text('Reset…')),
         children: [
           ReorderableListView(
             shrinkWrap: true,
@@ -650,7 +662,7 @@ class TabsPage extends StatelessWidget {
                   onTap: () => edit(i),
                   actions: [
                     IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => edit(i)),
-                    IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => app.settings.tabs = [...tabs]..removeAt(i)),
+                    IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => removeFeed(context, i)),
                   ],
                 ),
             ],
@@ -661,9 +673,9 @@ class TabsPage extends StatelessWidget {
         alignment: Alignment.centerLeft,
         child: FilledButton.icon(
           icon: const Icon(Icons.add, size: 18),
-          label: const Text('Add tab'),
+          label: const Text('Add a feed'),
           onPressed: app.sources.isEmpty ? null : () async {
-            final t = await editQuery(context, FeedTab('New tab', searchSource, SearchQuery()), withName: true);
+            final t = await editQuery(context, FeedTab('New feed', searchSource, SearchQuery()), withName: true);
             if (t != null) app.settings.tabs = [...app.settings.tabs, t];
           },
         ),
@@ -739,7 +751,7 @@ class CategoryEditor extends StatelessWidget {
             ].join(' · ');
           }
 
-          Widget options(ShelfCategory c) => MenuButton(Icons.more_vert, 'Options for ${c.name}', () => [
+          Widget options(ShelfCategory c) => MenuButton(Icons.more_vert, 'Options for “${c.name}”', () => [
                 MenuAct('Check for new chapters', () {
                   c.check = !c.check;
                   app.shelf.changed(c);
@@ -751,7 +763,7 @@ class CategoryEditor extends StatelessWidget {
                 if (c.id != Shelf.allId) ...[
                   const MenuAct.divider(),
                   MenuAct('Rename…', () => renameCategory(context, c), icon: Icons.edit_outlined),
-                  MenuAct('Delete', () => deleteCategory(context, c), icon: Icons.delete_outline, danger: true),
+                  MenuAct('Delete…', () => deleteCategory(context, c), icon: Icons.delete_outline, danger: true),
                 ],
               ]);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -867,7 +879,7 @@ class NavPage extends StatelessWidget {
             children: [
               for (final (i, n) in order.indexed)
                 _DragRow(key: ValueKey(n), index: i, icon: sections[n]!.$2, title: sections[n]!.$1, actions: [
-                  AppSwitch(value: true, onChanged: n == 'settings' || order.length <= 2 ? null : (_) => app.settings.nav = [...order]..remove(n)),
+                  AppSwitch(label: 'Show ${sections[n]!.$1}', value: true, onChanged: n == 'settings' || order.length <= 2 ? null : (_) => app.settings.nav = [...order]..remove(n)),
                 ]),
             ],
           ),
@@ -898,6 +910,7 @@ class KeysPage extends StatelessWidget {
   const KeysPage({super.key});
 
   Future<String?> _listen(BuildContext context) => showDialog<String>(
+        animationStyle: Motion.popup,
         context: context,
         builder: (c) => Focus(
           autofocus: true,
@@ -956,3 +969,38 @@ class KeysPage extends StatelessWidget {
         ),
       ]);
 }
+
+/// A setting's slider. App size changes when the finger lifts: resizing everything under a
+/// moving finger would move the slider away from it.
+class OptSlider extends StatefulWidget {
+  final Opt o;
+  const OptSlider(this.o, {super.key});
+
+  @override
+  State<OptSlider> createState() => _OptSliderState();
+}
+
+class _OptSliderState extends State<OptSlider> {
+  double? _held;
+  bool get _onRelease => widget.o.key == 'theme.uiScale';
+
+  @override
+  Widget build(BuildContext context) {
+    final o = widget.o, s = app.settings;
+    return Slider(
+      value: (_held ?? s.d(o.key)).clamp(o.min, o.max),
+      min: o.min,
+      max: o.max,
+      divisions: o.divisions == 0 ? null : o.divisions,
+      label: _held == null ? null : '${(_held! * 100).round()}%',
+      onChanged: (x) => _onRelease ? setState(() => _held = x) : s.set(o.key, x),
+      onChangeEnd: _onRelease
+          ? (x) {
+              setState(() => _held = null);
+              s.set(o.key, x);
+            }
+          : null,
+    );
+  }
+}
+

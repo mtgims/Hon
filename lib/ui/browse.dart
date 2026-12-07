@@ -20,6 +20,7 @@ import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'shell.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 /// Pinned first, then by name.
@@ -126,17 +127,17 @@ class _SearchLauncherState extends State<SearchLauncher> {
     }
     return Material(
       color: p.s.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(24),
+      borderRadius: BorderRadius.circular(Radii.xl),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _open,
         child: SizedBox(
-          height: 46,
+          height: 48,
           child: Row(children: [
             const SizedBox(width: 16),
             Icon(Icons.search, size: 21, color: p.muted),
             const SizedBox(width: 12),
-            Expanded(child: Text(hint, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.muted, fontSize: 15))),
+            Expanded(child: Text(hint, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: p.muted))),
           ]),
         ),
       ),
@@ -199,15 +200,14 @@ class _SourceRow extends StatelessWidget {
     final s = source, pinned = app.settings.pinnedSources.contains(s.id);
     final langs = s.languages.map(languageName).join(', ');
     return Builder(
-      builder: (row) => GestureDetector(
-        onSecondaryTapUp: (d) => showActions(row, at: d.globalPosition, sourceActions(context, s)),
-        onLongPress: isDesktop(context)
-            ? null
-            : () {
-                haptic();
-                showActions(row, sourceActions(context, s));
-              },
-        child: FieldRow(
+      builder: (row) => FieldRow(
+          onSecondaryTapUp: (d) => showActions(row, at: d.globalPosition, sourceActions(context, s)),
+          onLongPress: isDesktop(context)
+              ? null
+              : () {
+                  haptic();
+                  showActions(row, sourceActions(context, s));
+                },
           leading: sourceIcon(s),
           title: s.name,
           help: [if (langs.isNotEmpty) langs, if (s.signedIn) 'Signed in'].join(' · '),
@@ -221,7 +221,6 @@ class _SourceRow extends StatelessWidget {
             ),
             const Icon(Icons.chevron_right),
           ]),
-        ),
       ),
     );
   }
@@ -304,7 +303,7 @@ class _SourceScreenState extends State<SourceScreen> {
               BarAction(Icons.tune, 'Extension settings', () => openExtensionPage(context, s), iconOnly: true),
             MenuButton(Icons.more_vert, 'More', () => [
                   MenuAct('Refresh', () => refreshSignal.value++, icon: Icons.refresh),
-                  MenuAct(feedsInBrowse ? 'Add "${t.name}" to Browse' : 'Add "${t.name}" to Feeds',
+                  MenuAct(feedsInBrowse ? 'Add “${t.name}” to Browse' : 'Add “${t.name}” to Feeds',
                       () => keepAsFeed(context, FeedTab('${s.name} ${t.name}', s.id, t.query)), icon: Icons.dynamic_feed_outlined),
                   MenuAct(pinned ? 'Unpin' : 'Pin to the top', () => togglePin(s), icon: Icons.push_pin_outlined),
                   ...layoutActions(),

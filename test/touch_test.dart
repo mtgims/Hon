@@ -81,6 +81,17 @@ class ChapterSource extends Source {
   Gallery? parseLink(String text) => null;
 }
 
+class SignedPills extends ChapterSource {
+  @override
+  String get id => 'pills';
+  @override
+  bool get signedIn => true;
+  @override
+  bool get hasFavorites => true;
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async => ResultPage([g(1), g(2)]);
+}
+
 class NamedSource extends ChapterSource {
   @override
   final String id, name;
@@ -103,6 +114,9 @@ class LongSource extends ChapterSource {
   @override
   Future<Gallery> detail(Gallery g) async => g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter));
 }
+
+/// The series page's Read button, whole on one line or split over two.
+Finder readLabel(String s) => find.byWidgetPredicate((w) => w is ReadLabel && w.text.contains(s));
 
 Gallery g(int i) => Gallery(source: 'none', id: '$i', title: 'Gallery $i', pages: 9, tags: [Tag.parse('tag:glasses')]);
 
@@ -132,6 +146,45 @@ Future<void> settle(WidgetTester t) async {
 }
 
 void main() {
+  testWidgets('App size scales everything and taps still land', (t) async {
+    await start(t, size: const Size(400, 800));
+    app.settings.set('theme.uiScale', 1.25);
+    await t.pumpWidget(const ReaderApp());
+    await settle(t);
+    final inner = MediaQuery.of(t.element(find.byType(Shell)));
+    expect(inner.size, const Size(320, 640));
+    expect(inner.devicePixelRatio, 1.25);
+    // The bar's "History" is drawn 1.25 times as big as it lays out, and a tap on it lands.
+    final label = find.text('History').last;
+    final drawn = t.getBottomRight(label) - t.getTopLeft(label);
+    expect(drawn.dx / t.getSize(label).width, closeTo(1.25, .01));
+    await t.tap(label);
+    await settle(t);
+    expect(nav.current, 'history');
+    expect(t.takeException(), isNull);
+
+    app.settings.set('theme.uiScale', 1.0);
+    await settle(t);
+    expect(MediaQuery.of(t.element(find.byType(Shell))).size, const Size(400, 800));
+  });
+
+  testWidgets('the reader opens over sections that each have a floating button', (t) async {
+    await start(t);
+    app.settings.nav = ['library', 'blacklist', 'favorites', 'settings'];
+    app.sources['pills'] = SignedPills();
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    for (final s in ['blacklist', 'favorites', 'library']) {
+      nav.go(s);
+      await settle(t);
+    }
+    expect(find.byType(FloatingActionButton, skipOffstage: false), findsNWidgets(2));
+    t.state<NavigatorState>(find.byType(Navigator).first).push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(g(1), pages: [for (var i = 0; i < 3; i++) FilePage(File('/nonexistent/$i.png'))])));
+    await settle(t);
+    expect(t.takeException(), isNull);
+    expect(find.byType(ReaderScreen), findsOneWidget);
+  });
+
   testWidgets('back: page, section, first section, then out', (t) async {
     await start(t);
     app.settings.nav = ['library', 'history', 'blacklist', 'settings'];
@@ -590,6 +643,8 @@ void main() {
     expect(find.text('Shortcuts'), findsNothing); // keyboard only
     final list = find.descendant(of: find.byKey(const PageStorageKey('settings-list')), matching: find.byType(Scrollable));
     await t.drag(list, const Offset(0, -500));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Network'));
     await t.pumpAndSettle();
     double offset() => t.state<ScrollableState>(list).position.pixels;
     final before = offset();
@@ -1072,7 +1127,7 @@ void main() {
         await settle(t);
         expect(t.takeException(), isNull);
         expect(find.textContaining('Chapters (3)'), findsOneWidget);
-        expect(find.textContaining('Continue: The middle one'), findsWidgets);
+        expect(readLabel('Continue: The middle one'), findsWidgets);
         // Newest first by default.
         await t.scrollUntilVisible(find.text('Chapter 1'), 200, scrollable: find.byType(Scrollable).last);
         expect(t.getTopLeft(find.text('Chapter 3')).dy, lessThan(t.getTopLeft(find.text('Chapter 1')).dy));
@@ -1116,7 +1171,7 @@ void main() {
       final s = ChapterSource.series;
       await t.pumpWidget(MaterialApp(home: DetailScreen(Gallery(source: 'ch', id: 's', title: 'A long running series', kind: 'series'))));
       await settle(t);
-      expect(find.textContaining('Read: Chapter 1'), findsOneWidget);
+      expect(readLabel('Read: Chapter 1'), findsOneWidget);
 
       // Long-press shows the chapter's actions; Select there starts picking, and a long-press
       // then picks the range up to it.
@@ -1133,13 +1188,13 @@ void main() {
       expect(find.textContaining('selected'), findsNothing);
       expect(app.history.entries.values.map((e) => e.marked), [true, true]);
       expect(app.history.sorted, isEmpty, reason: 'History lists readings, not marks');
-      expect(find.textContaining('Continue: Chapter 3'), findsOneWidget, reason: 'the first chapter not read');
+      expect(readLabel('Continue: Chapter 3'), findsOneWidget, reason: 'the first chapter not read');
 
       // A chapter being read is picked up again, even before marked ones.
       app.history.record(s.chapterOf(s.chapters[2]), 1);
       app.history.markUnread([s.chapterOf(s.chapters[1]).key]);
       await settle(t);
-      expect(find.textContaining('Continue: Chapter 3'), findsOneWidget);
+      expect(readLabel('Continue: Chapter 3'), findsOneWidget);
       expect(find.text('2026-03-01  ·  Page 2 of 4'), findsOneWidget);
       app.settings.set('detail.chapterLongPress', 'select');
       await t.longPress(find.text('Chapter 3'));
@@ -1148,7 +1203,7 @@ void main() {
       await settle(t);
       app.settings.set('detail.chapterLongPress', 'menu');
       expect(app.history.entries[s.chapterOf(s.chapters[2]).key]!.page, 3, reason: 'a reading moves to its end');
-      expect(find.textContaining('Continue: The middle one'), findsOneWidget, reason: 'unread again, so next after the last reading');
+      expect(readLabel('Continue: The middle one'), findsOneWidget, reason: 'unread again, so next after the last reading');
 
       // The menu (long-press, or right-click on a computer) marks everything before a chapter.
       app.history.clear();

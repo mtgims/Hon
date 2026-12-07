@@ -71,6 +71,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Extensions update by themselves. Hon looks at the repos you added when it starts, when you come back to it after a few hours, and when you open Extensions, installs what's new and says what it updated. Settings › Extensions › Extension updates can change that to only telling you (a notice, a count on Extensions, and Update or Update all beside them) or to not checking at all. The page says when it last checked.
 - Extensions installed from a file get updates from a repo you added that has them, and count as from that repo afterwards.
 - Extensions: a checkup. Settings › Extensions › Check all, or Check on an extension's page, runs each site through what Hon does with it: lists, feeds, covers, search, a title page, its link, the first and last page of a chapter (decoded on this device), suggestions, filters and the extension's own tests, and shows what passed, what failed and how long each took. Copy or Save the results; when something fails and the extension says where to report problems, Report a problem opens a new issue there filled in with them. Nothing is sent by itself, and never cookies or sign-ins. A site behind a browser check you haven't passed, or that needs you signed in, shows as blocked rather than broken.
+- Settings › Appearance › App size: makes everything bigger or smaller (icons, spacing, bars, covers), not only the text. It changes when you lift your finger. On narrow screens the gallery page puts Read on its own row, the phone bar shows fewer sections, and the search box hint shortens, so nothing is cut.
+- Removing a feed or deleting a saved search shows Undo. Resetting your feeds (Settings › Feeds) asks first.
 
 ### Changed
 - On phones, the list that opens from a setting or a ⋯ menu shows its heading small and grey with a line under it, so it no longer looks like one more option.
@@ -91,6 +93,11 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Downloads saved as CBZ (Settings › Downloads › Save as) are now one file each: Hon reads the details and cover from inside the archive, so you can move or rename it and it keeps its title, tags and cover. The `.cbz.json` and `.cbz.cover` files older versions left beside each archive are removed when they are exact copies.
 - CBZ and ZIP archives are read in place: opening one no longer unpacks it into the app's cache, where it took its whole size again and was never cleaned up, and covers aren't copied out either. The copies older versions left in the cache are removed on the next start.
 - The JavaScript engine that runs extensions has about 60 more fixes for memory-safety bugs a script could trigger, and an extension can no longer escape its time limit through `eval`.
+- One look across the app: corners, motion and the text of rows follow the same sizes everywhere; settings rows use the platform's body size, and ticked rows in menus are no longer tinted.
+- Clearer wording: dialog buttons say what they do (Create, Rename, Delete, Keep them) instead of OK; menu entries that ask first end in “…”; “Categories…” is now “Change categories…”; names are quoted with “ ”.
+- About, Gallery page and Filter behavior in Settings, and Save this search, have icons of their own instead of ones used elsewhere.
+- Phones and tablets: tag chips, Select all, the chapter filter button and the Browse search box are easier to tap; long labels (settings values, reader tools, the gallery page's buttons) take two lines instead of being cut.
+- With animations off (Settings › Appearance), sheets, dialogs, menus, page turns and scrolling to the top no longer animate either.
 
 ### Security
 - Extensions can only connect to the sites they list, and each extension's page shows them under **Connects to**.
@@ -107,6 +114,11 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - On phones and tablets, a page only a little taller than the screen (Settings › Backup and reset, Navigation, Extensions, a short Blacklist or Downloads list…) can be scrolled to its end. Scrolling hid the bottom bar, the page then fit, so the bar came straight back and the last button stayed under it. The bars now only hide on pages that still scroll without them; with the iOS style, the large title shrinks under the same rule.
 - The bars hide while scrolling again after visiting a short page in another section: with Settings left open on Navigation, for example, they only twitched until the app was restarted.
 - Settings › Appearance › Navigation placement › Sidebar on a phone shows the side rail instead, since the sidebar left the page too narrow to use.
+- Library: swiping between categories is smooth again. After each swipe (and after any setting change) the whole app was redrawn for a moment, and the tabs following the finger made the page lay itself out on every frame.
+- Library: covers of the category swiped to no longer blink blank for a frame.
+- Library and Downloads: once scrolled down, search and filter showed twice at the top.
+- Opening the reader after visiting Filters and Favorites no longer fails in debug builds.
+- Screen readers name every switch, row and button, and read the reader's page as “Page N of M”.
 
 ### Internal
 - `tool/build_release.sh` builds with `HON_UPDATES=true`, uses fixed file names (`hon-android-<abi>.apk`, `hon-linux-x64.tar.gz`, `.AppImage`, `hon-windows-x64.zip`, `-setup.exe`, `hon-ios.ipa`), refuses files under 8 MB, and writes `update.json` signed with `~/.config/hon/update-key.pem`, then checks it with `tool/update_manifest.dart verify`.
@@ -122,3 +134,5 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Images from extensions can carry `xor` and `scramble`; Hon undoes the XOR, asks the extension's `unscramble` where each piece goes and rebuilds the page in a background isolate (`lib/core/unscramble.dart`, docs/EXTENSIONS.md, Scrambled pages). Items' `description` is now kept and shown.
 - Extensions get `host.browser.run` (a value from a hidden page: Android's own WebView in `HiddenWeb.kt`, WebKit on Apple), `host.browser.check(url, { cookies })` for a site's own check page, `response.bytes()` and `host.crypto.inflate`. `onBrowserCheck` now also gets the cookie names (empty for Cloudflare's).
 - Extension manifests can carry an `icon` (a data: link, at most 64 KB) and a `site` for Open site. The `repo` tool copies the icon into `index.json`, so a repo page shows them before you install.
+- `lib/ui/tokens.dart` holds the corner, motion and text scales; `test/ui_style_test.dart` checks the source against them and the wording rules, and `test/ui_audit_test.dart` opens every screen and menu in 8 layouts (desktop, Android, large text, iOS, tablet, App size 150 %) for overflow, cut labels, unnamed controls, touch targets, contrast and menu wording. `AUDIT_SHOTS=dir` saves screenshots.
+- `--dart-define=HON_FRAMES=true` logs each frame's build and raster time (`HONFRAME` in the log) for measuring on a device.

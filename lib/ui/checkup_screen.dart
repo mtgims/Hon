@@ -15,6 +15,7 @@ import 'about_screen.dart';
 import 'blacklist_screen.dart' show exportText;
 import 'desktop.dart';
 import 'feed.dart' show openCheckButton;
+import 'tokens.dart';
 import 'widgets.dart';
 
 /// An image as the reader gets it: through Hon's network (the extension's headers and cookies),
@@ -192,8 +193,8 @@ class _Mark extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final (icon, color, label) = switch (status) {
       null => (Icons.hourglass_empty, cs.outline, 'Running'),
-      CheckStatus.pass => (Icons.check_circle_outline, Colors.green, 'Passed'),
-      CheckStatus.warn => (Icons.warning_amber_rounded, Colors.orange, 'Passed with remarks'),
+      CheckStatus.pass => (Icons.check_circle_outline, StatusColors.ok(context), 'Passed'),
+      CheckStatus.warn => (Icons.warning_amber_rounded, StatusColors.warn(context), 'Passed with remarks'),
       CheckStatus.fail => (Icons.error_outline, cs.error, 'Failed'),
       CheckStatus.blocked => (Icons.shield_outlined, cs.outline, 'Blocked by a browser check'),
       CheckStatus.skipped => (Icons.remove, cs.outline, 'Skipped'),

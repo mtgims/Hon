@@ -79,6 +79,35 @@ class _Grown extends Source {
 }
 
 void main() {
+  for (final style in ['ios', 'material']) {
+    testWidgets('scrolled down, the library shows its search and filter once ($style)', (t) async {
+      await start(t, style: style);
+      for (var i = 0; i < 30; i++) {
+        app.shelf.add(single('x$i', 'Title $i'));
+      }
+      await t.pumpWidget(const ReaderApp());
+      await t.pumpAndSettle();
+      await t.drag(find.byType(GalleryGrid), const Offset(0, -600));
+      await t.pumpAndSettle();
+      for (final tip in ['Search the library', 'Filter, sort and display']) {
+        expect(find.byTooltip(tip).hitTestable(), findsOneWidget, reason: tip);
+      }
+    });
+  }
+
+  testWidgets('a cover found once draws in the first frame of a new card (no flash after a category swipe)', (t) async {
+    await start(t);
+    final g = single('9', 'Folder');
+    final it = LibraryItem(g, '${dir.path}/lib/folder', DateTime(2020));
+    await t.runAsync(() async {
+      await Directory(it.path).create(recursive: true);
+      await File('${it.path}/001.png').writeAsBytes([0]);
+      expect(await app.library.cover(it), isNotNull);
+    });
+    await t.pumpWidget(MaterialApp(home: GalleryCover(g, item: it, width: 100)));
+    expect(find.byType(Image), findsOneWidget);
+  });
+
   for (final (layout, size, style) in const [
     ('desktop', Size(1400, 860), 'auto'),
     ('desktop', Size(940, 800), 'auto'),
@@ -225,7 +254,7 @@ void main() {
     await t.tap(find.byTooltip('New category'));
     await t.pumpAndSettle();
     await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Later');
-    await t.tap(find.widgetWithText(FilledButton, 'OK'));
+    await t.tap(find.widgetWithText(FilledButton, 'Create'));
     await t.pumpAndSettle();
     expect(app.shelf.categories.single.name, 'Later');
     await t.tap(find.text('Later'));
@@ -388,13 +417,13 @@ void main() {
     await t.tap(find.text('Rename…'));
     await t.pumpAndSettle();
     await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'Now');
-    await t.tap(find.widgetWithText(FilledButton, 'OK'));
+    await t.tap(find.widgetWithText(FilledButton, 'Rename'));
     await t.pumpAndSettle();
     expect(find.text('Now'), findsOneWidget);
 
     await t.longPress(find.text('Now'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Delete'));
+    await t.tap(find.text('Delete…'));
     await t.pumpAndSettle();
     await t.tap(find.widgetWithText(FilledButton, 'Delete'));
     await t.pumpAndSettle();
@@ -516,7 +545,7 @@ void main() {
     await t.tap(find.text('New'));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), 'Doujins');
-    await t.tap(find.widgetWithText(FilledButton, 'OK'));
+    await t.tap(find.widgetWithText(FilledButton, 'Create'));
     await t.pumpAndSettle();
     expect(app.shelf.categories.single.name, 'Doujins');
     expect(find.text('0 titles · checked for new chapters'), findsNWidgets(2), reason: 'All and Doujins');

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/library.dart';
 import 'desktop.dart';
+import 'tokens.dart';
 
 String timeAgo(DateTime t) {
   final d = DateTime.now().difference(t);
@@ -139,11 +140,11 @@ void toast(BuildContext c, String m, {VoidCallback? undo, (String, VoidCallback)
 
 /// Centered text, two capsule buttons side by side.
 class IosAlert extends StatelessWidget {
-  final String title, ok;
+  final String title, ok, cancel;
   final Widget? content;
   final bool danger;
   final VoidCallback onOk;
-  const IosAlert({super.key, required this.title, this.content, this.ok = 'OK', this.danger = false, required this.onOk});
+  const IosAlert({super.key, required this.title, this.content, required this.ok, this.cancel = 'Cancel', this.danger = false, required this.onOk});
 
   @override
   Widget build(BuildContext context) {
@@ -171,7 +172,7 @@ class IosAlert extends StatelessWidget {
                     foregroundColor: p.s.onSurface,
                   ),
                   onPressed: () => Navigator.pop(context),
-                  child: const Text('Cancel'),
+                  child: Text(cancel, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
               ),
               const SizedBox(width: 10),
@@ -181,7 +182,7 @@ class IosAlert extends StatelessWidget {
                     minimumSize: const Size.fromHeight(46),
                     shape: const StadiumBorder(),
                     // iOS system red
-                    backgroundColor: danger ? (Theme.of(context).brightness == Brightness.dark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30)) : null,
+                    backgroundColor: danger ? StatusColors.iosRed(context) : null,
                     foregroundColor: danger ? Colors.white : null,
                   ),
                   onPressed: onOk,
@@ -196,16 +197,18 @@ class IosAlert extends StatelessWidget {
   }
 }
 
-Future<bool> confirm(BuildContext c, String title, String body, {String ok = 'OK', bool danger = false}) async =>
+/// [ok] names what happens ("Delete", not "OK"); [cancel] changes when it would sound like [ok].
+Future<bool> confirm(BuildContext c, String title, String body, {required String ok, String cancel = 'Cancel', bool danger = false}) async =>
     await showDialog<bool>(
+      animationStyle: Motion.popup,
       context: c,
       builder: (c) => iosStyle(c)
-          ? IosAlert(title: title, content: Text(body), ok: ok, danger: danger, onOk: () => Navigator.pop(c, true))
+          ? IosAlert(title: title, content: Text(body), ok: ok, cancel: cancel, danger: danger, onOk: () => Navigator.pop(c, true))
           : AlertDialog(
         title: Text(title),
         content: Text(body),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(cancel)),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(ok)),
         ],
       ),
@@ -213,7 +216,7 @@ Future<bool> confirm(BuildContext c, String title, String body, {String ok = 'OK
     false;
 
 Future<String?> promptText(BuildContext c, String title,
-    {String initial = '', String help = '', int lines = 1, bool obscure = false}) {
+    {String initial = '', String help = '', int lines = 1, bool obscure = false, String ok = 'Save'}) {
   final t = TextEditingController(text: initial);
   Widget field(BuildContext c) => TextField(
         controller: t,
@@ -225,15 +228,16 @@ Future<String?> promptText(BuildContext c, String title,
         onSubmitted: lines == 1 ? (v) => Navigator.pop(c, v) : null,
       );
   return showDialog<String>(
+    animationStyle: Motion.popup,
     context: c,
     builder: (c) => iosStyle(c)
-        ? IosAlert(title: title, content: field(c), onOk: () => Navigator.pop(c, t.text))
+        ? IosAlert(title: title, content: field(c), ok: ok, onOk: () => Navigator.pop(c, t.text))
         : AlertDialog(
             title: Text(title),
             content: SizedBox(width: 480, child: field(c)),
             actions: [
               TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(c, t.text), child: const Text('OK')),
+              FilledButton(onPressed: () => Navigator.pop(c, t.text), child: Text(ok)),
             ],
           ),
   );
@@ -270,6 +274,7 @@ Future<int?> pickColor(BuildContext context, int initial) {
   void sync() => hex.text = (value() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
   sync();
   return showDialog<int>(
+    animationStyle: Motion.popup,
     context: context,
     builder: (c) => StatefulBuilder(builder: (c, set) {
       Widget slider(String l, double v, double max, HSVColor Function(double) f) => Row(children: [
@@ -286,7 +291,7 @@ Future<int?> pickColor(BuildContext context, int initial) {
           width: 380,
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Container(height: 48, decoration: BoxDecoration(color: hsv.toColor(), borderRadius: BorderRadius.circular(8))),
+              Container(height: 48, decoration: BoxDecoration(color: hsv.toColor(), borderRadius: BorderRadius.circular(Radii.sm))),
               const SizedBox(height: 12),
               Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final s in _swatches)
@@ -297,7 +302,7 @@ Future<int?> pickColor(BuildContext context, int initial) {
                     }),
                     child: Container(
                         width: 30, height: 30,
-                        decoration: BoxDecoration(color: Color(s), shape: BoxShape.circle, border: Border.all(color: Colors.grey))),
+                        decoration: BoxDecoration(color: Color(s), shape: BoxShape.circle, border: Border.all(color: Theme.of(context).colorScheme.outline))),
                   ),
               ]),
               slider('Hue', hsv.hue, 360, (x) => hsv.withHue(x.clamp(0, 359.9))),
@@ -308,7 +313,7 @@ Future<int?> pickColor(BuildContext context, int initial) {
                 decoration: const InputDecoration(prefixText: '#', labelText: 'Hex'),
                 onChanged: (v) {
                   final n = v.length == 6 ? int.tryParse(v, radix: 16) : null;
-                  if (n != null) set(() => hsv = HSVColor.fromColor(Color(0xFF000000 | n)));
+                  if (n != null) set(() => hsv = HSVColor.fromColor(Color(n | 0xFF000000)));
                 },
               ),
             ]),
@@ -316,7 +321,7 @@ Future<int?> pickColor(BuildContext context, int initial) {
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, value()), child: const Text('OK')),
+          FilledButton(onPressed: () => Navigator.pop(c, value()), child: const Text('Use color')),
         ],
       );
     }),

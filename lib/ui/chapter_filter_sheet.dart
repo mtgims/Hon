@@ -5,12 +5,14 @@ import '../core/chapter_filter.dart';
 import '../core/models.dart';
 import 'chapters.dart';
 import 'desktop.dart';
+import 'tokens.dart';
 
 /// Applies as it changes, so the list behind shows the result.
 Future<void> editChapterFilter(BuildContext context, Gallery series) {
   final w = ChapterFilterPanel(series);
   return isDesktop(context)
       ? showDialog<void>(
+          animationStyle: Motion.popup,
           context: context,
           builder: (_) => Dialog(
               clipBehavior: Clip.antiAlias,

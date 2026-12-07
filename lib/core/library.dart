@@ -283,7 +283,14 @@ class Library extends ChangeNotifier with Generation {
 
   /// An archive's page 1 was found while scanning, so nothing is opened again. A series uses its
   /// own cover, else its first chapter's.
-  Future<LocalPage?> cover(LibraryItem it) async {
+  /// The cover [cover] last found for each item, so a card built again (after a swipe
+  /// between categories) draws it at once instead of blank for a frame.
+  final _lastCover = <String, LocalPage?>{};
+  LocalPage? lastCover(LibraryItem it) => _lastCover[it.path];
+
+  Future<LocalPage?> cover(LibraryItem it) async => _lastCover[it.path] = await _cover(it);
+
+  Future<LocalPage?> _cover(LibraryItem it) async {
     if (it.art case final art?) return FilePage(art);
     if (it.isSeries) return it.chapters.isEmpty ? null : cover(it.chapters.first);
     if (!it.isArchive) return (await pages(it)).firstOrNull;

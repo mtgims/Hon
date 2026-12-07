@@ -7,6 +7,7 @@ import '../core/settings.dart';
 import 'desktop.dart';
 import 'licenses_screen.dart';
 import 'settings_screen.dart';
+import 'tokens.dart';
 import 'updates_screen.dart';
 
 /// From bundled assets; nothing is fetched.
@@ -53,7 +54,7 @@ TextSpan _inline(BuildContext context, String s) {
     if (m.group(1) != null) {
       spans.add(TextSpan(
           text: m.group(1),
-          style: TextStyle(fontFamily: 'monospace', fontSize: 13, backgroundColor: p.raised)));
+          style: TextStyle(fontFamily: 'monospace', fontSize: TextSizes.code, backgroundColor: p.raised)));
     } else if (m.group(2) != null) {
       spans.add(TextSpan(text: m.group(2), style: const TextStyle(fontWeight: FontWeight.w700)));
     } else {
@@ -177,7 +178,7 @@ class _Badge extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(color: color.withValues(alpha: .14), borderRadius: BorderRadius.circular(20)),
+        decoration: BoxDecoration(color: color.withValues(alpha: .14), borderRadius: BorderRadius.circular(Radii.pill)),
         child: Text(label, style: Theme.of(context).textTheme.labelSmall?.copyWith(color: color, fontWeight: FontWeight.w700)),
       );
 }
@@ -200,7 +201,7 @@ Future<void> checkWhatsNew(BuildContext context) async {
       if (!r.isEmpty) r
   ];
   if (news.isEmpty || !context.mounted) return;
-  await showDialog<void>(context: context, builder: (_) => WhatsNewDialog(info.version, news));
+  await showDialog<void>(context: context, animationStyle: Motion.popup, builder: (_) => WhatsNewDialog(info.version, news));
 }
 
 class WhatsNewDialog extends StatelessWidget {
