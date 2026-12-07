@@ -1,9 +1,14 @@
 #include "web_pages.h"
 
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <glib-unix.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include <map>
+
+#include "web_wire.h"
 
 namespace {
 
@@ -135,14 +140,23 @@ struct Page {
 
 std::map<int64_t, Page> pages;
 int64_t next_id = 1;
-FlMethodChannel* channel = nullptr;
-GtkWindow* parent = nullptr;
+int hon = -1;  // the socket to Hon
 
+// Takes ownership of [message]. Hon gone means nothing is left to do.
+void tell_hon(FlValue* message) {
+  bool sent = wire_write(hon, message);
+  fl_value_unref(message);
+  if (!sent) _exit(0);
+}
+
+// Takes ownership of [value].
 void send(const char* method, int64_t id, FlValue* value) {
-  g_autoptr(FlValue) args = fl_value_new_map();
-  fl_value_set_string_take(args, "id", fl_value_new_int(id));
-  if (value != nullptr) fl_value_set_string_take(args, "value", value);
-  fl_method_channel_invoke_method(channel, method, args, nullptr, nullptr, nullptr);
+  FlValue* m = fl_value_new_list();
+  fl_value_append_take(m, fl_value_new_string("event"));
+  fl_value_append_take(m, fl_value_new_string(method));
+  fl_value_append_take(m, fl_value_new_int(id));
+  fl_value_append_take(m, value != nullptr ? value : fl_value_new_null());
+  tell_hon(m);
 }
 
 int64_t id_of(gpointer data) { return GPOINTER_TO_INT(data); }
@@ -249,11 +263,11 @@ void on_load_changed(GtkWidget* view, int event, gpointer data) {
     gtk_widget_set_visible(page->progress, event == 0);
     if (event == 0) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(page->progress), 0.05);
   }
-  g_autoptr(FlValue) value = fl_value_new_map();
+  FlValue* value = fl_value_new_map();
   const char* uri = wk.get_uri(view);
   fl_value_set_string_take(value, "url", fl_value_new_string(uri ? uri : ""));
   fl_value_set_string_take(value, "finished", fl_value_new_bool(event == 3));
-  send("page", id_of(data), fl_value_ref(value));
+  send("page", id_of(data), value);
 }
 
 void on_progress(GtkWidget* view, GParamSpec*, gpointer data) {
@@ -363,10 +377,7 @@ int64_t open_page(const char* url, const char* html, bool hidden, const char* ti
     window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(window), title ? title : "Hon");
     gtk_window_set_default_size(GTK_WINDOW(window), 1000, 780);
-    if (parent != nullptr) {
-      gtk_window_set_transient_for(GTK_WINDOW(window), parent);
-      gtk_window_set_position(GTK_WINDOW(window), GTK_WIN_POS_CENTER_ON_PARENT);
-    }
+    gtk_window_set_position(GTK_WINDOW(window), GTK_WIN_POS_CENTER);
     g_signal_connect(view, "load-changed", G_CALLBACK(on_load_changed), data);
     g_signal_connect(view, "notify::estimated-load-progress", G_CALLBACK(on_progress), data);
     g_signal_connect(view, "load-failed", G_CALLBACK(on_load_failed), data);
@@ -416,24 +427,37 @@ int64_t open_page(const char* url, const char* html, bool hidden, const char* ti
   return id;
 }
 
+// A call from Hon, answered by its number.
+using Call = int64_t;
+
 struct Pending {
-  FlMethodCall* call;
+  Call call;
   GtkWidget* view;
 };
 
-void respond(FlMethodCall* call, FlMethodResponse* response) {
-  fl_method_call_respond(call, response, nullptr);
-  g_object_unref(response);
-}
-
 // Answers with [value] and takes ownership of it.
-void ok(FlMethodCall* call, FlValue* value = nullptr) {
-  respond(call, FL_METHOD_RESPONSE(fl_method_success_response_new(value)));
-  if (value != nullptr) fl_value_unref(value);
+void ok(Call call, FlValue* value = nullptr) {
+  FlValue* m = fl_value_new_list();
+  fl_value_append_take(m, fl_value_new_string("ok"));
+  fl_value_append_take(m, fl_value_new_int(call));
+  fl_value_append_take(m, value != nullptr ? value : fl_value_new_null());
+  tell_hon(m);
 }
 
-void fail(FlMethodCall* call, const char* code, const char* message) {
-  respond(call, FL_METHOD_RESPONSE(fl_method_error_response_new(code, message, nullptr)));
+void fail(Call call, const char* code, const char* message) {
+  FlValue* m = fl_value_new_list();
+  fl_value_append_take(m, fl_value_new_string("error"));
+  fl_value_append_take(m, fl_value_new_int(call));
+  fl_value_append_take(m, fl_value_new_string(code));
+  fl_value_append_take(m, fl_value_new_string(message));
+  tell_hon(m);
+}
+
+void not_implemented(Call call) {
+  FlValue* m = fl_value_new_list();
+  fl_value_append_take(m, fl_value_new_string("none"));
+  fl_value_append_take(m, fl_value_new_int(call));
+  tell_hon(m);
 }
 
 // The script's value as JSON, as WebView2 and Android give it.
@@ -455,7 +479,6 @@ void evaluated(GObject*, GAsyncResult* result, gpointer data) {
     if (js != nullptr) wk.result_unref(js);
   }
   ok(p->call, out);
-  g_object_unref(p->call);
   g_object_unref(p->view);
   delete p;
 }
@@ -476,7 +499,6 @@ void got_cookies(GObject* manager, GAsyncResult* result, gpointer data) {
   }
   g_list_free_full(cookies, wk.cookie_free);
   ok(p->call, list);
-  g_object_unref(p->call);
   g_object_unref(p->view);
   delete p;
 }
@@ -502,18 +524,15 @@ Page* page_arg(FlValue* args) {
 }
 
 void loaded(GObject*, GAsyncResult* result, gpointer data) {
-  auto* call = FL_METHOD_CALL(data);
+  auto call = static_cast<Call>(GPOINTER_TO_SIZE(data));
   auto* why = static_cast<const gchar*>(g_task_propagate_pointer(G_TASK(result), nullptr));
   ok(call, why ? fl_value_new_string(why) : nullptr);
-  g_object_unref(call);
 }
 
-void on_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
-  const gchar* name = fl_method_call_get_name(call);
-  FlValue* args = fl_method_call_get_args(call);
+void on_call(Call call, const gchar* name, FlValue* args) {
   if (g_strcmp0(name, "available") == 0) {
     // Loading takes 25-50 ms, so it happens off the main thread.
-    GTask* task = g_task_new(nullptr, nullptr, loaded, g_object_ref(call));
+    GTask* task = g_task_new(nullptr, nullptr, loaded, GSIZE_TO_POINTER(static_cast<gsize>(call)));
     g_task_run_in_thread(task, [](GTask* t, gpointer, gpointer, GCancellable*) {
       g_task_return_pointer(t, const_cast<gchar*>(load()), nullptr);
     });
@@ -524,7 +543,7 @@ void on_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
   if (g_strcmp0(name, "open") == 0) {
     const char* url = string_arg(args, "url");
     if (url == nullptr) return fail(call, "args", "no url");
-    FlValue* cookies = fl_value_lookup_string(args, "cookies");
+    FlValue* cookies = fl_value_get_type(args) == FL_VALUE_TYPE_MAP ? fl_value_lookup_string(args, "cookies") : nullptr;
     return ok(call, fl_value_new_int(open_page(url, string_arg(args, "html"), bool_arg(args, "hidden"),
                                                string_arg(args, "title"), cookies)));
   }
@@ -537,7 +556,7 @@ void on_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
   if (g_strcmp0(name, "eval") == 0) {
     if (page->crashed) return fail(call, "crashed", "The page stopped working");
     const char* js = string_arg(args, "js");
-    auto* p = new Pending{FL_METHOD_CALL(g_object_ref(call)), GTK_WIDGET(g_object_ref(page->view))};
+    auto* p = new Pending{call, GTK_WIDGET(g_object_ref(page->view))};
     if (wk.evaluate) {
       wk.evaluate(page->view, js ? js : "null", -1, nullptr, nullptr, nullptr, evaluated, p);
     } else {
@@ -545,7 +564,7 @@ void on_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
     }
   } else if (g_strcmp0(name, "cookies") == 0) {
     const char* url = string_arg(args, "url");
-    auto* p = new Pending{FL_METHOD_CALL(g_object_ref(call)), GTK_WIDGET(g_object_ref(page->view))};
+    auto* p = new Pending{call, GTK_WIDGET(g_object_ref(page->view))};
     wk.get_cookies(wk.context_get_cookie_manager(page->context), url ? url : "", nullptr, got_cookies, p);
   } else if (g_strcmp0(name, "userAgent") == 0) {
     g_autofree gchar* ua = nullptr;
@@ -569,15 +588,43 @@ void on_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
     gtk_window_present(GTK_WINDOW(page->window));
     ok(call);
   } else {
-    respond(call, FL_METHOD_RESPONSE(fl_method_not_implemented_response_new()));
+    not_implemented(call);
   }
+}
+
+WireReader* reader = nullptr;
+
+gboolean on_hon(gint fd, GIOCondition, gpointer) {
+  bool open = reader->fill(fd);
+  while (FlValue* m = reader->next()) {
+    size_t n = fl_value_get_type(m) == FL_VALUE_TYPE_LIST ? fl_value_get_length(m) : 0;
+    const char* kind = n > 0 && fl_value_get_type(fl_value_get_list_value(m, 0)) == FL_VALUE_TYPE_STRING
+                           ? fl_value_get_string(fl_value_get_list_value(m, 0))
+                           : "";
+    if (g_strcmp0(kind, "quit") == 0) {
+      fl_value_unref(m);
+      _exit(0);
+    }
+    if (g_strcmp0(kind, "call") == 0 && n == 4) {
+      on_call(fl_value_get_int(fl_value_get_list_value(m, 1)), fl_value_get_string(fl_value_get_list_value(m, 2)),
+              fl_value_get_list_value(m, 3));
+    }
+    fl_value_unref(m);
+  }
+  // Hon quit or crashed: the pages go with it.
+  if (!open) _exit(0);
+  return G_SOURCE_CONTINUE;
 }
 
 }  // namespace
 
-void web_pages_register(FlBinaryMessenger* messenger, GtkWindow* window) {
-  parent = window;
-  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
-  channel = fl_method_channel_new(messenger, "hon/web", FL_METHOD_CODEC(codec));
-  fl_method_channel_set_method_call_handler(channel, on_call, nullptr, nullptr);
+int web_helper_main(int fd, int64_t first_id) {
+  hon = fd;
+  // WebKit's own processes mustn't hold Hon's socket open.
+  fcntl(hon, F_SETFD, FD_CLOEXEC);
+  next_id = first_id > 0 ? first_id : 1;
+  reader = new WireReader();
+  g_unix_fd_add(hon, static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR), on_hon, nullptr);
+  gtk_main();
+  return 0;
 }

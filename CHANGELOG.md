@@ -7,18 +7,13 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 - Add your change under "## [Unreleased]", in the section that fits:
     ### Added       something new
-    - Linux and Windows: signing in on a site's own page, its browser checks (Cloudflare's "checking your browser"), and extensions that need a hidden browser page (Comix) now work there too. The page opens in a window of its own, with a fresh profile that is gone once it closes. Linux uses WebKitGTK when it is installed (`webkit2gtk-4.1`); Hon says so when it isn't and still lets you paste cookies. Windows uses the WebView2 Runtime that comes with it. The window says at the top what it is for and that it closes by itself; when the page fails, stays blank for 10 seconds, or a browser check hasn't passed after 20 seconds (a VPN or blocker can stop it), it says so and offers Reload. Hon's own page shows the same.
-
-### Changed     something works or looks different
+    ### Changed     something works or looks different
     ### Fixed       a bug is gone
-- Extension packages (`.honx`) zipped with `tar`, such as Windows' built-in one, install instead of being refused.
-- Linux with an NVIDIA card: sign-in and browser check windows were plain white. They draw now.
     ### Removed     something is gone
     ### Deprecated  something will go away in a later version
     ### Security    a security fix
     ### Internal    only matters to developers (hidden in the app unless the user turns it on)
-- Linux: `HON_WEB_LOG=1` (or a file path) logs what each web page loads and which requests fail.
-- Desktop web pages over the `hon/web` channel: `linux/runner/web_pages.cc` (WebKitGTK through `dlopen`, loaded off the main thread on first need) and `windows/runner/web_pages.cpp` (WebView2 SDK pinned by hash, static loader, InPrivate profile per page). Hidden pages take the extension's cookies for the site (`Extensions.browserRun` gets them) and skip images, also on Android. `integration_test/web_pages_test.dart` drives the real runner (Linux under Xvfb; Windows in CI).
+
 - One "- " line per change. Write it for someone who uses the app, not for
   someone who reads the code: say what they will notice, and where.
     Good: "- Settings › Reader: choose how far a tap turns the page."
@@ -73,6 +68,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Extensions: a checkup. Settings › Extensions › Check all, or Check on an extension's page, runs each site through what Hon does with it: lists, feeds, covers, search, a title page, its link, the first and last page of a chapter (decoded on this device), suggestions, filters and the extension's own tests, and shows what passed, what failed and how long each took. Copy or Save the results; when something fails and the extension says where to report problems, Report a problem opens a new issue there filled in with them. Nothing is sent by itself, and never cookies or sign-ins. A site behind a browser check you haven't passed, or that needs you signed in, shows as blocked rather than broken.
 - Settings › Appearance › App size: makes everything bigger or smaller (icons, spacing, bars, covers), not only the text. It changes when you lift your finger. On narrow screens the gallery page puts Read on its own row, the phone bar shows fewer sections, and the search box hint shortens, so nothing is cut.
 - Removing a feed or deleting a saved search shows Undo. Resetting your feeds (Settings › Feeds) asks first.
+- Linux and Windows: signing in on a site's own page, its browser checks (Cloudflare's "checking your browser"), and extensions that need a hidden browser page (Comix) now work there too. The page opens in a window of its own, with a fresh profile that is gone once it closes. Linux uses WebKitGTK when it is installed (`webkit2gtk-4.1`); Hon says so when it isn't and still lets you paste cookies. Windows uses the WebView2 Runtime that comes with it. The window says at the top what it is for and that it closes by itself; when the page fails, stays blank for 10 seconds, or a browser check hasn't passed after 20 seconds (a VPN or blocker can stop it), it says so and offers Reload. Hon's own page shows the same.
 
 ### Changed
 - On phones, the list that opens from a setting or a ⋯ menu shows its heading small and grey with a line under it, so it no longer looks like one more option.
@@ -120,8 +116,13 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Library and Downloads: once scrolled down, search and filter showed twice at the top.
 - Opening the reader after visiting Filters and Favorites no longer fails in debug builds.
 - Screen readers name every switch, row and button, and read the reader's page as “Page N of M”.
-
 - On a short list the floating button (Download, Add…) folds all the way when scrolled to the end, instead of stopping with its label half faded.
+- Extension packages (`.honx`) zipped with `tar`, such as Windows' built-in one, install instead of being refused.
+- Linux with an NVIDIA card: sign-in and browser check windows were plain white. They draw now.
+- Linux and Windows: AVIF images (all of Atsumaru's covers and pages) show instead of staying blank.
+- Opening a long series no longer drops a frame on phones as often: its chapter list comes a frame after the page, while the page is still sliding in, and its rows are lighter.
+- Linux: WebKitGTK (sign-in windows, browser checks, hidden pages) runs in its own process, which quits 20 seconds after the last page closes, so its memory no longer stays in Hon until Hon quits. A crash there closes its pages instead of Hon.
+
 ### Internal
 - Extensions trust extra CAs given in `Extensions.trustedCertificates`: hon-extensions' checkup records the sites' answers through a local proxy and replays them offline (`tool/replay.sh`).
 - A checkup asked for in `checkup-request.json` can be recorded: with `record` (a proxy on 127.0.0.1 and its CA, from hon-extensions' `tool/device_checkup.sh --record`), the files it tries and their images go through that proxy for that run only, and passed browser checks and hidden-page results are sent to it, so sites behind Cloudflare replay offline.
@@ -140,3 +141,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Extension manifests can carry an `icon` (a data: link, at most 64 KB) and a `site` for Open site. The `repo` tool copies the icon into `index.json`, so a repo page shows them before you install.
 - `lib/ui/tokens.dart` holds the corner, motion and text scales; `test/ui_style_test.dart` checks the source against them and the wording rules, and `test/ui_audit_test.dart` opens every screen and menu in 8 layouts (desktop, Android, large text, iOS, tablet, App size 150 %) for overflow, cut labels, unnamed controls, touch targets, contrast and menu wording. `AUDIT_SHOTS=dir` saves screenshots.
 - `--dart-define=HON_FRAMES=true` logs each frame's build and raster time (`HONFRAME` in the log) for measuring on a device.
+- Linux: `HON_WEB_LOG=1` (or a file path) logs what each web page loads and which requests fail.
+- Desktop web pages over the `hon/web` channel: `linux/runner/web_pages.cc` (WebKitGTK through `dlopen`, loaded off the main thread on first need) and `windows/runner/web_pages.cpp` (WebView2 SDK pinned by hash, static loader, InPrivate profile per page). Hidden pages take the extension's cookies for the site (`Extensions.browserRun` gets them) and skip images, also on Android. `integration_test/web_pages_test.dart` drives the real runner (Linux under Xvfb; Windows in CI).
+- `packages/avif`: dav1d 1.5.5 and libavif 1.4.2 built from source (C only) on Linux and Windows, where Flutter has no AVIF decoder; `HonBinding` hands AVIF to it for every image provider.
+- `RowIconButton` (desktop.dart): an icon button for rows repeated down a list, a third of an `IconButton`'s widgets. `Gallery.key` and `seriesKey` are built once per gallery, and the chapter caches keep one entry per series instead of the last one only.

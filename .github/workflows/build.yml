@@ -76,6 +76,12 @@ jobs:
         working-directory: packages/extension_engine
         timeout-minutes: 10
         run: dart pub get && dart test --reporter expanded
+      - name: AVIF decoder tests (dav1d and libavif built with MSVC)
+        working-directory: packages/avif
+        timeout-minutes: 15
+        run: dart pub get && dart test --reporter expanded
+      - name: AVIF through Hon's image path
+        run: flutter test test/avif_images_test.dart --reporter expanded
 
   windows-update-test:
     if: github.ref == 'refs/heads/test-builds'

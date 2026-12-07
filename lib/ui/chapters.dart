@@ -38,15 +38,16 @@ LibraryItem? savedSeries(String key) {
   return app.library.items.where((s) => s.isSeries && s.chapters.any((c) => c.gallery.key == key)).firstOrNull;
 }
 
-({Gallery series, List<Chapter> chapters, int count, Library library, int generation, List<ChapterEntry> list})? _lastChapters;
+// Per series and per list, not only the last one: the library behind a series page asks about
+// every title on screen, so a single slot was always someone else's when the page opened.
+final _chapters = Expando<({List<Chapter> chapters, int count, Library library, int generation, List<ChapterEntry> list})>();
 
 /// Reading order: what the source lists (or listed when saved), then saved ones it doesn't list.
 /// Cached until the series or library changes: a series page asks several times per frame, and
 /// long series have thousands.
 List<ChapterEntry> chaptersOf(Gallery series) {
-  final last = _lastChapters, lib = app.library;
+  final last = _chapters[series], lib = app.library;
   if (last != null &&
-      identical(last.series, series) &&
       identical(last.chapters, series.chapters) &&
       last.count == series.chapters.length &&
       identical(last.library, lib) &&
@@ -54,19 +55,20 @@ List<ChapterEntry> chaptersOf(Gallery series) {
     return last.list;
   }
   final list = List<ChapterEntry>.unmodifiable(_chaptersOf(series));
-  _lastChapters = (series: series, chapters: series.chapters, count: series.chapters.length, library: lib, generation: lib.generation, list: list);
+  _chapters[series] = (chapters: series.chapters, count: series.chapters.length, library: lib, generation: lib.generation, list: list);
   return list;
 }
 
-({List<ChapterEntry> from, int settings, int history, List<ChapterEntry> list})? _lastShown;
+final _shown = Expando<({int settings, int history, List<ChapterEntry> list})>();
 
 /// [chaptersOf] through the chapter filter. The page, downloads and reading all use this.
 List<ChapterEntry> shownChapters(Gallery series) {
-  final all = chaptersOf(series), s = app.settings, h = app.history, last = _lastShown;
-  if (last != null && identical(last.from, all) && last.settings == s.generation && last.history == h.generation) return last.list;
+  final all = chaptersOf(series), s = app.settings, h = app.history, last = _shown[all];
+  if (last != null && last.settings == s.generation && last.history == h.generation) return last.list;
   final list = pickChapters(all, s.chapterFilterFor(series.key), (e) => e.chapter, isRead: finished, isSaved: (e) => e.item != null);
-  _lastShown = (from: all, settings: s.generation, history: h.generation, list: identical(list, all) ? all : List.unmodifiable(list));
-  return _lastShown!.list;
+  final shown = identical(list, all) ? all : List<ChapterEntry>.unmodifiable(list);
+  _shown[all] = (settings: s.generation, history: h.generation, list: shown);
+  return shown;
 }
 
 List<ChapterEntry> _chaptersOf(Gallery series) {
@@ -97,32 +99,32 @@ List<ChapterEntry> _chaptersOf(Gallery series) {
 
 /// Neither saved nor queued: what downloading the series again would fetch.
 int missingChapters(Gallery series) {
-  final list = shownChapters(series), dl = app.downloads, last = _lastMissing;
-  if (last != null && identical(last.list, list) && identical(last.downloads, dl) && last.generation == dl.generation) return last.n;
+  final list = shownChapters(series), dl = app.downloads, last = _missing[list];
+  if (last != null && identical(last.downloads, dl) && last.generation == dl.generation) return last.n;
   final busy = {
     for (final t in dl.tasks)
       if (t.status != DlStatus.failed && t.status != DlStatus.done) t.gallery.key,
   };
   final n = list.where((e) => e.item == null && !busy.contains(e.gallery.key)).length;
-  _lastMissing = (list: list, downloads: dl, generation: dl.generation, n: n);
+  _missing[list] = (downloads: dl, generation: dl.generation, n: n);
   return n;
 }
 
-({List<ChapterEntry> list, Downloads downloads, int generation, int n})? _lastMissing;
+final _missing = Expando<({Downloads downloads, int generation, int n})>();
 
 /// [continueAt] for the whole series, and whether anything was opened. Cached until chapters,
 /// history or sources change, since the series page asks on every rebuild.
 ({({ChapterEntry entry, int page})? at, bool started}) seriesProgress(Gallery series) {
-  final list = shownChapters(series), h = app.history, src = app.sources[series.source], last = _lastProgress;
-  if (last != null && identical(last.list, list) && identical(last.history, h) && last.generation == h.generation && identical(last.source, src)) {
+  final list = shownChapters(series), h = app.history, src = app.sources[series.source], last = _progress[list];
+  if (last != null && identical(last.history, h) && last.generation == h.generation && identical(last.source, src)) {
     return last.progress;
   }
   final progress = (at: continueAt(list), started: list.any((e) => h.entries.containsKey(e.gallery.key)));
-  _lastProgress = (list: list, history: h, generation: h.generation, source: src, progress: progress);
+  _progress[list] = (history: h, generation: h.generation, source: src, progress: progress);
   return progress;
 }
 
-({List<ChapterEntry> list, History history, int generation, Object? source, ({({ChapterEntry entry, int page})? at, bool started}) progress})? _lastProgress;
+final _progress = Expando<({History history, int generation, Object? source, ({({ChapterEntry entry, int page})? at, bool started}) progress})>();
 
 bool _notQueued(ChapterEntry e) {
   final t = app.downloads.taskFor(e.gallery);
@@ -412,7 +414,7 @@ class _ChapterRow extends StatelessWidget {
                 height: 48,
                 child: Icon(picked ? Icons.check_circle : Icons.radio_button_unchecked, color: picked ? p.s.primary : p.muted));
           } else if (e.item != null) {
-            trailing = IconButton(
+            trailing = RowIconButton(
                 tooltip: 'Saved',
                 icon: Icon(Icons.download_done, color: p.s.primary),
                 onPressed: () => showActions(context, [
@@ -420,7 +422,7 @@ class _ChapterRow extends StatelessWidget {
                       MenuAct('Delete from disk…', () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
                     ]));
           } else if (busy) {
-            trailing = IconButton(
+            trailing = RowIconButton(
                 tooltip: 'Cancel download',
                 icon: SizedBox(
                     width: 22,
@@ -430,7 +432,7 @@ class _ChapterRow extends StatelessWidget {
                         value: task.done == 0 || task.gallery.pages == 0 ? null : task.done / task.gallery.pages)),
                 onPressed: () => app.downloads.remove(task));
           } else if (src != null) {
-            trailing = IconButton(
+            trailing = RowIconButton(
                 tooltip: task?.status == DlStatus.failed ? 'Retry download: ${task!.error}' : 'Download',
                 icon: Icon(task?.status == DlStatus.failed ? Icons.replay : Icons.download_outlined),
                 onPressed: () {

@@ -31,7 +31,9 @@ class DetailScreen extends StatefulWidget {
 class _DetailScreenState extends State<DetailScreen> {
   /// Height of the floating buttons without the room below them, which changes as the shell's bar
   /// folds. The list's end room uses this so it keeps its length.
-  double _barHeight = 0;
+  /// Starts from the last page's, so the page isn't built twice on open just to learn it again.
+  static double _lastBarHeight = 0;
+  double _barHeight = _lastBarHeight;
   late Gallery g = widget.gallery;
   late LibraryItem? _given = widget.item;
   String? error;
@@ -386,7 +388,7 @@ class _DetailScreenState extends State<DetailScreen> {
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 792),
                         child: Measured((h) {
-                          if (h != _barHeight) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _barHeight = h) : null);
+                          if (h != _barHeight) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _barHeight = _lastBarHeight = h) : null);
                         }, Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: bar())),
                       ),
                     ),
@@ -590,7 +592,7 @@ class _DetailScreenState extends State<DetailScreen> {
                   left: padding.left + (center ? spare / 2 : 0), right: padding.right + (center ? spare / 2 : spare), bottom: padding.bottom + under),
               sliver: SliverMainAxisGroup(slivers: [
                 SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...head, ...infoTop])),
-                if (g.isSeries) ChapterList(g, selection: _sel),
+                if (g.isSeries) _NextFrame(ChapterList(g, selection: _sel)),
                 SliverList.list(children: infoBottom),
               ]),
             ),
@@ -644,6 +646,33 @@ class _DetailScreenState extends State<DetailScreen> {
       ),
     );
   }
+}
+
+/// [sliver] from the second frame on, a screen of space before. Opening a long series built
+/// the header and the first chapters in one frame, over a phone's budget; the page is still
+/// sliding in, so nobody sees the chapters come a frame later. The space keeps the page longer
+/// than the screen, as it will be, so nothing reacts to a short page meanwhile.
+class _NextFrame extends StatefulWidget {
+  final Widget sliver;
+  const _NextFrame(this.sliver);
+  @override
+  State<_NextFrame> createState() => _NextFrameState();
+}
+
+class _NextFrameState extends State<_NextFrame> {
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _ready = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _ready ? widget.sliver : SliverToBoxAdapter(child: SizedBox(height: MediaQuery.sizeOf(context).height));
 }
 
 /// "Continue: Chapter 12" on one line, or the verb over the chapter when that doesn't fit, so

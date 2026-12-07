@@ -93,7 +93,8 @@ class Gallery {
 
   /// Set when this is one chapter of series [id]: the other fields are the series', [pages] the
   /// chapter's.
-  String chapter, chapterTitle;
+  final String chapter;
+  String chapterTitle;
   double? chapterNumber;
 
   Gallery({
@@ -121,9 +122,10 @@ class Gallery {
         chapters = chapters ?? [];
 
   /// Chapters get their own key, so progress, downloads and the library keep them apart.
-  String get key => chapter.isEmpty ? '$source:$id' : '$source:$id#$chapter';
+  // Built once: a long series' page looks up hundreds of chapter keys several times per frame.
+  late final String key = chapter.isEmpty ? seriesKey : '$seriesKey#$chapter';
 
-  String get seriesKey => '$source:$id';
+  late final String seriesKey = '$source:$id';
   bool get isSeries => kind == 'series';
 
   /// Ready to read or download.

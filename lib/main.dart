@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'core/app.dart';
+import 'core/images.dart';
 import 'core/settings.dart' show options;
 import 'ui/checkup_screen.dart';
 import 'ui/desktop.dart';
@@ -17,7 +18,7 @@ import 'ui/web_login.dart';
 import 'ui/tokens.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+  HonBinding.ensureInitialized();
   // Frame times in the log, for measuring on a phone: --dart-define=HON_FRAMES=true
   if (const bool.fromEnvironment('HON_FRAMES')) {
     SchedulerBinding.instance.addTimingsCallback((l) {

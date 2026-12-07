@@ -1137,6 +1137,34 @@ Future<T?> showPanel<T>(BuildContext context, {required WidgetBuilder builder, d
   );
 }
 
+/// An [IconButton] for rows repeated down a list, at about a third of its widgets: a series page
+/// opening built one per chapter row and went over a phone's frame budget. Same 48 px target and
+/// name; the tooltip shows on hover only, as an IconButton's would on touch only by long-press.
+class RowIconButton extends StatelessWidget {
+  final Widget icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  const RowIconButton({super.key, required this.icon, required this.tooltip, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    final button = Semantics(
+      button: true,
+      label: tooltip,
+      excludeSemantics: true,
+      child: InkResponse(
+        onTap: onPressed,
+        radius: 22,
+        child: SizedBox.square(
+          dimension: 48,
+          child: Center(child: IconTheme.merge(data: IconThemeData(color: Palette(context).s.onSurfaceVariant, size: 24), child: icon)),
+        ),
+      ),
+    );
+    return isDesktop(context) ? Tooltip(message: tooltip, child: button) : button;
+  }
+}
+
 class MenuButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;

@@ -1134,7 +1134,7 @@ void main() {
         app.settings.set('detail.chapterOrder', 'oldest');
         await settle(t);
         expect(t.getTopLeft(find.text('Chapter 3')).dy, greaterThan(t.getTopLeft(find.text('Chapter 1')).dy));
-        expect(find.byTooltip('Download'), findsNWidgets(3));
+        expect(find.byWidgetPredicate((w) => w is RowIconButton && w.tooltip == 'Download'), findsNWidgets(3));
         expect(t.takeException(), isNull);
         // Opening a chapter records it in the history this page listens to.
         await t.tap(find.text('Chapter 3'));

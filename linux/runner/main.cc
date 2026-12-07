@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include "my_application.h"
+#include "web_pages.h"
 
 // Value of "ui.renderer" in the user's settings, "auto" if unset. Read here
 // because the display backend must be chosen before GTK starts.
@@ -70,6 +71,13 @@ int main(int argc, char** argv) {
   // NVIDIA (seen with 2.54 on an RTX 3060, X11 and Wayland). Those pages are
   // light, so they always draw the older way. Set before any thread starts.
   g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
+  // Hon started this copy to hold its web pages (web_helper.cc): --hon-web-helper <fd> <first id>.
+  if (argc == 4 && strcmp(argv[1], "--hon-web-helper") == 0) {
+    g_set_prgname(APPLICATION_ID);
+    choose_backend(renderer);
+    if (!gtk_init_check(nullptr, nullptr)) return 1;
+    return web_helper_main(atoi(argv[2]), g_ascii_strtoll(argv[3], nullptr, 10));
+  }
   // Sets the program name, which GTK copies into the window class.
   g_autoptr(MyApplication) app = my_application_new();
   choose_backend(renderer);

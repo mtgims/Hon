@@ -80,6 +80,11 @@ class Changelog {
     for (final (i, raw) in lines.indexed) {
       final n = i + 1, line = raw.trimRight();
       if (inComment) {
+        // Entries added after the guide's own "### Added" would never show.
+        final after = lines[i - 1].trim();
+        if (_itemRe.hasMatch(line.trimLeft()) && _groupRe.hasMatch(after)) {
+          problems.add('Line $n: a change inside the comment at the top is hidden; move it under ## [$unreleasedName]');
+        }
         if (line.contains('-->')) inComment = false;
         continue;
       }

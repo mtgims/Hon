@@ -89,6 +89,13 @@ Some paragraph.
       expect(Changelog.parse('## [1.0.0] - 2026-01-01\n$one').problems.join(), contains('Missing'));
     });
 
+    test('a change pasted into the guide comment is flagged', () {
+      String log(String guide) => Changelog.parse('<!--\n$guide\n-->\n## [Unreleased]\n### Added\n- x\n').problems.join('\n');
+      expect(log('    ### Added       something new\n    ### Fixed       a bug is gone\n\n- One line per change.'), isEmpty);
+      expect(log('    ### Added       something new\n- Something new.'), contains('inside the comment'));
+      expect(log('    ### Added       something new\n    - Something new.'), contains('inside the comment'));
+    });
+
     test('never throws on garbage', () {
       expect(Changelog.parse('').problems, isNotEmpty);
       expect(() => Changelog.parse('### Added\n- \n## [\n\u0000'), returnsNormally);

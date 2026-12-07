@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:extension_engine/extension_engine.dart';
 
+import '../core/images.dart';
 import '../core/query.dart';
 import '../sources/source.dart';
 import 'extension_source.dart';
@@ -76,7 +77,7 @@ typedef ImageFetch = Future<Uint8List> Function(Uri url);
 Future<void> _decodes(Uint8List bytes, String what) async {
   final ui.Codec codec;
   try {
-    codec = await ui.instantiateImageCodec(bytes);
+    codec = await decodeImageBuffer(await imageBuffer(bytes));
   } on Exception {
     throw Exception("$what doesn't decode on this device (${_kind(bytes)}, ${bytes.length} bytes)");
   }

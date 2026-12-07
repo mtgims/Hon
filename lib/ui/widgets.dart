@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/images.dart';
 import '../core/library.dart';
 import 'desktop.dart';
 import 'tokens.dart';
@@ -34,7 +35,7 @@ class AppImage extends ImageProvider<AppImage> {
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     try {
-      return await decode(await ui.ImmutableBuffer.fromUint8List(await app.images.get(key, url, fix: fix)));
+      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix)));
     } catch (_) {
       // Don't keep failures in memory, so retry works.
       Future.microtask(() => PaintingBinding.instance.imageCache.evict(this));
@@ -89,7 +90,7 @@ class BoxImage extends ImageProvider<BoxImageKey> {
 }
 
 ImageProvider pageImage(LocalPage page) => switch (page) {
-      FilePage(:final file) => FileImage(file),
+      FilePage(:final file) => AvifFileImage.wanted(file) ? AvifFileImage(file.path) : FileImage(file),
       ZipPage() => ZipPageImage(page),
     };
 
@@ -108,7 +109,7 @@ class ZipPageImage extends ImageProvider<ZipPage> {
   static Future<ui.Codec> _load(ZipPage key, ImageDecoderCallback decode) async {
     final bytes = await key.read();
     if (bytes.isEmpty) throw StateError('$key is empty');
-    return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+    return decode(await imageBuffer(bytes));
   }
 }
 

@@ -153,4 +153,57 @@ void main() {
     await ch.invokeMethod('close', {'id': a});
     await ch.invokeMethod('close', {'id': b});
   });
+
+  // WebKitGTK kept 100+ MB mapped in Hon until it quit. It lives in a helper process now.
+  testWidgets('Linux: WebKitGTK stays out of Hon, its process goes when idle and comes back', (t) async {
+    bool webkitInHon() => File('/proc/self/maps').readAsStringSync().contains('libwebkit');
+    List<int> helpers() => [
+          for (final d in Directory('/proc').listSync())
+            if (int.tryParse(d.uri.pathSegments.where((s) => s.isNotEmpty).last) case final pid?)
+              if (_helperOf(pid)) pid,
+        ];
+    final a = (await ch.invokeMethod<int>('open', {'url': '$base', 'hidden': true}))!;
+    expect(helpers(), hasLength(1));
+    expect(webkitInHon(), isFalse);
+    await ch.invokeMethod('close', {'id': a});
+    // Calls about a page the helper no longer has don't start a new one.
+    await expectLater(ch.invokeMethod('eval', {'id': a, 'js': '1'}), throwsA(isA<PlatformException>()));
+    final deadline = DateTime.now().add(const Duration(seconds: 40));
+    while (helpers().isNotEmpty && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+    expect(helpers(), isEmpty);
+    final got = await browserRun((url: base, html: null, expression: 'window.answer', timeout: const Duration(seconds: 10)));
+    expect(jsonDecode(got!), {'host': '127.0.0.1:${server.port}'});
+    expect(webkitInHon(), isFalse);
+  }, skip: !Platform.isLinux, timeout: const Timeout(Duration(minutes: 2)));
+
+  testWidgets('Linux: when the web page process dies, its pages close and the next one works', (t) async {
+    events.clear();
+    ch.setMethodCallHandler((c) async => events.add((c.method, c.arguments as Map)));
+    final a = (await ch.invokeMethod<int>('open', {'url': '$base', 'hidden': true}))!;
+    final helper = [
+      for (final d in Directory('/proc').listSync())
+        if (int.tryParse(d.path.split('/').last) case final p? when _helperOf(p)) p,
+    ].single;
+    Process.killPid(helper, ProcessSignal.sigkill);
+    final until = DateTime.now().add(const Duration(seconds: 5));
+    while (!events.any((e) => e.$1 == 'closed' && e.$2['id'] == a) && DateTime.now().isBefore(until)) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(events.where((e) => e.$1 == 'closed').map((e) => e.$2['id']), [a]);
+    await expectLater(ch.invokeMethod('eval', {'id': a, 'js': '1'}), throwsA(isA<PlatformException>()));
+    final got = await browserRun((url: base, html: null, expression: 'window.answer', timeout: const Duration(seconds: 10)));
+    expect(jsonDecode(got!), {'host': '127.0.0.1:${server.port}'});
+  }, skip: !Platform.isLinux);
+}
+
+bool _helperOf(int child) {
+  try {
+    final args = File('/proc/$child/cmdline').readAsStringSync().split('\x00');
+    final parent = RegExp(r'PPid:\s+(\d+)').firstMatch(File('/proc/$child/status').readAsStringSync())?.group(1);
+    return args.contains('--hon-web-helper') && parent == '$pid';
+  } on FileSystemException {
+    return false;
+  }
 }

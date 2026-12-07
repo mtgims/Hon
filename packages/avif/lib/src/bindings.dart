@@ -1,0 +1,17 @@
+@DefaultAsset('package:avif/src/bindings.dart')
+library;
+
+import 'dart:ffi';
+
+import 'package:ffi/ffi.dart';
+
+@Native<Int32 Function(Pointer<Uint8>, Size, Uint32, Int32, Pointer<Uint32>, Pointer<Uint32>, Pointer<Pointer<Uint8>>)>(
+    symbol: 'hon_avif_decode')
+external int honAvifDecode(Pointer<Uint8> data, int size, int maxPixels, int threads, Pointer<Uint32> width,
+    Pointer<Uint32> height, Pointer<Pointer<Uint8>> pixels);
+
+@Native<Void Function(Pointer<Uint8>)>(symbol: 'hon_avif_free')
+external void honAvifFree(Pointer<Uint8> pixels);
+
+@Native<Pointer<Utf8> Function(Int32)>(symbol: 'hon_avif_error')
+external Pointer<Utf8> honAvifError(int result);

@@ -97,7 +97,7 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->window_channel, window_method_call_cb, window, nullptr);
 
-  web_pages_register(fl_engine_get_binary_messenger(fl_view_get_engine(view)), window);
+  web_pages_register(fl_engine_get_binary_messenger(fl_view_get_engine(view)));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
