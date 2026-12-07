@@ -435,7 +435,9 @@ class _GalleryCardState extends State<GalleryCard> {
             child: Container(
               padding: const EdgeInsets.fromLTRB(8, 26, 8, 8),
               decoration: BoxDecoration(
-                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.black.withValues(alpha: .9)])),
+                  // Dark enough by the first line of a two-line title, on light covers too.
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: const [0, .5, 1],
+                      colors: [Colors.transparent, Colors.black.withValues(alpha: .7), Colors.black.withValues(alpha: .9)])),
               child: title(text.bodySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
             ),
           ),

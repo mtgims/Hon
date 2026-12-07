@@ -541,7 +541,9 @@ class _FabFoldState extends State<_FabFold> {
             _ => null,
           };
           if (m == null || m.axis != Axis.vertical) return false;
-          final v = ((m.pixels - m.minScrollExtent) / _FabFold.span).clamp(0.0, 1.0);
+          // A page that scrolls less than the span folds over what it has, so the label never rests half faded.
+          final span = math.min(_FabFold.span, m.maxScrollExtent - m.minScrollExtent);
+          final v = span <= 0 ? 0.0 : ((m.pixels - m.minScrollExtent) / span).clamp(0.0, 1.0);
           // Offset corrections happen during layout; follow after the frame.
           if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
             SchedulerBinding.instance.addPostFrameCallback((_) {

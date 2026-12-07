@@ -90,7 +90,7 @@ const options = <Opt>[
   Opt('nav.back', 'Appearance', 'Back button in a section', SType.choice, 'first', ui: 'touch',
       help: 'When there is nothing left to go back to',
       choices: {'first': 'Go to the first section', 'previous': 'Go to the previous section', 'exit': 'Leave the app'}),
-  Opt('grid.layout', 'Gallery grid', 'Layout', SType.choice, 'cover', choices: {
+  Opt('grid.layout', 'Gallery grid', 'Layout', SType.choice, 'overlay', choices: {
     'cover': 'Cover + title', 'overlay': 'Title over cover', 'bare': 'Cover only', 'list': 'Detailed list',
   }),
   Opt('grid.width', 'Gallery grid', 'Cover width', SType.slider, 170.0, min: 90, max: 420, divisions: 33),

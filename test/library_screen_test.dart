@@ -403,7 +403,7 @@ void main() {
     await close();
     expect(reading.display, 'list');
     expect(app.shelf.all.display, '');
-    expect(app.settings.s('grid.layout'), 'cover');
+    expect(app.settings.s('grid.layout'), 'overlay');
     await t.pumpWidget(const SizedBox());
   });
 

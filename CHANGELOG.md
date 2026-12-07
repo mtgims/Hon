@@ -98,6 +98,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - About, Gallery page and Filter behavior in Settings, and Save this search, have icons of their own instead of ones used elsewhere.
 - Phones and tablets: tag chips, Select all, the chapter filter button and the Browse search box are easier to tap; long labels (settings values, reader tools, the gallery page's buttons) take two lines instead of being cut.
 - With animations off (Settings › Appearance), sheets, dialogs, menus, page turns and scrolling to the top no longer animate either.
+- Covers show their title over the bottom of the cover by default (Settings › Gallery grid › Layout, or each list's Layout button, brings back the title under the cover). Titles over light covers are easier to read.
 
 ### Security
 - Extensions can only connect to the sites they list, and each extension's page shows them under **Connects to**.
@@ -120,6 +121,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Opening the reader after visiting Filters and Favorites no longer fails in debug builds.
 - Screen readers name every switch, row and button, and read the reader's page as “Page N of M”.
 
+- On a short list the floating button (Download, Add…) folds all the way when scrolled to the end, instead of stopping with its label half faded.
 ### Internal
 - `tool/build_release.sh` builds with `HON_UPDATES=true`, uses fixed file names (`hon-android-<abi>.apk`, `hon-linux-x64.tar.gz`, `.AppImage`, `hon-windows-x64.zip`, `-setup.exe`, `hon-ios.ipa`), refuses files under 8 MB, and writes `update.json` signed with `~/.config/hon/update-key.pem`, then checks it with `tool/update_manifest.dart verify`.
 - Windows and iOS are built by `.github/workflows/build.yml` on each `v*` tag (unsigned); `tool/build_release.sh --ci <artifacts>` checks them against the commit, scans them and signs them into the same `update.json`. The workflow also runs the Windows updater tests on real Windows.
