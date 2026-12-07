@@ -725,6 +725,7 @@ class FieldRow extends StatelessWidget {
 
   /// One of a list of choices, and whether it's the chosen one.
   final bool? selected;
+  final int? helpLines; // cut with … after these
   const FieldRow(
       {super.key,
       required this.title,
@@ -736,13 +737,14 @@ class FieldRow extends StatelessWidget {
       this.leading,
       this.onLongPress,
       this.onSecondaryTapUp,
-      this.selected});
+      this.selected,
+      this.helpLines});
 
   @override
   Widget build(BuildContext context) {
     Widget label = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
       Text(title, style: RowText.title(context)),
-      if (help.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(help, style: RowText.help(context))),
+      if (help.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(help, maxLines: helpLines, overflow: helpLines == null ? null : TextOverflow.ellipsis, style: RowText.help(context))),
     ]);
     if (leading != null) label = Row(children: [leading!, const SizedBox(width: 12), Flexible(child: label)]);
     final tappable = onTap != null || onLongPress != null;

@@ -304,7 +304,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           );
           return Pane(
             title: saved ? 'Downloads' : desk && c.id != Shelf.allId ? c.name : 'Library',
-            subtitle: total == 0
+            subtitle: total == 0 || !app.settings.b('lib.count')
                 ? null
                 : rows.length == total && (c.id == Shelf.allId || saved)
                     ? '$total ${total == 1 ? 'title' : 'titles'}'

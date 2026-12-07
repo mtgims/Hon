@@ -242,7 +242,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('All is always a tab, and + makes a category; counts on tabs when wanted', (t) async {
+  testWidgets('All is always a tab, and + makes a category; counts on tabs and the total when wanted', (t) async {
     await start(t);
     app.shelf.add(single('3', 'Gamma'));
     await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
@@ -265,6 +265,13 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('All  1'), findsOneWidget);
     expect(find.text('Later  0'), findsOneWidget);
+
+    await t.tap(find.text('All  1'));
+    await t.pumpAndSettle();
+    expect(find.text('1 title'), findsNothing); // the total only when wanted
+    app.settings.set('lib.count', true);
+    await t.pumpAndSettle();
+    expect(find.text('1 title'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 

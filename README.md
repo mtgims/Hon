@@ -182,7 +182,7 @@ Settings › Appearance › Interface switches between the desktop and touch lay
 
 ### Touch
 
-- Long-press a cover for its actions, or to select several (Settings › Gallery grid). Pinch to resize covers.
+- Long-press a cover for its actions, or to select several (Settings › Gallery grid).
 - Long-press a Home tab to edit, move or remove it. Tap the current section again to jump to the top.
 - In the reader, tap the sides to turn pages and the middle for the menu. Double-tap or pinch to zoom. Volume-button paging, rotation lock and keeping the screen on are in the reader's settings.
 

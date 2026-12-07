@@ -455,6 +455,14 @@ class _SearchScreenState extends State<SearchScreen> {
             leading: const Icon(Icons.search),
             title: Text('Search “$v”', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
             onTap: _go),
+        // Browse's search also finds the sources themselves.
+        if (tab.source == allSources)
+          for (final src in sortedSources().where((x) => x.name.toLowerCase().contains(v.toLowerCase())).take(3))
+            ListTile(
+              leading: sourceIcon(src, size: 28),
+              title: Text('Open ${src.name}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () => openSource(context, src),
+            ),
         for (final f in tips)
           ListTile(
             leading: Icon(Icons.sell_outlined, color: p.s.primary),

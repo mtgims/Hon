@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 
@@ -45,6 +46,7 @@ final _cats = <String, List<_Cat>>{
     _Cat('Gallery page', Icons.article_outlined, 'Cover, buttons and tags of one gallery'),
     _Cat('Reader', Icons.menu_book_outlined, 'Modes, fit, taps and mouse'),
     _Cat('Navigation', Icons.menu_open, 'Order and visibility of sections', NavPage.new),
+    _Cat('Browse', Icons.explore_outlined, 'Order of sources'),
     _Cat('Feeds', Icons.dynamic_feed_outlined, 'Lists and searches you keep', TabsPage.new),
     _Cat('Library', Icons.collections_bookmark_outlined, 'Categories and adding titles', LibraryPage.new),
     _Cat('Shortcuts', Icons.keyboard_outlined, 'Every key, rebindable', KeysPage.new, 'desktop'),
@@ -251,27 +253,39 @@ extension on OptTile {
           below: OptSlider(o),
         );
       case SType.choice:
-        // The choice sits where a control would, like a dropdown, so the title doesn't read as a link.
-        return row(
-          onTitleLine: true,
-          trailing: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .5),
-            child: Padding(
-              padding: const EdgeInsets.only(left: 12),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Flexible(
-                  child: Text(choicesOf(o)[s.s(k)] ?? s.s(k),
-                      textAlign: TextAlign.right, maxLines: 3, overflow: TextOverflow.ellipsis, style: text.bodyMedium),
-                ),
-                iosStyle(context) ? Icon(Icons.chevron_right, size: 20, color: p.muted) : Icon(Icons.arrow_drop_down, color: p.muted),
-              ]),
+        final label = choicesOf(o)[s.s(k)] ?? s.s(k);
+        final arrow = iosStyle(context) ? Icon(Icons.chevron_right, size: 20, color: p.muted) : Icon(Icons.arrow_drop_down, color: p.muted);
+        void pick() => showActions(context, [
+              MenuAct.header(o.title),
+              for (final e in choicesOf(o).entries) MenuAct(e.value, () => s.set(k, e.key), checked: s.s(k) == e.key),
+            ]);
+        return LayoutBuilder(builder: (context, box) {
+          double width(String t, TextStyle? st) =>
+              (TextPainter(text: TextSpan(text: t, style: st), textDirection: TextDirection.ltr, textScaler: MediaQuery.textScalerOf(context), maxLines: 1)
+                    ..layout())
+                  .width;
+          // Beside the title like a dropdown, taking up to half the row, while the title keeps room
+          // for a few words; else under it, so the title isn't squeezed to a word per line.
+          final room = box.maxWidth - 16 - 8 - (changed ? 48 : 0) - 12 - 24;
+          final valueRoom = math.min(width(label, text.bodyMedium), room / 2);
+          if (room - valueRoom < math.min(width(o.title, RowText.title(context)), 120)) {
+            return row(value: label, trailing: Padding(padding: const EdgeInsets.only(left: 8, right: 8), child: arrow), onTap: pick);
+          }
+          return row(
+            onTitleLine: true,
+            trailing: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: room / 2 + 36),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 12),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(child: Text(label, textAlign: TextAlign.right, maxLines: 3, overflow: TextOverflow.ellipsis, style: text.bodyMedium)),
+                  arrow,
+                ]),
+              ),
             ),
-          ),
-          onTap: () => showActions(context, [
-            MenuAct.header(o.title),
-            for (final e in choicesOf(o).entries) MenuAct(e.value, () => s.set(k, e.key), checked: s.s(k) == e.key),
-          ]),
-        );
+            onTap: pick,
+          );
+        });
       case SType.color:
         return row(
           value: '#${(s.i(k) & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}',
@@ -364,7 +378,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _ when k.startsWith('side.') => 'Sidebar',
           _ when k.startsWith('nav.') || k == 'ui.hideBars' => 'Navigation',
           _ when k.startsWith('theme.') || k.startsWith('ui.') => 'Look',
-          _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' || k == 'grid.pinch' => 'Badges and actions',
+          _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' => 'Badges and actions',
           _ when k.startsWith('grid.title') => 'Titles',
           _ when k.startsWith('grid.') => 'Layout',
           _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => 'Mouse and touch',

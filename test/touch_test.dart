@@ -363,7 +363,7 @@ void main() {
     });
   }
 
-  testWidgets('covers: long-press sheet, select several, back clears, pinch resizes', (t) async {
+  testWidgets('covers: long-press sheet, select several, back clears, pinch does nothing', (t) async {
     await start(t);
     await t.pumpWidget(MaterialApp(home: Scaffold(body: Feed((_) async => ResultPage([for (var i = 0; i < 12; i++) g(i)])))));
     await t.pumpAndSettle();
@@ -392,14 +392,7 @@ void main() {
 
     double width() => t.getSize(find.byType(GalleryCard).first).width;
     final two = width();
-    await pinch(t, const Offset(180, 400), 260, 190);
-    await t.pumpAndSettle();
-    expect(width(), lessThan(two * .8));
-    await pinch(t, const Offset(180, 400), 100, 140);
-    await t.pumpAndSettle();
-    expect(width(), closeTo(two, 1));
-    app.settings.set('grid.pinch', false);
-    await pinch(t, const Offset(180, 400), 260, 120);
+    await pinch(t, const Offset(180, 400), 260, 120); // no pinch to resize covers
     await t.pumpAndSettle();
     expect(width(), closeTo(two, 1));
     await t.pumpWidget(const SizedBox());

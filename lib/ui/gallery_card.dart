@@ -506,10 +506,6 @@ class GalleryGrid extends StatefulWidget {
 
 class _GalleryGridState extends State<GalleryGrid> {
   late final _own = ScrollController();
-  final _fingers = <int, Offset>{};
-  double _span = 0; // finger distance at the last column change
-  int _cols = 2;
-  double _inner = 0; // width the columns share
 
   ScrollController get _scroll => widget.controller ?? _own;
 
@@ -531,40 +527,6 @@ class _GalleryGridState extends State<GalleryGrid> {
     Motion.scroll(_scroll, 0);
   }
 
-  bool get _pinching => _fingers.length > 1;
-
-  double _distance() {
-    final l = _fingers.values.toList();
-    return (l[0] - l[1]).distance;
-  }
-
-  void _down(PointerDownEvent e) {
-    if (e.kind != PointerDeviceKind.touch || !app.settings.b('grid.pinch')) return;
-    _fingers[e.pointer] = e.position;
-    if (_fingers.length == 2) setState(() => _span = _distance());
-  }
-
-  void _up(PointerEvent e) {
-    final was = _pinching;
-    _fingers.remove(e.pointer);
-    if (was && !_pinching) setState(() {});
-  }
-
-  void _move(PointerMoveEvent e) {
-    if (!_fingers.containsKey(e.pointer)) return;
-    _fingers[e.pointer] = e.position;
-    if (!_pinching || _span <= 0 || GridLayout.of(context) == 'list') return;
-    final r = _distance() / _span;
-    final d = r > 1.28 ? -1 : r < .78 ? 1 : 0;
-    if (d == 0 || _cols + d < 1) return;
-    _span = _distance();
-    final gap = app.settings.d('grid.gap'), n = _cols + d;
-    final w = ((_inner - gap * (n - 1)) / n).clamp(90.0, 420.0);
-    if (((_inner + gap) / (w + gap)).round() == _cols) return; // at the limit
-    haptic();
-    app.settings.set('grid.width', w);
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = app.settings, gap = s.d('grid.gap') + (isDesktop(context) ? 4 : 0), w = s.d('grid.width');
@@ -572,10 +534,6 @@ class _GalleryGridState extends State<GalleryGrid> {
     final captions = layout == 'cover' ? captionHeight(context) : 0.0;
     final edge = isDesktop(context) ? 24.0 : gap.clamp(2.0, 32.0);
     return Listener(
-      onPointerDown: _down,
-      onPointerMove: _move,
-      onPointerUp: _up,
-      onPointerCancel: _up,
       onPointerSignal: (e) {
         if (e is PointerScrollEvent && HardwareKeyboard.instance.isControlPressed) {
           GestureBinding.instance.pointerSignalResolver.register(e, (_) => zoomGrid(e.scrollDelta.dy < 0 ? 1 : -1));
@@ -584,16 +542,14 @@ class _GalleryGridState extends State<GalleryGrid> {
       child: CustomScrollView(
         controller: _scroll,
         clipBehavior: widget.clip,
-        // Ctrl + wheel and pinch resize covers instead of scrolling.
-        physics: _pinching ? const NeverScrollableScrollPhysics() : const _NoCtrlScroll(),
+        // Ctrl + wheel resizes covers instead of scrolling.
+        physics: const _NoCtrlScroll(),
         slivers: [
           if (widget.header != null) SliverToBoxAdapter(child: widget.header),
           SliverPadding(
             padding: EdgeInsets.symmetric(horizontal: edge, vertical: isDesktop(context) ? 16 : edge),
             sliver: SliverWidthBuilder(builder: (c, width) {
               final cols = list ? (width / 720).floor().clamp(1, 6) : ((width + gap) / (w + gap)).round().clamp(1, 40);
-              _cols = cols;
-              _inner = width;
               final cell = (width - gap * (cols - 1)) / cols;
               return SliverGrid.builder(
                 gridDelegate: _CountedGrid(

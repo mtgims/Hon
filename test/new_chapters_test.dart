@@ -77,6 +77,11 @@ void main() {
       expect(find.text('Chapter 4'), findsOneWidget);
       expect(find.text('Chapter 3'), findsNothing);
       expect(find.text('2 new chapters'), findsOneWidget);
+      // The last check is the list's first line, not a subtitle that makes the title taller.
+      final checked = find.textContaining('Checked ');
+      expect(checked, findsOneWidget);
+      expect(find.descendant(of: find.byType(ListView), matching: checked), findsOneWidget);
+      expect(t.getTopLeft(checked).dy, lessThan(t.getTopLeft(find.text('Today')).dy));
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });

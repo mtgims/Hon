@@ -71,7 +71,8 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
             if (d != day) rows.add(day = d);
             rows.add((update: u, entry: e));
           }
-          final subtitle = run != null
+          // In the list, not under the title: Updates' title stays the height of every other page's.
+          final status = run != null
               ? 'Checking ${run.done} of ${run.total}…'
               : shelf.lastCheck == null
                   ? null
@@ -79,7 +80,6 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
           final p = Palette(context);
           return Pane(
             title: 'Updates',
-            subtitle: subtitle,
             actions: [
               run == null
                   ? BarAction(Icons.refresh, 'Check now', _check)
@@ -92,15 +92,19 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
                     ? EmptyState(
                         Icons.new_releases_outlined,
                         shelf.entries.values.any((e) => e.gallery.isSeries)
-                            ? 'No new chapters yet.\nSeries in your library are checked ${_every()}.'
+                            ? 'No new chapters yet.\nSeries in your library are checked ${_every()}.${status == null ? '' : '\n$status.'}'
                             : 'No series in your library yet.\nAdd series with the bookmark button on their page, and their new chapters show up here.',
                         action: run == null && shelf.entries.isNotEmpty ? FilledButton.tonal(onPressed: _check, child: const Text('Check now')) : null)
                     : ListView.builder(
                         padding: withBarRoom(context, EdgeInsets.symmetric(horizontal: isDesktop(context) ? 24 : 8, vertical: 8)),
-                        itemCount: rows.length,
-                        itemBuilder: (context, i) => switch (rows[i]) {
+                        itemCount: rows.length + (status == null ? 0 : 1),
+                        itemBuilder: (context, i) => switch (status == null ? rows[i] : i == 0 ? (status: status) : rows[i - 1]) {
+                          (status: final String t) => Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                              child: Text(t, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
+                            ),
                           final String d => Padding(
-                              padding: EdgeInsets.fromLTRB(12, i == 0 ? 4 : 18, 12, 6),
+                              padding: EdgeInsets.fromLTRB(12, i == 0 ? 4 : (i == 1 && status != null ? 10 : 18), 12, 6),
                               child: Text(d, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: p.muted, fontWeight: FontWeight.w700)),
                             ),
                           final ({ShelfUpdate update, ShelfEntry entry}) r => _UpdateRow(r.update, r.entry.gallery, key: ValueKey('${r.update.key}#${r.update.chapter.id}')),

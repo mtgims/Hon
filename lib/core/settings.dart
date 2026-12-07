@@ -5,6 +5,7 @@ import 'blacklist.dart';
 import 'query.dart';
 import 'store.dart';
 import 'update_manifest.dart' show defaultUpdateUrl;
+import 'user_agents.dart';
 import 'generation.dart';
 
 enum SType { toggle, slider, choice, text, color }
@@ -105,7 +106,6 @@ const options = <Opt>[
   Opt('grid.hover', 'Gallery grid', 'Quick buttons on mouse hover', SType.toggle, true, ui: 'desktop'),
   Opt('grid.longPress', 'Gallery grid', 'Long-press on a cover', SType.choice, 'menu', ui: 'touch',
       choices: {'menu': 'Show actions', 'select': 'Select several', 'read': 'Read', 'download': 'Download', 'none': 'Nothing'}),
-  Opt('grid.pinch', 'Gallery grid', 'Pinch to resize covers', SType.toggle, true, ui: 'touch'),
   Opt('grid.badgePages', 'Gallery grid', 'Show page count', SType.toggle, true),
   Opt('grid.badgeLang', 'Gallery grid', 'Show language', SType.toggle, true),
   Opt('grid.badgeSource', 'Gallery grid', 'Show source', SType.toggle, false),
@@ -165,6 +165,10 @@ const options = <Opt>[
   Opt('reader.orientation', 'Reader', 'Rotation', SType.choice, 'auto', ui: 'touch',
       choices: {'auto': 'Follow system', 'portrait': 'Portrait', 'landscape': 'Landscape'}),
   Opt('reader.autoSeconds', 'Reader', 'Auto-advance speed, seconds', SType.slider, 5.0, min: 1, max: 60, divisions: 59),
+  Opt('browse.sort', 'Browse', 'Sort sources by', SType.choice, 'name',
+      choices: {'name': 'Name', 'recent': 'Last opened', 'most': 'Most opened'}, help: 'Pinned sources stay first, in your order'),
+  Opt('browse.recent', 'Browse', 'Recently opened sources at the top', SType.slider, 3.0, min: 0, max: 10, divisions: 10,
+      help: 'How many; 0 leaves them in the list. Remembered only while Privacy › Keep reading history is on'),
   Opt('browse.feeds', 'Feeds', 'Where feeds go', SType.choice, 'section',
       choices: {'section': 'Their own section', 'tabs': 'Tabs in Browse'},
       help: 'Own section: add Feeds in Navigation, or leave it out to turn feeds off'),
@@ -185,6 +189,7 @@ const options = <Opt>[
   }, help: 'Series in categories that are checked (see each category). Only your library is checked'),
   Opt('upd.downloaded', 'Library', 'Check downloaded series too', SType.toggle, false,
       help: 'Downloaded series not in the library join All on the next check. Ones you removed keeping the files stay out'),
+  Opt('lib.count', 'Library', 'Show how many titles there are', SType.toggle, false, help: 'Under the title'),
   Opt('lib.tabCounts', 'Library', 'Show how many titles each tab holds', SType.toggle, false),
   Opt('lib.swipe', 'Library', 'Swipe between categories', SType.toggle, true, help: 'Touch interface', ui: 'touch'),
   Opt('lib.openOn', 'Library', 'Library opens on', SType.choice, 'last',
@@ -239,7 +244,12 @@ const options = <Opt>[
   Opt('net.autoPages', 'Network', 'Pages loaded without scrolling', SType.slider, 5.0, min: 1, max: 20, divisions: 19,
       help: 'Automatic loads stop here until you scroll, to save site requests'),
   Opt('net.proxy', 'Network', 'HTTP proxy', SType.text, '', help: 'host:port. Empty = system environment'),
-  Opt('net.ua', 'Network', 'User-Agent', SType.text, 'Hon/0.1'),
+  Opt('net.browser', 'Network', 'Browser Hon passes as', SType.choice, '',
+      choices: {...browserChoices, 'reroll': 'Another, at random'},
+      help: 'What sites are told Hon is (its User-Agent). Each install draws its own, so sites can’t block Hon by one name; '
+          'its version keeps up with that browser’s releases'),
+  Opt('net.ua', 'Network', 'User-Agent for downloads and repos', SType.text, '',
+      help: 'Empty = the browser above'),
   Opt('ext.updates', 'Extensions', 'Extension updates', SType.choice, 'auto', choices: {
     'auto': 'Install automatically',
     'notify': 'Only tell me',
@@ -247,7 +257,7 @@ const options = <Opt>[
   }, help: 'Hon looks at the repos you added when it starts and every few hours. Only the repo list is fetched; '
       'nothing about you is sent'),
   Opt('ext.ua', 'Network', 'User-Agent for extensions', SType.text, '',
-      help: "What extensions tell sites they are. Empty = a common browser's, which most sites expect"),
+      help: 'What extensions tell sites they are. Empty = the browser above'),
   Opt('ext.browserCheck', 'Network', 'Pass browser checks', SType.toggle, true,
       help: 'When a site asks to check the browser first (Cloudflare), Hon passes it in a page you don\'t see, '
           'and keeps that cookie for the extension. Off: such sites fail with an error'),
@@ -337,7 +347,8 @@ class Settings extends ChangeNotifier with Generation {
   Future<void> flush() async => _file?.flush();
 
   dynamic raw(String k) => _v[k];
-  bool isDefault(String k) => !_v.containsKey(k);
+  // The browser drawn for this install is its default: no reset arrow, and a reset goes back to it.
+  bool isDefault(String k) => k == 'net.browser' ? s(k) == _v['net.drawn'] : !_v.containsKey(k);
 
   Object _get(String k) {
     final d = _byKey[k]!.def, v = _v[k];
@@ -467,9 +478,49 @@ class Settings extends ChangeNotifier with Generation {
   String? get libraryTab => _v['lib.lastTab'] as String?;
   set libraryTab(String? id) => set('lib.lastTab', id);
 
+  /// What Hon tells sites it is, unless the user typed one.
+  String agentFor(String key) {
+    final typed = s(key).trim();
+    return typed.isNotEmpty ? typed : browserAgent(s('net.browser'));
+  }
+
+  /// Draws this install's browser on first start, and again when the user asks for another
+  /// (`reroll`). A reset goes back to the one drawn.
+  void ensureBrowser({String? before}) {
+    final now = s('net.browser');
+    if (browserChoices.containsKey(now)) {
+      _v['net.drawn'] ??= now; // drawn before Hon kept the draw apart
+      return;
+    }
+    final drawn = _v['net.drawn'] as String?;
+    if (_v['net.browser'] != 'reroll' && browserChoices.containsKey(drawn)) {
+      set('net.browser', drawn);
+      return;
+    }
+    final pick = pickBrowser(not: before ?? drawn);
+    _v['net.drawn'] = pick;
+    set('net.browser', pick);
+  }
+
   /// Pinned to the top of Browse › Sources, in order.
   List<String> get pinnedSources => [...?(_v['browse.pinned'] as List?)?.whereType<String>()];
   set pinnedSources(List<String> ids) => set('browse.pinned', ids.isEmpty ? null : ids);
+
+  /// Browse lists only sources in these languages (and those that name none). Empty: all.
+  List<String> get browseLanguages => [...?(_v['browse.languages'] as List?)?.whereType<String>()];
+  set browseLanguages(List<String> codes) => set('browse.languages', codes.isEmpty ? null : codes);
+
+  /// When each source was last opened, and how often: id → [epoch ms, count].
+  Map<String, ({DateTime last, int count})> get sourceUse => {
+        for (final MapEntry(:key, :value) in ((_v['browse.used'] as Map?) ?? const {}).entries)
+          if (key is String && value is List && value.length == 2 && value[0] is int && value[1] is int)
+            key: (last: DateTime.fromMillisecondsSinceEpoch(value[0] as int), count: value[1] as int),
+      };
+  void openedSource(String id) {
+    final m = {for (final MapEntry(:key, :value) in sourceUse.entries) key: [value.last.millisecondsSinceEpoch, value.count]};
+    m[id] = [DateTime.now().millisecondsSinceEpoch, (m[id]?[1] ?? 0) + 1];
+    set('browse.used', m);
+  }
 
   /// Adding to the library also adds to the account's favorites on these.
   Set<String> get mirrorFavorites => {...?(_v['lib.mirror'] as List?)?.whereType<String>()};

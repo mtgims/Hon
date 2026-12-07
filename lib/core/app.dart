@@ -244,6 +244,12 @@ class App {
 
     final settings = Settings(jf('settings.json'));
     await settings.load();
+    settings.ensureBrowser();
+    var browser = settings.s('net.browser');
+    settings.addListener(() {
+      settings.ensureBrowser(before: browser); // "Another, at random" or a reset
+      browser = settings.s('net.browser');
+    });
     final sec = secrets ?? Secrets();
     await sec.load();
     final net = Net();
@@ -252,7 +258,7 @@ class App {
       if (proxy != net.proxy) net.reset();
       net
         ..proxy = proxy
-        ..userAgent = settings.s('net.ua')
+        ..userAgent = settings.agentFor('net.ua')
         ..timeout = Duration(seconds: settings.i('net.timeout'));
     }
 
@@ -275,9 +281,9 @@ class App {
         storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
     await extensions.load();
     net.authHeaders = extensions.headersFor;
-    var extNet = (settings.s('ext.ua'), settings.s('net.proxy'));
+    var extNet = (settings.agentFor('ext.ua'), settings.s('net.proxy'));
     settings.addListener(() {
-      final now = (settings.s('ext.ua'), settings.s('net.proxy'));
+      final now = (settings.agentFor('ext.ua'), settings.s('net.proxy'));
       if (now == extNet) return;
       extNet = now;
       unawaited(extensions.reconfigure());

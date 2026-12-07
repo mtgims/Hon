@@ -147,10 +147,9 @@ class Extensions extends ChangeNotifier {
   String? proxyOverride;
 
   NetConfig get net {
-    final ua = settings.s('ext.ua').trim(), proxy = settings.s('net.proxy').trim();
-    const base = NetConfig();
+    final proxy = settings.s('net.proxy').trim();
     return NetConfig(
-        userAgent: ua.isEmpty ? base.userAgent : ua,
+        userAgent: settings.agentFor('ext.ua'),
         proxy: proxyOverride ?? (proxy.isEmpty ? null : proxy),
         trustedCertificates: trustedCertificates);
   }

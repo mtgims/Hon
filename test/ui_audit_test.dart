@@ -177,6 +177,15 @@ class Audit {
       final r = e.renderObject;
       if (r is! RenderParagraph || !r.attached || !r.hasSize) continue;
       final s = r.text.toPlainText();
+      // A label squeezed into a column a word wide: nothing is cut, but it reads one word per line.
+      final words = s.trim().split(RegExp(r'\s+')).length;
+      if (words >= 3) {
+        final lines = (TextPainter(text: r.text, textDirection: r.textDirection, textScaler: r.textScaler, maxLines: r.maxLines)
+              ..layout(maxWidth: r.size.width))
+            .computeLineMetrics()
+            .length;
+        if (lines >= 3 && words <= lines * 1.2) add('squeezed to a word per line: "$s"');
+      }
       if (!r.didExceedMaxLines || s.length > 32) continue;
       // Titles of galleries and of pages in the top bar may be cut; labels may not.
       if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is NavigationToolbar)).evaluate().isNotEmpty) {

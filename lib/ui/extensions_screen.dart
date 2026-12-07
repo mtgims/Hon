@@ -161,7 +161,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                     : last == null
                         ? 'Hon checks the repos you added'
                         : 'Checked ${timeAgo(last)}',
-                small: true,
+                // A big app size leaves no room for the title beside the button.
+                small: MediaQuery.sizeOf(context).width >= 360,
                 control: ext.checking
                     ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
                     : pending.isNotEmpty

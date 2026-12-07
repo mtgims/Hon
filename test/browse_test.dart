@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
@@ -6,6 +7,7 @@ import 'package:hon/core/settings.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/browse.dart';
+import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/shell.dart';
@@ -17,7 +19,8 @@ import 'favorites_test.dart' show start;
 class FeedSource extends Source {
   final String _id, _name;
   final bool favs;
-  FeedSource(this._id, this._name, {this.favs = false});
+  final List<String> langs;
+  FeedSource(this._id, this._name, {this.favs = false, this.langs = const ['en', 'ja']});
   final asked = <String>[];
   final texts = <String>[];
   @override
@@ -29,7 +32,7 @@ class FeedSource extends Source {
   @override
   bool get hasFavorites => favs;
   @override
-  List<String> get languages => const ['en', 'ja'];
+  List<String> get languages => langs;
   @override
   Map<String, String> get feeds => const {'popular': 'Popular'};
   @override
@@ -87,10 +90,19 @@ void main() {
       expect(find.text('Search all sources'), findsOneWidget);
       expect(find.text('My feed'), findsNothing, reason: 'feeds have their own section');
       expect(y('Alpha'), lessThan(y('Zeta')));
-      expect(find.text('English, Japanese · Signed in'), findsNWidgets(2));
+      expect(find.text('English +1'), findsNWidgets(2));
+      expect(find.byTooltip('Signed in'), findsNWidgets(2));
       expect(zeta.asked, isEmpty, reason: 'feeds load only when opened');
 
-      await t.tap(find.byTooltip('Pin to the top').last);
+      // Pin is in the row's menu, not a button on every row.
+      expect(find.byTooltip('Pin to the top'), findsNothing);
+      if (layout == 'desktop') {
+        await t.tap(find.text('Zeta'), buttons: kSecondaryButton);
+      } else {
+        await t.longPress(find.text('Zeta'));
+      }
+      await t.pumpAndSettle();
+      await t.tap(find.text('Pin to the top'));
       await t.pumpAndSettle();
       expect(app.settings.pinnedSources, ['z']);
       expect(find.text('Pinned'), findsOneWidget);
@@ -108,6 +120,103 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  for (final (layout, size, style) in const [
+    ('desktop', Size(1400, 860), 'auto'),
+    ('touch', Size(390, 844), 'material'),
+    ('touch', Size(390, 844), 'ios'),
+  ]) {
+    testWidgets('many sources stay compact: one line each, your languages, recent ones on top ($layout $style)', (t) async {
+      await start(t, layout: layout, size: size, style: style);
+      app.sources['md'] = FeedSource('md', 'ManyDex', langs: const ['en', 'ja', 'ko', 'zh', 'es', 'fr', 'de', 'pt-BR', 'ru', 'it', 'id', 'vi']);
+      app.sources['k'] = FeedSource('k', 'Korean Only', langs: const ['ko']);
+      app.sources['g'] = FeedSource('g', 'Galleries', langs: const []);
+      await t.pumpWidget(const MaterialApp(home: HomeScreen()));
+      await t.pumpAndSettle();
+      double y(String s) => t.getTopLeft(find.text(s)).dy;
+      double h(String s) => t.getSize(find.ancestor(of: find.text(s), matching: find.byType(FieldRow)).first).height;
+
+      expect(find.text('English +11'), findsOneWidget);
+      expect(h('ManyDex'), h('Korean Only'), reason: 'a dozen languages take no more room than one');
+      expect(languageName('pt-BR'), 'Portuguese (Brazil)');
+
+      await t.tap(find.text('All languages'));
+      await t.pumpAndSettle();
+      final korean = find.descendant(of: find.byType(Dialog), matching: find.text('Korean'));
+      await t.ensureVisible(korean);
+      await t.pumpAndSettle();
+      await t.tap(korean);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Done'));
+      await t.pumpAndSettle();
+      expect(app.settings.browseLanguages, ['ko']);
+      expect(find.text('English +11'), findsNothing);
+      expect(find.text('Korean +11'), findsOneWidget, reason: 'your language first');
+      expect(find.text('Galleries'), findsOneWidget, reason: 'a source naming no language stays');
+      app.settings.browseLanguages = ['en'];
+      await t.pumpAndSettle();
+      expect(find.text('Korean Only'), findsNothing);
+
+      app.settings.browseLanguages = [];
+      await t.tap(find.text('ManyDex'));
+      await t.pumpAndSettle();
+      Navigator.of(t.element(find.byType(SourceScreen))).pop();
+      await t.pumpAndSettle();
+      expect(app.settings.sourceUse['md']?.count, 1);
+      expect(find.text('Recent'), findsOneWidget);
+      expect(y('ManyDex'), lessThan(y('Galleries')));
+
+      app.settings.set('browse.recent', 0.0);
+      await t.pumpAndSettle();
+      expect(find.text('Recent'), findsNothing);
+      expect(y('Galleries'), lessThan(y('ManyDex')), reason: 'by name');
+      app.settings.set('browse.sort', 'most');
+      await t.pumpAndSettle();
+      expect(y('ManyDex'), lessThan(y('Galleries')));
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('opening sources is not remembered with history off', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.sources['z'] = FeedSource('z', 'Zeta');
+    app.settings.set('priv.history', false);
+    await t.pumpWidget(const MaterialApp(home: SourceScreen('z')));
+    await t.pumpAndSettle();
+    expect(app.settings.sourceUse, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Browse search finds sources by name (touch: a suggestion; desktop: the list narrows)', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.sources['z'] = FeedSource('z', 'Zeta');
+    app.sources['a'] = FeedSource('a', 'Alpha');
+    await t.pumpWidget(const MaterialApp(home: HomeScreen()));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Search all sources'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).first, 'zet');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Open Zeta'));
+    await t.pumpAndSettle();
+    expect(find.text('Zeta newest'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+
+    app.settings.set('ui.layout', 'desktop');
+    t.view.physicalSize = const Size(1400, 860);
+    await t.pumpWidget(const MaterialApp(home: HomeScreen()));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).first, 'alp');
+    await t.pumpAndSettle();
+    expect(find.text('Alpha'), findsOneWidget);
+    expect(find.text('Zeta'), findsNothing);
+    await t.enterText(find.byType(TextField).first, 'qqq');
+    await t.pumpAndSettle();
+    expect(find.textContaining('Press Enter to search all sources'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    expect(browseTyped.value, '', reason: 'cleared when Browse goes');
+  });
 
   testWidgets('where the Sources tab goes', (t) async {
     await start(t);
