@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-/// Just enough zip for extension packages: stored and deflated entries, no encryption,
-/// spanning or zip64. Reading checks sizes and CRCs, and stops inflating at the size the
-/// entry declared, so a small file can't unpack into gigabytes.
+/// Just enough zip for extension packages: stored and deflated, no encryption, spanning or zip64.
+/// Checks sizes and CRCs and stops inflating at the declared size, so a small file can't unpack
+/// into gigabytes.
 Map<String, Uint8List> readZip(Uint8List bytes, {int maxEntries = 2000, int maxTotal = 32 << 20}) {
   final d = ByteData.sublistView(bytes);
   // The end record is in the last 22 bytes plus a comment of up to 64 KB.
@@ -63,7 +63,7 @@ Map<String, Uint8List> readZip(Uint8List bytes, {int maxEntries = 2000, int maxT
 Uint8List _inflate(Uint8List raw, int size, String name) {
   final out = BytesBuilder(copy: false);
   final inflater = ZLibDecoder(raw: true).startChunkedConversion(_Capped(out, size));
-  // Small chunks keep what one step can produce small too.
+  // Small chunks keep each step's output small too.
   try {
     for (var i = 0; i < raw.length; i += 4096) {
       inflater.add(Uint8List.sublistView(raw, i, i + 4096 > raw.length ? raw.length : i + 4096));
@@ -95,8 +95,8 @@ class _Capped implements Sink<List<int>> {
   void close() {}
 }
 
-/// A zip of [files], deflated, in the order given, with a fixed timestamp so the same files
-/// always give the same bytes (and the same sha256 in a repo).
+/// Deflated, in the given order, with a fixed timestamp so the same files always give the same
+/// bytes (and the same sha256 in a repo).
 Uint8List writeZip(Map<String, Uint8List> files) {
   final body = BytesBuilder(copy: false), dir = BytesBuilder(copy: false);
   var count = 0;
@@ -106,7 +106,7 @@ Uint8List writeZip(Map<String, Uint8List> files) {
     final store = deflated.length >= data.length;
     final packed = store ? data : deflated;
     final crc = _crc32(data);
-    // 1980-01-01 00:00, the earliest a zip can say.
+    // 1980-01-01 00:00, the earliest a zip can store.
     const time = 0, date = 0x21;
     Uint8List header(int sig, int size) {
       final h = ByteData(size);
@@ -118,7 +118,7 @@ Uint8List writeZip(Map<String, Uint8List> files) {
     final l = header(0x04034b50, 30);
     ByteData.sublistView(l)
       ..setUint16(4, 20, Endian.little)
-      ..setUint16(6, 0x800, Endian.little) // names are UTF-8
+      ..setUint16(6, 0x800, Endian.little) // UTF-8 names
       ..setUint16(8, store ? 0 : 8, Endian.little)
       ..setUint16(10, time, Endian.little)
       ..setUint16(12, date, Endian.little)

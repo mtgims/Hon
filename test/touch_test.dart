@@ -232,8 +232,8 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  // Android's back swipe went to every navigator's top page: the series' page under the reader
-  // went back with it, and the owner landed on the library.
+  // Android's back swipe went to every navigator's top page, so the series' page under the reader
+  // went back with it and you landed in the library.
   testWidgets("back swipe from a chapter's reader opened in the library returns to the series' page", (t) async {
     await start(t);
     app.settings.set('theme.animations', true); // predictive back needs the page transitions

@@ -7,7 +7,7 @@ const _reserved = {
   'com8', 'com9', 'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'
 };
 
-/// Makes one path segment valid on every supported OS.
+/// Valid as one path segment on every supported OS.
 String safeSegment(String s, {int maxBytes = 180}) {
   s = s
       .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f\x7f]'), '_')
@@ -23,8 +23,7 @@ String safeSegment(String s, {int maxBytes = 180}) {
   return s;
 }
 
-/// Expands a user template. `/` in the template makes subfolders; `/` inside
-/// a value never does.
+/// `/` in the template makes subfolders; `/` inside a value never does.
 List<String> expandFolder(String template, Gallery g) {
   String first(String ns, String d) => g.tagsIn(ns).firstOrNull ?? d;
   final vars = {
@@ -48,8 +47,8 @@ List<String> expandFolder(String template, Gallery g) {
   return segs.isEmpty ? [safeSegment('${g.source} ${g.shortId}')] : segs;
 }
 
-/// Expands one segment. When it is too long and ends in an id, the title part
-/// is shortened instead, so two galleries never collapse into one folder.
+/// When too long and ending in an id, the title part is shortened instead, so two galleries
+/// never end up in one folder.
 String _segment(String raw, Map<String, String> vars) {
   String expand(Map<String, String> v) => raw.replaceAllMapped(
       RegExp(r'\{(\w+)\}'), (m) => v[m.group(1)]?.replaceAll('/', '_') ?? m.group(0)!);
@@ -67,8 +66,7 @@ String _segment(String raw, Map<String, String> vars) {
   return safeSegment(expand(v));
 }
 
-/// A chapter's folder inside its series folder. [index] numbers chapters the source gave no
-/// number.
+/// [index] numbers chapters the source gave no number.
 String expandChapter(String template, Gallery chapter, int index) {
   final n = chapter.chapterNumber;
   final whole = n == null ? '${index + 1}' : '${n.truncate()}';
@@ -80,7 +78,7 @@ String expandChapter(String template, Gallery chapter, int index) {
   return safeSegment(out);
 }
 
-/// {page} is always present so files of one gallery cannot overwrite each other.
+/// {page} is always there so a gallery's files can't overwrite each other.
 String expandFile(String template, Gallery g, int index) {
   final w = '${g.pages}'.length.clamp(3, 6);
   final t = template.contains('{page}') ? template : '$template{page}';

@@ -1,15 +1,15 @@
 import 'models.dart';
 import 'settings.dart';
 
-/// Which of a series' chapters to show, download and read through. Set per series from its
-/// chapter list; series without their own use the defaults in Settings › Gallery page.
+/// Which chapters of a series to show, download and read through. Set per series; the rest use
+/// the defaults in Settings › Gallery page.
 class ChapterFilter {
-  final Set<String> languages; // shown; empty = every language
+  final Set<String> languages; // shown; empty = all
   final Set<String> hiddenGroups; // Chapter.groups joined with ', '; '' = chapters with none
   final String read; // all, unread, read
   final String saved; // all, saved, missing
   final bool onePerNumber;
-  final Set<String> preferred; // groups that win when several have the same chapter
+  final Set<String> preferred; // win when several groups have the same chapter
 
   const ChapterFilter({
     this.languages = const {},
@@ -20,7 +20,7 @@ class ChapterFilter {
     this.preferred = const {},
   });
 
-  /// Whether it hides anything.
+  /// Hides anything.
   bool get active => languages.isNotEmpty || hiddenGroups.isNotEmpty || read != 'all' || saved != 'all' || onePerNumber;
 
   ChapterFilter copyWith({Set<String>? languages, Set<String>? hiddenGroups, String? read, String? saved, bool? onePerNumber, Set<String>? preferred}) =>
@@ -60,14 +60,13 @@ class ChapterFilter {
   static String _json(ChapterFilter f) => f.toJson().toString();
 }
 
-/// How a chapter's groups read in lists and in [ChapterFilter.hiddenGroups].
+/// As shown in lists and stored in [ChapterFilter.hiddenGroups].
 String groupKey(Chapter c) => c.groups.join(', ');
 
 /// "en, es pt-br" → {en, es, pt-br}.
 Set<String> parseLanguages(String s) => {for (final l in s.toLowerCase().split(RegExp(r'[\s,;]+'))) if (l.isNotEmpty) l};
 
 extension ChapterFilters on Settings {
-  /// What series without their own filter get.
   ChapterFilter get defaultChapterFilter =>
       ChapterFilter(languages: parseLanguages(s('chapters.languages')), onePerNumber: b('chapters.onePerNumber'));
 
@@ -92,11 +91,9 @@ extension ChapterFilters on Settings {
   }
 }
 
-/// The items of [all] that [f] lets through, in their order. Chapters whose language the site
-/// didn't give are kept whatever the languages: nothing says they're in another one.
-///
-/// One per number keeps, for each chapter number: a preferred group's, then a saved one, then
-/// the group with most chapters left, then the newest.
+/// Keeps order. Chapters without a language are kept whatever the languages: nothing says
+/// they're in another one. One per number keeps a preferred group's, then a saved one, then the
+/// group with the most chapters left, then the newest.
 List<T> pickChapters<T>(List<T> all, ChapterFilter f, Chapter Function(T) chapter,
     {required bool Function(T) isRead, required bool Function(T) isSaved}) {
   if (!f.active) return all;

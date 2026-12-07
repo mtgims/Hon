@@ -485,9 +485,8 @@ void OnCall(const flutter::MethodCall<EncodableValue>& call,
     page->web->Reload();
     result->Success();
   } else if (name == "notice") {
-    // WebView2 shows its own error pages; a notice (such as a site that doesn't answer)
-    // goes in the window's title.
-    // What the page is for stays in Hon's page; what went wrong goes in the title too.
+    // WebView2 shows its own error pages. Warnings go in the window title; the guide text stays
+    // in Hon's page.
     bool has_text;
     std::string text = StringArg(args, "text", &has_text);
     bool warning = has_text && BoolArg(args, "warning");

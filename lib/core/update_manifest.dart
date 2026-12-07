@@ -1,5 +1,5 @@
-/// update.json and its signature. No Flutter imports: tool/update_manifest.dart
-/// checks releases with this same code.
+/// update.json and its signature. No Flutter imports: tool/update_manifest.dart checks releases
+/// with the same code.
 library;
 
 import 'dart:convert';
@@ -11,13 +11,11 @@ import 'package:extension_engine/ed25519.dart';
 const defaultUpdateUrl = 'https://github.com/mtgims/hon/releases/latest/download/';
 const releasesPage = 'https://github.com/mtgims/hon/releases';
 
-/// Public halves of the keys that may sign updates (raw 32-byte Ed25519,
-/// base64). To change keys, ship a release signed with the old key that
-/// lists the new one here, and keep both until everyone has it.
+/// Raw 32-byte Ed25519 public keys, base64. To change keys, ship a release signed with the old
+/// key that lists the new one, and keep both until everyone has it.
 const trustedUpdateKeys = ['79d/jHvAZHm9Xtbyq69AhcbWpMrlGDIYX+OEtnzthMI='];
 
-/// Installed copies look for exactly these names under
-/// releases/latest/download/. Never rename them.
+/// Installed copies look for exactly these names under releases/latest/download/. Never rename.
 abstract final class ReleaseFiles {
   static const linuxTar = 'hon-linux-x64.tar.gz';
   static const appImage = 'hon-linux-x64.AppImage';
@@ -55,7 +53,7 @@ class UpdateManifest {
 
   Release get release => Release(version, date, changes);
 
-  /// Checks [sig] (base64) against [keys] before reading anything in [json].
+  /// Checks [sig] (base64) against [keys] before reading [json].
   static UpdateManifest verify(List<int> json, String sig, List<String> keys) {
     final List<int> s;
     try {

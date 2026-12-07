@@ -14,8 +14,7 @@ import 'generation.dart';
 const imageExts = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'};
 bool isImage(String path) => imageExts.contains(p.extension(path).toLowerCase());
 
-/// A series folder's cover image (cover.jpg, cover.png...), not a page.
-/// Android's media scanner skips a folder holding `.nomedia`, and everything under it.
+/// Android's media scanner skips folders with a `.nomedia` file, and everything under them.
 Future<void> markNoMedia(String root, bool on) async {
   final f = File(p.join(root, '.nomedia'));
   try {
@@ -25,7 +24,7 @@ Future<void> markNoMedia(String root, bool on) async {
       await f.delete();
     }
   } on FileSystemException {
-    // A library folder Hon can't write to: gallery apps may list it.
+    // Can't write there, so gallery apps may list it.
   }
 }
 
@@ -39,7 +38,7 @@ class LibraryItem {
   final File? art; // a series' own cover, saved in its folder
 
 
-  /// A series' saved chapters, in reading order; empty for anything else.
+  /// A series' saved chapters in reading order; empty otherwise.
   final List<LibraryItem> chapters;
   LibraryItem(this.gallery, this.path, this.added, {this.first, this.art, this.chapters = const []});
   bool get isArchive => FileSystemEntity.isFileSync(path);
@@ -47,8 +46,7 @@ class LibraryItem {
   bool get managed => gallery.source != 'local';
 }
 
-/// A page read where it lies: a file in a folder, or an entry inside a CBZ.
-/// Nothing is unpacked or copied.
+/// A page read in place: a file in a folder or an entry in a CBZ. Nothing is unpacked or copied.
 sealed class LocalPage {
   const LocalPage();
   Future<Uint8List> read();
@@ -61,7 +59,7 @@ final class FilePage extends LocalPage {
   Future<Uint8List> read() => file.readAsBytes();
 }
 
-/// An image inside a zip, located from the central directory.
+/// Located from the central directory.
 @immutable
 final class ZipPage extends LocalPage {
   final String archive, name;
@@ -85,8 +83,8 @@ final class ZipPage extends LocalPage {
   String toString() => '$archive#$name';
 }
 
-/// The library *is* the folder on disk. Anything readable dropped into it
-/// (image folders, CBZ, ZIP) shows up; nothing is locked in a database.
+/// The library is the folder on disk. Anything readable dropped in (image folders, CBZ, ZIP)
+/// shows up; there's no database.
 class Library extends ChangeNotifier with Generation {
   final String Function() root;
   Library(this.root);
@@ -98,8 +96,8 @@ class Library extends ChangeNotifier with Generation {
   Future<void>? _running;
   bool _again = false;
 
-  /// Coalesces calls; a call made during a scan triggers one more pass, and
-  /// every caller's future completes after its files were seen.
+  /// Calls are coalesced. A call during a scan triggers one more pass, and each caller's future
+  /// completes once its files were seen.
   Future<void> scan() {
     if (_running != null) {
       _again = true;
@@ -165,7 +163,6 @@ class Library extends ChangeNotifier with Generation {
     }
   }
 
-  /// The series a folder's info.json describes, if it is one.
   Future<Gallery?> _seriesInfo(List<FileSystemEntity> entries) async {
     final info = entries.whereType<File>().where((e) => p.basename(e.path) == 'info.json').firstOrNull;
     if (info == null || entries.any((e) => e is File && isImage(e.path) && !isSeriesArt(e.path))) return null;
@@ -177,12 +174,12 @@ class Library extends ChangeNotifier with Generation {
     }
   }
 
-  /// A series folder: each image folder or archive inside it is a chapter.
+  /// Each image folder or archive inside is a chapter.
   Future<LibraryItem> _series(Directory d, Gallery g, List<FileSystemEntity> entries) async {
     final chapters = <LibraryItem>[];
     for (final e in entries) {
       if (e is Directory) {
-        // Chapters are one level down; anything deeper is ignored, as is a chapter still downloading.
+        // Chapters are one level down. Anything deeper is ignored, as are chapters still downloading.
         final inside = await e.list(followLinks: false).toList().catchError((Object _) => <FileSystemEntity>[]);
         if (inside.any((x) => p.basename(x.path) == '.incomplete')) continue;
         final images = inside.where((x) => x is File && isImage(x.path)).length;
@@ -192,7 +189,7 @@ class Library extends ChangeNotifier with Generation {
       }
     }
     sortChapters(chapters, g);
-    // By its chapters: saving the cover later must not make it look newly added.
+    // Dated by its chapters, so saving the cover later doesn't make it look newly added.
     var added = chapters.isEmpty ? (await d.stat()).modified : chapters.first.added;
     for (final c in chapters) {
       if (c.added.isAfter(added)) added = c.added;
@@ -214,9 +211,8 @@ class Library extends ChangeNotifier with Generation {
     return LibraryItem(g, path, (await e.stat()).modified, first: first);
   }
 
-  /// A CBZ is one file: its details are the info.json inside, so it can be moved alone.
-  // What each archive held when it was last read, so a scan (one after every finished
-  // download) only opens archives that changed.
+  // What each archive held when last read, so a scan (one after every download) only opens
+  // archives that changed.
   final _summaries = <String, ({int size, DateTime modified, ArchiveSummary? sum})>{};
 
   Future<LibraryItem> _archive(File f) async {
@@ -230,7 +226,7 @@ class Library extends ChangeNotifier with Generation {
     try {
       sum = await _inIsolate(archiveSummary, src);
     } on Object {
-      sum = null; // unreadable archive: still listed, by its name
+      sum = null; // unreadable: still listed, by name
     }
     _summaries[src] = (size: stat.size, modified: stat.modified, sum: sum);
     return _fromSummary(f, sum, stat.modified);
@@ -255,8 +251,8 @@ class Library extends ChangeNotifier with Generation {
     return _item(src, File('$src.json'), p.basenameWithoutExtension(src), 0, f, first: sum?.first);
   }
 
-  /// Older versions wrote copies beside each CBZ: name.cbz.json (the same details as the
-  /// info.json inside) and name.cbz.cover (page 1). Only removed when they are exactly that.
+  /// Older versions wrote name.cbz.json and name.cbz.cover beside each CBZ. Only removed when
+  /// they match the archive exactly.
   Future<void> _tidy(String src, Gallery inside, ZipPage? first) async {
     try {
       final json = File('$src.json');
@@ -275,7 +271,7 @@ class Library extends ChangeNotifier with Generation {
     }
   }
 
-  /// Pages in reading order, read in place: an archive's are entries of the zip.
+  /// In reading order, read in place.
   Future<List<LocalPage>> pages(LibraryItem it) async {
     if (it.isSeries) return const [];
     if (it.isArchive) return _inIsolate(archivePages, it.path);
@@ -285,8 +281,8 @@ class Library extends ChangeNotifier with Generation {
     return [for (final f in files) FilePage(f)];
   }
 
-  /// Page 1. For an archive it was found while scanning, so nothing is opened again.
-  /// A series shows its own cover, or else its first saved chapter's.
+  /// An archive's page 1 was found while scanning, so nothing is opened again. A series uses its
+  /// own cover, else its first chapter's.
   Future<LocalPage?> cover(LibraryItem it) async {
     if (it.art case final art?) return FilePage(art);
     if (it.isSeries) return it.chapters.isEmpty ? null : cover(it.chapters.first);
@@ -296,7 +292,7 @@ class Library extends ChangeNotifier with Generation {
     return it.first;
   }
 
-  /// Saves [bytes] as the cover of the series in [folder], unless it has one. Returns whether it wrote it.
+  /// Unless it already has one. Returns whether it wrote it.
   Future<bool> saveArt(String folder, List<int> bytes, String url) async {
     final ext = imageExt(bytes, url);
     if (ext.isEmpty) return false;
@@ -313,7 +309,7 @@ class Library extends ChangeNotifier with Generation {
 
   Future<void> delete(LibraryItem it) async {
     final parent = items.where((s) => s.chapters.contains(it)).firstOrNull;
-    // The last chapter takes its series with it.
+    // Deleting the last chapter deletes the series.
     if (parent != null && parent.chapters.length == 1) return delete(parent);
     await _deleteFiles(it);
     parent?.chapters.remove(it);
@@ -339,8 +335,7 @@ class Library extends ChangeNotifier with Generation {
         if (await File(f).exists()) await File(f).delete();
       }
     } else {
-      // Only the pages and our metadata, so unrelated files or galleries
-      // nested in the same folder survive.
+      // Only pages and our metadata, so unrelated files or galleries nested in the folder survive.
       await for (final e in Directory(it.path).list(followLinks: false)) {
         if (e is File && (isImage(e.path) || p.basename(e.path) == 'info.json')) {
           await e.delete();
@@ -350,21 +345,20 @@ class Library extends ChangeNotifier with Generation {
     }
   }
 
-  /// Older versions unpacked every opened archive into the cache and copied its cover
-  /// out; pages are read from inside the archive now.
+  /// Older versions unpacked opened archives into the cache; pages are read from the archive now.
   static Future<void> dropOldCaches(String cacheDir) async {
     for (final d in ['unpacked', 'covers']) {
       try {
         await Directory(p.join(cacheDir, d)).delete(recursive: true);
       } on FileSystemException {
-        // Not there, or busy: nothing reads it any more.
+        // Missing or busy; nothing reads it any more.
       }
     }
   }
 }
 
-/// Reading order: the chapters [series] lists, by number when each of them has one, else in
-/// its order; then the ones it doesn't list (added by hand), by name.
+/// The chapters [series] lists, by number when all have one, else in its order; then the ones
+/// it doesn't list (added by hand), by name.
 void sortChapters(List<LibraryItem> chapters, Gallery series) {
   final order = {for (final (i, c) in series.chapters.indexed) c.id: i};
   bool listed(LibraryItem c) => order.containsKey(c.gallery.chapter);
@@ -377,18 +371,17 @@ void sortChapters(List<LibraryItem> chapters, Gallery series) {
   });
 }
 
-// Top level, so the closure sent to the isolate can't pick up the Library.
+// Top level, so the closure sent to the isolate can't capture the Library.
 Future<T> _inIsolate<T>(T Function(String) f, String arg) => Isolate.run(() => f(arg));
 
 typedef ArchiveSummary = ({String? info, ZipPage? first});
 
-/// The info.json at the top of a CBZ, if it has one, and its first page.
 ArchiveSummary archiveSummary(String src) {
   final (pages, info) = _index(src, info: true);
   return (info: info, first: pages.firstOrNull);
 }
 
-/// A CBZ's images in reading order, from its central directory.
+/// Reading order, from the central directory.
 List<ZipPage> archivePages(String src) => _index(src).$1;
 
 (List<ZipPage>, String?) _index(String src, {bool info = false}) {
@@ -420,11 +413,10 @@ List<ZipPage> archivePages(String src) => _index(src).$1;
   return (pages, json == null ? null : utf8.decode(readZipPage(json)));
 }
 
-/// Pages bigger than this are refused rather than inflated.
+/// Bigger pages are refused rather than inflated.
 const maxPageBytes = 256 * 1024 * 1024;
 
-/// Reads one entry: stored and deflated ones directly, anything else through the
-/// archive package.
+/// Stored and deflated entries directly, anything else through the archive package.
 Uint8List readZipPage(ZipPage z) {
   if (z.flags & 1 != 0) throw const FormatException('This page is encrypted');
   if (z.size > maxPageBytes) throw const FormatException('This page is too large');

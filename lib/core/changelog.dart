@@ -1,9 +1,9 @@
-/// CHANGELOG.md in keepachangelog.com format. No Flutter imports here:
-/// tool/changelog.dart runs this with plain `dart`.
+/// CHANGELOG.md in keepachangelog.com format. No Flutter imports: tool/changelog.dart runs this
+/// with plain `dart`.
 library;
 
-/// Display order and the labels users see. `Internal` is our addition:
-/// developer notes, hidden in the app unless turned on.
+/// Display order and labels. `Internal` is ours: developer notes, hidden in the app unless
+/// turned on.
 const changeKinds = <String, String>{
   'Added': 'New',
   'Changed': 'Changed',
@@ -44,7 +44,7 @@ final _linkDefRe = RegExp(r'^\[[^\]]+\]: \S');
 
 bool isVersion(String v) => _versionRe.hasMatch(v);
 
-/// Compares `1.2.0`, `1.10.0` and `1.2.0-beta.1` the way semver does.
+/// Semver order: `1.2.0` < `1.10.0`, `1.2.0-beta.1` < `1.2.0`.
 int compareVersions(String a, String b) {
   List<String> split(String v) => v.split('-').first.split('.');
   final x = split(a), y = split(b);
@@ -62,7 +62,7 @@ class Changelog {
   final List<String> problems;
   Changelog(this.releases, [this.problems = const []]);
 
-  /// Never throws: anything it cannot read is listed in [problems].
+  /// Never throws; anything unreadable goes in [problems].
   factory Changelog.parse(String text) {
     final releases = <Release>[];
     final problems = <String>[];
@@ -180,14 +180,14 @@ class Changelog {
 
   Release? operator [](String version) => releases.where((r) => r.version == version).firstOrNull;
 
-  /// Releases after [after] (exclusive) up to [upTo] (inclusive), newest first.
+  /// After [after] (exclusive) up to [upTo] (inclusive), newest first.
   List<Release> between(String after, String upTo) => [
         for (final r in published)
           if (isVersion(r.version) && compareVersions(r.version, after) > 0 && compareVersions(r.version, upTo) <= 0) r
       ];
 }
 
-/// Markdown body of one release, for a release page or store listing.
+/// Markdown, for a release page or store listing.
 String releaseNotes(Release r, {bool internal = false}) {
   final b = StringBuffer();
   for (final g in r.groups) {
@@ -201,10 +201,9 @@ String releaseNotes(Release r, {bool internal = false}) {
   return b.toString();
 }
 
-/// Moves the Unreleased entries under a new `## [version] - date` heading
-/// and leaves an empty Unreleased block above it. Throws [FormatException]
-/// when the file has problems, nothing is unreleased, or the version is not
-/// newer than the last release.
+/// Moves the Unreleased entries under a new `## [version] - date` heading and leaves an empty
+/// Unreleased block above. Throws [FormatException] if the file has problems, nothing is
+/// unreleased, or [version] isn't newer than the last release.
 String cutRelease(String text, String version, DateTime date) {
   final log = Changelog.parse(text);
   if (log.problems.isNotEmpty) throw FormatException('Fix CHANGELOG.md first:\n${log.problems.join('\n')}');
@@ -222,8 +221,7 @@ String cutRelease(String text, String version, DateTime date) {
   return text.replaceFirst(heading, '## [$unreleasedName]$nl$nl## [$version] - $day');
 }
 
-/// Sets `version: x.y.z+n` in pubspec.yaml to [version] with the build number
-/// raised by one (Android needs it to grow with every release).
+/// Sets `version: x.y.z+n` with the build number raised by one (Android needs it to grow).
 String bumpPubspec(String pubspec, String version) {
   final re = RegExp(r'^version:[ \t]*([^\s+]+)(?:\+(\d+))?[ \t]*$', multiLine: true);
   final m = re.firstMatch(pubspec);
@@ -232,6 +230,6 @@ String bumpPubspec(String pubspec, String version) {
   return pubspec.replaceRange(m.start, m.end, 'version: $version+$build');
 }
 
-/// `version:` from pubspec.yaml, without the build number.
+/// Without the build number.
 String? pubspecVersion(String pubspec) =>
     RegExp(r'^version:[ \t]*([^\s+]+)', multiLine: true).firstMatch(pubspec)?.group(1);

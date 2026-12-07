@@ -2,15 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// Where `host.storage` keeps each extension's values (JSON), across restarts of the app.
-/// Not for secrets: those belong in password settings.
+/// `host.storage` values (JSON) per extension, across app restarts. Not for secrets: those go
+/// in password settings.
 abstract class ExtensionStorage {
-  /// Bytes of JSON one extension may keep.
+  /// JSON bytes one extension may keep.
   int get maxBytes;
 
   Future<Map<String, Object?>> read(String extensionId);
 
-  /// Replaces what [extensionId] keeps.
   Future<void> write(String extensionId, Map<String, Object?> values);
 }
 
@@ -28,8 +27,8 @@ class MemoryStorage implements ExtensionStorage {
       values.isEmpty ? _m.remove(extensionId) : _m[extensionId] = {...values};
 }
 
-/// One JSON file per extension in [dir], written shortly after each change (and on [flush]),
-/// through a temporary file so a crash never leaves half of one.
+/// One JSON file per extension in [dir], written shortly after each change (and on [flush])
+/// through a temp file, so a crash never leaves half of one.
 class FileStorage implements ExtensionStorage {
   final Directory dir;
   @override
@@ -65,7 +64,7 @@ class FileStorage implements ExtensionStorage {
     _timers[extensionId] = Timer(delay, () => unawaited(_save(extensionId)));
   }
 
-  /// Writes everything still waiting. Call it before the app quits.
+  /// Call before the app quits.
   Future<void> flush() async {
     for (final id in [..._pending.keys]) {
       await _save(id);

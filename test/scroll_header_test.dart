@@ -14,9 +14,8 @@ import 'package:path/path.dart' as p;
 
 import 'favorites_test.dart' show FolderSource, start;
 
-// A list page's toolbar is the list's first item on touch screens: it moves exactly with
-// the finger, the list never resizes on its own, and small icons fade into the bar in
-// step with it going under.
+// On touch the toolbar is the list's first item: it moves exactly with the finger, the list
+// never resizes by itself, and the small icons fade into the bar as it goes under.
 
 class ManyFavorites extends FolderSource {
   final queries = <String>[];

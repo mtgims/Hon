@@ -10,7 +10,7 @@ import 'desktop.dart';
 import 'gallery_card.dart';
 import 'widgets.dart';
 
-/// Categories picked for a title; null when cancelled. Empty is fine: the title is in All.
+/// Null when cancelled. Empty is fine: the title is in All.
 Future<List<String>?> pickCategories(BuildContext context, {List<String> initial = const [], String title = 'Add to library'}) {
   final picked = {...initial};
   Widget list(BuildContext c, StateSetter set) => Column(mainAxisSize: MainAxisSize.min, children: [
@@ -54,7 +54,7 @@ Future<List<String>?> pickCategories(BuildContext context, {List<String> initial
   );
 }
 
-/// Adds [gs] to the library, asking for categories when the user has some and wants to be asked.
+/// Asks for categories when the user has some and wants to be asked.
 Future<void> addToLibrary(BuildContext context, List<Gallery> gs) async {
   List<String>? cats;
   if (app.shelf.categories.isNotEmpty && app.settings.b('lib.askCategory')) {
@@ -66,7 +66,7 @@ Future<void> addToLibrary(BuildContext context, List<Gallery> gs) async {
   if (context.mounted) await _favoriteOnSite(context, gs);
 }
 
-/// Adds [gs] to the account favorites of the sources the user chose for that.
+/// On the sources the user chose to mirror favorites to.
 Future<void> _favoriteOnSite(BuildContext context, List<Gallery> gs) async {
   final mirror = app.settings.mirrorFavorites;
   final bySource = <Source, List<Gallery>>{};
@@ -100,11 +100,11 @@ Future<void> changeCategories(BuildContext context, List<Gallery> gs) async {
   app.shelf.setCategories(keys, cats);
 }
 
-/// What is saved on disk for [g]'s series (or [g] itself).
+/// For [g]'s series, or [g] itself.
 LibraryItem? savedFor(Gallery g) => app.library.byKey[g.seriesKey] ?? savedSeries(g.key) ?? app.library.byKey[g.key];
 
-/// Takes [gs] out of the library. Downloaded ones ask whether their files go too; kept files
-/// leave them in All as downloads. [context] is the tapped control's, for the menu.
+/// Downloaded ones ask whether their files go too; kept files stay in All as downloads.
+/// [context] is the tapped control's, for the menu.
 Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
   final saved = [for (final g in gs) ?savedFor(g)];
   var delete = false;
@@ -158,7 +158,6 @@ Future<void> deleteCategory(BuildContext context, ShelfCategory c) async {
   }
 }
 
-/// Library actions for a cover's menu.
 List<MenuAct> libraryActions(BuildContext context, Gallery g) => app.shelf.contains(g)
     ? [
         if (app.shelf.categories.isNotEmpty) MenuAct('Categories…', () => changeCategories(context, [g]), icon: Icons.label_outline),
@@ -166,10 +165,9 @@ List<MenuAct> libraryActions(BuildContext context, Gallery g) => app.shelf.conta
       ]
     : [MenuAct('Add to library', () => addToLibrary(context, [g]), icon: Icons.bookmark_add_outlined)];
 
-/// Sources whose account favorites can be imported now.
 List<Source> favoriteSources() => [for (final s in app.sources.values) if (s.hasFavorites && s.signedIn) s];
 
-/// Imports a site's favorites into a category, once or to keep pulling on every start.
+/// Once, or pulled again on every start.
 Future<void> importFavoritesDialog(BuildContext context, {Source? from, String folder = '', ShelfCategory? into}) async {
   final sources = favoriteSources();
   if (sources.isEmpty) return toast(context, 'Sign in to a site with favorites first (Extensions)');
@@ -290,8 +288,8 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
   );
 }
 
-/// After [gs] were queued: tells the user [message], and adds them to the library too when
-/// they chose that (`dl.addToLibrary`), or offers it. Chapters count as their series.
+/// Shows [message] and adds [gs] to the library too if the user chose that (`dl.addToLibrary`),
+/// or offers it. Chapters count as their series.
 void downloadedToLibrary(BuildContext context, List<Gallery> gs, String message) {
   final outside = {for (final g in gs) if (!app.shelf.contains(g)) g.seriesKey: g.chapter.isEmpty ? g : g.series}.values.toList();
   switch (outside.isEmpty ? 'never' : app.settings.s('dl.addToLibrary')) {

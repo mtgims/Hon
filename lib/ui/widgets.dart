@@ -7,7 +7,7 @@ import '../core/app.dart';
 import '../core/library.dart';
 import 'desktop.dart';
 
-/// Image fetched through the app's own client (proxy, cookies, disk cache).
+/// Fetched through the app's own client (proxy, cookies, disk cache).
 class AppImage extends ImageProvider<AppImage> {
   final String key;
   final Future<Uri> Function(int attempt) url;
@@ -27,7 +27,7 @@ class AppImage extends ImageProvider<AppImage> {
     try {
       return await decode(await ui.ImmutableBuffer.fromUint8List(await app.images.get(key, url, fix: fix)));
     } catch (_) {
-      // Do not keep failures in memory, so retry works.
+      // Don't keep failures in memory, so retry works.
       Future.microtask(() => PaintingBinding.instance.imageCache.evict(this));
       rethrow;
     }
@@ -39,17 +39,15 @@ class AppImage extends ImageProvider<AppImage> {
   int get hashCode => key.hashCode;
 }
 
-/// Decodes [image] at the size [fit] draws it in a [width]×[height] box (physical pixels),
-/// never larger than the file. Sizing by width alone left wide covers a few pixels tall,
-/// then blown up to fill the box.
+/// Decodes at the size [fit] draws it in a [width]×[height] box (physical pixels), never larger
+/// than the file. Sizing by width alone left wide covers a few pixels tall, then blown up.
 class BoxImage extends ImageProvider<BoxImageKey> {
   final ImageProvider image;
   final int width, height;
   final BoxFit fit;
   const BoxImage(this.image, {required this.width, required this.height, required this.fit});
 
-  /// Sized for [box] in logical pixels, rounded up so resizing a window or grid doesn't
-  /// decode again on every pixel.
+  /// Rounded up so resizing a window or grid doesn't decode again for every pixel.
   factory BoxImage.of(BuildContext c, ImageProvider image, Size box, BoxFit fit) {
     final dpr = MediaQuery.devicePixelRatioOf(c);
     int up(double v) => ((v * dpr / 64).ceil() * 64).clamp(64, 8192);
@@ -86,7 +84,7 @@ ImageProvider pageImage(LocalPage page) => switch (page) {
       ZipPage() => ZipPageImage(page),
     };
 
-/// A page decoded straight from inside its archive.
+/// Decoded straight from inside the archive.
 class ZipPageImage extends ImageProvider<ZipPage> {
   final ZipPage page;
   const ZipPageImage(this.page);
@@ -118,7 +116,7 @@ class BoxImageKey {
   int get hashCode => Object.hash(inner, width, height, fit);
 }
 
-/// [undo], or another [action], gives the message a button.
+/// [undo] or [action] adds a button.
 void toast(BuildContext c, String m, {VoidCallback? undo, (String, VoidCallback)? action}) {
   final a = undo != null ? ('Undo', undo) : action;
   ScaffoldMessenger.of(c)
@@ -131,7 +129,7 @@ void toast(BuildContext c, String m, {VoidCallback? undo, (String, VoidCallback)
     ));
 }
 
-/// iOS-style alert: centered text, two capsule buttons side by side.
+/// Centered text, two capsule buttons side by side.
 class IosAlert extends StatelessWidget {
   final String title, ok;
   final Widget? content;

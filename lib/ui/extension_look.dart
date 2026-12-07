@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../extensions/protocol.dart';
 import 'desktop.dart';
 
-/// An extension's icon, or a plain puzzle piece when it has none.
+/// A puzzle piece when it has none.
 class ExtensionIcon extends StatelessWidget {
   final Map<String, Object?> manifest;
   final double size;

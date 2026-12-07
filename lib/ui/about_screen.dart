@@ -9,7 +9,7 @@ import 'licenses_screen.dart';
 import 'settings_screen.dart';
 import 'updates_screen.dart';
 
-/// Version and changelog come from bundled assets; nothing is fetched.
+/// From bundled assets; nothing is fetched.
 class AppInfo {
   final String version;
   final Changelog log;
@@ -18,8 +18,8 @@ class AppInfo {
   static AppInfo? _cached;
   static AppInfo? get cached => _cached;
 
-  /// Only a finished load is kept, so one that never completes (as in a widget
-  /// test's fake clock) does not block later calls.
+  /// Only finished loads are cached, so one that never completes (a widget test's fake clock)
+  /// doesn't block later calls.
   static Future<AppInfo> get() async => _cached ??= AppInfo(
         pubspecVersion(await rootBundle.loadString('pubspec.yaml', cache: false)) ?? '0.0.0',
         Changelog.parse(await rootBundle.loadString('CHANGELOG.md', cache: false)),
@@ -42,7 +42,7 @@ const _icons = <String, IconData>{
   'Internal': Icons.code,
 };
 
-/// `code`, **bold** and [link](url) inside one change. Links show their text.
+/// `code`, **bold** and [link](url); links show their text.
 TextSpan _inline(BuildContext context, String s) {
   final p = Palette(context);
   final re = RegExp(r'`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\(([^)\s]+)\)');
@@ -65,7 +65,7 @@ TextSpan _inline(BuildContext context, String s) {
   return TextSpan(children: spans);
 }
 
-/// The changes of one release, grouped as New, Changed, Fixed, …
+/// Grouped as New, Changed, Fixed, …
 class ReleaseChanges extends StatelessWidget {
   final Release release;
   const ReleaseChanges(this.release, {super.key});
@@ -182,14 +182,14 @@ class _Badge extends StatelessWidget {
       );
 }
 
-/// Once per update: the changes since the version this install last ran.
-/// A fresh install only records its version.
+/// Once per update: the changes since the version last run. A fresh install only records its
+/// version.
 Future<void> checkWhatsNew(BuildContext context) async {
   final AppInfo info;
   try {
     info = await AppInfo.get();
   } catch (_) {
-    return; // no bundled changelog: nothing to show
+    return; // no bundled changelog
   }
   final s = app.settings, seen = s.raw('about.seen');
   if (seen == info.version) return;

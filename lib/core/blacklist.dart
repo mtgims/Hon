@@ -1,8 +1,7 @@
 import 'models.dart';
 import 'query.dart';
 
-/// Rules only ever come from the user. Nothing in the app adds one or filters
-/// on its own.
+/// Rules only come from the user. Nothing in the app adds one or filters on its own.
 enum BlAction { hide, blur, dim, allow }
 
 enum BlField {
@@ -151,8 +150,8 @@ Verdict judge(Gallery g, List<BlRule> rules, [Set<String> disabledLists = const 
   return Verdict(worst?.action, worst);
 }
 
-/// Plain-text import: one pattern per line. `#` comments, optional prefixes:
-/// `!` allow, `~` blur, `?` dim; `field=pattern`; `/regex/`; `*` = wildcard.
+/// One pattern per line, `#` comments. Prefixes: `!` allow, `~` blur, `?` dim; `field=pattern`;
+/// `/regex/`; `*` wildcard.
 List<BlRule> parseBlacklistText(String text, {String list = 'Imported'}) {
   final out = <BlRule>[];
   for (var line in text.split('\n')) {

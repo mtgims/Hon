@@ -20,7 +20,7 @@ const modeNames = {'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': '
 
 Opt opt(String key) => options.firstWhere((o) => o.key == key);
 
-/// Groups pages into spreads. [coverAlone] keeps page 1 by itself.
+/// [coverAlone] keeps page 1 on its own.
 List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone}) {
   if (!two) return [for (var i = 0; i < n; i++) [i]];
   final out = <List<int>>[];
@@ -37,9 +37,9 @@ List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone
 
 class ReaderScreen extends StatefulWidget {
   final Gallery gallery;
-  final List<LocalPage>? pages; // library pages; null reads from the source
+  final List<LocalPage>? pages; // null reads from the source
   final int start;
-  /// The chapter after this one, offered on the last page.
+  /// Offered on the last page.
   final Future<ChapterLink?>? next;
   const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.next});
   @override
@@ -54,8 +54,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   DateTime lastWheel = DateTime(0);
 
   final _fingers = <int, Offset>{}; // touches on the page
-  double wz = 1, wx = 0; // zoom and sideways position in continuous mode
-  double? seek; // page under the thumb of the slider
+  double wz = 1, wx = 0; // continuous mode
+  double? seek; // page under the slider thumb
   String? _lastMode;
   double _lastW = 0;
   bool? _sysBars;
@@ -69,7 +69,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   List<List<int>> spreads = [];
   PageController? pager;
   final scroll = ScrollController();
-  final heights = <int, double>{}; // measured aspect (h/w) for webtoon
+  final heights = <int, double>{}; // aspect (h/w), webtoon mode
   double viewW = 0, viewH = 0;
   final retryTick = <int, int>{};
 
@@ -90,12 +90,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _system();
     app.settings.addListener(_system);
     scroll.addListener(_onScroll);
-    // After the first frame: pages beneath (a series' chapter list) rebuild when it changes.
+    // After the first frame: pages below (a series' chapter list) rebuild on change.
     WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? app.history.record(widget.gallery, page) : null);
     HardwareKeyboard.instance.addHandler(_watchCtrl);
   }
 
-  /// Applies the user's choices about system bars, rotation and sleep.
+  /// System bars, rotation and sleep, as the user set them.
   void _system() {
     final s = app.settings;
     final shown = menu || !s.b('reader.fullscreen');
@@ -140,7 +140,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     pager?.dispose();
     scroll.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    // After the tree is torn down: listeners rebuild.
+    // After teardown, since listeners rebuild.
     scheduleMicrotask(app.history.settle);
     super.dispose();
   }
@@ -185,7 +185,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (heights[i] == ratio || !mounted) return;
     final before = _extent(i);
     setState(() => heights[i] = ratio);
-    // Keep what the user is looking at in place when earlier pages resize.
+    // Keep the current view in place when earlier pages resize.
     if (webtoon && i < page && scroll.hasClients) {
       scroll.position.correctBy(_extent(i) - before);
     }
@@ -210,7 +210,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final anim = app.settings.b('theme.animations');
     if (webtoon) {
       if (!scroll.hasClients) return;
-      // Past the end, show the bars, which offer the next chapter.
+      // Scrolling past the end shows the bars, which offer the next chapter.
       if (d > 0 && scroll.offset >= scroll.position.maxScrollExtent - 1) return _setMenu(true);
       final to = (scroll.offset + d * viewH * .85).clamp(0.0, scroll.position.maxScrollExtent);
       anim
@@ -262,7 +262,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     await AppWindow.setFullscreen(on);
   }
 
-  /// Mouse wheel turns pages; Ctrl + wheel is left to the zoom viewer.
+  /// Wheel turns pages; Ctrl + wheel is left to the zoom viewer.
   void _wheel(PointerSignalEvent e) {
     if (e is! PointerScrollEvent || ctrl || zoomed || webtoon) return;
     if (app.settings.s('reader.wheel') != 'page' || app.settings.s('reader.fit') != 'contain') return;
@@ -276,7 +276,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   void _hover(PointerHoverEvent e) {
     if (!isDesktop(context) || !app.settings.b('reader.hoverMenu')) return;
     final y = e.localPosition.dy;
-    // Wider zone once shown, so the bars do not flicker at their border.
+    // Wider once shown, so the bars don't flicker at the edge.
     final z = edge ? 90.0 : 36.0;
     final n = y < z || y > viewH - z;
     if (n != edge) setState(() => edge = n);
@@ -316,7 +316,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final name = chordOf(e);
     for (final a in readerActions.keys) {
       if (app.settings.keysFor(a).contains(name)) {
-        // In right-to-left mode the physical arrows follow the page flow.
+        // In right-to-left mode the arrow keys follow the page flow.
         var run = a;
         if (mode == 'rtl' && name.startsWith('Arrow ')) {
           run = switch (a) { 'next' when name == 'Arrow Right' => 'prev', 'prev' when name == 'Arrow Left' => 'next', _ => a };
@@ -333,7 +333,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     return s.s(f < z ? 'reader.tapLeft' : f > 1 - z ? 'reader.tapRight' : 'reader.tapCenter');
   }
 
-  // A page enlarged by touch is being moved around, not turned.
+  // A page zoomed by touch is being panned, not turned.
   void _tap(TapUpDetails d) => act(zoomed && !isDesktop(context) ? 'menu' : _actionAt(d.localPosition));
 
   void _fingerDown(PointerDownEvent e) {
@@ -368,7 +368,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (before > 1) _zoomTo(wz * now / before, midOld, move: mid - midOld);
   }
 
-  /// Continuous mode: zoom that keeps [focal] under the fingers.
+  /// Continuous mode: keeps [focal] under the fingers.
   void _zoomTo(double z, Offset focal, {Offset move = Offset.zero}) {
     if (!scroll.hasClients) return;
     z = z.clamp(1.0, 6.0);
@@ -382,8 +382,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     scroll.position.correctPixels(math.max(0, y));
   }
 
-  /// Continuous mode: a tap acts at once on the sides; in the middle it waits
-  /// to see whether it is a double-tap.
+  /// Continuous mode: taps on the sides act at once; in the middle they wait for a double-tap.
   void _stripTap(TapUpDetails d) {
     final level = app.settings.d('reader.doubleTapZoom');
     if (isDesktop(context) || level <= 1) return _tap(d);
@@ -425,8 +424,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       wheel: ctrl || app.settings.s('reader.wheel') == 'zoom',
       onZoom: (z) => zoomed == z ? null : setState(() => zoomed = z),
       onTap: _tap,
-      // With a mouse, clicks act at once. Double-click zooms only where a click
-      // toggles the bars, so quick page turns never zoom.
+      // Mouse clicks act at once. Double-click only zooms where a click toggles the bars, so fast
+      // page turns never zoom.
       fast: isDesktop(context) || app.settings.b('reader.fastTaps') ? (p) => _actionAt(p) == 'menu' : null,
       wait: !isDesktop(context),
       child: Row(children: [
@@ -453,7 +452,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   Widget _content() {
     final s = app.settings;
     if (mode != _lastMode) {
-      // Also reached when the mode changes in the settings sheet.
+      // Also hit when the mode changes in the settings sheet.
       if (_lastMode != null) {
         pager?.dispose();
         pager = null;
@@ -518,7 +517,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme;
     final bg = p.s.surface.withValues(alpha: .95);
     final shown = (seek ?? page.toDouble()).round();
-    // f gets the button's context, so a menu opens next to it.
+    // f gets the button's context so its menu opens next to it.
     Widget tool(IconData i, String label, void Function(BuildContext)? f, {bool on = false}) => Expanded(
           child: Builder(builder: (c) => InkWell(
             onTap: f == null ? null : () => f(c),
@@ -580,7 +579,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   child: Row(children: [
                     SizedBox(width: 34, child: Text('${shown + 1}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700))),
                     Expanded(
-                      // Pages load when the thumb is released, not on the way.
+                      // Pages load when the thumb is released, not while dragging.
                       child: Slider(
                         value: shown.toDouble(),
                         max: count > 1 ? (count - 1).toDouble() : 1,
@@ -628,7 +627,6 @@ class _ReaderScreenState extends State<ReaderScreen> {
       ? page >= count - 1 || (scroll.hasClients && scroll.offset >= scroll.position.maxScrollExtent - 1)
       : spreads.isEmpty ? page >= count - 1 : _spreadOf(page) >= spreads.length - 1;
 
-  /// "Next: Chapter 4" over the bars on the last page.
   Widget _nextChapter(ChapterLink link, double bottom) => Positioned(
         bottom: bottom,
         left: 0,
@@ -645,7 +643,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         ),
       );
 
-  /// Every reader option over the page, applied as it changes.
+  /// Applied as they change.
   void _sheet() => showPanel<void>(
         context,
         heightFactor: .62,
@@ -870,7 +868,7 @@ class _Zoom extends StatefulWidget {
   final void Function(bool) onZoom;
   final void Function(TapUpDetails) onTap;
   final bool Function(Offset)? fast; // where a double click zooms
-  final bool wait; // there, hold the tap back until it cannot become one
+  final bool wait; // hold taps there until they can't become one
   const _Zoom({this.fast, this.wait = false, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
   @override
   State<_Zoom> createState() => _ZoomState();
@@ -922,7 +920,7 @@ class _ZoomState extends State<_Zoom> {
     lastTap = twice ? DateTime(0) : now;
     at = d.localPosition;
     if (twice) _double();
-    widget.onTap(d); // a second toggle puts the bars back as they were
+    widget.onTap(d); // the second toggle puts the bars back
   }
 
   void _double() {
@@ -945,7 +943,7 @@ class _ZoomState extends State<_Zoom> {
         child: InteractiveViewer(
           transformationController: t,
           maxScale: 8,
-          // A huge factor makes the wheel a no-op while pinch still works.
+          // A huge factor turns the wheel off while pinch still works.
           scaleFactor: widget.wheel ? 300 : 1e12,
           panEnabled: z,
           child: widget.child,

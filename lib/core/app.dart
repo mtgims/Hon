@@ -29,7 +29,7 @@ class HistoryEntry {
   int page;
   DateTime at;
 
-  /// Marked read by hand rather than read: counts as read, but History doesn't list it.
+  /// Marked read by hand: counts as read, but History doesn't list it.
   bool marked;
   HistoryEntry(this.gallery, this.page, this.at, {this.marked = false});
 }
@@ -58,8 +58,8 @@ class History extends ChangeNotifier with Generation {
     if (notify) notifyListeners();
   }
 
-  /// [quiet]: a page turn in the reader. It is kept and saved, but screens only hear of it
-  /// at [settle], so turning a page doesn't rebuild everything that shows progress.
+  /// [quiet] is for page turns: saved, but listeners only hear at [settle], so turning a page
+  /// doesn't rebuild everything showing progress.
   void record(Gallery g, int page, {bool quiet = false}) {
     if (!settings.b('priv.history')) return;
     final known = entries.containsKey(g.key);
@@ -74,10 +74,10 @@ class History extends ChangeNotifier with Generation {
 
   bool _quiet = false;
 
-  /// Read to its last page, or marked read.
+  /// Read to the last page, or marked read.
   bool finished(Gallery g) => finishedKey(g.key, g.pages);
 
-  /// [finished] by key; [pages] is used when the reading didn't record a page count.
+  /// [pages] is used when the reading didn't record a page count.
   bool finishedKey(String key, int pages) {
     final h = entries[key];
     if (h == null) return false;
@@ -85,15 +85,14 @@ class History extends ChangeNotifier with Generation {
     return h.marked || (n > 0 && h.page >= n - 1);
   }
 
-  /// Tells listeners about quiet page turns.
   void settle() {
     if (!_quiet) return;
     _quiet = false;
     notifyListeners();
   }
 
-  /// Marks [galleries] read by hand. One being read moves to its last page; the rest get a
-  /// mark. Nothing is kept while history is off.
+  /// Ones being read move to their last page; the rest get a mark. Nothing is kept while
+  /// history is off.
   void markRead(Iterable<Gallery> galleries) {
     if (!settings.b('priv.history')) return;
     final now = DateTime.now();
@@ -113,7 +112,7 @@ class History extends ChangeNotifier with Generation {
     _save();
   }
 
-  /// Forgets [keys]: read and marked chapters become unread.
+  /// Read and marked chapters become unread.
   void markUnread(Iterable<String> keys) {
     var changed = false;
     for (final k in keys) {
@@ -138,11 +137,11 @@ class History extends ChangeNotifier with Generation {
     _save();
   }
 
-  /// What History lists: readings, newest first, without hand marks.
+  /// Newest first, without hand marks.
   List<HistoryEntry> get sorted => entries.values.where((e) => !e.marked).toList()..sort((a, b) => b.at.compareTo(a.at));
 }
 
-/// Disk cache for thumbnails and streamed pages.
+/// For thumbnails and streamed pages.
 class ImageCacheDisk {
   final Directory dir;
   final Net net;
@@ -152,8 +151,8 @@ class ImageCacheDisk {
 
   File _f(String key) => File(p.join(dir.path, sha1.convert(key.codeUnits).toString()));
 
-  /// [key] is stable even when the URL is not (some sites sign image URLs that expire).
-  /// [fix] turns what was downloaded into the picture to keep (see [Source.fixPage]).
+  /// [key] stays stable when the URL doesn't (some sites sign image URLs that expire). [fix]
+  /// turns the download into the picture to keep (see [Source.fixPage]).
   Future<Uint8List> get(String key, Future<Uri> Function(int attempt) url, {Future<Uint8List> Function(Uri, Uint8List)? fix}) =>
       _inflight[key] ??= _get(key, url, fix).whenComplete(() {
         _inflight.remove(key);
@@ -222,7 +221,7 @@ class App {
   final Extensions extensions;
   final String defaultRoot;
 
-  /// Longest wait any site's request limit causes right now, Hon's own or an extension's.
+  /// Longest rate-limit wait right now, Hon's own or an extension's.
   Duration get waiting => [net.waiting, for (final s in sources.values) s.waiting].reduce((a, b) => a > b ? a : b);
   late Updater updates;
   Timer? _updateTimer;
@@ -331,8 +330,8 @@ class App {
     }
   }
 
-  /// The portable Windows build keeps settings, cache and library next to the
-  /// program. The installer build is told apart by its uninstaller.
+  /// The portable Windows build keeps settings, cache and library next to the program. The
+  /// installer build is told apart by its uninstaller.
   @visibleForTesting
   static String? portableDir(String exe, {bool? windows, bool built = updatesBuilt}) {
     if (!(windows ?? Platform.isWindows) || !built) return null;
@@ -351,9 +350,8 @@ class App {
     return getApplicationDocumentsDirectory();
   }
 
-  /// Work that should not delay the first frame.
-  /// A download started without asking (favorites sync) joins the library only when the
-  /// user chose Always: there is nobody to offer it to.
+  /// Downloads nobody was asked about (favorites sync) only join the library when the user
+  /// chose Always.
   void keepDownload(Gallery g) {
     if (settings.s('dl.addToLibrary') == 'always' && !shelf.contains(g)) shelf.add(g);
   }
@@ -383,8 +381,7 @@ class App {
     }
   }
 
-  /// Checks the library, or only category [only], for new chapters, with downloaded series
-  /// when the user wants those.
+  /// The library or only [only], plus downloaded series when the user wants those.
   Future<int?> checkUpdates({ShelfCategory? only}) =>
       shelf.checkUpdates(sources, downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only);
 

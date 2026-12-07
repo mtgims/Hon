@@ -2,8 +2,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
-/// Ed25519 verification (RFC 8032, 5.1.7) for repo and app update signatures. Only public data goes
-/// through here, so plain BigInt (not constant time) is fine.
+/// RFC 8032 5.1.7, for repo and update signatures. Only public data goes through here, so plain
+/// BigInt (not constant time) is fine.
 bool ed25519Verify(List<int> publicKey, List<int> message, List<int> signature) {
   if (publicKey.length != 32 || signature.length != 64) return false;
   final a = _decompress(publicKey);
@@ -11,7 +11,7 @@ bool ed25519Verify(List<int> publicKey, List<int> message, List<int> signature) 
   final r = _decompress(rBytes);
   if (a == null || r == null) return false;
   final s = _le(signature.sublist(32));
-  if (s >= _l) return false; // non-canonical: refused, as the RFC requires
+  if (s >= _l) return false; // non-canonical, refused as the RFC requires
   final h = _le(sha512.convert([...rBytes, ...publicKey, ...message]).bytes) % _l;
   return _equal(_mul(s, _g), _add(r, _mul(h, a)));
 }
@@ -78,11 +78,11 @@ List<BigInt> _mul(BigInt s, List<BigInt> p) {
 bool _equal(List<BigInt> p, List<BigInt> q) =>
     (p[0] * q[2] - q[0] * p[2]) % _p == BigInt.zero && (p[1] * q[2] - q[1] * p[2]) % _p == BigInt.zero;
 
-/// The public key of a 32-byte private key ([seed]).
+/// From a 32-byte private key ([seed]).
 Uint8List ed25519PublicKey(List<int> seed) => _encode(_mul(_secret(seed).$1, _g));
 
-/// Signs [message] (RFC 8032, 5.1.6). Plain BigInt, so not constant time: meant for an
-/// author signing their repo on their own machine, never for a server.
+/// RFC 8032 5.1.6. Plain BigInt, so not constant time: for authors signing a repo on their own
+/// machine, never on a server.
 Uint8List ed25519Sign(List<int> seed, List<int> message) {
   final (a, prefix) = _secret(seed);
   final pub = _encode(_mul(a, _g));

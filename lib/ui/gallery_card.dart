@@ -28,11 +28,11 @@ String displayTitle(Gallery g) {
   return g.chapterTitle.isEmpty ? t : '$t · ${g.chapterTitle}';
 }
 
-/// Whether there is something to open for [g]: pages, a saved copy, or a series' chapters.
+/// Pages, a saved copy, or a series' chapters.
 bool canRead(Gallery g, LibraryItem? it) => g.pages > 0 || it != null || g.isSeries;
 
-/// Opens the reader above everything, resuming unless [page] is given. A series opens where
-/// it was left off; [replace] swaps the reader that is open (the next chapter).
+/// Opens the reader over everything, resuming unless [page] is given. Series open where they
+/// were left off; [replace] swaps the open reader (next chapter).
 Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int? page, bool replace = false}) async {
   if (g.isSeries) return continueSeries(context, item?.gallery ?? g);
   List<LocalPage>? pages;
@@ -74,7 +74,7 @@ void hideGalleries(BuildContext context, Iterable<Gallery> gs) {
       undo: () => app.settings.rules = before);
 }
 
-/// Actions for a tag: search it, or add it to any blacklist.
+/// Search it, or add it to a blacklist.
 Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at}) {
   void quick(BlAction a) {
     final before = app.settings.rules;
@@ -108,7 +108,7 @@ Future<void> deleteItem(BuildContext context, LibraryItem it) async {
   }
 }
 
-/// Folder to add a favorite to: empty lets the site pick, null means cancelled.
+/// Empty lets the site pick; null means cancelled.
 Future<String?> pickFavoriteFolder(BuildContext context, Source s) async {
   if (!s.hasFavoriteFolders || !app.settings.b('fav.askFolder')) return '';
   final List<FavoriteFolder> l;
@@ -189,7 +189,7 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
   ]);
 }
 
-/// Cover, title and key facts above the actions of a sheet.
+/// Cover, title and key facts above a sheet's actions.
 class _SheetHead extends StatelessWidget {
   final Gallery g;
   final LibraryItem? item;
@@ -222,11 +222,11 @@ class _SheetHead extends StatelessWidget {
   }
 }
 
-/// Cover image, from disk when the gallery is saved.
+/// From disk when the gallery is saved.
 class GalleryCover extends StatelessWidget {
   final Gallery g;
   final LibraryItem? item;
-  final double width; // used when the box doesn't give one
+  final double width; // when the box doesn't give one
   final BoxFit fit;
   const GalleryCover(this.g, {super.key, this.item, required this.width, this.fit = BoxFit.cover});
 
@@ -265,10 +265,10 @@ class GalleryCard extends StatefulWidget {
   final Selection? selection;
   final List<MenuAct> extra;
 
-  /// Chapters not read yet, shown on the cover in the library.
+  /// Shown on the cover in the library.
   final int? unread;
 
-  /// Shows the "in your library" badge; off by default in the library itself.
+  /// The "in your library" badge; off by default in the library itself.
   final bool? markKept;
   const GalleryCard(this.gallery,
       {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.unread, this.markKept});
@@ -364,7 +364,7 @@ class _GalleryCardState extends State<GalleryCard> {
             listenable: app.shelf,
             builder: (_, _) => app.shelf.contains(g) ? _badge('', icon: Icons.bookmark) : const SizedBox.shrink()),
       if (s.b('grid.badgeSaved') && saved) _badge('', icon: Icons.download_done),
-      // One chapter count: what is left to read, else how many there are.
+      // One chapter count: what's left to read, else the total.
       if (s.b('grid.badgePages') && g.isSeries && !unread) _badge(_chapterCount(g))
       else if (s.b('grid.badgePages') && g.pages > 0) _badge('${g.pages}p'),
       if (s.b('grid.badgeLang') && g.language.isNotEmpty) _badge(g.language),
@@ -487,13 +487,13 @@ class _GalleryCardState extends State<GalleryCard> {
 
 double captionHeight(BuildContext c) => app.settings.i('grid.titleLines') * MediaQuery.textScalerOf(c).scale(12) / 12 * 16.5 + 14;
 
-/// Grid shared by every listing; follows the user's grid settings.
+/// Shared by every listing; follows the grid settings.
 class GalleryGrid extends StatefulWidget {
   final int count;
   final Widget Function(int) item;
   final Widget? footer;
   final ScrollController? controller;
-  final Widget? header; // scrolls with the covers (a page's toolbar on touch screens)
+  final Widget? header; // scrolls with the covers (the toolbar on touch)
   final Clip clip;
   const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller, this.header, this.clip = Clip.hardEdge});
   @override
@@ -582,7 +582,7 @@ class _GalleryGridState extends State<GalleryGrid> {
       child: CustomScrollView(
         controller: _scroll,
         clipBehavior: widget.clip,
-        // Ctrl + wheel and pinching resize covers instead of scrolling.
+        // Ctrl + wheel and pinch resize covers instead of scrolling.
         physics: _pinching ? const NeverScrollableScrollPhysics() : const _NoCtrlScroll(),
         slivers: [
           if (widget.header != null) SliverToBoxAdapter(child: widget.header),
@@ -614,8 +614,8 @@ class _GalleryGridState extends State<GalleryGrid> {
   }
 }
 
-/// Flutter keeps a grid's old scroll extent when only off-screen children are
-/// added, which made feeds believe they were always near the end.
+/// Flutter keeps a grid's old scroll extent when only off-screen children are added, so feeds
+/// thought they were always near the end.
 class _CountedGrid extends SliverGridDelegateWithFixedCrossAxisCount {
   final int count;
   const _CountedGrid({
@@ -638,7 +638,7 @@ class _NoCtrlScroll extends AlwaysScrollableScrollPhysics {
       !HardwareKeyboard.instance.isControlPressed && super.shouldAcceptUserOffset(position);
 }
 
-/// "12 ch": saved chapters in the library, else as many as the source lists.
+/// "12 ch": saved chapters in the library, else what the source lists.
 String _chapterCount(Gallery g) {
   final n = app.library.byKey[g.key]?.chapters.length ?? g.chapters.length;
   return n == 0 ? 'Series' : '$n ch';

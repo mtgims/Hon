@@ -11,7 +11,7 @@ class NetException implements Exception {
   String toString() => message;
 }
 
-/// Sliding-window limiter so the app stays inside each site's limits.
+/// Sliding window, so the app stays inside each site's limits.
 class RateLimiter {
   final int Function() perMinute;
   final _hits = <DateTime>[];
@@ -19,7 +19,7 @@ class RateLimiter {
   DateTime _blockedUntil = DateTime(0);
   RateLimiter(this.perMinute);
 
-  /// When the request now held back may go out; null if nothing is waiting.
+  /// When the held-back request may go; null if nothing waits.
   DateTime? waitingUntil;
 
   Future<void> _sleep(Duration d) async {
@@ -66,8 +66,7 @@ class Net {
   Duration timeout = const Duration(seconds: 30);
   int retries = 3;
 
-  /// Per-host auth headers; recomputed on every redirect hop so credentials
-  /// never reach a third-party host.
+  /// Recomputed on every redirect hop, so credentials never reach a third-party host.
   Map<String, String> Function(Uri) authHeaders = (_) => {};
 
   final _limiters = <String, RateLimiter>{};
@@ -82,13 +81,13 @@ class Net {
     return c;
   }
 
-  /// Call after the proxy changes so pooled direct connections are dropped.
+  /// Drops pooled direct connections after the proxy changes.
   void reset() {
     _client?.close();
     _client = null;
   }
 
-  /// Longest current wait caused by a request limit.
+  /// Longest current wait caused by a rate limit.
   Duration get waiting {
     var d = Duration.zero;
     for (final l in _limiters.values) {
@@ -130,9 +129,8 @@ class Net {
     }
   }
 
-  /// Downloads [uri] to [into] without site credentials. Fails on an https to
-  /// http redirect, more than [maxBytes], or no data for [stall], and leaves no
-  /// partial file behind. [progress] gets (received, total); total is 0 if unknown.
+  /// Without site credentials. Fails on an https to http redirect, past [maxBytes], or with no
+  /// data for [stall], leaving no partial file. [progress] gets (received, total), total 0 if unknown.
   Future<void> download(Uri uri, File into,
       {required int maxBytes, Duration stall = const Duration(seconds: 60), void Function(int done, int total)? progress}) async {
     final part = File('${into.path}.part');
@@ -165,7 +163,7 @@ class Net {
     }
   }
 
-  /// A small file, read whole (update manifests). Same rules as [download].
+  /// Read whole (update manifests); same rules as [download].
   Future<Uint8List> fetchSmall(Uri uri, {int maxBytes = 1 << 20}) async {
     try {
       final res = await _plainGet(uri);

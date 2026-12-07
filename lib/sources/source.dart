@@ -5,29 +5,29 @@ import '../core/query.dart';
 
 class ResultPage {
   final List<Gallery> items;
-  final String? next; // opaque cursor, null = end
+  final String? next; // opaque cursor, null at the end
   final int? total;
   ResultPage(this.items, {this.next, this.total});
 }
 
 typedef FavoriteFolder = ({String id, String name, int count});
 
-/// An option a source offers for each search, beyond tags, sort and pages: a minimum rating,
-/// which categories to show… Saved with the search, so tabs can differ.
+/// Per-search option beyond tags, sort and pages (minimum rating, categories…). Saved with the
+/// search, so tabs can differ.
 class SearchFilter {
   static const types = {'toggle', 'select', 'multiselect', 'number', 'text'};
 
   final String key, type, label, help;
   final List<({String value, String label})> options;
 
-  /// What the source does when nobody chose: the manifest's default, normalized.
+  /// The manifest's default, normalized.
   final Object? fallback;
 
   SearchFilter(this.key, this.type, {String? label, this.help = '', this.options = const [], Object? fallback})
       : label = label ?? key,
         fallback = _normalize(type, options, fallback) ?? _empty(type);
 
-  /// From a manifest entry; null when it isn't a usable filter.
+  /// Null when it isn't a usable filter.
   static SearchFilter? parse(Object? m) {
     if (m is! Map || m['key'] is! String || !types.contains(m['type'])) return null;
     return SearchFilter(m['key'] as String, m['type'] as String,
@@ -59,13 +59,13 @@ class SearchFilter {
     };
   }
 
-  /// [v] in this filter's type, or null when it doesn't fit.
+  /// Null when [v] doesn't fit.
   Object? normalize(Object? v) => _normalize(type, options, v);
 
   bool same(Object? a, Object? b) =>
       a is List && b is List ? a.length == b.length && a.every(b.contains) : a == b;
 
-  /// A short description of [v], for tab names.
+  /// Short, for tab names.
   String describe(Object? v) {
     String name(String x) => options.firstWhere((o) => o.value == x, orElse: () => (value: x, label: x)).label;
     return switch (v) {
@@ -82,14 +82,13 @@ class SearchFilter {
 class SourceException implements Exception {
   final String message;
 
-  /// Why, when the source says: `login`, `notFound`, `limit` or its own.
+  /// `login`, `notFound`, `limit` or the source's own.
   final String? code;
 
-  /// The source that failed, when known: a browser check is passed for it.
+  /// So a browser check can be passed for it.
   final String? source;
   SourceException(this.message, {this.code, this.source});
 
-  /// The site wants its browser check passed (Cloudflare's, or its own).
   bool get needsCheck => code == 'browserCheck';
   @override
   String toString() => message;
@@ -102,84 +101,79 @@ abstract class Source {
   bool get hasFavorites;
   bool get canEditFavorites => false;
 
-  /// The account sorts its favorites into folders.
   bool get hasFavoriteFolders => false;
   Future<List<FavoriteFolder>> favoriteFolders() async => const [];
 
-  /// How long the site's request limits are holding this source's requests back.
+  /// How long the site's rate limits are holding requests back.
   Duration get waiting => Duration.zero;
 
-  /// Languages its titles come in (codes like `en`), when it says.
+  /// Codes like `en`, when the source says.
   List<String> get languages => const [];
 
-  /// Lists besides normal search: key -> label.
+  /// Lists besides search: key -> label.
   Map<String, String> get feeds => const {};
 
-  /// Result orders: key -> label. The first is the default.
+  /// key -> label; the first is the default.
   Map<String, String> get sorts => const {};
 
-  /// Options for each search, beyond tags, sort and pages.
   List<SearchFilter> get filters => const [];
 
-  /// Other sources that know the same galleries by the same ids (a site and its mirror), to
-  /// offer when one isn't available here.
+  /// Sources that know the same galleries by the same ids (a site and its mirror), offered when
+  /// one isn't available here.
   List<String> get alsoOn => const [];
 
-  /// The user's own defaults for [filters], used when a search doesn't set one.
+  /// The user's defaults for [filters].
   Map<String, Object?> defaultFilters = {};
 
-  /// What [f] is for [q]: the search's choice, else the user's default, else the source's.
+  /// The search's choice, else the user's default, else the source's.
   Object? filterValue(SearchFilter f, SearchQuery q) =>
       f.normalize(q.filters[f.key]) ?? f.normalize(defaultFilters[f.key]) ?? f.fallback;
 
-  /// What [q] sets [f] to, when that differs from the default; null otherwise.
+  /// Null unless [q] sets [f] to something other than the default.
   String? filterChange(SearchFilter f, SearchQuery q) {
     final v = f.normalize(q.filters[f.key]);
     return v == null || f.same(v, f.normalize(defaultFilters[f.key]) ?? f.fallback) ? null : f.describe(v);
   }
 
-  /// Whether [g] is in the account's favorites; null when unknown.
+  /// Null when unknown.
   bool? isFavorite(Gallery g) => null;
 
-  /// Tags the account blacklists on the site, for importing as rules.
   bool get hasAccountBlacklist => false;
   Future<List<Tag>> accountBlacklist() async => const [];
 
   Future<ResultPage> search(SearchQuery q, {String? cursor});
-  /// [folder] is a [favoriteFolders] id, or empty for all of them.
+  /// [folder] is a [favoriteFolders] id, or empty for all.
   Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''});
   Future<Gallery> detail(Gallery g);
 
-  /// Chapter [chapterId] of [series], with its page count, ready to read or download.
+  /// With its page count, ready to read or download.
   Future<Gallery> chapter(Gallery series, String chapterId) async {
     final c = series.chapters.where((c) => c.id == chapterId).firstOrNull ??
         (throw SourceException('$name no longer lists this chapter', code: 'notFound'));
     return series.chapterOf(c);
   }
 
-  /// URL of page [index] (0-based). [attempt] > 0 asks for another server.
+  /// 0-based. [attempt] > 0 asks for another server.
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false});
 
-  /// The page picture as it should look, from the [bytes] downloaded from [url]: some sites
-  /// scramble theirs.
+  /// Some sites scramble their pages; this undoes it.
   Future<Uint8List> fixPage(Uri url, Uint8List bytes) async => bytes;
   /// [folder] is empty when the user didn't pick one.
   Future<bool> setFavorite(Gallery g, bool on, {String folder = ''}) =>
       throw SourceException('$name favorites are read-only in this app');
   Uri webUrl(Gallery g);
 
-  /// Tags matching what the user is typing; count 0 = unknown.
+  /// count 0 means unknown.
   Future<List<({Tag tag, int count})>> suggest(String q) async => const [];
 
-  /// Returns a gallery stub if [text] is a link or code for this source.
+  /// A stub if [text] is a link or code for this source.
   Gallery? parseLink(String text);
 }
 
-/// Installed sources that list [g] under the same id, by [Source.alsoOn].
+/// Installed sources that list [g] under the same id ([Source.alsoOn]).
 List<Source> elsewhere(Gallery g, Map<String, Source> sources) => [
       for (final id in sources[g.source]?.alsoOn ?? const <String>[])
         if (id != g.source) ?sources[id],
     ];
 
-/// [g] as [to] knows it.
 Gallery galleryOn(Gallery g, Source to) => Gallery.fromJson({...g.toJson(), 'source': to.id, 'url': ''});

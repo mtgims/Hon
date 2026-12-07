@@ -7,9 +7,9 @@ import 'package:crypto/crypto.dart' as hashes;
 import 'package:pointycastle/export.dart' as pc;
 import 'package:qjs/qjs.dart';
 
-/// `host.crypto`: hashes, HMAC, AES and encodings, done in Dart next to the engine. Bytes come
-/// in as a string (UTF-8), `{hex}`, `{base64}` (also URL-safe), `{latin1}` or an array of
-/// numbers, and go out in the encoding the script names.
+/// `host.crypto`: hashes, HMAC, AES and encodings in Dart next to the engine. Bytes come in as a
+/// string (UTF-8), `{hex}`, `{base64}` (URL-safe too), `{latin1}` or an array of numbers, and go
+/// out in the encoding the script asks for.
 Object? cryptoOp(String op, List<Object?> args) {
   final o = (args.elementAtOrNull(0) as Map?)?.cast<String, Object?>() ?? const {};
   switch (op) {
@@ -85,7 +85,6 @@ final _rng = Random.secure();
 
 Uint8List _randomBytes(int n) => Uint8List.fromList([for (var i = 0; i < n; i++) _rng.nextInt(256)]);
 
-/// Bytes from a script value.
 Uint8List _bytes(Object? v, String what) {
   try {
     return switch (v) {
@@ -118,7 +117,7 @@ Uint8List _base64(String s) {
   return base64.decode(t);
 }
 
-/// [b] in the encoding a script named (`hex`, `base64`, `bytes`…).
+/// `hex`, `base64`, `bytes`…
 Object encodeBytes(Uint8List b, Object? output) => _out(b, output);
 
 Object _out(Uint8List b, Object? output) => switch ('$output') {
@@ -131,8 +130,8 @@ Object _out(Uint8List b, Object? output) => switch ('$output') {
       final o => throw JsHostError('badCrypto', 'Unknown output "$o": use hex, base64, base64url, utf8, latin1 or bytes'),
     };
 
-/// AES in CBC, ECB, CTR or GCM. A `passphrase` instead of a key reads and writes OpenSSL's
-/// "Salted__" format, as CryptoJS does with a string key.
+/// CBC, ECB, CTR or GCM. A `passphrase` instead of a key uses OpenSSL's "Salted__" format, like
+/// CryptoJS with a string key.
 Uint8List _aes(Map<String, Object?> o, {required bool encrypt}) {
   final mode = _name(o['algorithm'] ?? 'aescbc').replaceFirst('aes', '');
   var data = _bytes(o['data'], 'data');
@@ -209,7 +208,7 @@ Uint8List _run(String mode, Uint8List key, Uint8List iv, Uint8List data, bool en
   throw JsHostError('badCrypto', 'Unknown algorithm "aes-$mode": use aes-cbc, aes-ecb, aes-ctr or aes-gcm');
 }
 
-/// OpenSSL's EVP_BytesToKey with MD5 and one round: what CryptoJS uses for a string key.
+/// EVP_BytesToKey with MD5 and one round, which CryptoJS uses for string keys.
 ({Uint8List key, Uint8List iv}) evpBytesToKey(Uint8List pass, Uint8List salt, int keyLen, int ivLen) {
   final out = <int>[];
   var prev = <int>[];

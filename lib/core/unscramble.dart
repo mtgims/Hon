@@ -3,8 +3,8 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
-/// How to put a scrambled page back together: a canvas, and rectangles copied onto it from the
-/// downloaded picture, in order. A rectangle is source x, y, width, height, then where it goes.
+/// A canvas and rectangles copied onto it from the downloaded picture, in order: source x, y,
+/// width, height, then where it goes.
 class Unscramble {
   final int width, height;
   final List<({int sx, int sy, int w, int h, int dx, int dy})> pieces;
@@ -12,8 +12,8 @@ class Unscramble {
 
   static const maxSide = 30000, maxPieces = 20000;
 
-  /// From what an extension's `unscramble` returned, for a picture of [srcW]×[srcH]. Throws a
-  /// [FormatException] that says what is wrong.
+  /// From an extension's `unscramble` result for a [srcW]×[srcH] picture. Throws a
+  /// [FormatException] saying what's wrong.
   factory Unscramble.parse(Object? raw, int srcW, int srcH) {
     if (raw is! Map) throw const FormatException('unscramble must return {pieces: [[sx, sy, w, h, dx, dy], …]}');
     int side(Object? v, int fallback, String what) {
@@ -45,13 +45,13 @@ class Unscramble {
   }
 }
 
-/// Width and height from the file's header, without decoding it.
+/// From the file's header, without decoding.
 ({int width, int height})? imageSize(Uint8List bytes) {
   final info = img.findDecoderForData(bytes)?.startDecode(bytes);
   return info == null || info.width <= 0 ? null : (width: info.width, height: info.height);
 }
 
-/// [bytes] XORed with [key], repeated: how some sites hide their images.
+/// Repeating XOR, how some sites hide their images.
 Uint8List xorBytes(Uint8List bytes, Uint8List key) {
   if (key.isEmpty) return bytes;
   final out = Uint8List(bytes.length);
@@ -61,8 +61,8 @@ Uint8List xorBytes(Uint8List bytes, Uint8List key) {
   return out;
 }
 
-/// Puts the page together in a background isolate. PNG stays PNG (lossless); anything else
-/// becomes a high-quality JPEG, since the pixels are new either way.
+/// In a background isolate. PNG stays PNG; anything else becomes a high-quality JPEG since the
+/// pixels are new either way.
 Future<Uint8List> unscramble(Uint8List bytes, Unscramble plan) => Isolate.run(() => _run(bytes, plan));
 
 Uint8List _run(Uint8List bytes, Unscramble plan) {

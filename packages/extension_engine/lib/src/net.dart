@@ -12,17 +12,17 @@ import 'package:qjs/qjs.dart';
 import 'credentials.dart';
 import 'crypto.dart';
 
-/// A request budget for one site and its subdomains.
+/// Request budget for a site and its subdomains.
 class RateLimit {
   final String host;
   final int requests;
   final Duration per;
 
-  /// Only requests whose URL path matches count; null counts the whole host.
+  /// Only requests with a matching path count; null counts everything.
   final RegExp? path;
 
-  /// true: only while the user is signed in; false: only while not; null: always. For sites
-  /// that allow more requests with an account or key.
+  /// Only while signed in (true), only while not (false), or always. Some sites allow more with
+  /// an account or key.
   final bool? signedIn;
   const RateLimit(this.host, this.requests, this.per, {this.path, this.signedIn});
 
@@ -56,22 +56,21 @@ class RateLimit {
       };
 }
 
-/// Settings for the network side, sent to the worker isolate.
 class NetConfig {
   final String userAgent;
 
-  /// `host:port` of an HTTP proxy, or null.
+  /// `host:port`.
   final String? proxy;
   final List<RateLimit> rateLimits;
 
-  /// Requests to one host at the same time.
+  /// Concurrent requests per host.
   final int perHost;
   final int maxBody;
 
-  /// Fetched pages kept for `select` and `text()`; older ones are dropped.
+  /// Pages kept for `select` and `text()`; older ones are dropped.
   final int keepPages;
 
-  /// Extra certificate authorities to trust (PEM), on top of the system's.
+  /// Extra CAs (PEM) on top of the system's.
   final List<int>? trustedCertificates;
 
   const NetConfig({
@@ -94,7 +93,7 @@ class NetConfig {
       trustedCertificates: trustedCertificates);
 }
 
-/// An [HttpClient] with [c]'s proxy and certificates. The caller sets the user agent.
+/// The caller sets the User-Agent.
 HttpClient netClient(NetConfig c) {
   final pem = c.trustedCertificates;
   final client = HttpClient(
@@ -107,34 +106,29 @@ HttpClient netClient(NetConfig c) {
   return client;
 }
 
-/// What one extension's network side starts with.
 class NetSetup {
   final NetConfig config;
   final List<Map<String, Object?>> cookies;
   final Credentials credentials;
 
-  /// User-Agents by host, from passed browser checks (see [Extension.agents]).
+  /// From passed browser checks (see [Extension.agents]).
   final Map<String, String> agents;
 
-  /// Hosts (and subdomains) `host.fetch` may reach, redirects included: the manifest's `hosts`
-  /// and `fetchHosts`.
+  /// Hosts `host.fetch` may reach, redirects included: the manifest's `hosts` and `fetchHosts`.
   final List<String> reach;
 
-  /// A package's data files, for `host.files`.
   final Map<String, Uint8List> files;
   NetSetup(this.config, this.cookies, this.credentials, {this.agents = const {}, this.reach = const [], this.files = const {}});
 }
 
-/// Whether [res] is Cloudflare's browser check rather than the page: what a browser shows as
-/// "Just a moment…" or "Verify you are human".
+/// Cloudflare's "Just a moment…" / "Verify you are human" instead of the page.
 bool isBrowserCheck(int status, HttpHeaders headers, String body) {
   if (status != 403 && status != 503 && status != 429) return false;
   if ((headers.value('cf-mitigated') ?? '').toLowerCase() == 'challenge') return true;
   final server = (headers.value('server') ?? '').toLowerCase();
   if (!server.contains('cloudflare') && !server.contains('ddos-guard')) return false;
   final head = body.length > 20000 ? body.substring(0, 20000) : body;
-  // Cloudflare's "you have been blocked" page carries the challenge script too, but there is
-  // nothing to pass on it: the request just fails.
+  // The "you have been blocked" page has the challenge script too, but there's nothing to pass.
   if (head.contains('cf-error-details') || head.contains('you have been blocked')) return false;
   return head.contains('/cdn-cgi/challenge-platform/') ||
       head.contains('<title>Just a moment') ||
@@ -143,16 +137,16 @@ bool isBrowserCheck(int status, HttpHeaders headers, String body) {
       head.contains('ddos-guard');
 }
 
-/// Where to show the user a check that [method] [uri] met: that page when it asked for one,
-/// else the site's home page, since raw data or a picture in a browser tells them nothing.
-/// Clearance cookies cover the whole site.
+/// Where to show the user a check that [method] [uri] ran into: that page if it was a page,
+/// else the home page, since JSON or an image in a browser means nothing to them. The
+/// clearance cookie covers the whole site anyway.
 Uri checkPage(Uri uri, String method, String? accept) {
   final wantsPage = method == 'GET' && (accept == null || accept.trim().isEmpty || accept.contains('text/html'));
   return wantsPage ? uri : Uri(scheme: uri.scheme, host: uri.host, port: uri.hasPort ? uri.port : null, path: '/');
 }
 
-/// The ops that touch the network or pages. Runs inside the extension's worker isolate, so
-/// page text and parsed documents stay there; JS only gets what it selects.
+/// Network and page ops. Runs in the extension's worker isolate, so pages and parsed documents
+/// stay there and JS only gets what it selects.
 class NetHost extends JsLocalHost {
   final NetConfig config;
   final Credentials creds;
@@ -176,12 +170,10 @@ class NetHost extends JsLocalHost {
         _jar = CookieJar.fromJson(setup.cookies),
         _client = netClient(setup.config);
 
-  /// The browser's User-Agent for [host] once a check was passed there: Cloudflare ties its
-  /// clearance cookie to it.
+  /// Cloudflare ties the clearance cookie to the User-Agent that passed the check.
   String agentFor(String host) => _checkAgent(host) ?? config.userAgent;
 
-  /// The User-Agent of the browser that passed a check for [host], if one did. It goes with
-  /// every request there, even over one the script set: any other voids the pass.
+  /// Overrides even a User-Agent the script set: any other one voids the pass.
   String? _checkAgent(String host) {
     final h = host.toLowerCase();
     for (final e in _agents.entries) {
@@ -239,7 +231,7 @@ class NetHost extends JsLocalHost {
         if (c is! Map) throw JsHostError('badCookie', 'cookies.set needs a cookie object');
         final value = '${c['value'] ?? ''}';
         if (creds.mentions(value)) {
-          // Only into a sign-in cookie, which scripts can't read back.
+          // Only into a sign-in cookie, which scripts can't read.
           final domain = '${c['domain'] ?? uri.host}'.replaceFirst(RegExp(r'^\.'), '');
           if (!creds.allows(uri) || !creds.isLoginCookie('${c['name']}', domain)) {
             throw JsHostError('secretHost',
@@ -257,7 +249,7 @@ class NetHost extends JsLocalHost {
         _changed(_jar.clear(url == null ? null : _cookieUri(url)));
         return null;
       case 'checkPassed':
-        // From the prelude, after the app passed a browser check for this URL.
+        // The prelude calls this after the app passed a check for this URL.
         final uri = _cookieUri(args[0]);
         var changed = false;
         for (final c in (args.elementAtOrNull(1) as List?) ?? const []) {
@@ -271,7 +263,7 @@ class NetHost extends JsLocalHost {
         _changed(changed);
         final ua = '${args.elementAtOrNull(2) ?? ''}';
         if (ua.isNotEmpty && !ua.contains('\n') && !ua.contains('\r')) {
-          // Also for the domain the pass cookie covers: the site's other hosts send that cookie too.
+          // Also for the pass cookie's domain, since the site's other hosts get that cookie too.
           final h = uri.host.toLowerCase();
           for (final c in (args.elementAtOrNull(1) as List?) ?? const []) {
             final d = c is Map ? '${c['domain'] ?? ''}'.toLowerCase().replaceFirst(RegExp(r'^\.'), '') : '';
@@ -286,7 +278,7 @@ class NetHost extends JsLocalHost {
   }
 
   Future<Map<String, Object?>> fetch(String url, Map<Object?, Object?> options) async {
-    // Placeholders are URL-safe, so the host can be read before they are filled in.
+    // Placeholders are URL-safe, so the host parses before they're filled in.
     final target = Uri.tryParse(url);
     if (target == null || !(target.isScheme('http') || target.isScheme('https')) || target.host.isEmpty) {
       throw JsHostError('badUrl', 'Only http and https links can be fetched: $url');
@@ -348,7 +340,7 @@ class NetHost extends JsLocalHost {
           headers.remove('content-type');
         }
         if (!creds.allows(uri)) {
-          // Like a browser dropping Authorization on a cross-site redirect.
+          // Like browsers dropping Authorization on a cross-site redirect.
           secretHeaders.forEach(headers.remove);
           secretHeaders.clear();
           if (sendBody != null && inBody) throw _refused(uri);
@@ -390,8 +382,8 @@ class NetHost extends JsLocalHost {
           ? 'This extension declares no hosts to sign in to, so it cannot send secrets'
           : 'Secrets are only sent over HTTPS to ${creds.hosts.join(', ')}, not to ${uri.scheme}://${uri.host}');
 
-  /// Secret values the script must not see, with the placeholders it knows them by. Short
-  /// sign-in cookies (account ids) are left alone, since pages show them anyway.
+  /// Secret values with the placeholders the script knows them by. Short sign-in cookies
+  /// (account ids) are left alone, pages show those anyway.
   List<(String, String)> _secretValues() => [
         for (final (i, v) in creds.values.indexed)
           if (v.length >= 6) (v, creds.placeholder(i)),
@@ -400,8 +392,7 @@ class NetHost extends JsLocalHost {
             (c.value, creds.cookiePlaceholder(creds.loginCookies.indexOf(c.name))),
       ];
 
-  /// What `host.cookies.get(url)` returns: the cookies a request to [uri] would send, with
-  /// sign-in cookies as placeholders.
+  /// `host.cookies.get(url)`: what a request to [uri] would send, sign-in cookies as placeholders.
   Map<String, String> cookies(Uri uri) {
     final secrets = _secretValues();
     return {
@@ -433,8 +424,8 @@ class NetHost extends JsLocalHost {
       if (useJar) {
         final cookies = [
           for (final c in _jar.matching(uri))
-            // Sign-in cookies only travel encrypted; a value holding a placeholder came from
-            // a script trying to get it filled in, so it never goes out.
+            // Sign-in cookies only go over HTTPS. A value containing a placeholder is a script trying to
+            // get it filled in, so it never goes out.
             if (!creds.mentions(c.value) && (uri.isScheme('https') || !creds.isLoginCookie(c.name, c.domain)))
               '${c.name}=${c.value}',
         ].join('; ');
@@ -455,7 +446,7 @@ class NetHost extends JsLocalHost {
     } on SocketException catch (e) {
       throw JsHostError('network', 'Could not reach ${uri.host}: ${e.osError?.message ?? e.message}');
     } on HandshakeException catch (e) {
-      // The OS error says why (an untrusted or expired certificate, a name mismatch).
+      // The OS error says why: untrusted or expired certificate, name mismatch.
       final why = e.osError?.message.trim().replaceFirst(RegExp(r'\s*\([^()]*\.cc:\d+\)$'), '');
       throw JsHostError('network', 'Secure connection to ${uri.host} failed: ${e.message}${why == null || why.isEmpty ? '' : ' ($why)'}');
     } on HttpException catch (e) {
@@ -521,7 +512,7 @@ class NetHost extends JsLocalHost {
     return (null, null);
   }
 
-  /// URL-encoded form; list values repeat the key.
+  /// List values repeat the key.
   static String encodeForm(Map<Object?, Object?> form) => [
         for (final e in form.entries)
           for (final v in e.value is List ? e.value as List : [e.value])
@@ -547,7 +538,7 @@ class NetHost extends JsLocalHost {
         w.take(start);
       }
       if (start.isAfter(now)) {
-        // So the app can say why nothing is happening.
+        // So the app can say why nothing's happening.
         post(['waiting', start.millisecondsSinceEpoch]);
         await Future<void>.delayed(start.difference(now));
       }
@@ -567,9 +558,9 @@ class NetHost extends JsLocalHost {
   _Page _page(Object? id) =>
       _pages[id] ?? (throw JsHostError('pageGone', 'That page is no longer kept; fetch it again'));
 
-  /// Without [fields]: each match as `{text, html, attrs}`. With fields (`{name: 'sub selector'}`,
-  /// `'sel@attr'` for an attribute, `['sel']` for all matches, `''` for the match itself), each
-  /// match as an object of just those strings.
+  /// Without [fields], each match as `{text, html, attrs}`. With fields (`{name: 'sub selector'}`,
+  /// `'sel@attr'` for an attribute, `['sel']` for all matches, `''` for the match itself), an
+  /// object of just those strings per match.
   List<Map<String, Object?>> select(Object? target, String selector, Map<Object?, Object?>? fields) {
     final doc = switch (target) {
       num id => _page(id).doc,
@@ -634,14 +625,14 @@ class NetHost extends JsLocalHost {
 class _Page {
   final String text;
 
-  /// The body as it came, unless a secret had to be masked out of it.
+  /// As received, unless a secret had to be masked out.
   final Uint8List? bytes;
   dom.Document? _doc;
   _Page(this.text, [this.bytes]);
   dom.Document get doc => _doc ??= html_parser.parse(text);
 }
 
-/// At most [slots] requests at once, and starts at least [gap] apart.
+/// At most [slots] at once, started at least [gap] apart.
 class _HostQueue {
   final int slots;
   int _busy = 0;
@@ -669,8 +660,8 @@ class _HostQueue {
   }
 }
 
-/// At most [RateLimit.requests] starts in any [RateLimit.per]. Starts stay in order, so a
-/// request held back by another limit also holds back later ones under this limit.
+/// At most [RateLimit.requests] starts per [RateLimit.per]. Starts stay in order, so a request
+/// held back by another limit holds back later ones here too.
 class _Window {
   final RateLimit limit;
   final _starts = Queue<DateTime>();
@@ -694,8 +685,7 @@ class _Window {
   }
 }
 
-/// Cookies the sites set, per extension. The worker keeps the live one; the app keeps a copy
-/// ([toJson]) to restore it on the next start.
+/// Per extension. The worker has the live jar; the app keeps a copy ([toJson]) for the next start.
 class CookieJar {
   final int maxCookies, maxPerDomain;
   final _cookies = <String, StoredCookie>{};
@@ -723,7 +713,7 @@ class CookieJar {
     return _cookies.values;
   }
 
-  /// Stores the `Set-Cookie` headers of a response from [uri]. Whether anything changed.
+  /// Returns whether anything changed.
   bool save(Uri uri, List<String> setCookie) {
     var changed = false;
     for (final raw in setCookie) {
@@ -740,9 +730,8 @@ class CookieJar {
     return changed;
   }
 
-  /// Stores one cookie given as `{name, value, domain?, path?, secure?, expires? (ms since
-  /// 1970), maxAge? (s)}`, as if [uri] had set it. Throws [FormatException] when it is not
-  /// a cookie [uri] could set.
+  /// One cookie as `{name, value, domain?, path?, secure?, expires? (ms since epoch), maxAge? (s)}`,
+  /// as if [uri] set it. Throws [FormatException] if [uri] couldn't set it.
   bool put(Uri uri, Map<Object?, Object?> c) {
     final name = '${c['name'] ?? ''}', value = '${c['value'] ?? ''}';
     if (!RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$").hasMatch(name)) throw FormatException('Bad cookie name "$name"');
@@ -764,7 +753,7 @@ class CookieJar {
     return _store(made);
   }
 
-  /// Removes every cookie, or those a request to [uri]'s host would carry.
+  /// All cookies, or those a request to [uri]'s host would carry.
   bool clear([Uri? uri]) {
     final before = _cookies.length;
     if (uri == null) {
@@ -776,7 +765,7 @@ class CookieJar {
     return _cookies.length != before;
   }
 
-  /// The cookies a request to [uri] carries, longest path first.
+  /// Longest path first.
   List<StoredCookie> matching(Uri uri) {
     final host = uri.host.toLowerCase();
     final path = uri.path.isEmpty ? '/' : uri.path;
@@ -791,8 +780,7 @@ class CookieJar {
 
   String header(Uri uri) => matching(uri).map((c) => '${c.name}=${c.value}').join('; ');
 
-  /// The sign-in cookie [name] as a request to [host] should see it: the one set for that
-  /// host, else one set for any host the extension signs in to.
+  /// The one set for [host], else one set for any host the extension signs in to.
   String? loginValue(String name, String host, Credentials creds) {
     final h = host.toLowerCase();
     StoredCookie? best;
@@ -855,7 +843,7 @@ class StoredCookie {
   final String name, value, domain, path;
   final bool hostOnly, secure;
 
-  /// Null for a session cookie; those are kept too, as an app has no session to end.
+  /// Null for session cookies, which are kept too: an app has no session to end.
   final DateTime? expires;
   StoredCookie(this.name, this.value, this.domain, this.hostOnly, this.path, this.secure, this.expires);
 

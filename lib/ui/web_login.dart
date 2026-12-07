@@ -15,21 +15,17 @@ bool? _available;
 @visibleForTesting
 set webLoginForTests(bool? v) => _available = v;
 
-/// Replaces the web view in tests.
 @visibleForTesting
 Future<Map<String, List<Map<String, Object?>>>?> Function(Uri start)? fakeWebLogin;
 
-/// Replaces the browser check page in tests.
 @visibleForTesting
 Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? fakeBrowserCheck;
 
-/// Replaces the out-of-sight browser check in tests.
 @visibleForTesting
 Future<BrowserCheckPass?> Function(Uri url, List<String> cookies, void Function() sawChallenge)? fakeHiddenCheck;
 
-/// Whether this device can show a sign-in page inside Hon. Linux and Windows open it in a
-/// window of its own, unless [checkDesktopWeb] found their web engine missing; then the
-/// user pastes cookies instead.
+/// Linux and Windows open sign-in pages in a window of their own; without their web engine
+/// the user pastes cookies instead.
 bool get webLoginAvailable =>
     _available ?? (Platform.isAndroid || Platform.isIOS || Platform.isMacOS || (_desktop && _desktopMissing == null));
 
@@ -43,16 +39,12 @@ void forgetDesktopWebCheck() {
   _desktopMissing = null;
 }
 
-/// Where WebView2 keeps its own files on Windows (Hon's cache). Pages themselves leave
-/// nothing behind.
+/// WebView2's own files on Windows (in Hon's cache). Pages leave nothing behind.
 String? desktopWebDir;
 
-/// Why Linux or Windows can't show web pages, once [checkDesktopWeb] knows.
 String? get desktopWebMissing => _desktopMissing;
 
-/// On Linux and Windows, finds out whether the web engine is there (WebKitGTK, WebView2), so
-/// [webLoginAvailable] can say. Until it answers, Hon assumes it is. The engine loads off
-/// the main thread.
+/// Looks for WebKitGTK or WebView2 off the main thread. Until it answers, assume it's there.
 Future<void> checkDesktopWeb() async {
   if (!_desktop || _available != null || _desktopChecked) return;
   _desktopChecked = true;
@@ -63,8 +55,7 @@ Future<void> checkDesktopWeb() async {
   }
 }
 
-/// A web view cookie as a cookie jar entry for [host]. Web views don't say when
-/// a cookie expires, so it is kept a year, as pasted ones are.
+/// Web views don't say when a cookie expires, so keep it a year like pasted ones.
 Map<String, Object?> jarCookie(WebViewCookie c, String host) {
   final domain = c.domain.replaceFirst(RegExp(r'^\.'), '').toLowerCase();
   return {
@@ -77,10 +68,9 @@ Map<String, Object?> jarCookie(WebViewCookie c, String host) {
   };
 }
 
-/// Opens [start] in a web view and returns the cookies it then holds for each
-/// of [hosts], or null if the user backed out. Finishes on its own once every
-/// cookie in [needed] is there. The web view's cookies and storage are wiped
-/// before and after.
+/// Opens [start] and returns the cookies then held for each of [hosts], or null if the user
+/// backed out. Finishes by itself once every cookie in [needed] is set. Cookies and storage
+/// are wiped before and after.
 Future<Map<String, List<Map<String, Object?>>>?> webLogin(BuildContext context,
         {required String name, required Uri start, required List<String> hosts, required List<String> needed}) async {
   if (fakeWebLogin != null) return fakeWebLogin!(start);
@@ -89,12 +79,11 @@ Future<Map<String, List<Map<String, Object?>>>?> webLogin(BuildContext context,
   return got?.cookies;
 }
 
-/// The cookies a browser check leaves (Cloudflare's, DDoS-Guard's).
+/// Cloudflare's and DDoS-Guard's.
 const _checkCookies = ['cf_clearance', '__ddg2_', '__ddg1_'];
 
-/// Opens [url] for the user to pass the site's browser check (Cloudflare's "Just a moment…",
-/// or the site's own, done once one of [cookies] is set), and returns the cookies it left with
-/// the web view's User-Agent; null if they backed out.
+/// Opens [url] for the user to pass the site's browser check, done once one of [cookies] is
+/// set. Returns the cookies with the web view's User-Agent, or null if they backed out.
 Future<BrowserCheckPass?> browserCheck(BuildContext context, {required String name, required Uri url, List<String> cookies = const []}) async {
   if (fakeBrowserCheck != null) return fakeBrowserCheck!(url, cookies);
   final needed = cookies.isEmpty ? _checkCookies : cookies;
@@ -104,12 +93,10 @@ Future<BrowserCheckPass?> browserCheck(BuildContext context, {required String na
   return (cookies: [for (final l in got.cookies.values) ...l], userAgent: got.userAgent!);
 }
 
-/// Passes a browser check in a page the user doesn't see, as Mihon does: most only want a
-/// real browser to run their script. Done once one of the check's cookies is newly set, or,
-/// for a check Hon met on its own ([cookies] empty), once the page loads with no challenge on
-/// it, since sites often let a browser straight through. Null when it hasn't passed by
-/// [timeout]: then the check usually wants a person. [sawChallenge] is told once the page
-/// shows a challenge.
+/// Tries the check in a page the user doesn't see, like Mihon: most checks only want a real
+/// browser to run their script. Done once a check cookie is newly set, or, with [cookies]
+/// empty (a check Hon ran into itself), once the page loads with no challenge, since sites
+/// often let browsers straight through. Null after [timeout], when it usually wants a person.
 Future<BrowserCheckPass?> hiddenBrowserCheck(Uri url,
     {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) async {
   if (fakeHiddenCheck != null) return fakeHiddenCheck!(url, cookies, sawChallenge ?? () {});
@@ -119,7 +106,7 @@ Future<BrowserCheckPass?> hiddenBrowserCheck(Uri url,
       : _desktop
           ? _DesktopHidden('')
           : _AppleHidden();
-  // Android and Apple pages share the app's cookies: one left from before isn't a pass.
+  // Android and Apple pages share the app's cookies, so an old one isn't a pass.
   final before = {for (final c in await page.cookies(url)) c.name: c.value};
   await page.open(url, null);
   try {
@@ -148,17 +135,15 @@ Future<BrowserCheckPass?> hiddenBrowserCheck(Uri url,
   }
 }
 
-/// How long each look out of sight lasts: 30 s as Mihon waits, then once more on a fresh page
-/// after [hiddenRetryPause], but only when the first never got to show its challenge (a slow
-/// or VPN connection). One that sat on its challenge wants a person (Cloudflare's checkbox).
+/// 30 s like Mihon, then once more on a fresh page, but only if the first never got to show
+/// its challenge (slow or VPN connection). One that sat on a challenge wants a person.
 @visibleForTesting
 List<Duration> hiddenTries = const [Duration(seconds: 30), Duration(seconds: 20)];
 @visibleForTesting
 Duration hiddenRetryPause = const Duration(seconds: 3);
 
-/// Passes a browser check for extension [name]: out of sight first, then on screen when it
-/// wants a person, only if [openWhenNeeded]; otherwise that fails and the user can open it
-/// from where it failed, which comes back with [show].
+/// Out of sight first, then on screen if it wants a person and [openWhenNeeded]. Otherwise it
+/// fails and the user can open it from the error, which calls [show].
 Future<BrowserCheckPass?> passBrowserCheck(BuildContext? Function() context, String name, Uri url, List<String> cookies,
     {required bool show, required bool openWhenNeeded}) async {
   await checkDesktopWeb();
@@ -175,7 +160,7 @@ Future<BrowserCheckPass?> passBrowserCheck(BuildContext? Function() context, Str
         final pass = await hiddenBrowserCheck(url, cookies: cookies, timeout: time, sawChallenge: () => challenged = true);
         if (pass != null) return pass;
       } catch (_) {
-        // Then as if it hadn't passed.
+        // Same as not passing.
       }
     }
     if (!openWhenNeeded) throw StateError('${url.host} wants a person to pass its browser check. Open it to answer it');
@@ -186,14 +171,12 @@ Future<BrowserCheckPass?> passBrowserCheck(BuildContext? Function() context, Str
   return browserCheck(c, name: name, url: url, cookies: cookies);
 }
 
-/// Replaces the hidden page in tests.
 @visibleForTesting
 Future<String?> Function(BrowserRun run)? fakeBrowserRun;
 
-/// Runs `host.browser.run`: opens the page where the user doesn't see it and evaluates the
-/// expression every quarter second until it gives a value, which comes back as JSON text.
-/// On Linux and Windows the page has a profile of its own, so it starts with [cookie] (a
-/// `Cookie` header's text); elsewhere it shares the app's web view cookies, as checks do.
+/// `host.browser.run`: opens the page out of sight and evaluates the expression every 250 ms
+/// until it gives a value, returned as JSON text. Desktop pages have their own profile and
+/// start with [cookie] (a `Cookie` header); elsewhere they share the app's cookies.
 Future<String?> browserRun(BrowserRun run, {String cookie = ''}) async {
   if (fakeBrowserRun != null) return fakeBrowserRun!(run);
   final js = '(function(){try{var v=(${run.expression});'
@@ -217,7 +200,7 @@ Future<String?> browserRun(BrowserRun run, {String cookie = ''}) async {
   }
 }
 
-/// Native web views hand back a script's value as JSON, so the wrapped expression's text comes quoted.
+/// Native web views return the value as JSON, so the wrapped expression's text comes quoted.
 String? _unquote(String? raw) {
   if (raw == null) return null;
   try {
@@ -231,11 +214,10 @@ String? _unquote(String? raw) {
 abstract class _Hidden {
   Future<void> open(Uri url, String? html);
 
-  /// What the wrapped expression returned: JSON text, or null.
+  /// JSON text, or null.
   Future<String?> eval(String js);
   Future<void> close();
 
-  /// The cookies the page holds for [url].
   Future<List<WebViewCookie>> cookies(Uri url);
   Future<String?> userAgent();
 }
@@ -244,8 +226,8 @@ class _AndroidHidden implements _Hidden {
   static const _ch = MethodChannel('hon/hidden-web');
   int? _id;
 
-  /// For a browser check: the page is laid out and drawn (under Hon, unseen) with its images,
-  /// since a check's script waits for a page that renders.
+  /// Lay the page out and draw it (unseen, under Hon) with images: check scripts wait for a
+  /// page that renders.
   final bool check;
   _AndroidHidden({this.check = false});
 
@@ -267,8 +249,8 @@ class _AndroidHidden implements _Hidden {
   Future<String?> userAgent() => _ch.invokeMethod<String>('userAgent', {'id': _id});
 }
 
-/// Native web pages on Linux (linux/runner/web_pages.cc) and Windows, over one channel.
-/// They report on themselves by page id.
+/// Native pages on Linux (linux/runner/web_pages.cc) and Windows over one channel, reporting
+/// by page id.
 class _Desktop {
   static const ch = MethodChannel('hon/web');
   static final _listeners = <int, void Function(String method, Object? value)>{};
@@ -336,7 +318,6 @@ class _DesktopHidden implements _Hidden {
   Future<String?> userAgent() async => _id == null ? null : _Desktop.ch.invokeMethod<String>('userAgent', {'id': _id});
 }
 
-/// A desktop page's cookies for [url].
 Future<List<WebViewCookie>> _desktopCookies(int id, Uri url) async => [
       for (final c in await _Desktop.ch.invokeMethod<List<Object?>>('cookies', {'id': id, 'url': '$url'}) ?? const [])
         if (c is Map) WebViewCookie(name: '${c['name']}', value: '${c['value']}', domain: '${c['domain']}', path: '${c['path']}'),
@@ -382,13 +363,12 @@ class _AppleHidden implements _Hidden {
 
 typedef _Got = ({Map<String, List<Map<String, Object?>>> cookies, String? userAgent});
 
-/// What the sign-in page needs from a web view.
 abstract class _Web {
   void Function(int percent)? onProgress;
   void Function(Uri? at, {required bool finished})? onPage;
   void Function(String error)? onError;
 
-  /// The user closed the page's own window (desktop).
+  /// Desktop: the user closed the page's window.
   void Function()? onClosed;
 
   factory _Web() => Platform.isAndroid
@@ -397,31 +377,29 @@ abstract class _Web {
           ? _DesktopWeb()
           : _AppleWeb();
 
-  /// Wipes cookies and storage, then opens [url] once [view] is on screen. The web view keeps
-  /// its own User-Agent: Cloudflare loops forever when it doesn't match the engine underneath.
+  /// Wipes cookies and storage, then opens [url]. Keeps the engine's own User-Agent: Cloudflare
+  /// loops forever when it doesn't match the engine.
   Future<void> start(Uri url, String title);
   Widget view(BuildContext context);
   Future<void> reload();
   Future<List<WebViewCookie>> cookies(Uri url);
   Future<String?> userAgent();
 
-  /// Removes everything the page left: cookies, cache and storage.
   Future<void> wipe();
 
-  /// Shows [text] where the user is looking, with a way to reload; null hides it. Desktop
-  /// windows show it themselves (the page in Hon is behind them); elsewhere the page does.
+  /// Shows [text] with a reload button; null hides it. Desktop windows show it themselves since
+  /// the page in Hon is behind them.
   Future<void> notice(String text, {required bool warning});
 
-  /// The user reloaded from the page's own window (desktop).
+  /// Desktop: reloaded from the page's window.
   void Function()? onReloaded;
 
-  /// What the page shows ([pageStateJs]); null where that can't be asked.
+  /// [pageStateJs]; null where that can't be asked.
   Future<String?> pageState();
 }
 
-/// `check` while a browser check (Cloudflare's, DDoS-Guard's) is on screen, `blank` when the
-/// page has no visible text and nothing to look at or press, else `page`. Cloudflare's "you
-/// have been blocked" page is a page: there is nothing to pass on it.
+/// `check` while a browser check is showing, `blank` when there's nothing to read or press,
+/// otherwise `page`. Cloudflare's "you have been blocked" counts as a page.
 @visibleForTesting
 const pageStateJs = '(function(){var d=document,b=d.body,h=d.documentElement?d.documentElement.outerHTML:"";'
     'if(!/cf-error-details|you have been blocked/i.test(h)&&(typeof window._cf_chl_opt!=="undefined"||'
@@ -432,19 +410,18 @@ const pageStateJs = '(function(){var d=document,b=d.body,h=d.documentElement?d.d
     'var e=b.querySelectorAll("iframe,img,canvas,video,svg,input,button,textarea,select");'
     'for(var i=0;i<e.length;i++){var r=e[i].getBoundingClientRect();if(r.width>4&&r.height>4)return "page"}return "blank"})()';
 
-/// A [pageStateJs] answer, which web views hand back as JSON text or as the string itself.
+/// Web views return this as JSON text or as the bare string.
 String? _pageState(Object? v) {
   if (v is! String) return null;
   try {
     final d = jsonDecode(v);
     if (d is String) return d;
   } on FormatException {
-    // Already the string.
+    // the bare string
   }
   return const {'check', 'blank', 'page'}.contains(v) ? v : null;
 }
 
-/// WebKit on iOS and macOS, through webview_flutter's own implementation.
 class _AppleWeb implements _Web {
   @override
   void Function(int)? onProgress;
@@ -502,8 +479,8 @@ class _AppleWeb implements _Web {
   }
 }
 
-/// Android's own WebView, shown by LoginWebView.kt. webview_flutter's Android side needs
-/// androidx.webkit, which only Google's Maven serves; this needs nothing beyond Android.
+/// Android's own WebView (LoginWebView.kt). webview_flutter's Android side needs androidx.webkit,
+/// which is only on Google's Maven.
 class _AndroidWeb implements _Web {
   @override
   void Function(int)? onProgress;
@@ -564,7 +541,7 @@ class _AndroidWeb implements _Web {
   @override
   Future<List<WebViewCookie>> cookies(Uri url) => cookiesOf(url);
 
-  /// Android's web view cookies for [url], which every web view in the app shares.
+  /// Shared by every web view in the app.
   static Future<List<WebViewCookie>> cookiesOf(Uri url) async {
     final raw = await _jar.invokeMethod<String>('get', url.toString()) ?? '';
     return [
@@ -586,8 +563,8 @@ class _AndroidWeb implements _Web {
   }
 }
 
-/// A window of its own on Linux and Windows, where Flutter can't hold a web view. Each one
-/// has a fresh profile that is gone once the window closes.
+/// Linux and Windows: a separate window, since Flutter can't embed a web view there. Each gets a
+/// fresh profile that's deleted when it closes.
 class _DesktopWeb implements _Web {
   @override
   void Function(int)? onProgress;
@@ -672,12 +649,11 @@ class _WebLoginPage extends StatefulWidget {
   final Uri start;
   final List<String> hosts, needed;
 
-  /// A browser check: done once any of [needed] is there, rather than all.
+  /// Done once any of [needed] is set, not all.
   final bool check;
 
-  /// A check Hon met on its own (not one the extension asked for with its own cookies): also
-  /// done once a page without a challenge has loaded. Sites often let a browser straight
-  /// through, and then no clearance cookie ever comes.
+  /// Also done once a page without a challenge loads, for checks Hon ran into itself. Sites often
+  /// let a browser straight through and no clearance cookie ever comes.
   final bool pageIsEnough;
   const _WebLoginPage(
       {required this.name, required this.start, required this.hosts, required this.needed, this.check = false, this.pageIsEnough = false});
@@ -690,28 +666,27 @@ class _WebLoginPageState extends State<_WebLoginPage> {
   Timer? poll;
   String? error, shown;
 
-  /// Polls in a row (2 s apart) that found the page showing nothing. A VPN or blocker often
-  /// stalls a site's check scripts, which leaves the page blank with no error, whether or
-  /// not it counts as loaded.
+  /// Polls in a row (2 s apart) that found a blank page. A VPN or blocker often stalls the check
+  /// scripts and leaves the page empty with no error.
   int blankPolls = 0;
   static const blankFor = 5;
   bool get stalled => blankPolls >= blankFor;
 
-  /// Polls since the page opened or was reloaded. A check that hasn't passed by [waitFor]
-  /// says so, whatever the page shows: a blocked check can look like anything.
+  /// Polls since the page opened or reloaded. Past [waitFor] a check is reported as stuck,
+  /// whatever the page shows.
   int polls = 0;
   static const waitFor = 10;
 
-  /// Polls in a row that found a loaded page with no challenge on it; two end a check
-  /// ([_WebLoginPage.pageIsEnough]), so one look between two steps of a check doesn't.
+  /// Polls in a row that saw a loaded page with no challenge. It takes two, so a page between
+  /// two steps of a check doesn't end it.
   int pageLooks = 0;
   bool loaded = false;
 
-  /// A challenge was on screen: only its cookie ends the check from then on, since the page
-  /// can look like anything while the user answers it.
+  /// Once a challenge showed, only its cookie ends the check: the page can look like anything
+  /// while the user answers it.
   bool sawCheck = false;
 
-  /// The user touched the page lately (touch screens): it never closes under their finger.
+  /// Touch screens: don't close the page under the user's finger.
   DateTime? touched;
   static const touchCalm = Duration(seconds: 10);
   Uri? at;
@@ -755,7 +730,6 @@ class _WebLoginPageState extends State<_WebLoginPage> {
     poll = Timer.periodic(const Duration(seconds: 2), (_) => _check(look: true));
   }
 
-  /// What went wrong, or null.
   String? get _notice {
     final host = at?.host.isNotEmpty == true ? at!.host : widget.start.host;
     if (error != null) return '$error. Reload to try again.';
@@ -766,7 +740,6 @@ class _WebLoginPageState extends State<_WebLoginPage> {
     return null;
   }
 
-  /// What the page is for and what to do there, when nothing is wrong.
   String get _guide {
     final hosts = widget.hosts.join(', ');
     return widget.check
@@ -774,7 +747,6 @@ class _WebLoginPageState extends State<_WebLoginPage> {
         : "Sign in to ${widget.name} below. This window closes by itself once you're signed in; Hon keeps only the cookies for $hosts.";
   }
 
-  /// Keeps the page's own window telling the user what to do, or what went wrong.
   void _notify() {
     final warning = _notice;
     final text = warning ?? _guide;
@@ -809,7 +781,7 @@ class _WebLoginPageState extends State<_WebLoginPage> {
           ],
       };
 
-  /// Finishes once the cookies are there; with [look], also counts how long the page stays blank.
+  /// Finishes once the cookies are there. With [look], also counts blank polls.
   Future<void> _check({bool look = false}) async {
     if (done || !ready) return;
     try {

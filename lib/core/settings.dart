@@ -8,8 +8,8 @@ import 'generation.dart';
 
 enum SType { toggle, slider, choice, text, color }
 
-/// One user-facing setting. The settings screen is generated from this table,
-/// so every entry is automatically searchable, resettable and exportable.
+/// The settings screen is generated from these, so every entry is searchable, resettable and
+/// exportable.
 class Opt {
   final String key, group, title, help;
   final SType type;
@@ -18,11 +18,11 @@ class Opt {
   final int divisions;
   final Map<String, String> choices;
 
-  /// More choices are added at run time (installed sources), so any value is kept.
+  /// Choices are added at run time (installed sources), so any value is kept.
   final bool open;
 
-  /// Interface it belongs to: `desktop`, `touch` or both (empty). Category pages
-  /// list what applies; settings search always finds everything.
+  /// `desktop`, `touch` or both (empty). Category pages only list what applies; search finds
+  /// everything.
   final String ui;
   const Opt(this.key, this.group, this.title, this.type, this.def,
       {this.help = '', this.min = 0, this.max = 1, this.divisions = 0, this.choices = const {}, this.ui = '', this.open = false});
@@ -272,22 +272,21 @@ const options = <Opt>[
 
 final _byKey = {for (final o in options) o.key: o};
 
-/// Every section, and which of them are shown and in what order unless the user changed it.
+/// Every section, and the default order and visibility.
 const allSections = [
   'library', 'updates', 'home', 'feeds', 'search', 'favorites', 'history', 'downloads', 'blacklist', 'extensions', 'settings'
 ];
 
-// Phones show four and More: Library, Updates, Browse, History. Search is Browse's bar, and
-// Favorites is on each source's page (Browse › source › Account); both can still be shown,
-// as can Feeds.
+// Phones show four and More. Search is Browse's bar and Favorites is on each source's page,
+// but both can still be added, as can Feeds.
 const defaultNav = ['library', 'updates', 'home', 'history', 'downloads', 'blacklist', 'extensions', 'settings'];
 
-/// Sections added after an order could be saved, with the version that added them. A saved
-/// order from before gets them at the end (before Settings), so nothing new stays out of reach.
+/// Sections added after orders could be saved, with the version that added them. Older saved
+/// orders get them at the end (before Settings) so nothing new is out of reach.
 const _newSections = {'extensions': 2, 'updates': 3, 'feeds': 4};
 const _navVersion = 4;
 
-/// Actions and their default keys, written as chords: `Ctrl+Shift+B`, `F5`, `D`.
+/// As chords: `Ctrl+Shift+B`, `F5`, `D`.
 const defaultKeys = <String, List<String>>{
   'next': ['Arrow Right', 'Space', 'Page Down', 'D'],
   'prev': ['Arrow Left', 'Page Up', 'A'],
@@ -318,7 +317,7 @@ class Settings extends ChangeNotifier with Generation {
   Future<void> load() async {
     final j = await _file?.read();
     if (j is Map<String, dynamic>) _v = j;
-    // Older versions stored a value even when it was the default.
+    // Older versions stored values even when they were the default.
     _v.removeWhere((k, v) => _byKey[k] != null && v == _byKey[k]!.def);
     _cacheRules = null;
   }
@@ -345,8 +344,7 @@ class Settings extends ChangeNotifier with Generation {
     return o.type == SType.choice && !o.open && !o.choices.containsKey(v) ? o.def as String : v;
   }
 
-  /// Setting the default value removes the key: the option reads as unchanged
-  /// and follows the default if a later version changes it.
+  /// Setting the default removes the key, so it follows the default if a later version changes it.
   void set(String k, Object? v) {
     final def = _byKey[k]?.def;
     if (v == null || v == def) { // num compares by value: 200 == 200.0
@@ -375,7 +373,7 @@ class Settings extends ChangeNotifier with Generation {
     notifyListeners();
   }
 
-  /// Exports never carry a proxy login (user:pass@host).
+  /// Never includes a proxy login (user:pass@host).
   Map<String, dynamic> export() => {
         for (final e in _v.entries)
           e.key: e.key == 'net.proxy' ? '${e.value}'.replaceFirst(RegExp(r'^.*@'), '') : e.value
@@ -413,8 +411,8 @@ class Settings extends ChangeNotifier with Generation {
       final was = (_v['navVersion'] as num?)?.toInt() ?? 1;
       for (final MapEntry(key: n, value: v) in _newSections.entries) {
         if (v <= was || l.contains(n)) continue;
-        // Updates goes next to the library, Feeds (Browse's tabs before) next to Browse;
-        // anything else before Settings.
+        // Updates goes next to the library, Feeds (Browse's tabs before) next to Browse, anything else
+        // before Settings.
         final at = n == 'updates' && l.contains('library')
             ? l.indexOf('library') + 1
             : n == 'feeds' && l.contains('home')
@@ -425,7 +423,7 @@ class Settings extends ChangeNotifier with Generation {
         l.insert(at, n);
       }
     }
-    // Settings always stays reachable, and the bars need two entries.
+    // Settings must stay reachable, and the bars need two entries.
     if (!l.contains('settings')) l.add('settings');
     if (l.length < 2) l.insert(0, 'home');
     return l;
@@ -450,20 +448,18 @@ class Settings extends ChangeNotifier with Generation {
       [for (final t in (_v['recentSearches'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
   set recent(List<FeedTab> t) => set('recentSearches', [for (final x in t) x.toJson()]);
 
-  /// Whether the user was told that downloads left the library (once, on the first start
-  /// that had them apart).
+  /// Whether the user was told downloads left the library.
   bool get downloadsMoved => _v['lib.downloadsMoved'] == true;
   set downloadsMoved(bool v) => set('lib.downloadsMoved', v ? true : null);
 
-  /// The library category last shown.
   String? get libraryTab => _v['lib.lastTab'] as String?;
   set libraryTab(String? id) => set('lib.lastTab', id);
 
-  /// Sources the user pinned to the top of Browse › Sources, in order.
+  /// Pinned to the top of Browse › Sources, in order.
   List<String> get pinnedSources => [...?(_v['browse.pinned'] as List?)?.whereType<String>()];
   set pinnedSources(List<String> ids) => set('browse.pinned', ids.isEmpty ? null : ids);
 
-  /// Sources where adding a title to the library also adds it to the account's favorites.
+  /// Adding to the library also adds to the account's favorites on these.
   Set<String> get mirrorFavorites => {...?(_v['lib.mirror'] as List?)?.whereType<String>()};
   set mirrorFavorites(Set<String> ids) => set('lib.mirror', ids.isEmpty ? null : ids.toList());
 

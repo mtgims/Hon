@@ -6,12 +6,12 @@ import 'package:extension_engine/extension_engine.dart';
 import '../core/models.dart';
 import '../sources/source.dart';
 
-/// The protocol version this Hon speaks (docs/EXTENSIONS.md).
+/// See docs/EXTENSIONS.md.
 const honApi = 1;
 
 const honCapabilities = {'favorites', 'favoriteFolders', 'editFavorites', 'suggest', 'blacklist'};
 
-/// The engine's manifest checks plus Hon's own. Throws [ExtensionException] (`load`).
+/// The engine's checks plus Hon's. Throws [ExtensionException] (`load`).
 Map<String, Object?> checkHonManifest(Map<String, Object?> m) {
   Never bad(String why) => throw ExtensionException(ExtensionException.load, 'Not a Hon extension: $why');
   final api = m['api'];
@@ -65,7 +65,7 @@ Map<String, Object?> checkHonManifest(Map<String, Object?> m) {
 const maxIconBytes = 64 * 1024;
 final _icons = <String, Uint8List?>{};
 
-/// The image in a manifest's `icon` (a base64 data: link), or null.
+/// From a base64 data: link, or null.
 Uint8List? iconBytes(Object? icon) {
   if (icon is! String) return null;
   return _icons.putIfAbsent(icon, () {
@@ -80,7 +80,7 @@ Uint8List? iconBytes(Object? icon) {
   });
 }
 
-/// Where "Open site" goes: `site`, or else the first of `hosts`.
+/// `site`, else the first of `hosts`.
 Uri? siteOf(Map<String, Object?> m) {
   final site = m['site'];
   if (site != null) {
@@ -94,16 +94,15 @@ Uri? siteOf(Map<String, Object?> m) {
 
 List<Object?> _list(Object? v) => v is List ? v : const [];
 
-/// An image as an extension gives it: a URL, or `{url, headers}`.
+/// A URL, or `{url, headers}`.
 class ImageRef {
   final Uri url;
   final Map<String, String> headers;
 
-  /// Bytes the file is XORed with, repeated; Hon undoes it.
+  /// Repeating XOR key; Hon undoes it.
   final Uint8List? xor;
 
-  /// Anything the extension's `unscramble` needs to put the page back together; null when the
-  /// picture is whole.
+  /// Whatever the extension's `unscramble` needs to put the page back together; null when it's whole.
   final Object? scramble;
   const ImageRef(this.url, [this.headers = const {}, this.xor, this.scramble]);
 
@@ -130,7 +129,7 @@ class ImageRef {
   }
 }
 
-/// A protocol item as a [Gallery]. Throws [FormatException] without an id and title.
+/// Throws [FormatException] without an id and title.
 Gallery itemToGallery(Object? raw, String source) {
   if (raw is! Map) throw const FormatException('The extension returned something that is not an item');
   final id = raw['id'], title = raw['title'];
@@ -183,7 +182,6 @@ DateTime? _date(Object? v) => switch (v) {
 
 String _s(Object? v) => v is String ? v : '';
 
-/// The manifest's `links`, compiled.
 class LinkPatterns {
   final List<(RegExp, String)> _p;
   LinkPatterns(Map<String, Object?> manifest)
@@ -192,7 +190,6 @@ class LinkPatterns {
             if (l is Map) (RegExp(l['match'] as String), l['id'] as String),
         ];
 
-  /// The item id [text] points to, or null.
   String? idFor(String text) {
     final t = text.trim();
     for (final (re, template) in _p) {

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-/// JSON file with debounced, atomic writes (temp file + rename).
+/// Debounced, atomic writes (temp file + rename).
 class JsonFile {
   final File file;
   Timer? _timer;

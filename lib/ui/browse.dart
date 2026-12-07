@@ -22,7 +22,7 @@ import 'shelf_ui.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
-/// Installed sources, pinned first, then by name.
+/// Pinned first, then by name.
 List<Source> sortedSources() {
   final pinned = app.settings.pinnedSources;
   final rest = [for (final s in app.sources.values) if (!pinned.contains(s.id)) s]
@@ -58,7 +58,7 @@ List<MenuAct> sourceActions(BuildContext context, Source s) => [
       MenuAct('Extension settings', () => openExtensionPage(context, s), icon: Icons.tune),
     ];
 
-/// Browse while feeds have their own section: the search bar over the sources.
+/// Browse while feeds have their own section.
 class BrowseSources extends StatelessWidget {
   const BrowseSources({super.key});
 
@@ -76,11 +76,11 @@ class BrowseSources extends StatelessWidget {
       );
 }
 
-/// Where Browse's bar searches: every source at once, or the only one.
+/// Every source at once, or the only one.
 String get _everySource => app.sources.length > 1 ? allSources : searchSource;
 
-/// The search bar of Browse, or of one [source]'s page. Touch: a button that opens Search
-/// ready to type, over saved and recent searches. Desktop: a field; Enter searches.
+/// Browse's search bar, or a source page's. Touch: a button that opens Search ready to type over
+/// saved and recent searches. Desktop: a field; Enter searches.
 class SearchLauncher extends StatefulWidget {
   final String? source;
   const SearchLauncher({super.key, this.source});
@@ -144,7 +144,6 @@ class _SearchLauncherState extends State<SearchLauncher> {
   }
 }
 
-/// The sources list: Browse's Sources tab.
 class SourcesView extends StatefulWidget {
   const SourcesView({super.key});
   @override
@@ -152,7 +151,7 @@ class SourcesView extends StatefulWidget {
 }
 
 class _SourcesViewState extends State<SourcesView> {
-  /// Language shown, or empty for all.
+  /// Empty for all.
   String lang = '';
 
   /// From this many sources on, a language filter helps.
@@ -228,7 +227,6 @@ class _SourceRow extends StatelessWidget {
   }
 }
 
-/// What Browse shows before any extension is installed.
 class NoSources extends StatelessWidget {
   const NoSources({super.key});
   @override
@@ -243,7 +241,7 @@ class NoSources extends StatelessWidget {
       );
 }
 
-/// Names for the language codes extensions use.
+/// For the language codes extensions use.
 String languageName(String code) => const {
       'en': 'English', 'ja': 'Japanese', 'zh': 'Chinese', 'ko': 'Korean', 'es': 'Spanish', 'pt': 'Portuguese',
       'fr': 'French', 'de': 'German', 'it': 'Italian', 'ru': 'Russian', 'pl': 'Polish', 'tr': 'Turkish',
@@ -251,7 +249,7 @@ String languageName(String code) => const {
     }[code.toLowerCase()] ??
     code;
 
-/// One source: its own listing and feeds as tabs, search, and its account.
+/// Its own listing and feeds as tabs, search, and its account.
 class SourceScreen extends StatefulWidget {
   final String id;
   const SourceScreen(this.id, {super.key});
@@ -263,7 +261,7 @@ class _SourceScreenState extends State<SourceScreen> {
   int at = 0;
   final visited = <int>{0};
 
-  /// The listings this source offers: its plain one, then each feed.
+  /// The plain listing, then each feed.
   static List<FeedTab> tabsOf(Source s) => [
         FeedTab(s.sorts.values.firstOrNull ?? 'Latest', s.id, SearchQuery()),
         for (final MapEntry(:key, :value) in s.feeds.entries)
@@ -345,7 +343,6 @@ class _SourceScreenState extends State<SourceScreen> {
       );
 }
 
-/// A tab strip above [child] on touch screens.
 class _TouchTabs extends StatefulWidget {
   final List<String> names;
   final int at;
@@ -381,10 +378,10 @@ class _TouchTabsState extends State<_TouchTabs> with SingleTickerProviderStateMi
       ]);
 }
 
-/// One query sent to every source: the first page of each, a row per source.
+/// The first page of each source, one row per source.
 class AllSourcesResults extends StatefulWidget {
-  /// Its words, tags and page limits go to each source; sorts, lists and options are each
-  /// site's own, so they don't.
+  /// Words, tags and page limits go to each source; sorts, lists and options are per site so
+  /// they don't.
   final SearchQuery query;
   const AllSourcesResults(this.query, {super.key});
   @override
@@ -392,14 +389,14 @@ class AllSourcesResults extends StatefulWidget {
 }
 
 class _AllSourcesResultsState extends State<AllSourcesResults> {
-  /// Per source id: the first page, an error, or null while it loads.
+  /// First page, an error, or null while loading.
   final results = <String, ({List<Gallery> items, Object? error})?>{};
   late final List<Source> sources = sortedSources();
 
   @override
   void initState() {
     super.initState();
-    // Each source keeps its own request limits, so all of them go at once.
+    // Each source has its own rate limits, so all go at once.
     sources.forEach(_run);
   }
 
@@ -428,7 +425,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
         listenable: Listenable.merge([app.settings, app.library]),
         builder: (context, _) {
           final edge = isDesktop(context) ? 24.0 : 16.0;
-          // Narrow enough on a phone that the next cover peeks in: the row scrolls sideways.
+          // Narrow enough on a phone that the next cover peeks in.
           final w = math.min(app.settings.d('grid.width'), MediaQuery.sizeOf(context).width / 2.6).clamp(100.0, 180.0);
           final h = w / app.settings.d('grid.aspect') + captionHeight(context);
           final p = Palette(context), text = Theme.of(context).textTheme;

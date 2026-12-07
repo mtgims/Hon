@@ -4,7 +4,7 @@ class Tag {
   final String ns, name;
   const Tag(this.ns, this.name);
 
-  /// Parses `ns:name`; a bare name gets the namespace `tag`.
+  /// `ns:name`; a bare name gets the namespace `tag`.
   factory Tag.parse(String s) {
     final i = s.indexOf(':');
     return i < 0
@@ -22,14 +22,13 @@ class Tag {
   String toString() => key;
 }
 
-/// One chapter of a series, as its source lists it.
 class Chapter {
   final String id, title;
   final double? number;
   final DateTime? posted;
-  final int pages; // 0 = not known until it is opened
-  final String language; // a code like "en"; empty when the site doesn't say
-  final List<String> groups; // who translated or uploaded it (scanlators)
+  final int pages; // 0 until opened
+  final String language; // like "en"; empty when the site doesn't say
+  final List<String> groups; // translators or uploaders
   const Chapter({required this.id, required this.title, this.number, this.posted, this.pages = 0, this.language = '', this.groups = const []});
 
   Chapter withPages(int pages) =>
@@ -58,7 +57,7 @@ class Chapter {
     );
   }
 
-  /// "Chapter 3", or the title when the source gave one.
+  /// "Chapter 3", or the source's title for it.
   String get label {
     final n = number == null ? '' : number! == number!.roundToDouble() ? '${number!.toInt()}' : '$number';
     if (title.trim().isNotEmpty) return title.trim();
@@ -69,31 +68,31 @@ class Chapter {
 class Gallery {
   final String source;
 
-  /// Source-specific id. Some sites need `id/token`; [shortId] is the first part.
+  /// Source-specific. Some sites need `id/token`; [shortId] is the first part.
   final String id;
   String title, titleAlt, category, uploader, thumb;
 
-  /// The work's page on its site; empty when unknown.
+  /// Empty when unknown.
   String url;
 
-  /// What the site says about the work (a synopsis); plain text.
+  /// The site's synopsis, plain text.
   String description;
   int pages, favorites;
   double rating;
   DateTime? posted;
   List<Tag> tags;
 
-  /// Marked by the *account* blacklist on the site (not by this app).
+  /// Set by the site's account blacklist, not by Hon.
   bool accountBlacklisted;
 
-  /// 'series' for a work made of chapters, else 'gallery'.
+  /// `series` or `gallery`.
   String kind;
 
-  /// A series' chapters, in reading order (as the source lists them).
+  /// In reading order, as the source lists them.
   List<Chapter> chapters;
 
-  /// Set when this is one chapter of the series [id]: the gallery's other fields are the
-  /// series', [pages] the chapter's.
+  /// Set when this is one chapter of series [id]: the other fields are the series', [pages] the
+  /// chapter's.
   String chapter, chapterTitle;
   double? chapterNumber;
 
@@ -121,14 +120,13 @@ class Gallery {
   })  : tags = tags ?? [],
         chapters = chapters ?? [];
 
-  /// One chapter has its own key, so progress, downloads and the library keep it apart.
+  /// Chapters get their own key, so progress, downloads and the library keep them apart.
   String get key => chapter.isEmpty ? '$source:$id' : '$source:$id#$chapter';
 
-  /// The series this chapter belongs to, or this gallery's own key.
   String get seriesKey => '$source:$id';
   bool get isSeries => kind == 'series';
 
-  /// The series as [c]'s chapter, ready to read or download.
+  /// Ready to read or download.
   Gallery chapterOf(Chapter c) => Gallery(
         source: source,
         id: id,
@@ -150,7 +148,6 @@ class Gallery {
         chapterNumber: c.number,
       );
 
-  /// A chapter's series, without the chapter.
   Gallery get series => Gallery.fromJson({
         ...toJson(),
         'kind': 'series',

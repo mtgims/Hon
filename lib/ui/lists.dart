@@ -19,19 +19,18 @@ import 'shelf_ui.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
-/// Selected Browse tab, shared with the sidebar: an index into the user's feeds, or
-/// [sourcesTab].
+/// Shared with the sidebar: an index into the user's feeds, or [sourcesTab].
 final homeTab = ValueNotifier<int>(sourcesTab);
 const sourcesTab = -1;
 
-/// Selected feed in the Feeds section, shared with the sidebar.
+/// Shared with the sidebar.
 final feedsTab = ValueNotifier<int>(0);
 
-/// Feeds as tabs in Browse, beside Sources; otherwise they have their own section.
+/// Feeds as tabs in Browse, beside Sources, instead of a section of their own.
 bool get feedsInBrowse => app.settings.s('browse.feeds') == 'tabs';
 
-/// Browse's tabs in the order shown: the user's feeds (by index) and [sourcesTab] where
-/// `browse.sources` puts it. Only Sources while feeds have their own section.
+/// The user's feeds (by index) and [sourcesTab] where `browse.sources` puts it. Only Sources
+/// while feeds have their own section.
 List<int> browseTabs() {
   if (!feedsInBrowse) return const [sourcesTab];
   final n = app.settings.tabs.length, place = app.settings.s('browse.sources');
@@ -46,12 +45,11 @@ List<int> feedTabs() => [for (var i = 0; i < app.settings.tabs.length; i++) i];
 
 int _shown(ValueNotifier<int> at, List<int> l) => l.contains(at.value) ? at.value : l.firstOrNull ?? 0;
 
-/// The tab Browse shows: [homeTab] when it still exists, else the first one.
+/// [homeTab] if it still exists, else the first.
 int shownBrowseTab() => _shown(homeTab, browseTabs());
 
 int shownFeedTab() => _shown(feedsTab, feedTabs());
 
-/// Adds a feed the user builds, and shows it.
 Future<void> addFeed(BuildContext context, ValueNotifier<int> at) async {
   final r = await editQuery(context, FeedTab('New feed', searchSource, SearchQuery()), withName: true);
   if (r == null) return;
@@ -59,7 +57,7 @@ Future<void> addFeed(BuildContext context, ValueNotifier<int> at) async {
   at.value = app.settings.tabs.length - 1;
 }
 
-/// Adds [t] to the user's feeds, with a way to see it when Feeds isn't in the navigation.
+/// With a way to see it when Feeds isn't in the navigation.
 void keepAsFeed(BuildContext context, FeedTab t) {
   final s = app.settings;
   s.tabs = [...s.tabs, t];
@@ -78,7 +76,7 @@ void keepAsFeed(BuildContext context, FeedTab t) {
   toast(context, feedsInBrowse ? 'Added to Browse' : 'Added to Feeds', action: ('Show', show));
 }
 
-/// Browse: the installed sources, or with feeds as tabs, those beside them.
+/// Browse: the installed sources, plus feeds as tabs if set that way.
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
@@ -93,7 +91,6 @@ class HomeScreen extends StatelessWidget {
       );
 }
 
-/// The user's feeds, as tabs.
 class FeedsScreen extends StatelessWidget {
   const FeedsScreen({super.key});
 
@@ -104,7 +101,7 @@ class FeedsScreen extends StatelessWidget {
       );
 }
 
-/// Feeds as tabs: Browse's (with Sources) or the Feeds section's.
+/// Browse's tabs (with Sources) or the Feeds section's.
 class _Tabbed extends StatefulWidget {
   final bool browse;
   const _Tabbed({required this.browse});
@@ -191,7 +188,7 @@ class _TabbedState extends State<_Tabbed> {
       );
 }
 
-/// A feed's menu; [at] is the selection of the screen showing it.
+/// [at] is the selection of the screen showing it.
 List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at) {
   final s = app.settings, tabs = s.tabs, t = tabs[i];
   void move(int d) {
@@ -222,7 +219,6 @@ List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at) {
 class _TouchHome extends StatefulWidget {
   final List<FeedTab> tabs;
 
-  /// [browseTabs] or [feedTabs], in order.
   final List<int> order;
   final ValueNotifier<int> at;
   final bool browse;
@@ -325,7 +321,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
 }
 
 class FavoritesScreen extends StatefulWidget {
-  /// Only this source's, opened from its page; null: the Favorites section, every source.
+  /// Opened from a source's page; null for the Favorites section, every source.
   final String? source;
   const FavoritesScreen({super.key, this.source});
   @override
@@ -441,7 +437,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
             onBack: back,
             actions: [
               if (s.signedIn) ...[
-                // Touch bars have no room; there it is in the library's tab menu and Settings › Library.
+                // Touch bars have no room; there it's in the library's tab menu and Settings › Library.
                 if (isDesktop(context))
                   BarAction(Icons.bookmark_add_outlined, 'Add to library…', () => importFavoritesDialog(context, from: s, folder: folder), iconOnly: true),
                 BarAction(Icons.refresh, 'Refresh (F5)', () => refreshSignal.value++, iconOnly: true),
@@ -517,7 +513,7 @@ class HistoryScreen extends StatelessWidget {
       );
 }
 
-/// Empties the queue of everything not finished, after asking. Saved galleries stay.
+/// After asking. Saved galleries stay.
 Future<void> cancelAllDownloads(BuildContext? c) async {
   c ??= nav.keys[nav.current]?.currentContext;
   final n = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
@@ -528,11 +524,10 @@ Future<void> cancelAllDownloads(BuildContext? c) async {
   if (ok) app.downloads.cancelUnfinished();
 }
 
-/// What Downloads shows: `queue` or `saved`; null until first opened, then the queue while
-/// something is downloading, else what is saved.
+/// `queue` or `saved`. Null until first opened, then the queue if anything is downloading.
 final downloadsView = ValueNotifier<String?>(null);
 
-/// Downloads: the queue, and everything saved on disk (in the library or not).
+/// The queue, and everything saved on disk (in the library or not).
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
   @override
@@ -543,7 +538,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   @override
   void initState() {
     super.initState();
-    // Decided once: the view must not jump to Saved when the queue empties under the user.
+    // Decided once, so the view doesn't jump to Saved when the queue empties under the user.
     downloadsView.value ??= app.downloads.tasks.any((t) => t.status != DlStatus.done) ? 'queue' : 'saved';
   }
 
@@ -634,7 +629,7 @@ class _QueueScreenState extends State<_QueueScreen> {
                 BarAction(Icons.cleaning_services_outlined, 'Clear finished', finished ? d.clearDone : null),
                 BarAction(Icons.cancel_outlined, 'Cancel all', unfinished ? () => cancelAllDownloads(context) : null),
               ] else
-                // A phone's bar has no room for each one beside the title.
+                // A phone's bar has no room for these beside the title.
                 MenuButton(Icons.more_horiz, 'More', () => [
                       MenuAct('Retry failed', failed ? d.retryFailed : null, icon: Icons.replay),
                       MenuAct('Clear finished', finished ? d.clearDone : null, icon: Icons.cleaning_services_outlined),
@@ -648,7 +643,7 @@ class _QueueScreenState extends State<_QueueScreen> {
                     for (final f in filters.entries) MenuAct(f.value.$1, () => setState(() => show = f.key), checked: show == f.key),
                   ]),
             ],
-            // Empty or not, the same list: the header (and its switch) never changes parent.
+            // Same list empty or not, so the header (and its switch) keeps its parent.
             body: ListView.separated(
                     padding: withBarRoom(context, EdgeInsets.only(top: header == null ? edge : 0, bottom: edge)),
                     itemCount: (l.isEmpty ? 1 : l.length) + off,

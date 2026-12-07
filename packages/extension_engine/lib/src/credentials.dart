@@ -1,19 +1,18 @@
 import 'dart:convert';
 import 'dart:math';
 
-/// What an extension may sign in with, and where it may send it. Scripts never see the
-/// values: they get placeholders, which the network side swaps for the real thing only in
-/// requests over HTTPS to [hosts] (or their subdomains). Sendable to the worker isolate.
+/// What an extension may sign in with and where it may send it. Scripts only get placeholders,
+/// swapped for the real values only in HTTPS requests to [hosts] (or subdomains). Sendable to
+/// the worker isolate.
 class Credentials {
-  /// Random per extension instance, so a script cannot guess another instance's placeholders.
+  /// Random per instance, so a script can't guess another instance's placeholders.
   final String nonce;
   final List<String> hosts;
 
-  /// The values of the manifest's password settings, in manifest order ('' when unset).
+  /// The manifest's password settings in order ('' when unset).
   final List<String> values;
 
-  /// Names of the cookies that hold the sign-in, as the manifest's `login.cookies` lists them.
-  /// Only those set for [hosts] count.
+  /// `login.cookies` from the manifest. Only those set for [hosts] count.
   final List<String> loginCookies;
 
   Credentials({required this.nonce, this.hosts = const [], this.values = const [], this.loginCookies = const []});
@@ -30,7 +29,7 @@ class Credentials {
 
   bool covers(String host) => listed(hosts, host);
 
-  /// Whether [host] is one of [list] or a subdomain of one.
+  /// [host] or a subdomain of one in [list].
   static bool listed(List<String> list, String host) {
     final h = host.toLowerCase();
     return list.any((d) => h == d || (!_isIp(h) && h.endsWith('.$d')));
@@ -43,8 +42,8 @@ class Credentials {
 
   bool mentions(String s) => nonce.isNotEmpty && s.contains('__secret_${nonce}_');
 
-  /// [s] with every placeholder replaced: password settings from [values], sign-in cookies
-  /// through [cookie]. Missing values become ''. [encode] percent-encodes them for a URL.
+  /// Replaces placeholders: password settings from [values], sign-in cookies through [cookie].
+  /// Missing values become ''. [encode] percent-encodes them for URLs.
   String fill(String s, String? Function(String name) cookie, {bool encode = false}) {
     if (!mentions(s)) return s;
     return s.replaceAllMapped(_pattern, (m) {
@@ -54,8 +53,8 @@ class Credentials {
     });
   }
 
-  /// [s] with the given secret values (raw, or percent, HTML or JSON escaped) put back as
-  /// placeholders, for what goes back to the script.
+  /// Puts placeholders back in place of the given values (raw, or percent, HTML or JSON escaped)
+  /// before anything returns to the script.
   String mask(String s, Iterable<(String value, String placeholder)> secrets) {
     for (final (v, p) in secrets) {
       if (v.length < 4) continue;

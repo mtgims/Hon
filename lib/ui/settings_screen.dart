@@ -19,13 +19,13 @@ import 'shell.dart';
 import 'updates_screen.dart';
 import 'widgets.dart';
 
-/// Category shown in Settings; set it through [openSettings].
+/// Set it through [openSettings].
 final settingsCategory = ValueNotifier<String?>(null);
 
 void openSettings(String category) {
   settingsCategory.value = category;
   nav.keys['settings']!.currentState?.popUntil((r) => r.isFirst);
-  // From inside Settings, go() would be a second tap on it, which returns to the list.
+  // From inside Settings, go() would count as a second tap and return to the list.
   if (nav.current != 'settings') nav.go('settings');
 }
 
@@ -63,7 +63,7 @@ final _cats = <String, List<_Cat>>{
   ],
 };
 
-/// Options that mean nothing on this system or build stay out of sight.
+/// Hides options that mean nothing on this system or build.
 bool _applies(Opt o) => switch (o.group) {
       _ when o.key == 'ui.renderer' => Platform.isLinux,
       _ when o.key == 'dl.nomedia' => Platform.isAndroid,
@@ -71,7 +71,7 @@ bool _applies(Opt o) => switch (o.group) {
       _ => true,
     };
 
-/// [Opt.choices] plus the ones only known at run time.
+/// Plus the ones only known at run time.
 Map<String, String> choicesOf(Opt o) {
   if (o.key != 'search.source') return o.choices;
   final v = app.settings.s(o.key);
@@ -83,7 +83,7 @@ Map<String, String> choicesOf(Opt o) {
   };
 }
 
-/// One row per [Opt], with its value, control and reset button.
+/// Value, control and reset button.
 class OptTile extends StatelessWidget {
   final Opt o;
   const OptTile(this.o, {super.key});
@@ -195,7 +195,7 @@ class OptTile extends StatelessWidget {
   }
 }
 
-/// Rows sized for a thumb: the whole row is the control.
+/// Touch: the whole row is the control.
 extension on OptTile {
   Widget _touch(BuildContext context) {
     final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme, k = o.key;
@@ -304,7 +304,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.dispose();
   }
 
-  // Tapping Settings again: back to the list, then to its top.
+  // Tapping Settings again goes back to the list, then to its top.
   void _toTop() {
     if (nav.current != 'settings') return;
     if (_list.hasClients) {
@@ -336,7 +336,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ]);
 
-  /// Splits a long category into titled cards.
+  /// Long categories split into titled cards.
   Map<String, List<Opt>> _grouped(String cat) {
     String sub(String k) => switch (k) {
           _ when k.startsWith('side.') => 'Sidebar',
@@ -703,8 +703,8 @@ class LibraryPage extends StatelessWidget {
       );
 }
 
-/// The library's categories: All, then the user's, to reorder, rename, delete, and choose
-/// which are checked for new chapters. In Settings › Library and on the Categories page.
+/// Reorder, rename, delete, and choose which are checked for new chapters. In Settings › Library
+/// and on the Categories page.
 class CategoryEditor extends StatelessWidget {
   const CategoryEditor({super.key});
 
@@ -743,7 +743,7 @@ class CategoryEditor extends StatelessWidget {
               help: 'All holds every title in the library, whatever its categories. Titles in none are only in All',
               trailing: TextButton.icon(icon: const Icon(Icons.add, size: 18), label: const Text('New'), onPressed: () => newCategory(context)),
               children: [
-                // Lined up with the rows below, past their drag handles; always first, so none of its own.
+                // Lined up with the rows below, past their drag handles; it's always first so it has none.
                 FieldRow(title: 'All', help: help(app.shelf.all), small: true, leading: const SizedBox(width: 16), control: options(app.shelf.all)),
                 if (cats.isNotEmpty)
                   ReorderableListView(
@@ -770,7 +770,7 @@ class CategoryEditor extends StatelessWidget {
       );
 }
 
-/// The library's categories on a page of their own, from the library's menu and tabs.
+/// From the library's menu and tabs.
 class CategoriesScreen extends StatelessWidget {
   const CategoriesScreen({super.key});
 
@@ -909,7 +909,7 @@ class KeysPage extends StatelessWidget {
                   onPressed: () async {
                     final k = await _listen(context);
                     if (k == null) return;
-                    // One key, one action within each group.
+                    // One key per action within each group.
                     for (final o in actions.keys) {
                       final l = app.settings.keysFor(o);
                       if (o != a.key && l.contains(k)) app.settings.setKeys(o, [...l]..remove(k));

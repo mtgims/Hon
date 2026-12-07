@@ -3,16 +3,15 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// Credentials live in the OS keyring, never in settings or exports.
+/// OS keyring; never in settings or exports.
 class Secrets extends ChangeNotifier {
   final _v = <String, String>{};
   FlutterSecureStorage? _s;
   bool persistent = true;
   Secrets([this._s = const FlutterSecureStorage()]);
 
-  /// The Linux plugin aborts the whole process when no Secret Service
-  /// answers, so ask D-Bus first. HON_NO_KEYRING=1 keeps a profile
-  /// (tests, screenshots) away from the user's real credentials.
+  /// The Linux plugin aborts the process when no Secret Service answers, so ask D-Bus first.
+  /// HON_NO_KEYRING=1 keeps tests and screenshots away from the user's real credentials.
   static Future<bool> keyringAvailable() async {
     if ((Platform.environment['HON_NO_KEYRING'] ?? '').isNotEmpty) return false;
     if (!Platform.isLinux) return true;
@@ -37,7 +36,7 @@ class Secrets extends ChangeNotifier {
     try {
       _v.addAll(await _s?.readAll() ?? {});
     } catch (_) {
-      persistent = false; // no keyring available: session only
+      persistent = false; // no keyring: session only
     }
   }
 

@@ -110,7 +110,7 @@ void main() {
     });
   }
 
-  // The owner: move through categories by swiping, as other readers do.
+  // Swiping sideways moves between categories.
   for (final style in ['material', 'ios']) {
     testWidgets('swiping sideways moves through the categories ($style)', (t) async {
       await start(t, style: style);
@@ -145,7 +145,7 @@ void main() {
       expect(t.getTopLeft(find.text('+').evaluate().isEmpty ? find.byTooltip('New category') : find.text('+')).dx, lessThan(390),
           reason: 'the tabs are not cut');
       expect(t.getTopLeft(find.text('Alpha')).dx, lessThan(t.getTopLeft(find.text('All')).dx), reason: 'the list follows the finger');
-      // The owner saw nothing beside the list until the swipe ended.
+      // Neighbours must show during the swipe, not only after it ends.
       expect(find.text('Beta'), findsOneWidget, reason: "Done's titles show beside Reading's while swiping");
       expect(t.getTopLeft(find.text('Beta')).dx, lessThan(390));
       await g.up();
@@ -173,7 +173,7 @@ void main() {
     });
   }
 
-  // The owner: the library should come back where it was left, not on All every time.
+  // Reopens where it was left, not on All every time.
   testWidgets('the library opens on the category it was left on, unless the user wants All', (t) async {
     await start(t);
     fill();
@@ -213,7 +213,6 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  // The owner: the library should always show All, and let you make categories from there.
   testWidgets('All is always a tab, and + makes a category; counts on tabs when wanted', (t) async {
     await start(t);
     app.shelf.add(single('3', 'Gamma'));
@@ -240,7 +239,6 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  // The owner: the big search bar is little used in the library; an icon is enough.
   for (final (layout, size, style) in const [
     ('desktop', Size(1400, 860), 'auto'),
     ('desktop', Size(640, 700), 'auto'),
@@ -284,7 +282,7 @@ void main() {
     });
   }
 
-  // As in Mihon: pull the library down to check what's shown for new chapters.
+  // Pull to check for new chapters, like Mihon.
   testWidgets('pulling a category down checks its series for new chapters; ⋯ edits categories', (t) async {
     await start(t);
     fill();

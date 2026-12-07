@@ -37,7 +37,7 @@ Future<void> main(List<String> args) async {
     stderr.writeln(e.message);
     exitCode = 1;
   }
-  // readManifest's worker isolates are gone by now, but don't wait on stray handles.
+  // readManifest's isolates are gone by now; don't wait on stray handles.
   exit(exitCode);
 }
 
@@ -87,7 +87,7 @@ Future<int> run(List<String> args) async {
 
 final _random = Random.secure();
 
-/// A key file from keygen (base64 of the 32-byte seed) or an OpenSSL PEM (PKCS #8) Ed25519 key.
+/// From keygen (base64 of the 32-byte seed), or an OpenSSL PEM (PKCS #8) Ed25519 key.
 List<int> readKey(File f) {
   final text = f.readAsStringSync().trim();
   if (text.startsWith('-----')) {

@@ -53,8 +53,7 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
   );
   if (s.s('theme.surface') == 'neutral') {
     c = _neutral(c, b);
-    // Use the accent the user picked, not a pastel of it, while it stays
-    // readable on the dark surfaces.
+    // The user's accent rather than a pastel of it, while staying readable on dark surfaces.
     final accent = Color.lerp(Color(s.i('theme.seed')), Colors.white, .12)!;
     if (b == Brightness.dark && accent.computeLuminance() > .17) {
       c = c.copyWith(
@@ -90,8 +89,8 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
   return ThemeData(
     colorScheme: c,
     fontFamily: font.isEmpty ? null : font,
-    // Inputs and dropdowns read these roles; 16 px looks oversized on desktop.
-    // Tablets and iOS: Apple's text sizes (17 pt body), read at arm's length.
+    // Inputs and dropdowns use these; 16 px looks oversized on desktop. Tablets and iOS get
+    // Apple's sizes (17 pt body), read at arm's length.
     textTheme: large
         ? const TextTheme(
             headlineMedium: TextStyle(fontSize: 32, letterSpacing: 0),
@@ -115,7 +114,7 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
             labelLarge: TextStyle(fontSize: 13.5, letterSpacing: .1))
         : null,
     scaffoldBackgroundColor: c.surface,
-    // iOS: switches, back chevron, page transitions and text fields follow the platform.
+    // iOS: switches, back chevron, transitions and text fields follow the platform.
     platform: ios ? TargetPlatform.iOS : null,
     splashFactory: desktop || ios ? NoSplash.splashFactory : null,
     hoverColor: c.onSurface.withValues(alpha: .07),
@@ -189,7 +188,7 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
         style: desktop ? IconButton.styleFrom(shape: shape, minimumSize: const Size(34, 34), padding: const EdgeInsets.all(7), tapTargetSize: MaterialTapTargetSize.shrinkWrap) : null),
     segmentedButtonTheme: SegmentedButtonThemeData(style: desktop ? ButtonStyle(shape: WidgetStatePropertyAll(shape)) : null),
     chipTheme: ChipThemeData(
-      // A checkmark widens the chip and reflows the row under the pointer; the fill shows it.
+      // A checkmark widens the chip and reflows the row under the pointer; the fill is enough.
       showCheckmark: false,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6), side: BorderSide(color: c.outlineVariant)),
       labelPadding: desktop ? const EdgeInsets.symmetric(horizontal: 6) : null,
@@ -228,7 +227,7 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
 
 class _NoTransition extends PageTransitionsBuilder {
   const _NoTransition();
-  // Otherwise the old screen stays up, dead, for the length of the animation.
+  // Otherwise the old screen stays up, dead, for the whole animation.
   @override
   Duration get transitionDuration => Duration.zero;
   @override
@@ -253,10 +252,9 @@ class _ReaderAppState extends State<ReaderApp> {
   void initState() {
     super.initState();
     desktopWebDir = p.join(app.images.dir.parent.path, 'webview');
-    // Extensions ask for browser checks from wherever the user is; the page opens on top.
     desktopWebDir = p.join(app.images.dir.parent.path, 'webview');
-    // Extensions ask for browser checks from wherever the user is; the page opens on top.
-    // On Linux and Windows the web engine may turn out to be missing, so this is asked each time.
+    // Checks open on top of wherever the user is. On Linux and Windows the web engine may be
+    // missing, so ask each time.
     app.extensions.browserCheck = (name, url, cookies, {required show}) => passBrowserCheck(() => _navigator.currentContext, name, url, cookies,
         show: show, openWhenNeeded: app.settings.s('ext.checkShow') == 'open');
     app.extensions.browserRun = (run, cookie) async {
@@ -308,8 +306,8 @@ class _ReaderAppState extends State<ReaderApp> {
       );
 }
 
-/// Flutter keeps a text box focused after a touch outside it, so the keyboard
-/// could not be put away. A tap outside now lets go; a scroll doesn't.
+/// Flutter keeps a text field focused after a touch outside it, so the keyboard couldn't be
+/// dismissed. A tap outside unfocuses now; a scroll doesn't.
 Offset? _touchedAt;
 final _tapOutside = <Type, Action<Intent>>{
   EditableTextTapOutsideIntent: CallbackAction<EditableTextTapOutsideIntent>(onInvoke: (i) {
@@ -326,7 +324,7 @@ final _tapOutside = <Type, Action<Intent>>{
   }),
 };
 
-/// Draws behind transparent system bars, with icons readable on the theme.
+/// Draws behind transparent system bars, icons matching the theme.
 class _SystemBars extends StatelessWidget {
   final Widget child;
   const _SystemBars({required this.child});

@@ -8,33 +8,30 @@ import 'package:ffi/ffi.dart';
 
 import 'engine.dart';
 
-/// Answers a script's `__qjs.op(name, args)` on the isolate that spawned the worker. Throwing
-/// rejects the script's promise; a [JsHostError] also sets the error's `code`.
+/// Answers `__qjs.op(name, args)` on the spawning isolate. Throwing rejects the script's
+/// promise; a [JsHostError] also sets the error's `code`.
 typedef JsHostHandler = Future<Object?> Function(String op, List<Object?> args);
 
-/// Answers some ops inside the worker isolate, next to the engine, so their data (pages,
-/// parsed documents) never has to cross isolates. Ops it doesn't handle go to the
-/// [JsHostHandler]. One instance lives as long as the worker, across engine restarts. Extend it.
+/// Answers ops inside the worker isolate, next to the engine, so pages and parsed documents
+/// never cross isolates. Unhandled ops go to the [JsHostHandler]. Lives as long as the worker,
+/// across engine restarts.
 abstract class JsLocalHost {
   void Function(Object? message)? _post;
 
   bool handles(String op);
   Future<Object?> run(String op, List<Object?> args);
 
-  /// Sends [message] (anything an isolate can send) to the worker's `onLocalMessage`, on the
-  /// isolate that spawned it. Dropped before the worker has started.
+  /// To the worker's `onLocalMessage` on the spawning isolate. Dropped before the worker starts.
   void post(Object? message) => _post?.call(message);
 
-  /// Called when the worker is disposed. Close whatever keeps the isolate alive (sockets,
-  /// timers), or the isolate cannot exit.
+  /// Close sockets and timers here, or the isolate can't exit.
   void close() {}
 }
 
-/// Builds the local host inside the worker. Must be sendable to an isolate (a top-level or
-/// static function), as must the config it gets.
+/// Runs inside the worker, so it must be sendable (top-level or static), and so must its config.
 typedef JsLocalHostFactory = JsLocalHost Function(Object? config);
 
-/// An error a host op can throw to give the script's error a `code` it can check.
+/// Gives the script's error a `code` it can check.
 class JsHostError implements Exception {
   final String code;
   final String message;
@@ -44,9 +41,8 @@ class JsHostError implements Exception {
   String toString() => message;
 }
 
-/// JSON text a host op answers with, parsed once inside the engine instead of decoded and
-/// encoded again on the way. Text that isn't JSON rejects the script's promise with [code] and
-/// [message] followed by the parser's reason.
+/// JSON text parsed once inside the engine instead of decoded and encoded again on the way.
+/// Invalid JSON rejects the promise with [code] and [message] plus the parser's reason.
 class JsJsonText {
   final String text;
   final String code;
@@ -54,8 +50,8 @@ class JsJsonText {
   const JsJsonText(this.text, {this.code = 'badJson', this.message = 'Not JSON'});
 }
 
-// How an answer reaches the engine. Strings and bytes go in as they are, which for a big page
-// is several times faster than escaping it as JSON and parsing it back.
+// Strings and bytes go in as they are, which for a big page is several times faster than
+// escaping to JSON and parsing back.
 const _asJson = 0, _asString = 1, _asBytes = 2, _asJsonText = 3;
 
 /// [ok, kind, data, extra], sendable to the worker isolate.
@@ -84,8 +80,7 @@ Map<String, Object?> _hostFailure(Object e) => {
       'code': e is JsHostError ? e.code : null,
     };
 
-/// Set up before the script: `__qjs.op(name, args)` asks the host and returns a promise,
-/// `__qjs.log(...)` writes to the host's log.
+/// `__qjs.op(name, args)` asks the host and returns a promise; `__qjs.log(...)` logs.
 const _prelude = r'''
 (function () {
   var waiting = {}, next = 0;
@@ -149,9 +144,8 @@ class _Boot {
   _Boot(this.out, this.scripts, this.memory, this.stack, this.slice, this.stopAddress, this.local, this.localConfig);
 }
 
-/// A script running in its own isolate. Calls are async and may overlap; a call that runs
-/// past the slice budget, runs out of memory or is stopped restarts the engine and fails
-/// every call in flight.
+/// A script in its own isolate. Calls are async and may overlap. One that runs past the slice
+/// budget, runs out of memory or is stopped restarts the engine and fails every call in flight.
 class JsWorker {
   final SendPort _to;
   final ReceivePort _from;
@@ -171,7 +165,7 @@ class JsWorker {
     _exit.listen((_) {
       if (!_exited.isCompleted) _exited.complete();
       if (_disposed) return;
-      // The isolate died on its own; its engine was freed, so the stop flag is ours to free.
+      // The isolate died by itself and freed its engine, so the stop flag is ours to free.
       _disposed = true;
       _from.close();
       _exit.close();
@@ -180,11 +174,10 @@ class JsWorker {
     });
   }
 
-  /// Whether the worker has been disposed or died.
   bool get closed => _disposed;
 
-  /// Starts an isolate and loads [code] into a fresh engine, after the [setup] scripts
-  /// (name, code), which run first on every (re)start.
+  /// Loads [code] into a fresh engine after the [setup] scripts (name, code), which run first on
+  /// every restart.
   static Future<JsWorker> spawn(String code,
       {String name = 'script.js',
       List<(String, String)> setup = const [],
@@ -234,7 +227,7 @@ class JsWorker {
     }
   }
 
-  /// Calls the function at [path] (`extension.search`), awaiting it if it returns a promise.
+  /// [path] like `extension.search`; promises are awaited.
   Future<Object?> call(String path, [List<Object?> args = const [], Duration? timeout]) {
     final id = _next++;
     final c = _pending[id] = Completer<Object?>();
@@ -246,18 +239,18 @@ class JsWorker {
     });
   }
 
-  /// Evaluates code synchronously in the engine; promises it starts keep running.
+  /// Synchronous in the engine; promises it starts keep running.
   Future<Object?> eval(String code) => _request(['eval', _next, code]);
 
-  /// Heap used by the scripts, in bytes.
+  /// Script heap, in bytes.
   Future<int> memoryUsed() async => (await _request(['memory', _next]) as num).toInt();
 
-  /// Interrupts whatever runs now and fails every call in flight. The engine restarts with the
-  /// same code, ready for new calls.
+  /// Interrupts whatever is running and fails every call in flight. The engine restarts with the
+  /// same code.
   void stop() {
     if (_disposed) return;
-    // A counter only this side writes: the worker restarts once per stop whether the interrupt
-    // or the message reaches it first, and tells the engine which stops it has dealt with.
+    // Only this side writes it. The worker restarts once per stop whether the interrupt or the
+    // message gets there first, and tells the engine which stops it handled.
     _stop.value = ++_stops;
     _send(['stop', _stops]);
   }
@@ -271,8 +264,8 @@ class JsWorker {
     final gone = await _exited.future.then((_) => true).timeout(const Duration(seconds: 10), onTimeout: () => false);
     _from.close();
     _exit.close();
-    // Freed only after the isolate is gone, since it reads this memory until then. If it never
-    // exits, leaking four bytes beats a use-after-free.
+    // Freed only once the isolate is gone, since it reads this until then. If it never exits,
+    // leaking four bytes beats a use-after-free.
     if (gone) calloc.free(_stop);
   }
 
@@ -309,7 +302,7 @@ class JsWorker {
       case 'local':
         _onLocal?.call(m[1]);
       case 'broken':
-        // The isolate exits next; its exit fails what is left with this.
+        // The isolate exits next, failing whatever is left with this.
         _broken = JsException(JsStatus.values[m[1] as int], m[2] as String);
       case 'reset':
         // Only what the old engine had received; later calls belong to the new one.
@@ -368,8 +361,8 @@ void _main(_Boot boot) {
   var closed = false;
   late JsEngine js;
 
-  // Loading ignores stops: a stop is for the work in flight, and a half-loaded engine would
-  // serve the calls after it. One that came during the load stops the first thing run after.
+  // Loading ignores stops: a stop is for work in flight, and a half-loaded engine would serve the
+  // next calls. A stop that came during the load stops the first thing run after it.
   void load() {
     js = JsEngine(limits: limits);
     for (final (name, code) in boot.scripts) {
@@ -400,7 +393,7 @@ void _main(_Boot boot) {
     js.dispose();
     local?.close();
     inbox.close();
-    // Host ops still waiting (timers, sockets) would keep the isolate alive.
+    // Host ops still pending (timers, sockets) would keep the isolate alive.
     Isolate.exit();
   }
 
@@ -408,22 +401,22 @@ void _main(_Boot boot) {
     forward();
     js.dispose();
     gen++;
-    // Every stop up to now is answered by this restart. The counter is only read here, so a
-    // stop raised meanwhile is never lost.
+    // This restart answers every stop so far. The counter is only read here, so a stop raised
+    // meanwhile isn't lost.
     final stops = stop.value;
     if (stops > stopsHandled) stopsHandled = stops;
     out.send(['reset', e.status.index, e.toString(), seen]);
     try {
       load();
     } on JsException catch (err) {
-      // The same code loaded before, but scripts may differ between runs.
+      // Same code that loaded before, but scripts can behave differently between runs.
       out.send(['broken', err.status.index, 'The script failed to start again: ${err.message}']);
       close();
     }
   }
 
-  // After every step: hand over what the script posted, then run its promise jobs, until it
-  // waits for the host or has nothing left to do.
+  // After each step, hand over what the script posted and run its promise jobs, until it waits on
+  // the host or runs out of work.
   void pump() {
     try {
       for (;;) {

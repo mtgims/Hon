@@ -27,7 +27,7 @@ String _day(DateTime t) {
   return '${d.day} ${months[d.month - 1]}${d.year == now.year ? '' : ' ${d.year}'}';
 }
 
-/// New chapters of the library's series, newest first.
+/// Newest first.
 class NewChaptersScreen extends StatefulWidget {
   const NewChaptersScreen({super.key});
   @override
@@ -50,7 +50,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
     super.dispose();
   }
 
-  // Looking at Updates clears its badge; not during a build.
+  // Opening Updates clears its badge; not during a build.
   void _seen() {
     if (nav.current != 'updates' || app.shelf.unseen == 0) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {

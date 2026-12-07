@@ -18,7 +18,7 @@ import 'shell.dart';
 import 'web_login.dart';
 import 'widgets.dart';
 
-/// Extensions as a section of its own: the same page as Settings › Extensions.
+/// The same page as Settings › Extensions, as its own section.
 class ExtensionsScreen extends StatelessWidget {
   const ExtensionsScreen({super.key});
   @override
@@ -33,7 +33,6 @@ class ExtensionsScreen extends StatelessWidget {
       );
 }
 
-/// Settings › Extensions: what is installed, where it comes from, and adding more.
 class ExtensionsPage extends StatefulWidget {
   const ExtensionsPage({super.key});
   @override
@@ -79,8 +78,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
       });
 
   Future<void> _installFile() => _guard(() async {
-        // Android knows no type for .honx and would hide those files, so it lets any file through;
-        // what isn't an extension is refused when read.
+        // Android has no type for .honx and would hide those files, so let anything through and
+        // refuse what isn't an extension when reading it.
         final f = await openFile(acceptedTypeGroups: [
           Platform.isAndroid
               ? const XTypeGroup(label: 'Hon extensions')
@@ -222,7 +221,7 @@ String _from(Installed i) => i.dev != null
         ? 'From ${app.extensions.repos.where((r) => r.url == i.repo).firstOrNull?.name ?? i.repo}'
         : 'Installed from a file';
 
-/// One line under its name: the site, the version, and anything wrong.
+/// The site, the version, and anything wrong.
 String _summary(Installed i) {
   final src = app.sources[i.id], err = app.extensions.errors[i.id];
   return [
@@ -235,10 +234,9 @@ String _summary(Installed i) {
   ].join(' · ');
 }
 
-/// Where a sign-in may go.
 String _sentTo(ExtensionSource src) => 'Hon only sends your sign-in to ${src.ext.hosts.join(' and ')}, encrypted';
 
-/// The top of an extension's page: what it is, and the way into it.
+/// What it is, and the way into it.
 class _Header extends StatelessWidget {
   final Installed i;
   final ExtensionSource? running;
@@ -297,7 +295,6 @@ class _Header extends StatelessWidget {
   }
 }
 
-/// What a repo offers.
 class RepoPage extends StatefulWidget {
   final String url;
   const RepoPage(this.url, {super.key});
@@ -375,7 +372,6 @@ class _RepoPageState extends State<RepoPage> {
   }
 }
 
-/// One installed extension: its account, settings, search text and checks.
 class ExtensionPage extends StatefulWidget {
   final String id;
   const ExtensionPage(this.id, {super.key});
@@ -392,7 +388,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   @override
   void initState() {
     super.initState();
-    // Whether this computer can show the sign-in and check pages decides the buttons.
+    // Whether this computer can show sign-in and check pages decides the buttons.
     checkDesktopWeb().then((_) {
       if (mounted) setState(() {});
     });
@@ -529,7 +525,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
     ]);
   }
 
-  /// Signing in with password settings, such as an API key.
+  /// Password settings, such as an API key.
   Widget _keyAccount(Installed i, ExtensionSource src) {
     final keys = src.ext.loginSecrets;
     final labels = [
@@ -562,7 +558,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
     _save(src, got);
   }
 
-  /// For sites behind Cloudflare: pass the check ahead of time, paste what a browser got, or forget it.
+  /// Pass the check ahead of time, paste what a browser got, or forget it.
   Widget _browserCheck(ExtensionSource src) {
     final agents = src.ext.agents, host = src.ext.hosts.firstOrNull;
     return Section(
@@ -607,7 +603,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final got = await browserCheck(context, name: src.name, url: Uri.https(host, '/'));
     if (got == null || !mounted) return;
     src.ext.addCookies('https://$host/', got.cookies);
-    // For the whole domain its cookie covers, as checks met while browsing are.
+    // For the whole domain the cookie covers, like checks met while browsing.
     for (final c in got.cookies) {
       final d = '${c['domain'] ?? ''}'.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
       if (d.contains('.') && host.endsWith('.$d')) src.ext.setAgent(d, got.userAgent);
@@ -676,7 +672,6 @@ class _ExtensionPageState extends State<ExtensionPage> {
     return _field(i, s, i.settings.containsKey(key) ? i.settings[key] : s['default'], (v) => ext.setSettings(i.id, {...i.settings, key: v}));
   }
 
-  /// A default for one of the extension's search filters.
   Widget _filterDefault(Installed i, SearchFilter f) {
     final s = (i.manifest['filters'] as List).firstWhere((e) => e is Map && e['key'] == f.key) as Map;
     return _field(i, s, f.normalize(i.filters[f.key]) ?? f.fallback, (v) => ext.setDefaultFilter(i.id, f.key, v), prefix: 'filter');
@@ -807,7 +802,7 @@ Map<String, String> parseCookiePaste(String raw) {
   return out;
 }
 
-/// A text field that saves when it loses focus or on Enter.
+/// Saves on blur or Enter.
 class _TextSetting extends StatefulWidget {
   final String value;
   final bool number;
@@ -850,7 +845,7 @@ class _TextSettingState extends State<_TextSetting> {
       );
 }
 
-/// A scrolling column no wider than reads well, centered on wide screens.
+/// Capped at a readable width, centered on wide screens.
 class _Readable extends StatelessWidget {
   final bool desk;
   final List<Widget> children;
@@ -863,8 +858,7 @@ class _Readable extends StatelessWidget {
       });
 }
 
-/// When a site's browser check last passed, and how long the one before lasted, so the user
-/// knows when to expect the next: "passed 2 h ago; the one before lasted about 1 day".
+/// "passed 2 h ago; the one before lasted about 1 day", so the user knows when to expect the next.
 String? checkTimes(({int? passed, int? lasted}) c) {
   String span(Duration d) => d.inMinutes < 60
       ? '${d.inMinutes.clamp(1, 59)} min'

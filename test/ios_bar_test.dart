@@ -173,8 +173,8 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  // Scrolling through ONE PIECE's hundreds of tags lagged (25-36 ms frames on the owner's phone):
-  // the whole block was painted again on every frame. Chips keep their own layer, as list rows do.
+  // Scrolling through a long series' tags lagged (25-36 ms frames on a phone): the whole block
+  // was repainted every frame. Chips keep their own layer, like list rows.
   testWidgets('tag chips keep their painting while a series page scrolls', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
     app.sources['ch'] = _LongSeries();

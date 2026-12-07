@@ -7,7 +7,7 @@ import 'library.dart';
 import 'models.dart';
 import 'store.dart';
 
-/// A site's favorites that a category takes in: once, or again on every start ([keep]).
+/// Site favorites a category pulls in, once or on every start ([keep]).
 class ShelfImport {
   final String source, folder;
   bool keep;
@@ -20,7 +20,6 @@ class ShelfImport {
       : null;
 }
 
-/// A category of the library, with how it lists its titles.
 class ShelfCategory {
   final String id;
   String name;
@@ -28,16 +27,15 @@ class ShelfCategory {
   /// `added`, `read`, `title`, `artist` or `unread`.
   String sort;
 
-  /// A `grid.layout` choice, or empty for the app's.
+  /// A `grid.layout` value, or empty for the app's.
   String display;
 
-  /// Filter keys (`unread`, `downloaded`, `source`, `language`) to their values.
+  /// `unread`, `downloaded`, `source` or `language`, to their values.
   Map<String, Object?> filter;
 
-  /// Site favorites pulled in again on every start.
   List<ShelfImport> imports;
 
-  /// Its series are checked for new chapters; new ones are downloaded when [autoDownload].
+  /// Check its series for new chapters, and download them with [autoDownload].
   bool check, autoDownload;
 
   ShelfCategory(this.id, this.name,
@@ -68,7 +66,6 @@ class ShelfCategory {
   }
 }
 
-/// A chapter that appeared in a series of the library.
 class ShelfUpdate {
   final String key; // the series'
   final Chapter chapter;
@@ -84,8 +81,8 @@ class ShelfUpdate {
   }
 }
 
-/// A title the user keeps in the library: what is needed to show it and, for a series, the
-/// chapters its source listed the last time it was opened.
+/// A title in the library: enough to show it and, for a series, the chapters its source
+/// listed when it was last opened.
 class ShelfEntry {
   Gallery gallery;
   final DateTime added;
@@ -109,7 +106,7 @@ class ShelfEntry {
   }
 }
 
-/// One title as a list shows it: kept in the library, saved on disk, or both.
+/// In the library, saved on disk, or both.
 class LibraryTitle {
   final String key;
   final ShelfEntry? entry;
@@ -122,7 +119,7 @@ class LibraryTitle {
   List<String> get categories => entry?.categories ?? const [];
 }
 
-/// The user's own list of titles, apart from site accounts and downloads (`library.json`).
+/// The user's own list of titles (`library.json`), separate from site accounts and downloads.
 class Shelf extends ChangeNotifier with Generation {
   static const version = 1;
 
@@ -132,30 +129,28 @@ class Shelf extends ChangeNotifier with Generation {
   List<ShelfCategory> categories = [];
   Map<String, ShelfEntry> entries = {};
 
-  /// Everything in the library; its sort, filter and layout are kept like a category's.
+  /// Its sort, filter and layout are kept like a category's.
   ShelfCategory all = ShelfCategory(allId, 'All');
   static const allId = 'all';
 
-  /// Downloads › Saved: everything on disk, in the library or not; listed like a category.
+  /// Downloads › Saved: everything on disk, in the library or not.
   ShelfCategory saved = ShelfCategory(savedId, 'Saved');
   static const savedId = 'saved';
 
-  /// New chapters found, newest first.
   List<ShelfUpdate> updates = [];
   static const maxUpdates = 2000;
 
-  /// When the library was last checked, and when Updates was last looked at.
+  /// Last check, and last time Updates was opened.
   DateTime? lastCheck, lastSeen;
 
-  /// Downloaded series removed from the library with their files kept: a check doesn't add
-  /// them back.
+  /// Downloaded series removed from the library with their files kept, so checks don't re-add them.
   Set<String> leftOut = {};
 
-  /// Told about chapters that just appeared in a series (auto-download).
+  /// For auto-download.
   void Function(ShelfEntry e, List<Chapter> fresh)? onNewChapters;
 
-  /// Downloads that left the library when it stopped listing everything on disk, to tell the
-  /// user once; 0 once they've seen it.
+  /// Downloads that left the library when it stopped listing everything on disk. Shown to the user
+  /// once, then 0.
   int get movedDownloads => _moved;
   set movedDownloads(int n) {
     _moved = n;
@@ -164,7 +159,7 @@ class Shelf extends ChangeNotifier with Generation {
 
   int _moved = 0;
 
-  /// A check running: how far it got.
+  /// Progress of a running check.
   ({int done, int total})? checking;
   bool _stop = false;
 
@@ -212,7 +207,7 @@ class Shelf extends ChangeNotifier with Generation {
   bool contains(Gallery g) => entries.containsKey(g.seriesKey);
   ShelfEntry? operator [](String seriesKey) => entries[seriesKey];
 
-  /// Adds [g]'s series (or [g] itself), or moves it to [categories] when it is already in.
+  /// Adds [g]'s series (or [g]), or moves it to [categories] if it's already in.
   void add(Gallery g, {List<String>? categories}) {
     final e = entries[g.seriesKey];
     leftOut.remove(g.seriesKey);
@@ -239,7 +234,7 @@ class Shelf extends ChangeNotifier with Generation {
     _save();
   }
 
-  /// [filesKept]: the title stays on disk, and checks for new chapters leave it out.
+  /// [filesKept]: stays on disk, and update checks leave it out.
   ShelfEntry? remove(String seriesKey, {bool filesKept = false}) {
     final e = entries.remove(seriesKey);
     if (filesKept) leftOut.add(seriesKey);
@@ -261,13 +256,13 @@ class Shelf extends ChangeNotifier with Generation {
     _save();
   }
 
-  /// Takes what a source just said about a series the library holds: title, cover, chapters.
+  /// Takes in what a source just said about a series in the library.
   void refresh(Gallery g) {
     final e = entries[g.seriesKey];
     if (e != null && _absorb(e, g)) _save();
   }
 
-  /// True when [e] changed.
+  /// Whether [e] changed.
   bool _absorb(ShelfEntry e, Gallery g) {
     if (g.chapter.isNotEmpty) return false;
     final next = _summary(g, keep: e.gallery);
@@ -284,7 +279,7 @@ class Shelf extends ChangeNotifier with Generation {
     return true;
   }
 
-  /// Chapters found since Updates was last looked at.
+  /// Chapters found since Updates was last opened.
   int get unseen {
     final since = lastSeen;
     return since == null ? updates.length : updates.takeWhile((u) => u.at.isAfter(since)).length;
@@ -296,25 +291,23 @@ class Shelf extends ChangeNotifier with Generation {
     _save();
   }
 
-  /// Whether [e] is in a category that gets checked (All for titles without one).
+  /// Titles without a category go by All.
   bool checks(ShelfEntry e) => e.categories.isEmpty ? all.check : e.categories.any((id) => category(id)?.check ?? false);
 
-  /// Whether new chapters of [e] are downloaded by themselves.
   bool autoDownloads(ShelfEntry e) =>
       e.categories.isEmpty ? all.autoDownload : e.categories.any((id) => category(id)?.autoDownload ?? false);
 
-  /// Asks each source again for the series the library checks, and records new chapters.
-  /// Titles of one source go one after another (their site's limits), sources side by side.
-  /// Series in [downloaded] that the library doesn't keep yet join it first (in All), unless
-  /// they were removed with their files kept.
-  /// Returns how many chapters were new; null when a check was already running.
+  /// Asks each source again for the checked series and records new chapters. One source's titles
+  /// go one at a time (site limits), sources in parallel. Series in [downloaded] the library
+  /// doesn't have yet join All first, unless removed with their files kept.
+  /// Returns how many chapters were new, or null if a check was already running.
   Future<int?> checkUpdates(Map<String, Source> sources, {Iterable<LibraryItem> downloaded = const [], ShelfCategory? only}) async {
     if (checking != null) return null;
     _adopt(sources, downloaded);
     final bySource = <Source, List<ShelfEntry>>{};
     for (final e in entries.values) {
       final s = sources[e.gallery.source];
-      // One category the user asked for: every series in it, whether or not it is checked on its own.
+      // A category the user picked: every series in it, even ones not checked on their own.
       final wanted = only == null || only.id == allId ? checks(e) : e.categories.contains(only.id);
       if (s != null && e.gallery.isSeries && wanted) (bySource[s] ??= []).add(e);
     }
@@ -328,14 +321,14 @@ class Shelf extends ChangeNotifier with Generation {
         if (_stop) return;
         try {
           final d = await s.detail(e.gallery);
-          // Removed from the library, or stopped, while the site answered.
+          // Removed from the library or stopped while the site answered.
           if (!_stop && identical(entries[e.key], e)) {
             final before = updates.length;
             if (_absorb(e, d)) file?.schedule(toJson);
             found += updates.length - before;
           }
         } on Exception {
-          // That series stays as it was; the next check tries again.
+          // Leave it; the next check tries again.
         }
         done++;
         checking = (done: done, total: total);
@@ -361,14 +354,14 @@ class Shelf extends ChangeNotifier with Generation {
     for (final i in downloaded) {
       final g = i.gallery, key = g.seriesKey;
       if (!i.isSeries || !sources.containsKey(g.source) || entries.containsKey(key) || leftOut.contains(key)) continue;
-      // Its info.json lists the chapters there were when it was saved, so newer ones show as new.
+      // Its info.json lists the chapters at save time, so newer ones show as new.
       entries[key] = ShelfEntry(_summary(g), i.added);
       any = true;
     }
     if (any) _save();
   }
 
-  /// Whether a check is due by [every] (`off`, `start`, or hours).
+  /// [every] is `off`, `start`, or hours.
   bool checkDue(String every, {bool starting = false}) => switch (every) {
         'off' => false,
         'start' => starting,
@@ -382,8 +375,8 @@ class Shelf extends ChangeNotifier with Generation {
         'chapters': [for (final c in g.chapters) '${c.id}\t${c.title}\t${c.number}\t${c.pages}\t${c.language}'].join('\n'),
       };
 
-  /// What the library keeps of [g]: the series without the chapter, and without a chapter list
-  /// when the source gave none (a gallery opened from a search card).
+  /// The series without the chapter, and without a chapter list when the source gave none (a
+  /// gallery opened from a search card).
   static Gallery _summary(Gallery g, {Gallery? keep}) {
     final s = g.chapter.isEmpty ? Gallery.fromJson(g.toJson()) : g.series;
     if (s.chapters.isEmpty && keep != null) s.chapters = keep.chapters;
@@ -423,7 +416,7 @@ class Shelf extends ChangeNotifier with Generation {
     _save();
   }
 
-  /// Titles stay in the library; they just leave the category.
+  /// Titles stay in the library, just not in this category.
   void deleteCategory(String id) {
     categories.removeWhere((c) => c.id == id);
     for (final e in entries.values) {
@@ -432,13 +425,13 @@ class Shelf extends ChangeNotifier with Generation {
     _save();
   }
 
-  /// Saves the category's way of listing (sort, display, filter) after it was changed in place.
+  /// Saves sort, display and filter after they were changed in place.
   void changed(ShelfCategory c) => _save();
 
-  /// Adds [s]'s favorites (one [folder], or all) to category [into], page by page. Titles
-  /// already in the library join the category; nothing is removed on either side. With
-  /// [untilKnown], it stops at the first page that brings nothing new (favorites list newest
-  /// first). Stops when [cancelled] says so or the category was deleted meanwhile.
+  /// Adds [s]'s favorites (one [folder], or all) to category [into], page by page. Titles already
+  /// in the library join the category; nothing is removed. With [untilKnown] it stops at the first
+  /// page with nothing new (favorites are newest first). Stops on [cancelled] or if the category
+  /// is deleted meanwhile.
   Future<({int seen, int added})> importFavorites(Source s, String into,
       {String folder = '', bool untilKnown = false, bool Function()? cancelled, void Function(int seen, int added)? onProgress}) async {
     var seen = 0, added = 0;
@@ -470,7 +463,7 @@ class Shelf extends ChangeNotifier with Generation {
     return (seen: seen, added: added);
   }
 
-  /// Pulls every import marked to keep going, for the sources signed in.
+  /// Pulls every ongoing import, for sources that are signed in.
   Future<void> pullImports(Map<String, Source> sources) async {
     for (final c in [all, ...categories]) {
       for (final i in [...c.imports.where((i) => i.keep)]) {
@@ -479,13 +472,13 @@ class Shelf extends ChangeNotifier with Generation {
         try {
           await importFavorites(s, c.id, folder: i.folder, untilKnown: true, cancelled: () => !c.imports.contains(i) || !i.keep);
         } on Exception {
-          // Offline or signed out: next start.
+          // Offline or signed out: try next start.
         }
       }
     }
   }
 
-  /// Replaces everything with an export; nothing on disk changes.
+  /// Replaces everything with an export; files on disk aren't touched.
   void import(Object? j) {
     if (j is! Map || j['entries'] is! List) throw const FormatException('Not a library file');
     _read(j);
@@ -501,27 +494,25 @@ Map<String, LibraryItem> _bySeries(Library disk) {
   return saved;
 }
 
-/// The library: the titles the user added, with their files when they are saved too.
+/// Titles the user added, with their files when saved.
 List<LibraryTitle> libraryTitles(Shelf shelf, Library disk) {
   final saved = _bySeries(disk);
   return [for (final e in shelf.entries.values) LibraryTitle(e.key, entry: e, item: saved[e.key])];
 }
 
-/// Downloads › Saved: everything on disk, with its library entry when it has one.
+/// Downloads › Saved: everything on disk, with its library entry if any.
 List<LibraryTitle> savedTitles(Shelf shelf, Library disk) => [
       for (final MapEntry(:key, :value) in _bySeries(disk).entries) LibraryTitle(key, entry: shelf.entries[key], item: value),
     ];
 
-/// Saved titles the library doesn't keep.
 List<LibraryItem> notInLibrary(Shelf shelf, Library disk) =>
     [for (final MapEntry(:key, :value) in _bySeries(disk).entries) if (!shelf.entries.containsKey(key)) value];
 
-/// How many titles the library lists.
 int libraryCount(Shelf shelf) => shelf.entries.length;
 
-/// Chapters of [t] not read yet, among the ones [filter] shows; null when the library doesn't
-/// know its chapters. A title without chapters counts as one. [finished] takes a key and the
-/// page count the library knows (see [History.finishedKey]).
+/// Unread chapters among those [filter] shows; null when the chapters aren't known. A title
+/// without chapters counts as one. [finished] takes a key and the page count (see
+/// [History.finishedKey]).
 int? unreadIn(LibraryTitle t, {required bool Function(String key, int pages) finished, required ChapterFilter filter}) {
   final g = t.gallery;
   if (!g.isSeries) return finished(g.key, g.pages) ? 0 : 1;

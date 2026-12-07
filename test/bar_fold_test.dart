@@ -9,9 +9,8 @@ import 'browse_test.dart' show FeedSource;
 import 'favorites_test.dart' show start;
 import 'short_pages_test.dart' show mainList;
 
-// Scrolling folds the bottom bar by as much as the list moves, and the room the bar gives
-// shortens the list again: a page with less than twice the bar to scroll ran out with the bar
-// half folded, its icons over the gesture pill, for as long as the finger stayed down.
+// Folding the bar gives the list its room back, so each pixel scrolled uses two. A page with
+// less than twice the bar to scroll ran out with the bar half folded over the gesture pill.
 void main() {
   for (final extra in [20.0, 60.0, 120.0, 160.0, 200.0, 260.0, 400.0]) {
     testWidgets('the bottom bar is never left half folded under the finger (+$extra)', (t) async {

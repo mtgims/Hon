@@ -12,11 +12,11 @@ class JsException implements Exception {
   final JsStatus status;
   final String message;
 
-  /// The `code` property of the error the script threw, if any.
+  /// The thrown error's `code` property, if any.
   final String? code;
   JsException(this.status, this.message, {this.code});
 
-  /// The engine may hold half-finished work (promises that will never settle).
+  /// The engine may be holding half-finished work (promises that will never settle).
   bool get fatal => status != JsStatus.error;
 
   @override
@@ -29,21 +29,20 @@ class JsException implements Exception {
 }
 
 class JsLimits {
-  /// Heap limit for the scripts.
   final int memory;
 
-  /// Native stack the scripts may use; deep recursion past it throws a RangeError.
+  /// Native stack for scripts; recursion past it throws a RangeError.
   final int stack;
 
-  /// Longest a script may run without giving control back (one eval, call or round of
-  /// promise jobs). Time spent waiting for the host does not count.
+  /// Longest a script may run without yielding (one eval, call or round of promise jobs). Time
+  /// waiting on the host doesn't count.
   final Duration slice;
 
   const JsLimits({this.memory = 64 << 20, this.stack = 256 << 10, this.slice = const Duration(seconds: 2)});
 }
 
-/// One QuickJS-ng runtime and context. Synchronous: use it from one isolate at a time
-/// (see JsWorker for running it in the background).
+/// One QuickJS-ng runtime and context. Synchronous, one isolate at a time; JsWorker runs it in
+/// the background.
 class JsEngine {
   Pointer<QjsEngineRef> _e;
   final _out = calloc<Pointer<Utf8>>();
@@ -57,8 +56,8 @@ class JsEngine {
     if (stopFlag != null) watchStops(stopFlag);
   }
 
-  /// Interrupts scripts once the counter at [flag] goes past [handled]. The owner raises it, from
-  /// any isolate, and keeps it alive until [dispose]; the engine only reads it.
+  /// Interrupts scripts once the counter at [flag] passes [handled]. The owner raises it from any
+  /// isolate and keeps it alive until [dispose]; the engine only reads it.
   void watchStops(Pointer<Int32> flag, {int handled = 0}) => qjsUseStopFlag(_live, flag, handled);
 
   static String get version => qjsVersion().toDartString();
@@ -69,7 +68,7 @@ class JsEngine {
 
   set slice(Duration d) => qjsSetBudget(_live, d.inMilliseconds);
 
-  /// Evaluates a script; returns its completion value decoded from JSON.
+  /// Returns the completion value, decoded from JSON.
   Object? eval(String code, {String name = '<eval>'}) {
     final src = _cString(code), file = name.toNativeUtf8();
     try {
@@ -80,7 +79,6 @@ class JsEngine {
     }
   }
 
-  /// Calls the global function [name] with JSON-encodable [args].
   Object? call(String name, List<Object?> args) => callJson(name, jsonEncode(args));
 
   Object? callJson(String name, String argsJson) {
@@ -93,8 +91,8 @@ class JsEngine {
     }
   }
 
-  /// Calls the global function [name] with the JSON array [headJson] spread, then [text] as a
-  /// string. Unlike [callJson], the text is never escaped and parsed again.
+  /// Calls [name] with [headJson]'s items spread, then [text] as a string, without escaping and
+  /// parsing the text again like [callJson] would.
   Object? callWithString(String name, String headJson, String text) => _callRaw(name, headJson, 1, utf8.encode(text));
 
   /// As [callWithString], with [bytes] as an array of numbers.
@@ -113,12 +111,11 @@ class JsEngine {
     }
   }
 
-  /// Runs queued promise jobs until none is left.
   void runJobs() => _result(qjsRunJobs(_live, _out, _outLen));
 
   bool get jobsPending => qjsJobsPending(_live) != 0;
 
-  /// Strings the scripts passed to `__qjs_send` since the last call, in order.
+  /// What scripts passed to `__qjs_send` since the last call, in order.
   List<String> takeMessages() {
     final buf = calloc<Pointer<Uint8>>(), len = calloc<Int64>();
     try {
@@ -165,7 +162,7 @@ class JsEngine {
     throw JsException(JsStatus.values[status.clamp(1, JsStatus.values.length - 1)], text ?? 'Unknown error');
   }
 
-  /// UTF-8 with a terminating zero, which QuickJS needs even when given the length.
+  /// QuickJS needs the terminating zero even when given the length.
   static (Pointer<Utf8>, int) _cString(String s) {
     final bytes = utf8.encode(s);
     final p = calloc<Uint8>(bytes.length + 1);

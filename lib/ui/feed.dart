@@ -11,10 +11,10 @@ import 'shelf_ui.dart';
 /// Bumped by F5; only the visible feed reacts.
 final refreshSignal = ValueNotifier<int>(0);
 
-/// The source whose browser check [e] is, when it failed out of sight and wants a person.
+/// When [e] is a browser check that failed out of sight and wants a person.
 String? checkSourceOf(Object? e) => e is SourceException && e.needsCheck ? e.source : null;
 
-/// "Open the check": [retry] then shows source [id]'s browser check on screen.
+/// [retry] then shows the check on screen.
 Widget openCheckButton(String id, VoidCallback retry) => FilledButton.icon(
       icon: const Icon(Icons.verified_user_outlined, size: 18),
       label: const Text('Open the check'),
@@ -24,7 +24,7 @@ Widget openCheckButton(String id, VoidCallback retry) => FilledButton.icon(
       },
     );
 
-/// Infinite, locally filtered list of galleries.
+/// Infinite list, filtered locally.
 class Feed extends StatefulWidget {
   final Future<ResultPage> Function(String? cursor) load;
   final String where;
@@ -43,7 +43,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
   String? cursor, error;
   Object? failure; // what [error] says
   bool loading = false, end = false, showHidden = false;
-  int idle = 0; // consecutive pages that added nothing visible
+  int idle = 0; // pages in a row that added nothing visible
   int gen = 0;
   int burst = 0; // automatic loads since the user last scrolled
   double lastPx = 0;
@@ -108,7 +108,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
         loading = false;
       });
       if (r.total != null) widget.onTotal?.call(r.total);
-      // Keep going when the viewport is not full yet (heavy blacklists).
+      // Keep loading while the viewport isn't full (heavy blacklists).
       WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _maybe() : null);
     } catch (e) {
       if (!mounted || my != gen) return;
@@ -227,7 +227,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
   }
 }
 
-/// [text], then how long [source]'s request limit is holding things up, when it is.
+/// Plus how long [source]'s rate limit is holding things up, when it is.
 class WaitingText extends StatelessWidget {
   final String text;
   final Source source;
@@ -242,7 +242,7 @@ class WaitingText extends StatelessWidget {
       );
 }
 
-/// Spinner that says so when a site's request limit is what we wait for.
+/// Says so when a rate limit is what we're waiting on.
 class _Waiting extends StatelessWidget {
   const _Waiting();
   @override

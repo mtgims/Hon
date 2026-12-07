@@ -1,6 +1,6 @@
-// A narrow C API over QuickJS-ng for Dart FFI. C never calls into Dart: scripts post messages
-// to an outbox that Dart drains after each call, and the interrupt check runs here, against a
-// deadline and a stop counter any thread may raise.
+// Small C API over QuickJS-ng for Dart FFI. C never calls into Dart: scripts post to an outbox
+// that Dart drains after each call, and the interrupt check runs here against a deadline and a
+// stop counter any thread can raise.
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -29,16 +29,16 @@ enum {
 typedef struct {
   JSRuntime *rt;
   JSContext *ctx;
-  // A counter that only its owner raises, from any thread; the engine stops when it passes
-  // stops_seen, and never writes it, so no stop is lost to a reset. An aligned 32-bit store is
-  // atomic on every platform we build for, and a late read only delays the stop by one poll.
-  // It points at own_stop unless the owner supplies memory that outlives the engine.
+  // Only the owner raises this, from any thread; the engine stops once it passes stops_seen and
+  // never writes it, so no stop gets lost to a reset. Aligned 32-bit stores are atomic on every
+  // target, and a stale read only delays the stop by one poll. Points at own_stop unless the
+  // owner passes memory that outlives the engine.
   volatile int32_t *stop;
   int32_t own_stop;
   int32_t stops_seen;
-  // The memory limit is enforced by our allocator, not QuickJS's, so that a refusal is known
-  // for certain: QuickJS reports one by building an "out of memory" error, and at the limit
-  // building that error can fail too, leaving no exception to read.
+  // Our allocator enforces the limit, not QuickJS, so we know for sure when something was
+  // refused. QuickJS reports it by building an "out of memory" error, which can fail too at
+  // the limit and leave no exception at all.
   size_t mem_limit, mem_used;
   int refused;  // an allocation was refused during this slice
   int64_t budget_ns;
@@ -78,8 +78,8 @@ static int interrupt_handler(JSContext *ctx, void *opaque) {
   return 0;
 }
 
-// Each block carries its size in front, so the count is exact and the same on every platform
-// (malloc's own usable size differs between them). 16 bytes keep malloc's alignment.
+// Each block stores its size in front so the count is exact everywhere (malloc's usable size
+// varies by platform). 16 bytes keeps malloc's alignment.
 #define HEADER 16
 
 static int fits(QjsEngine *e, size_t more) {
@@ -142,8 +142,8 @@ static void *qjs_realloc(void *opaque, void *ptr, size_t size) {
 
 static const JSMallocFunctions allocator = {qjs_calloc, qjs_malloc, qjs_free_block, qjs_realloc, block_size};
 
-// Every entry starts a slice: a fresh deadline, and the current thread's stack, since a Dart
-// isolate may run on a different OS thread each time.
+// Every entry starts a slice: new deadline, and the current thread's stack, since a Dart
+// isolate can move between OS threads.
 static void begin(QjsEngine *e) {
   JS_UpdateStackTop(e->rt);
   e->cut = 0;
@@ -209,7 +209,6 @@ static char *string_of(JSContext *ctx, JSValueConst v, int64_t *out_len) {
   return p;
 }
 
-// Turns the pending exception into a status and a message.
 static int32_t failure(QjsEngine *e, char **result, int64_t *result_len) {
   JSContext *ctx = e->ctx;
   JSValue ex = JS_GetException(ctx);
@@ -218,9 +217,9 @@ static int32_t failure(QjsEngine *e, char **result, int64_t *result_len) {
   if (e->cut) {
     status = e->cut;
   } else if (e->refused && (!JS_IsObject(ex) || JS_IsUncatchableError(ex))) {
-    // An engine error ended the slice after a refusal: QuickJS's out of memory, which scripts
-    // can't catch, half built (no message) or not built at all at the limit. A refusal QuickJS
-    // absorbed by itself, followed by an ordinary error, stays that error.
+    // The slice ended in an engine error after a refusal: QuickJS's uncatchable out of memory,
+    // half built or not built at all. A refusal QuickJS recovered from, followed by an ordinary
+    // error, stays that error.
     status = QJS_OUT_OF_MEMORY;
     free(msg);
     msg = copy_out("InternalError: out of memory", 28, result_len);
@@ -250,7 +249,7 @@ static int32_t failure(QjsEngine *e, char **result, int64_t *result_len) {
   return status;
 }
 
-// The value as JSON; undefined and functions become "null".
+// As JSON; undefined and functions become "null".
 static int32_t success(QjsEngine *e, JSValue v, char **result, int64_t *result_len) {
   JSContext *ctx = e->ctx;
   JSValue json = JS_JSONStringify(ctx, v, JS_UNDEFINED, JS_UNDEFINED);
@@ -304,8 +303,8 @@ QJS_API void qjs_free(QjsEngine *e) {
   free(e);
 }
 
-// Makes the engine watch the stop counter at flag (owned by the caller, which must keep it alive
-// until qjs_free; NULL goes back to the engine's own). It stops once the counter passes seen.
+// Watch the caller's stop counter at flag instead (it must outlive qjs_free; NULL goes back to
+// our own). Stops once it passes seen.
 QJS_API void qjs_use_stop_flag(QjsEngine *e, int32_t *flag, int32_t seen) {
   e->stop = flag ? flag : &e->own_stop;
   e->stops_seen = seen;
@@ -363,9 +362,8 @@ fail:
 
 enum { QJS_RAW_STRING = 1, QJS_RAW_BYTES = 2 };
 
-// Calls globalThis[name](...head, value), where head is a JSON array and value is built from
-// data directly: a string from UTF-8, or an array of byte numbers. Big host answers skip being
-// written as JSON and parsed again.
+// globalThis[name](...head, value), with value built straight from data: a string from UTF-8 or
+// an array of bytes. Saves writing big host answers as JSON and parsing them back.
 QJS_API int32_t qjs_call_raw(QjsEngine *e, const char *name, const char *head_json, int64_t head_len,
                              int32_t kind, const uint8_t *data, int64_t len, char **result,
                              int64_t *result_len) {
@@ -421,9 +419,8 @@ fail:
   return failure(e, result, result_len);
 }
 
-// Runs queued promise jobs until none is left, in one slice. Exceptions inside promise
-// reactions reject their promises as usual; only an interrupt or running out of memory ends
-// the slice early.
+// Runs promise jobs until none are left, in one slice. Exceptions in reactions reject their
+// promises as usual; only an interrupt or running out of memory ends it early.
 QJS_API int32_t qjs_run_jobs(QjsEngine *e, char **result, int64_t *result_len) {
   JSContext *pctx;
   begin(e);

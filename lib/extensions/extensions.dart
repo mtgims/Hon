@@ -14,7 +14,7 @@ import '../sources/source.dart';
 import 'extension_source.dart';
 import 'protocol.dart';
 
-/// A repo the user added, with the keys pinned then (empty: unsigned).
+/// With the keys pinned when it was added (empty: unsigned).
 class TrustedRepo {
   final String url, name;
   List<String> keys;
@@ -30,21 +30,21 @@ class Installed {
   String version, sha256;
   Map<String, Object?> manifest;
 
-  /// The repo it came from; null when loaded from a file or in development.
+  /// Null when loaded from a file or in development.
   String? repo;
 
-  /// Where the code is reloaded from while developing it.
+  /// Where development code is reloaded from.
   String? dev;
   Map<String, Object?> settings;
 
-  /// Text added to every search on this site (the user's, not the extension's).
+  /// The user's text added to every search on this site.
   String append;
 
-  /// The user's defaults for the extension's search filters.
+  /// The user's defaults for the search filters.
   Map<String, Object?> filters;
 
-  /// Browser checks by host: when the last one passed, and how long the one before lasted
-  /// (from its pass to the next check there), in ms since 1970 and ms.
+  /// Browser checks by host: when the last one passed, and how long the previous pass lasted
+  /// (epoch ms, ms).
   Map<String, ({int? passed, int? lasted})> checks;
   Installed(this.id, this.version, this.sha256, this.manifest,
       {this.repo, this.dev, Map<String, Object?>? settings, this.append = '', Map<String, Object?>? filters, Map<String, ({int? passed, int? lasted})>? checks})
@@ -80,13 +80,11 @@ class Installed {
   }
 }
 
-/// An update a repo offers for an installed extension.
 typedef ExtensionUpdate = ({Installed installed, RepoEntry entry});
 
-/// Installed extensions and the repos they come from. Each one runs as an [ExtensionSource]
-/// in the app's `sources`. Each lives in `<dir>/<id>.js`, or `<id>.honx` when it is a package
-/// with files of its own; its sign-ins and password settings
-/// live in [Secrets] (`ext.<id>.cookies`, `ext.<id>.secret.<key>`), never in files.
+/// Each runs as an [ExtensionSource] in `app.sources`, stored as `<dir>/<id>.js`, or `<id>.honx`
+/// for packages with files. Sign-ins and password settings live in [Secrets]
+/// (`ext.<id>.cookies`, `ext.<id>.secret.<key>`), never in files.
 class Extensions extends ChangeNotifier {
   final Directory dir;
   final Secrets secrets;
@@ -104,16 +102,15 @@ class Extensions extends ChangeNotifier {
   final _saveCookies = <String, Timer>{};
   final _watches = <String, StreamSubscription<Uint8List>>{};
 
-  /// Passes a site's browser check (Cloudflare's "Just a moment…", or the site's own that sets
-  /// one of `cookies`): out of sight first, then on screen if it needs a person, unless
-  /// [show], when the user asked for the page. Null where this device has no web view.
+  /// Out of sight first, then on screen if it needs a person, or right away with [show]. Null
+  /// where the device has no web view.
   Future<BrowserCheckPass?> Function(String name, Uri url, List<String> cookies, {required bool show})? browserCheck;
 
-  /// Extensions whose next browser check opens on screen, until when: the user pressed Open
-  /// on one that failed out of sight.
+  /// Extensions whose next check opens on screen (the user pressed Open after one failed out of
+  /// sight), until when.
   final _showCheck = <String, DateTime>{};
 
-  /// A browser check of extension [id] passed for [host] (a site keeps it for a while).
+  /// Sites keep a pass for a while; this records when.
   void checkPassed(String id, String host) {
     final i = installed[id];
     if (i == null) return;
@@ -122,7 +119,7 @@ class Extensions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// [host] asks extension [id] for a check again: the last pass there lasted until now.
+  /// Asked for a check again, so the last pass lasted until now.
   void _checkNeeded(String id, String host) {
     final i = installed[id], was = i?.checks[host];
     if (i == null || was?.passed == null) return;
@@ -130,12 +127,11 @@ class Extensions extends ChangeNotifier {
     _save();
   }
 
-  /// The next browser check of extension [id] opens on screen, if it comes within a minute.
+  /// If it comes within a minute.
   void showNextCheck(String id) => _showCheck[id] = DateTime.now().add(const Duration(minutes: 1));
 
-  /// Opens a page the user doesn't see for `host.browser.run`, with `cookie`: what the
-  /// extension's jar sends to that address, such as a passed browser check. Null where this
-  /// device has no web view.
+  /// Hidden page for `host.browser.run`, with `cookie` being what the extension's jar sends there
+  /// (a passed check, say). Null where the device has no web view.
   Future<String?> Function(BrowserRun run, String cookie)? browserRun;
 
   Extensions(this.dir, this.secrets, this.settings, this.sources,
@@ -260,7 +256,7 @@ class Extensions extends ChangeNotifier {
     }
   }
 
-  // The jar changes with many responses; write the keyring at most every couple of seconds.
+  // The jar changes on many responses; write the keyring at most every couple of seconds.
   void _keepCookies(String id, List<Map<String, Object?>> jar) {
     _saveCookies[id]?.cancel();
     _saveCookies[id] = Timer(const Duration(seconds: 2), () {
@@ -270,7 +266,6 @@ class Extensions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Writes cookie changes that are still waiting.
   Future<void> flush() async {
     for (final id in [..._saveCookies.keys]) {
       _saveCookies.remove(id)?.cancel();
@@ -284,8 +279,7 @@ class Extensions extends ChangeNotifier {
     await file.flush();
   }
 
-  /// Reads a repo, for the user to look at before adding it. A repo already added is checked
-  /// against its pinned keys.
+  /// For the user to look at before adding. A repo already added is checked against its pinned keys.
   Future<Repo> preview(String url) async {
     final known = repos.where((r) => r.url == RepoClient.indexUri(url).toString()).firstOrNull;
     return repoClient(net).fetch(url, pinned: known?.keys);
@@ -310,10 +304,9 @@ class Extensions extends ChangeNotifier {
     await _install(d.bytes, repo: repo.url.toString());
   }
 
-  /// Installs an extension the user picked from a file (`.js` or `.honx`).
+  /// `.js` or `.honx`.
   Future<String> installFile(Uint8List bytes) => _install(bytes);
 
-  /// Installs a plain extension from its code.
   Future<String> installCode(String code) => _install(utf8.encode(code));
 
   Future<String> _install(Uint8List bytes, {String? repo, String? dev}) async {
@@ -335,7 +328,7 @@ class Extensions extends ChangeNotifier {
     return id;
   }
 
-  /// Removes an extension with its sign-in, password settings and stored data.
+  /// Along with its sign-in, password settings and stored data.
   Future<void> uninstall(String id) async {
     stopDev(id);
     final src = sources.remove(id);
@@ -353,15 +346,14 @@ class Extensions extends ChangeNotifier {
       try {
         await f.delete();
       } on FileSystemException {
-        // already gone
+        // Already gone.
       }
     }
     _save();
     notifyListeners();
   }
 
-  /// Updates the repos offer, newest versions only. Repos that fail are skipped and reported
-  /// in [failed].
+  /// Newest versions only. Repos that fail are skipped and listed in [failed].
   Future<List<ExtensionUpdate>> updates({Map<String, String>? failed}) async {
     final out = <ExtensionUpdate>[];
     for (final r in [...repos]) {
@@ -373,7 +365,7 @@ class Extensions extends ChangeNotifier {
         continue;
       }
       if (repo.keys.isNotEmpty && !listEquals(repo.keys, r.keys)) {
-        // The index, signed by a pinned key, lists new keys: that's how a repo changes keys.
+        // A new key list signed by a pinned key is how a repo changes keys.
         r.keys = repo.keys;
         _save();
       }
@@ -413,7 +405,7 @@ class Extensions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sets the user's default for one search filter; null goes back to the extension's.
+  /// Null goes back to the extension's default.
   void setDefaultFilter(String id, String key, Object? value) {
     final i = installed[id];
     if (i == null) return;
@@ -442,8 +434,8 @@ class Extensions extends ChangeNotifier {
 
   bool hasSecret(String id, String key) => secrets['ext.$id.secret.$key'].isNotEmpty;
 
-  /// Loads an extension from [source] (a file, a package's folder, or a link served from this
-  /// device or the local network) and reloads it whenever it changes, until [stopDev].
+  /// From a file, a package folder, or a URL on this device or the LAN, reloading on every change
+  /// until [stopDev].
   Future<String> loadDev(String source) async {
     final code = await watchExtension(source).first;
     final id = await _install(code, dev: source);
@@ -480,14 +472,14 @@ class Extensions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Applies network settings: every extension restarts with them on its next call.
+  /// Extensions restart with new network settings on their next call.
   Future<void> reconfigure() async {
     for (final i in installed.values) {
       if (sources[i.id] is ExtensionSource) await _activate(i);
     }
   }
 
-  /// Headers for a request the app makes to [u]: each extension's image headers and cookies.
+  /// For requests the app makes itself: each extension's image headers and cookies.
   Map<String, String> headersFor(Uri u) {
     final out = <String, String>{};
     for (final s in running) {

@@ -11,7 +11,6 @@ import 'about_screen.dart';
 import 'desktop.dart';
 import 'settings_screen.dart';
 
-/// Whether an `update.*` option means anything on this system.
 bool updateOptApplies(Opt o) => o.key != 'update.metered' || Platform.isAndroid;
 
 void _openReleases() => launchUrl(Uri.parse(releasesPage), mode: LaunchMode.externalApplication);
@@ -110,7 +109,7 @@ class UpdatesPage extends StatelessWidget {
       );
 }
 
-/// What installs the prepared version; it takes the place of "Check now".
+/// Takes the place of "Check now".
 Widget? _readyAction(Updater u) {
   if (u.phase != UpdatePhase.ready || u.offer == null) return null;
   if (u.target?.onClose ?? false) {
@@ -121,7 +120,6 @@ Widget? _readyAction(Updater u) {
   return FilledButton(onPressed: u.install, child: const Text('Install now'));
 }
 
-/// The new version: what changed, and what to do about it.
 class _Offer extends StatelessWidget {
   final Updater u;
   const _Offer(this.u);
@@ -205,7 +203,7 @@ class _Offer extends StatelessWidget {
   }
 }
 
-/// A snackbar, once per version, when an update needs the user.
+/// Once per version, when an update needs the user.
 class UpdateNotices {
   final BuildContext Function() context;
   UpdateNotices(this.context);

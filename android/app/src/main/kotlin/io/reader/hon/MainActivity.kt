@@ -112,10 +112,8 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Hands the APK to Android's installer. Android checks that it is signed with
-     * the same key as this app. From Android 12, an app allowed to install apps
-     * may update itself without a prompt; otherwise (or if Android decides to ask
-     * anyway) the installer's confirmation comes up.
+     * Android's installer checks it's signed with this app's key. From Android 12, an app allowed
+     * to install apps can update itself without a prompt; otherwise the installer asks.
      */
     private fun install(apk: File) {
         val installer = packageManager.packageInstaller
@@ -155,8 +153,8 @@ class MainActivity : FlutterActivity() {
                     if (inFront && confirm != null) {
                         startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     } else {
-                        // Not in front (an automatic install while away): no prompt out of
-                        // nowhere. The session goes, and the app offers Install instead.
+                        // Not in front (an automatic install while away): no prompt out of nowhere. Drop the session;
+                        // the app offers Install instead.
                         val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
                         if (id >= 0) runCatching { packageManager.packageInstaller.abandonSession(id) }
                         report("needs-user", "")

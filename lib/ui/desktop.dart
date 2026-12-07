@@ -18,7 +18,6 @@ bool isDesktop(BuildContext c) => switch (app.settings.s('ui.layout')) {
           defaultTargetPlatform == TargetPlatform.macOS,
     };
 
-/// iOS look for the touch layout: Settings › Appearance › Style.
 bool iosStyle(BuildContext c) =>
     !isDesktop(c) &&
     switch (app.settings.s('ui.style')) {
@@ -29,7 +28,7 @@ bool iosStyle(BuildContext c) =>
 
 bool isTablet(BuildContext c) => !isDesktop(c) && MediaQuery.sizeOf(c).shortestSide >= 600;
 
-/// Touch layout with room for a second column, unless the user turned that off.
+/// Two columns on touch when there's room, unless turned off.
 bool touchColumns(BuildContext c, double width, {double min = 700}) =>
     !isDesktop(c) && app.settings.b('ui.columns') && width >= min;
 
@@ -58,7 +57,7 @@ String chordOf(KeyEvent e) {
 bool get typingInField =>
     FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
 
-/// Native window controls; a no-op where the runner does not provide them.
+/// Window controls from the runner; no-ops where it has none.
 class AppWindow {
   static const _c = MethodChannel('hon/window');
   static Future<bool> isFullscreen() async {
@@ -100,7 +99,6 @@ class Palette {
   BorderSide get side => app.settings.b('theme.borders') ? BorderSide(color: border) : BorderSide.none;
 }
 
-/// Header, optional toolbar and body of one screen, instead of an AppBar.
 class Pane extends StatelessWidget {
   final String title;
   final String? subtitle;
@@ -108,13 +106,12 @@ class Pane extends StatelessWidget {
   final Widget? toolbar;
   final Widget body;
   final Widget? fab;
-  final VoidCallback? onBack; // touch: shows a back arrow
-  /// Touch: the key of a [PaneHeader] holding [toolbar] that the page put at the top of
-  /// its list, so it scrolls away with the finger; [compact] icons then fade into the bar
-  /// as it goes.
+  final VoidCallback? onBack;
+  /// Touch: key of the [PaneHeader] the page put at the top of its list, so the toolbar
+  /// scrolls away with it.
   final GlobalKey? header;
   final List<Widget> compact;
-  /// A [BarSearch] drawn over the title bar while it is open.
+  /// [BarSearch] shown over the title bar.
   final Widget? search;
   const Pane(
       {super.key,
@@ -129,7 +126,6 @@ class Pane extends StatelessWidget {
       this.compact = const [],
       this.search});
 
-  /// Which touch layout this page gets; [PaneHeader] matches it.
   String _mode(BuildContext context) {
     if (isDesktop(context)) return 'desktop';
     final top = onBack == null && !hasPageBelow(context);
@@ -157,8 +153,8 @@ class Pane extends StatelessWidget {
     final toolbar = link == null ? this.toolbar : null;
     final body = link == null ? this.body : link.wrap(this.body);
     final actions = link == null || compact.isEmpty ? this.actions : [link.compact(compact), ...this.actions];
-    // Tablets: a large title at the top of a section, as on iPad; pages opened
-    // from it keep the compact bar with a back button.
+    // Tablets get a large title at the top of a section, like iPad. Pages opened from it keep
+    // the compact bar.
     if (isTablet(context) && onBack == null && !hasPageBelow(context)) {
       return Scaffold(
         floatingActionButton: fab == null ? null : UncoveredBottom(child: fab!),
@@ -185,7 +181,7 @@ class Pane extends StatelessWidget {
       );
     }
     if (iosStyle(context) && onBack == null && !hasPageBelow(context)) {
-      // The small title is centered, so the compact icons go on the other side, as iOS bars do.
+      // The small title is centered, so the compact icons go on the other side, like iOS.
       return _LargeTitle(
           title: title,
           subtitle: subtitle,
@@ -281,14 +277,14 @@ class Pane extends StatelessWidget {
   }
 }
 
-/// iPhone: a large title that shrinks into the bar once the page scrolls, as on iOS.
+/// iOS large title that shrinks into the bar on scroll.
 class _LargeTitle extends StatefulWidget {
   final String title;
   final String? subtitle;
   final List<Widget> actions;
   final Widget? toolbar, fab;
   final Widget body;
-  final _Link? link; // the large title is in the list's header instead, see PaneHeader
+  final _Link? link; // in the list header instead (PaneHeader)
   final Widget? leading, search;
   const _LargeTitle(
       {required this.title, this.subtitle, required this.actions, this.leading, this.toolbar, required this.body, this.fab, this.link, this.search});
@@ -312,12 +308,10 @@ class _LargeTitleState extends State<_LargeTitle> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _covered(widget.search, Theme.of(context).scaffoldBackgroundColor, SizedBox(
             height: 44,
-            // Centered while it fits, otherwise moved or shortened: never under the buttons.
             child: NavigationToolbar(
               leading: widget.leading == null ? null : Padding(padding: const EdgeInsets.only(left: 6), child: widget.leading),
               middle: link == null
                   ? AnimatedOpacity(duration: d, opacity: _small ? 1 : 0, child: small)
-                  // In step with the large title going under the bar.
                   : ValueListenableBuilder(
                       valueListenable: link.scrolled, builder: (_, px, child) => Opacity(opacity: (px / 40).clamp(0.0, 1.0), child: child), child: small),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [...widget.actions, const SizedBox(width: 6)]),
@@ -342,9 +336,8 @@ class _LargeTitleState extends State<_LargeTitle> {
                 : NotificationListener<ScrollUpdateNotification>(
                     onNotification: (n) {
                       if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                        // Only on a list that still scrolls past that point once the title and
-                        // the bars have given it their room; else the list fit, went back up, and
-                        // the title came back, so a page a little too tall never showed its end.
+                        // Only if the list still overflows once the title and bars give back their room,
+                        // otherwise it flips between the two states.
                         final over = n.metrics.maxScrollExtent + _barsGiven - _barsGained;
                         final small = n.metrics.pixels > 12 && (_small || over > _titleHeight + 24);
                         if (small != _small) setState(() => _small = small);
@@ -360,7 +353,6 @@ class _LargeTitleState extends State<_LargeTitle> {
   }
 }
 
-/// iPhone: a section's large title, with its subtitle.
 Widget largeTitle(BuildContext context, String title, String? subtitle) {
   final p = Palette(context), text = Theme.of(context).textTheme;
   return Padding(
@@ -373,7 +365,6 @@ Widget largeTitle(BuildContext context, String title, String? subtitle) {
   );
 }
 
-/// What [PaneHeader] needs from the [Pane] around it.
 class _PaneScope extends InheritedWidget {
   final String mode, title;
   final String? subtitle;
@@ -383,9 +374,8 @@ class _PaneScope extends InheritedWidget {
   bool updateShouldNotify(_PaneScope old) => old.mode != mode || old.title != title || old.subtitle != subtitle;
 }
 
-/// A list page's toolbar on touch screens, put by the page at the top of its list (a
-/// [GalleryGrid] or [Feed] header) so it scrolls away with the finger instead of taking
-/// half the screen. Give its key to [Pane.header]. On iPhones it carries the large title.
+/// Toolbar a list page puts at the top of its list on touch, so it scrolls away instead of
+/// taking half the screen. Pass its key to [Pane.header]. Carries the large title on iOS.
 class PaneHeader extends StatelessWidget {
   final Widget child;
   const PaneHeader({required GlobalKey super.key, required this.child});
@@ -405,10 +395,9 @@ class PaneHeader extends StatelessWidget {
   }
 }
 
-/// The list each [PaneHeader] was last seen in; a lazy list drops the header far down.
+/// Lazy lists drop the header once it's far down, so remember which list it was in.
 final _headerList = Expando<ScrollPosition>();
 
-/// Scrolls a page's [PaneHeader] back into view, then focuses [focus] (its search box).
 Future<void> revealHeader(GlobalKey header, [FocusNode? focus]) async {
   final d = app.settings.b('theme.animations') ? const Duration(milliseconds: 250) : Duration.zero;
   final c = header.currentContext, list = _headerList[header];
@@ -420,7 +409,6 @@ Future<void> revealHeader(GlobalKey header, [FocusNode? focus]) async {
   focus?.requestFocus();
 }
 
-/// Follows how far a page's [PaneHeader] has scrolled under the bar.
 class _Linked extends StatefulWidget {
   final GlobalKey header;
   final Widget Function(BuildContext, _Link) builder;
@@ -446,11 +434,11 @@ class _LinkedState extends State<_Linked> {
 
   var _later = false;
 
-  // The header is the list's first item, so the list's offset is how far it went.
+  // The header is the first item, so the scroll offset is how far it went.
   void _measure() {
     if (!mounted) return;
-    // A list resized while laid out (the bars going) reports from inside layout, where
-    // sizes can't be read yet: measure once the frame is done.
+    // The list resizes while the bars fold and reports this mid-layout, when sizes can't be
+    // read yet.
     if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
       if (_later) return;
       _later = true;
@@ -462,7 +450,7 @@ class _LinkedState extends State<_Linked> {
     }
     final c = widget.header.currentContext;
     if (c == null) {
-      // A lazy list dropped it: far down, unless that list is gone too.
+      // Dropped by a lazy list: far down, unless the list is gone too.
       final list = _headerList[widget.header];
       link.scrolled.value = list != null && list.hasPixels && list.pixels > 0 ? link.extent : 0;
       return;
@@ -496,7 +484,7 @@ class _Link {
         child: body,
       );
 
-  /// [items] widen and fade in as the header scrolls under the bar, and are gone at the top.
+  /// Fades [items] in as the header scrolls under the bar.
   Widget compact(List<Widget> items) => ValueListenableBuilder<double>(
         valueListenable: scrolled,
         builder: (_, px, _) {
@@ -513,7 +501,7 @@ class _Link {
       );
 }
 
-/// Tells header buttons to drop their labels in half-screen windows.
+/// Header buttons drop their labels in half-width windows.
 class _Narrow extends InheritedWidget {
   final bool value;
   const _Narrow({required this.value, required super.child});
@@ -522,8 +510,8 @@ class _Narrow extends InheritedWidget {
   bool updateShouldNotify(_Narrow old) => old.value != value;
 }
 
-/// How far a page's list has scrolled from its top, as 0 to 1 over the first
-/// [_FabFold.span] px, for its [PaneButton] to fold its label away with the finger.
+/// Scroll progress over the first [_FabFold.span] px, 0 to 1, so the FAB label folds with
+/// the finger.
 class _FabFold extends StatefulWidget {
   static const span = 72.0;
   final Widget child;
@@ -545,7 +533,7 @@ class _FabFoldState extends State<_FabFold> {
   @override
   Widget build(BuildContext context) => NotificationListener<Notification>(
         onNotification: (n) {
-          // The page's own list: vertical, and not one nested in it.
+          // Only the page's own vertical list, not nested ones.
           final m = switch (n) {
             ScrollNotification(depth: 0, :final metrics) => metrics,
             ScrollMetricsNotification(depth: 0, :final metrics) => metrics,
@@ -553,7 +541,7 @@ class _FabFoldState extends State<_FabFold> {
           };
           if (m == null || m.axis != Axis.vertical) return false;
           final v = ((m.pixels - m.minScrollExtent) / _FabFold.span).clamp(0.0, 1.0);
-          // A resized page corrects its offset during layout: the button follows after the frame.
+          // Offset corrections happen during layout; follow after the frame.
           if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
             SchedulerBinding.instance.addPostFrameCallback((_) {
               if (mounted) _fold.value = v;
@@ -573,8 +561,7 @@ class _FabFoldScope extends InheritedNotifier<ValueNotifier<double>> {
   bool updateShouldNotify(_FabFoldScope old) => old.notifier != notifier;
 }
 
-/// Main button of a screen: labelled button on desktop, FAB on touch. The FAB's label
-/// folds away as the page scrolls down (`ui.fabFold`) and comes back at the top.
+/// Labelled button on desktop. On touch a FAB whose label folds away on scroll (`ui.fabFold`).
 class PaneButton extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -588,7 +575,7 @@ class PaneButton extends StatelessWidget {
           tooltip: t > .5 ? label : null,
           icon: Icon(icon),
           extendedIconLabelSpacing: 8 * (1 - t),
-          // Folded, it is as wide as it is tall.
+          // Square once folded.
           extendedPadding: EdgeInsetsDirectional.only(start: 16, end: 20 - 4 * t),
           label: ClipRect(
             child: Align(
@@ -605,7 +592,7 @@ class PaneButton extends StatelessWidget {
   }
 }
 
-/// Secondary action: icon with label on desktop, icon only on touch.
+/// Icon and label on desktop, icon only on touch.
 class BarAction extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -620,7 +607,6 @@ class BarAction extends StatelessWidget {
       : IconButton(tooltip: label, icon: Icon(icon, size: isDesktop(context) ? 20 : 23), onPressed: onPressed);
 }
 
-/// Switch sized for a mouse on desktop.
 class AppSwitch extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
@@ -672,7 +658,7 @@ class Section extends StatelessWidget {
   }
 }
 
-/// One row of a [Section]-looking card, for sections built row by row in a sliver list.
+/// One row of a [Section] card, for sections built row by row in a sliver list.
 class SectionRow extends StatelessWidget {
   final bool first, last;
   final Widget child;
@@ -685,7 +671,7 @@ class SectionRow extends StatelessWidget {
     final radius = BorderRadius.vertical(top: first ? r : Radius.zero, bottom: last ? r : Radius.zero);
     return ClipRect(
       child: Stack(children: [
-        // The card's outline, cut to this row: middle rows only show its sides.
+        // This row's slice of the card outline.
         Positioned(
           left: 0,
           right: 0,
@@ -808,8 +794,8 @@ void haptic() {
   if (app.settings.b('ui.haptics')) HapticFeedback.mediumImpact();
 }
 
-/// Context menu at the pointer on desktop, bottom sheet on touch. [top] heads
-/// the sheet instead of the first header.
+/// Context menu at the pointer on desktop, bottom sheet on touch. [top] goes above the
+/// sheet's first header.
 Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at, Widget? top}) async {
   if (isDesktop(context)) {
     final overlay = Overlay.of(context, rootOverlay: true).context.findRenderObject() as RenderBox;
@@ -836,7 +822,7 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
   while (rows.firstOrNull?.divider == true) {
     rows = rows.sublist(1);
   }
-  // Tablets, and iPhones like iOS context menus: next to what was touched.
+  // Tablets and iOS style get a popover next to what was touched.
   if (isTablet(context) || iosStyle(context)) {
     final a = await _popover(context, at, top, quick, rows);
     a?.run?.call();
@@ -854,7 +840,7 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
       return SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * .78),
-          // Not primary: a primary list always scrolls, so it took every drag and only the handle closed the sheet.
+          // A primary list takes every drag, so the sheet could only be closed by its handle.
           child: ListView(primary: false, shrinkWrap: true, padding: const EdgeInsets.only(bottom: 8), children: [
             if (top != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 12), child: top),
             if (quick.isNotEmpty)
@@ -917,9 +903,8 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
   a?.run?.call();
 }
 
-/// Tablets and the iOS style: a menu that grows out of what was touched, like an
-/// iOS context menu, instead of a sheet from the bottom. [context] must be that
-/// control's (or [at] the touch), not the page's.
+/// iOS-style popover growing out of the touched control. [context] must be that control's
+/// (or [at] the touch point), not the page's.
 Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<MenuAct> quick, List<MenuAct> rows) {
   var anchor = Rect.zero;
   if (at != null && at != Offset.zero) {
@@ -1065,12 +1050,10 @@ class _NextTo extends SingleChildLayoutDelegate {
   bool shouldRelayout(_NextTo old) => old.anchor != anchor || old.pad != pad;
 }
 
-/// Whether the page at [context] has one below it to go back to. Not `Navigator.canPop`: that is
-/// also true for a page seen behind another being swiped away, which then grew a back arrow.
+/// Not `Navigator.canPop`: that's also true for a page showing behind one being swiped away.
 bool hasPageBelow(BuildContext context) => ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
 
-/// Phones: a sheet from the bottom. Tablets: a centered card, like an iPadOS
-/// form sheet, since a bottom sheet stretched over a large screen is hard to reach.
+/// Bottom sheet on phones. On tablets a centered card, since a stretched sheet is hard to reach.
 Future<T?> showPanel<T>(BuildContext context, {required WidgetBuilder builder, double heightFactor = .94, double maxWidth = 680, bool handle = false}) {
   if (isTablet(context)) {
     return showDialog<T>(
@@ -1098,7 +1081,6 @@ Future<T?> showPanel<T>(BuildContext context, {required WidgetBuilder builder, d
   );
 }
 
-/// Button that opens [items] right below itself.
 class MenuButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
@@ -1121,7 +1103,6 @@ class MenuButton extends StatelessWidget {
       );
 }
 
-/// Rounded toolbar button of the touch interface.
 class PillButton extends StatelessWidget {
   final IconData? icon;
   final String label;
@@ -1157,7 +1138,7 @@ class PillButton extends StatelessWidget {
   }
 }
 
-/// Chips on one line that scrolls sideways on touch, wrapping on desktop.
+/// Scrolls sideways on touch, wraps on desktop.
 class ChipRow extends StatelessWidget {
   final List<Widget> children;
   const ChipRow(this.children, {super.key});
@@ -1174,7 +1155,7 @@ class ChipRow extends StatelessWidget {
 Widget _covered(Widget? search, Color color, Widget bar) =>
     search == null ? bar : Stack(children: [bar, Positioned.fill(child: _BarColor(color: color, child: search))]);
 
-/// The bar's color, so a [BarSearch] hides what it grows over.
+/// So a [BarSearch] covers what it grows over.
 class _BarColor extends InheritedWidget {
   final Color color;
   const _BarColor({required this.color, required super.child});
@@ -1182,16 +1163,15 @@ class _BarColor extends InheritedWidget {
   bool updateShouldNotify(_BarColor old) => old.color != color;
 }
 
-/// A search field that grows out of its icon ([from]) over the whole title bar of a [Pane]
-/// and shrinks back into it. A tap elsewhere, Escape or back closes it while it is empty;
-/// with text it only lets go of the keyboard, so the results keep showing what they match.
+/// Search field that grows out of [from] over the title bar. Tapping away, Escape or Back
+/// close it when empty; with text they only drop the keyboard, so the results stay.
 class BarSearch extends StatefulWidget {
   final String hint;
   final TextEditingController controller;
   final FocusNode focus;
   final GlobalKey? from;
   final ValueChanged<String> onChanged;
-  final VoidCallback onClosed; // once shrunk away; the text is cleared by then
+  final VoidCallback onClosed; // after shrinking; the text is already cleared
   const BarSearch(this.hint,
       {super.key, required this.controller, required this.focus, this.from, required this.onChanged, required this.onClosed});
   @override
@@ -1226,7 +1206,6 @@ class BarSearchState extends State<BarSearch> with SingleTickerProviderStateMixi
     super.dispose();
   }
 
-  /// Clears the text and shrinks back into the icon.
   Future<void> close() async {
     if (_closing) return;
     _closing = true;
@@ -1310,7 +1289,6 @@ const _layouts = {
   'bare': ('Cover only', Icons.apps), 'list': ('Detailed list', Icons.view_list),
 };
 
-/// Cover layouts: key to name and icon.
 const gridLayouts = _layouts;
 
 List<MenuAct> layoutActions() => [
@@ -1319,7 +1297,7 @@ List<MenuAct> layoutActions() => [
         MenuAct(e.value.$1, () => app.settings.set('grid.layout', e.key), icon: e.value.$2, checked: app.settings.s('grid.layout') == e.key),
     ];
 
-/// A layout for one list's covers instead of the app's `grid.layout`; empty follows the app.
+/// Cover layout for one list; empty follows `grid.layout`.
 class GridLayout extends InheritedWidget {
   final String layout;
   const GridLayout({super.key, required this.layout, required super.child});
@@ -1333,8 +1311,8 @@ class GridLayout extends InheritedWidget {
   bool updateShouldNotify(GridLayout old) => old.layout != layout;
 }
 
-/// Layout picker and cover-size slider, for every screen with a grid. With [onLayout], the
-/// picker sets [layout] for that list only.
+/// Layout picker and cover size slider. With [onLayout] the picker only sets [layout] for
+/// this list.
 class GridTools extends StatelessWidget {
   final String layout;
   final void Function(String)? onLayout;
@@ -1406,7 +1384,7 @@ class Selection extends ChangeNotifier {
   }
 }
 
-/// Shows [bar] while something is selected and handles Ctrl+A / Escape.
+/// Shows [bar] while anything is selected; handles Ctrl+A and Escape.
 class SelectionScope extends StatefulWidget {
   final Selection selection;
   final List<Widget> Function(BuildContext) actions;
@@ -1496,8 +1474,8 @@ class _SelectionScopeState extends State<SelectionScope> {
 /// Bumped when the current section is tapped again; visible lists go to the top.
 final topSignal = ValueNotifier<int>(0);
 
-/// A [LayoutBuilder] for layouts that only depend on the width. A page's height changes
-/// every frame while the bars fold away, and a LayoutBuilder rebuilt the whole page each time.
+/// LayoutBuilder for width only. The height changes every frame while the bars fold, and a
+/// LayoutBuilder rebuilt the whole page each time.
 class WidthBuilder extends StatelessWidget {
   final Widget Function(BuildContext context, double width) builder;
   const WidthBuilder({super.key, required this.builder});
@@ -1505,8 +1483,8 @@ class WidthBuilder extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(builder: (_, box) => _ByWidth(box.maxWidth, builder));
 }
 
-/// [WidthBuilder] for slivers: a SliverLayoutBuilder runs on every scroll frame, since the
-/// scroll offset is part of its constraints.
+/// [WidthBuilder] for slivers. SliverLayoutBuilder runs every scroll frame since the offset is
+/// part of its constraints.
 class SliverWidthBuilder extends StatelessWidget {
   final Widget Function(BuildContext context, double width) builder;
   const SliverWidthBuilder({super.key, required this.builder});
@@ -1537,22 +1515,21 @@ class _ByWidthState extends State<_ByWidth> {
     if (old.width != widget.width || old.builder != widget.builder) _built = null;
   }
 
-  // The same widget back tells Flutter nothing below changed.
+  // Same instance, so Flutter skips the subtree.
   @override
   Widget build(BuildContext context) => _built ??= widget.builder(context, widget.width);
 }
 
-/// Touch: how far the bottom bars have folded away, 0 to 1. Scrolling moves them with the
-/// finger; setting [value] slides them fully in or out on their own.
+/// How far the bottom bars have folded away on touch, 0 to 1. Scrolling drags them; setting
+/// [value] slides them all the way.
 class BarsState extends ChangeNotifier {
   double _hidden = 0;
   double get hidden => _hidden;
 
-  /// Whether the last change should animate. A bar animating under a moving finger draws
-  /// frames between touch events, and the list visibly stalls on those.
+  /// Animating under a moving finger draws frames between touch events and the list stutters.
   bool animated = true;
 
-  /// True only when the bars are all the way in.
+  /// True only when the bars are fully shown.
   bool get value => _hidden == 0;
   set value(bool shown) => _set(shown ? 0 : 1, true);
 
@@ -1569,7 +1546,7 @@ class BarsState extends ChangeNotifier {
 
 final barsShown = BarsState();
 
-/// Brings the bars back. Safe to call while building, when it waits a frame.
+/// Safe to call during build; it waits a frame.
 void showBars() {
   if (barsShown.value) return;
   if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
@@ -1579,9 +1556,8 @@ void showBars() {
   }
 }
 
-/// Opening or leaving a page brings the bars back; otherwise a page too short
-/// to scroll would leave them hidden with no way to get them back.
-/// Menus, sheets and dialogs open on the root navigator.
+/// Opening or leaving a page brings the bars back, or a page too short to scroll could leave
+/// them hidden for good. Menus, sheets and dialogs open on the root navigator.
 class RootPopups extends NavigatorObserver {
   final _open = <Route<dynamic>>{};
   final count = ValueNotifier(0);
@@ -1589,7 +1565,7 @@ class RootPopups extends NavigatorObserver {
   void _set(Route<dynamic>? r, bool on) {
     if (r is! PopupRoute) return;
     on ? _open.add(r) : _open.remove(r);
-    // A navigator that went away takes its routes without saying so.
+    // Routes of a disposed navigator go without a didPop.
     _open.removeWhere((x) => !x.isActive);
     count.value = _open.length;
   }
@@ -1609,12 +1585,9 @@ class RootPopups extends NavigatorObserver {
 
 final rootPopups = RootPopups();
 
-/// [inner], except that a page refuses Back while a menu or sheet is open over it, or while
-/// it is off screen (under the reader, or in a hidden section).
-/// Android's back swipe goes to the page transition of the top page of every navigator,
-/// which can't see what the root navigator shows over it: a section page went back under an
-/// open menu, and a series' page went back together with the reader over it. Refusing it lets
-/// Back fall through to the root navigator.
+/// Refuses Back while a menu or sheet is open over the page or the page is off screen (under
+/// the reader, in a hidden section), so Back falls through to the root navigator. Android's
+/// back swipe goes to each navigator's top page, which can't see the root's popups.
 class PopupAwareTransitions extends PageTransitionsBuilder {
   final PageTransitionsBuilder inner;
   const PopupAwareTransitions(this.inner);
@@ -1645,15 +1618,14 @@ class ShowBarsOnNavigation extends NavigatorObserver {
   void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) => showBars();
 }
 
-/// False for a page in a section kept in the background. Sections stay laid out there, so a
-/// short page left open in one (Settings › Navigation, say) kept bringing the bars back.
+/// False for pages in background sections. Those stay laid out, and a short page there kept
+/// bringing the bars back.
 bool onScreen(BuildContext? c) => c != null && c.mounted && TickerMode.valuesOf(c).enabled;
 
-/// Full heights of the hiding bars on screen: what a page gains when they go.
+/// Full heights of the hiding bars on screen.
 final _barHeights = <_HidingBarState, double>{};
 
-/// What all the hiding bars give a page when they're gone, and what they give it now.
-// A bar floating over the page gives it no room as it folds.
+/// Room the hiding bars give the page once gone, and right now. Floating bars give none.
 double get _barsGained => _barHeights.entries.where((e) => !e.key.widget.overlay).fold(0.0, (a, e) => a + e.value);
 double get _barsGiven => _barHeights.entries
     .where((e) => !e.key.widget.overlay)
@@ -1661,15 +1633,13 @@ double get _barsGiven => _barHeights.entries
 
 var _userScrolling = false;
 
-/// Touch: the bottom bars fold away as the finger scrolls down and come back as it scrolls
-/// up, in step with the list; a scroll that stops halfway settles them. Only on a page that
-/// still scrolls once they're gone: hiding them on one just a little too tall let it fit,
-/// which brought them back, so its end could never be reached.
+/// Folds the bottom bars with the finger on touch; a scroll that stops halfway settles them.
+/// Only where the page still scrolls once they're gone (see [_canFold]).
 bool barsFollowScroll(ScrollNotification n) {
   if (!onScreen(n.context) || n.metrics.axis != Axis.vertical || !app.settings.b('ui.hideBars')) return false;
   switch (n) {
     case UserScrollNotification():
-      // Covers the fling after the finger lifts; a scroll the app starts stays idle.
+      // Includes the fling; scrolls started by the app stay idle.
       _userScrolling = n.direction != ScrollDirection.idle;
     case ScrollEndNotification():
       final h = barsShown.hidden;
@@ -1681,7 +1651,7 @@ bool barsFollowScroll(ScrollNotification n) {
       if (m.pixels <= m.minScrollExtent) {
         barsShown.follow(0);
       } else if (m.pixels > m.maxScrollExtent && scrollDelta < 0) {
-        // Springing back from past the end isn't scrolling up.
+        // Bouncing back from overscroll isn't scrolling up.
       } else if (scrollDelta < 0 || _canFold(m, scrollDelta, bottom)) {
         barsShown.follow(barsShown.hidden + scrollDelta / bottom);
       }
@@ -1690,9 +1660,8 @@ bool barsFollowScroll(ScrollNotification n) {
   return false;
 }
 
-/// Whether the list still scrolls far enough, once the bars are gone, to fold what's left of
-/// them. Each pixel folded also lengthens the view, so a page with less than twice the bar to
-/// scroll ran out with the bar half folded under the finger.
+/// Each pixel folded also lengthens the view by one, so the page needs room for both or it
+/// runs out with the bar half folded.
 bool _canFold(ScrollMetrics m, double delta, double bottom) =>
     m.maxScrollExtent + _barsGiven - _barsGained - (m.pixels - delta) >= (1 - barsShown.hidden) * bottom - .5;
 
@@ -1712,8 +1681,8 @@ class _HidingBarState extends State<HidingBar> {
   /// The screen's bottom inset, which a bottom bar covers while it is shown.
   double inset = 0;
 
-  /// Its last laid-out height. Coming back on screen (after the reader, say) rebuilds the bar
-  /// without always laying it out again, so it counts again from this.
+  /// Last laid-out height. Back on screen (after the reader) it rebuilds without a relayout,
+  /// so start from this.
   double? _height;
 
   @override
@@ -1724,7 +1693,7 @@ class _HidingBarState extends State<HidingBar> {
 
   @override
   Widget build(BuildContext context) {
-    // A section kept in the background doesn't count.
+    // Background sections don't count.
     if (!TickerMode.valuesOf(context).enabled) {
       _barHeights.remove(this);
     } else if (_height != null) {
@@ -1755,10 +1724,9 @@ class _HidingBarState extends State<HidingBar> {
   }
 }
 
-/// How far up from the bottom of a page something floating there must sit: the screen's
-/// bottom inset (Android's gesture pill, the iPhone's home indicator) that the bottom bar
-/// leaves uncovered as it folds away, or all of a bar that floats over the page. A page under
-/// the bar gets no bottom inset of its own, since the bar was meant to cover it.
+/// How far above the bottom floating things must sit: the inset the folding bar leaves
+/// uncovered, or the whole of a floating bar. Pages under the bar get no bottom inset of
+/// their own.
 double get uncoveredBottom {
   final hide = app.settings.b('ui.hideBars') ? barsShown.hidden : 0.0;
   var inset = 0.0, shown = 0.0, over = 0.0;
@@ -1774,9 +1742,8 @@ double get uncoveredBottom {
   return math.max(0.0, inset - shown - over) + over;
 }
 
-/// The height of a bar floating over the bottom of the page (the iOS tab bar), which a page's
-/// list leaves free at its end so its last rows can scroll out from under it. It stays the
-/// same while the bar folds, so lists don't change length as it goes.
+/// Height of a bar floating over the page (iOS tab bar), left free at the end of lists so their
+/// last rows can scroll out from under it. Constant while the bar folds, so lists keep their length.
 class BarRoom extends InheritedWidget {
   final double height;
   const BarRoom({super.key, required this.height, required super.child});
@@ -1785,11 +1752,9 @@ class BarRoom extends InheritedWidget {
   bool updateShouldNotify(BarRoom old) => old.height != height;
 }
 
-/// [e] with [BarRoom] added at the bottom.
 EdgeInsets withBarRoom(BuildContext c, EdgeInsets e) => e.copyWith(bottom: e.bottom + BarRoom.of(c));
 
-/// Pads [child] by [uncoveredBottom], following the bar as it folds: for buttons that float
-/// at the bottom of a page.
+/// Pads [child] by [uncoveredBottom], following the bar as it folds.
 class UncoveredBottom extends StatelessWidget {
   final Widget child;
   const UncoveredBottom({super.key, required this.child});
@@ -1807,7 +1772,7 @@ class UncoveredBottom extends StatelessWidget {
       );
 }
 
-/// Reports its child's laid-out height, which stays whole while the bar is folded away.
+/// Reports its child's height, which stays full while the bar is folded.
 class Measured extends SingleChildRenderObjectWidget {
   final void Function(double) onHeight;
   const Measured(this.onHeight, Widget child, {super.key}) : super(child: child);

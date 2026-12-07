@@ -28,8 +28,8 @@ class DetailScreen extends StatefulWidget {
 }
 
 class _DetailScreenState extends State<DetailScreen> {
-  /// The floating buttons' own height, without the room under them that changes as the
-  /// shell's bar folds: the list's end room comes from it, so the list keeps its length.
+  /// Height of the floating buttons without the room below them, which changes as the shell's bar
+  /// folds. The list's end room uses this so it keeps its length.
   double _barHeight = 0;
   late Gallery g = widget.gallery;
   late LibraryItem? _given = widget.item;
@@ -50,7 +50,7 @@ class _DetailScreenState extends State<DetailScreen> {
     // Saved galleries open offline from their own metadata.
     if (item != null) {
       g = item!.gallery;
-      // A saved series still asks its source for new chapters.
+      // Saved series still ask the source for new chapters.
       if (g.isSeries) _load();
     } else {
       _load();
@@ -69,7 +69,7 @@ class _DetailScreenState extends State<DetailScreen> {
     if (TickerMode.valuesOf(context).enabled && (ModalRoute.of(context)?.isCurrent ?? true)) _load();
   }
 
-  /// Series saved before covers were kept get theirs when opened.
+  /// Series saved before covers were kept get one when opened.
   Future<void> _saveArt(Gallery d) async {
     final it = item;
     if (it == null || !it.isSeries || it.art != null || d.thumb.isEmpty || !app.settings.b('dl.seriesCover')) return;
@@ -78,7 +78,7 @@ class _DetailScreenState extends State<DetailScreen> {
       if (!app.library.items.contains(it)) return; // deleted meanwhile
       if (await app.library.saveArt(it.path, bytes, d.thumb)) await app.library.scan();
     } on Exception {
-      // The first page stays the cover.
+      // Page 1 stays the cover.
     }
   }
 
@@ -114,7 +114,7 @@ class _DetailScreenState extends State<DetailScreen> {
     if (mounted) setState(() {});
   }
 
-  /// "Continue: Chapter 4" for a series; the page for anything else.
+  /// "Continue: Chapter 4" for a series, the page number otherwise.
   String _readLabel(int progress, {bool short = false}) {
     if (g.isSeries) {
       final (:at, :started) = seriesProgress(g);
@@ -125,14 +125,12 @@ class _DetailScreenState extends State<DetailScreen> {
     return short ? 'Continue, page ${progress + 1}' : 'Continue from page ${progress + 1}';
   }
 
-  /// A series downloads every chapter not saved yet.
   String get _downloadLabel {
     if (!g.isSeries) return 'Download';
     final n = missingChapters(g), all = n == chaptersOf(g).length && !app.settings.chapterFilterFor(g.key).active;
     return item == null && all ? 'Download all chapters' : 'Download $n ${item == null ? '' : 'new '}${n == 1 ? 'chapter' : 'chapters'}';
   }
 
-  /// A series whose chapters are all saved or queued has nothing left to download.
   bool get _allThere => g.isSeries && missingChapters(g) == 0;
 
   Future<void> _favorite() async {
@@ -183,7 +181,7 @@ class _DetailScreenState extends State<DetailScreen> {
         },
       );
 
-  /// A series' chapters can be picked; the bar for them sits over the scrolling part.
+  /// The selection bar sits over the scrolling part.
   Widget _selecting(Widget child) =>
       g.isSeries ? SelectionScope(selection: _sel, actions: (c) => chapterActions(c, g, _sel), child: child) : child;
 
@@ -229,7 +227,7 @@ class _DetailScreenState extends State<DetailScreen> {
               ),
           ]),
         ]);
-    // Stacked: Read on its own row, the other buttons labelled under it.
+    // Stacked: Read on its own row, the rest labelled below.
     Widget bar({bool stacked = false}) => ListenableBuilder(
           listenable: Listenable.merge([app.downloads, app.library, app.shelf]),
           builder: (context, _) {
@@ -307,7 +305,7 @@ class _DetailScreenState extends State<DetailScreen> {
           )
         : null;
     final appBar = AppBar(
-      // The title is already in the page; repeat it once it scrolled away.
+      // The title is in the page already; show it here once it scrolled away.
       title: ListenableBuilder(
         listenable: _scroll,
         builder: (_, _) => AnimatedOpacity(
@@ -337,7 +335,7 @@ class _DetailScreenState extends State<DetailScreen> {
       // Tablets: cover and buttons stay put on the left while the details scroll.
       if (style != 'none' && touchColumns(context, width)) {
         final side = (width * .34).clamp(250.0, 380.0);
-        // The cover takes 58 % of the page's height, measured from the column under the app bar.
+        // The cover takes 58% of the height below the app bar.
         final above = appBar.preferredSize.height + MediaQuery.paddingOf(context).top;
         return Scaffold(
           appBar: appBar,
@@ -369,13 +367,13 @@ class _DetailScreenState extends State<DetailScreen> {
       final below = s.b('detail.bar');
       return Scaffold(
         appBar: appBar,
-        // The buttons float over the page: a strip behind them cut the chapter list off.
+        // The buttons float over the page; a strip behind them cut the chapter list off.
         extendBody: below,
         bottomNavigationBar: !below
             ? null
             : Material(
                 type: MaterialType.transparency,
-                // Clear of the gesture pill also while the shell's bar is folded away.
+                // Clear of the gesture pill even while the shell's bar is folded.
                 child: UncoveredBottom(
                   child: SafeArea(
                     top: false,
@@ -427,11 +425,10 @@ class _DetailScreenState extends State<DetailScreen> {
     final desk = isDesktop(context);
     final progress = app.history.entries[g.key]?.page ?? 0;
     final it = item;
-    // Until the cover arrives, a box of a usual cover's shape holds its place, so the title
-    // beside it and everything below don't move when it does.
+    // A placeholder of a usual cover's shape until it loads, so nothing around it jumps.
     Widget coverSpace(BoxConstraints box, {bool remote = true}) {
       final w = box.maxWidth.isFinite ? box.maxWidth : 200.0, h = w * 1.42;
-      // The card's smaller cover, already loaded, stands in until the site's full one arrives.
+      // The card's smaller cover, already loaded, shows until the full one arrives.
       final small = widget.gallery.thumb;
       return Container(
           width: w,
@@ -497,9 +494,8 @@ class _DetailScreenState extends State<DetailScreen> {
     }
     const labels = {'artist': 'Artist', 'group': 'Circle', 'parody': 'Parody', 'character': 'Characters', 'language': 'Language', 'category': 'Category', 'female': 'Female', 'male': 'Male', 'mixed': 'Mixed', 'other': 'Other', 'tag': 'Tags'};
 
-    // Each chip keeps its own painting while the page scrolls, as list rows do: a series' hundreds
-    // of tags drawn again on every frame made its end lag (one layer for all of them was too big
-    // for the phone and stayed blank).
+    // A repaint boundary per chip: hundreds of tags repainted every frame made long series lag,
+    // and one layer for all of them was too big for the phone and stayed blank.
     Widget chips(List<Tag> l) =>
         Wrap(spacing: desk ? 6 : 8, runSpacing: desk ? 6 : 8, children: [for (final t in l) RepaintBoundary(child: TagChip(t, g.source))]);
     final above = !desk && app.settings.s('detail.tagLabels') == 'above';
@@ -534,8 +530,8 @@ class _DetailScreenState extends State<DetailScreen> {
     final help = app.settings.s('detail.tagTap') == 'menu'
         ? null
         : desk ? 'Click to search. Right-click to filter.' : 'Tap to search. Long-press for more, including your filters.';
-    // A Section built row by row: a series' tags sit below its chapters, and building their
-    // hundred chips up front made opening the page drop frames.
+    // Built row by row: tags sit below the chapters, and building hundreds of chips up front
+    // dropped frames on open.
     final infoBottom = <Widget>[
       if (groups.isNotEmpty) ...[
         Padding(
@@ -575,13 +571,13 @@ class _DetailScreenState extends State<DetailScreen> {
       ]),
     ];
 
-    // Slivers, so a series' chapters are only built as they scroll into view.
+    // Slivers, so chapters are only built as they scroll into view.
     Widget info(List<Widget> head, {required EdgeInsets padding, double maxWidth = double.infinity, bool center = true,
             bool floating = false, ScrollController? controller, ScrollPhysics? physics}) =>
         WidthBuilder(builder: (context, width) {
           final spare = width.isFinite ? max(0.0, width - padding.horizontal - maxWidth) : 0.0;
-          // Room to scroll the end out from under the floating buttons and the shell's bar. It
-          // doesn't follow the bar as it folds: a 12k-chapter list relaid out on every frame lagged.
+          // Room to scroll the end out from under the floating buttons and the bar. Fixed rather than
+          // following the fold: a 12k-chapter list relaid out every frame lagged.
           final room = max(BarRoom.of(context), MediaQueryData.fromView(View.of(context)).viewPadding.bottom);
           final under = floating ? _barHeight + room : BarRoom.of(context);
           return CustomScrollView(controller: controller, physics: physics, slivers: [
@@ -650,7 +646,7 @@ class _BarButton extends StatelessWidget {
   final Widget icon;
   final String label;
   final VoidCallback? onTap;
-  final String? short; // shown beside the icon; icon only without it
+  final String? short; // next to the icon; icon only without it
   const _BarButton(this.icon, this.label, this.onTap, {this.short});
   @override
   Widget build(BuildContext context) => Tooltip(
@@ -680,7 +676,7 @@ class _BarButton extends StatelessWidget {
       );
 }
 
-/// Marks a tag that one of the user's rules matches.
+/// Marked when one of the user's rules matches.
 class TagChip extends StatelessWidget {
   final Tag tag;
   final String source;
@@ -728,7 +724,7 @@ class TagChip extends StatelessWidget {
   }
 }
 
-/// A site's description, a few lines until asked for the rest.
+/// A few lines until expanded.
 class _About extends StatefulWidget {
   final String text;
   const _About(this.text);

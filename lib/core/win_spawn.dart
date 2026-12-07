@@ -2,9 +2,8 @@ import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';
 
-/// Starts a console program with a hidden console of its own, not tied to
-/// this process. dart:io's detached mode gives it no console at all, and
-/// PowerShell's console host quits at once without one.
+/// With a hidden console of its own, detached from this process. dart:io's detached mode gives
+/// it no console at all, and PowerShell quits at once without one.
 void spawnHidden(String program, List<String> args, {String? workingDirectory}) {
   final k32 = DynamicLibrary.open('kernel32.dll');
   final create = k32.lookupFunction<
@@ -21,8 +20,8 @@ void spawnHidden(String program, List<String> args, {String? workingDirectory}) 
     final cwd = workingDirectory?.toNativeUtf16(allocator: arena) ?? nullptr;
     final si = arena<_StartupInfo>()..ref.cb = sizeOf<_StartupInfo>();
     final pi = arena<_ProcessInfo>();
-    // Breaking away keeps the helper alive when the app runs inside a job
-    // that is closed with it; not every job allows that.
+    // Breakaway keeps the helper alive when the app runs in a job that closes with it. Not every
+    // job allows it.
     var ok = create(nullptr, line, nullptr, nullptr, 0, noWindow | newGroup | breakaway, nullptr, cwd, si, pi);
     if (ok == 0) ok = create(nullptr, line, nullptr, nullptr, 0, noWindow | newGroup, nullptr, cwd, si, pi);
     if (ok == 0) throw WindowsSpawnException(lastError());
@@ -38,7 +37,7 @@ class WindowsSpawnException implements Exception {
   String toString() => 'CreateProcess failed with Windows error $code';
 }
 
-/// Quotes one argument the way CommandLineToArgvW reads it back.
+/// The way CommandLineToArgvW reads it back.
 String quoteWindowsArg(String a) {
   if (a.isNotEmpty && !a.contains(RegExp(r'[\s"]'))) return a;
   final b = StringBuffer('"');

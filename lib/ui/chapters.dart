@@ -13,17 +13,17 @@ import 'gallery_card.dart';
 import 'shelf_ui.dart';
 import 'widgets.dart';
 
-/// One chapter of a series as Hon can open it: saved, or from its source.
+/// Saved, or from its source.
 class ChapterEntry {
   final Chapter chapter;
-  final Gallery gallery; // the chapter's gallery (series fields, chapter's pages)
-  final LibraryItem? item; // its saved copy
+  final Gallery gallery; // series fields, the chapter's pages
+  final LibraryItem? item; // saved copy
   const ChapterEntry(this.chapter, this.gallery, this.item);
 
   bool get readable => item != null || app.sources.containsKey(gallery.source);
 }
 
-/// Series seen this session with their chapter lists, so the reader knows what comes next.
+/// Series seen this session, so the reader knows what comes next.
 final _seen = <String, Gallery>{};
 
 void rememberSeries(Gallery series) {
@@ -31,7 +31,7 @@ void rememberSeries(Gallery series) {
   app.shelf.refresh(series);
 }
 
-/// The saved series [key] belongs to: the series item itself, or the one holding that chapter.
+/// The series item itself, or the one holding that chapter.
 LibraryItem? savedSeries(String key) {
   final it = app.library.byKey[key];
   if (it != null && it.isSeries) return it;
@@ -40,9 +40,9 @@ LibraryItem? savedSeries(String key) {
 
 ({Gallery series, List<Chapter> chapters, int count, Library library, int generation, List<ChapterEntry> list})? _lastChapters;
 
-/// Every chapter of [series] in reading order: the ones its source lists (or listed when it was
-/// saved), and saved ones it doesn't list. A series page asks several times per frame, and a long
-/// series has thousands, so the last answer is kept until the series or the library changes.
+/// Reading order: what the source lists (or listed when saved), then saved ones it doesn't list.
+/// Cached until the series or library changes: a series page asks several times per frame, and
+/// long series have thousands.
 List<ChapterEntry> chaptersOf(Gallery series) {
   final last = _lastChapters, lib = app.library;
   if (last != null &&
@@ -60,8 +60,7 @@ List<ChapterEntry> chaptersOf(Gallery series) {
 
 ({List<ChapterEntry> from, int settings, int history, List<ChapterEntry> list})? _lastShown;
 
-/// [chaptersOf] through the series' chapter filter: what its page lists, downloading it
-/// fetches, and reading goes through.
+/// [chaptersOf] through the chapter filter. The page, downloads and reading all use this.
 List<ChapterEntry> shownChapters(Gallery series) {
   final all = chaptersOf(series), s = app.settings, h = app.history, last = _lastShown;
   if (last != null && identical(last.from, all) && last.settings == s.generation && last.history == h.generation) return last.list;
@@ -86,7 +85,7 @@ List<ChapterEntry> _chaptersOf(Gallery series) {
       return n != 0 ? n : order[a.gallery.key]!.compareTo(order[b.gallery.key]!);
     });
   }
-  // Saved chapters the source doesn't list (added by hand) come last.
+  // Saved chapters the source doesn't list (added by hand) go last.
   for (final it in saved?.chapters ?? const <LibraryItem>[]) {
     if (!seen.add(it.gallery.key)) continue;
     final g = it.gallery;
@@ -96,8 +95,7 @@ List<ChapterEntry> _chaptersOf(Gallery series) {
   return out;
 }
 
-/// How many chapters of [series] are neither saved nor on their way: what downloading the
-/// series again would fetch.
+/// Neither saved nor queued: what downloading the series again would fetch.
 int missingChapters(Gallery series) {
   final list = shownChapters(series), dl = app.downloads, last = _lastMissing;
   if (last != null && identical(last.list, list) && identical(last.downloads, dl) && last.generation == dl.generation) return last.n;
@@ -112,8 +110,8 @@ int missingChapters(Gallery series) {
 
 ({List<ChapterEntry> list, Downloads downloads, int generation, int n})? _lastMissing;
 
-/// [continueAt] for a whole series, and whether any of its chapters was opened. Kept until the
-/// chapters, the history or the installed sources change: a series page asks on every rebuild.
+/// [continueAt] for the whole series, and whether anything was opened. Cached until chapters,
+/// history or sources change, since the series page asks on every rebuild.
 ({({ChapterEntry entry, int page})? at, bool started}) seriesProgress(Gallery series) {
   final list = shownChapters(series), h = app.history, src = app.sources[series.source], last = _lastProgress;
   if (last != null && identical(last.list, list) && identical(last.history, h) && last.generation == h.generation && identical(last.source, src)) {
@@ -131,12 +129,11 @@ bool _notQueued(ChapterEntry e) {
   return t == null || t.status == DlStatus.failed || t.status == DlStatus.done;
 }
 
-/// Whether [e] was read to its last page, or marked read.
+/// Read to the last page, or marked read.
 bool finished(ChapterEntry e) => app.history.finished(e.gallery);
 
-/// Where to pick a series up: the chapter read last, or once that one is finished, the next
-/// one not finished (marked read counts), else the first one not finished. Null when nothing
-/// can be opened.
+/// The chapter read last, or once that's finished the next unfinished one, else the first
+/// unfinished one. Null when nothing can be opened.
 ({ChapterEntry entry, int page})? continueAt(List<ChapterEntry> list) {
   final readable = [for (final e in list) if (e.readable) e];
   if (readable.isEmpty) return null;
@@ -151,7 +148,7 @@ bool finished(ChapterEntry e) => app.history.finished(e.gallery);
   return (entry: next ?? last ?? readable.first, page: 0);
 }
 
-/// What can be done with the chapters picked in [sel], for its selection bar.
+/// For the selection bar.
 List<Widget> chapterActions(BuildContext context, Gallery series, Selection sel) {
   final picked = [for (final e in chaptersOf(series)) if (sel.keys.contains(e.gallery.key)) e];
   final src = app.sources[series.source];
@@ -198,7 +195,7 @@ Future<void> deleteChapters(BuildContext context, List<LibraryItem> items, {Sele
   }
 }
 
-/// Opens [e]: its saved copy when there is one, else the chapter from its source.
+/// The saved copy if there is one, else from the source.
 Future<void> openChapter(BuildContext context, Gallery series, ChapterEntry e, {int? page, bool replace = false}) async {
   if (e.item != null) return openReader(context, e.gallery, item: e.item, page: page, replace: replace);
   final src = app.sources[series.source];
@@ -213,7 +210,6 @@ Future<void> openChapter(BuildContext context, Gallery series, ChapterEntry e, {
   if (context.mounted) await openReader(context, g, page: page, replace: replace);
 }
 
-/// Opens where the series was left off.
 Future<void> continueSeries(BuildContext context, Gallery series) async {
   var s = series;
   final src = app.sources[s.source];
@@ -229,8 +225,8 @@ Future<void> continueSeries(BuildContext context, Gallery series) async {
   final at = seriesProgress(s).at;
   if (!context.mounted) return;
   if (at == null) return toast(context, 'No chapter to read');
-  // Read from a card or a list: open the series' page under the reader, so Back leads to its
-  // chapters rather than to where the card was.
+  // Opened from a card or list: put the series page under the reader, so Back goes to its
+  // chapters instead of where the card was.
   if (context.findAncestorWidgetOfExactType<DetailScreen>()?.gallery.key != s.key) {
     openDetail(context, series, item: app.library.byKey[series.key]);
   }
@@ -239,7 +235,7 @@ Future<void> continueSeries(BuildContext context, Gallery series) async {
 
 typedef ChapterLink = ({String label, Future<void> Function(BuildContext) open});
 
-/// The chapter after [chapter], for the reader's last page.
+/// For the reader's last page.
 Future<ChapterLink?> nextChapter(Gallery chapter) async {
   final saved = savedSeries(chapter.key);
   Gallery? series = _seen[chapter.seriesKey] ?? saved?.gallery;
@@ -249,11 +245,11 @@ Future<ChapterLink?> nextChapter(Gallery chapter) async {
       series = await src.detail(chapter.series);
       rememberSeries(series);
     } on Exception {
-      // Offline: only saved chapters follow.
+      // Offline: only saved chapters.
     }
   }
   if (series == null) return null;
-  // From where the chapter is among all of them: the one being read may be filtered out by now.
+  // Position among all chapters: the current one may be filtered out by now.
   final list = chaptersOf(series), shown = {for (final e in shownChapters(series)) e.gallery.key};
   final i = list.indexWhere((e) => e.gallery.key == chapter.key);
   final next = i < 0 ? null : list.skip(i + 1).where((e) => e.readable && shown.contains(e.gallery.key)).firstOrNull;
@@ -266,7 +262,7 @@ List<ChapterEntry>? _ordered, _orderedFrom;
 List<String>? _orderKeys;
 bool? _newest;
 
-/// [chaptersOf] in the order the page shows, and the keys a selection goes by, reused while they hold.
+/// [chaptersOf] in display order plus the keys selection uses, reused while valid.
 List<ChapterEntry> _inOrder(Gallery series) {
   final list = shownChapters(series), newest = app.settings.s('detail.chapterOrder') == 'newest';
   if (!identical(list, _orderedFrom) || newest != _newest) {
@@ -278,9 +274,8 @@ List<ChapterEntry> _inOrder(Gallery series) {
   return _ordered!;
 }
 
-/// A series' chapters on its page: read state, saved state, and a download per chapter.
-/// A series' chapters as a sliver: only the rows on screen are built, so a series with
-/// hundreds of chapters scrolls as lightly as a short one. Looks like a [Section].
+/// A series' chapters as a sliver, so only rows on screen are built and hundreds of chapters
+/// scroll like a few. Looks like a [Section].
 class ChapterList extends StatelessWidget {
   final Gallery series;
   final Selection? selection;
@@ -313,7 +308,7 @@ class ChapterList extends StatelessWidget {
                         icon: Icon(filter.active ? Icons.filter_alt : Icons.filter_alt_outlined, size: 20, color: filter.active ? p.s.primary : p.muted),
                         onPressed: () => editChapterFilter(context, series),
                       ),
-                    // Or Select in a chapter's menu (long-press, right-click).
+                    // Or Select in a chapter's menu.
                     if (sel != null && list.isNotEmpty && !sel.active)
                       TextButton(
                         style: TextButton.styleFrom(
@@ -348,13 +343,12 @@ class ChapterList extends StatelessWidget {
       );
 }
 
-/// A chapter: its own listener on downloads, so a page downloaded rebuilds only what is on
-/// screen.
+/// Listens to downloads itself, so a finished page only rebuilds rows on screen.
 class _ChapterRow extends StatelessWidget {
   final Gallery series;
   final ChapterEntry e;
   final Selection? sel;
-  final List<ChapterEntry> shown; // the list as shown, for "Mark the ones above as read"
+  final List<ChapterEntry> shown; // as shown, for "Mark the ones above as read"
   const _ChapterRow(this.series, this.e, this.sel, this.shown);
 
   void _tap(BuildContext context, {required bool done, int? page}) {
@@ -410,7 +404,7 @@ class _ChapterRow extends StatelessWidget {
           final picking = sel?.active ?? false, picked = sel?.keys.contains(e.gallery.key) ?? false;
           Widget trailing;
           if (picking) {
-            // Same size as the buttons it stands in for.
+            // Same size as the buttons it replaces.
             trailing = SizedBox(
                 width: 48,
                 height: 48,

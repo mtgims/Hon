@@ -5,13 +5,12 @@ import 'dart:typed_data';
 import 'extension.dart';
 import 'zip.dart';
 
-/// What an extension file holds: a plain `.js`, or a package (`.honx`, a zip) with
-/// `extension.js`, an optional `icon.png` (or `.jpg`, `.webp`) and data files under `files/`
-/// that the script reads with `host.files`.
+/// A plain `.js`, or a `.honx` zip with `extension.js`, an optional `icon.png` (or `.jpg`,
+/// `.webp`) and data files under `files/` for `host.files`.
 class ExtensionPackage {
   final String code;
 
-  /// Data files by their path under `files/`.
+  /// By path under `files/`.
   final Map<String, Uint8List> files;
   final Uint8List? icon;
   final String? iconType;
@@ -26,7 +25,7 @@ class ExtensionPackage {
 
   static bool isZip(List<int> bytes) => bytes.length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4b && bytes[2] == 3 && bytes[3] == 4;
 
-  /// Reads a `.js` or `.honx` file. Throws an [ExtensionException] (`load`) when it is neither.
+  /// Throws an [ExtensionException] (`load`) when it's neither `.js` nor `.honx`.
   static ExtensionPackage fromBytes(Uint8List bytes) {
     if (!isZip(bytes)) {
       try {
@@ -44,7 +43,7 @@ class ExtensionPackage {
     return fromEntries(entries);
   }
 
-  /// A package from its unpacked files, by path: how authors keep one while working on it.
+  /// From unpacked files, the way authors keep a package while working on it.
   static ExtensionPackage fromDirectory(Directory dir) {
     final root = dir.absolute.path;
     final entries = <String, Uint8List>{};
@@ -64,14 +63,14 @@ class ExtensionPackage {
     String? iconType;
     final files = <String, Uint8List>{};
     for (final MapEntry(key: raw, value: data) in entries.entries) {
-      // tar (Windows' own included) writes "./extension.js".
+      // tar (Windows' own too) writes "./extension.js".
       var name = raw;
       while (name.startsWith('./')) {
         name = name.substring(2);
       }
       if (name.isEmpty) continue;
       final parts = name.split('/');
-      // What zipping on a Mac or browsing in Finder leaves behind.
+      // Left behind by zipping on a Mac or browsing in Finder.
       if (parts.first == '__MACOSX' || parts.last == '.DS_Store') continue;
       if (name.startsWith('/') || name.contains(r'\') || parts.any((p) => p.isEmpty || p == '.' || p == '..')) {
         throw _bad('the package has a file named "$name"');
@@ -96,14 +95,14 @@ class ExtensionPackage {
     return ExtensionPackage(code, files: files, icon: icon, iconType: iconType);
   }
 
-  /// The checked manifest, with `icon` set from the package's icon when the script sets none.
+  /// With `icon` taken from the package when the script sets none.
   Future<Map<String, Object?>> readManifest() async {
     final m = await Extension.readManifest(code);
     if (icon == null || m['icon'] != null) return m;
     return {...m, 'icon': 'data:image/$iconType;base64,${base64.encode(icon!)}'};
   }
 
-  /// The package as a `.honx` file. The same files always give the same bytes.
+  /// The same files always give the same bytes.
   Uint8List encode() => writeZip({
         script: utf8.encode(code),
         'icon.${iconType == 'jpeg' ? 'jpg' : iconType}': ?icon,

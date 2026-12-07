@@ -6,8 +6,7 @@ import '../core/models.dart';
 import 'chapters.dart';
 import 'desktop.dart';
 
-/// A series' chapter filter: languages, groups, read and saved state, one copy per chapter.
-/// Changes apply as they are made, so the list behind shows the result.
+/// Applies as it changes, so the list behind shows the result.
 Future<void> editChapterFilter(BuildContext context, Gallery series) {
   final w = ChapterFilterPanel(series);
   return isDesktop(context)
@@ -19,7 +18,7 @@ Future<void> editChapterFilter(BuildContext context, Gallery series) {
       : showPanel<void>(context, heightFactor: .85, handle: true, builder: (_) => w);
 }
 
-/// Every chapter, whatever the defaults say.
+/// Ignoring the defaults too.
 void showAllChapters(Gallery series) {
   const none = ChapterFilter();
   app.settings.setChapterFilter(series.key, app.settings.defaultChapterFilter == none ? null : none);
@@ -131,7 +130,7 @@ class ChapterFilterPanel extends StatelessWidget {
                             onChanged: (on) {
                               final now = f.languages.isEmpty ? {...langs} : {...f.languages};
                               on ? now.add(l) : now.remove(l);
-                              // Every one ticked is the same as none: new languages show up too.
+                              // All ticked is the same as none, except new languages show up too.
                               set(f.copyWith(languages: langs.every(now.contains) ? {} : now));
                             },
                           ),

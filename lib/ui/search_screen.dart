@@ -14,18 +14,18 @@ import 'gallery_card.dart';
 import 'lists.dart';
 import 'widgets.dart';
 
-/// Search to run in the Search section, set by the sidebar.
+/// Set by the sidebar.
 final searchRequest = ValueNotifier<FeedTab?>(null);
 final searchFocusRequest = ValueNotifier<int>(0);
 
-/// Source searched last in this session.
+/// Searched last this session.
 String? lastSource;
 
-/// Search's "source" that sends the words to every installed source.
+/// Sends the words to every installed source.
 const allSources = '*';
 
-/// Where a new search goes: the default if set, else the last one searched, else the first;
-/// may be [allSources], and empty when nothing is installed.
+/// The default if set, else the last one searched, else the first. May be [allSources]; empty
+/// when nothing is installed.
 String get searchTarget {
   bool ok(String? x) => x != null && (app.sources.containsKey(x) || x == allSources && app.sources.length > 1);
   final d = app.settings.s('search.source');
@@ -34,13 +34,12 @@ String get searchTarget {
   return app.sources.keys.firstOrNull ?? '';
 }
 
-/// [searchTarget], or the first source when that is [allSources]: for what needs one site.
+/// For things that need one site: the first source when [searchTarget] is [allSources].
 String get searchSource => switch (searchTarget) {
       allSources => app.sources.keys.firstOrNull ?? '',
       final s => s,
     };
 
-/// What the search bar says it searches.
 String get searchTargetName => searchTarget == allSources ? 'all sources' : app.sources[searchTarget]?.name ?? '';
 
 FeedTab newSearch(String text) => FeedTab('', searchTarget, SearchQuery(text: text));
@@ -81,7 +80,7 @@ class SearchScreen extends StatefulWidget {
   /// Opens with the keyboard up over saved and recent searches, [initial] not run yet.
   final bool focus;
 
-  /// Runs [initial] as if typed: links open, and it joins recent searches.
+  /// Runs [initial] as if typed, so links open and it goes into recent searches.
   final bool go;
   const SearchScreen({super.key, this.initial, this.focus = false, this.go = false});
   @override
@@ -105,7 +104,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (widget.initial == null) {
       searchRequest.addListener(_requested);
       searchFocusRequest.addListener(focus.requestFocus);
-      // The section may be created by the request itself.
+      // The request itself may have created the section.
       if (searchRequest.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => _requested());
     }
     if (widget.go) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _go() : null);
@@ -130,7 +129,7 @@ class _SearchScreenState extends State<SearchScreen> {
     _use(r);
   }
 
-  /// Filter edited in the panel: search again shortly, if the user wants that.
+  /// Searches again shortly after a filter changes, if the user wants that.
   void _changed() {
     setState(() {});
     auto?.cancel();
@@ -183,7 +182,7 @@ class _SearchScreenState extends State<SearchScreen> {
     focus.unfocus();
   }
 
-  /// Touch: tags for the last word while typing in the search bar.
+  /// Touch: tag suggestions for the last word typed.
   void _typed(String v) {
     typing?.cancel();
     final my = ++tipSeq;
@@ -305,7 +304,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   String get _siteName => tab.source == allSources ? 'All sources' : app.sources[tab.source]?.name ?? tab.source;
 
-  /// The site menu: every source, and all of them at once when there are several.
+  /// Every source, plus all of them at once when there are several.
   List<MenuAct> _sites(void Function(String id) pick) => [
         if (app.sources.length > 1) ...[
           MenuAct('All sources', () => pick(allSources), checked: tab.source == allSources, icon: Icons.travel_explore),
@@ -406,7 +405,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     side: BorderSide.none,
                     backgroundColor: sign.isEmpty ? p.s.secondaryContainer : p.s.errorContainer,
                     onDeleted: () => pick(() => list.remove(t)),
-                    // Tapping turns "must have" into "must not have" and back.
+                    // Tapping toggles between must have and must not have.
                     onPressed: () => pick(() {
                       list.remove(t);
                       (identical(list, q.include) ? q.exclude : q.include).add(t);
@@ -557,7 +556,7 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 }
 
-/// Full search builder. Returns the edited copy, or null when cancelled.
+/// Returns the edited copy, or null when cancelled.
 Future<FeedTab?> editQuery(BuildContext context, FeedTab t, {bool withName = false}) {
   final w = QueryEditor(FeedTab.fromJson(t.toJson()), withName: withName);
   return isDesktop(context)
@@ -634,7 +633,7 @@ class _QueryEditorState extends State<QueryEditor> {
   }
 }
 
-/// Every search option as a form; edits [tab] in place.
+/// Edits [tab] in place.
 class QueryForm extends StatefulWidget {
   final FeedTab tab;
   final bool showName, showText, showSource;

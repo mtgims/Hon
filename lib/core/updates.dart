@@ -16,59 +16,54 @@ import 'win_spawn.dart';
 
 export 'update_manifest.dart';
 
-/// Self-update for builds made by tool/build_release.sh. update.json lists each
-/// file's size and SHA-256 and is signed with the developers' Ed25519 key, so
-/// update.url can point at any mirror: nothing unsigned gets installed. (Android
-/// checks the APK signature too; for Linux this is the only check.)
+/// Self-update for builds from tool/build_release.sh. update.json lists each file's size and
+/// SHA-256 and is signed with our Ed25519 key, so update.url can be any mirror. Android also
+/// checks the APK signature; on Linux this is the only check.
 
-/// Only tool/build_release.sh sets this. Builds from source or distro packages
-/// are updated by whoever built them.
+/// Only tool/build_release.sh sets this. Source builds and distro packages are updated by
+/// whoever built them.
 const updatesBuilt = bool.fromEnvironment('HON_UPDATES');
 
-/// An extra trusted key, only in test builds (the CI's test-builds branch).
-/// tool/build_release.sh never sets it, and the Updates screen shows it.
+/// Extra trusted key for CI test builds only. Release builds never set it, and the Updates
+/// screen shows when it's there.
 const _testKey = String.fromEnvironment('HON_UPDATE_TEST_KEY');
 const isTestBuild = _testKey != '';
 
 List<String> get updateKeys => [...trustedUpdateKeys, if (isTestBuild) _testKey];
 
-/// How one platform puts a downloaded version in place.
 abstract class UpdateTarget {
   String? get asset;
 
-  /// Why this copy can't replace itself (shown to the user), or null.
+  /// Shown to the user, or null.
   Future<String?> blocked();
 
-  /// Leftovers of earlier updates go; returns the version already prepared
-  /// and waiting to be installed, if any.
+  /// Clears leftovers of earlier updates. Returns a version already prepared and waiting.
   Future<String?> tidy(String current);
 
   Future<File> downloadFile();
 
   Future<void> prepare(File file, UpdateManifest m);
 
-  /// True when [install] needs no confirmation from the user.
   Future<bool> silent();
 
-  /// False while the system still has to allow installing (Android).
+  /// Android: false until the user allows installing apps.
   Future<bool> permitted() async => true;
 
-  /// True when [install] only schedules the swap for when the app closes
-  /// (Linux); false when it installs now and the system closes the app.
+  /// Linux only schedules the swap for when the app closes; elsewhere it installs now and the
+  /// system closes the app.
   bool get onClose;
 
   Future<bool> metered() async => false;
 
-  /// Starts installing. Returns null when underway, or what stops it.
+  /// Null when underway, otherwise what stopped it.
   Future<String?> install({required bool restart});
 
-  /// Reports from the system installer that arrive later (Android).
+  /// Android: the system installer reports later.
   void listen(void Function(String status, String message) onResult) {}
 }
 
 enum UpdatePhase { idle, checking, upToDate, available, downloading, ready, installing }
 
-/// Looks for new versions, downloads and installs them, as `update.*` says.
 class Updater extends ChangeNotifier {
   final Net net;
   final Settings settings;
@@ -82,18 +77,16 @@ class Updater extends ChangeNotifier {
         now = now ?? DateTime.now,
         beforeExit = beforeExit ?? (() async {});
 
-  /// False for builds that don't update themselves (see [updatesBuilt]).
   bool get supported => target != null;
 
-  /// The running version; empty until [start]. Nothing is checked before
-  /// then: focus events arrive first, and any version beats an unknown one.
+  /// Empty until [start]; nothing is checked before then, since focus events come first and
+  /// any version beats an unknown one.
   String current = '';
   UpdatePhase phase = UpdatePhase.idle;
   UpdateManifest? offer;
   int done = 0, total = 0;
 
-  /// Last failure, kept until the next attempt. [errorShown] tells whether
-  /// the user asked (and should be told) or it was a background check.
+  /// Last failure, until the next try. [errorShown]: the user asked, rather than a background check.
   String error = '';
   bool errorShown = false;
 
@@ -105,7 +98,7 @@ class Updater extends ChangeNotifier {
 
   bool needsPermission = false;
 
-  /// Linux: the swap helper is running and waits for the app to exit.
+  /// Linux: the swap helper is waiting for the app to exit.
   bool scheduled = false;
 
   Future<String?>? _tidied;
@@ -114,7 +107,7 @@ class Updater extends ChangeNotifier {
 
   DateTime? get lastChecked => DateTime.tryParse('${settings.raw('update.checked') ?? ''}');
   String get mode => settings.s('update.mode');
-  /// A web address, or a folder (path or file: URI) holding a release's files.
+  /// A URL, or a folder (path or file: URI) holding a release.
   Uri get base {
     final u = settings.s('update.url').trim();
     if (!u.contains('://')) return Uri.directory(u);
@@ -132,7 +125,7 @@ class Updater extends ChangeNotifier {
     }
   }
 
-  /// Something the user has to act on: worth a badge and a notice.
+  /// Worth a badge and a notice.
   bool get wantsAttention =>
       supported &&
       offer != null &&
@@ -144,7 +137,7 @@ class Updater extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Once, after the first frame: tidies, then checks when one is due.
+  /// After the first frame: tidy up, then check if one is due.
   Future<void> start(String version) async {
     current = version;
     if (!supported) return;
@@ -152,7 +145,7 @@ class Updater extends ChangeNotifier {
     blockedReason = await target!.blocked();
     final waiting = await (_tidied ??= target!.tidy(current));
     if (waiting != null && blockedReason == null) {
-      // Prepared earlier (the helper did not run, say after a reboot).
+      // Prepared earlier but the helper never ran (a reboot, say).
       _set(() {
         offer = UpdateManifest(waiting, null, const [], const {});
         phase = UpdatePhase.ready;
@@ -179,7 +172,7 @@ class Updater extends ChangeNotifier {
   Future<void> resumed() async {
     if (!supported || current.isEmpty) return;
     if (needsPermission && await target!.permitted()) {
-      // Just allowed from our prompt: carry on with what was asked.
+      // Just allowed from our prompt: carry on.
       _set(() => needsPermission = false);
       await install();
       return;
@@ -188,15 +181,14 @@ class Updater extends ChangeNotifier {
     if (phase == UpdatePhase.available && waitingForWifi) await download();
   }
 
-  /// Android: the app went to the background, a good moment for an
-  /// automatic install, which closes the app.
+  /// Android: going to the background is a good moment for an automatic install, which closes
+  /// the app.
   Future<void> hidden() async {
     if (!supported || current.isEmpty || phase != UpdatePhase.ready || mode != 'auto' || needsUser || target!.onClose) return;
     if (await target!.silent()) await install();
   }
 
-  /// Asks the update address for the newest version. [manual]: the user
-  /// asked, so failures are reported and a skipped version is offered again.
+  /// [manual] reports failures and offers a skipped version again.
   Future<void> check({bool manual = false}) async {
     if (!supported || current.isEmpty || const {UpdatePhase.checking, UpdatePhase.downloading, UpdatePhase.installing}.contains(phase)) {
       return;
@@ -272,7 +264,7 @@ class Updater extends ChangeNotifier {
           done = d;
           final pct = d * 100 ~/ (file.size == 0 ? 1 : file.size);
           if (pct != shown) {
-            shown = pct; // once per percent, not per chunk
+            shown = pct; // once per percent
             notifyListeners();
           }
         });
@@ -297,17 +289,17 @@ class Updater extends ChangeNotifier {
   Future<void> _afterReady() async {
     if (mode != 'auto' || needsUser) return;
     if (target!.onClose) {
-      // The swap waits for the app to close, so it can be set up now.
+      // The swap waits for the app to close, so set it up now.
       await install(restart: false);
-      // Lets CI press "Restart now" in test builds.
+      // For CI to press "Restart now" in test builds.
       if (isTestBuild && scheduled && Platform.environment['HON_TEST_RESTART'] == '1') await install();
     } else if (!await target!.silent()) {
-      _set(() => needsUser = true); // Android will ask: let the user start it
+      _set(() => needsUser = true); // Android will ask; let the user start it
     }
   }
 
-  /// Installs the prepared version. Linux: swapped in once Hon closes,
-  /// or now with [restart]. Android: the system installer takes over.
+  /// Linux: swapped in once Hon closes, or now with [restart]. Android: the system installer
+  /// takes over.
   Future<void> install({bool restart = true}) async {
     final t = target;
     if (t == null || phase != UpdatePhase.ready) return;
@@ -341,7 +333,7 @@ class Updater extends ChangeNotifier {
     }
   }
 
-  /// Android reported how an install went (the app is closed on success).
+  /// The app is closed on success.
   void installResult(String status, String message) => _set(() {
         phase = UpdatePhase.ready;
         needsUser = true;
@@ -366,12 +358,10 @@ class Updater extends ChangeNotifier {
 }
 
 
-/// Swaps the release folder once nothing runs from it any more (this copy
-/// or another one), then starts the new version if asked to. Run detached by
-/// /bin/sh with: bundle staged previous restart-marker lock executable-name.
-///
-/// The old folder is kept as `previous`, so a bad version can be undone by
-/// hand. Only one helper runs per folder (flock, where available).
+/// Swaps the release folder once nothing runs from it, then starts the new version if asked.
+/// Run detached by /bin/sh with: bundle staged previous restart-marker lock executable-name.
+/// The old folder stays as `previous` so a bad version can be undone by hand. One helper per
+/// folder (flock, where available).
 @visibleForTesting
 const linuxSwapScript = r'''
 bundle=$1 staged=$2 previous=$3 marker=$4 lock=$5 exe=$1/$6
@@ -405,14 +395,13 @@ if [ -f "$marker" ]; then
 fi
 ''';
 
-/// A release folder replaced whole once nothing runs from it (the Linux
-/// tarball, the Windows zip). The old one is kept as [previous].
+/// The Linux tarball and the Windows zip: the folder is replaced whole once nothing runs from
+/// it, the old one kept as [previous].
 abstract class FolderTarget extends UpdateTarget {
-  /// The running program, inside the release folder.
   final String exe;
 
-  /// Folders that must not live inside the release folder, or an update
-  /// would replace them (the library, settings, cache).
+  /// Folders that must not be inside the release folder (library, settings, cache) or an update
+  /// would replace them.
   final List<String> Function() keep;
 
   FolderTarget(this.exe, {required this.keep});
@@ -424,13 +413,12 @@ abstract class FolderTarget extends UpdateTarget {
   String get previous => side('previous');
   String get marker => side('restart');
 
-  /// Folder inside the release folder that the helper moves into the new
-  /// version (portable Windows data), so [keep] may point into it.
+  /// Moved into the new version by the helper (portable Windows data), so [keep] may point into it.
   String? get carried => null;
 
   Future<void> unpack(File file, Directory into);
 
-  /// Throws when [root] is not a complete build.
+  /// Throws unless [root] is a complete build.
   Future<void> check(String root);
 
   Future<void> startHelper();
@@ -541,7 +529,7 @@ abstract class FolderTarget extends UpdateTarget {
 }
 
 class LinuxTarget extends FolderTarget {
-  /// Starts the swap helper; replaced in tests.
+  /// Replaced in tests.
   final Future<void> Function(List<String> args) spawn;
 
   LinuxTarget(super.exe, {required super.keep, Future<void> Function(List<String>)? spawn}) : spawn = spawn ?? _spawn;
@@ -561,7 +549,7 @@ class LinuxTarget extends FolderTarget {
 
   @override
   Future<void> check(String root) async {
-    // The program keeps its name across versions (the helper starts it by name).
+    // The helper starts the program by name, so it keeps its name across versions.
     final program = File(p.join(root, p.basename(exe)));
     if (!await program.exists() || (await program.stat()).mode & 0x40 == 0) {
       throw UpdateException('The update has no ${p.basename(exe)} program');
@@ -573,11 +561,10 @@ class LinuxTarget extends FolderTarget {
   Future<void> startHelper() => spawn([bundle, staged, previous, marker, side('lock'), p.basename(exe)]);
 }
 
-/// The whole AppImage is one file. Renaming a new one over it is safe while
-/// it runs (the running copy keeps the old file open), so the update is in
-/// place at once and starts with the next launch.
+/// Renaming a new AppImage over the running one is safe (the old file stays open), so the
+/// update is in place at once and starts next launch.
 class AppImageTarget extends UpdateTarget {
-  /// The AppImage file, from `$APPIMAGE`.
+  /// From `$APPIMAGE`.
   final String image;
   final Future<void> Function(String image) launch;
 
@@ -666,11 +653,10 @@ class AppImageTarget extends UpdateTarget {
   }
 }
 
-/// Folder swap or installer run on Windows, once Hon has exited. Run
-/// detached by powershell.exe -File with: mode (swap|setup), the program,
-/// the staged folder or installer, previous, restart marker, carried folder
-/// name, and a lock name. Unused arguments are `none`: PowerShell drops empty
-/// ones and reads a lone `-` as a parameter name.
+/// Folder swap or installer run once Hon has exited. Run detached by powershell.exe -File with:
+/// mode (swap|setup), program, staged folder or installer, previous, restart marker, carried
+/// folder, lock name. Unused ones are `none`: PowerShell drops empty arguments and reads a
+/// lone `-` as a parameter name.
 @visibleForTesting
 const windowsHelperScript = r"""
 param([string]$Mode, [string]$Exe, [string]$Staged, [string]$Previous, [string]$Marker, [string]$Carry, [string]$Lock)
@@ -744,7 +730,7 @@ Future<void> _startWindowsHelper(String scriptFile, List<String> args) async {
   final ps = p.join(Platform.environment['SystemRoot'] ?? r'C:\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   spawnHidden(ps, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptFile, ...args],
       workingDirectory: p.dirname(scriptFile));
-  // Its first act is to open this log; no log means it never got going.
+  // Its first act is opening this log, so no log means it never started.
   for (var i = 0; i < 100 && !await log.exists(); i++) {
     await Future<void>.delayed(const Duration(milliseconds: 100));
   }
@@ -753,11 +739,10 @@ Future<void> _startWindowsHelper(String scriptFile, List<String> args) async {
 
 String _lockName(String path) => 'HonUpdate-${sha256.convert(utf8.encode(path.toLowerCase())).toString().substring(0, 16)}';
 
-/// Data folder of the portable Windows build, next to the program.
 const portableData = 'userdata';
 
-/// The Windows zip. Its settings and library live in [portableData] inside
-/// the folder, so they move into each new version.
+/// Settings and library live in [portableData] next to the program, so they move into each
+/// new version.
 class WindowsZipTarget extends FolderTarget {
   final Future<void> Function(String script, List<String> args) spawn;
 
@@ -803,8 +788,8 @@ class WindowsZipTarget extends FolderTarget {
       spawn(side('update.ps1'), ['swap', exe, staged, previous, marker, portableData, _lockName(bundle)]);
 }
 
-/// The Windows installer build: the new installer runs silently once the app
-/// has exited, which keeps the uninstaller and Start menu entry right.
+/// Runs the new installer silently after exit, which keeps the uninstaller and Start menu
+/// entry right.
 class WindowsSetupTarget extends UpdateTarget {
   final String exe, cacheDir;
   final Future<void> Function(String script, List<String> args) spawn;
@@ -887,8 +872,7 @@ class WindowsSetupTarget extends UpdateTarget {
   }
 }
 
-/// iOS only lets an IPA be replaced by whatever sideloaded it, so new
-/// versions are only announced.
+/// iOS only lets whatever sideloaded an IPA replace it, so updates are only announced.
 class IosTarget extends UpdateTarget {
   @override
   String? get asset => ReleaseFiles.ios;
@@ -915,9 +899,8 @@ class IosTarget extends UpdateTarget {
   Future<String?> install({required bool restart}) async => "iOS doesn't let sideloaded apps replace themselves";
 }
 
-/// Installs through Android's PackageInstaller (`MainActivity.kt`). From
-/// Android 12 on, once the user has allowed Hon to install apps, an
-/// update of itself can go through without a prompt; otherwise Android asks.
+/// PackageInstaller (`MainActivity.kt`). From Android 12, once the user allowed Hon to install
+/// apps, its own updates can go through without a prompt.
 class AndroidTarget extends UpdateTarget {
   static const channel = MethodChannel('hon/update');
   final String cacheDir;
@@ -933,7 +916,7 @@ class AndroidTarget extends UpdateTarget {
 
   @override
   Future<String?> tidy(String current) async {
-    // An APK is only kept until it's installed; a newer one is downloaded again.
+    // The APK is deleted once installed; a newer one is downloaded again.
     try {
       if (await _dir.exists()) await _dir.delete(recursive: true);
     } on FileSystemException {

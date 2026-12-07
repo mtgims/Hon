@@ -9,21 +9,20 @@ import '../core/unscramble.dart';
 import '../sources/source.dart';
 import 'protocol.dart';
 
-/// A Hon extension (docs/EXTENSIONS.md) as a [Source].
+/// See docs/EXTENSIONS.md.
 class ExtensionSource extends Source {
   final Extension ext;
   final LinkPatterns _links;
   final Set<String> _caps;
   final _favorite = <String, bool>{};
 
-  /// Text the user wants added to every search on this site.
   String append = '';
 
-  /// Headers the extension gave with image URLs, newest last.
+  /// Given with image URLs, newest last.
   final _imageHeaders = <String, Map<String, String>>{};
   final _fixes = <String, ImageRef>{};
 
-  /// `pages()` results, per gallery key, newest last.
+  /// Per gallery key, newest last.
   final _pageLists = <String, List<ImageRef>>{};
   Future<Set<String>>? _methods;
 
@@ -85,7 +84,7 @@ class ExtensionSource extends Source {
     try {
       final g = itemToGallery(raw, id);
       final m = raw as Map;
-      // Anything the favorites list returns is a favorite, unless the item says otherwise.
+      // Everything in the favorites list is a favorite unless the item says otherwise.
       if (m['favorite'] is bool) {
         _favorite[g.id] = m['favorite'] as bool;
       } else if (favorite) {
@@ -161,7 +160,7 @@ class ExtensionSource extends Source {
   @override
   Future<Gallery> detail(Gallery g) async {
     final d = _gallery(await _call('item', [g.id]));
-    // A chapter keeps being that chapter, with the series' newest details.
+    // A chapter stays that chapter, with the series' newest details.
     if (g.chapter.isEmpty) return d;
     final c = d.chapters.where((c) => c.id == g.chapter).firstOrNull ?? g.asChapter;
     return d.chapterOf(c.pages > 0 ? c : c.withPages(g.pages));
@@ -191,7 +190,7 @@ class ExtensionSource extends Source {
   @override
   Future<Gallery> chapter(Gallery series, String chapterId) async {
     final g = await super.chapter(series, chapterId);
-    // A chapter list often leaves out page counts; pages() tells.
+    // Chapter lists often leave out page counts; pages() knows.
     if (g.pages == 0 && (await _methodSet).contains('pages')) g.pages = (await _pageList(g)).length;
     if (g.pages == 0) throw SourceException('$name did not say how many pages this chapter has');
     return g;
@@ -295,9 +294,8 @@ class ExtensionSource extends Source {
     }
   }
 
-  /// What the app adds when it loads [u] itself (thumbnails, pages): the manifest's `images`
-  /// headers for its host, headers the extension gave with that URL, and the extension's
-  /// cookies for it.
+  /// For loads the app makes itself (thumbnails, pages): the manifest's `images` headers for the
+  /// host, headers given with that URL, and the extension's cookies.
   Map<String, String> headersFor(Uri u) {
     final host = u.host.toLowerCase();
     final out = <String, String>{};
@@ -315,7 +313,7 @@ class ExtensionSource extends Source {
     }
     final cookies = ext.cookieHeader(u);
     if (cookies.isNotEmpty) out['cookie'] = out['cookie'] == null ? cookies : '${out['cookie']}; $cookies';
-    // A passed browser check ties its cookie to the browser that passed it: no other will do.
+    // The clearance cookie is tied to the browser that passed the check; no other will do.
     final agent = ext.agentFor(u);
     if (agent != null) out['user-agent'] = agent;
     return out;

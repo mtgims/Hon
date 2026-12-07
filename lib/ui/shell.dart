@@ -42,14 +42,13 @@ const _groupOf = {
   'history': 'Collection', 'updates': 'Collection', 'downloads': 'Collection', 'blacklist': 'Customize', 'extensions': 'Customize', 'settings': 'Customize',
 };
 
-/// Current section. Each section has its own Navigator, so the sidebar stays
-/// and switching back returns to the same page.
+/// Each section has its own Navigator, so switching back returns to the same page.
 class NavState extends ChangeNotifier {
   String current = '';
   final visited = <String>{};
   final keys = {for (final s in sections.keys) s: GlobalKey<NavigatorState>()};
 
-  /// Sections left behind, newest last.
+  /// Newest last.
   final trail = <String>[];
 
   void go(String n, {bool back = false}) {
@@ -76,7 +75,7 @@ class NavState extends ChangeNotifier {
 
 final nav = NavState();
 
-/// Sections whose count shows on the bar's icons.
+/// Shown as counts on the bar's icons.
 const _counted = {'downloads', 'updates'};
 
 const _filled = <String, IconData>{
@@ -84,7 +83,7 @@ const _filled = <String, IconData>{
   'history': Icons.history, 'blacklist': Icons.filter_alt, 'extensions': Icons.extension, 'settings': Icons.settings,
 };
 
-/// Opens [t] in the Search section, or over Browse when Search isn't in the navigation.
+/// In Search, or over Browse when Search isn't in the navigation.
 void searchFor(FeedTab t) {
   if (!app.settings.nav.contains('search')) return openBrowseSearch(t);
   if (nav.current == 'search') nav.keys['search']!.currentState?.popUntil((r) => r.isFirst);
@@ -92,16 +91,16 @@ void searchFor(FeedTab t) {
   nav.go('search');
 }
 
-/// Runs [text] where the search key and bars send it: Search if shown, else all sources.
+/// Search if it's shown, else all sources.
 void searchText(String text) =>
     searchFor(app.settings.nav.contains('search') ? newSearch(text) : FeedTab('', app.sources.length > 1 ? allSources : searchSource, SearchQuery(text: text)));
 
-/// Search over Browse (or where the user is, without Browse in the navigation): runs [t],
-/// or with none, opens ready to type into all sources.
+/// Search over Browse (or wherever the user is, without Browse): runs [t], or opens empty to
+/// search all sources.
 void openBrowseSearch([FeedTab? t]) {
   final at = app.settings.nav.contains('home') ? 'home' : nav.current;
   if (at == 'home') nav.go('home');
-  // Browse's navigator may only be built on the next frame.
+  // Browse's navigator may not exist until the next frame.
   WidgetsBinding.instance.addPostFrameCallback((_) {
     final initial = t ?? FeedTab('', app.sources.length > 1 ? allSources : searchSource, SearchQuery());
     nav.keys[at]!.currentState?.push(MaterialPageRoute<void>(builder: (_) => SearchScreen(initial: initial, focus: t == null, go: t != null)));
@@ -109,7 +108,7 @@ void openBrowseSearch([FeedTab? t]) {
   WidgetsBinding.instance.ensureVisualUpdate();
 }
 
-/// The search key on touch or with the sidebar folded, and iOS's search button.
+/// Search key on touch or with the sidebar folded, and iOS's search button.
 void openSearchAnywhere() {
   if (!app.settings.nav.contains('search')) return openBrowseSearch();
   nav.go('search');
@@ -126,9 +125,8 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   final _heroes = {for (final k in sections.keys) k: HeroController()};
   final _bars = {for (final k in sections.keys) k: ShowBarsOnNavigation()};
-  // The same Navigator widget every build: a new one makes Flutter rebuild every page in it
-  // from scratch (Navigator.didUpdateWidget), and the shell rebuilds whenever a sheet or
-  // dialog closes, or a setting changes.
+  // Keep the same Navigator widgets: a new one rebuilds every page in it from scratch, and the
+  // shell rebuilds whenever a sheet or dialog closes or a setting changes.
   final _sections = <String, Widget>{};
   final _searchFocus = FocusNode();
   final _searchText = TextEditingController();
@@ -150,7 +148,7 @@ class _ShellState extends State<Shell> {
     WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? checkWhatsNew(context) : null);
     app.updates.addListener(_notices.call);
     _life = AppLifecycleListener(onResume: app.updates.resumed, onHide: app.updates.hidden);
-    // After the first frame and the What's new check, so it never slows the start.
+    // After the first frame and What's new, so it never slows startup.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!app.updates.supported) return;
       final info = await AppInfo.get();
@@ -183,7 +181,7 @@ class _ShellState extends State<Shell> {
         FocusManager.instance.primaryFocus?.unfocus();
         return true;
       }
-      // Plain keys belong to the text field.
+      // Plain keys go to the text field.
       final h = HardwareKeyboard.instance;
       final fn = RegExp(r'^F\d+$').hasMatch(keyName(e.logicalKey));
       if (!h.isControlPressed && !h.isAltPressed && !h.isMetaPressed && !fn) return false;
@@ -244,11 +242,11 @@ class _ShellState extends State<Shell> {
                       onNotification: (n) {
                         if (_inner.contains(e.key) != n.canHandlePop) {
                           n.canHandlePop ? _inner.add(e.key) : _inner.remove(e.key);
-                          // May arrive while building.
+                          // Can arrive mid-build.
                           WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() {}) : null);
                           WidgetsBinding.instance.ensureVisualUpdate();
                         }
-                        return true; // the route below reports for the whole shell
+                        return true; // the route below answers for the whole shell
                       },
                       child: Navigator(
                         key: nav.keys[e.key],
@@ -290,7 +288,7 @@ class _ShellState extends State<Shell> {
     );
   }
 
-  /// Where Back leads from the top of a section; null leaves the app.
+  /// Null leaves the app.
   String? _backTo(List<String> order) {
     final first = order.first;
     final to = switch (app.settings.s('nav.back')) {
@@ -316,11 +314,11 @@ class _ShellState extends State<Shell> {
   Widget _touch(BuildContext context, List<String> order) {
     final size = MediaQuery.sizeOf(context);
     final style = switch (app.settings.s('nav.style')) {
-      // iPadOS puts the tab bar at the top, whatever the orientation.
+      // iPadOS puts the tab bar on top in any orientation.
       'auto' when isTablet(context) && size.width >= 600 => 'top',
       'auto' when size.width >= 640 && size.height < 600 && !iosStyle(context) => 'rail',
       'auto' => 'bottom',
-      // The sidebar is 300 wide: on a phone it left the page too narrow to lay out.
+      // The sidebar is 300 wide, which left a phone's page too narrow.
       'sidebar' when size.width < 660 => 'rail',
       final v => v,
     };
@@ -373,7 +371,7 @@ class _ShellState extends State<Shell> {
       );
     }
     if (iosStyle(context)) {
-      // Pages go on under the floating bar, as on iOS.
+      // Pages run under the floating bar, like iOS.
       final body = BarRoom(
         height: _IosTabBar.heightOf(context),
         child: NotificationListener<ScrollNotification>(
@@ -383,8 +381,8 @@ class _ShellState extends State<Shell> {
       );
       return Scaffold(
         extendBody: true,
-        // extendBody would pad the page by the bar's height, changing on every frame as it
-        // folds: lists leave BarRoom at their end instead.
+        // extendBody would pad the page by the bar's height, which changes every frame as it folds.
+        // Lists leave BarRoom at their end instead.
         body: Builder(builder: (c) {
           final mq = MediaQuery.of(c);
           return MediaQuery(data: mq.copyWith(padding: mq.padding.copyWith(bottom: 0)), child: body);
@@ -398,7 +396,7 @@ class _ShellState extends State<Shell> {
         ),
       );
     }
-    // A phone bar fits five; the rest go into "More".
+    // Five fit on a phone bar; the rest go under More.
     final bar = order.length <= 5 ? order : order.take(4).toList();
     final rest = order.skip(bar.length).toList();
     final idx = bar.indexOf(nav.current);
@@ -424,7 +422,7 @@ class _ShellState extends State<Shell> {
               selectedIndex: idx < 0 ? bar.length : idx,
               onDestinationSelected: (i) {
                 if (i < bar.length) return nav.go(bar[i]);
-                // From More, the last of the bar's equal slots.
+                // From More, the last of the bar's slots.
                 final b = context.findRenderObject() as RenderBox;
                 final slot = b.size.width / (bar.length + 1);
                 showActions(context, at: b.localToGlobal(Offset(b.size.width - slot / 2, 0)), [
@@ -471,15 +469,15 @@ Widget _shortPagesShowBars(Widget child) => NotificationListener<ScrollMetricsNo
       child: child,
     );
 
-// A scrollable inside a page that scrolls the same way, like a SelectableText's, isn't the page:
-// one built as the page scrolls brought the bars back mid-scroll.
+// A scrollable inside a page that scrolls the same way (a SelectableText's) isn't the page:
+// one built mid-scroll brought the bars back.
 bool _inVerticalPage(BuildContext c) {
   final own = Scrollable.maybeOf(c);
   final outer = own == null ? null : Scrollable.maybeOf(own.context);
   return outer != null && outer.position.axis == Axis.vertical;
 }
 
-/// Long-press or right-click on a section, wherever navigation shows it.
+/// Long-press or right-click on a section.
 List<MenuAct> sectionMenu(String n, List<String> order) {
   final s = app.settings;
   return [
@@ -499,7 +497,6 @@ List<MenuAct> sectionMenu(String n, List<String> order) {
   ];
 }
 
-/// Badge text for a section, or empty.
 String sectionBadge(String n) {
   final s = app.settings;
   return switch (n) {
@@ -522,7 +519,7 @@ class Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), s = app.settings;
-    // Groups appear in the order of the user's own section order.
+    // Groups follow the user's section order.
     final groups = <String, List<String>>{};
     for (final n in order) {
       groups.putIfAbsent(_groupOf[n]!, () => []).add(n);
@@ -684,7 +681,7 @@ class Sidebar extends StatelessWidget {
         ),
       );
 
-  /// One of the user's feeds under [section]: Browse or Feeds.
+  /// One of the user's feeds, in Browse or Feeds.
   Widget _feed(BuildContext context, int i, FeedTab t, String section) {
     final sel = section == 'home' ? homeTab : feedsTab;
     return ListenableBuilder(
@@ -794,7 +791,6 @@ class SideItem extends StatelessWidget {
   }
 }
 
-/// Leaves the sidebar for the tab bar, or the other way round.
 void toggleSidebar() => app.settings.set('nav.style', app.settings.s('nav.style') == 'sidebar' ? 'auto' : 'sidebar');
 
 Widget _sidebarButton(BuildContext context, {required bool open}) => IconButton(
@@ -803,8 +799,8 @@ Widget _sidebarButton(BuildContext context, {required bool open}) => IconButton(
       onPressed: toggleSidebar,
     );
 
-/// Tablets: a floating tab bar at the top, like iPadOS. Sections that don't
-/// fit stay one tap away in the sidebar; Settings sits at the trailing edge.
+/// Tablets: floating tab bar on top like iPadOS. Sections that don't fit are in the sidebar;
+/// Settings sits at the end.
 class _TopBar extends StatelessWidget {
   final List<String> order;
   const _TopBar({required this.order});
@@ -856,8 +852,8 @@ class _Tabs extends StatelessWidget {
             (TextPainter(text: TextSpan(text: sections[n]!.$1, style: st), textScaler: scaler, textDirection: TextDirection.ltr, maxLines: 1)
                   ..layout())
                 .width;
-        // Icon beside the label when everything fits, as iPadOS does; icon over
-        // the label when it's tight; then only as many tabs as fit.
+        // Icon beside the label when everything fits, like iPadOS; icon above it when tight; then only
+        // as many tabs as fit.
         final room = box.maxWidth - 8;
         final wide = [for (final n in tabs) labels ? 22 + 8 + measure(n, wideStyle) + 32 : 56.0];
         final tall = [for (final n in tabs) labels ? math.max(measure(n, tallStyle), 24.0) + 22 : 56.0];
@@ -923,8 +919,7 @@ class _Tabs extends StatelessWidget {
   }
 }
 
-/// Tablets: the tab bar turned into a floating sidebar with every section and
-/// your saved searches.
+/// Tablets: the tab bar opened into a floating sidebar with every section and saved searches.
 class _TouchSidebar extends StatelessWidget {
   final List<String> order;
   const _TouchSidebar({required this.order});
@@ -1047,8 +1042,7 @@ class _SidebarRow extends StatelessWidget {
   }
 }
 
-/// A floating bar's surface: frosted glass over the page (`nav.frosted`), or solid. Frosted
-/// ones need a [BackdropGroup] above them.
+/// Frosted glass over the page (`nav.frosted`) or solid. Frosted needs a [BackdropGroup] above.
 Widget _glass(BuildContext context, OutlinedBorder shape,
     {double? width, double? height, EdgeInsets? padding, double shadow = .22, required Widget child}) {
   final p = Palette(context), frost = app.settings.b('nav.frosted');
@@ -1062,7 +1056,7 @@ Widget _glass(BuildContext context, OutlinedBorder shape,
     ),
     child: child,
   );
-  // The shadow sits outside the clip; a light one, since it shows through the glass.
+  // The shadow sits outside the clip, and stays light since it shows through the glass.
   return DecoratedBox(
     decoration: ShapeDecoration(
       shape: shape,
@@ -1077,15 +1071,15 @@ Widget _glass(BuildContext context, OutlinedBorder shape,
   );
 }
 
-/// iPhone: a tab bar floating near the bottom, with Search as its own button at
-/// the trailing end, as on iOS. Sections that don't fit go under More.
+/// iPhone: tab bar floating near the bottom with Search as its own button at the end, like iOS.
+/// Sections that don't fit go under More.
 class _IosTabBar extends StatelessWidget {
   final List<String> order;
   const _IosTabBar({required this.order});
 
   static double _height(BuildContext context, bool flat) => flat ? 44.0 : (app.settings.b('nav.labels') ? 56.0 : 50.0);
 
-  /// Its whole height, from the top of the pill to the bottom of the screen.
+  /// From the top of the pill to the bottom of the screen.
   static double heightOf(BuildContext context) =>
       6 + _height(context, MediaQuery.sizeOf(context).height < 500) + math.max(8.0, MediaQuery.paddingOf(context).bottom);
 
@@ -1093,7 +1087,7 @@ class _IosTabBar extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
         final labels = s.b('nav.labels'), scaler = MediaQuery.textScalerOf(context);
-        // Landscape: a slim bar with the icon beside the label.
+        // Landscape: slim bar, icon beside the label.
         final flat = MediaQuery.sizeOf(context).height < 500;
         final style = (flat ? text.labelMedium! : text.labelSmall!).copyWith(fontWeight: FontWeight.w600, fontSize: flat ? null : 10.5);
         // Search, or Browse's search when Search isn't shown.

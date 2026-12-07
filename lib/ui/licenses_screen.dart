@@ -6,7 +6,7 @@ import '../core/license_text.dart';
 import 'desktop.dart';
 import 'shell.dart';
 
-/// One package and the distinct license texts it ships under.
+/// With the distinct license texts it ships under.
 class LicensePackage {
   final String name;
   final List<String> texts;
@@ -16,7 +16,7 @@ class LicensePackage {
 
 const appName = 'Hon';
 
-/// Hon's own license first, then every bundled package by name.
+/// Hon's own first, then every bundled package by name.
 Future<List<LicensePackage>> loadLicenses() async {
   final by = <String, Set<String>>{};
   await for (final e in LicenseRegistry.licenses) {
@@ -45,7 +45,7 @@ class LicensesPage extends StatefulWidget {
 class _LicensesPageState extends State<LicensesPage> {
   late final Future<List<LicensePackage>> _load = loadLicenses();
   String filter = '';
-  String? open; // package shown; on narrow screens, null = the list
+  String? open; // shown package; on narrow screens null is the list
 
   @override
   Widget build(BuildContext context) => FutureBuilder<List<LicensePackage>>(
@@ -187,8 +187,8 @@ class _LicenseText extends StatelessWidget {
             style: x.centered ? text.bodyMedium?.copyWith(fontWeight: FontWeight.w700) : text.bodyMedium?.copyWith(height: 1.45),
           ),
         );
-    // One list item per paragraph, so long texts (the GPL, angle with 59 licenses)
-    // are built lazily. A single card that tall also rendered with artifacts.
+    // One item per paragraph, so long texts (the GPL, angle with 59 licenses) build lazily. One
+    // card that tall also rendered with artifacts.
     final items = <Widget Function()>[() => head];
     for (final (n, t) in pk.texts.indexed) {
       final ps = licenseParagraphs(t);
@@ -222,8 +222,8 @@ class _LicenseText extends StatelessWidget {
   }
 }
 
-/// A slice of a card, so a card can span many lazily built list items:
-/// rounded and bordered on top for the first, at the bottom for the last.
+/// A slice of a card, so one card can span many lazy list items: rounded on top for the first,
+/// at the bottom for the last.
 class CardPiece extends StatelessWidget {
   final bool first, last;
   final Widget child;

@@ -7,12 +7,10 @@ import 'package:crypto/crypto.dart';
 import 'net.dart';
 import 'package.dart';
 
-/// For extension authors: the extension at [source] now and each time it changes, as a `.js` or
-/// `.honx` file's bytes (see [ExtensionPackage.fromBytes]). [source] is a file path, a folder
-/// laid out like a package (packed on every change), a `file:` link, or a link served from the
-/// author's computer (plain HTTP is fine on this device and the local network, so a phone can
-/// load from a laptop). Polls every [interval]; a failed read is reported as an error and
-/// polling goes on.
+/// For authors: the extension at [source] now and on every change, as `.js` or `.honx` bytes.
+/// [source] is a file, a folder laid out like a package (packed on each change), a `file:` URL,
+/// or a URL on the author's machine (plain HTTP is fine on this device and the LAN, so a phone
+/// can load from a laptop). Polls every [interval]; failed reads are reported and polling goes on.
 Stream<Uint8List> watchExtension(String source, {Duration interval = const Duration(seconds: 1), NetConfig net = const NetConfig()}) {
   final uri = devUri(source);
   late StreamController<Uint8List> out;
@@ -65,7 +63,7 @@ Stream<Uint8List> watchExtension(String source, {Duration interval = const Durat
       lastHash = hash;
       if (!out.isClosed) out.add(code);
     } catch (e, st) {
-      // Report it once, then again only after it worked in between.
+      // Report once, then again only after it worked in between.
       if (lastHash != 'failed' && !out.isClosed) out.addError(e, st);
       lastHash = 'failed';
       lastStat = '';
@@ -87,8 +85,7 @@ Stream<Uint8List> watchExtension(String source, {Duration interval = const Durat
   return out.stream;
 }
 
-/// Checks a development source: a path or `file:` link, https anywhere, or http to this
-/// device or the local network.
+/// A path or `file:` URL, https anywhere, or http to this device or the LAN.
 Uri devUri(String source) {
   final s = source.trim();
   final parsed = Uri.tryParse(s);

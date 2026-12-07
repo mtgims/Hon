@@ -8,13 +8,12 @@ import 'credentials.dart';
 import 'net.dart';
 import 'storage.dart';
 
-/// Why an extension call failed. [code] is one of the fixed ones below or whatever the
-/// extension passed to `host.error(code, message)` (for example `login`).
+/// [code] is one of the constants below, or whatever the script passed to
+/// `host.error(code, message)` (`login`, say).
 class ExtensionException implements Exception {
   final String code;
   final String message;
 
-  /// The script's stack, when there is one.
   final String? details;
   ExtensionException(this.code, this.message, {this.details});
 
@@ -24,16 +23,13 @@ class ExtensionException implements Exception {
   String toString() => message;
 }
 
-/// What passing a browser check gave: the cookies the browser then held for the site, and its
-/// User-Agent, which the site ties them to.
+/// Cookies a passed check left, and the browser's User-Agent, which the site ties them to.
 typedef BrowserCheckPass = ({List<Map<String, Object?>> cookies, String userAgent});
 
-/// What `host.browser.run` asks for: open [url] in a hidden browser page, or [html] as if it
-/// came from [url], and evaluate [expression] there until it gives something other than null,
-/// for at most [timeout]. The answer is that value as JSON text.
+/// Open [url] in a hidden page (or [html] as if served from it) and evaluate [expression]
+/// until it isn't null, for at most [timeout]. The answer is that value as JSON text.
 typedef BrowserRun = ({Uri url, String? html, String expression, Duration timeout});
 
-/// How one of an extension's `tests` went.
 class SelfTestResult {
   final String name;
   final ExtensionException? error;
@@ -43,8 +39,7 @@ class SelfTestResult {
   bool get passed => error == null;
 }
 
-/// The `host.cache` of every extension, shared so it outlives engines (each extension sees
-/// only its own keys). In memory; gone when the app quits.
+/// Outlives engines; each extension only sees its own keys. Memory only.
 class ExtensionCache {
   final int maxEntries;
   final _m = <String, ({Object? value, DateTime expires})>{};
@@ -67,7 +62,7 @@ class ExtensionCache {
   }
 }
 
-/// What JS sees as `host`, set up before the extension's code.
+/// `host` as JS sees it, loaded before the extension's code.
 const _hostJs = r'''
 (function () {
   var op = __qjs.op;
@@ -93,7 +88,7 @@ const _hostJs = r'''
     fetch: function (url, options) {
       options = options || {};
       return op('fetch', [String(url), options]).then(function (r) {
-        // A browser check (Cloudflare): the app may pass it in a browser, then this tries once more.
+        // Cloudflare and the like: the app may pass it in a browser, then retry once.
         if (!r.check || options.browserCheck === false) return new Response(r);
         return op('browserCheck', [r.checkAt || r.url, []]).then(function (passed) {
           return op('checkPassed', [r.url, passed.cookies, passed.userAgent]);
@@ -175,13 +170,12 @@ final _idPattern = RegExp(r'^[a-z0-9][a-z0-9._-]{1,99}$');
 final _hostPattern = RegExp(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$');
 final _methodPattern = RegExp(r'^[A-Za-z_$][\w$]*$');
 
-/// One installed extension: a JavaScript file that sets a global `extension` object. The
-/// engine starts on the first call and shuts down after [idleTimeout] without calls, so an
-/// unused extension costs nothing.
+/// A JavaScript file that sets a global `extension`. The engine starts on the first call and
+/// stops after [idleTimeout] without one, so unused extensions cost nothing.
 class Extension {
   final String code;
 
-  /// A package's data files, by path under `files/`, for `host.files`.
+  /// Package data files by path under `files/`, for `host.files`.
   final Map<String, Uint8List> files;
   final Map<String, Object?> manifest;
   final ExtensionCache cache;
@@ -191,28 +185,24 @@ class Extension {
   final Duration idleTimeout;
   final void Function(String line)? onLog;
 
-  /// Called with the whole cookie jar ([cookies]) whenever it changes, to keep it for the next
-  /// start. It holds sign-ins, so keep it where credentials go.
+  /// Gets the whole jar on every change. It holds sign-ins, so store it with credentials.
   final void Function(List<Map<String, Object?>> cookies)? onCookies;
 
-  /// Passes a site's browser check (Cloudflare's "Just a moment…") for [url], usually by
-  /// showing the page in a real browser, and returns what that left; null if it wasn't passed.
-  /// [cookies] names the cookies that mean it was passed, when the extension asked for a check
-  /// of its own (`host.browser.check`); empty for Cloudflare's and DDoS-Guard's. Without it,
-  /// such requests fail with the code `browserCheck`.
+  /// Passes a browser check for [url], usually in a real browser, and returns what it left, or
+  /// null. [cookies] names the cookies that mean it passed, for `host.browser.check`; empty for
+  /// Cloudflare and DDoS-Guard. Without this, those requests fail with `browserCheck`.
   final Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? onBrowserCheck;
 
-  /// Runs `host.browser.run` in a hidden browser page and returns the JSON text of what the
-  /// expression gave, or null if it gave nothing in time. Without it, the call fails with the
-  /// code `browser`.
+  /// Runs `host.browser.run` and returns the JSON text of its value, or null if none came in
+  /// time. Without this the call fails with `browser`.
   final Future<String?> Function(BrowserRun run)? onBrowserRun;
 
-  /// Called with [agents] when a passed check adds one, to keep them for the next start.
+  /// Gets [agents] whenever a passed check adds one.
   final void Function(Map<String, String> agents)? onAgents;
   Map<String, String> _agents;
   final _checks = <String, Future<BrowserCheckPass>>{};
 
-  /// Browser check pages open now: calls don't time out while the user is on one.
+  /// Check pages open right now. Calls don't time out while the user is on one.
   int _userWaits = 0;
   final ExtensionStorage storage;
   Map<String, Object?> _settings;
@@ -227,8 +217,7 @@ class Extension {
   int _gen = 0;
   DateTime? _waitUntil;
 
-  /// How long requests are being held back to stay within the manifest's rate limits: until
-  /// the last one waiting may start. Zero when none waits.
+  /// How long requests are held back by rate limits, until the last one waiting may start.
   Duration get waiting {
     final w = _waitUntil?.difference(DateTime.now());
     return w == null || w.isNegative ? Duration.zero : w;
@@ -268,22 +257,21 @@ class Extension {
   String get name => '${manifest['name'] ?? id}';
   bool get running => _worker != null;
 
-  /// Hosts (and their subdomains) that may receive secrets and sign-in cookies, over HTTPS.
+  /// Hosts (and subdomains) that may get secrets and sign-in cookies, over HTTPS only.
   List<String> get hosts => hostsOf(manifest);
 
-  /// Every host (and its subdomains) `host.fetch` may reach: [hosts] plus `fetchHosts`, which
-  /// never get secrets.
+  /// Every host `host.fetch` may reach: [hosts] plus `fetchHosts`, which never get secrets.
   List<String> get reach => reachOf(manifest);
 
-  /// Keys of the password settings. Their values live in [secrets], never in [settings].
+  /// Their values live in [secrets], never in [settings].
   List<String> get secretKeys => secretKeysOf(manifest);
 
   List<String> get loginCookies => [for (final c in ((manifest['login'] as Map?)?['cookies'] as List?) ?? const []) '$c'];
 
-  /// Password settings that hold the sign-in, such as an API key.
+  /// Password settings that make up the sign-in, like an API key.
   List<String> get loginSecrets => [for (final c in ((manifest['login'] as Map?)?['secrets'] as List?) ?? const []) '$c'];
 
-  /// The user's settings with the manifest's defaults filled in, without password settings.
+  /// With manifest defaults filled in, without password settings.
   Map<String, Object?> get settings {
     final secret = secretKeys.toSet();
     return {
@@ -294,14 +282,13 @@ class Extension {
     };
   }
 
-  /// Takes effect from the next call (a running engine is stopped).
+  /// Stops a running engine, so it applies from the next call.
   set settings(Map<String, Object?> value) {
     _settings = value;
     _restart();
   }
 
-  /// Values of the password settings, by key. Scripts see placeholders for them, which only
-  /// requests over HTTPS to [hosts] get filled in.
+  /// Scripts only see placeholders, filled in on HTTPS requests to [hosts].
   Map<String, String> get secrets => {..._secrets};
 
   set secrets(Map<String, String> value) {
@@ -309,14 +296,13 @@ class Extension {
     _restart();
   }
 
-  /// The cookie jar, as [onCookies] gets it.
   List<Map<String, Object?>> get cookies => _jar.toJson();
 
-  /// User-Agents by host of the browsers that passed checks there. Requests to those hosts use
-  /// them, so the clearance cookie stays valid.
+  /// User-Agents of the browsers that passed checks, by host. Requests there use them so the
+  /// clearance cookie stays valid.
   Map<String, String> get agents => {..._agents};
 
-  /// The User-Agent for a request the app makes itself to [uri], when a check there set one.
+  /// For requests the app makes itself, when a check there set one.
   String? agentFor(Uri uri) {
     final h = uri.host.toLowerCase();
     for (final e in _agents.entries) {
@@ -325,8 +311,7 @@ class Extension {
     return null;
   }
 
-  /// Whether every `login.secrets` password setting is filled in, or every `login.cookies`
-  /// cookie is set for one of [hosts].
+  /// Every `login.secrets` setting filled in, or every `login.cookies` cookie set for one of [hosts].
   bool get signedIn {
     final keys = loginSecrets;
     if (keys.isNotEmpty && keys.every((k) => (_secrets[k] ?? '').isNotEmpty)) return true;
@@ -337,9 +322,9 @@ class Extension {
     return names.every(present.contains);
   }
 
-  /// Adds cookies as if [url] had set them, each as `{name, value, domain?, path?, secure?,
-  /// expires? (ms since 1970), maxAge? (s)}`: what a web-page sign-in or a pasted cookie
-  /// gives. Throws [FormatException] for a cookie [url] could not set. The engine restarts.
+  /// Adds cookies as if [url] set them, each `{name, value, domain?, path?, secure?, expires?
+  /// (ms since epoch), maxAge? (s)}`, as from a web sign-in or a pasted cookie. Throws
+  /// [FormatException] for one [url] couldn't set. Restarts the engine.
   void addCookies(String url, List<Map<String, Object?>> cookies) {
     final uri = Uri.parse(url);
     var changed = false;
@@ -349,13 +334,12 @@ class Extension {
     if (changed) _cookiesChanged();
   }
 
-  /// Removes every cookie, or those a request to [url] would carry: signing out.
+  /// All cookies, or the ones a request to [url] would carry.
   void clearCookies([String? url]) {
     if (_jar.clear(url == null ? null : Uri.parse(url))) _cookiesChanged();
   }
 
-  /// Sets the browser User-Agent for [host] and its subdomains, as a passed check does; an
-  /// empty [userAgent] forgets it.
+  /// User-Agent for [host] and its subdomains, as a passed check sets it; empty forgets it.
   void setAgent(String host, String userAgent) {
     final h = host.toLowerCase(), ua = userAgent.trim();
     if (ua.contains('\n') || ua.contains('\r')) throw const FormatException('A User-Agent is one line');
@@ -375,7 +359,7 @@ class Extension {
     unawaited(shutdown());
   }
 
-  /// Calls `extension[method](...args)` and returns its JSON result.
+  /// `extension[method](...args)`, returning its JSON result.
   Future<Object?> call(String method, [List<Object?> args = const []]) async {
     if (!_methodPattern.hasMatch(method)) throw ArgumentError.value(method, 'method');
     return _run('extension.$method', args);
@@ -395,7 +379,7 @@ class Extension {
     }
   }
 
-  /// [callTimeout] for a call, not counting time the user spends on a browser check page.
+  /// Time on a browser check page doesn't count against [callTimeout].
   Future<Object?> _timed(Future<Object?> call, String path) {
     final c = Completer<Object?>();
     var used = Duration.zero;
@@ -416,11 +400,11 @@ class Extension {
     return c.future;
   }
 
-  /// Names of the functions `extension` has (its own and inherited).
+  /// Including inherited ones.
   Future<Set<String>> methods() async => {for (final m in await _run('__methods', const []) as List) '$m'};
 
-  /// The `Cookie` header for a request the app itself makes to [uri] (an image, say): what a
-  /// browser would send from this extension's jar, but sign-in cookies only over HTTPS.
+  /// For requests the app makes itself (images): what a browser would send from this jar, with
+  /// sign-in cookies over HTTPS only.
   String cookieHeader(Uri uri) {
     final creds = _credentials();
     return [
@@ -429,9 +413,8 @@ class Extension {
     ].join('; ');
   }
 
-  /// Runs the extension's `tests` one after another (all, or those named in [only]). A test
-  /// passes unless it throws. They usually reach the live site, so run them when the user
-  /// asks, not on their own.
+  /// Runs the extension's `tests` in order (all, or [only]); a test passes unless it throws.
+  /// They usually hit the live site, so only run them when the user asks.
   Future<List<SelfTestResult>> selfTest({Iterable<String>? only}) async {
     final names = [for (final n in (await _run('__selfTest.names', const []) as List)) '$n'];
     final results = <SelfTestResult>[];
@@ -447,10 +430,10 @@ class Extension {
     return results;
   }
 
-  /// Interrupts every call now. The engine stays up for the next one.
+  /// Interrupts every running call; the engine stays up.
   void stop() => _worker?.stop();
 
-  /// Stops the engine; the next call starts a fresh one.
+  /// The next call starts a fresh engine.
   Future<void> shutdown() async {
     _idle?.cancel();
     JsWorker? w = _worker;
@@ -546,7 +529,7 @@ class Extension {
         if (solve == null) {
           throw JsHostError('browserCheck', '${url.host} asks to check the browser first$who, and this app cannot show one');
         }
-        // Several requests can hit the check at once: one browser for them all.
+        // Several requests can hit the check at once; one browser for all of them.
         final pass = await (_checks[url.host] ??= () async {
           final BrowserCheckPass? p;
           _userWaits++;
@@ -624,7 +607,7 @@ class Extension {
 
   static Future<JsWorker> _spawn(String code, Map<String, Object?> manifest, Map<String, Object?> settings, NetSetup net,
       JsLimits limits, JsHostHandler? host, void Function(String)? onLog, {void Function(Object?)? onLocal, bool signedIn = false}) {
-    // Picked at start: signing in or out through the app restarts the engine.
+    // Read at start; signing in or out restarts the engine.
     final limitsFromManifest = [
       for (final r in (manifest['rateLimits'] as List?) ?? const [])
         if (RateLimit.fromJson(r) case final l? when l.signedIn == null || l.signedIn == signedIn) l,

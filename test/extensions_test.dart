@@ -340,7 +340,7 @@ var extension = {
       expect(s.isFavorite(g), isTrue);
       await s.setFavorite(g, false);
       expect((await s.favorites()).items, isEmpty);
-      // Listed in favorites without saying so, as E-Hentai's items are.
+      // Listed in favorites without saying so, as some sites do.
       favorites['7'] = '0';
       final seven = Gallery(source: s.id, id: '7', title: '');
       expect(s.isFavorite(seven), isNull);
@@ -469,8 +469,8 @@ var extension = {
       expect(secrets['ext.$id.agents'], isEmpty);
     });
 
-    // Mihon passes checks in a web view nobody sees; one that needs a person waits for the
-    // user to open it from where it failed, instead of jumping in front of them.
+    // Like Mihon, checks run in a web view nobody sees; one that needs a person waits for the user to
+    // open it from the error instead of jumping in front of them.
     test('browser checks: out of sight first; one that needs a person opens when asked', () async {
       final m = manager();
       final id = await m.installCode(extensionCode());

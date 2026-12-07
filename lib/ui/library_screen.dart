@@ -15,10 +15,10 @@ import 'shelf_ui.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
-/// The category the library shows, shared with the sidebar.
+/// Shared with the sidebar.
 final libraryTab = ValueNotifier<String>(Shelf.allId);
 
-/// Opens the library where it was left, unless the user wants All every time.
+/// Unless the user wants All every time.
 void restoreLibraryTab() {
   libraryTab.removeListener(_keepTab);
   libraryTab.value = app.settings.s('lib.openOn') == 'last' ? app.settings.libraryTab ?? Shelf.allId : Shelf.allId;
@@ -27,14 +27,13 @@ void restoreLibraryTab() {
 
 void _keepTab() => app.settings.libraryTab = libraryTab.value == Shelf.allId ? null : libraryTab.value;
 
-/// All, then the user's categories.
 List<ShelfCategory> libraryTabs() => [app.shelf.all, ...app.shelf.categories];
 
-/// How many titles [c] holds, whatever its filters.
+/// Ignoring its filters.
 int categoryCount(ShelfCategory c) =>
     c.id == Shelf.allId ? libraryCount(app.shelf) : app.shelf.entries.values.where((e) => e.categories.contains(c.id)).length;
 
-/// A tab's name, with its count when the user wants counts.
+/// With its count when the user wants counts.
 String tabLabel(ShelfCategory c) => app.settings.b('lib.tabCounts') ? '${c.name}  ${categoryCount(c)}' : c.name;
 
 void openCategories(BuildContext context) =>
@@ -47,7 +46,7 @@ ShelfCategory shownCategory() {
 
 const librarySorts = {'added': 'Recently added', 'read': 'Last read', 'title': 'Title', 'artist': 'Artist', 'source': 'Source', 'unread': 'Most unread'};
 
-/// The titles [c] picks from: Downloads › Saved lists the disk, everything else the library.
+/// Downloads › Saved lists the disk, everything else the library.
 List<LibraryTitle> titlesFor(ShelfCategory c) =>
     c.id == Shelf.savedId ? savedTitles(app.shelf, app.library) : libraryTitles(app.shelf, app.library);
 
@@ -58,7 +57,7 @@ Set<String> _languages(Gallery g) => {
       for (final c in g.chapters) if (c.language.isNotEmpty) c.language.toLowerCase(),
     };
 
-/// What category [c] lists for the text filter [query], in its order.
+/// [c]'s rows for the text filter [query], in its order.
 List<LibraryRow> libraryRows(ShelfCategory c, String query) {
   final s = app.settings, h = app.history, f = c.filter;
   final rows = <LibraryRow>[];
@@ -127,7 +126,7 @@ List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
 }
 
 class LibraryScreen extends StatefulWidget {
-  /// Downloads › Saved instead of the library; [switcher] goes where category tabs would.
+  /// Downloads › Saved; [switcher] goes where the category tabs would.
   final bool saved;
   final Widget? switcher;
   const LibraryScreen({super.key, this.saved = false, this.switcher});
@@ -141,12 +140,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final selection = Selection();
   final _header = GlobalKey(), _icon = GlobalKey(), _search = FocusNode(), _text = TextEditingController();
 
-  /// How far a sideways swipe has carried the list, in widths: the tabs follow it.
+  /// Sideways swipe progress in list widths; the tabs follow it.
   final _swipe = _Swipe();
   final _scroll = ScrollController();
 
-  // The last rows, kept until anything they come from changes: a build per scroll frame
-  // shouldn't merge and sort the whole library again.
+  // Cached until anything they come from changes, so a build per scroll frame doesn't merge and
+  // sort the whole library again.
   Object? _rowsKey;
   List<LibraryRow> _rows = const [];
 
@@ -187,8 +186,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   void _openSearch() => setState(() => searching = true);
 
-  /// [c]'s titles from the top, shown beside the list while swiping to it. Its header is
-  /// room for the real one, which stays in place over it.
+  /// [c]'s top titles, shown beside the list while swiping. Its header is a spacer; the real
+  /// one stays put over it.
   Widget _peek(ShelfCategory c) {
     final rows = libraryRows(c, query);
     final room = (_header.currentContext?.findRenderObject() as RenderBox?)?.size.height ?? 0;
@@ -205,7 +204,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  /// Checks [c]'s series for new chapters, saying how it went.
+  /// And says how it went.
   Future<void> _checkNow(ShelfCategory c) async {
     final series = app.shelf.entries.values
         .where((e) => e.gallery.isSeries && app.sources.containsKey(e.gallery.source) && (c.id == Shelf.allId ? app.shelf.checks(e) : e.categories.contains(c.id)))
@@ -217,7 +216,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     toast(context, 'Checking ${series == 1 ? '1 series' : '$series series'} for new chapters…');
     final n = await app.checkUpdates(only: c);
     if (!mounted) return;
-    // In place of "Checking…" at once, even when the check took no time.
+    // Replace "Checking…" right away, even when the check was instant.
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     toast(
         context,
@@ -297,7 +296,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     unread: rows[i].unread,
                     selection: selection),
                 controller: _scroll,
-                // The swipe clips; the list's own clip would cut the tabs held in place.
+                // The swipe clips; the list's own clip would cut off the tabs held in place.
                 clip: swipes ? Clip.none : Clip.hardEdge,
                 header: header),
           );
@@ -340,7 +339,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ])
                 : null,
             header: header == null ? null : _header,
-            // "Downloads" is a longer title: on a phone's folded bar, a second icon would sit on it.
+            // "Downloads" is a longer title; on a phone's folded bar a second icon would overlap it.
             compact: [search, if (!saved) options],
             body: _SwipeCategories(
               enabled: swipes,
@@ -349,7 +348,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               canGo: (step) => tabs.indexOf(c) + step >= 0 && tabs.indexOf(c) + step < tabs.length,
               go: (step) {
                 libraryTab.value = tabs[tabs.indexOf(c) + step].id;
-                // It comes in from the top, as it was shown beside the old one.
+                // It comes in from the top, as shown beside the old one.
                 if (_scroll.hasClients) _scroll.jumpTo(0);
               },
               peek: (step) => _peek(tabs[tabs.indexOf(c) + step]),
@@ -381,7 +380,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               if (picked.any((g) => savedFor(g) != null)) BarAction(Icons.delete_outline, 'Delete', _deletePicked),
                             ];
                           },
-                          // Pull down to check what's shown for new chapters, as other readers do.
+                          // Pull to check for new chapters, like other readers.
                           child: saved || desk ? grid : RefreshIndicator(onRefresh: () async => unawaited(_checkNow(c)), child: grid),
                         ),
             ),
@@ -396,8 +395,7 @@ void setAll(ShelfCategory c) {
   app.shelf.changed(c);
 }
 
-/// Filter, sort and display for one category (or Downloads › Saved) in one sheet, as Mihon
-/// has it. Changes apply as they are made.
+/// Filter, sort and display in one sheet, like Mihon. Changes apply right away.
 Future<void> showLibraryOptions(BuildContext context, ShelfCategory c) {
   final w = _LibraryOptions(c);
   return isDesktop(context)
@@ -581,8 +579,8 @@ class _CategoryTabsState extends State<_CategoryTabs> with SingleTickerProviderS
       ]);
 }
 
-/// A sideways swipe moves to the next or previous category: the list follows the finger,
-/// and once let go past a quarter of the width (or flung) the next one slides in.
+/// Swiping sideways moves between categories: the list follows the finger, and past a quarter
+/// of the width (or on a fling) the next one slides in.
 class _SwipeCategories extends StatefulWidget {
   final bool enabled;
   final _Swipe swipe;
@@ -609,7 +607,7 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
   double _from = 0;
   double get _width => widget.swipe.width;
 
-  /// The categories beside this one, built once per swipe.
+  /// Built once per swipe.
   final _peeks = <int, Widget>{};
 
   @override
@@ -627,7 +625,7 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
   @override
   void didUpdateWidget(_SwipeCategories old) {
     super.didUpdateWidget(old);
-    // Titles changed meanwhile: build the neighbours again when next shown.
+    // Titles changed: rebuild the neighbours next time.
     if (widget.swipe.value == 0) _peeks.clear();
   }
 
@@ -642,9 +640,9 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
     final o = widget.swipe.value, v = -(d.primaryVelocity ?? 0) / _width;
     final step = o > 0.25 || (v > 1 && o > 0) ? 1 : o < -0.25 || (v < -1 && o < 0) ? -1 : 0;
     if (step != 0 && widget.canGo(step)) {
-      _peeks.clear(); // its neighbours are others now
+      _peeks.clear(); // its neighbours are different now
       widget.go(step);
-      _from = o - step; // the new list starts where it sat beside the old one
+      _from = o - step; // start where it sat beside the old one
     } else {
       _from = o;
     }
@@ -684,13 +682,12 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
   }
 }
 
-/// How far a sideways swipe has carried the library's list, in widths of the list.
 class _Swipe extends ValueNotifier<double> {
   _Swipe() : super(0);
   double width = 1;
 }
 
-/// Keeps what's above the list (the tabs) in place while the list is swiped.
+/// Keeps the tabs in place while the list is swiped.
 class _Unswiped extends StatelessWidget {
   final _Swipe swipe;
   final Widget child;
@@ -705,7 +702,7 @@ class _Unswiped extends StatelessWidget {
       );
 }
 
-/// Once, after downloads stopped being part of the library: where they went, and a way back.
+/// Shown once after downloads stopped being part of the library: where they went, and a way back.
 class _MovedBanner extends StatelessWidget {
   final int count;
   const _MovedBanner(this.count);

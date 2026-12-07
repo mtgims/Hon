@@ -18,7 +18,7 @@ const _actionIcons = {
   BlAction.hide: Icons.visibility_off, BlAction.blur: Icons.blur_on, BlAction.dim: Icons.opacity, BlAction.allow: Icons.verified,
 };
 
-/// Saves [rule]; replaces [existing] when given.
+/// Replaces [existing] when given.
 Future<void> editRule(BuildContext context, BlRule rule, {BlRule? existing}) async {
   final r = await showDialog<BlRule>(context: context, builder: (_) => RuleEditor(rule.copy()));
   if (r == null) return;
@@ -48,16 +48,15 @@ class _RuleEditorState extends State<RuleEditor> {
       title: const Text('Filter rule'),
       content: SizedBox(
         width: 520,
-        // The top padding leaves room for the first row's labels, which sit above their fields
-        // and were cut off once the editor scrolled (as it does with the keyboard open).
+        // Top padding for the first row's labels, which sit above their fields and got cut off once
+        // the editor scrolled (with the keyboard open).
         child: SingleChildScrollView(
           padding: const EdgeInsets.only(top: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             LayoutBuilder(builder: (context, box) {
               // Side by side when both fit, else as wide as the fields below.
               final w = box.maxWidth < 412 ? box.maxWidth : 200.0;
-              // DropdownButtonFormField, not DropdownMenu: its list is a route, so Back closes
-              // the list instead of the whole editor.
+              // Not DropdownMenu: this one's list is a route, so Back closes the list rather than the editor.
               return Wrap(spacing: 12, runSpacing: 12, children: [
                 SizedBox(
                   width: w,
@@ -174,13 +173,13 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
     _add(r);
   }
 
-  /// JSON export of this screen, or one pattern per line.
+  /// This screen's JSON export, or one pattern per line.
   List<BlRule> _parse(String s) {
     try {
       final j = jsonDecode(s);
       if (j is List) return [for (final r in j) if (r is Map) BlRule.fromJson(r)];
     } on FormatException {
-      // Not JSON: plain text list.
+      // Not JSON: a plain list.
     }
     return parseBlacklistText(s);
   }
@@ -385,7 +384,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
       );
 }
 
-/// Saves text through a native dialog on desktop, else next to the library.
+/// Native save dialog on desktop, else next to the library.
 Future<String?> exportText(String name, String text) async {
   if (Platform.isAndroid || Platform.isIOS) {
     final f = File('${app.root}/$name');
@@ -399,8 +398,7 @@ Future<String?> exportText(String name, String text) async {
   return loc.path;
 }
 
-/// Adds the tags [s]'s account blacklists as rules of their own list, which the user can
-/// edit, turn off or delete like any other.
+/// As a list of their own, which the user can edit, turn off or delete like any other.
 Future<void> importAccountBlacklist(BuildContext context, Source s) async {
   try {
     final tags = await s.accountBlacklist();

@@ -2,14 +2,14 @@ import 'dart:convert';
 
 import 'models.dart';
 
-/// A source-independent search, as saved, pinned or exported.
+/// Source-independent, as saved, pinned or exported.
 class SearchQuery {
   String text;
   List<String> include, exclude; // "ns:name" or bare "name"
-  String sort, feed; // keys of the source's `sorts` and `feeds`; empty = its default
+  String sort, feed; // keys of the source's `sorts` and `feeds`; empty = default
   int minPages, maxPages;
 
-  /// Values for the source's own filters, by key. Missing = the user's or the source's default.
+  /// The source's own filters by key. Missing means the user's or the source's default.
   Map<String, Object?> filters;
 
   SearchQuery({
@@ -55,13 +55,13 @@ bool inPageRange(Gallery g, SearchQuery q) =>
     ((q.minPages == 0 || g.pages >= q.minPages) &&
         (q.maxPages == 0 || g.pages <= q.maxPages));
 
-/// Splits `a "b c" -tag:"x y" -"z"` into terms, keeping quoted runs together.
+/// `a "b c" -tag:"x y" -"z"`, keeping quoted runs together.
 List<String> splitTerms(String s) => [
       for (final m in RegExp(r'(?:[^\s"]|"[^"]*")+').allMatches(s))
         m.group(0)!.replaceAll('"', '')
     ];
 
-/// Same syntax, evaluated locally against the downloaded library.
+/// Same syntax, run locally against the library.
 bool matchesLocal(Gallery g, String query) {
   for (var term in splitTerms(query.toLowerCase())) {
     final neg = term.startsWith('-') && term.length > 1;
@@ -96,7 +96,7 @@ bool _title(Gallery g, String v) =>
 
 bool _num(num a, String expr) => compareNum(a, expr) ?? false;
 
-/// Evaluates `>=20`, `<5`, `=10` or `10`. Null when [expr] is not numeric.
+/// `>=20`, `<5`, `=10` or `10`. Null when [expr] isn't numeric.
 bool? compareNum(num a, String expr) {
   final m = RegExp(r'^\s*(>=|<=|>|<|=)?\s*(\d+(?:\.\d+)?)\s*$').firstMatch(expr);
   if (m == null) return null;

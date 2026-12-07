@@ -11,8 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'touch_test.dart' show start, ChapterSource;
 
 void main() {
-  // The owner flung the ⋯ menu down and it stayed put: its list took the drag, so only the
-  // handle could move the sheet.
+  // A fling on the ⋯ menu's list didn't move the sheet: the list took the drag, so only the
+  // handle could.
   testWidgets('a menu sheet closes when flung down from anywhere on it', (t) async {
     await start(t, size: const Size(412, 915));
     app.sources['ch'] = ChapterSource();

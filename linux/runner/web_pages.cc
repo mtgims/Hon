@@ -123,11 +123,11 @@ struct Page {
   GObject* context;
   bool hidden;
   bool crashed;
-  // Windows only: what Hon has to say (load failed, site not answering), and loading.
+  // Window pages only: Hon's notice (load failed, site not answering) and a progress bar.
   GtkWidget* bar;
   GtkWidget* label;
   GtkWidget* progress;
-  // Until the cookies it starts with are in: what to load then.
+  // What to load once the starting cookies are in.
   int adding;
   gchar* url;
   gchar* html;
@@ -159,8 +159,8 @@ void close_page(int64_t id) {
   g_object_unref(page.context);
 }
 
-// What each page loads and what fails, for "the page stays blank": HON_WEB_LOG=1 prints it,
-// HON_WEB_LOG=<file> appends it there.
+// Logs what each page loads and what fails, for blank pages: HON_WEB_LOG=1 prints it,
+// HON_WEB_LOG=<file> appends to that file.
 FILE* log_file() {
   static FILE* out = nullptr;
   static bool opened = false;
@@ -426,7 +426,7 @@ void respond(FlMethodCall* call, FlMethodResponse* response) {
   g_object_unref(response);
 }
 
-// Answers with [value], which it takes.
+// Answers with [value] and takes ownership of it.
 void ok(FlMethodCall* call, FlValue* value = nullptr) {
   respond(call, FL_METHOD_RESPONSE(fl_method_success_response_new(value)));
   if (value != nullptr) fl_value_unref(value);

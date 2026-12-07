@@ -24,11 +24,11 @@ class DlTask {
   DlStatus status;
   int done = 0;
   String error = '';
-  Object? run; // identity of the worker set allowed to touch this task
+  Object? run; // which worker set may touch this task
   DlTask(this.gallery, [this.status = DlStatus.queued]);
 }
 
-/// A task was paused, removed or cancelled while it waited.
+/// Paused, removed or cancelled while waiting.
 class _Stopped implements Exception {}
 
 class Downloads extends ChangeNotifier with Generation {
@@ -40,11 +40,11 @@ class Downloads extends ChangeNotifier with Generation {
   Downloads(this.net, this.settings, this.library, this.sources, [this.file]);
 
   final tasks = <DlTask>[];
-  final _active = <String>{}; // gallery keys with live workers
-  final _targets = <String, String>{}; // library path being filled -> gallery key
+  final _active = <String>{}; // keys with live workers
+  final _targets = <String, String>{}; // library path being filled -> key
 
-  /// Where unfinished CBZ downloads collect their pages (in the cache dir), so the library
-  /// folder only ever shows finished archives. Null keeps them beside their archive.
+  /// Unfinished CBZ downloads collect pages here (cache dir), so the library only ever shows
+  /// finished archives. Null keeps them beside the archive.
   String? workRoot;
   Directory _work(String key) => Directory(p.join(workRoot!, sha1.convert(utf8.encode(key)).toString()));
   bool paused = false;
@@ -67,7 +67,7 @@ class Downloads extends ChangeNotifier with Generation {
     _pump();
   }
 
-  /// Drops the pages fetched for downloads that are no longer in the list.
+  /// Drops pages fetched for downloads no longer listed.
   Future<void> _sweep() async {
     final root = workRoot;
     if (root == null || !await Directory(root).exists()) return;
@@ -81,11 +81,11 @@ class Downloads extends ChangeNotifier with Generation {
     try {
       await d.delete(recursive: true);
     } on FileSystemException {
-      // Gone already; or busy, and the next start sweeps it.
+      // Already gone, or busy; the next start sweeps it.
     }
   }
 
-  /// A removed task's fetched pages go once nothing works on it and it wasn't added again.
+  /// A removed task's pages go once nothing works on it and it wasn't added back.
   void _forget(String key) {
     if (workRoot == null || _active.contains(key) || tasks.any((t) => t.gallery.key == key)) return;
     unawaited(_drop(_work(key)));
@@ -101,8 +101,8 @@ class Downloads extends ChangeNotifier with Generation {
     notifyListeners();
   }
 
-  // Pages finish several times a second across downloads; the screens showing progress
-  // only need to hear about it a few times a second.
+  // Pages finish several times a second across downloads; progress screens only need a few
+  // updates a second.
   Timer? _progress;
   void _progressed() => _progress ??= Timer(const Duration(milliseconds: 150), () {
         _progress = null;
@@ -112,8 +112,8 @@ class Downloads extends ChangeNotifier with Generation {
   DlTask? taskFor(Gallery g) =>
       tasks.where((t) => t.gallery.key == g.key).firstOrNull;
 
-  /// False when it is already downloaded or queued. A series queues each chapter that
-  /// isn't saved yet, so adding it again picks up new chapters.
+  /// False if already saved or queued. A series queues each chapter not saved yet, so adding it
+  /// again picks up new chapters.
   bool add(Gallery g) {
     if (!g.isSeries && library.byKey.containsKey(g.key)) return false;
     final t = taskFor(g);
@@ -161,12 +161,12 @@ class Downloads extends ChangeNotifier with Generation {
     _changed();
   }
 
-  /// Drops everything not finished yet: waiting, running, paused and failed. Returns how many.
+  /// Drops everything unfinished (waiting, running, paused, failed). Returns how many.
   int cancelUnfinished() {
     final gone = tasks.where((t) => t.status != DlStatus.done).toList();
     for (final t in gone) {
       t.run = null;
-      t.status = DlStatus.paused; // stops workers at the next page
+      t.status = DlStatus.paused; // workers stop at the next page
     }
     tasks.removeWhere(gone.contains);
     for (final t in gone) {
@@ -178,7 +178,7 @@ class Downloads extends ChangeNotifier with Generation {
 
   void remove(DlTask t) {
     t.run = null;
-    t.status = DlStatus.paused; // stops workers at the next page
+    t.status = DlStatus.paused; // workers stop at the next page
     tasks.remove(t);
     _forget(t.gallery.key);
     _changed();
@@ -186,7 +186,7 @@ class Downloads extends ChangeNotifier with Generation {
 
   void _pump() {
     while (!paused && _active.length < settings.i('dl.galleries')) {
-      // A paused task may still be finishing a page: never start it twice.
+      // A paused task may still be finishing a page; never start it twice.
       final t = tasks
           .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key))
           .firstOrNull;
@@ -208,8 +208,8 @@ class Downloads extends ChangeNotifier with Generation {
       paused || t.run != run || t.status != DlStatus.running;
 
   Future<void> _run(DlTask t, Object run) async {
-    // Asking the site can wait out a rate limit for a while. A task stopped meanwhile must not
-    // go on to touch the disk: the user may have deleted the folder since.
+    // Asking the site can wait out a rate limit for a while. If the task was stopped meanwhile it
+    // must not touch the disk: the user may have deleted the folder.
     void check() {
       if (_stopped(t, run)) throw _Stopped();
     }
@@ -222,7 +222,7 @@ class Downloads extends ChangeNotifier with Generation {
       if (t.gallery.chapter.isNotEmpty) {
         series = await src.detail(t.gallery.series);
         final listed = series.chapters.any((c) => c.id == t.gallery.chapter);
-        // A chapter the site dropped can still finish with what it knew before.
+        // A chapter the site dropped can still finish with what we already had.
         check();
         if (listed || t.gallery.pages == 0) t.gallery = await src.chapter(series, t.gallery.chapter);
       } else {
@@ -235,7 +235,7 @@ class Downloads extends ChangeNotifier with Generation {
         final home = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), series)]));
         await _claimSeries(home, series);
         final seg = expandChapter(settings.s('dl.chapter'), g, series.chapters.indexWhere((c) => c.id == g.chapter).clamp(0, 1 << 20));
-        // Two chapters with the same number and title (another group's release) get the id too.
+        // Same number and title (another group's release): add the id too.
         final plain = Directory(p.join(home.path, seg));
         dir = await _held(plain, g.key) ? Directory(p.join(home.path, safeSegment('$seg [${g.chapter}]'))) : plain;
       } else {
@@ -249,8 +249,7 @@ class Downloads extends ChangeNotifier with Generation {
       _targets[dir.path] = g.key;
       claimed = dir.path;
       final cbz = settings.s('dl.format') == 'cbz';
-      // A CBZ fills a folder in the cache; one an older version started in the library
-      // finishes there.
+      // CBZs fill a folder in the cache; one an older version started in the library finishes there.
       final work = cbz && workRoot != null && settings.b('dl.inCache') && !await _startedIn(dir, g.key) ? _work(g.key) : dir;
       final info = File(p.join(work.path, 'info.json'));
       check();
@@ -295,12 +294,11 @@ class Downloads extends ChangeNotifier with Generation {
       }
       if (work == dir) await marker.delete();
       if (cbz) await _toCbz(work, dir.path);
-      // Scan before marking it done: add() and the UI assume a done task is in
-      // the library already.
+      // Scan before marking it done: add() and the UI expect done tasks to be in the library.
       await library.scan();
       t.status = DlStatus.done;
     } on _Stopped {
-      // Paused (with everything, or alone) waits its turn again; removed ones are gone.
+      // Paused ones wait their turn again; removed ones are gone.
       if (t.status == DlStatus.running) t.status = DlStatus.queued;
     } catch (e) {
       if (t.status == DlStatus.running) {
@@ -320,7 +318,7 @@ class Downloads extends ChangeNotifier with Generation {
     return await marker.exists() && await marker.readAsString() == key;
   }
 
-  /// The site's cover for a series, kept in its folder. A missing one never fails the chapter.
+  /// Never fails the chapter.
   Future<void> _seriesArt(Gallery series, String folder, void Function() check) async {
     if (series.thumb.isEmpty || !settings.b('dl.seriesCover')) return;
     try {
@@ -331,11 +329,11 @@ class Downloads extends ChangeNotifier with Generation {
     } on _Stopped {
       rethrow;
     } on Exception {
-      // Covers are a nicety; the chapter is what was asked for.
+      // Covers are optional; the chapter is what was asked for.
     }
   }
 
-  /// Whether [dir] already holds a gallery other than [key], or one still downloading.
+  /// [dir] holds a gallery other than [key], or one still downloading.
   Future<bool> _held(Directory dir, String key) async {
     if (_targets[dir.path] case final other? when other != key) return true;
     final marker = File(p.join(dir.path, '.incomplete'));
@@ -344,7 +342,7 @@ class Downloads extends ChangeNotifier with Generation {
         (await marker.exists() && await marker.readAsString() != key);
   }
 
-  /// A series folder may hold only that series.
+  /// A series folder may only hold that series.
   Future<void> _claimSeries(Directory home, Gallery series) async {
     final info = File(p.join(home.path, 'info.json'));
     Gallery? there;
@@ -360,13 +358,13 @@ class Downloads extends ChangeNotifier with Generation {
     }
   }
 
-  /// Which of a series' chapters downloading it fetches: the ones its chapter filter shows.
+  /// Only what the series' chapter filter shows.
   List<Chapter> Function(Gallery series) chaptersToGet = (s) => s.chapters;
 
-  /// Runs before a download first writes to the library (Android's `.nomedia`).
+  /// Runs before the first write to the library (Android's `.nomedia`).
   Future<void> Function()? beforeWrite;
 
-  /// A series in the queue becomes its chapters that aren't saved or queued yet.
+  /// Replaces a queued series with its chapters not saved or queued yet.
   Future<void> _expand(Source src, DlTask t) async {
     final series = await src.detail(t.gallery);
     if (series.chapters.isEmpty) throw SourceException('${src.name} lists no chapters for this series');
@@ -376,8 +374,8 @@ class Downloads extends ChangeNotifier with Generation {
     }
   }
 
-  /// Saves page [i]. Stops before each try once [stopped]; a page that arrives after its task
-  /// was [removed] is dropped (a paused one keeps it, so resuming doesn't fetch it again).
+  /// Checks [stopped] before each try. A page that arrives after its task was [removed] is
+  /// dropped; a paused one keeps it so resuming doesn't fetch it again.
   Future<void> _page(Source src, Gallery g, int i, Directory dir,
       {required bool Function() stopped, required bool Function() removed}) async {
     final tries = settings.i('dl.retries');
@@ -407,12 +405,11 @@ class Downloads extends ChangeNotifier with Generation {
     }
   }
 
-  /// Packs the pages in [dir] into `[to].cbz`, then drops the folder.
   Future<void> _toCbz(Directory dir, String to) async {
     final cbz = '$to.cbz';
     final src = dir.path;
     await Directory(p.dirname(cbz)).create(recursive: true);
-    // One self-contained file: the details travel inside as info.json.
+    // One self-contained file: the details go inside as info.json.
     await Isolate.run(() {
       final files = Directory(src).listSync().whereType<File>().where((f) => isImage(f.path) || p.basename(f.path) == 'info.json').toList()
         ..sort((a, b) => naturalCompare(a.path, b.path));
@@ -426,11 +423,9 @@ class Downloads extends ChangeNotifier with Generation {
     await dir.delete(recursive: true);
   }
 
-  /// Queues every favorite not yet saved. Returns (seen, queued).
-  /// Queues every favorite not saved or queued yet. With `dl.listFirst` the whole list is read
-  /// before anything is queued, so downloads don't compete with it for the site's request
-  /// limits, and stopping while reading queues nothing. [onProgress] gets `queued` null while
-  /// it is only reading.
+  /// Queues every favorite not saved or queued yet. Returns (seen, queued). With `dl.listFirst`
+  /// the whole list is read first, so downloads don't compete with it for the site's limits and
+  /// stopping while reading queues nothing. [onProgress] gets null `queued` while reading.
   Future<(int, int)> syncFavorites(Source s,
       {String query = '',
       String folder = '',

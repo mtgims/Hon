@@ -27,25 +27,24 @@ class RepoException implements Exception {
   String toString() => message;
 }
 
-/// One extension a repo offers. [entry] is the raw JSON, for fields an app defines.
+/// [entry] is the raw JSON, for fields an app defines.
 class RepoEntry {
   final String id, name, version;
   final String? description;
   final Uri url;
 
-  /// Hex SHA-256 of the file. Always there in a signed repo.
+  /// Hex SHA-256 of the file; always set in a signed repo.
   final String? sha256;
   final Map<String, Object?> entry;
   RepoEntry(this.id, this.name, this.version, this.description, this.url, this.sha256, this.entry);
 }
 
 class Repo {
-  /// Where index.json is.
   final Uri url;
   final String name;
 
-  /// The public keys (base64, raw Ed25519) the index says may sign it, and one of them did.
-  /// Empty for an unsigned repo. Pin them when the user adds the repo.
+  /// Public keys (base64, raw Ed25519) the index says may sign it; one of them did. Empty for an
+  /// unsigned repo. Pin them when the user adds the repo.
   final List<String> keys;
   final List<RepoEntry> extensions;
   Repo(this.url, this.name, this.keys, this.extensions);
@@ -53,8 +52,7 @@ class Repo {
   bool get signed => keys.isNotEmpty;
 }
 
-/// What a repo download gives: the checked file (`.js` or `.honx`), what it holds and its
-/// manifest.
+/// The checked file (`.js` or `.honx`), what it holds, and its manifest.
 class DownloadedExtension {
   final Uint8List bytes;
   final ExtensionPackage package;
@@ -65,20 +63,20 @@ class DownloadedExtension {
   String get code => package.code;
 }
 
-/// Reads extension repos: an `index.json` and, when signed, `index.json.sig` next to it
-/// (base64 of an Ed25519 signature of the index's exact bytes).
+/// Reads `index.json` and, when signed, `index.json.sig` beside it (base64 Ed25519 signature of
+/// the index's exact bytes).
 ///
-/// Trust works like SSH: the app shows a new repo's key fingerprint, pins [Repo.keys] when the
-/// user adds it, and passes them back as `pinned` on every later fetch. From then on only an
-/// index signed by a pinned key is accepted, so whoever controls the web host cannot swap the
-/// code. A signed index may list new keys; once accepted, pin those (that is how a key is
-/// replaced). Unsigned repos work too; the app should say what that means.
+/// Trust works like SSH: show a new repo's key fingerprint, pin [Repo.keys] when the user adds
+/// it, and pass them as `pinned` on every later fetch. After that only an index signed by a
+/// pinned key is accepted, so whoever runs the web host can't swap the code. A signed index may
+/// list new keys; pin those once accepted (that's how keys are replaced). Unsigned repos work
+/// too, but the app should say what that means.
 class RepoClient {
   final NetConfig net;
   final int maxIndex, maxFile;
   RepoClient({this.net = const NetConfig(), this.maxIndex = 2 << 20, this.maxFile = 8 << 20});
 
-  /// [url] is the index, or the folder that holds `index.json`.
+  /// [url] is the index, or the folder holding `index.json`.
   Future<Repo> fetch(String url, {List<String>? pinned}) async {
     final indexUrl = indexUri(url);
     final bytes = await _get(indexUrl, maxIndex);
@@ -132,8 +130,7 @@ class RepoClient {
     return Repo(indexUrl, '${j['name'] ?? indexUrl.host}', sig == null ? const [] : keys, entries);
   }
 
-  /// Downloads [entry] and checks it against the index: its hash, and that its manifest has
-  /// the id and version the index promised.
+  /// Checks the hash, and that the manifest has the id and version the index promised.
   Future<DownloadedExtension> download(RepoEntry entry) async {
     final bytes = await _get(entry.url, maxFile);
     final hash = sha256.convert(bytes).toString();
@@ -163,7 +160,7 @@ class RepoClient {
     return u;
   }
 
-  /// HTTPS, or plain HTTP to this device (for development), or a file when the index is one.
+  /// HTTPS, plain HTTP to this device (development), or a file when the index is one.
   static void _checkUrl(Uri u, {Uri? from}) {
     final local = const {'localhost', '127.0.0.1', '::1', '[::1]'}.contains(u.host);
     final ok = u.isScheme('https') || (u.isScheme('http') && local) || (u.isScheme('file') && (from == null || from.isScheme('file')));
@@ -214,13 +211,13 @@ class RepoClient {
   }
 }
 
-/// A short, readable form of a repo key, for the user to compare: `ab12 cd34 …`.
+/// For the user to compare: `ab12 cd34 …`.
 String keyFingerprint(String key) {
   final hex = sha256.convert(base64.decode(key)).toString().substring(0, 24);
   return [for (var i = 0; i < hex.length; i += 4) hex.substring(i, i + 4)].join(' ');
 }
 
-/// Compares `1.2.3` style versions (a `-pre` suffix sorts before the release).
+/// `1.2.3` style; a `-pre` suffix sorts before the release.
 int compareVersions(String a, String b) {
   (List<int>, String) parts(String v) {
     final dash = v.indexOf('-');
