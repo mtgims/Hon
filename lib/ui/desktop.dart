@@ -874,15 +874,17 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
                     ),
                 ]),
               ),
-            for (final i in rows)
+            for (final (n, i) in rows.indexed)
               if (i.divider)
                 Divider(height: 13, color: p.border.withValues(alpha: .6))
-              else if (i.header)
+              else if (i.header) ...[
+                // Small and grey, with a line under the sheet's own title, so it doesn't read as one more option.
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-                  child: Text(i.label, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                )
-              else
+                  padding: EdgeInsets.fromLTRB(20, n == 0 ? 0 : 10, 20, 8),
+                  child: Text(i.label, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.labelLarge?.copyWith(color: p.muted)),
+                ),
+                if (n == 0 && rows.length > 1 && !rows[1].divider) Divider(height: 9, color: p.border.withValues(alpha: .6)),
+              ] else
                 ListTile(
                   minTileHeight: 50,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 20),

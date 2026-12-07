@@ -13,6 +13,7 @@ import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:hon/ui/web_login.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart' show WebViewCookie;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 
 const code = r'''
@@ -171,6 +172,11 @@ void main() {
       expect(color, isNot(Theme.of(t.element(find.text('Extension updates'))).colorScheme.primary));
       await t.tap(find.text('Install automatically'));
       await t.pumpAndSettle();
+      // The list's heading is smaller and greyer than its options, never one of them.
+      TextStyle shown(Finder f) => t.renderObject<RenderParagraph>(find.descendant(of: f, matching: find.byType(RichText))).text.style!;
+      final heading = shown(find.text('Extension updates').last), option = shown(find.text('Only tell me').last);
+      expect(heading.fontSize, lessThan(option.fontSize!));
+      expect(heading.color, isNot(option.color));
       await t.tap(find.text('Only tell me').last);
       await t.pumpAndSettle();
       expect(app.settings.s('ext.updates'), 'notify');
