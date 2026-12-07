@@ -10,14 +10,6 @@ import 'gallery_card.dart';
 import 'shell.dart';
 import 'widgets.dart';
 
-String _ago(DateTime t) {
-  final d = DateTime.now().difference(t);
-  if (d.inMinutes < 1) return 'just now';
-  if (d.inHours < 1) return '${d.inMinutes} min ago';
-  if (d.inDays < 1) return '${d.inHours} h ago';
-  return d.inDays == 1 ? 'yesterday' : '${d.inDays} days ago';
-}
-
 String _day(DateTime t) {
   final now = DateTime.now(), today = DateTime(now.year, now.month, now.day), d = DateTime(t.year, t.month, t.day);
   final n = today.difference(d).inDays;
@@ -82,7 +74,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
               ? 'Checking ${run.done} of ${run.total}…'
               : shelf.lastCheck == null
                   ? null
-                  : 'Checked ${_ago(shelf.lastCheck!)}';
+                  : 'Checked ${timeAgo(shelf.lastCheck!)}';
           final p = Palette(context);
           return Pane(
             title: 'Updates',

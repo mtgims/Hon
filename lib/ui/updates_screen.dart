@@ -10,19 +10,11 @@ import '../core/updates.dart';
 import 'about_screen.dart';
 import 'desktop.dart';
 import 'settings_screen.dart';
+import 'widgets.dart';
 
 bool updateOptApplies(Opt o) => o.key != 'update.metered' || Platform.isAndroid;
 
 void _openReleases() => launchUrl(Uri.parse(releasesPage), mode: LaunchMode.externalApplication);
-
-String _ago(DateTime t) {
-  final d = DateTime.now().difference(t);
-  if (d.inMinutes < 1) return 'just now';
-  if (d.inHours < 1) return '${d.inMinutes} min ago';
-  if (d.inDays < 1) return '${d.inHours} h ago';
-  if (d.inDays == 1) return 'yesterday';
-  return '${d.inDays} days ago';
-}
 
 String _mb(int b) => (b / (1024 * 1024)).toStringAsFixed(1);
 
@@ -49,10 +41,10 @@ class UpdatesPage extends StatelessWidget {
           final checked = u.lastChecked;
           final status = switch (u.phase) {
             UpdatePhase.checking => 'Looking for a new version…',
-            UpdatePhase.upToDate => 'Up to date${checked == null ? '' : ' · checked ${_ago(checked)}'}',
+            UpdatePhase.upToDate => 'Up to date${checked == null ? '' : ' · checked ${timeAgo(checked)}'}',
             UpdatePhase.available || UpdatePhase.downloading => 'Version ${u.offer!.version} is out',
             UpdatePhase.ready || UpdatePhase.installing => 'Version ${u.offer!.version} is ready',
-            UpdatePhase.idle => checked == null ? 'Not checked yet' : 'Checked ${_ago(checked)}',
+            UpdatePhase.idle => checked == null ? 'Not checked yet' : 'Checked ${timeAgo(checked)}',
           };
           final showOffer = u.offer != null && u.phase.index >= UpdatePhase.available.index;
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

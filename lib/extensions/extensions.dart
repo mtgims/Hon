@@ -80,7 +80,8 @@ class Installed {
   }
 }
 
-typedef ExtensionUpdate = ({Installed installed, RepoEntry entry});
+/// [repo]: the repo it comes from, which it counts as from once updated.
+typedef ExtensionUpdate = ({Installed installed, RepoEntry entry, String repo});
 
 /// Each runs as an [ExtensionSource] in `app.sources`, stored as `<dir>/<id>.js`, or `<id>.honx`
 /// for packages with files. Sign-ins and password settings live in [Secrets]
@@ -162,6 +163,7 @@ class Extensions extends ChangeNotifier {
         final i = Installed.fromJson(e);
         if (i != null) installed[i.id] = i;
       }
+      lastChecked = DateTime.tryParse('${j['checked'] ?? ''}');
     }
     for (final i in installed.values) {
       await _activate(i);
@@ -173,6 +175,7 @@ class Extensions extends ChangeNotifier {
   void _save() => file.schedule(() => {
         'repos': [for (final r in repos) r.toJson()],
         'installed': [for (final i in installed.values) i.toJson()],
+        'checked': ?lastChecked?.toIso8601String(),
       });
 
   Future<void> _activate(Installed i, [ExtensionPackage? package]) async {
@@ -381,9 +384,11 @@ class Extensions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Newest versions only. Repos that fail are skipped and listed in [failed].
+  /// Newest versions only. Repos that fail are skipped and listed in [failed]. An extension
+  /// installed from a file is updated from a repo that has it; one from a repo, from that repo
+  /// while it's added, else from another that has it.
   Future<List<ExtensionUpdate>> updates({Map<String, String>? failed}) async {
-    final out = <ExtensionUpdate>[];
+    final best = <String, ExtensionUpdate>{};
     for (final r in [...repos]) {
       final Repo repo;
       try {
@@ -399,17 +404,88 @@ class Extensions extends ChangeNotifier {
       }
       for (final e in repo.extensions) {
         final i = installed[e.id];
-        if (i != null && i.repo == r.url && i.dev == null && compareVersions(e.version, i.version) > 0) {
-          out.add((installed: i, entry: e));
-        }
+        if (i == null || i.dev != null || compareVersions(e.version, i.version) <= 0) continue;
+        final own = i.repo != null && repos.any((x) => x.url == i.repo);
+        if (own && i.repo != r.url) continue;
+        final had = best[e.id];
+        if (had == null || compareVersions(e.version, had.entry.version) > 0) best[e.id] = (installed: i, entry: e, repo: r.url);
       }
     }
-    return out;
+    return best.values.toList();
   }
 
   Future<void> update(ExtensionUpdate u) async {
     final d = await repoClient(net).download(u.entry);
-    await _install(d.bytes, repo: u.installed.repo);
+    await _install(d.bytes, repo: u.repo);
+    available.removeWhere((x) => x.installed.id == u.installed.id);
+    notifyListeners();
+  }
+
+  /// From the last check, still newer than what's installed.
+  List<ExtensionUpdate> available = [];
+  List<ExtensionUpdate> get pending => [
+        for (final u in available)
+          if (installed[u.installed.id] case final i? when i.dev == null && compareVersions(u.entry.version, i.version) > 0) u,
+      ];
+  DateTime? lastChecked;
+  bool checking = false;
+
+  /// Repo by name → why the last check couldn't read it.
+  Map<String, String> checkFailed = {};
+
+  /// Extension name → why its automatic update failed.
+  Map<String, String> updateFailed = {};
+
+  /// Names of the extensions the last automatic update installed, for the notice.
+  List<String> justUpdated = [];
+
+  String get updateMode => settings.s('ext.updates');
+
+  /// After start, on coming back to Hon, on opening Extensions: checks when the last check is
+  /// older than [every].
+  Future<void> checkIfDue({Duration every = const Duration(hours: 6)}) async {
+    if (updateMode == 'off' || repos.isEmpty || checking) return;
+    final last = lastChecked, now = DateTime.now();
+    if (last != null && now.difference(last) < every && !last.isAfter(now)) return;
+    await checkUpdates();
+  }
+
+  /// With 'auto', installs what it finds.
+  Future<void> checkUpdates({bool manual = false}) async {
+    if (checking) return;
+    checking = true;
+    notifyListeners();
+    final failed = <String, String>{};
+    try {
+      available = await updates(failed: failed);
+      checkFailed = failed;
+      lastChecked = DateTime.now();
+      _save();
+    } finally {
+      checking = false;
+      notifyListeners();
+    }
+    if (updateMode == 'auto' && !manual) await updateAll(auto: true);
+  }
+
+  Future<void> updateAll({bool auto = false}) async {
+    final done = <String>[], failed = <String, String>{};
+    for (final u in pending) {
+      final name = '${u.entry.name.isEmpty ? u.installed.manifest['name'] ?? u.installed.id : u.entry.name}';
+      try {
+        await update(u);
+        done.add(name);
+      } on RepoException catch (e) {
+        failed[name] = e.message;
+      } on ExtensionException catch (e) {
+        failed[name] = e.message;
+      } on ArgumentError catch (e) {
+        failed[name] = '${e.message}';
+      }
+    }
+    updateFailed = failed;
+    if (auto) justUpdated = done;
+    notifyListeners();
   }
 
   void setSettings(String id, Map<String, Object?> values) {

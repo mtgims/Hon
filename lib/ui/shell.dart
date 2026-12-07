@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
@@ -76,7 +77,7 @@ class NavState extends ChangeNotifier {
 final nav = NavState();
 
 /// Shown as counts on the bar's icons.
-const _counted = {'downloads', 'updates'};
+const _counted = {'downloads', 'updates', 'extensions'};
 
 const _filled = <String, IconData>{
   'home': Icons.explore, 'feeds': Icons.dynamic_feed, 'search': Icons.search, 'favorites': Icons.favorite, 'library': Icons.collections_bookmark, 'updates': Icons.new_releases, 'downloads': Icons.download,
@@ -132,6 +133,7 @@ class _ShellState extends State<Shell> {
   final _searchText = TextEditingController();
   final _inner = <String>{}; // sections with something to go back to
   late final _notices = UpdateNotices(() => context);
+  late final _extNotices = ExtensionUpdateNotices(() => context);
   late final AppLifecycleListener _life;
 
   @override
@@ -147,9 +149,17 @@ class _ShellState extends State<Shell> {
     HardwareKeyboard.instance.addHandler(_key);
     WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? checkWhatsNew(context) : null);
     app.updates.addListener(_notices.call);
-    _life = AppLifecycleListener(onResume: app.updates.resumed, onHide: app.updates.hidden);
+    app.extensions.addListener(_extNotices.call);
+    _life = AppLifecycleListener(onResume: () {
+      unawaited(app.updates.resumed());
+      unawaited(app.extensions.checkIfDue());
+    }, onHide: app.updates.hidden);
     // After the first frame and What's new, so it never slows startup.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (app.extensions.repos.isNotEmpty) {
+        unawaited(Future<void>.delayed(
+            const Duration(seconds: 5), () => mounted ? app.extensions.checkIfDue(every: const Duration(minutes: 10)) : null));
+      }
       if (!app.updates.supported) return;
       final info = await AppInfo.get();
       await Future<void>.delayed(const Duration(seconds: 3));
@@ -161,6 +171,7 @@ class _ShellState extends State<Shell> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_key);
     app.updates.removeListener(_notices.call);
+    app.extensions.removeListener(_extNotices.call);
     _life.dispose();
     _searchFocus.dispose();
     _searchText.dispose();
@@ -325,7 +336,7 @@ class _ShellState extends State<Shell> {
     final labels = app.settings.b('nav.labels');
     if (style == 'top' || style == 'sidebar') {
       return ListenableBuilder(
-        listenable: Listenable.merge([app.downloads, app.library, app.updates, app.shelf]),
+        listenable: Listenable.merge([app.downloads, app.library, app.updates, app.shelf, app.extensions]),
         builder: (context, _) => style == 'top'
             ? Scaffold(
                 body: Column(children: [
@@ -390,7 +401,7 @@ class _ShellState extends State<Shell> {
         bottomNavigationBar: HidingBar(
           overlay: true,
           child: ListenableBuilder(
-            listenable: Listenable.merge([app.downloads, app.library, app.updates, app.shelf]),
+            listenable: Listenable.merge([app.downloads, app.library, app.updates, app.shelf, app.extensions]),
             builder: (context, _) => _IosTabBar(order: order),
           ),
         ),
@@ -407,7 +418,7 @@ class _ShellState extends State<Shell> {
       ),
       bottomNavigationBar: HidingBar(
         child: ListenableBuilder(
-          listenable: Listenable.merge([app.downloads, app.shelf]),
+          listenable: Listenable.merge([app.downloads, app.shelf, app.extensions]),
           builder: (context, _) {
             final open = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
             String badgeOf(Iterable<String> ns) => !app.settings.b('nav.badges')
@@ -505,6 +516,7 @@ String sectionBadge(String n) {
     'library' => switch (libraryCount(app.shelf)) { 0 => '', final n => '$n' },
     'blacklist' => !s.b('bl.enabled') ? 'off' : s.rules.isEmpty ? '' : '${s.rules.length}',
     'settings' => app.updates.wantsAttention ? '1' : '',
+    'extensions' => app.extensions.checking ? '' : switch (app.extensions.pending.length) { 0 => '', final c => '$c' },
     _ => '',
   };
 }
@@ -640,6 +652,7 @@ class Sidebar extends StatelessWidget {
           builder: (_, _) => item(badge: switch (libraryCount(app.shelf)) { 0 => '', final n => '$n' })),
       'blacklist' => item(badge: !s.b('bl.enabled') ? 'off' : s.rules.isEmpty ? '' : '${s.rules.length}'),
       'settings' => ListenableBuilder(listenable: app.updates, builder: (_, _) => item(badge: app.updates.wantsAttention ? '1' : '')),
+      'extensions' => ListenableBuilder(listenable: app.extensions, builder: (_, _) => item(badge: sectionBadge(n))),
       _ => item(),
     };
   }

@@ -201,7 +201,8 @@ extension on OptTile {
     final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme, k = o.key;
     final changed = !s.isDefault(k);
     final reset = IconButton(icon: const Icon(Icons.undo, size: 20), tooltip: 'Reset to default', onPressed: () => s.set(k, null));
-    Widget row({String value = '', Widget? trailing, Widget? below, VoidCallback? onTap}) => InkWell(
+    final help = Padding(padding: const EdgeInsets.only(top: 3), child: Text(o.help, style: text.bodySmall?.copyWith(color: p.muted)));
+    Widget row({String value = '', Widget? trailing, Widget? below, VoidCallback? onTap, bool onTitleLine = false}) => InkWell(
           onTap: onTap,
           child: Padding(
             padding: EdgeInsets.fromLTRB(16, 12, trailing == null && !changed ? 16 : 8, below == null ? 12 : 4),
@@ -214,14 +215,15 @@ extension on OptTile {
                       Padding(
                           padding: const EdgeInsets.only(top: 2),
                           child: Text(value, maxLines: 2, overflow: TextOverflow.ellipsis,
-                              style: text.bodyMedium?.copyWith(color: p.s.primary, fontWeight: FontWeight.w500))),
-                    if (o.help.isNotEmpty)
-                      Padding(padding: const EdgeInsets.only(top: 3), child: Text(o.help, style: text.bodySmall?.copyWith(color: p.muted))),
+                              style: text.bodyMedium?.copyWith(color: p.s.onSurfaceVariant))),
+                    if (o.help.isNotEmpty && !onTitleLine) help,
                   ]),
                 ),
                 if (changed) reset,
                 ?trailing,
               ]),
+              // Under the title line across the row, so the value beside the title keeps its room.
+              if (o.help.isNotEmpty && onTitleLine) Padding(padding: EdgeInsets.only(right: changed || trailing != null ? 8 : 0), child: help),
               ?below,
             ]),
           ),
@@ -244,8 +246,22 @@ extension on OptTile {
           below: Slider(value: v, min: o.min, max: o.max, divisions: o.divisions == 0 ? null : o.divisions, onChanged: (x) => s.set(k, x)),
         );
       case SType.choice:
+        // The choice sits where a control would, like a dropdown, so the title doesn't read as a link.
         return row(
-          value: choicesOf(o)[s.s(k)] ?? s.s(k),
+          onTitleLine: true,
+          trailing: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .5),
+            child: Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(
+                  child: Text(choicesOf(o)[s.s(k)] ?? s.s(k),
+                      textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium),
+                ),
+                iosStyle(context) ? Icon(Icons.chevron_right, size: 20, color: p.muted) : Icon(Icons.arrow_drop_down, color: p.muted),
+              ]),
+            ),
+          ),
           onTap: () => showActions(context, [
             MenuAct.header(o.title),
             for (final e in choicesOf(o).entries) MenuAct(e.value, () => s.set(k, e.key), checked: s.s(k) == e.key),
@@ -270,6 +286,7 @@ extension on OptTile {
         final dir = k == 'dl.dir', v = dir ? app.root : s.s(k);
         return row(
           value: v.isEmpty ? 'Not set' : v,
+          trailing: Padding(padding: const EdgeInsets.only(left: 8, right: 8), child: Icon(Icons.edit_outlined, size: 20, color: p.muted)),
           onTap: () async {
             final n = await promptText(context, o.title, initial: s.s(k), help: o.help);
             if (n == null) return;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:extension_engine/extension_engine.dart';
@@ -15,6 +16,7 @@ import '../sources/source.dart';
 import 'checkup_screen.dart';
 import 'desktop.dart';
 import 'extension_look.dart';
+import 'settings_screen.dart';
 import 'shell.dart';
 import 'web_login.dart';
 import 'widgets.dart';
@@ -41,11 +43,33 @@ class ExtensionsPage extends StatefulWidget {
 }
 
 class _ExtensionsPageState extends State<ExtensionsPage> {
-  List<ExtensionUpdate>? updates;
-  bool checking = false;
-  String updateError = '';
+  final updating = <String>{};
 
   Extensions get ext => app.extensions;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(ext.checkIfDue(every: const Duration(minutes: 10)));
+  }
+
+  Future<void> _update(ExtensionUpdate u) => _guard(() async {
+        setState(() => updating.add(u.installed.id));
+        try {
+          await ext.update(u);
+        } finally {
+          if (mounted) setState(() => updating.remove(u.installed.id));
+        }
+      });
+
+  Future<void> _updateAll() async {
+    setState(() => updating.addAll(ext.pending.map((u) => u.installed.id)));
+    try {
+      await ext.updateAll();
+    } finally {
+      if (mounted) setState(updating.clear);
+    }
+  }
 
   Future<void> _guard(Future<void> Function() f) async {
     try {
@@ -103,21 +127,6 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         if (mounted) toast(context, 'Loaded ${ext.installed[id]?.manifest['name'] ?? id}');
       });
 
-  Future<void> _check() async {
-    setState(() {
-      checking = true;
-      updateError = '';
-    });
-    final failed = <String, String>{};
-    final found = await ext.updates(failed: failed);
-    if (!mounted) return;
-    setState(() {
-      checking = false;
-      updates = found;
-      updateError = [for (final e in failed.entries) '${e.key}: ${e.value}'].join('\n');
-    });
-  }
-
   List<MenuAct> _addMenu() => [
         MenuAct('Add a repo…', _addRepo, icon: Icons.add_link),
         MenuAct('Install from a file…', _installFile, icon: Icons.file_open_outlined),
@@ -130,8 +139,45 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         builder: (context, _) {
           final pal = Palette(context), text = Theme.of(context).textTheme;
           final list = ext.installed.values.toList()..sort((a, b) => _name(a).toLowerCase().compareTo(_name(b).toLowerCase()));
-          final pending = [for (final u in updates ?? const <ExtensionUpdate>[]) if (ext.installed[u.installed.id]?.version == u.installed.version) u];
+          final pending = {for (final u in ext.pending) u.installed.id: u};
+          final problems = [
+            for (final e in ext.checkFailed.entries) '${e.key}: ${e.value}',
+            for (final e in ext.updateFailed.entries) "Couldn't update ${e.key}: ${e.value}",
+          ];
+          final last = ext.lastChecked;
+          final updatesSection = Section(
+            title: 'Updates',
+            children: [
+              FieldRow(
+                title: ext.checking
+                    ? 'Checking the repos…'
+                    : pending.isNotEmpty
+                        ? '${pending.length} update${pending.length == 1 ? '' : 's'}'
+                        : last == null
+                            ? 'Not checked yet'
+                            : 'Everything is up to date',
+                help: ext.repos.isEmpty
+                    ? 'Add a repo to get updates'
+                    : last == null
+                        ? 'Hon checks the repos you added'
+                        : 'Checked ${timeAgo(last)}',
+                small: true,
+                control: ext.checking
+                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                    : pending.isNotEmpty
+                        ? FilledButton(onPressed: updating.isEmpty ? _updateAll : null, child: const Text('Update all'))
+                        : OutlinedButton(onPressed: ext.repos.isEmpty ? null : () => ext.checkUpdates(manual: true), child: const Text('Check now')),
+              ),
+              if (problems.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                  child: Text(problems.join('\n'), style: text.bodySmall?.copyWith(color: pal.s.error)),
+                ),
+              OptTile(options.firstWhere((o) => o.key == 'ext.updates')),
+            ],
+          );
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (pending.isNotEmpty) updatesSection,
             Section(
               title: 'Installed',
               trailing: MenuButton(Icons.add, 'Add extensions', _addMenu, label: 'Add'),
@@ -146,10 +192,14 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                   FieldRow(
                     leading: ExtensionIcon(i.manifest, size: 40),
                     title: _name(i),
-                    help: _summary(i),
+                    help: [_summary(i), if (pending[i.id] case final u?) 'Version ${u.entry.version} is out'].join(' · '),
                     small: true,
                     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(i.id))),
-                    control: const Icon(Icons.chevron_right),
+                    control: switch (pending[i.id]) {
+                      _ when updating.contains(i.id) => const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+                      final u? => FilledButton.tonal(onPressed: () => _update(u), child: const Text('Update')),
+                      null => const Icon(Icons.chevron_right),
+                    },
                   ),
                 if (list.isNotEmpty)
                   FieldRow(
@@ -162,36 +212,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                   ),
               ],
             ),
-            Section(
-              title: 'Updates',
-              children: [
-                FieldRow(
-                  title: pending.isEmpty ? (updates == null ? 'Not checked yet' : 'Everything is up to date') : '${pending.length} update${pending.length == 1 ? '' : 's'}',
-                  help: 'Hon checks the repos you added',
-                  small: true,
-                  control: checking
-                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                      : OutlinedButton(onPressed: ext.repos.isEmpty ? null : _check, child: const Text('Check now')),
-                ),
-                if (updateError.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-                    child: Text(updateError, style: text.bodySmall?.copyWith(color: pal.s.error)),
-                  ),
-                for (final u in pending)
-                  FieldRow(
-                    title: '${_name(u.installed)}  ${u.installed.version} → ${u.entry.version}',
-                    small: true,
-                    leading: ExtensionIcon(u.entry.entry['icon'] != null ? u.entry.entry : u.installed.manifest, size: 32),
-                    control: FilledButton.tonal(
-                        onPressed: () => _guard(() async {
-                              await ext.update(u);
-                              setState(() => updates!.remove(u));
-                            }),
-                        child: const Text('Update')),
-                  ),
-              ],
-            ),
+            if (pending.isEmpty) updatesSection,
             Section(
               title: 'Repos',
               help: 'Where extensions come from. Anyone can publish one',
@@ -222,6 +243,48 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         },
       );
 }
+
+/// Its own section when it's in the navigation, else Settings › Extensions.
+void openExtensions() => app.settings.nav.contains('extensions') ? nav.go('extensions') : openSettings('Extensions');
+
+/// Once for each set of updates: what was installed automatically, or what's waiting.
+class ExtensionUpdateNotices {
+  final BuildContext Function() context;
+  ExtensionUpdateNotices(this.context);
+  final _told = <String>{};
+
+  void call() {
+    final ext = app.extensions;
+    String? message;
+    var label = 'See';
+    VoidCallback action = openExtensions;
+    if (ext.justUpdated.isNotEmpty) {
+      final names = ext.justUpdated;
+      ext.justUpdated = [];
+      message = 'Updated ${names.length <= 3 ? _and(names) : '${names.length} extensions'}';
+    } else if (ext.updateMode == 'notify' && !ext.checking) {
+      final p = ext.pending;
+      final key = [for (final u in p) '${u.installed.id}@${u.entry.version}'].join(',');
+      if (p.isEmpty || !_told.add(key)) return;
+      message = p.length == 1 ? '${p.single.entry.name} ${p.single.entry.version} is out' : '${p.length} extension updates';
+      label = p.length == 1 ? 'Update' : 'Update all';
+      action = ext.updateAll;
+    }
+    final c = context();
+    if (message == null || !c.mounted) return;
+    ScaffoldMessenger.maybeOf(c)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 6),
+        persist: false,
+        action: SnackBarAction(label: label, onPressed: action),
+      ));
+  }
+}
+
+String _and(List<String> names) =>
+    names.length == 1 ? names.single : '${names.take(names.length - 1).join(', ')} and ${names.last}';
 
 String _name(Installed i) => '${i.manifest['name'] ?? i.id}';
 
@@ -286,6 +349,19 @@ class _Header extends StatelessWidget {
           ],
           const SizedBox(height: 16),
           Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final u in app.extensions.pending)
+              if (u.installed.id == i.id)
+                FilledButton.icon(
+                  onPressed: () async {
+                    try {
+                      await app.extensions.update(u);
+                    } on Exception catch (e) {
+                      if (context.mounted) toast(context, '$e');
+                    }
+                  },
+                  icon: const Icon(Icons.system_update_alt, size: 18),
+                  label: Text('Update to ${u.entry.version}'),
+                ),
             if (running != null && err == null)
               FilledButton.icon(
                 onPressed: () => searchFor(FeedTab('', i.id, SearchQuery())),

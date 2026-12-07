@@ -238,6 +238,12 @@ const options = <Opt>[
       help: 'Automatic loads stop here until you scroll, to save site requests'),
   Opt('net.proxy', 'Network', 'HTTP proxy', SType.text, '', help: 'host:port. Empty = system environment'),
   Opt('net.ua', 'Network', 'User-Agent', SType.text, 'Hon/0.1'),
+  Opt('ext.updates', 'Extensions', 'Extension updates', SType.choice, 'auto', choices: {
+    'auto': 'Install automatically',
+    'notify': 'Only tell me',
+    'off': "Don't check",
+  }, help: 'Hon looks at the repos you added when it starts and every few hours. Only the repo list is fetched; '
+      'nothing about you is sent'),
   Opt('ext.ua', 'Network', 'User-Agent for extensions', SType.text, '',
       help: "What extensions tell sites they are. Empty = a common browser's, which most sites expect"),
   Opt('ext.browserCheck', 'Network', 'Pass browser checks', SType.toggle, true,

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -98,6 +99,83 @@ void main() {
       await start(t, size, layout: 'touch', style: style);
       await openExtension(t);
       await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final (name, size, layout, style) in const [
+    ('desktop 1400', Size(1400, 860), 'desktop', 'auto'),
+    ('desktop 640', Size(640, 700), 'desktop', 'auto'),
+    ('phone', Size(390, 844), 'touch', 'material'),
+    ('iPhone', Size(390, 844), 'touch', 'ios'),
+    ('tablet', Size(1024, 768), 'touch', 'auto'),
+  ]) {
+    testWidgets('a newer version in a repo is told about and updated from the list ($name)', (t) async {
+      await start(t, size, layout: layout, style: style);
+      app.settings.set('ext.updates', 'notify');
+      await t.runAsync(() async {
+        final repo = Directory('${app.extensions.dir.path}/../repo')..createSync(recursive: true);
+        File('${repo.path}/index.json').writeAsStringSync(jsonEncode({
+          'name': 'Test repo',
+          'extensions': [{'id': 'example.site', 'name': 'Example', 'version': '1.0.0', 'url': 'example.js'}],
+        }));
+        app.extensions.addRepo(await app.extensions.preview(repo.uri.toString()));
+        File('${repo.path}/example.js').writeAsStringSync(code.replaceFirst("version: '1.0.0'", "version: '1.1.0'"));
+        File('${repo.path}/index.json').writeAsStringSync(jsonEncode({
+          'name': 'Test repo',
+          'extensions': [{'id': 'example.site', 'name': 'Example', 'version': '1.1.0', 'url': 'example.js'}],
+        }));
+      });
+      await t.pumpWidget(const ReaderApp());
+      await t.pump();
+      await t.runAsync(() => app.extensions.checkUpdates());
+      await t.pump();
+      expect(find.text('Example 1.1.0 is out'), findsOneWidget, reason: 'the notice');
+      expect(sectionBadge('extensions'), '1');
+
+      openSettings('Extensions');
+      await t.pumpAndSettle();
+      expect(find.text('1 update'), findsOneWidget);
+      expect(find.text('Update all'), findsOneWidget);
+      expect(find.textContaining('Version 1.1.0 is out'), findsOneWidget);
+      await t.ensureVisible(find.widgetWithText(FilledButton, 'Update'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Update'));
+      for (var i = 0; i < 50 && app.extensions.installed['example.site']!.version != '1.1.0'; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      }
+      await t.pumpAndSettle();
+      expect(app.extensions.installed['example.site']!.version, '1.1.0');
+      expect(app.extensions.installed['example.site']!.repo, app.extensions.repos.single.url);
+      expect(find.text('Everything is up to date'), findsOneWidget);
+      expect(sectionBadge('extensions'), '');
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+      // Past the start-up check (just checked: it does nothing) and the extension's idle timer.
+      await t.pump(const Duration(minutes: 3));
+    });
+  }
+
+  for (final style in ['material', 'ios']) {
+    testWidgets('a choice shows its value where a control goes, not as a link under the title ($style)', (t) async {
+      await start(t, const Size(390, 844), layout: 'touch', style: style);
+      await t.pumpWidget(const ReaderApp());
+      await t.pump();
+      openSettings('Extensions');
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Extension updates'));
+      await t.pumpAndSettle();
+      final title = t.getRect(find.text('Extension updates')), value = t.getRect(find.text('Install automatically'));
+      expect(value.left, greaterThan(title.right), reason: 'beside the title');
+      expect(value.top, lessThan(title.bottom), reason: 'on the same line');
+      final color = t.widget<Text>(find.text('Install automatically')).style?.color;
+      expect(color, isNot(Theme.of(t.element(find.text('Extension updates'))).colorScheme.primary));
+      await t.tap(find.text('Install automatically'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Only tell me').last);
+      await t.pumpAndSettle();
+      expect(app.settings.s('ext.updates'), 'notify');
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(minutes: 3));
     });
   }
 

@@ -7,6 +7,14 @@ import '../core/app.dart';
 import '../core/library.dart';
 import 'desktop.dart';
 
+String timeAgo(DateTime t) {
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 1) return 'just now';
+  if (d.inHours < 1) return '${d.inMinutes} min ago';
+  if (d.inDays < 1) return '${d.inHours} h ago';
+  return d.inDays == 1 ? 'yesterday' : '${d.inDays} days ago';
+}
+
 /// Fetched through the app's own client (proxy, cookies, disk cache).
 class AppImage extends ImageProvider<AppImage> {
   final String key;

@@ -625,6 +625,73 @@ var extension = {
       expect(m.installed['example.site']!.version, '1.1.0');
     });
 
+    Directory repoAt(String version) {
+      final repoDir = Directory('${dir.path}/repo')..createSync(recursive: true);
+      final code = extensionCode(version: version);
+      File('${repoDir.path}/example.js').writeAsStringSync(code);
+      File('${repoDir.path}/index.json').writeAsStringSync(jsonEncode({
+        'name': 'Test repo',
+        'extensions': [
+          {'id': 'example.site', 'name': 'Example', 'version': version, 'url': 'example.js', 'sha256': sha256.convert(utf8.encode(code)).toString()},
+        ],
+      }));
+      return repoDir;
+    }
+
+    test('one installed from a file updates from a repo that has it, and comes from that repo after', () async {
+      final m = manager();
+      await m.installCode(extensionCode(version: '1.0.0'));
+      final repoDir = repoAt('1.0.0');
+      m.addRepo(await m.preview(repoDir.uri.toString()));
+      expect(await m.updates(), isEmpty, reason: 'same version');
+      repoAt('1.2.0');
+      final ups = await m.updates();
+      expect(ups.single.entry.version, '1.2.0');
+      await m.update(ups.single);
+      expect(m.installed['example.site']!.version, '1.2.0');
+      expect(m.installed['example.site']!.repo, m.repos.single.url);
+    });
+
+    test('checks on their own: installs by default, or only tells, or never looks; at most every few hours', () async {
+      final m = manager();
+      await m.installCode(extensionCode(version: '1.0.0'));
+      m.addRepo(await m.preview(repoAt('1.0.0').uri.toString()));
+      repoAt('1.1.0');
+      var told = 0;
+      m.addListener(() => told++);
+
+      await m.checkIfDue();
+      expect(m.installed['example.site']!.version, '1.1.0', reason: 'installed automatically');
+      expect(m.justUpdated, ['Example']);
+      expect(m.pending, isEmpty);
+      expect(told, greaterThan(0));
+      final checked = m.lastChecked!;
+
+      repoAt('1.2.0');
+      await m.checkIfDue();
+      expect(m.lastChecked, checked, reason: 'checked a moment ago');
+      expect(m.installed['example.site']!.version, '1.1.0');
+
+      settings.set('ext.updates', 'notify');
+      await m.checkIfDue(every: Duration.zero);
+      expect(m.installed['example.site']!.version, '1.1.0', reason: 'only told');
+      expect(m.pending.single.entry.version, '1.2.0');
+      await m.updateAll();
+      expect(m.installed['example.site']!.version, '1.2.0');
+      expect(m.pending, isEmpty);
+
+      settings.set('ext.updates', 'off');
+      repoAt('1.3.0');
+      await m.checkIfDue(every: Duration.zero);
+      expect(m.pending, isEmpty);
+
+      // When it last looked survives a restart.
+      await m.file.flush();
+      final again = manager();
+      await again.load();
+      expect(again.lastChecked, isNotNull);
+    });
+
     test('development: loads from a file and reloads on save', () async {
       final f = File('${dir.path}/dev.js')..writeAsStringSync(extensionCode());
       final m = manager();
