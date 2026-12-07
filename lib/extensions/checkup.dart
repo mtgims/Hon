@@ -215,7 +215,7 @@ Future<Checkup> checkSource(ExtensionSource s,
     for (final g in first.take(3)) {
       if (cancelled?.call() ?? false) break;
       final words = searchWords(g.title);
-      if (words.isEmpty) continue;
+      if (words.isEmpty || tried.any((t) => t.startsWith('"$words"'))) continue;
       final r = await s.search(SearchQuery(text: words));
       if (r.items.any((x) => x.id == g.id)) {
         st.detail = '"$words": ${r.items.length}';
