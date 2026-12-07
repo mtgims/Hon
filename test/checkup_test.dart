@@ -11,6 +11,7 @@ import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/extensions/protocol.dart';
 import 'package:hon/ui/checkup_screen.dart';
 import 'package:image/image.dart' as img;
+import 'package:material_ui/material_ui.dart';
 
 late HttpServer server;
 late String base;
@@ -155,6 +156,45 @@ void main() {
     expect(searchWords('[Only tags]'), 'Only tags');
     expect(searchWords('One Piece'), 'One Piece');
   });
+
+  test('a report link opens a filled-in issue on GitHub or GitLab, the support page otherwise', () {
+    final gh = reportLink(Uri.parse('https://github.com/someone/exts'), 'Series 2.1.0 fails', 'fail Listing');
+    expect(gh.toString(), startsWith('https://github.com/someone/exts/issues/new?'));
+    expect(gh.queryParameters, {'title': 'Series 2.1.0 fails', 'body': 'fail Listing'});
+    final gl = reportLink(Uri.parse('https://gitlab.com/someone/exts/-/tree/main'), 't', 'b');
+    expect(gl.path, '/someone/exts/-/issues/new');
+    expect(gl.queryParameters['issue[description]'], 'b');
+    expect(reportLink(Uri.parse('https://example.org/help'), 't', 'b').toString(), 'https://example.org/help');
+    expect(reportLink(Uri.parse('https://github.com/a/b'), 't', 'x' * 9000).queryParameters['body']!.length, lessThan(6010));
+  });
+
+  for (final support in [true, false]) {
+    testWidgets('a failing extension offers Report a problem only when it says where (${support ? 'with' : 'without'})', (t) async {
+      final d = Directory.systemTemp.createTempSync('hon-checkup');
+      addTearDown(() => d.deleteSync(recursive: true));
+      await t.runAsync(() async {
+        app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+        await app.extensions.installCode('''
+var extension = {
+  manifest: { id: 'test.down', name: 'Down', version: '1.0.0', api: 1,
+    ${support ? "support: 'https://github.com/someone/exts'," : ''} },
+  async search() { throw host.error('site', 'The site is down.'); },
+  async item(id) { return { id: id, title: '' }; },
+  async page() { return ''; },
+};
+''');
+      });
+      await t.pumpWidget(MaterialApp(home: CheckupScreen(only: const ['test.down'])));
+      for (var i = 0; i < 20 && find.textContaining('The site is down').evaluate().isEmpty; i++) {
+        await t.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
+        await t.pump();
+      }
+      expect(find.textContaining('The site is down'), findsWidgets);
+      expect(find.text('Report a problem'), support ? findsOneWidget : findsNothing);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(minutes: 3));
+    });
+  }
 
   test('stops between steps when asked', () async {
     var n = 0;
