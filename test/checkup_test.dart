@@ -1,0 +1,192 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:extension_engine/extension_engine.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/core/secrets.dart';
+import 'package:hon/extensions/checkup.dart';
+import 'package:hon/extensions/extension_source.dart';
+import 'package:hon/extensions/protocol.dart';
+import 'package:hon/ui/checkup_screen.dart';
+import 'package:image/image.dart' as img;
+
+late HttpServer server;
+late String base;
+
+// A series site: three titles a page, two pages; title 1 has three chapters of four pages.
+Future<void> serve(HttpRequest r) async {
+  final res = r.response..headers.contentType = ContentType.json;
+  final q = r.uri.queryParameters;
+  switch (r.uri.path) {
+    case '/list':
+      final page = int.parse(q['page'] ?? '1');
+      res.write(jsonEncode({
+        'items': [for (var i = 1; i <= 3; i++) {'id': '${page * 10 + i - 10}', 'title': 'Moon River ${page * 10 + i - 10}'}],
+        'more': page < 2,
+        'q': q['q'],
+      }));
+    case '/img':
+      if (q['ref'] != null && r.headers.value('referer') != 'https://series.test/') {
+        res.statusCode = 403;
+        break;
+      }
+      res
+        ..headers.contentType = ContentType('image', 'png')
+        ..add(png);
+    case '/blocked':
+      res
+        ..statusCode = 403
+        ..headers.set('cf-mitigated', 'challenge');
+  }
+  await res.close();
+}
+
+String code({bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false}) => '''
+var extension = {
+  manifest: {
+    id: 'test.series', name: 'Series', version: '2.1.0', api: 1, fetchHosts: ['127.0.0.1'],
+    links: [{ match: '^https://series\\\\.test/t/(\\\\d+)', id: '\$1' }],
+    feeds: [{ key: 'hot', label: 'Hot' }],
+    capabilities: ['suggest'],
+    ${referer ? "images: [{ host: '127.0.0.1', headers: { Referer: 'https://series.test/' } }]," : ''}
+    filters: [{ key: 'done', type: 'toggle', label: 'Finished only' }],
+  },
+  async search(query, cursor) {
+    if ($login) throw host.error('login', 'Sign in first');
+    var j = await (await host.fetch('$base$path', { query: { page: cursor || 1, q: query.text } })).json();
+    return { items: j.items.map(function (i) {
+      return { id: i.id, title: i.title, kind: 'series', thumb: '$base/img?c=' + i.id };
+    }), next: j.more ? (cursor || 1) + 1 : null };
+  },
+  async item(id) {
+    var ch = [1, 2, 3].map(function (n) { return { id: 'c' + n, title: '', number: n, pages: 4 }; });
+    if ($reversed) ch.reverse();
+    return { id: id, title: 'Moon River ' + id, kind: 'series', tags: ['genre:drama'],
+      url: 'https://series.test/${brokenLink ? 'x' : 't'}/' + id, thumb: '$base/img?c=' + id, chapters: ch };
+  },
+  async page(req) { return '$base/img?p=' + req.chapter + '-' + req.index${referer ? " + '&ref=1'" : ''}; },
+  async suggest(text) { return [{ tag: 'genre:' + text + 'ma' }]; },
+  tests: {
+    async 'lists something'() { if (!(await this.search({ text: '', include: [], exclude: [], sort: '', feed: '', filters: {} })).items.length) throw new Error('empty'); },
+  },
+};
+''';
+
+final png = Uint8List.fromList(img.encodePng(img.Image(width: 2, height: 3)));
+
+Future<Uint8List> pictures(Uri u) async => png;
+
+Future<ExtensionSource> source(String c) async {
+  final manifest = checkHonManifest(await Extension.readManifest(c));
+  final s = ExtensionSource(Extension(code: c, manifest: manifest, cache: ExtensionCache()));
+  addTearDown(s.ext.dispose);
+  return s;
+}
+
+Map<String, String> statuses(Checkup c) => {for (final s in c.steps) s.name: s.status.name};
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // The binding answers every HttpClient request with 400; this test talks to a real server.
+  HttpOverrides.global = null;
+  setUpAll(() async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    base = 'http://127.0.0.1:${server.port}';
+    server.listen(serve);
+  });
+  tearDownAll(() => server.close(force: true));
+
+  test('a healthy extension passes every check, with times', () async {
+    final heard = <int>[];
+    final c = await checkSource(await source(code()), fetch: pictures, onChange: (c) => heard.add(c.steps.length));
+    expect(statuses(c), {
+      'Listing': 'pass',
+      'Feeds': 'pass',
+      'Covers': 'pass',
+      'Search': 'pass',
+      'Title page': 'pass',
+      'Link': 'pass',
+      'Pages': 'pass',
+      'Suggestions': 'pass',
+      'Filters': 'pass',
+      'Self-tests': 'pass',
+    });
+    expect(c.status, CheckStatus.pass);
+    expect(c.done, isTrue);
+    expect(c.steps.firstWhere((s) => s.name == 'Title page').detail, 'Moon River 1: 3 chapters');
+    expect(heard, isNotEmpty);
+    final json = jsonDecode(jsonEncode(c.toJson())) as Map;
+    expect(json['version'], '2.1.0');
+    expect((json['steps'] as List).first, containsPair('ms', isA<int>()));
+    expect(checkupText([c], hon: '1.0.0', platform: 'linux'), contains('Series 2.1.0: pass'));
+  });
+
+  test("pictures this device can't decode, a link it doesn't read back, chapters out of order", () async {
+    final c = await checkSource(await source(code(reversed: true, brokenLink: true)),
+        fetch: (u) async => u.queryParameters.containsKey('p') ? Uint8List.fromList([0, 0, 0, 0x1c, ...'ftypavif'.codeUnits, ...List.filled(40, 0)]) : png);
+    final s = statuses(c);
+    expect(s['Pages'], 'fail');
+    expect(c.steps.firstWhere((x) => x.name == 'Pages').detail, contains('AVIF'));
+    expect(s['Link'], 'fail');
+    expect(s['Title page'], 'warn');
+    expect(s['Covers'], 'pass');
+    expect(c.status, CheckStatus.fail);
+  });
+
+  test('a browser check the site asks for is blocked, not a broken extension', () async {
+    final c = await checkSource(await source(code(path: '/blocked')), fetch: pictures);
+    expect(statuses(c)['Listing'], 'blocked');
+    expect(statuses(c)['Covers'], 'skipped');
+    expect(c.status, CheckStatus.blocked);
+  });
+
+  test('a site that needs an account is blocked too, and says so', () async {
+    final c = await checkSource(await source(code(login: true)), fetch: pictures);
+    expect(c.status, CheckStatus.blocked);
+    expect(c.needsSignIn, isTrue);
+    expect(c.toJson()['steps'], contains(containsPair('code', 'login')));
+  });
+
+  test('searches by plain words from the title', () {
+    expect(searchWords('[ErikShizuku] Linka [83 Ink] (Blue Archive)'), 'Linka');
+    expect(searchWords('(C105) [Circle] Moon River: Part 2 [English]'), 'Moon River Part');
+    expect(searchWords('[Only tags]'), 'Only tags');
+    expect(searchWords('One Piece'), 'One Piece');
+  });
+
+  test('stops between steps when asked', () async {
+    var n = 0;
+    final c = await checkSource(await source(code()), fetch: pictures, cancelled: () => ++n > 2);
+    expect(c.steps.where((s) => s.status != CheckStatus.skipped).length, lessThan(4));
+  });
+
+  test('a request file runs the checkup unattended: installed extensions, or files beside it untouched', () async {
+    final d = await Directory.systemTemp.createTemp('hon-checkup');
+    addTearDown(() => d.delete(recursive: true));
+    app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+    await app.extensions.installCode(code());
+
+    await File('${d.path}/checkup-request.json').writeAsString('{}');
+    await runCheckupRequest(d);
+    expect(File('${d.path}/checkup-request.json').existsSync(), isFalse);
+    final report = jsonDecode(File('${d.path}/checkup-report.json').readAsStringSync()) as Map;
+    expect(report['checkups'], [containsPair('status', 'pass')]);
+    expect(File('${d.path}/checkup-report.txt').readAsStringSync(), contains('Series 2.1.0: pass'));
+
+    // A newer build of it, tried without replacing the installed one.
+    // Its pages need the Referer it asks for, which the installed one doesn't know about.
+    await File('${d.path}/next.js')
+        .writeAsString(code(brokenLink: true, referer: true).replaceFirst("version: '2.1.0'", "version: '2.2.0'"));
+    await File('${d.path}/checkup-request.json').writeAsString('{"files": ["next.js", "missing.js"]}');
+    await runCheckupRequest(d);
+    final next = jsonDecode(File('${d.path}/checkup-report.json').readAsStringSync()) as Map;
+    expect(next['checkups'], [allOf(containsPair('version', '2.2.0'), containsPair('status', 'fail'))]);
+    final steps = ((next['checkups'] as List).single as Map)['steps'] as List;
+    expect(steps, contains(allOf(containsPair('name', 'Pages'), containsPair('status', 'pass'))));
+    expect(next['problems'], [startsWith('missing.js')]);
+    expect(app.net.authHeaders(Uri.parse('$base/img?ref=1')), isNot(contains('Referer')), reason: 'trial over');
+    expect(app.extensions.installed['test.series']!.version, '2.1.0');
+  });
+}

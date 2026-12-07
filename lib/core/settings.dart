@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'blacklist.dart';
@@ -313,6 +314,9 @@ class Settings extends ChangeNotifier with Generation {
   final JsonFile? _file;
   Map<String, dynamic> _v = {};
   Settings([this._file]);
+
+  /// Where settings.json lives; null in memory.
+  File? get file => _file?.file;
 
   Future<void> load() async {
     final j = await _file?.read();

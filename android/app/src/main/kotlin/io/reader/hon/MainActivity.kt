@@ -19,6 +19,7 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var updates: MethodChannel? = null
+    private var checkup: MethodChannel? = null
     private var inFront = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -37,6 +38,9 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        // `adb shell am start -n io.reader.hon/.MainActivity --ez checkup true`: run the checkup
+        // asked for in Android/data/io.reader.hon/files (lib/ui/checkup_screen.dart).
+        checkup = MethodChannel(messenger, "hon/checkup")
         // Self-update, see lib/core/updates.dart (AndroidTarget).
         updates = MethodChannel(messenger, "hon/update").apply {
             setMethodCallHandler { call, result ->
@@ -84,6 +88,11 @@ class MainActivity : FlutterActivity() {
         } else {
             registerReceiver(installStatus, filter)
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("checkup", false)) checkup?.invokeMethod("run", null)
     }
 
     override fun onDestroy() {

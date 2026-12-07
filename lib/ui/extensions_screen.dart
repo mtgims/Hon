@@ -12,6 +12,7 @@ import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
 import '../extensions/protocol.dart';
 import '../sources/source.dart';
+import 'checkup_screen.dart';
 import 'desktop.dart';
 import 'extension_look.dart';
 import 'shell.dart';
@@ -149,6 +150,15 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                     small: true,
                     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(i.id))),
                     control: const Icon(Icons.chevron_right),
+                  ),
+                if (list.isNotEmpty)
+                  FieldRow(
+                    title: 'Check all',
+                    help: 'Tries every extension against its site on this device: lists, search, covers, pages, filters and its own tests',
+                    small: true,
+                    control: OutlinedButton(
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CheckupScreen())),
+                        child: const Text('Check')),
                   ),
               ],
             ),
@@ -380,9 +390,6 @@ class ExtensionPage extends StatefulWidget {
 }
 
 class _ExtensionPageState extends State<ExtensionPage> {
-  List<SelfTestResult>? results;
-  bool testing = false;
-
   Extensions get ext => app.extensions;
 
   @override
@@ -752,41 +759,13 @@ class _ExtensionPageState extends State<ExtensionPage> {
 
   Widget _tests(ExtensionSource src) => Section(title: 'Check', children: [
         FieldRow(
-          title: 'Self-tests',
-          help: results == null
-              ? 'Tries the site the way the extension expects it to work. Uses the network'
-              : results!.isEmpty
-                  ? 'This extension has no self-tests'
-                  : '${results!.where((r) => r.passed).length} of ${results!.length} passed',
+          title: 'Checkup',
+          help: 'Tries the site on this device the way Hon uses it, then the extension\'s own tests. Uses the network',
           small: true,
-          control: testing
-              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-              : OutlinedButton(
-                  onPressed: () async {
-                    setState(() => testing = true);
-                    List<SelfTestResult> r;
-                    try {
-                      r = await src.ext.selfTest();
-                    } on ExtensionException catch (e) {
-                      r = [SelfTestResult('Start', e, Duration.zero)];
-                    }
-                    if (mounted) {
-                      setState(() {
-                        testing = false;
-                        results = r;
-                      });
-                    }
-                  },
-                  child: const Text('Run')),
+          control: OutlinedButton(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CheckupScreen(only: [src.id]))),
+              child: const Text('Check')),
         ),
-        for (final r in results ?? const <SelfTestResult>[])
-          ListTile(
-            dense: true,
-            leading: Icon(r.passed ? Icons.check_circle_outline : Icons.error_outline,
-                color: r.passed ? Colors.green : Theme.of(context).colorScheme.error),
-            title: Text(r.name),
-            subtitle: Text(r.passed ? '${r.took.inMilliseconds} ms' : r.error!.message),
-          ),
       ]);
 }
 

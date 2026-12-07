@@ -30,6 +30,8 @@ var extension = {
     icon: 'data:image/png;base64,iVBORw0KGgo…',
     // The site's home page, for "Open site". Defaults to the first of `hosts`.
     site: 'https://example.com/',
+    // Where problem reports go. A GitHub or GitLab repo gets a filled-in new issue.
+    support: 'https://github.com/you/your-extensions',
     languages: ['en', 'ja'],
 
     // From the engine: settings, rateLimits, hosts, login. See its README.
@@ -268,6 +270,19 @@ Codes Hon acts on:
 - `limit`: the site's rate or quota limit; say when it resets if you know.
 
 Anything else is shown as is.
+
+## Checkup
+
+Hon checks every extension the same way (Settings › Extensions › ⋯ › Check all, or Check on an
+extension's page): the first two pages of the plain listing, each feed, covers, a search for a
+listed title, its title page with chapters in reading order, its link read back, the first and
+last page of its first chapter decoded on this device, a search with each filter set, tag
+suggestions, then the extension's own `tests`. Each step is timed. A browser check that wasn't
+passed counts as blocked, not failed. With `support` set, a failed checkup offers to report it
+there with the results attached; no cookies or keys go into a report.
+
+So keep the plain listing (an empty `SearchQuery`) and the first chapter cheap and stable, and
+put what only your site does in `tests`.
 
 ## Manners
 

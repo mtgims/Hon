@@ -57,6 +57,12 @@ class ExtensionSource extends Source {
           if (f is Map && (f['login'] != true || signedIn)) '${f['key']}': '${f['label']}',
       };
 
+  /// Feeds that list the account's own things, shown only when signed in.
+  Set<String> get accountFeeds => {
+        for (final f in (manifest['feeds'] as List?) ?? const [])
+          if (f is Map && f['login'] == true) '${f['key']}',
+      };
+
   @override
   Map<String, String> get sorts => {
         for (final s in (manifest['sorts'] as List?) ?? const [])

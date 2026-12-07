@@ -115,6 +115,8 @@ declare namespace Hon {
     icon?: string;
     /** The site's home page, for "Open site". Defaults to the first of `hosts`. */
     site?: string;
+    /** Where problem reports go (https). A GitHub or GitLab repo gets a filled-in new issue. */
+    support?: string;
     languages?: string[];
     links?: Array<{ match: string; id: string }>;
     sorts?: Array<{ key: string; label: string }>;

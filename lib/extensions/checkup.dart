@@ -1,0 +1,319 @@
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:extension_engine/extension_engine.dart';
+
+import '../core/query.dart';
+import '../sources/source.dart';
+import 'extension_source.dart';
+
+/// The same checks for every extension: lists, covers, search, a series, its link, pages that
+/// decode on this device, filters, suggestions and the extension's own tests. A browser check
+/// that wasn't passed, or a site that needs an account, is [CheckStatus.blocked]: it says
+/// nothing about the extension.
+enum CheckStatus { pass, warn, fail, blocked, skipped }
+
+class CheckStep {
+  final String name;
+  CheckStatus status = CheckStatus.skipped;
+  String detail = '';
+  Duration took = Duration.zero;
+
+  /// `browserCheck` or `login` when blocked.
+  String? code;
+  String? _warning;
+  CheckStep(this.name);
+
+  /// Passes with a remark: the step goes on and keeps what it found.
+  void warn(String message) => _warning ??= message;
+
+  Map<String, Object?> toJson() =>
+      {'name': name, 'status': status.name, 'detail': detail, 'ms': took.inMilliseconds, if (code != null) 'code': code};
+}
+
+class Checkup {
+  final String source, name, version;
+  final DateTime started = DateTime.now();
+  final steps = <CheckStep>[];
+  Duration took = Duration.zero;
+  bool done = false;
+  Checkup(this.source, this.name, this.version);
+
+  bool get needsSignIn => steps.any((s) => s.code == 'login');
+
+  /// The worst step, ignoring skipped ones.
+  CheckStatus get status {
+    var worst = CheckStatus.pass;
+    for (final s in steps) {
+      if (s.status == CheckStatus.skipped) continue;
+      if (_rank[s.status]! > _rank[worst]!) worst = s.status;
+    }
+    return worst;
+  }
+
+  static const _rank = {CheckStatus.pass: 0, CheckStatus.warn: 1, CheckStatus.blocked: 2, CheckStatus.fail: 3, CheckStatus.skipped: -1};
+
+  Map<String, Object?> toJson() => {
+        'source': source,
+        'name': name,
+        'version': version,
+        'status': status.name,
+        'started': started.toUtc().toIso8601String(),
+        'ms': took.inMilliseconds,
+        'steps': [for (final s in steps) s.toJson()],
+      };
+}
+
+class _Skip implements Exception {
+  final String message;
+  _Skip(this.message);
+}
+
+/// Downloads [url] the way the app does for an image, through the extension's [Source.fixPage].
+typedef ImageFetch = Future<Uint8List> Function(Uri url);
+
+Future<void> _decodes(Uint8List bytes, String what) async {
+  final ui.Codec codec;
+  try {
+    codec = await ui.instantiateImageCodec(bytes);
+  } on Exception {
+    throw Exception("$what doesn't decode on this device (${_kind(bytes)}, ${bytes.length} bytes)");
+  }
+  try {
+    (await codec.getNextFrame()).image.dispose();
+  } finally {
+    codec.dispose();
+  }
+}
+
+String _kind(Uint8List b) {
+  bool at(int i, List<int> sig) => b.length >= i + sig.length && [for (var k = 0; k < sig.length; k++) b[i + k]].join() == sig.join();
+  if (at(0, [0xff, 0xd8])) return 'JPEG';
+  if (at(0, [0x89, 0x50, 0x4e, 0x47])) return 'PNG';
+  if (at(0, [0x47, 0x49, 0x46])) return 'GIF';
+  if (at(8, [0x57, 0x45, 0x42, 0x50])) return 'WebP';
+  if (at(4, [0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66])) return 'AVIF';
+  if (at(0, [0xff, 0x0a]) || at(4, [0x4a, 0x58, 0x4c, 0x20])) return 'JPEG XL';
+  if (at(0, [0x3c])) return 'HTML, not an image';
+  return 'unknown format';
+}
+
+/// A few plain words from [title] a site's search should find it by: no [circle] or (event)
+/// tags, which some sites search as tags or not at all.
+String searchWords(String title) {
+  final plain = title.replaceAll(RegExp(r'[\[(\{【][^\])\}】]*[\])\}】]'), ' ');
+  final words = (plain.trim().isEmpty ? title : plain)
+      .split(RegExp(r'\s+'))
+      .map((w) => w.replaceAll(RegExp(r'^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$', unicode: true), ''))
+      .where((w) => w.length > 1);
+  return words.take(3).join(' ');
+}
+
+void _blockedOr(CheckStep st, String? code, String message) {
+  final blocked = code == 'browserCheck' || code == 'login';
+  st
+    ..status = blocked ? CheckStatus.blocked : CheckStatus.fail
+    ..code = blocked ? code : null
+    ..detail = message;
+}
+
+/// Runs every check on [s]. [onChange] hears after each step; [cancelled] stops between steps.
+Future<Checkup> checkSource(ExtensionSource s,
+    {required ImageFetch fetch, void Function(Checkup)? onChange, bool Function()? cancelled}) async {
+  final c = Checkup(s.id, s.name, '${s.ext.manifest['version'] ?? ''}');
+  final clock = Stopwatch()..start();
+
+  Future<T?> step<T>(String name, Future<T> Function(CheckStep) run) async {
+    final st = CheckStep(name);
+    c.steps.add(st);
+    if (cancelled?.call() ?? false) {
+      st.detail = 'stopped';
+      return null;
+    }
+    final sw = Stopwatch()..start();
+    T? out;
+    try {
+      out = await run(st);
+      st.status = st._warning == null ? CheckStatus.pass : CheckStatus.warn;
+      if (st._warning != null) st.detail = st._warning!;
+    } on _Skip catch (e) {
+      st.detail = e.message;
+    } on SourceException catch (e) {
+      _blockedOr(st, e.code, e.message);
+    } on ExtensionException catch (e) {
+      _blockedOr(st, e.code, e.message);
+    } catch (e) {
+      st
+        ..status = CheckStatus.fail
+        ..detail = '$e'.replaceFirst('Exception: ', '');
+    }
+    st.took = sw.elapsed;
+    onChange?.call(c);
+    return out;
+  }
+
+  final first = await step('Listing', (st) async {
+    final p1 = await s.search(SearchQuery());
+    if (p1.items.isEmpty) throw Exception('the first page is empty');
+    st.detail = '${p1.items.length} on the first page';
+    if (p1.next != null) {
+      final p2 = await s.search(SearchQuery(), cursor: p1.next);
+      if (p2.items.isEmpty) {
+        st.warn('${st.detail}; the second page is empty');
+      } else if (p2.items.first.id == p1.items.first.id) {
+        st.warn('${st.detail}; the second page repeats the first');
+      } else {
+        st.detail += ', ${p2.items.length} on the second';
+      }
+    }
+    return p1.items;
+  });
+
+  await step('Feeds', (st) async {
+    if (s.feeds.isEmpty) throw _Skip('none');
+    final bad = <String>[], mine = <String>[];
+    for (final MapEntry(:key, :value) in s.feeds.entries) {
+      if (cancelled?.call() ?? false) break;
+      try {
+        if ((await s.search(SearchQuery(feed: key))).items.isEmpty) {
+          // An account's own list (watched, followed) can just be empty.
+          (s.accountFeeds.contains(key) ? mine : bad).add('$value: empty');
+        }
+      } on SourceException catch (e) {
+        if (e.needsCheck || e.code == 'login') rethrow;
+        bad.add('$value: ${e.message}');
+      }
+    }
+    if (bad.isNotEmpty) throw Exception(bad.join('; '));
+    st.detail = '${s.feeds.length} lists';
+    if (mine.isNotEmpty) st.warn('${st.detail}; ${mine.join('; ')}');
+  });
+
+  await step('Covers', (st) async {
+    if (first == null) throw _Skip('no listing');
+    final withCover = first.where((g) => g.thumb.isNotEmpty).take(3).toList();
+    if (withCover.isEmpty) throw Exception('no item has a cover');
+    final bad = <String>[];
+    for (final g in withCover) {
+      try {
+        await _decodes(await fetch(Uri.parse(g.thumb)), 'cover');
+      } catch (e) {
+        bad.add('${g.title}: ${'$e'.replaceFirst('Exception: ', '')}');
+      }
+    }
+    if (bad.length == withCover.length) throw Exception(bad.first);
+    st.detail = '${withCover.length} decoded';
+    if (bad.isNotEmpty) st.warn(bad.join('; '));
+  });
+
+  await step('Search', (st) async {
+    if (first == null) throw _Skip('no listing');
+    final words = searchWords(first.first.title);
+    if (words.isEmpty) throw _Skip('no title to search for');
+    final r = await s.search(SearchQuery(text: words));
+    if (r.items.isEmpty) throw Exception('"$words" found nothing');
+    st.detail = '"$words": ${r.items.length}';
+    if (!r.items.any((g) => g.id == first.first.id)) st.warn('${st.detail}, without the title it came from');
+  });
+
+  final series = await step('Title page', (st) async {
+    if (first == null) throw _Skip('no listing');
+    final g = await s.detail(first.first);
+    if (g.title.isEmpty) throw Exception('no title');
+    if (g.isSeries) {
+      if (g.chapters.isEmpty) throw Exception('${g.title}: no chapters');
+      st.detail = '${g.title}: ${g.chapters.length} chapters';
+      final n = [for (final ch in g.chapters) if (ch.number != null) ch.number!];
+      for (var i = 1; i < n.length; i++) {
+        if (n[i] < n[i - 1]) {
+          st.warn('${st.detail}, not in reading order (${n[i - 1]} before ${n[i]})');
+          break;
+        }
+      }
+    } else {
+      st.detail = '${g.title}: ${g.pages} pages';
+    }
+    return g;
+  });
+
+  await step('Link', (st) async {
+    if (series == null) throw _Skip('no title page');
+    final url = s.webUrl(series).toString();
+    if (url.isEmpty) return st.warn('the title page gives no link');
+    final back = s.parseLink(url);
+    if (back == null) throw Exception("its own link isn't recognised: $url");
+    if (back.id != series.id) throw Exception('$url reads as ${back.id}, not ${series.id}');
+  });
+
+  await step('Pages', (st) async {
+    if (series == null) throw _Skip('no title page');
+    final g = series.isSeries ? await s.chapter(series, series.chapters.first.id) : series;
+    if (g.pages <= 0) throw Exception('${g.chapter.isEmpty ? g.title : 'chapter ${g.chapter}'}: no pages');
+    for (final i in {0, g.pages - 1}) {
+      await _decodes(await fetch(await s.pageUrl(g, i)), 'page ${i + 1}');
+    }
+    st.detail = '${g.pages} pages, first and last decoded';
+  });
+
+  await step('Suggestions', (st) async {
+    final tag = series?.tags.where((t) => t.name.length >= 3).firstOrNull;
+    if (tag == null) throw _Skip('no tag to type');
+    final r = await s.suggest(tag.name.substring(0, 3));
+    st.detail = r.isEmpty ? 'none offered' : '${r.length} for "${tag.name.substring(0, 3)}"';
+  });
+
+  await step('Filters', (st) async {
+    final fs = s.filters.take(12).toList();
+    if (fs.isEmpty) throw _Skip('none');
+    final bad = <String>[];
+    for (final f in fs) {
+      if (cancelled?.call() ?? false) break;
+      final v = switch (f.type) {
+        'toggle' => !(f.fallback == true),
+        'select' => f.options.map((o) => o.value).where((o) => o != f.fallback).firstOrNull,
+        'multiselect' => f.options.isEmpty ? null : [f.options.first.value],
+        _ => null,
+      };
+      if (v == null) continue;
+      try {
+        await s.search(SearchQuery(filters: {f.key: v}));
+      } on SourceException catch (e) {
+        if (e.needsCheck || e.code == 'login') rethrow;
+        bad.add('${f.label}: ${e.message}');
+      }
+    }
+    if (bad.isNotEmpty) throw Exception(bad.join('; '));
+    st.detail = '${fs.length} tried';
+  });
+
+  await step('Self-tests', (st) async {
+    final r = await s.ext.selfTest();
+    if (r.isEmpty) throw _Skip('none');
+    final failed = [for (final t in r) if (!t.passed) '${t.name}: ${t.error?.message}'];
+    for (final code in ['login', 'browserCheck']) {
+      if (r.any((t) => t.error?.code == code)) throw SourceException(failed.join('; '), code: code);
+    }
+    if (failed.isNotEmpty) throw Exception(failed.join('; '));
+    st.detail = '${r.length} passed';
+  });
+
+  c
+    ..took = clock.elapsed
+    ..done = true;
+  onChange?.call(c);
+  return c;
+}
+
+/// Readable text of a run, for a report or an issue.
+String checkupText(List<Checkup> runs, {required String hon, required String platform}) {
+  final b = StringBuffer('Hon $hon on $platform, ${DateTime.now().toUtc().toIso8601String()}\n');
+  for (final c in runs) {
+    b.writeln('\n${c.name} ${c.version}: ${c.status.name} (${(c.took.inMilliseconds / 1000).toStringAsFixed(1)} s)');
+    for (final s in c.steps) {
+      b.writeln('  ${s.status.name.padRight(7)} ${s.name}${s.detail.isEmpty ? '' : ': ${s.detail}'}'
+          '${s.status == CheckStatus.skipped ? '' : ' (${s.took.inMilliseconds} ms)'}');
+    }
+  }
+  return b.toString();
+}

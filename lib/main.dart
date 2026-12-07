@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:async';
 import 'dart:ui' show AppExitResponse, PointerDeviceKind;
 
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'core/app.dart';
+import 'ui/checkup_screen.dart';
 import 'ui/desktop.dart';
 import 'ui/shell.dart';
 import 'ui/web_login.dart';
@@ -264,6 +266,11 @@ class _ReaderAppState extends State<ReaderApp> {
       }
       return browserRun(run, cookie: cookie);
     };
+    // Automated checkups (tool/device_checkup.sh in the extensions repo): at start, and when the
+    // Android activity is started with `--ez checkup true`. Neither waits for a frame, so it runs
+    // with the screen off too.
+    const MethodChannel('hon/checkup').setMethodCallHandler((_) => _checkup());
+    unawaited(_checkup());
     _life = AppLifecycleListener(
       onHide: () => app.flush(),
       onExitRequested: () async {
@@ -271,6 +278,12 @@ class _ReaderAppState extends State<ReaderApp> {
         return AppExitResponse.exit;
       },
     );
+  }
+
+  Future<void> _checkup() async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    final dir = await checkupDir();
+    if (dir != null) await runCheckupRequest(dir);
   }
 
   @override

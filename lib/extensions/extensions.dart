@@ -188,23 +188,32 @@ class Extensions extends ChangeNotifier {
       errors[i.id] = e.message;
       return;
     }
-    final id = i.id;
-    final ext = Extension(
+    sources[i.id] = ExtensionSource(_build(i.id, i.manifest, package, i.settings))
+      ..append = i.append
+      ..defaultFilters = i.filters;
+  }
+
+  /// [package] as a source wired like an installed one (network, cookies, checks, the user's
+  /// settings for it), without installing it. [persist] off keeps cookies and storage in memory.
+  Extension _build(String id, Map<String, Object?> manifest, ExtensionPackage package, Map<String, Object?> values,
+      {bool persist = true}) {
+    final name = manifest['name'] as String? ?? id;
+    return Extension(
       code: package.code,
       files: package.files,
-      manifest: i.manifest,
+      manifest: manifest,
       cache: cache,
-      storage: storage,
-      settings: i.settings,
+      storage: persist ? storage : MemoryStorage(),
+      settings: values,
       secrets: {
-        for (final k in Extension.secretKeysOf(i.manifest))
+        for (final k in Extension.secretKeysOf(manifest))
           if (secrets['ext.$id.secret.$k'].isNotEmpty) k: secrets['ext.$id.secret.$k'],
       },
       cookies: _cookies(id),
       net: net,
-      onCookies: (jar) => _keepCookies(id, jar),
+      onCookies: persist ? (jar) => _keepCookies(id, jar) : null,
       agents: _agents(id),
-      onAgents: (a) => unawaited(secrets.set('ext.$id.agents', a.isEmpty ? '' : jsonEncode(a))),
+      onAgents: persist ? (a) => unawaited(secrets.set('ext.$id.agents', a.isEmpty ? '' : jsonEncode(a))) : null,
       onBrowserCheck: (url, cookies) async {
         if (!settings.b('ext.browserCheck')) {
           throw StateError('${url.host} asks to check the browser first${cookies.isEmpty ? ' (Cloudflare)' : ''}. '
@@ -217,7 +226,7 @@ class Extensions extends ChangeNotifier {
         }
         final asked = _showCheck.remove(id);
         _checkNeeded(id, url.host);
-        final got = await pass(i.manifest['name'] as String? ?? id, url, cookies, show: asked != null && asked.isAfter(DateTime.now()));
+        final got = await pass(name, url, cookies, show: asked != null && asked.isAfter(DateTime.now()));
         if (got != null) checkPassed(id, url.host);
         return got;
       },
@@ -231,10 +240,29 @@ class Extensions extends ChangeNotifier {
       },
       onLog: kDebugMode ? (line) => debugPrint('[$id] $line') : null,
     );
-    sources[id] = ExtensionSource(ext)
-      ..append = i.append
-      ..defaultFilters = i.filters;
   }
+
+  /// A `.js` or `.honx` to try out (a checkup of code not released yet): with the installed
+  /// copy's settings and cookies when there is one, nothing saved. Dispose its `ext` after.
+  Future<ExtensionSource> trial(Uint8List bytes) async {
+    final package = ExtensionPackage.fromBytes(bytes);
+    final manifest = checkHonManifest(await package.readManifest());
+    final id = manifest['id'] as String;
+    final i = installed[id];
+    final s = ExtensionSource(_build(id, manifest, package, i?.settings ?? const {}, persist: false))
+      ..append = i?.append ?? ''
+      ..defaultFilters = i?.filters ?? const {};
+    // Until [endTrial], images load with its headers instead of the installed copy's.
+    _trials[id] = s;
+    return s;
+  }
+
+  Future<void> endTrial(ExtensionSource s) async {
+    if (_trials[s.id] == s) _trials.remove(s.id);
+    await s.ext.dispose();
+  }
+
+  final _trials = <String, ExtensionSource>{};
 
   Map<String, String> _agents(String id) {
     final raw = secrets['ext.$id.agents'];
@@ -482,7 +510,7 @@ class Extensions extends ChangeNotifier {
   /// For requests the app makes itself: each extension's image headers and cookies.
   Map<String, String> headersFor(Uri u) {
     final out = <String, String>{};
-    for (final s in running) {
+    for (final s in {for (final s in running) s.id: s, ..._trials}.values) {
       for (final e in s.headersFor(u).entries) {
         out[e.key] = e.key == 'cookie' && out['cookie'] != null ? '${out['cookie']}; ${e.value}' : e.value;
       }

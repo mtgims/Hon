@@ -1,0 +1,255 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../core/app.dart';
+import '../extensions/checkup.dart';
+import '../extensions/extension_source.dart';
+import '../extensions/protocol.dart';
+import 'about_screen.dart';
+import 'blacklist_screen.dart' show exportText;
+import 'desktop.dart';
+import 'feed.dart' show openCheckButton;
+import 'widgets.dart';
+
+/// An image as the reader gets it: through Hon's network (the extension's headers and cookies),
+/// then the extension's [ExtensionSource.fixPage].
+Future<Uint8List> appFetch(ExtensionSource s, Uri u) async {
+  final r = await app.net.get(u);
+  if (r.status >= 400 || r.bytes.isEmpty) throw Exception('HTTP ${r.status} for $u');
+  return s.fixPage(u, r.bytes);
+}
+
+String platformName() {
+  final v = Platform.operatingSystemVersion;
+  return '${Platform.operatingSystem} ${v.length > 60 ? v.substring(0, 60) : v}';
+}
+
+/// Checks [sources] one after another. Kept apart from the screen so a run asked for from a
+/// file (see [runCheckupRequest]) works the same.
+class CheckupRun extends ChangeNotifier {
+  final List<ExtensionSource> sources;
+  final results = <String, Checkup>{};
+  bool running = false, _stop = false;
+  CheckupRun(this.sources);
+
+  Future<void> start({Iterable<String>? only}) async {
+    if (running) return;
+    running = true;
+    _stop = false;
+    final list = [for (final s in sources) if (only == null || only.contains(s.id)) s];
+    for (final s in list) {
+      results.remove(s.id);
+    }
+    notifyListeners();
+    for (final s in list) {
+      if (_stop) break;
+      await checkSource(s, fetch: (u) => appFetch(s, u), cancelled: () => _stop, onChange: (c) {
+        results[s.id] = c;
+        notifyListeners();
+      });
+    }
+    running = false;
+    notifyListeners();
+  }
+
+  void stop() => _stop = true;
+
+  Future<String> text() async => checkupText([for (final s in sources) ?results[s.id]],
+      hon: (await AppInfo.get()).version, platform: platformName());
+
+  Future<Map<String, Object?>> json() async => {
+        'hon': (await AppInfo.get()).version,
+        'platform': platformName(),
+        'checkups': [for (final s in sources) if (results[s.id] case final c?) c.toJson()],
+      };
+}
+
+/// Every installed extension's checkup, or only [only]'s.
+class CheckupScreen extends StatefulWidget {
+  final List<String>? only;
+  const CheckupScreen({super.key, this.only});
+  @override
+  State<CheckupScreen> createState() => _CheckupScreenState();
+}
+
+class _CheckupScreenState extends State<CheckupScreen> {
+  late final run = CheckupRun([
+    for (final s in app.sources.values)
+      if (s is ExtensionSource && (widget.only == null || widget.only!.contains(s.id))) s,
+  ]);
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(run.start());
+  }
+
+  @override
+  void dispose() {
+    run
+      ..stop()
+      ..dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final stamp = DateTime.now().toIso8601String().substring(0, 16).replaceAll(':', '-');
+    final path = await exportText('hon-checkup-$stamp.txt', await run.text());
+    if (path != null && mounted) toast(context, 'Saved to $path');
+  }
+
+  Future<void> _report(ExtensionSource s, Checkup c) async {
+    final support = supportOf(s.ext.manifest);
+    if (support == null) return;
+    final info = await AppInfo.get();
+    final body = '<!-- What were you doing, and what happened? -->\n\n\n'
+        '```\n${checkupText([c], hon: info.version, platform: platformName())}```\n';
+    final link = reportLink(support, '${c.name} ${c.version}: ${_failed(c)}', body);
+    await Clipboard.setData(ClipboardData(text: body));
+    await launchUrl(link, mode: LaunchMode.externalApplication);
+  }
+
+  String _failed(Checkup c) =>
+      [for (final s in c.steps) if (s.status == CheckStatus.fail || s.status == CheckStatus.warn) s.name.toLowerCase()].join(', ');
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: run,
+        builder: (context, _) {
+          final desk = isDesktop(context);
+          final done = run.results.values.where((c) => c.done).length;
+          return Pane(
+            title: widget.only?.length == 1 ? 'Check ${run.sources.firstOrNull?.name ?? ''}' : 'Check extensions',
+            subtitle: run.running ? 'Checking ${done + 1} of ${run.sources.length}' : '$done checked',
+            onBack: () => Navigator.of(context).maybePop(),
+            actions: [
+              run.running
+                  ? BarAction(Icons.stop_circle_outlined, 'Stop', run.stop)
+                  : BarAction(Icons.refresh, 'Check again', () => run.start()),
+              BarAction(Icons.copy, 'Copy results', () async {
+                await Clipboard.setData(ClipboardData(text: await run.text()));
+                if (context.mounted) toast(context, 'Copied');
+              }),
+              BarAction(Icons.save_alt, 'Save results', _save),
+            ],
+            body: ListView(
+              padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)),
+              children: [
+                if (run.sources.isEmpty) const Section(children: [FieldRow(title: 'No extensions installed', control: SizedBox())]),
+                for (final s in run.sources) _source(s, run.results[s.id]),
+              ],
+            ),
+          );
+        },
+      );
+
+  Widget _source(ExtensionSource s, Checkup? c) {
+    final support = supportOf(s.ext.manifest);
+    return Section(
+      title: '${s.name} ${s.ext.manifest['version'] ?? ''}',
+      trailing: c == null ? null : _Mark(c.done ? c.status : null),
+      children: [
+        if (c == null) const FieldRow(title: 'Waiting', small: true, control: SizedBox()),
+        for (final st in c?.steps ?? const <CheckStep>[])
+          FieldRow(
+            leading: _Mark(st.status),
+            title: st.name,
+            help: [if (st.detail.isNotEmpty) st.detail, if (st.status != CheckStatus.skipped) '${st.took.inMilliseconds} ms'].join(' · '),
+            small: true,
+            control: const SizedBox(),
+          ),
+        if (c != null && c.done && c.status == CheckStatus.blocked && c.needsSignIn)
+          const FieldRow(title: 'Sign in on the extension\'s page to check it', small: true, control: SizedBox()),
+        if (c != null && c.done && c.status == CheckStatus.blocked && !c.needsSignIn)
+          FieldRow(
+            title: 'The site wants its browser check passed',
+            small: true,
+            control: openCheckButton(s.id, () => run.start(only: [s.id])),
+          ),
+        if (c != null && c.done && (c.status == CheckStatus.fail || c.status == CheckStatus.warn) && support != null)
+          FieldRow(
+            title: 'Tell the author',
+            help: 'Opens a new report at ${support.host} with these results. Nothing else is sent',
+            small: true,
+            control: OutlinedButton(onPressed: () => _report(s, c), child: const Text('Report a problem')),
+          ),
+      ],
+    );
+  }
+}
+
+class _Mark extends StatelessWidget {
+  final CheckStatus? status;
+  const _Mark(this.status);
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final (icon, color, label) = switch (status) {
+      null => (Icons.hourglass_empty, cs.outline, 'Running'),
+      CheckStatus.pass => (Icons.check_circle_outline, Colors.green, 'Passed'),
+      CheckStatus.warn => (Icons.warning_amber_rounded, Colors.orange, 'Passed with remarks'),
+      CheckStatus.fail => (Icons.error_outline, cs.error, 'Failed'),
+      CheckStatus.blocked => (Icons.shield_outlined, cs.outline, 'Blocked by a browser check'),
+      CheckStatus.skipped => (Icons.remove, cs.outline, 'Skipped'),
+    };
+    return Tooltip(message: label, child: Icon(icon, color: color, size: 22));
+  }
+}
+
+/// `checkup-request.json` in the folder Hon looks in for automated runs: every installed
+/// extension, or the `.js`/`.honx` files it lists beside it (tried without installing them).
+/// Writes `checkup-report.json` and `.txt` there, then removes the request.
+Future<void> runCheckupRequest(Directory dir) async {
+  final req = File('${dir.path}/checkup-request.json');
+  if (_requested || !await req.exists()) return;
+  _requested = true;
+  try {
+    await _runRequest(dir, req);
+  } finally {
+    _requested = false;
+  }
+}
+
+bool _requested = false;
+
+/// Android: the app's folder under Android/data, which adb can write to. Elsewhere: beside
+/// settings.json.
+Future<Directory?> checkupDir() async =>
+    Platform.isAndroid ? await getExternalStorageDirectory() : app.settings.file?.parent;
+
+Future<void> _runRequest(Directory dir, File req) async {
+  Object? body;
+  try {
+    body = jsonDecode(await req.readAsString());
+  } on FormatException {
+    body = null;
+  }
+  await req.delete();
+  final files = body is Map && body['files'] is List ? [for (final f in body['files'] as List) '$f'] : const <String>[];
+  final trials = <ExtensionSource>[];
+  final problems = <String>[];
+  for (final f in files) {
+    try {
+      trials.add(await app.extensions.trial(await File('${dir.path}/$f').readAsBytes()));
+    } catch (e) {
+      problems.add('$f: $e');
+    }
+  }
+  final run = CheckupRun(files.isEmpty ? [for (final s in app.sources.values) if (s is ExtensionSource) s] : trials);
+  try {
+    await run.start();
+    final json = await run.json()..['problems'] = problems;
+    await File('${dir.path}/checkup-report.json').writeAsString(const JsonEncoder.withIndent(' ').convert(json));
+    await File('${dir.path}/checkup-report.txt').writeAsString([await run.text(), ...problems].join('\n'));
+  } finally {
+    for (final t in trials) {
+      await app.extensions.endTrial(t);
+    }
+  }
+}

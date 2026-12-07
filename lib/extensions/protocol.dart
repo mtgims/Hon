@@ -59,7 +59,27 @@ Map<String, Object?> checkHonManifest(Map<String, Object?> m) {
     bad('manifest.icon must be a data: link to a PNG, JPEG or WebP image of at most ${maxIconBytes ~/ 1024} KB');
   }
   if (m['site'] != null && siteOf(m) == null) bad('manifest.site must be an https link');
+  if (m['support'] != null && supportOf(m) == null) bad('manifest.support must be an https link');
   return m;
+}
+
+/// Where the author takes problem reports, from `support`.
+Uri? supportOf(Map<String, Object?> m) {
+  final u = m['support'] is String ? Uri.tryParse(m['support'] as String) : null;
+  return u != null && u.isScheme('https') && u.host.isNotEmpty ? u : null;
+}
+
+/// A new issue on [support] with [title] and [body] filled in, when it's a GitHub or GitLab
+/// repo or issues page; [support] itself otherwise. Bodies are cut to what fits in a link.
+Uri reportLink(Uri support, String title, String body) {
+  final seg = [...support.pathSegments.where((x) => x.isNotEmpty)];
+  final forge = support.host == 'github.com' ? 'github' : (support.host == 'gitlab.com' ? 'gitlab' : null);
+  if (forge == null || seg.length < 2) return support;
+  if (body.length > 6000) body = '${body.substring(0, 6000)}\n…';
+  final repo = seg.take(2).join('/');
+  return forge == 'github'
+      ? Uri.https('github.com', '/$repo/issues/new', {'title': title, 'body': body})
+      : Uri.https('gitlab.com', '/$repo/-/issues/new', {'issue[title]': title, 'issue[description]': body});
 }
 
 const maxIconBytes = 64 * 1024;
