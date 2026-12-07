@@ -209,12 +209,24 @@ Future<Checkup> checkSource(ExtensionSource s,
 
   await step('Search', (st) async {
     if (first == null) throw _Skip('no listing');
-    final words = searchWords(first.first.title);
-    if (words.isEmpty) throw _Skip('no title to search for');
-    final r = await s.search(SearchQuery(text: words));
-    if (r.items.isEmpty) throw Exception('"$words" found nothing');
-    st.detail = '"$words": ${r.items.length}';
-    if (!r.items.any((g) => g.id == first.first.id)) st.warn('${st.detail}, without the title it came from');
+    // One title can be one a site's search doesn't match (mixed scripts, odd words): it fails
+    // only when none of three is found.
+    final tried = <String>[];
+    for (final g in first.take(3)) {
+      if (cancelled?.call() ?? false) break;
+      final words = searchWords(g.title);
+      if (words.isEmpty) continue;
+      final r = await s.search(SearchQuery(text: words));
+      if (r.items.any((x) => x.id == g.id)) {
+        st.detail = '"$words": ${r.items.length}';
+        if (tried.isNotEmpty) st.warn('${st.detail}; ${tried.join('; ')}');
+        return;
+      }
+      tried.add(r.items.isEmpty ? '"$words" found nothing' : '"$words": ${r.items.length}, without the title it came from');
+    }
+    if (tried.isEmpty) throw _Skip('no title to search for');
+    if (tried.every((t) => t.endsWith('found nothing'))) throw Exception(tried.join('; '));
+    st.warn(tried.join('; '));
   });
 
   final series = await step('Title page', (st) async {

@@ -21,10 +21,12 @@ Future<void> serve(HttpRequest r) async {
   final res = r.response..headers.contentType = ContentType.json;
   final q = r.uri.queryParameters;
   switch (r.uri.path) {
-    case '/list':
+    case '/list' || '/picky' || '/blind':
       final page = int.parse(q['page'] ?? '1');
+      // With a search, /picky never finds title 1 and /blind finds nothing.
+      final skip = (q['q'] ?? '').isEmpty ? 0 : (r.uri.path == '/picky' ? 1 : (r.uri.path == '/blind' ? 3 : 0));
       res.write(jsonEncode({
-        'items': [for (var i = 1; i <= 3; i++) {'id': '${page * 10 + i - 10}', 'title': 'Moon River ${page * 10 + i - 10}'}],
+        'items': [for (var i = 1 + skip; i <= 3; i++) {'id': '${page * 10 + i - 10}', 'title': 'Moon River ${page * 10 + i - 10}'}],
         'more': page < 2,
         'q': q['q'],
       }));
@@ -148,6 +150,13 @@ void main() {
     expect(c.status, CheckStatus.blocked);
     expect(c.needsSignIn, isTrue);
     expect(c.toJson()['steps'], contains(containsPair('code', 'login')));
+  });
+
+  test("search fails only when none of three titles is found", () async {
+    final picky = await checkSource(await source(code(path: '/picky')), fetch: pictures);
+    expect(picky.steps.firstWhere((x) => x.name == 'Search').status, CheckStatus.warn);
+    final blind = await checkSource(await source(code(path: '/blind')), fetch: pictures);
+    expect(blind.steps.firstWhere((x) => x.name == 'Search').status, CheckStatus.fail);
   });
 
   test('searches by plain words from the title', () {
