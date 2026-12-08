@@ -351,7 +351,7 @@ String languageName(String code) {
     'id': 'Indonesian', 'vi': 'Vietnamese', 'th': 'Thai', 'ar': 'Arabic', 'uk': 'Ukrainian', 'nl': 'Dutch',
     'hi': 'Hindi', 'ms': 'Malay', 'fil': 'Filipino', 'tl': 'Tagalog', 'he': 'Hebrew', 'fa': 'Persian',
   };
-  const regions = {'br': 'Brazil', 'pt': 'Portugal', '419': 'Latin America', 'mx': 'Mexico', 'hk': 'Hong Kong', 'tw': 'Taiwan', 'cn': 'China'};
+  const regions = {'br': 'Brazil', 'pt': 'Portugal', '419': 'Latin America', 'mx': 'Mexico', 'hk': 'Hong Kong', 'tw': 'Taiwan', 'cn': 'China', 'hant': 'Traditional', 'hans': 'Simplified'};
   final parts = code.toLowerCase().split(RegExp('[-_]'));
   final name = names[parts.first];
   if (name == null) return code;

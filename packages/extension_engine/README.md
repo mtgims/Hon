@@ -312,7 +312,7 @@ dart run extension_engine:repo check https://you.github.io/extensions/
 
 Run these from this package's folder (`dart pub get` first) until it is published.
 `build` reads every `.js` and `.honx` file under the folder, checks its manifest, and writes `index.json`
-(with each file's SHA-256, and its manifest's `name`, `description` and `icon` so an
+(with each file's SHA-256, and its manifest's `name`, `description`, `icon` and `languages` so an
 app can list the repo before installing) and `index.json.sig`. An OpenSSL Ed25519 key works too
 (`openssl genpkey -algorithm ed25519`).
 

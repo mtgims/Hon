@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:extension_engine/extension_engine.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -13,11 +14,13 @@ import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
 import '../extensions/protocol.dart';
 import '../sources/source.dart';
+import 'browse.dart' show languageName;
 import 'checkup_screen.dart';
 import 'desktop.dart';
 import 'extension_look.dart';
 import 'settings_screen.dart';
 import 'shell.dart';
+import 'tokens.dart';
 import 'web_login.dart';
 import 'widgets.dart';
 
@@ -50,7 +53,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(ext.checkIfDue(every: const Duration(minutes: 10)));
+    // A check tells listeners at once, and this runs while the page is being built.
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(ext.checkIfDue(every: const Duration(minutes: 10))));
   }
 
   Future<void> _update(ExtensionUpdate u) => _guard(() async {
@@ -133,6 +137,26 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         MenuAct('Load for development…', _loadDev, icon: Icons.code),
       ];
 
+  /// Uninstall them all, or all in one language.
+  List<MenuAct> _manyMenu(List<Installed> list) {
+    final by = <String, List<String>>{};
+    for (final i in list) {
+      for (final l in [...?(i.manifest['languages'] as List?)]) {
+        (by['$l'.toLowerCase()] ??= []).add(i.id);
+      }
+    }
+    final langs = by.keys.toList()..sort((a, b) => languageName(a).compareTo(languageName(b)));
+    return [
+      for (final r in ext.repos) MenuAct('Install more from ${r.name}', () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))), icon: Icons.inventory_2_outlined),
+      if (ext.repos.isNotEmpty) const MenuAct.divider(),
+      MenuAct('Uninstall all ${list.length}…', () => uninstallMany(context, [for (final i in list) i.id]), icon: Icons.delete_outline, danger: true),
+      if (langs.length > 1) ...[
+        const MenuAct.header('Uninstall all in'),
+        for (final l in langs) MenuAct('${languageName(l)} (${by[l]!.length})…', () => uninstallMany(context, by[l]!), danger: true),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: ext,
@@ -181,7 +205,10 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
             if (pending.isNotEmpty) updatesSection,
             Section(
               title: 'Installed',
-              trailing: MenuButton(Icons.add, 'Add extensions', _addMenu, label: 'Add'),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                MenuButton(Icons.add, 'Add extensions', _addMenu, label: 'Add'),
+                if (list.length > 1) MenuButton(Icons.more_horiz, 'More', () => _manyMenu(list)),
+              ]),
               children: [
                 if (list.isEmpty)
                   FieldRow(
@@ -221,23 +248,19 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
               children: [
                 if (ext.repos.isEmpty) const FieldRow(title: 'No repos', help: 'Add one from a link its author gives', control: SizedBox()),
                 for (final r in ext.repos)
-                  FieldRow(
-                    title: r.name,
-                    help: '${r.url}\n${r.keys.isEmpty ? 'Not signed' : 'Signed, key ${r.keys.map(keyFingerprint).join(', ')}'}',
-                    small: true,
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))),
-                    control: Row(mainAxisSize: MainAxisSize.min, children: [
-                      MenuButton(Icons.more_vert, 'More', () => [
-                            MenuAct('Remove repo', () async {
-                              if (await confirm(context, 'Remove ${r.name}?',
-                                  'Extensions installed from it stay, but won\'t get updates.', ok: 'Remove', danger: true)) {
-                                ext.removeRepo(r.url);
-                              }
-                            }, icon: Icons.delete_outline, danger: true),
-                          ]),
-                      const Icon(Icons.chevron_right),
-                    ]),
-                  ),
+                  if ([for (final i in list) if (i.repo == r.url) i] case final from)
+                    FieldRow(
+                      leading: RepoIcons([for (final i in from) i.manifest]),
+                      title: r.name,
+                      help: [repoPlace(r.url), from.isEmpty ? 'Nothing installed' : '${from.length} installed'].join(' · '),
+                      small: true,
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))),
+                      control: Row(mainAxisSize: MainAxisSize.min, children: [
+                        _Trust(signed: r.keys.isNotEmpty),
+                        const SizedBox(width: 8),
+                        const Icon(Icons.chevron_right),
+                      ]),
+                    ),
               ],
             ),
           ]);
@@ -382,6 +405,130 @@ class _Header extends StatelessWidget {
   }
 }
 
+/// Where a repo lives, short enough for a row: a GitHub repo for its raw files, else the host.
+String repoPlace(String url) {
+  final u = Uri.tryParse(url);
+  if (u == null) return url;
+  if (u.scheme == 'file') return 'On this device';
+  final s = u.pathSegments.where((p) => p.isNotEmpty).toList();
+  if (u.host == 'raw.githubusercontent.com' && s.length >= 2) return 'github.com/${s[0]}/${s[1]}';
+  if (const {'github.com', 'gitlab.com', 'codeberg.org'}.contains(u.host) && s.length >= 2) return '${u.host}/${s[0]}/${s[1]}';
+  if (u.host.endsWith('.github.io') && s.isNotEmpty && s.first != 'index.json') return '${u.host}/${s.first}';
+  return u.host;
+}
+
+/// Up to four of a repo's extension icons in one tile, like a folder of apps.
+class RepoIcons extends StatelessWidget {
+  final List<Map<String, Object?>> manifests;
+  final double size;
+  const RepoIcons(this.manifests, {super.key, this.size = 40});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), shown = manifests.take(4).toList();
+    final pad = size * .1, gap = size * .06, cell = (size - 2 * pad - gap) / 2;
+    return ExcludeSemantics(
+      child: Container(
+        width: size,
+        height: size,
+        padding: EdgeInsets.all(pad),
+        decoration: BoxDecoration(color: p.raised, borderRadius: BorderRadius.circular(size * .22)),
+        child: shown.isEmpty
+            ? Icon(Icons.inventory_2_outlined, size: size * .5, color: p.muted)
+            : Wrap(spacing: gap, runSpacing: gap, children: [for (final m in shown) ExtensionIcon(m, size: cell)]),
+      ),
+    );
+  }
+}
+
+/// Whether a repo is signed, at a glance.
+class _Trust extends StatelessWidget {
+  final bool signed;
+  const _Trust({required this.signed});
+  @override
+  Widget build(BuildContext context) => Tooltip(
+        message: signed ? 'Signed' : 'Not signed',
+        child: Icon(signed ? Icons.verified_user_outlined : Icons.gpp_maybe_outlined,
+            size: 20, color: signed ? StatusColors.ok(context) : StatusColors.warn(context), semanticLabel: signed ? 'Signed' : 'Not signed'),
+      );
+}
+
+/// A repo's page: its extensions' icons, where it is, whether it's signed, and what to do with it.
+class _RepoHeader extends StatelessWidget {
+  final Repo r;
+  final String url;
+  const _RepoHeader(this.r, this.url);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme, ext = app.extensions;
+    final added = ext.repos.where((x) => x.url == r.url.toString()).firstOrNull;
+    final have = r.extensions.where((e) => ext.installed.containsKey(e.id)).length, n = r.extensions.length;
+    final trustColor = r.signed ? StatusColors.ok(context) : StatusColors.warn(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 28),
+      child: LayoutBuilder(builder: (context, box) {
+        final narrow = box.maxWidth < 520;
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            RepoIcons([for (final e in r.extensions) {'id': e.id, 'name': e.name, ...e.entry}], size: narrow ? 56 : 72),
+            SizedBox(width: narrow ? 14 : 18),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(r.name, style: (narrow ? text.titleLarge : text.headlineSmall)?.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(
+                  [repoPlace(url), '$n extension${n == 1 ? '' : 's'}', if (have > 0) '$have installed'].join(' · '),
+                  style: text.bodyMedium?.copyWith(color: p.muted),
+                ),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: 14),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(r.signed ? Icons.verified_user_outlined : Icons.gpp_maybe_outlined, size: 18, color: trustColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: r.signed
+                  ? Text.rich(TextSpan(children: [
+                      TextSpan(text: 'Signed', style: TextStyle(color: trustColor, fontWeight: FontWeight.w600)),
+                      TextSpan(text: ' · key ${r.keys.map(keyFingerprint).join(', ')}', style: TextStyle(color: p.muted)),
+                    ]), style: text.bodyMedium)
+                  : Text('Not signed: whoever runs the site that hosts it can change the code you run',
+                      style: text.bodyMedium?.copyWith(color: trustColor)),
+            ),
+          ]),
+          const SizedBox(height: 16),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            OutlinedButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: url));
+                if (context.mounted) toast(context, 'Link copied');
+              },
+              icon: const Icon(Icons.link, size: 18),
+              label: const Text('Copy link'),
+            ),
+            if (added != null)
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                onPressed: () async {
+                  if (!await confirm(context, 'Remove ${added.name}?', 'Extensions installed from it stay, but won’t get updates.',
+                      ok: 'Remove', danger: true)) {
+                    return;
+                  }
+                  ext.removeRepo(added.url);
+                  if (context.mounted) Navigator.of(context).maybePop();
+                },
+                icon: const Icon(Icons.delete_outline, size: 18),
+                label: const Text('Remove repo…'),
+              ),
+          ]),
+        ]);
+      }),
+    );
+  }
+}
+
 class RepoPage extends StatefulWidget {
   final String url;
   const RepoPage(this.url, {super.key});
@@ -389,21 +536,87 @@ class RepoPage extends StatefulWidget {
   State<RepoPage> createState() => _RepoPageState();
 }
 
+/// The languages a repo lists for an extension, else those of the installed copy.
+List<String> entryLanguages(RepoEntry e) {
+  final l = e.entry['languages'] is List ? e.entry['languages'] as List : app.extensions.installed[e.id]?.manifest['languages'];
+  return l is List ? [for (final x in l) '$x'.toLowerCase()] : const [];
+}
+
+/// Asks once for all of them, naming them, then uninstalls each.
+Future<void> uninstallMany(BuildContext context, List<String> ids) async {
+  final ext = app.extensions;
+  final names = [for (final id in ids) '${ext.installed[id]?.manifest['name'] ?? id}'];
+  if (names.isEmpty) return;
+  final one = names.length == 1;
+  if (!await confirm(
+      context,
+      one ? 'Uninstall ${names.single}?' : 'Uninstall ${names.length} extensions?',
+      '${one ? '' : '${_and(names)}.\n\n'}Their sign-ins, passwords and saved data go too. Downloaded galleries stay.',
+      ok: 'Uninstall',
+      danger: true)) {
+    return;
+  }
+  for (final id in ids) {
+    await ext.uninstall(id);
+  }
+  if (context.mounted) toast(context, one ? 'Uninstalled ${names.single}' : 'Uninstalled ${names.length} extensions');
+}
+
+const _shows = {'all': 'All', 'installed': 'Installed', 'missing': 'Not installed', 'updates': 'Updates'};
+
 class _RepoPageState extends State<RepoPage> {
   late Future<Repo> repo = app.extensions.preview(widget.url);
   final busy = <String>{};
 
-  Future<void> _install(Repo r, RepoEntry e) async {
+  /// '' for all, '-' for those that name none.
+  String lang = '';
+  String show = 'all';
+
+  /// While installing several: how far it got, and whether to stop after the current one.
+  ({int done, int of})? bulk;
+  bool stop = false;
+
+  Future<bool> _install(Repo r, RepoEntry e) async {
     setState(() => busy.add(e.id));
     try {
       await app.extensions.install(e, r);
+      return true;
     } on RepoException catch (x) {
-      if (mounted) toast(context, x.message);
+      if (mounted) toast(context, '${e.name}: ${x.message}');
     } on ExtensionException catch (x) {
-      if (mounted) toast(context, x.message);
+      if (mounted) toast(context, '${e.name}: ${x.message}');
     } finally {
       if (mounted) setState(() => busy.remove(e.id));
     }
+    return false;
+  }
+
+  Future<void> _installAll(Repo r, List<RepoEntry> list) async {
+    setState(() {
+      stop = false;
+      bulk = (done: 0, of: list.length);
+    });
+    var ok = 0;
+    for (final (n, e) in list.indexed) {
+      if (stop || !mounted) break;
+      setState(() => bulk = (done: n, of: list.length));
+      if (await _install(r, e)) ok++;
+    }
+    if (!mounted) return;
+    setState(() => bulk = null);
+    toast(context, ok == list.length ? 'Installed $ok' : 'Installed $ok of ${list.length}');
+  }
+
+  bool _shown(RepoEntry e) {
+    final have = app.extensions.installed[e.id], langs = entryLanguages(e);
+    final langOk = lang == '' || (lang == '-' ? langs.isEmpty : langs.contains(lang));
+    return langOk &&
+        switch (show) {
+          'installed' => have != null,
+          'missing' => have == null,
+          'updates' => have != null && compareVersions(e.version, have.version) > 0,
+          _ => true,
+        };
   }
 
   @override
@@ -413,7 +626,6 @@ class _RepoPageState extends State<RepoPage> {
           final r = snap.data, desk = isDesktop(context);
           return Pane(
             title: r?.name ?? 'Repo',
-            subtitle: widget.url,
             onBack: () => Navigator.of(context).maybePop(),
             actions: [BarAction(Icons.refresh, 'Reload', () => setState(() => repo = app.extensions.preview(widget.url)))],
             body: r == null
@@ -423,38 +635,138 @@ class _RepoPageState extends State<RepoPage> {
                         : const CircularProgressIndicator())
                 : ListenableBuilder(
                     listenable: app.extensions,
-                    builder: (context, _) => _Readable(desk: desk, children: [
-                      Section(
-                        help: r.signed ? 'Signed, key ${r.keys.map(keyFingerprint).join(', ')}' : 'Not signed',
-                        children: [
-                          if (r.extensions.isEmpty) const FieldRow(title: 'This repo is empty', control: SizedBox()),
-                          for (final e in r.extensions) _entry(r, e),
-                        ],
-                      ),
-                    ]),
+                    builder: (context, _) {
+                      final shown = r.extensions.where(_shown).toList();
+                      return _Readable(desk: desk, children: [
+                        _RepoHeader(r, widget.url),
+                        _filters(r),
+                        _actions(r, shown),
+                        Section(
+                          children: [
+                            if (r.extensions.isEmpty)
+                              const FieldRow(title: 'This repo is empty', control: SizedBox())
+                            else if (shown.isEmpty)
+                              const FieldRow(title: 'None of its extensions match', help: 'Choose another language or show all', control: SizedBox()),
+                            for (final e in shown) _entry(r, e),
+                          ],
+                        ),
+                      ]);
+                    },
                   ),
           );
         },
       );
 
+  Widget _filters(Repo r) {
+    final count = <String, int>{};
+    var none = 0;
+    for (final e in r.extensions) {
+      final l = entryLanguages(e);
+      if (l.isEmpty) none++;
+      for (final x in l) {
+        count[x] = (count[x] ?? 0) + 1;
+      }
+    }
+    // The languages picked in Browse first.
+    final mine = app.settings.browseLanguages.map((l) => l.toLowerCase()).toSet();
+    final langs = count.keys.toList()
+      ..sort((a, b) => mine.contains(a) != mine.contains(b) ? (mine.contains(a) ? -1 : 1) : languageName(a).compareTo(languageName(b)));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Wrap(spacing: 8, runSpacing: 4, children: [
+        if (langs.isNotEmpty)
+          Builder(
+            builder: (b) => TextButton.icon(
+              icon: const Icon(Icons.translate, size: 18),
+              label: Text(lang == '' ? 'All languages' : lang == '-' ? 'No language given' : languageName(lang)),
+              onPressed: () => showActions(b, [
+                MenuAct.header('Show extensions in'),
+                MenuAct('All languages (${r.extensions.length})', () => setState(() => lang = ''), checked: lang == ''),
+                for (final l in langs) MenuAct('${languageName(l)} (${count[l]})', () => setState(() => lang = l), checked: lang == l),
+                if (none > 0) MenuAct('No language given ($none)', () => setState(() => lang = '-'), checked: lang == '-'),
+              ]),
+            ),
+          ),
+        Builder(
+          builder: (b) => TextButton.icon(
+            icon: const Icon(Icons.filter_list, size: 18),
+            label: Text(_shows[show]!),
+            onPressed: () => showActions(b, [
+              MenuAct.header('Show'),
+              for (final MapEntry(:key, :value) in _shows.entries) MenuAct(value, () => setState(() => show = key), checked: show == key),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  /// Install, update or uninstall everything the filters show.
+  Widget _actions(Repo r, List<RepoEntry> shown) {
+    final ext = app.extensions;
+    final missing = [for (final e in shown) if (!ext.installed.containsKey(e.id)) e];
+    final newer = [
+      for (final e in shown)
+        if (ext.installed[e.id] case final i? when compareVersions(e.version, i.version) > 0) e
+    ];
+    final have = [for (final e in shown) if (ext.installed.containsKey(e.id)) e.id];
+    final b = bulk;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 4, 0, 14),
+      child: b != null
+          ? Row(children: [
+              const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 12),
+              Expanded(child: Text(stop ? 'Stopping after this one…' : 'Installing ${b.done + 1} of ${b.of}…')),
+              TextButton(onPressed: stop ? null : () => setState(() => stop = true), child: const Text('Stop')),
+            ])
+          : Wrap(spacing: 8, runSpacing: 8, children: [
+              if (missing.isNotEmpty)
+                FilledButton.icon(
+                  onPressed: busy.isEmpty ? () => _installAll(r, missing) : null,
+                  icon: const Icon(Icons.download_outlined, size: 18),
+                  label: Text(missing.length == shown.length ? 'Install all ${missing.length}' : 'Install ${missing.length} more'),
+                ),
+              if (newer.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: busy.isEmpty ? () => _installAll(r, newer) : null,
+                  icon: const Icon(Icons.system_update_alt, size: 18),
+                  label: Text('Update ${newer.length}'),
+                ),
+              if (have.isNotEmpty)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+                  onPressed: busy.isEmpty ? () => uninstallMany(context, have) : null,
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: Text(have.length == 1 ? 'Uninstall 1…' : 'Uninstall ${have.length}…'),
+                ),
+            ]),
+    );
+  }
+
   Widget _entry(Repo r, RepoEntry e) {
     final have = app.extensions.installed[e.id];
     final newer = have != null && compareVersions(e.version, have.version) > 0;
+    final langs = entryLanguages(e);
     return FieldRow(
-      title: '${e.name} ${e.version}',
+      title: e.name,
       leading: ExtensionIcon({'id': e.id, 'name': e.name, ...e.entry}, size: 40),
       help: [
-        if (e.description != null) e.description!,
-        if (have != null) newer ? 'Version ${have.version} installed' : 'Installed',
+        e.version,
+        if (have != null) newer ? '${have.version} installed' : 'Installed',
+        if (langs.isNotEmpty) langs.length == 1 ? languageName(langs.single) : '${langs.length} languages',
+        ?e.description,
       ].join(' · '),
+      helpLines: 2,
       small: true,
+      onTap: have == null ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(e.id))),
       control: busy.contains(e.id)
           ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
           : have == null
-              ? FilledButton.tonal(onPressed: () => _install(r, e), child: const Text('Install'))
+              ? FilledButton.tonal(onPressed: bulk == null ? () => _install(r, e) : null, child: const Text('Install'))
               : newer
-                  ? FilledButton.tonal(onPressed: () => _install(r, e), child: const Text('Update'))
-                  : const Icon(Icons.check),
+                  ? FilledButton.tonal(onPressed: bulk == null ? () => _install(r, e) : null, child: const Text('Update'))
+                  : const Icon(Icons.chevron_right),
     );
   }
 }

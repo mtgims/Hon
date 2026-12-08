@@ -144,6 +144,8 @@ Future<int> build(Directory dir, List<int>? seed, String? name) async {
       'name': m['name'],
       'version': m['version'],
       if (m['description'] != null) 'description': m['description'],
+      // So apps can offer a repo's extensions by language before installing any.
+      if (m['languages'] case final List l when l.isNotEmpty) 'languages': l,
       // For listing the repo before anything is installed.
       if (m['icon'] is String) 'icon': m['icon'],
       'url': f.absolute.uri.path.substring(root.path.length),

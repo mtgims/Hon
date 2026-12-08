@@ -148,6 +148,22 @@ void main() {
       expect(app.extensions.installed['example.site']!.version, '1.1.0');
       expect(app.extensions.installed['example.site']!.repo, app.extensions.repos.single.url);
       expect(find.text('Everything is up to date'), findsOneWidget);
+      // The repo: its icons, where it is and what came from it, not its whole address.
+      await t.scrollUntilVisible(find.text('Test repo'), 200, scrollable: find.byType(Scrollable).last);
+      expect(find.text('On this device · 1 installed'), findsOneWidget);
+      expect(find.byTooltip('Not signed'), findsOneWidget);
+      expect(find.textContaining('file:'), findsNothing);
+      await t.pump(const Duration(seconds: 7)); // the update notice covers it on phones
+      await t.pumpAndSettle();
+      await t.tap(find.text('Test repo'));
+      for (var i = 0; i < 20 && find.text('Copy link').evaluate().isEmpty; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump();
+      }
+      expect(find.text('On this device · 1 extension · 1 installed'), findsOneWidget);
+      expect(find.textContaining('Not signed:'), findsOneWidget);
+      expect(find.text('Remove repo…'), findsOneWidget);
+      expect(find.text('1.1.0 · Installed · 2 languages'), findsOneWidget);
       expect(sectionBadge('extensions'), '');
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
@@ -155,6 +171,74 @@ void main() {
       await t.pump(const Duration(minutes: 3));
     });
   }
+
+  testWidgets('a repo page installs and uninstalls everything in one language', (t) async {
+    await start(t, const Size(390, 844), layout: 'touch', style: 'material');
+    late String url;
+    await t.runAsync(() async {
+      await app.extensions.uninstall('example.site');
+      final repo = Directory('${app.extensions.dir.path}/../repo')..createSync(recursive: true);
+      String one(String id, String name, List<String> langs) => code
+          .replaceFirst("id: 'example.site', name: 'Example'", "id: '$id', name: '$name'")
+          .replaceFirst("languages: ['en', 'ja']", 'languages: ${jsonEncode(langs)}');
+      final exts = [('en.site', 'Anglo', ['en']), ('es.site', 'Hispano', ['es']), ('es2.site', 'Ibero', ['es'])];
+      for (final (id, name, langs) in exts) {
+        File('${repo.path}/$id.js').writeAsStringSync(one(id, name, langs));
+      }
+      File('${repo.path}/index.json').writeAsStringSync(jsonEncode({
+        'name': 'Test repo',
+        'extensions': [
+          for (final (id, name, langs) in exts) {'id': id, 'name': name, 'version': '1.0.0', 'url': '$id.js', 'languages': langs}
+        ],
+      }));
+      final r = await app.extensions.preview(repo.uri.toString());
+      app.extensions.addRepo(r);
+      url = r.url.toString();
+    });
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    Navigator.of(t.element(find.byType(Scaffold).first)).push(MaterialPageRoute<void>(builder: (_) => RepoPage(url)));
+    Future<void> wait(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump();
+      }
+      await t.pumpAndSettle();
+    }
+
+    await wait(() => find.text('All languages').evaluate().isNotEmpty);
+    expect(find.text('Install all 3'), findsOneWidget);
+    await t.tap(find.text('All languages'));
+    await t.pumpAndSettle();
+    expect(find.text('English (1)'), findsOneWidget);
+    await t.tap(find.text('Spanish (2)'));
+    await t.pumpAndSettle();
+    expect(find.text('Anglo'), findsNothing);
+    await t.tap(find.text('Install all 2'));
+    await wait(() => app.extensions.installed.length == 2 && find.textContaining('Installing').evaluate().isEmpty);
+    expect(app.extensions.installed.keys.toSet(), {'es.site', 'es2.site'});
+    expect(find.text('Uninstall 2…'), findsOneWidget);
+
+    await t.tap(find.text('Uninstall 2…'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Hispano and Ibero.'), findsOneWidget);
+    await t.tap(find.widgetWithText(FilledButton, 'Uninstall'));
+    await wait(() => app.extensions.installed.isEmpty);
+    expect(app.extensions.installed, isEmpty);
+    expect(find.text('Install all 2'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(minutes: 3));
+  });
+
+  test('a repo is named by where it lives, not its whole address', () {
+    expect(repoPlace('https://raw.githubusercontent.com/someone/exts/main/site/index.json'), 'github.com/someone/exts');
+    expect(repoPlace('https://gitlab.com/someone/exts/-/raw/main/index.json'), 'gitlab.com/someone/exts');
+    expect(repoPlace('https://someone.github.io/exts/index.json'), 'someone.github.io/exts');
+    expect(repoPlace('https://someone.github.io/index.json'), 'someone.github.io');
+    expect(repoPlace('https://example.org/hon/index.json'), 'example.org');
+    expect(repoPlace('file:///home/x/repo/index.json'), 'On this device');
+  });
 
   for (final style in ['material', 'ios']) {
     testWidgets('a choice shows its value where a control goes, not as a link under the title ($style)', (t) async {

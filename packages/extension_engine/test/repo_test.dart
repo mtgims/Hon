@@ -6,6 +6,8 @@ import 'package:extension_engine/extension_engine.dart';
 import 'package:extension_engine/src/ed25519.dart';
 import 'package:test/test.dart';
 
+import '../bin/repo.dart' as tool;
+
 List<int> hex(String h) => [for (var i = 0; i < h.length; i += 2) int.parse(h.substring(i, i + 2), radix: 16)];
 
 String ext(String id, String version) =>
@@ -154,6 +156,21 @@ void main() {
     }
     final repo = await client.fetch(dir.uri.toString(), pinned: [pub(seed)]);
     expect((await client.download(repo.extensions.single)).manifest['id'], 'one.site');
+  });
+
+  test('build lists each extension\'s languages, so apps can offer them by language', () async {
+    final dir = await Directory.systemTemp.createTemp('repo');
+    addTearDown(() => dir.delete(recursive: true));
+    File('${dir.path}/es.js').writeAsStringSync(
+        "var extension = { manifest: { id: 'es.site', name: 'Es', version: '1.0.0', api: 1, languages: ['es'] }, hi() { return 1; } };");
+    File('${dir.path}/any.js').writeAsStringSync(ext('any.site', '1.0.0'));
+    expect(await tool.build(dir, null, 'Test'), 0);
+    final index = jsonDecode(File('${dir.path}/index.json').readAsStringSync()) as Map;
+    final byId = {for (final e in index['extensions'] as List) (e as Map)['id']: e};
+    expect(byId['es.site']!['languages'], ['es']);
+    expect((byId['any.site'] as Map).containsKey('languages'), isFalse);
+    final repo = await client.fetch(dir.uri.toString());
+    expect(repo.extensions.firstWhere((e) => e.id == 'es.site').entry['languages'], ['es']);
   });
 
   test('versions and fingerprints', () {
