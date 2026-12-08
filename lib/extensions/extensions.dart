@@ -154,7 +154,7 @@ class Extensions extends ChangeNotifier {
         userAgent: settings.agentFor('ext.ua'),
         proxy: proxyOverride ?? (proxy.isEmpty ? null : proxy),
         trustedCertificates: trustedCertificates,
-        platform: cronetUsable(settings.b('net.cronet')) ? cronetTransport : null);
+        platform: platformTransport(settings.b('net.cronet')));
   }
 
   File _file(String id, {required bool packed}) => File(p.join(dir.path, '$id.${packed ? 'honx' : 'js'}'));

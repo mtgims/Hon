@@ -229,7 +229,7 @@ const options = <Opt>[
   Opt('dl.syncFavs', 'Downloads', 'Download new favorites on start', SType.toggle, false),
   Opt('net.autoPages', 'Network', 'Pages loaded without scrolling', SType.slider, 5.0, min: 1, max: 20, divisions: 19),
   Opt('net.proxy', 'Network', 'HTTP proxy', SType.text, '', help: 'host:port'),
-  Opt('net.cronet', 'Network', 'Connect through Chrome’s network code (Android)', SType.toggle, true, ui: 'touch'),
+  Opt('net.cronet', 'Network', 'Connect through Chrome’s or Apple’s network code (Android, iOS, macOS)', SType.toggle, true),
   Opt('net.browser', 'Network', 'Browser Hon passes as', SType.choice, '',
       choices: {...browserChoices, 'reroll': 'Another, at random'}),
   Opt('net.ua', 'Network', 'User-Agent for downloads and repos', SType.text, '',

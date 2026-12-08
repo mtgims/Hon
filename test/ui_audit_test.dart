@@ -177,6 +177,9 @@ class Audit {
           final screen = Offset.zero & t.view.physicalSize / t.view.devicePixelRatio;
           final r = box.localToGlobal(Offset.zero) & box.size;
           if (screen.intersect(r) != r) continue; // cut by the screen's edge
+          // It measured somewhere the text isn't (a dated release title on About, 2026-12).
+          final at = RegExp(r'Rect\.fromLTRB\(([^)]*)\)').firstMatch(lines[i - 1])?.group(1)?.split(',').map((v) => double.parse(v.trim())).toList();
+          if (at != null && at.length == 4 && !Rect.fromLTRB(at[0], at[1], at[2], at[3]).overlaps(r)) continue;
         }
         if (l.startsWith('Expected contrast') && (found ?? 0) >= 2) add('faint text: ${_node(lines[i - 1])} ${l.replaceFirst('Expected contrast ratio of at least ', 'needs ')}');
       }

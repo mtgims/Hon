@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 const properNouns = {
   'Hon', 'iOS', 'iPhone', 'iPad', 'Android', 'Linux', 'Windows', 'macOS', 'Apple', 'Google', 'GitHub', 'Flutter',
   'CBZ', 'ZIP', 'JSON', 'URL', 'HTTP', 'HTTPS', 'DNS', 'SOCKS', 'API', 'AVIF', 'PDF', 'PNG', 'JPEG', 'WebP', 'ID', 'UI', 'OK',
-  'Cloudflare', 'Chrome', 'Chrome’s', 'Cronet', 'WebView', 'WebKitGTK', 'WebView2', 'QuickJS', 'JavaScript', 'MIT', 'BSD', 'GPL', 'English', 'Japanese',
+  'Cloudflare', 'Chrome', 'Chrome’s', 'Apple’s', 'Cronet', 'URLSession', 'WebView', 'WebKitGTK', 'WebView2', 'QuickJS', 'JavaScript', 'MIT', 'BSD', 'GPL', 'English', 'Japanese',
   'E-Hentai', 'ExHentai', 'nHentai', 'MangaDex', 'Comix', 'MangaDot', 'Kagane', 'MangaFire', 'Atsumaru', 'WEBTOONS',
   'Example', 'Reading', 'Plan', 'Someone', 'Shift', 'Ctrl', 'Alt', 'Esc', 'Enter', 'Space', 'Tab', 'Home', 'End',
   'PgUp', 'PgDn', 'Page', 'Up', 'Down', 'Left', 'Right', 'Backspace', 'Delete', 'F11', 'Mihon', 'Tachiyomi', 'Settings',

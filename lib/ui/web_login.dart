@@ -193,7 +193,15 @@ Future<String?> browserRun(BrowserRun run, {String cookie = ''}) async {
     while (DateTime.now().isBefore(until)) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       final v = await page.eval(js);
-      if (v != null) return v;
+      if (v == null) continue;
+      // Only JSON goes to the extension: WebKit on iOS once handed back the page's HTML here
+      // (KuManga, 2026-12), which the extension's JSON.parse then failed on.
+      try {
+        jsonDecode(v);
+        return v;
+      } on FormatException {
+        debugPrint('browser.run ${run.url.host}: not JSON, still waiting (${v.length > 80 ? '${v.substring(0, 80)}…' : v})');
+      }
     }
     return null;
   } finally {

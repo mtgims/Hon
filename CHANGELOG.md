@@ -23,7 +23,6 @@ How to write an entry (the app and the tests read this file, so keep the shape):
     Bad:  "- Refactor tap handling in reader_screen.dart."
 - Mention the setting or screen by its name in the app (Settings › Section › Name).
 - `code`, **bold** and [links](https://example.org) are fine. No nested lists.
-- Until 1.0.0 is released, add nothing: the entry under "## [Unreleased]" is the whole first release.
 - Don't add a version yourself. To release, run:
     dart run tool/changelog.dart release 1.2.0
   It moves Unreleased under "## [1.2.0] - <today>", updates the comparison links at the
@@ -42,6 +41,12 @@ and the files it exports and imports (settings, rules, backups).
 -->
 
 ## [Unreleased]
+
+### Changed
+- iOS and macOS: Hon connects to sites through Apple’s own network code, as it does through Chrome’s on Android, so sites that turn other apps away let it in (BaeToon’s and Manga Ball’s covers and pages). Settings › Network › Connect through Chrome’s or Apple’s network code turns it off.
+
+### Fixed
+- iOS: an extension reading a value from a hidden page (KuManga’s chapters) got the page’s HTML and failed with “unexpected token”; Hon now waits for the real value.
 
 ## [1.0.0] - 2026-12-08
 

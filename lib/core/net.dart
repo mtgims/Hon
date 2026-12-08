@@ -72,7 +72,7 @@ class Net {
   /// Recomputed on every redirect hop, so credentials never reach a third-party host.
   Map<String, String> Function(Uri) authHeaders = (_) => {};
 
-  /// The platform's client for HTTPS (Cronet on Android), when no proxy is set.
+  /// The platform's client for HTTPS (Cronet on Android, URLSession on iOS and macOS), when no proxy is set.
   Transport Function()? platform;
 
   final _limiters = <String, RateLimiter>{};

@@ -294,7 +294,7 @@ class App {
     final net = Net();
     void applyNet() {
       final proxy = settings.s('net.proxy').trim();
-      final platform = cronetUsable(settings.b('net.cronet')) ? cronetTransport : null;
+      final platform = platformTransport(settings.b('net.cronet'));
       if (proxy != net.proxy || platform != net.platform) net.reset();
       net
         ..proxy = proxy

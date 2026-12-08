@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:cronet_http/cronet_http.dart';
 import 'package:extension_engine/extension_engine.dart';
 import 'l10n.dart';
+import 'urlsession.dart';
 import 'package:http/http.dart' as http;
 
 /// Android's Cronet, Chrome's network code, for HTTPS. Sites behind Cloudflare turn away
@@ -50,5 +51,12 @@ class CronetTransport implements Transport {
   void close() => _client.close();
 }
 
-/// Where Cronet can be used: Android, unless turned off in Settings › Network.
-bool cronetUsable(bool enabled) => enabled && Platform.isAndroid;
+/// The platform's own client, unless turned off in Settings › Network: Cronet on Android,
+/// URLSession on iOS and macOS. Elsewhere Dart's.
+Transport Function()? platformTransport(bool enabled) => !enabled
+    ? null
+    : Platform.isAndroid
+        ? cronetTransport
+        : Platform.isIOS || Platform.isMacOS
+            ? urlSessionTransport
+            : null;

@@ -1188,7 +1188,7 @@ const es419 = <String, Object>{
   'Pages loaded without scrolling': 'Páginas cargadas sin desplazarse',
   'HTTP proxy': 'Proxy HTTP',
   'host:port': 'host:puerto',
-  'Connect through Chrome’s network code (Android)': 'Conectar con el código de red de Chrome (Android)',
+  'Connect through Chrome’s or Apple’s network code (Android, iOS, macOS)': 'Conectar con el código de red de Chrome o de Apple (Android, iOS, macOS)',
   'Browser Hon passes as': 'Navegador que Hon dice ser',
   'Chrome on Windows': 'Chrome en Windows',
   'Chrome on macOS': 'Chrome en macOS',
