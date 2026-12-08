@@ -31,7 +31,7 @@
 
 ---
 
-Hon reads manga, comics and image galleries, and keeps your library as ordinary files on your own disk. It ships with no built-in sources: it reads the folders and CBZ archives you already have, and sites come as extensions you choose to install. It is built on three rules:
+Hon reads manga, comics and image galleries, and keeps your library as ordinary files on your own disk. It ships with no built-in sources: it reads the folders and CBZ archives you already have, and sites come as extensions you choose to install. It speaks English and Spanish. It is built on three rules:
 
 - **You decide what is filtered.** The app ships with no blacklist, no hidden filter and no remote list. You see everything, minus the rules you write yourself, and every rule can be edited or switched off.
 - **Everything can be customized.** Every setting is searchable, can be reset on its own, and is included when you export your configuration.
@@ -106,7 +106,7 @@ Every APK is signed with the same key; its SHA-256 certificate fingerprint will 
 
 ### Updates
 
-Every download except iOS looks for a new version once a day and installs it by itself. Settings › Updates changes that: install automatically, ask first, only tell you, or never check, and how often to look.
+Every download except iOS looks for a new version once a day and installs it by itself. Settings › Hon updates changes that: install automatically, ask first, only tell you, or never check, and how often to look.
 
 - **Linux:** the new version is downloaded in the background and replaces the `hon` folder when you close the app (or right away with *Restart now*). The previous version is kept next to it as `.hon.previous`: to go back, close the app and rename that folder to `hon`.
 - **AppImage:** the new file replaces the old one right away and runs from the next start. The old one is kept as `.hon-linux-x64.AppImage.previous` (or whatever you named it); rename it back to go back.
@@ -114,19 +114,21 @@ Every download except iOS looks for a new version once a day and installs it by 
 - **iOS:** you are told about a new version, with a link to the download.
 - **Android:** the update is installed when you leave the app. The first time, Android asks you to allow Hon to install apps; from Android 12 on, later updates need no confirmation. Downloads wait for Wi-Fi unless you allow mobile data.
 
-Every release is described by `update.json`, signed with the developers' Ed25519 key, and the app installs nothing that doesn't match that signature. Updates come from this repository's releases by default. If it ever moves, point Settings › Updates › Update address at a mirror: a mirror can serve the files but cannot change them. The update check asks only for that one file; nothing about you or your library is sent. Builds made from source don't update themselves.
+Every release is described by `update.json`, signed with the developers' Ed25519 key, and the app installs nothing that doesn't match that signature. Updates come from this repository's releases by default. If it ever moves, point Settings › Hon updates › Update address at a mirror: a mirror can serve the files but cannot change them. The update check asks only for that one file; nothing about you or your library is sent. Builds made from source don't update themselves.
 
 ## Features
 
 | Area | What you can do |
 |---|---|
-| **Library** | Reads folders of images and CBZ archives, with a readable `info.json` for titles and tags. Search it, sort it, and pick up where you left off |
+| **Library** | Reads folders of images and CBZ archives, with a readable `info.json` for titles and tags. Sort it into categories, search it, and pick up where you left off. Series show their unread chapters, Updates lists new chapters as they come out, and History lists what you read by day |
+| **Series** | Every chapter in one list, filtered by language and scanlation group, with one copy of each chapter by default and the chapter numbers missing from the list marked. Download a series, only its new chapters, or a few chosen ones |
 | **Blacklists** | Match tags, titles, uploaders, categories, languages, artists, groups, parodies, characters, page counts, ratings, favorite counts or single galleries. Exact text, contains, wildcard or regular expression. Hide, blur, dim or always allow. Separate lists, each applied where you choose. Import and export as text or JSON, or import the blacklist of your account on a site. What a site's account blacklist marks is shown unless you choose to hide, blur or dim it |
 | **Search** | A builder for included and excluded tags, sort and page range, with tag suggestions, or type the site's own search syntax. Each site's own options (rating, categories and so on) are filters you can set per search, with defaults you choose. Text added to every search on a site, a default site, recent searches, saved searches, and Home tabs built from any search |
 | **Favorites** | Browse your favorites on the sites you're signed in to, by folder where the site has them. Add and remove them from the gallery page or a cover's menu, download a folder at once, or download new favorites when the app starts |
-| **Reader** | Left to right, right to left, vertical and continuous scrolling. Two-page spreads, fit and zoom modes, configurable tap zones, keyboard shortcuts, background color, preloading and auto-advance |
-| **Interface** | A desktop layout with a sidebar, context menus and rebindable shortcuts, and a touch layout with bottom bars, sheets and gestures. Theme, accent color, text size, grid layout, badges and the order of every section |
-| **Extensions** | Add sites from repos you choose, or from a file (Settings › Extensions). They bring search, Home tabs, downloads, favorites and account features, and your search filters, saved searches and blacklists work the same with all of them. Sign in on the site's own page inside Hon (in a window of its own on Linux and Windows), paste your cookies, or enter an API key. Each extension runs in a sandbox, and its sign-in is only ever sent to the sites it declares. Repos are signed, and Hon only accepts updates from the key you trusted. When a gallery is missing from one site but its mirror has it, Hon offers to open it there |
+| **Reader** | Left to right, right to left, vertical and continuous scrolling. Manhwa, webtoons and other long strips open in continuous scroll by themselves, and you can pick a mode per series. Two-page spreads, fit modes with pinch and double-tap zoom in all of them, thin strips joined to their page, configurable tap zones, keyboard shortcuts, background color, preloading and auto-advance. It opens at once and loads the chapter inside |
+| **Interface** | A desktop layout with a sidebar, context menus and rebindable shortcuts, and a touch layout with bottom bars, sheets and gestures, in Material or iOS style. Theme, accent color, text size, app size, grid layout, badges and the order of every section |
+| **Languages** | English and Spanish, for Latin America and for Spain. Hon asks on first start; Settings › Appearance › Language changes it or follows the system |
+| **Extensions** | Add sites from repos you choose, or from a file (Settings › Extensions). They bring search, Home tabs, downloads, favorites and account features, and your search filters, saved searches and blacklists work the same with all of them. Sign in on the site's own page inside Hon (in a window of its own on Linux and Windows), paste your cookies, or enter an API key. Each extension runs in a sandbox, and its sign-in is only ever sent to the sites it declares. Repos are signed, and Hon only accepts updates from the key you trusted. A repo's page installs, updates or removes everything in a language at once, and an “Add to Hon” link (`hon://add-repo?url=…`) adds a repo in one tap. When a gallery is missing from one site but its mirror has it, Hon offers to open it there |
 
 ## Screenshots
 
@@ -184,7 +186,7 @@ Settings › Appearance › Interface switches between the desktop and touch lay
 
 - Long-press a cover for its actions, or to select several (Settings › Gallery grid).
 - Long-press a Home tab to edit, move or remove it. Tap the current section again to jump to the top.
-- In the reader, tap the sides to turn pages and the middle for the menu. Double-tap or pinch to zoom. Volume-button paging, rotation lock and keeping the screen on are in the reader's settings.
+- In the reader, tap the sides to turn pages (as fast as you like) and the middle for the menu. Double-tap or pinch to zoom, in any page fit. Volume-button paging, rotation lock and keeping the screen on are in the reader's settings.
 
 ### Blacklist text format
 
@@ -211,11 +213,11 @@ artist=someone
 
 ## Privacy
 
-Without extensions, the only address Hon contacts is the update address in Settings › Updates (GitHub by default). Extensions contact the sites they are for, and the repos you added are checked when you ask for updates.
+Without extensions, the only address Hon contacts is the update address in Settings › Hon updates (GitHub by default). Extensions contact the sites they are for, and the repos you added are checked when you ask for updates.
 
 - Logins live in your system's keyring. They are never written to settings, exports or logs, and are only sent over HTTPS to their own site. Extensions never see them: they get stand-ins that Hon replaces only in requests to the sites the extension declares.
 - Settings exports exclude logins and proxy passwords.
-- The update check downloads `update.json` and nothing else; turn it off in Settings › Updates.
+- The update check downloads `update.json` and nothing else; turn it off in Settings › Hon updates.
 - Nothing is collected or sent anywhere else.
 
 ## Building from source
@@ -242,6 +244,7 @@ Bug reports and fixes are welcome.
 - **Settings:** a new behavior that someone might reasonably want differently gets an option in `lib/core/settings.dart`. It then becomes searchable, resettable and exportable automatically.
 - **Filtering:** the app must never hide anything on its own. Only rules and filters the user created or turned on may hide, blur or dim content.
 - **Changelog and versions:** add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who use the app. It follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/); the comment at the top of that file explains both, including what counts as a breaking change.
+- **Translations:** every text the app shows goes through `tr()` or `plural()` in [`lib/core/l10n.dart`](lib/core/l10n.dart), with the English as its key. The Spanish is in [`lib/l10n/es.dart`](lib/l10n/es.dart) (Spain's is derived from Latin America's, with its own words where they differ), and `test/l10n_test.dart` fails if a text has no translation or one drops a `{placeholder}`. Translations should read like an app written in that language, not word for word. New languages are welcome.
 - **Extensions:** sites are JavaScript extensions; see [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) for the protocol and [`extension-template/`](extension-template/) to start one. They never go in this repository.
 - **Logo and icons:** every icon file is generated from one drawing in `tool/icons.py`. Change it there and run `python3 tool/icons.py`; don't edit the generated files.
 
@@ -259,7 +262,7 @@ dart run tool/changelog.dart notes 1.2.0      # print release notes as Markdown
 
 ## Disclaimer
 
-Hon is an independent project. It hosts no content and ships with no sources: it shows the files you add and, what the sites you choose through extensions serve. You are responsible for following the laws where you live and the terms of the sites you use.
+Hon is an independent project. It hosts no content and ships with no sources: it shows the files you add and what the sites you choose through extensions serve. You are responsible for following the laws where you live and the terms of the sites you use.
 
 ## License
 
