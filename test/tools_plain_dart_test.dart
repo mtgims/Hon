@@ -17,7 +17,9 @@ void main() {
           final uri = m[1]!;
           if (uri == 'dart:ui' || uri.startsWith('package:flutter/') || uri.startsWith('package:material_ui/')) {
             var chain = [path], at = path;
-            while (from[at] != null) chain.insert(0, at = from[at]!);
+            while (from[at] != null) {
+              chain.insert(0, at = from[at]!);
+            }
             bad.add('${chain.join(' → ')} imports $uri');
             continue;
           }
