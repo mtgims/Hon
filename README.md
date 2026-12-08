@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo/icon.svg" width="112" height="112" alt="Hon logo: an open book whose pages form a heart">
+  <img src="docs/logo/icon.svg" width="112" height="112" alt="Hon logo: an open book with a ribbon marking the page">
 </p>
 
 <h1 align="center">Hon</h1>
