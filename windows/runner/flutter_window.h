@@ -10,6 +10,9 @@
 
 #include "win32_window.h"
 
+// WM_COPYDATA from a second start: a hon:// link, UTF-8 (main.cpp).
+constexpr ULONG_PTR kHonLinkData = 0x484F4E;
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
@@ -34,6 +37,9 @@ class FlutterWindow : public Win32Window {
   // hon/window: setFullscreen(bool), isFullscreen(), keepAwake(bool).
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
   void SetFullscreen(bool on);
+
+  // hon/links (lib/core/links.dart): "open" with a link a second start sent.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> links_channel_;
   bool fullscreen_ = false;
   LONG saved_style_ = 0;
   WINDOWPLACEMENT saved_placement_{sizeof(WINDOWPLACEMENT)};

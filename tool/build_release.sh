@@ -146,11 +146,12 @@ APPRUN
 Type=Application
 Name=Hon
 Comment=Read your manga and comics
-Exec=hon
+Exec=hon %u
 Icon=hon
 Terminal=false
 Categories=Graphics;Viewer;
 StartupWMClass=io.reader.hon
+MimeType=x-scheme-handler/hon;
 DESKTOP
   find "$dir" -exec touch -h -d "@$commit_time" {} +
   SOURCE_DATE_EPOCH=$commit_time APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 \

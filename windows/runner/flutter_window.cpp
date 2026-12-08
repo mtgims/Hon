@@ -56,6 +56,22 @@ bool FlutterWindow::OnCreate() {
         }
       });
 
+  // Links Hon starts with reach Dart as arguments, so "initial" has nothing.
+  links_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "hon/links",
+          &flutter::StandardMethodCodec::GetInstance());
+  links_channel_->SetMethodCallHandler(
+      [](const flutter::MethodCall<flutter::EncodableValue>& call,
+         std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+             result) {
+        if (call.method_name() == "initial") {
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+
   WebPagesRegister(flutter_controller_->engine()->messenger(), GetHandle());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -97,6 +113,7 @@ void FlutterWindow::SetFullscreen(bool on) {
 void FlutterWindow::OnDestroy() {
   WebPagesShutdown();
   window_channel_ = nullptr;
+  links_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -122,6 +139,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_COPYDATA: {
+      const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+      if (data != nullptr && data->dwData == kHonLinkData && links_channel_) {
+        links_channel_->InvokeMethod(
+            "open", std::make_unique<flutter::EncodableValue>(std::string(
+                        static_cast<const char*>(data->lpData), data->cbData)));
+        return TRUE;
+      }
+      break;
+    }
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

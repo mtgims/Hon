@@ -20,6 +20,9 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     private var updates: MethodChannel? = null
     private var checkup: MethodChannel? = null
+    private var links: MethodChannel? = null
+    /** The hon:// link Hon was started with, until Dart asks for it. */
+    private var firstLink: String? = null
     private var inFront = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -41,6 +44,18 @@ class MainActivity : FlutterActivity() {
         // `adb shell am start -n io.reader.hon/.MainActivity --ez checkup true`: run the checkup
         // asked for in Android/data/io.reader.hon/files (lib/ui/checkup_screen.dart).
         checkup = MethodChannel(messenger, "hon/checkup")
+        // hon:// links (lib/core/links.dart).
+        firstLink = honLink(intent)
+        links = MethodChannel(messenger, "hon/links").apply {
+            setMethodCallHandler { call, result ->
+                if (call.method == "initial") {
+                    result.success(firstLink)
+                    firstLink = null
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
         // Self-update, see lib/core/updates.dart (AndroidTarget).
         updates = MethodChannel(messenger, "hon/update").apply {
             setMethodCallHandler { call, result ->
@@ -93,6 +108,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra("checkup", false)) checkup?.invokeMethod("run", null)
+        honLink(intent)?.let { links?.invokeMethod("open", it) }
     }
 
     override fun onDestroy() {
@@ -109,6 +125,9 @@ class MainActivity : FlutterActivity() {
         inFront = false
         super.onPause()
     }
+
+    private fun honLink(intent: Intent?): String? =
+        intent?.data?.takeIf { intent.action == Intent.ACTION_VIEW && it.scheme == "hon" }?.toString()
 
     /** Whether the user has allowed Hon to install apps (its updates). */
     private fun permitted() = Build.VERSION.SDK_INT < 26 || packageManager.canRequestPackageInstalls()

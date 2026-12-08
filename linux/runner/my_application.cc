@@ -9,6 +9,7 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   FlMethodChannel* window_channel;
+  FlMethodChannel* links_channel;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -47,9 +48,27 @@ static void window_method_call_cb(FlMethodChannel* channel,
   fl_method_call_respond(call, response, nullptr);
 }
 
+// hon/links (lib/core/links.dart): links reach Dart as arguments at start, so
+// "initial" has nothing; later ones arrive through my_application_open.
+static void links_method_call_cb(FlMethodChannel* channel, FlMethodCall* call,
+                                 gpointer user_data) {
+  g_autoptr(FlMethodResponse) response =
+      g_strcmp0(fl_method_call_get_name(call), "initial") == 0
+          ? FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr))
+          : FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  fl_method_call_respond(call, response, nullptr);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  // Started again while running: show the window there is.
+  GtkWindow* open =
+      gtk_application_get_active_window(GTK_APPLICATION(application));
+  if (open != nullptr) {
+    gtk_window_present(open);
+    return;
+  }
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
@@ -97,6 +116,12 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->window_channel, window_method_call_cb, window, nullptr);
 
+  self->links_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "hon/links",
+      FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->links_channel, links_method_call_cb, nullptr, nullptr);
+
   web_pages_register(fl_engine_get_binary_messenger(fl_view_get_engine(view)));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
@@ -117,10 +142,44 @@ static gboolean my_application_local_command_line(GApplication* application,
     return TRUE;
   }
 
+  // Hon is already running (found on the session bus): hand it the hon://
+  // links among the arguments, or just bring it forward, and leave.
+  if (g_application_get_is_remote(application)) {
+    g_autoptr(GPtrArray) links = g_ptr_array_new_with_free_func(g_object_unref);
+    for (char** a = self->dart_entrypoint_arguments; *a != nullptr; a++) {
+      if (g_ascii_strncasecmp(*a, "hon:", 4) == 0) {
+        g_ptr_array_add(links, g_file_new_for_uri(*a));
+      }
+    }
+    if (links->len > 0) {
+      g_application_open(application, (GFile**)links->pdata, links->len, "");
+    } else {
+      g_application_activate(application);
+    }
+    *exit_status = 0;
+    return TRUE;
+  }
+
   g_application_activate(application);
   *exit_status = 0;
 
   return TRUE;
+}
+
+// Implements GApplication::open: links a second start handed over.
+static void my_application_open(GApplication* application, GFile** files,
+                                gint n_files, const gchar* hint) {
+  MyApplication* self = MY_APPLICATION(application);
+  if (self->links_channel == nullptr) return;
+  for (gint i = 0; i < n_files; i++) {
+    g_autofree gchar* uri = g_file_get_uri(files[i]);
+    fl_method_channel_invoke_method(self->links_channel, "open",
+                                    fl_value_new_string(uri), nullptr, nullptr,
+                                    nullptr);
+  }
+  GtkWindow* open =
+      gtk_application_get_active_window(GTK_APPLICATION(application));
+  if (open != nullptr) gtk_window_present(open);
 }
 
 // Implements GApplication::startup.
@@ -138,6 +197,7 @@ static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->window_channel);
+  g_clear_object(&self->links_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
@@ -145,6 +205,7 @@ static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
   G_APPLICATION_CLASS(klass)->local_command_line =
       my_application_local_command_line;
+  G_APPLICATION_CLASS(klass)->open = my_application_open;
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
@@ -157,7 +218,9 @@ MyApplication* my_application_new() {
   // .desktop file.
   g_set_prgname(APPLICATION_ID);
 
+  // Unique, so a hon:// link opened while Hon runs goes to that Hon
+  // (my_application_open). Without a session bus every start is on its own.
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     G_APPLICATION_HANDLES_OPEN, nullptr));
 }

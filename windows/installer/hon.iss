@@ -42,6 +42,13 @@ Type: filesandordirs; Name: "{app}\data"
 [Files]
 Source: "{#Bundle}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+; hon:// links ("Add to Hon" buttons on extension repos' pages; lib/core/links.dart).
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\hon"; ValueType: string; ValueName: ""; ValueData: "URL:Hon"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\hon"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\hon\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\hon.exe"",0"
+Root: HKCU; Subkey: "Software\Classes\hon\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\hon.exe"" ""%1"""
+
 [Icons]
 Name: "{autoprograms}\Hon"; Filename: "{app}\hon.exe"
 Name: "{autodesktop}\Hon"; Filename: "{app}\hon.exe"; Tasks: desktopicon

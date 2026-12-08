@@ -43,6 +43,7 @@ and the files it exports and imports (settings, rules, backups).
 ## [Unreleased]
 
 ### Added
+- “Add to Hon” links: a `hon://add-repo?url=…` link (a repo page's button) opens Hon on its Add a repo confirmation, or straight on the repo when it's already added. Works on Android, iOS, macOS, Linux and Windows; on Linux and Windows a link opened while Hon runs goes to that Hon instead of starting a second one.
 - Settings › Extensions › (a repo): show its extensions by language and by Installed, Not installed or Updates, then **Install all**, **Update** or **Uninstall…** everything shown at once (installing several can be stopped). Settings › Extensions › Installed › ⋯ uninstalls all of them, or all in one language, and opens each repo to install more.
 - Reader: a thin strip cut off the bottom of a page (some uploads split each page into a page and a 100-pixel strip) shows under that page in page modes, instead of as a page of its own. Settings › Reader › Join thin strips to the page before turns it off.
 - A reader for your own library, on Android, Linux (tarball or AppImage), Windows (portable or installer) and iOS (unsigned IPA to sideload). Folders of images and CBZ or ZIP archives show up as soon as they are in the library folder; an `info.json` beside them adds titles and tags.

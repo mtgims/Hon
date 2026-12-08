@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app.dart';
+import '../core/links.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../extensions/extension_source.dart';
@@ -23,6 +24,41 @@ import 'shell.dart';
 import 'tokens.dart';
 import 'web_login.dart';
 import 'widgets.dart';
+
+/// Asks for a repo's link, or takes [url] from an "Add to Hon" link, shows what it holds and
+/// adds it once confirmed, then opens its page. A repo already added just opens.
+Future<void> addRepo(BuildContext context, [String? url]) async {
+  url ??= await promptText(context, 'Add a repo', ok: 'Continue');
+  if (url == null || url.trim().isEmpty || !context.mounted) return;
+  final ext = app.extensions;
+  final repo = await ext.preview(url);
+  if (!context.mounted) return;
+  if (!ext.repos.any((r) => r.url == repo.url.toString())) {
+    final n = repo.extensions.length;
+    final ok = await confirm(
+      context,
+      'Add ${repo.name}?',
+      '$n extension${n == 1 ? '' : 's'}. ${repo.signed ? 'Signed, key ${repo.keys.map(keyFingerprint).join(', ')}' : 'Not signed'}',
+      ok: 'Add',
+    );
+    if (!ok || !context.mounted) return;
+    ext.addRepo(repo);
+  }
+  await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(repo.url.toString())));
+}
+
+/// A `hon://` link opened from outside (lib/core/links.dart).
+Future<void> openLink(BuildContext context, String link) async {
+  final repo = repoFromLink(link);
+  if (repo == null) return toast(context, "Hon can't open this link");
+  try {
+    await addRepo(context, repo.toString());
+  } on RepoException catch (e) {
+    if (context.mounted) toast(context, e.message);
+  } on Exception catch (e) {
+    if (context.mounted) toast(context, "Couldn't open the repo: ${'$e'.replaceFirst('Exception: ', '')}");
+  }
+}
 
 /// The same page as Settings › Extensions, as its own section.
 class ExtensionsScreen extends StatelessWidget {
@@ -87,22 +123,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
     }
   }
 
-  Future<void> _addRepo() => _guard(() async {
-        final url = await promptText(context, 'Add a repo', ok: 'Continue');
-        if (url == null || url.trim().isEmpty || !mounted) return;
-        final repo = await ext.preview(url);
-        if (!mounted) return;
-        final n = repo.extensions.length;
-        final ok = await confirm(
-          context,
-          'Add ${repo.name}?',
-          '$n extension${n == 1 ? '' : 's'}. ${repo.signed ? 'Signed, key ${repo.keys.map(keyFingerprint).join(', ')}' : 'Not signed'}',
-          ok: 'Add',
-        );
-        if (!ok || !mounted) return;
-        ext.addRepo(repo);
-        await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(repo.url.toString())));
-      });
+  Future<void> _addRepo() => _guard(() => addRepo(context));
 
   Future<void> _installFile() => _guard(() async {
         // Android has no type for .honx and would hide those files, so let anything through and

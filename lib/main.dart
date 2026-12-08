@@ -10,14 +10,20 @@ import 'package:path/path.dart' as p;
 
 import 'core/app.dart';
 import 'core/images.dart';
+import 'core/links.dart';
 import 'core/settings.dart' show options;
 import 'ui/checkup_screen.dart';
 import 'ui/desktop.dart';
+import 'ui/extensions_screen.dart' show openLink;
 import 'ui/shell.dart';
 import 'ui/web_login.dart';
 import 'ui/tokens.dart';
 
-Future<void> main() async {
+/// hon:// links Hon was started with (Linux and Windows pass them as arguments).
+var _launchLinks = const <String>[];
+
+Future<void> main(List<String> args) async {
+  _launchLinks = linksIn(args);
   HonBinding.ensureInitialized();
   // Frame times in the log, for measuring on a phone: --dart-define=HON_FRAMES=true
   if (const bool.fromEnvironment('HON_FRAMES')) {
@@ -295,6 +301,21 @@ class _ReaderAppState extends State<ReaderApp> {
     // with the screen off too.
     const MethodChannel('hon/checkup').setMethodCallHandler((_) => _checkup());
     unawaited(_checkup());
+    // hon:// links (lib/core/links.dart): "open" while running; at start, the one the platform
+    // kept ("initial") or the arguments.
+    const links = MethodChannel('hon/links');
+    links.setMethodCallHandler((c) async {
+      if (c.method == 'open') _openLink('${c.arguments}');
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _launchLinks.forEach(_openLink);
+      try {
+        final first = await links.invokeMethod<String>('initial');
+        if (first != null) _openLink(first);
+      } on MissingPluginException {
+        // Linux and Windows have no such call.
+      }
+    });
     _life = AppLifecycleListener(
       onHide: () => app.flush(),
       onExitRequested: () async {
@@ -302,6 +323,12 @@ class _ReaderAppState extends State<ReaderApp> {
         return AppExitResponse.exit;
       },
     );
+  }
+
+  void _openLink(String link) {
+    final c = _navigator.currentContext;
+    if (c == null) return WidgetsBinding.instance.addPostFrameCallback((_) => _openLink(link));
+    unawaited(openLink(c, link));
   }
 
   Future<void> _checkup() async {

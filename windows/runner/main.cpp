@@ -1,5 +1,6 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <string.h>
 #include <windows.h>
 
 #include "flutter_window.h"
@@ -17,10 +18,30 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
-  flutter::DartProject project(L"data");
-
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
+
+  // One Hon at a time: a second start (a hon:// link opened while Hon runs)
+  // hands its links to the running one and leaves. The mutex lives as long as
+  // this process.
+  ::CreateMutexW(nullptr, FALSE, L"io.reader.hon");
+  if (::GetLastError() == ERROR_ALREADY_EXISTS) {
+    HWND running = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Hon");
+    if (running != nullptr) {
+      for (const std::string& a : command_line_arguments) {
+        if (_strnicmp(a.c_str(), "hon:", 4) != 0) continue;
+        COPYDATASTRUCT data{kHonLinkData, static_cast<DWORD>(a.size()),
+                            const_cast<char*>(a.data())};
+        ::SendMessageW(running, WM_COPYDATA, 0,
+                       reinterpret_cast<LPARAM>(&data));
+      }
+      if (::IsIconic(running)) ::ShowWindow(running, SW_RESTORE);
+      ::SetForegroundWindow(running);
+      return EXIT_SUCCESS;
+    }
+  }
+
+  flutter::DartProject project(L"data");
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
