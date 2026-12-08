@@ -13,6 +13,7 @@ import '../sources/source.dart';
 import 'downloads.dart';
 import 'library.dart';
 import 'models.dart';
+import 'cronet.dart';
 import 'net.dart';
 import 'secrets.dart';
 import 'settings.dart';
@@ -255,9 +256,11 @@ class App {
     final net = Net();
     void applyNet() {
       final proxy = settings.s('net.proxy').trim();
-      if (proxy != net.proxy) net.reset();
+      final platform = cronetUsable(settings.b('net.cronet')) ? cronetTransport : null;
+      if (proxy != net.proxy || platform != net.platform) net.reset();
       net
         ..proxy = proxy
+        ..platform = platform
         ..userAgent = settings.agentFor('net.ua')
         ..timeout = Duration(seconds: settings.i('net.timeout'));
     }
@@ -281,9 +284,9 @@ class App {
         storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
     await extensions.load();
     net.authHeaders = extensions.headersFor;
-    var extNet = (settings.agentFor('ext.ua'), settings.s('net.proxy'));
+    var extNet = (settings.agentFor('ext.ua'), settings.s('net.proxy'), settings.b('net.cronet'));
     settings.addListener(() {
-      final now = (settings.agentFor('ext.ua'), settings.s('net.proxy'));
+      final now = (settings.agentFor('ext.ua'), settings.s('net.proxy'), settings.b('net.cronet'));
       if (now == extNet) return;
       extNet = now;
       unawaited(extensions.reconfigure());

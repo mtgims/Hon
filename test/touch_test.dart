@@ -285,6 +285,30 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  // Read on a series' page opened a second copy of the page, so Back from the reader needed two
+  // presses to leave the series.
+  testWidgets("Read on a series' page opens the reader over that page, not over a copy of it", (t) async {
+    await start(t);
+    app.sources['ch'] = ChapterSource();
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    nav.go('home');
+    await settle(t);
+    nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(ChapterSource.series)));
+    await settle(t);
+    await t.tap(find.byType(ReadLabel).first);
+    await settle(t);
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await settle(t);
+    expect(find.byType(ReaderScreen), findsNothing);
+    expect(find.byType(DetailScreen), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await settle(t);
+    expect(find.byType(DetailScreen), findsNothing, reason: 'one Back leaves the series');
+    await t.pumpWidget(const SizedBox());
+  });
+
   // Android's back swipe went to every navigator's top page, so the series' page under the reader
   // went back with it and you landed in the library.
   testWidgets("back swipe from a chapter's reader opened in the library returns to the series' page", (t) async {

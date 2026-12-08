@@ -46,7 +46,9 @@ Future<void> serve(HttpRequest r) async {
   await res.close();
 }
 
-String code({bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false}) => '''
+// [lost]: other titles' chapters point at images that are gone ('gone'), or the extension says
+// so itself ('explained').
+String code({bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false, String lost = ''}) => '''
 var extension = {
   manifest: {
     id: 'test.series', name: 'Series', version: '2.1.0', api: 1, fetchHosts: ['127.0.0.1'],
@@ -69,7 +71,10 @@ var extension = {
     return { id: id, title: 'Moon River ' + id, kind: 'series', tags: ['genre:drama'],
       url: 'https://series.test/${brokenLink ? 'x' : 't'}/' + id, thumb: '$base/img?c=' + id, chapters: ch };
   },
-  async page(req) { return '$base/img?p=' + req.chapter + '-' + req.index${referer ? " + '&ref=1'" : ''}; },
+  async page(req) {
+    if (req.id !== '1' && '$lost' === 'explained') throw host.error('site', 'Its images are gone from the host.');
+    return '$base/img?p=' + req.id + '-' + req.chapter + '-' + req.index${referer ? " + '&ref=1'" : ''} + (req.id !== '1' && '$lost' === 'gone' ? '&gone=1' : '');
+  },
   async suggest(text) { return [{ tag: 'genre:' + text + 'ma' }]; },
   tests: {
     async 'lists something'() { if (!(await this.search({ text: '', include: [], exclude: [], sort: '', feed: '', filters: {} })).items.length) throw new Error('empty'); },
@@ -112,6 +117,7 @@ void main() {
       'Title page': 'pass',
       'Link': 'pass',
       'Pages': 'pass',
+      'Chapters': 'pass',
       'Suggestions': 'pass',
       'Filters': 'pass',
       'Self-tests': 'pass',
@@ -136,6 +142,28 @@ void main() {
     expect(s['Title page'], 'warn');
     expect(s['Covers'], 'pass');
     expect(c.status, CheckStatus.fail);
+  });
+
+  test("random chapters of other titles: lost images fail, a loss the extension explains warns, a seed repeats", () async {
+    Future<Uint8List> gone(Uri u) async => u.queryParameters.containsKey('gone') ? throw Exception('HTTP 404 for $u') : png;
+    final healthy = await checkSource(await source(code()), fetch: gone, seed: 7);
+    final chapters = healthy.steps.firstWhere((x) => x.name == 'Chapters');
+    expect(chapters.detail, '2 of 2 opened, first page decoded');
+    expect(healthy.toJson()['seed'], 7);
+
+    final lost = await checkSource(await source(code(lost: 'gone')), fetch: gone, seed: 7);
+    expect(statuses(lost)['Pages'], 'pass', reason: "title 1's first chapter is fine");
+    expect(statuses(lost)['Chapters'], 'fail');
+    expect(lost.steps.firstWhere((x) => x.name == 'Chapters').detail, contains('HTTP 404'));
+
+    final explained = await checkSource(await source(code(lost: 'explained')), fetch: gone, seed: 7);
+    expect(statuses(explained)['Chapters'], 'warn');
+    expect(explained.steps.firstWhere((x) => x.name == 'Chapters').detail, contains('gone from the host'));
+
+    final again = await checkSource(await source(code(lost: 'gone')), fetch: gone, seed: 7);
+    expect(again.steps.firstWhere((x) => x.name == 'Chapters').detail, lost.steps.firstWhere((x) => x.name == 'Chapters').detail);
+    final none = await checkSource(await source(code(lost: 'gone')), fetch: gone, samples: 0);
+    expect(statuses(none)['Chapters'], 'skipped');
   });
 
   test('a browser check the site asks for is blocked, not a broken extension', () async {

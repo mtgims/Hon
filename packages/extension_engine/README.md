@@ -37,6 +37,11 @@ Signing in, from the app's side:
 The cookie jar holds sign-ins, so keep what `onCookies` gives with the other credentials (the
 OS keyring), not in settings or exports.
 
+Requests go through Dart's `HttpClient` unless `NetConfig.platform` gives another `Transport`
+(Hon gives Cronet on Android). It must be a top-level function: each extension's isolate calls
+it to make its own. It carries HTTPS only, and only without `proxy` or `trustedCertificates`;
+redirects, cookies and secrets stay with the engine, which checks every hop.
+
 Browser checks, from the app's side: `onBrowserCheck(url, cookies)` shows the check page in a
 real browser (a web view) and returns `(cookies: [...], userAgent: '...')` once it is passed
 (any of `cookies` is set; Cloudflare's or DDoS-Guard's when it is empty), or null. Throwing a `StateError` fails the request with its message, for example when the user

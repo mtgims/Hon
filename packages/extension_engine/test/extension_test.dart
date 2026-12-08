@@ -252,6 +252,15 @@ void main() {
     expect(await e.call('badSelector'), 'badSelector');
   });
 
+  test("HTTPS goes through the platform's client when the app gives one; HTTP and proxies stay on Dart's", () async {
+    final platform = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _FakePlatform.new));
+    addTearDown(platform.dispose);
+    expect(await platform.call('text', ['https://limited.test/page']), [200, true, 'platform GET /page, set-cookie kept']);
+    expect(((await platform.call('text', ['$base/missing'])) as List)[0], 404, reason: 'plain HTTP reached the real server');
+    expect(netTransport(const NetConfig(platform: _FakePlatform.new)), isA<RoutedTransport>());
+    expect(netTransport(const NetConfig(platform: _FakePlatform.new, proxy: '127.0.0.1:9')), isA<DartTransport>());
+  });
+
   test('rate limits from the manifest are enforced', () async {
     final limited = Extension(
         code: ext,
@@ -418,4 +427,13 @@ void main() {
     // ignore: avoid_print
     print('2400-item listing: fetch + select ${sw.elapsedMilliseconds} ms');
   });
+}
+
+/// Stands in for Cronet: answers every HTTPS request itself.
+class _FakePlatform implements Transport {
+  @override
+  Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async =>
+      TransportResponse(200, {'content-type': ['text/plain'], 'set-cookie': ['a=1']}, Stream.value(utf8.encode('platform $method ${uri.path}, set-cookie kept')));
+  @override
+  void close() {}
 }

@@ -229,7 +229,9 @@ Future<void> continueSeries(BuildContext context, Gallery series) async {
   if (at == null) return toast(context, 'No chapter to read');
   // Opened from a card or list: put the series page under the reader, so Back goes to its
   // chapters instead of where the card was.
-  if (context.findAncestorWidgetOfExactType<DetailScreen>()?.gallery.key != s.key) {
+  // The series' page's own context (its Read button) is that page too, not only what's under it.
+  final page = context.widget is DetailScreen ? context.widget as DetailScreen : context.findAncestorWidgetOfExactType<DetailScreen>();
+  if (page?.gallery.key != s.key) {
     openDetail(context, series, item: app.library.byKey[series.key]);
   }
   await openChapter(context, s, at.entry, page: at.page);

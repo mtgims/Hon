@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:extension_engine/extension_engine.dart';
+
 class NetException implements Exception {
   final String message;
   final int status;
@@ -69,23 +71,25 @@ class Net {
   /// Recomputed on every redirect hop, so credentials never reach a third-party host.
   Map<String, String> Function(Uri) authHeaders = (_) => {};
 
+  /// The platform's client for HTTPS (Cronet on Android), when no proxy is set.
+  Transport Function()? platform;
+
   final _limiters = <String, RateLimiter>{};
-  HttpClient? _client;
+  Transport? _transport;
 
-  HttpClient get _http {
-    final c = _client ??= HttpClient()..maxConnectionsPerHost = 8;
-    c.connectionTimeout = timeout;
-    c.userAgent = userAgent;
-    c.findProxy =
-        (u) => proxy.isEmpty ? HttpClient.findProxyFromEnvironment(u) : 'PROXY $proxy';
-    return c;
+  Transport get _http {
+    final dart = DartTransport(proxy: proxy.isEmpty ? null : proxy, environmentProxy: proxy.isEmpty, maxPerHost: 8);
+    final make = platform;
+    return _transport ??= make == null || proxy.isNotEmpty ? dart : RoutedTransport(make(), dart);
   }
 
-  /// Drops pooled direct connections after the proxy changes.
+  /// Drops pooled connections after the proxy or the client changes.
   void reset() {
-    _client?.close();
-    _client = null;
+    _transport?.close();
+    _transport = null;
   }
+
+  Map<String, String> _headers(Uri u) => {if (userAgent.isNotEmpty) 'user-agent': userAgent, ...authHeaders(u)};
 
   /// Longest current wait caused by a rate limit.
   Duration get waiting {
@@ -137,16 +141,17 @@ class Net {
     IOSink? sink;
     try {
       final res = await _plainGet(uri);
-      if (res.statusCode != 200) {
-        await res.drain<void>().catchError((_) {});
-        throw NetException('${uri.host}: HTTP ${res.statusCode}', res.statusCode);
+      if (res.status != 200) {
+        await res.drain();
+        throw NetException('${uri.host}: HTTP ${res.status}', res.status);
       }
-      final total = res.contentLength > 0 ? res.contentLength : 0;
+      final length = int.tryParse(res.header('content-length') ?? '') ?? 0;
+      final total = length > 0 ? length : 0;
       if (total > maxBytes) throw NetException('${uri.host}: the file is larger than expected');
       await into.parent.create(recursive: true);
       sink = part.openWrite();
       var done = 0;
-      await for (final chunk in res.timeout(stall)) {
+      await for (final chunk in res.body.timeout(stall)) {
         done += chunk.length;
         if (done > maxBytes) throw NetException('${uri.host}: the file is larger than expected');
         sink.add(chunk);
@@ -167,12 +172,12 @@ class Net {
   Future<Uint8List> fetchSmall(Uri uri, {int maxBytes = 1 << 20}) async {
     try {
       final res = await _plainGet(uri);
-      if (res.statusCode != 200) {
-        await res.drain<void>().catchError((_) {});
-        throw NetException('${uri.host}: HTTP ${res.statusCode}', res.statusCode);
+      if (res.status != 200) {
+        await res.drain();
+        throw NetException('${uri.host}: HTTP ${res.status}', res.status);
       }
       final b = BytesBuilder(copy: false);
-      await for (final chunk in res.timeout(timeout)) {
+      await for (final chunk in res.body.timeout(timeout)) {
         b.add(chunk);
         if (b.length > maxBytes) throw NetException('${uri.host}: reply too large');
       }
@@ -183,15 +188,13 @@ class Net {
     }
   }
 
-  Future<HttpClientResponse> _plainGet(Uri uri) async {
+  Future<TransportResponse> _plainGet(Uri uri) async {
     var u = uri;
     for (var hop = 0; hop < 8; hop++) {
-      final req = await _http.getUrl(u).timeout(timeout);
-      req.followRedirects = false;
-      final res = await req.close().timeout(timeout);
-      if (!const {301, 302, 303, 307, 308}.contains(res.statusCode)) return res;
-      final loc = res.headers.value('location');
-      await res.drain<void>().catchError((_) {});
+      final res = await _http.send('GET', u, {if (userAgent.isNotEmpty) 'user-agent': userAgent}, null, timeout);
+      if (!const {301, 302, 303, 307, 308}.contains(res.status)) return res;
+      final loc = res.header('location');
+      await res.drain();
       if (loc == null) throw NetException('${u.host}: redirect without location');
       final next = u.resolve(loc);
       if (u.scheme == 'https' && next.scheme != 'https') throw NetException('${u.host}: redirected to an insecure address');
@@ -202,6 +205,7 @@ class Net {
 
   static String _short(Object e) => switch (e) {
         TimeoutException() => 'timed out',
+        TransportException() => e.message,
         SocketException() => e.osError?.message ?? e.message,
         HandshakeException() => 'TLS handshake failed',
         _ => '$e',
@@ -211,34 +215,30 @@ class Net {
       RateLimiter? limit) async {
     var u = uri;
     for (var hop = 0; hop < 6; hop++) {
-      final req = await _http.openUrl(method, u).timeout(timeout);
-      req.followRedirects = false;
-      authHeaders(u).forEach(req.headers.set);
+      final headers = _headers(u);
+      List<int>? data;
       if (body != null) {
-        req.headers.contentType = ContentType.json;
-        final data = utf8.encode(jsonEncode(body));
-        req.contentLength = data.length; // some APIs ignore chunked bodies
-        req.add(data);
+        headers['content-type'] = 'application/json; charset=utf-8';
+        data = utf8.encode(jsonEncode(body)); // some APIs ignore chunked bodies
       }
-      final res = await req.close().timeout(timeout);
-      if (res.statusCode == 429) {
-        final s = int.tryParse(res.headers.value('retry-after') ?? '') ?? 15;
+      final res = await _http.send(method, u, headers, data, timeout);
+      if (res.status == 429) {
+        final s = int.tryParse(res.header('retry-after') ?? '') ?? 15;
         limit?.block(Duration(seconds: s.clamp(1, 300)));
         if (limit == null) await Future.delayed(Duration(seconds: s.clamp(1, 60)));
       }
-      if (follow && const {301, 302, 303, 307, 308}.contains(res.statusCode)) {
-        final loc = res.headers.value('location');
-        await res.drain<void>();
+      if (follow && const {301, 302, 303, 307, 308}.contains(res.status)) {
+        final loc = res.header('location');
+        await res.drain();
         if (loc == null) throw NetException('${u.host}: redirect without location');
         u = u.resolve(loc);
         continue;
       }
       final b = BytesBuilder(copy: false);
-      await for (final chunk in res.timeout(timeout)) {
+      await for (final chunk in res.body.timeout(timeout)) {
         b.add(chunk);
       }
-      return Resp(res.statusCode, b.takeBytes(),
-          res.headers.contentType?.mimeType ?? '', u);
+      return Resp(res.status, b.takeBytes(), res.contentType?.mimeType ?? '', u);
     }
     throw NetException('${uri.host}: too many redirects');
   }

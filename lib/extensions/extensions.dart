@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/secrets.dart';
+import '../core/cronet.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
 import '../sources/source.dart';
@@ -151,7 +152,8 @@ class Extensions extends ChangeNotifier {
     return NetConfig(
         userAgent: settings.agentFor('ext.ua'),
         proxy: proxyOverride ?? (proxy.isEmpty ? null : proxy),
-        trustedCertificates: trustedCertificates);
+        trustedCertificates: trustedCertificates,
+        platform: cronetUsable(settings.b('net.cronet')) ? cronetTransport : null);
   }
 
   File _file(String id, {required bool packed}) => File(p.join(dir.path, '$id.${packed ? 'honx' : 'js'}'));

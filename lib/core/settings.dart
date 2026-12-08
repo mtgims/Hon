@@ -138,6 +138,8 @@ const options = <Opt>[
   Opt('reader.double', 'Reader', 'Two pages side by side', SType.choice, 'tablet',
       choices: {'never': 'Never', 'tablet': 'Tablets in landscape', 'landscape': 'In landscape', 'always': 'Always'}),
   Opt('reader.coverAlone', 'Reader', 'First page alone in two-page mode', SType.toggle, true),
+  Opt('reader.joinStrips', 'Reader', 'Join thin strips to the page before', SType.toggle, true,
+      help: 'Some uploads cut each page into a page and a thin strip. In page modes, a page as wide as the one before and under a quarter of its height is shown under it'),
   Opt('reader.fit', 'Reader', 'Page fit', SType.choice, 'contain', choices: {
     'contain': 'Whole page', 'width': 'Fit width', 'height': 'Fit height', 'none': 'Original size',
   }),
@@ -244,6 +246,9 @@ const options = <Opt>[
   Opt('net.autoPages', 'Network', 'Pages loaded without scrolling', SType.slider, 5.0, min: 1, max: 20, divisions: 19,
       help: 'Automatic loads stop here until you scroll, to save site requests'),
   Opt('net.proxy', 'Network', 'HTTP proxy', SType.text, '', help: 'host:port. Empty = system environment'),
+  Opt('net.cronet', 'Network', 'Connect through Chrome’s network code (Android)', SType.toggle, true, ui: 'touch',
+      help: 'Android’s Cronet, as Chrome connects. Some sites turn away Hon’s own connections and not Chrome’s. '
+          'Not used with a proxy'),
   Opt('net.browser', 'Network', 'Browser Hon passes as', SType.choice, '',
       choices: {...browserChoices, 'reroll': 'Another, at random'},
       help: 'What sites are told Hon is (its User-Agent). Each install draws its own, so sites can’t block Hon by one name; '

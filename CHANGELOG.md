@@ -43,6 +43,7 @@ and the files it exports and imports (settings, rules, backups).
 ## [Unreleased]
 
 ### Added
+- Reader: a thin strip cut off the bottom of a page (some uploads split each page into a page and a 100-pixel strip) shows under that page in page modes, instead of as a page of its own. Settings › Reader › Join thin strips to the page before turns it off.
 - A reader for your own library, on Android, Linux (tarball or AppImage), Windows (portable or installer) and iOS (unsigned IPA to sideload). Folders of images and CBZ or ZIP archives show up as soon as they are in the library folder; an `info.json` beside them adds titles and tags.
 - No built-in sources: sites come as extensions you choose to install. Until you add one, Home, Search and Favorites say so and take you there.
 - Settings › Extensions: add repos (Hon shows a signed repo's key and only accepts it from that key afterwards), install, update and remove extensions, change their settings, sign in by pasting your cookies, and run their self-tests. Passwords and sign-ins stay in your system's keyring, and an extension can only send them to the sites it declares.
@@ -86,6 +87,8 @@ and the files it exports and imports (settings, rules, backups).
 - Linux and Windows: signing in on a site's own page, its browser checks (Cloudflare's "checking your browser"), and extensions that need a hidden browser page (Comix) now work there too. The page opens in a window of its own, with a fresh profile that is gone once it closes. Linux uses WebKitGTK when it is installed (`webkit2gtk-4.1`); Hon says so when it isn't and still lets you paste cookies. Windows uses the WebView2 Runtime that comes with it. The window says at the top what it is for and that it closes by itself; when the page fails, stays blank for 10 seconds, or a browser check hasn't passed after 20 seconds (a VPN or blocker can stop it), it says so and offers Reload. Hon's own page shows the same.
 
 ### Changed
+- Android: Hon connects through Cronet, Chrome’s own network code, built into the app (about 6 MB). Some sites behind Cloudflare turned away Hon’s connections and not Chrome’s: BaeToon’s and Manga Ball’s covers and pages load again. Settings › Network › Connect through Chrome’s network code turns it off; with a proxy set, Hon connects as before.
+- An extension's checkup also opens a random chapter of a few other titles and loads its first page, so chapters a site lost here and there show up (as a failure, or a warning when the extension explains it).
 - Each install passes as a common desktop browser of its own, drawn at random on first start (Chrome, Edge, Firefox or Safari on Windows, macOS or Linux), instead of every copy of Hon saying the same thing. Sites can’t block Hon by its User-Agent, and its version keeps up with that browser’s releases. Settings › Network › Browser Hon passes as shows it, picks another or draws again; downloads and repos use it too (they said “Hon/0.1”).
 - Browse fits many sources: each is one line, so a site with 17 languages says “English +16” instead of listing them all, and every row is the same height. Signed-in sources show a small icon, and pinning moved to the row’s menu (long-press, or right-click on desktop).
 - Browse › Languages picks the languages you read: only sources in them are listed (sources that name no language stay), and your language comes first on each row. Nothing is hidden until you pick.
@@ -123,6 +126,7 @@ and the files it exports and imports (settings, rules, backups).
 - Extensions can only connect to the sites they list, and each extension's page shows them under **Connects to**.
 
 ### Fixed
+- Read on a series' page opens the chapter over that page instead of opening a second copy of it, so one Back leaves the series again.
 - Android: browser checks can pass out of sight. The hidden page was never drawn, so Cloudflare's check never finished there and always came back to you.
 - Phones: on a page only a little taller than the screen (Browse with a few sources), scrolling down left the bottom bar half folded, its icons over the gesture bar, until the finger lifted. The bar now stays up on such pages and folds only where the page scrolls far enough to hide all of it.
 - Android's back swipe from a series' chapter returns to the series' page again, instead of to the Library (or wherever the series was opened).
@@ -147,6 +151,7 @@ and the files it exports and imports (settings, rules, backups).
 - Linux: WebKitGTK (sign-in windows, browser checks, hidden pages) runs in its own process, which quits 20 seconds after the last page closes, so its memory no longer stays in Hon until Hon quits. A crash there closes its pages instead of Hon.
 
 ### Internal
+- The extension engine sends requests through a `Transport` (`DartTransport` by default); `NetConfig.platform` gives the platform's client for HTTPS without a proxy or extra CAs, and Hon's own `Net` uses the same. Plain HTTP stays on Dart's client (Android keeps cleartext from Cronet).
 - Extensions trust extra CAs given in `Extensions.trustedCertificates`: hon-extensions' checkup records the sites' answers through a local proxy and replays them offline (`tool/replay.sh`).
 - A checkup asked for in `checkup-request.json` can be recorded: with `record` (a proxy on 127.0.0.1 and its CA, from hon-extensions' `tool/device_checkup.sh --record`), the files it tries and their images go through that proxy for that run only, and passed browser checks and hidden-page results are sent to it, so sites behind Cloudflare replay offline.
 - `tool/build_release.sh` builds with `HON_UPDATES=true`, uses fixed file names (`hon-android-<abi>.apk`, `hon-linux-x64.tar.gz`, `.AppImage`, `hon-windows-x64.zip`, `-setup.exe`, `hon-ios.ipa`), refuses files under 8 MB, and writes `update.json` signed with `~/.config/hon/update-key.pem`, then checks it with `tool/update_manifest.dart verify`.

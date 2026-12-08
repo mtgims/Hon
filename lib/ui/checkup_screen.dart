@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
@@ -38,9 +39,10 @@ class CheckupRun extends ChangeNotifier {
   final List<ExtensionSource> sources;
   final results = <String, Checkup>{};
   bool running = false, _stop = false;
-  /// Images another way than [appFetch], and something to do before each source's checkup.
+  /// Images another way than [appFetch], and something to do before each source's checkup
+  /// (told the seed that picks its sampled chapters).
   final Future<Uint8List> Function(ExtensionSource s, Uri u)? fetch;
-  final Future<void> Function(ExtensionSource s)? before;
+  final Future<void> Function(ExtensionSource s, int seed)? before;
   CheckupRun(this.sources, {this.fetch, this.before});
 
   Future<void> start({Iterable<String>? only}) async {
@@ -54,9 +56,10 @@ class CheckupRun extends ChangeNotifier {
     notifyListeners();
     for (final s in list) {
       if (_stop) break;
-      await before?.call(s);
+      final seed = Random().nextInt(1 << 31);
+      await before?.call(s, seed);
       final f = fetch;
-      await checkSource(s, fetch: (u) => f == null ? appFetch(s, u) : f(s, u), cancelled: () => _stop, onChange: (c) {
+      await checkSource(s, fetch: (u) => f == null ? appFetch(s, u) : f(s, u), seed: seed, cancelled: () => _stop, onChange: (c) {
         results[s.id] = c;
         notifyListeners();
       });
@@ -286,7 +289,7 @@ Future<void> _runFiles(Directory dir, List<String> files, List<String> problems,
     }
   }
   final run = CheckupRun(files.isEmpty ? [for (final s in app.sources.values) if (s is ExtensionSource) s] : trials,
-      fetch: rec?.fetch, before: rec == null ? null : (s) => rec.tell('start', {'id': s.id, 'version': '${s.ext.manifest['version'] ?? ''}'}));
+      fetch: rec?.fetch, before: rec == null ? null : (s, seed) => rec.tell('start', {'id': s.id, 'version': '${s.ext.manifest['version'] ?? ''}', 'seed': seed}));
   try {
     await run.start();
     final json = await run.json()..['problems'] = problems;

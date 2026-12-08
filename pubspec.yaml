@@ -53,6 +53,8 @@ dependencies:
   # needs nothing from Google's Maven.
   webview_flutter_platform_interface: ^2.15.1
   webview_flutter_wkwebview: ^3.27.2
+  cronet_http: ^1.10.2
+  http: ^1.6.0
 
 dev_dependencies:
   flutter_test:

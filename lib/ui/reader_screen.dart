@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,17 +22,44 @@ const modeNames = {'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': '
 
 Opt opt(String key) => options.firstWhere((o) => o.key == key);
 
-/// [coverAlone] keeps page 1 on its own.
-List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone}) {
-  if (!two) return [for (var i = 0; i < n; i++) [i]];
-  final out = <List<int>>[];
-  var i = 0;
-  if (coverAlone && n > 0) {
-    out.add([0]);
-    i = 1;
+/// [coverAlone] keeps page 1 on its own. Each of [strips] goes with the page before it (see
+/// [stripsOf]); two pages side by side take a page with its strips as one.
+List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone, Set<int> strips = const {}}) {
+  final units = <List<int>>[];
+  for (var i = 0; i < n; i++) {
+    if (strips.contains(i) && units.isNotEmpty) {
+      units.last.add(i);
+    } else {
+      units.add([i]);
+    }
   }
-  for (; i < n; i += 2) {
-    out.add([i, if (i + 1 < n) i + 1]);
+  if (!two) return units;
+  final out = <List<int>>[];
+  var u = 0;
+  if (coverAlone && units.isNotEmpty) {
+    out.add(units[0]);
+    u = 1;
+  }
+  for (; u < units.length; u += 2) {
+    out.add([...units[u], if (u + 1 < units.length) ...units[u + 1]]);
+  }
+  return out;
+}
+
+/// Pages that continue the one before: as wide, and under a quarter of its height. Some
+/// uploads cut each page into a page and a thin strip (1500 + 100 px).
+Set<int> stripsOf(Map<int, Size> sizes, int n) {
+  final out = <int>{};
+  Size? base;
+  for (var i = 0; i < n; i++) {
+    final s = sizes[i];
+    if (s == null) {
+      base = null;
+    } else if (base != null && (s.width - base.width).abs() <= 2 && s.height * 4 < base.height) {
+      out.add(i);
+    } else {
+      base = s;
+    }
   }
   return out;
 }
@@ -71,6 +99,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
   PageController? pager;
   final scroll = ScrollController();
   final heights = <int, double>{}; // aspect (h/w), webtoon mode
+  final sizes = <int, Size>{}; // in pixels, as loaded
+  Set<int> strips = {};
+  final _measuring = <int>{};
   double viewW = 0, viewH = 0;
   final retryTick = <int, int>{};
 
@@ -92,7 +123,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
     app.settings.addListener(_system);
     scroll.addListener(_onScroll);
     // After the first frame: pages below (a series' chapter list) rebuild on change.
-    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? app.history.record(widget.gallery, page) : null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      app.history.record(widget.gallery, page);
+      _measureAhead();
+    });
     HardwareKeyboard.instance.addHandler(_watchCtrl);
   }
 
@@ -158,6 +193,31 @@ class _ReaderScreenState extends State<ReaderScreen> {
     for (var i = page + 1; i <= page + n && i < count; i++) {
       precacheImage(image(i), context, onError: (_, _) {});
     }
+    _measureAhead();
+  }
+
+  /// Sizes of the pages around this one before they are shown, so a strip is joined to its
+  /// page before it could show alone.
+  void _measureAhead() {
+    if (!app.settings.b('reader.joinStrips') || webtoon) return;
+    // A page and its strip are two images: a few spreads ahead.
+    final ahead = math.max(6, 2 * app.settings.i('reader.preload'));
+    for (var i = page - 1; i <= page + ahead; i++) {
+      if (i < 0 || i >= count || sizes.containsKey(i) || !_measuring.add(i)) continue;
+      final stream = image(i).resolve(createLocalImageConfiguration(context));
+      late final ImageStreamListener l;
+      l = ImageStreamListener((info, _) {
+        final size = Size(info.image.width.toDouble(), info.image.height.toDouble());
+        info.dispose();
+        stream.removeListener(l);
+        _measuring.remove(i);
+        if (mounted) _measured(i, size);
+      }, onError: (_, _) {
+        stream.removeListener(l);
+        _measuring.remove(i);
+      });
+      stream.addListener(l);
+    }
   }
 
   double _extent(int i) =>
@@ -182,10 +242,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _setPage(count - 1);
   }
 
-  void _measured(int i, double ratio) {
-    if (heights[i] == ratio || !mounted) return;
+  void _measured(int i, Size size) {
+    final ratio = size.height / size.width;
+    if (sizes[i] == size || !mounted) return;
     final before = _extent(i);
-    setState(() => heights[i] = ratio);
+    setState(() {
+      heights[i] = ratio;
+      sizes[i] = size;
+      strips = stripsOf(sizes, count);
+    });
     // Keep the current view in place when earlier pages resize.
     if (webtoon && i < page && scroll.hasClients) {
       scroll.position.correctBy(_extent(i) - before);
@@ -398,21 +463,48 @@ class _ReaderScreenState extends State<ReaderScreen> {
         width: w,
         height: h,
         label: '${i + 1}',
-        onSize: (r) => _measured(i, r),
+        onSize: (size) => _measured(i, size),
         onRetry: () => setState(() => retryTick[i] = (retryTick[i] ?? 0) + 1),
         elsewhere: widget.pages == null ? elsewhere(widget.gallery, app.sources) : const [],
         onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
             builder: (_) => ReaderScreen(galleryOn(widget.gallery, s), start: i))),
       );
 
+  /// A page and its strips, one under the other, as one picture.
+  Widget _stacked(List<int> g) {
+    final ratios = [for (final i in g) heights[i] ?? .1];
+    return AspectRatio(
+      aspectRatio: 1 / ratios.fold(0.0, (a, b) => a + b),
+      child: Column(children: [
+        for (final (k, i) in g.indexed) Expanded(flex: math.max(1, (ratios[k] * 10000).round()), child: _img(i, BoxFit.fill)),
+      ]),
+    );
+  }
+
   Widget _spread(List<int> s) {
     final fit = app.settings.s('reader.fit');
-    final order = mode == 'rtl' ? s.reversed.toList() : s;
-    if (fit != 'contain' && s.length == 1) {
+    final groups = <List<int>>[];
+    for (final i in s) {
+      if (groups.isNotEmpty && _joined.contains(i)) {
+        groups.last.add(i);
+      } else {
+        groups.add([i]);
+      }
+    }
+    final order = mode == 'rtl' ? groups.reversed.toList() : groups;
+    if (fit != 'contain' && groups.length == 1) {
+      final g = groups.single;
+      if (g.length > 1) {
+        return switch (fit) {
+          'width' => Center(child: SingleChildScrollView(child: SizedBox(width: viewW, child: _stacked(g)))),
+          'height' => Center(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(height: viewH, child: _stacked(g)))),
+          _ => Center(child: SingleChildScrollView(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(width: sizes[g[0]]?.width ?? viewW, child: _stacked(g))))),
+        };
+      }
       return switch (fit) {
-        'width' => Center(child: SingleChildScrollView(child: _img(s[0], BoxFit.fitWidth, w: viewW))),
-        'height' => Center(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: _img(s[0], BoxFit.fitHeight, h: viewH))),
-        _ => Center(child: SingleChildScrollView(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: _img(s[0], BoxFit.none)))),
+        'width' => Center(child: SingleChildScrollView(child: _img(g[0], BoxFit.fitWidth, w: viewW))),
+        'height' => Center(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: _img(g[0], BoxFit.fitHeight, h: viewH))),
+        _ => Center(child: SingleChildScrollView(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: _img(g[0], BoxFit.none)))),
       };
     }
     return _Zoom(
@@ -425,17 +517,27 @@ class _ReaderScreenState extends State<ReaderScreen> {
       fast: isDesktop(context) || app.settings.b('reader.fastTaps') ? (p) => _actionAt(p) == 'menu' : null,
       wait: !isDesktop(context),
       child: Row(children: [
-        for (final i in order)
+        for (final g in order)
           Expanded(
             child: Align(
-              alignment: s.length == 1
+              alignment: order.length == 1
                   ? Alignment.center
-                  : i == order.first ? Alignment.centerRight : Alignment.centerLeft,
-              child: SizedBox.expand(child: _img(i, BoxFit.contain)),
+                  : g == order.first ? Alignment.centerRight : Alignment.centerLeft,
+              child: g.length == 1 ? SizedBox.expand(child: _img(g[0], BoxFit.contain)) : _stacked(g),
             ),
           ),
       ]),
     );
+  }
+
+  Set<int> get _joined => app.settings.b('reader.joinStrips') ? strips : const {};
+
+  static bool _sameSpreads(List<List<int>> a, List<List<int>> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!listEquals(a[i], b[i])) return false;
+    }
+    return true;
   }
 
   bool _two(Size view) => switch (app.settings.s('reader.double')) {
@@ -485,15 +587,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
       );
     }
     final two = _two(Size(viewW, viewH));
-    final next = buildSpreads(count, two: two, coverAlone: s.b('reader.coverAlone'));
-    if (next.length != spreads.length) {
+    final next = buildSpreads(count, two: two, coverAlone: s.b('reader.coverAlone'), strips: _joined);
+    if (!_sameSpreads(next, spreads)) {
+      final was = _spreadOf(page);
       spreads = next;
-      pager?.dispose();
-      pager = null;
+      // Same page view: a new one would jump, mid-swipe too. Moved only if strips joined before
+      // this page changed where it is.
+      final now = _spreadOf(page);
+      final p = pager;
+      if (p != null && now != was) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => p.hasClients ? p.jumpToPage(now) : null);
+      }
     }
     pager ??= PageController(initialPage: _spreadOf(page));
     final pv = PageView.builder(
-      key: ValueKey('$mode-${spreads.length}'),
+      key: ValueKey(mode),
       controller: pager,
       scrollDirection: mode == 'vertical' ? Axis.vertical : Axis.horizontal,
       reverse: mode == 'rtl',
@@ -782,7 +890,7 @@ class _PageImage extends StatefulWidget {
   final BoxFit fit;
   final double? width, height;
   final String label;
-  final void Function(double ratio) onSize;
+  final void Function(Size size) onSize;
   final VoidCallback onRetry;
 
   /// Sources with the same gallery, offered when this one doesn't have it.
@@ -806,9 +914,9 @@ class _PageImage extends StatefulWidget {
 class _PageImageState extends State<_PageImage> {
   ImageStream? _stream;
   late final _listener = ImageStreamListener((i, _) {
-    final r = i.image.height / i.image.width;
+    final size = Size(i.image.width.toDouble(), i.image.height.toDouble());
     i.dispose();
-    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? widget.onSize(r) : null);
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? widget.onSize(size) : null);
   }, onError: (_, _) {});
 
   @override

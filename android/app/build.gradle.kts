@@ -65,3 +65,13 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// Cronet built in, so it works without Google Play services: cronet_http takes Play's
+// unless every build passes --dart-define=cronetHttpNoPlay=true.
+configurations.all {
+    exclude(group = "com.google.android.gms", module = "play-services-cronet")
+}
+
+dependencies {
+    implementation("org.chromium.net:cronet-embedded:143.7445.0")
+}

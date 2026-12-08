@@ -10,6 +10,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:qjs/qjs.dart';
 
 import 'credentials.dart';
+import 'transport.dart';
 import 'crypto.dart';
 
 /// Request budget for a site and its subdomains.
@@ -73,6 +74,11 @@ class NetConfig {
   /// Extra CAs (PEM) on top of the system's.
   final List<int>? trustedCertificates;
 
+  /// The platform's own client for HTTPS (see [Transport]); a top-level function, since it is
+  /// sent to the extension's isolate and called there. Not used with a [proxy] or extra CAs,
+  /// which only Dart's client takes.
+  final Transport Function()? platform;
+
   const NetConfig({
     this.userAgent = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
     this.proxy,
@@ -81,6 +87,7 @@ class NetConfig {
     this.maxBody = 16 << 20,
     this.keepPages = 8,
     this.trustedCertificates,
+    this.platform,
   });
 
   NetConfig copyWith({List<RateLimit>? rateLimits}) => NetConfig(
@@ -90,7 +97,31 @@ class NetConfig {
       perHost: perHost,
       maxBody: maxBody,
       keepPages: keepPages,
-      trustedCertificates: trustedCertificates);
+      trustedCertificates: trustedCertificates,
+      platform: platform);
+}
+
+/// [NetConfig.platform] for HTTPS when it can be used, Dart's client for the rest.
+Transport netTransport(NetConfig c) {
+  final dart = DartTransport(proxy: c.proxy, trustedCertificates: c.trustedCertificates);
+  final make = c.platform;
+  final direct = (c.proxy == null || c.proxy!.isEmpty) && (c.trustedCertificates == null || c.trustedCertificates!.isEmpty);
+  return make == null || !direct ? dart : RoutedTransport(make(), dart);
+}
+
+/// HTTPS through [secure]; plain HTTP through [plain] (Android keeps cleartext from platform
+/// clients).
+class RoutedTransport implements Transport {
+  final Transport secure, plain;
+  RoutedTransport(this.secure, this.plain);
+  @override
+  Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) =>
+      (uri.isScheme('https') ? secure : plain).send(method, uri, headers, body, timeout);
+  @override
+  void close() {
+    secure.close();
+    plain.close();
+  }
 }
 
 /// The caller sets the User-Agent.
@@ -122,10 +153,10 @@ class NetSetup {
 }
 
 /// Cloudflare's "Just a moment…" / "Verify you are human" instead of the page.
-bool isBrowserCheck(int status, HttpHeaders headers, String body) {
+bool isBrowserCheck(int status, String? Function(String name) header, String body) {
   if (status != 403 && status != 503 && status != 429) return false;
-  if ((headers.value('cf-mitigated') ?? '').toLowerCase() == 'challenge') return true;
-  final server = (headers.value('server') ?? '').toLowerCase();
+  if ((header('cf-mitigated') ?? '').toLowerCase() == 'challenge') return true;
+  final server = (header('server') ?? '').toLowerCase();
   if (!server.contains('cloudflare') && !server.contains('ddos-guard')) return false;
   final head = body.length > 20000 ? body.substring(0, 20000) : body;
   // The "you have been blocked" page has the challenge script too, but there's nothing to pass.
@@ -150,7 +181,7 @@ Uri checkPage(Uri uri, String method, String? accept) {
 class NetHost extends JsLocalHost {
   final NetConfig config;
   final Credentials creds;
-  final HttpClient _client;
+  final Transport _client;
   final CookieJar _jar;
   final _pages = <int, _Page>{};
   final _strings = <({String html, dom.Document doc})>[];
@@ -168,7 +199,7 @@ class NetHost extends JsLocalHost {
         creds = setup.credentials,
         _agents = {...setup.agents},
         _jar = CookieJar.fromJson(setup.cookies),
-        _client = netClient(setup.config);
+        _client = netTransport(setup.config);
 
   /// Cloudflare ties the clearance cookie to the User-Agent that passed the check.
   String agentFor(String host) => _checkAgent(host) ?? config.userAgent;
@@ -185,7 +216,7 @@ class NetHost extends JsLocalHost {
   static JsLocalHost create(Object? setup) => NetHost(setup as NetSetup);
 
   @override
-  void close() => _client.close(force: true);
+  void close() => _client.close();
 
   static const _ops = {
     'fetch', 'body', 'bytes', 'json', 'select', 'sleep', 'release', 'cookieGet', 'cookieSet', 'cookieClear', 'checkPassed', //
@@ -324,9 +355,9 @@ class NetHost extends JsLocalHost {
     var sendBody = body;
     for (var hops = 0;; hops++) {
       final res = await _limited(uri, () => _send(method, uri, headers, sendBody, useJar, timeout));
-      final location = res.headers.value(HttpHeaders.locationHeader);
-      if (follow && const {301, 302, 303, 307, 308}.contains(res.statusCode) && location != null && hops < 10) {
-        await res.drain<void>().catchError((_) {});
+      final location = res.header('location');
+      if (follow && const {301, 302, 303, 307, 308}.contains(res.status) && location != null && hops < 10) {
+        await res.drain();
         uri = uri.resolve(location);
         _checkReach(uri);
         if (_checkAgent(uri.host) case final a?) {
@@ -334,7 +365,7 @@ class NetHost extends JsLocalHost {
         } else if (!scriptAgent) {
           headers['user-agent'] = config.userAgent;
         }
-        if ((res.statusCode == 303 && method != 'HEAD') || ((res.statusCode == 301 || res.statusCode == 302) && method == 'POST')) {
+        if ((res.status == 303 && method != 'HEAD') || ((res.status == 301 || res.status == 302) && method == 'POST')) {
           method = 'GET';
           sendBody = null;
           headers.remove('content-type');
@@ -349,18 +380,18 @@ class NetHost extends JsLocalHost {
       }
       final bytes = await _readBody(res, timeout);
       final secrets = _secretValues();
-      final text = _decode(bytes, res.headers.contentType);
+      final text = _decode(bytes, res.contentType);
       final masked = creds.mask(text, secrets);
       final id = _keep(_Page(masked, masked == text ? bytes : null));
-      final check = isBrowserCheck(res.statusCode, res.headers, text);
+      final check = isBrowserCheck(res.status, res.header, text);
       return {
-        'status': res.statusCode,
+        'status': res.status,
         if (check) 'check': true,
         if (check) 'checkAt': creds.mask(checkPage(uri, method, headers['accept']).toString(), secrets),
         'url': creds.mask(uri.toString(), secrets),
         'headers': {
-          for (final n in _headerNames(res.headers))
-            if (n != 'set-cookie') n: creds.mask(res.headers[n]!.join(', '), secrets),
+          for (final n in res.headers.keys)
+            if (n != 'set-cookie') n: creds.mask(res.header(n)!, secrets),
         },
         'page': id,
       };
@@ -415,49 +446,35 @@ class NetHost extends JsLocalHost {
     if (changed) post(['cookies', _jar.toJson()]);
   }
 
-  Future<HttpClientResponse> _send(
+  Future<TransportResponse> _send(
       String method, Uri uri, Map<String, String> headers, List<int>? body, bool useJar, Duration timeout) async {
+    final sent = {...headers};
+    if (useJar) {
+      final cookies = [
+        for (final c in _jar.matching(uri))
+          // Sign-in cookies only go over HTTPS. A value containing a placeholder is a script trying to
+          // get it filled in, so it never goes out.
+          if (!creds.mentions(c.value) && (uri.isScheme('https') || !creds.isLoginCookie(c.name, c.domain)))
+            '${c.name}=${c.value}',
+      ].join('; ');
+      if (cookies.isNotEmpty) {
+        final own = headers['cookie'];
+        sent['cookie'] = own == null ? cookies : '$own; $cookies';
+      }
+    }
     try {
-      final req = await _client.openUrl(method, uri).timeout(timeout);
-      req.followRedirects = false;
-      headers.forEach(req.headers.set);
-      if (useJar) {
-        final cookies = [
-          for (final c in _jar.matching(uri))
-            // Sign-in cookies only go over HTTPS. A value containing a placeholder is a script trying to
-            // get it filled in, so it never goes out.
-            if (!creds.mentions(c.value) && (uri.isScheme('https') || !creds.isLoginCookie(c.name, c.domain)))
-              '${c.name}=${c.value}',
-        ].join('; ');
-        if (cookies.isNotEmpty) {
-          final own = headers['cookie'];
-          req.headers.set(HttpHeaders.cookieHeader, own == null ? cookies : '$own; $cookies');
-        }
-      }
-      if (body != null) {
-        req.contentLength = body.length;
-        req.add(body);
-      }
-      final res = await req.close().timeout(timeout);
-      if (useJar) _changed(_jar.save(uri, res.headers[HttpHeaders.setCookieHeader] ?? const []));
+      final res = await _client.send(method, uri, sent, body, timeout);
+      if (useJar) _changed(_jar.save(uri, res.headers['set-cookie'] ?? const []));
       return res;
-    } on TimeoutException {
-      throw JsHostError('timeout', '${uri.host} did not answer in ${timeout.inSeconds} s');
-    } on SocketException catch (e) {
-      throw JsHostError('network', 'Could not reach ${uri.host}: ${e.osError?.message ?? e.message}');
-    } on HandshakeException catch (e) {
-      // The OS error says why: untrusted or expired certificate, name mismatch.
-      final why = e.osError?.message.trim().replaceFirst(RegExp(r'\s*\([^()]*\.cc:\d+\)$'), '');
-      throw JsHostError('network', 'Secure connection to ${uri.host} failed: ${e.message}${why == null || why.isEmpty ? '' : ' ($why)'}');
-    } on HttpException catch (e) {
-      throw JsHostError('network', '${uri.host}: ${e.message}');
+    } on TransportException catch (e) {
+      throw JsHostError(e.code, e.message);
     }
   }
 
-  Future<Uint8List> _readBody(HttpClientResponse res, Duration timeout) async {
+  Future<Uint8List> _readBody(TransportResponse res, Duration timeout) async {
     final out = BytesBuilder(copy: false);
     try {
-      await for (final chunk in res.timeout(timeout)) {
+      await for (final chunk in res.body.timeout(timeout)) {
         out.add(chunk);
         if (out.length > config.maxBody) {
           throw JsHostError('tooLarge', 'The response is larger than ${config.maxBody >> 20} MB');
@@ -465,16 +482,10 @@ class NetHost extends JsLocalHost {
       }
     } on TimeoutException {
       throw JsHostError('timeout', 'The response stopped arriving');
-    } on HttpException catch (e) {
+    } on TransportException catch (e) {
       throw JsHostError('network', e.message);
     }
     return out.takeBytes();
-  }
-
-  static Iterable<String> _headerNames(HttpHeaders h) {
-    final names = <String>[];
-    h.forEach((name, _) => names.add(name));
-    return names;
   }
 
   static String _decode(List<int> bytes, ContentType? type) {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -39,7 +40,10 @@ class Checkup {
   final steps = <CheckStep>[];
   Duration took = Duration.zero;
   bool done = false;
-  Checkup(this.source, this.name, this.version);
+
+  /// Picks the sampled titles and chapters; the same seed picks the same ones again (replays).
+  final int seed;
+  Checkup(this.source, this.name, this.version, {required this.seed});
 
   bool get needsSignIn => steps.any((s) => s.code == 'login');
 
@@ -62,6 +66,7 @@ class Checkup {
         'status': status.name,
         'started': started.toUtc().toIso8601String(),
         'ms': took.inMilliseconds,
+        'seed': seed,
         'steps': [for (final s in steps) s.toJson()],
       };
 }
@@ -120,9 +125,11 @@ void _blockedOr(CheckStep st, String? code, String message) {
 }
 
 /// Runs every check on [s]. [onChange] hears after each step; [cancelled] stops between steps.
+/// [samples] titles from the listing get one chapter each opened, picked by [seed] (random
+/// when not given).
 Future<Checkup> checkSource(ExtensionSource s,
-    {required ImageFetch fetch, void Function(Checkup)? onChange, bool Function()? cancelled}) async {
-  final c = Checkup(s.id, s.name, '${s.ext.manifest['version'] ?? ''}');
+    {required ImageFetch fetch, void Function(Checkup)? onChange, bool Function()? cancelled, int? seed, int samples = 4}) async {
+  final c = Checkup(s.id, s.name, '${s.ext.manifest['version'] ?? ''}', seed: seed ?? Random().nextInt(1 << 31));
   final clock = Stopwatch()..start();
 
   Future<T?> step<T>(String name, Future<T> Function(CheckStep) run) async {
@@ -267,6 +274,44 @@ Future<Checkup> checkSource(ExtensionSource s,
       await _decodes(await fetch(await s.pageUrl(g, i)), 'page ${i + 1}');
     }
     st.detail = '${g.pages} pages, first and last decoded';
+  });
+
+  // One title's first chapter says little about the rest: a site's image hosts drop chapters
+  // here and there. A few random ones, each from another title.
+  await step('Chapters', (st) async {
+    if (first == null) throw _Skip('no listing');
+    if (samples <= 0) throw _Skip('not asked for');
+    final random = Random(c.seed);
+    final titles = first.skip(1).toList()..shuffle(random);
+    if (titles.isEmpty) throw _Skip('only one title listed');
+    final broken = <String>[], explained = <String>[];
+    var opened = 0;
+    for (final item in titles.take(samples)) {
+      if (cancelled?.call() ?? false) break;
+      var what = item.title;
+      try {
+        final g = await s.detail(item);
+        var chapter = g;
+        if (g.isSeries) {
+          if (g.chapters.isEmpty) throw Exception('no chapters');
+          final ch = g.chapters[random.nextInt(g.chapters.length)];
+          what = '${g.title}, ${ch.label}';
+          chapter = await s.chapter(g, ch.id);
+        }
+        if (chapter.pages <= 0) throw Exception('no pages');
+        await _decodes(await fetch(await s.pageUrl(chapter, 0)), 'page 1');
+        opened++;
+      } on SourceException catch (e) {
+        if (e.needsCheck || e.code == 'login') rethrow;
+        // The extension knew and said why (a site's lost upload): the reader shows that.
+        explained.add('$what: ${e.message}');
+      } catch (e) {
+        broken.add('$what: ${'$e'.replaceFirst('Exception: ', '')}');
+      }
+    }
+    if (broken.isNotEmpty) throw Exception([...broken, ...explained].join('; '));
+    st.detail = '$opened of ${opened + explained.length} opened, first page decoded';
+    if (explained.isNotEmpty) st.warn('${st.detail}; ${explained.join('; ')}');
   });
 
   await step('Suggestions', (st) async {
