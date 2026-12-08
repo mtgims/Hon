@@ -224,7 +224,7 @@ fi
 dart run tool/update_manifest.dart write "$out" "$version"
 
 # Scan everything that will be published, unpacked.
-words=("$HOME" "$repo" "/home/")
+words=("$HOME" "$repo")
 extra="$HOME/.config/hon/private-words"
 [ -f "$extra" ] && while IFS= read -r w; do [ -n "$w" ] && words+=("$w"); done < "$extra"
 
@@ -241,7 +241,9 @@ for f in "$out"/*; do
   esac
 done
 pattern=$(printf '%s\n' "${words[@]}")
-hits=$(grep -r -a -l -F -f <(echo "$pattern") "$scan" | sed "s|^$scan/||" || true)
+# Any /home/<name>/ path, but not a web address's (Cronet lists https://www.quad9.net/home/privacy/).
+hits=$( { grep -r -a -l -F -f <(echo "$pattern") "$scan"
+  grep -r -a -l -E '(^|[^A-Za-z0-9._~%-])/home/[^/[:space:]]+/' "$scan"; } | sort -u | sed "s|^$scan/||" || true)
 if [ -n "$hits" ]; then
   echo "Personal strings found in the build (files kept in $out for inspection):" >&2
   echo "$hits" >&2
