@@ -553,6 +553,77 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('reader: a pinch with one finger still, as hands do it, zooms the page', (t) async {
+    await start(t);
+    app.settings.set('reader.pageNumber', true);
+    await t.pumpWidget(reader());
+    await t.pump();
+    // Thumb stays; the index finger lands a moment later and moves out, sideways and up.
+    final thumb = await t.startGesture(const Offset(150, 450), pointer: 7);
+    await t.pump(const Duration(milliseconds: 40));
+    final index = await t.startGesture(const Offset(200, 400), pointer: 8);
+    await t.pump(const Duration(milliseconds: 16));
+    for (var i = 1; i <= 12; i++) {
+      await index.moveTo(Offset(200 + 12.0 * i, 400 - 6.0 * i));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await index.up();
+    await thumb.up();
+    await settle(t);
+    final c = t.widget<InteractiveViewer>(find.byType(InteractiveViewer).first).transformationController!;
+    expect(c.value.getMaxScaleOnAxis(), greaterThan(1.5));
+    expect(find.text('1 / 6'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final fit in ['width', 'height', 'none']) {
+    testWidgets('reader: pages zoom with every page fit ($fit)', (t) async {
+      await start(t);
+      app.settings
+        ..set('reader.pageNumber', true)
+        ..set('reader.fit', fit);
+      await t.pumpWidget(reader());
+      await t.pump();
+      await pinch(t, const Offset(187, 400), 80, 300);
+      await settle(t);
+      final c = t.widget<InteractiveViewer>(find.byType(InteractiveViewer).first).transformationController!;
+      expect(c.value.getMaxScaleOnAxis(), greaterThan(1.5));
+      expect(find.text('1 / 6'), findsOneWidget);
+      // Double-tap in the middle zooms too, and again goes back.
+      await t.pump(const Duration(seconds: 1));
+      await t.tapAt(const Offset(187, 400));
+      await t.pump(const Duration(milliseconds: 80));
+      await t.tapAt(const Offset(187, 400));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(c.value.getMaxScaleOnAxis(), closeTo(1, .01));
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('continuous: a pinch with one finger still, as hands do it, zooms', (t) async {
+    await start(t);
+    app.settings.set('reader.mode', 'webtoon');
+    await t.pumpWidget(reader());
+    await t.pump();
+    double width() => t.getSize(find.byType(ListView)).width;
+    final before = width();
+    final thumb = await t.startGesture(const Offset(150, 450), pointer: 7);
+    await t.pump(const Duration(milliseconds: 16));
+    await thumb.moveBy(const Offset(0, -40)); // already scrolling
+    await t.pump(const Duration(milliseconds: 40));
+    final index = await t.startGesture(const Offset(200, 400), pointer: 8);
+    await t.pump(const Duration(milliseconds: 16));
+    for (var i = 1; i <= 12; i++) {
+      await index.moveTo(Offset(200 + 12.0 * i, 400 - 6.0 * i));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await index.up();
+    await thumb.up();
+    await settle(t);
+    expect(width(), greaterThan(before * 1.5));
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('continuous: pinch keeps the place, double-tap resets, mode change keeps the page', (t) async {
     await start(t);
     app.settings
@@ -591,6 +662,97 @@ void main() {
     app.settings.set('reader.mode', 'webtoon');
     await settle(t);
     expect(t.widget<Text>(find.textContaining(' / 6')).data, number);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('leaving the reader brings the system bars back before the page under it shows', (t) async {
+    await start(t);
+    app.settings.set('theme.animations', true); // predictive back and the closing slide
+    // A gesture-navigation phone.
+    t.view.padding = const FakeViewPadding(top: 40, bottom: 48);
+    t.view.viewPadding = const FakeViewPadding(top: 40, bottom: 48);
+    final modes = <String>[];
+    final m = t.binding.defaultBinaryMessenger;
+    m.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+      if (c.method == 'SystemChrome.setEnabledSystemUIMode') modes.add('${c.arguments}'.split('.').last);
+      return null;
+    });
+    addTearDown(() => m.setMockMethodCallHandler(SystemChannels.platform, null));
+    app.settings.nav = ['library', 'history', 'settings'];
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    final pages = [for (var i = 0; i < 6; i++) FilePage(File('/nonexistent/$i.png'))];
+    Future<void> read(String id, {bool replace = false}) => openLoading(nav.keys['library']!.currentContext!, 'Reading',
+        () async => ReaderScreen(Gallery(source: 'none', id: id, title: 'Reading', pages: 6), pages: pages), replace: replace);
+    Future<void> settle() async {
+      for (var i = 0; i < 12; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    unawaited(read('1'));
+    await settle();
+    expect(modes.last, 'immersiveSticky');
+
+    // Android's predictive back: the bars come back as the gesture starts, and go again if it's let go.
+    Future<void> gesture(String method, [Object? args]) => m.handlePlatformMessage(
+        'flutter/backgesture', const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)), (_) {});
+    await gesture('startBackGesture', {'touchOffset': [10.0, 400.0], 'progress': 0.0, 'swipeEdge': 0});
+    await t.pump();
+    expect(modes.last, 'edgeToEdge');
+    await gesture('cancelBackGesture');
+    await settle();
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    expect(modes.last, 'immersiveSticky');
+
+    // Back: the bars are back while the reader is still sliding away.
+    modes.clear();
+    unawaited(t.binding.handlePopRoute());
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 16));
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    expect(modes, ['edgeToEdge']);
+    await settle();
+    expect(find.byType(ReaderScreen), findsNothing);
+    expect(modes, ['edgeToEdge']);
+
+    // The next chapter's reader keeps the bars hidden when the last one goes.
+    unawaited(read('1'));
+    await settle();
+    unawaited(read('2', replace: true));
+    await settle();
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    expect(modes.last, 'immersiveSticky');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('reader: quick taps on the edge turn a page each, even mid-slide', (t) async {
+    await start(t);
+    app.settings
+      ..set('theme.animations', true)
+      ..set('reader.pageNumber', true);
+    await t.pumpWidget(MaterialApp(
+        home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 30),
+            pages: [for (var i = 0; i < 30; i++) FilePage(File('/nonexistent/$i.png'))])));
+    await t.pump(const Duration(milliseconds: 500));
+    // As recorded on the owner's phone: a tap every 170 ms, the finger down for 50.
+    for (var i = 0; i < 15; i++) {
+      final f = await t.startGesture(const Offset(350, 500));
+      await t.pump(const Duration(milliseconds: 50));
+      await f.up();
+      await t.pump(const Duration(milliseconds: 120));
+    }
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('16 / 30'), findsOneWidget);
+    // And back the same way.
+    for (var i = 0; i < 5; i++) {
+      final f = await t.startGesture(const Offset(20, 500));
+      await t.pump(const Duration(milliseconds: 50));
+      await f.up();
+      await t.pump(const Duration(milliseconds: 120));
+    }
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('11 / 30'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 

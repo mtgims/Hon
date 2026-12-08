@@ -7,9 +7,11 @@ import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
+import '../sources/source.dart';
 import 'chapter_filter_sheet.dart';
 import 'desktop.dart';
 import 'detail_screen.dart';
+import 'reader_screen.dart' show ReaderProblem, readerOpening;
 import 'gallery_card.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
@@ -238,44 +240,54 @@ Future<void> deleteChapters(BuildContext context, List<LibraryItem> items, {Sele
 }
 
 /// The saved copy if there is one, else from the source.
-Future<void> openChapter(BuildContext context, Gallery series, ChapterEntry e, {int? page, bool replace = false}) async {
-  if (e.item != null) return openReader(context, e.gallery, item: e.item, page: page, replace: replace);
+Future<void> openChapter(BuildContext context, Gallery series, ChapterEntry e, {int? page, bool replace = false}) =>
+    openLoading(context, series.title, () => chapterReader(series, e, page: page), replace: replace);
+
+/// The reader for one chapter, once its pages are known.
+Future<Widget> chapterReader(Gallery series, ChapterEntry e, {int? page}) async {
+  if (e.item != null) return readerFor(e.gallery, item: e.item, page: page);
   final src = app.sources[series.source];
-  if (src == null) return toast(context, tr('Not saved, and {site} is not installed', {'site': series.source}));
-  final Gallery g;
-  try {
-    g = await src.chapter(series, e.chapter.id);
-  } catch (err) {
-    if (context.mounted) toast(context, '$err');
-    return;
-  }
-  if (context.mounted) await openReader(context, g, page: page, replace: replace);
+  if (src == null) throw ReaderProblem(tr('Not saved, and {site} is not installed', {'site': series.source}));
+  return readerFor(await src.chapter(series, e.chapter.id), page: page);
 }
 
-Future<void> continueSeries(BuildContext context, Gallery series) async {
-  var s = series;
-  final src = app.sources[s.source];
-  if (s.chapters.isEmpty && savedSeries(s.key) == null && src != null) {
-    try {
-      s = await src.detail(s);
-      rememberSeries(s);
-    } catch (err) {
-      if (context.mounted) toast(context, '$err');
-      return;
-    }
-  }
-  final at = seriesProgress(s).at;
-  if (!context.mounted) return;
-  if (at == null) return toast(context, tr('No chapter to read'));
+/// Opens the chapter where the series was left off.
+Future<void> continueSeries(BuildContext context, Gallery series) {
   // Opened from a card or list: put the series page under the reader, so Back goes to its
   // chapters instead of where the card was.
   // The series' page's own context (its Read button) is that page too, not only what's under it.
   final page = context.widget is DetailScreen ? context.widget as DetailScreen : context.findAncestorWidgetOfExactType<DetailScreen>();
-  if (page?.gallery.key != s.key) {
+  if (page?.gallery.key != series.key && !readerOpening.value) {
     openDetail(context, series, item: app.library.byKey[series.key]);
   }
-  await openChapter(context, s, at.entry, page: at.page);
+  return openLoading(context, series.title, () => seriesReader(series));
 }
+
+/// The reader for the chapter where the series was left off.
+Future<Widget> seriesReader(Gallery series) async {
+  var s = series;
+  final src = app.sources[s.source];
+  if (s.chapters.isEmpty && savedSeries(s.key) == null && src != null) {
+    s = await fetchSeries(src, s);
+  }
+  final at = seriesProgress(s).at;
+  if (at == null) throw ReaderProblem(tr('No chapter to read'));
+  return chapterReader(s, at.entry, page: at.page);
+}
+
+final _fetching = <String, Future<Gallery>>{};
+
+/// A series' page from its site, remembered. Asked while the same is on its way (the series page
+/// and its Read button), both get the one answer.
+Future<Gallery> fetchSeries(Source src, Gallery g) => _fetching[g.key] ??= () async {
+      try {
+        final d = await src.detail(g);
+        rememberSeries(d);
+        return d;
+      } finally {
+        _fetching.remove(g.key);
+      }
+    }();
 
 typedef ChapterLink = ({String label, Future<void> Function(BuildContext) open});
 

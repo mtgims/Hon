@@ -73,6 +73,88 @@ Set<int> stripsOf(Map<int, Size> sizes, int n) {
 /// runs, so the next chapter opens at once.
 final _tallSeries = <String, bool>{};
 
+/// A reader that couldn't open, in words for the reader's loading screen.
+class ReaderProblem implements Exception {
+  final String message;
+  const ReaderProblem(this.message);
+  @override
+  String toString() => message;
+}
+
+/// True from a tap that opens a reader until its screen is up, so a second tap meanwhile does
+/// nothing.
+final readerOpening = ValueNotifier(false);
+
+/// The reader's screen while what it shows is fetched (a series, a chapter, an archive's pages):
+/// up at once with a spinner, then the reader; what went wrong shows here, with Retry.
+class ReaderLoading extends StatefulWidget {
+  final String title;
+  final Future<Widget> Function() load;
+  const ReaderLoading({super.key, required this.title, required this.load});
+  @override
+  State<ReaderLoading> createState() => _ReaderLoadingState();
+}
+
+class _ReaderLoadingState extends State<ReaderLoading> {
+  Widget? reader;
+  Object? error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => readerOpening.value = false);
+    _start();
+  }
+
+  Future<void> _start() async {
+    try {
+      final r = await widget.load();
+      if (mounted) setState(() => reader = r);
+    } catch (e) {
+      if (mounted) setState(() => error = e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = reader;
+    if (r != null) return r;
+    final bg = Color(app.settings.i('reader.background'));
+    final fg = bg.computeLuminance() > .5 ? Colors.black87 : Colors.white70;
+    final e = error;
+    return Scaffold(
+      backgroundColor: bg,
+      body: SafeArea(
+        child: Stack(children: [
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (e == null) ...[
+                  CircularProgressIndicator(color: fg),
+                  const SizedBox(height: 16),
+                  Text(widget.title, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg)),
+                ] else ...[
+                  Text('$e', textAlign: TextAlign.center, style: TextStyle(color: fg)),
+                  const SizedBox(height: 16),
+                  FilledButton.tonal(
+                    onPressed: () {
+                      setState(() => error = null);
+                      _start();
+                    },
+                    child: Text(tr('Retry')),
+                  ),
+                ],
+              ]),
+            ),
+          ),
+          Positioned(top: 4, left: 4, child: BackButton(color: fg)),
+        ]),
+      ),
+    );
+  }
+}
+
 class ReaderScreen extends StatefulWidget {
   final Gallery gallery;
   final List<LocalPage>? pages; // null reads from the source
@@ -84,7 +166,7 @@ class ReaderScreen extends StatefulWidget {
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
 
-class _ReaderScreenState extends State<ReaderScreen> {
+class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderStateMixin {
   ChapterLink? _next;
   late final int count = widget.pages?.length ?? widget.gallery.pages;
   late int page = widget.start.clamp(0, count > 0 ? count - 1 : 0);
@@ -164,6 +246,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   void initState() {
     super.initState();
     widget.next?.then((l) => mounted ? setState(() => _next = l) : null, onError: (Object _) {});
+    _live++;
     _system();
     app.settings.addListener(_forgetMode);
     app.settings.addListener(_system);
@@ -178,9 +261,44 @@ class _ReaderScreenState extends State<ReaderScreen> {
     HardwareKeyboard.instance.addHandler(_watchCtrl);
   }
 
+  /// Readers open now: a next chapter's starts before the last one's goes.
+  static int _live = 0;
+  ModalRoute<Object?>? _route;
+  bool _leaving = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final r = ModalRoute.of(context);
+    if (r == _route) return;
+    _route?.animation?.removeStatusListener(_routeMoved);
+    _route?.navigator?.userGestureInProgressNotifier.removeListener(_routeMoved);
+    _route = r;
+    r?.animation?.addStatusListener(_routeMoved);
+    r?.navigator?.userGestureInProgressNotifier.addListener(_routeMoved);
+  }
+
+  /// The system bars come back as soon as the reader starts to go (Back, the back gesture), so
+  /// the page under it shows with room for them instead of jumping when they return.
+  void _routeMoved([AnimationStatus? _]) {
+    final r = _route;
+    if (r == null || !mounted) return;
+    final status = r.animation?.status;
+    final going = status == AnimationStatus.reverse || status == AnimationStatus.dismissed || (r.isCurrent && (r.navigator?.userGestureInProgress ?? false));
+    if (going == _leaving) return;
+    _leaving = going;
+    if (going) {
+      if (_sysBars != true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      _sysBars = true;
+    } else {
+      _system(); // the back gesture was let go
+    }
+  }
+
   /// System bars, rotation and sleep, as the user set them.
   void _system() {
     final s = app.settings;
+    if (_leaving) return;
     final shown = menu || !s.b('reader.fullscreen');
     if (shown != _sysBars) {
       _sysBars = shown;
@@ -214,6 +332,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_watchCtrl);
+    _route?.animation?.removeStatusListener(_routeMoved);
+    _route?.navigator?.userGestureInProgressNotifier.removeListener(_routeMoved);
     app.settings.removeListener(_system);
     app.settings.removeListener(_forgetMode);
     if (madeFullscreen) AppWindow.setFullscreen(false);
@@ -222,8 +342,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _tapWait?.cancel();
     auto?.cancel();
     pager?.dispose();
+    _slide.dispose();
     scroll.dispose();
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    // Not under the next chapter's reader, which has its own.
+    if (--_live == 0 && _sysBars != true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // After teardown, since listeners rebuild.
     scheduleMicrotask(app.history.settle);
     super.dispose();
@@ -329,7 +451,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       Motion.scroll(scroll, to, d: Motion.medium);
       return;
     }
-    final i = _spreadOf(page) + d;
+    // A tap while the last turn still slides counts from where it was going.
+    final i = (_slide.isAnimating && _turnTo != null ? _turnTo! : _spreadOf(page)) + d;
     if (i < 0 || i >= spreads.length) {
       if (d > 0) {
         auto?.cancel();
@@ -338,7 +461,35 @@ class _ReaderScreenState extends State<ReaderScreen> {
       }
       return;
     }
-    if (pager != null) Motion.page(pager!, i);
+    _slideTo(i);
+  }
+
+  int? _turnTo;
+  double _slideFrom = 0, _slideBy = 0;
+
+  /// Page turns slide by jumps, frame by frame: the page view's own slide ignores taps until it
+  /// ends, so quick taps on the edge were lost, and a finger touching it stopped it halfway. A tap
+  /// meanwhile carries the slide on to the next page.
+  late final _slide = AnimationController(vsync: this, duration: Motion.medium)..addListener(_slid);
+
+  void _slideTo(int i) {
+    final p = pager;
+    if (p == null || !p.hasClients) return;
+    _turnTo = i;
+    if (!Motion.on) {
+      _slide.stop();
+      return p.jumpToPage(i);
+    }
+    final at = p.position.pixels;
+    _slideFrom = at;
+    _slideBy = i * p.position.viewportDimension - at;
+    _slide.forward(from: 0);
+  }
+
+  void _slid() {
+    final p = pager;
+    if (p == null || !p.hasClients) return _slide.stop();
+    p.position.jumpTo(_slideFrom + _slideBy * Curves.easeOut.transform(_slide.value));
   }
 
   void act(String a) {
@@ -443,7 +594,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
   }
 
   // A page zoomed by touch is being panned, not turned.
-  void _tap(TapUpDetails d) => act(zoomed && !isDesktop(context) ? 'menu' : _actionAt(d.localPosition));
+  void _tap(TapUpDetails d) => act(zoomed && !isDesktop(context) ? 'menu' : _actionAt(_onScreen(d.globalPosition)));
+
+  /// Where on the reader a tap was: tap zones are the screen's, not a page's, which may be halfway
+  /// in while it slides.
+  Offset _onScreen(Offset global) => (context.findRenderObject() as RenderBox?)?.globalToLocal(global) ?? global;
 
   void _fingerDown(PointerDownEvent e) {
     if (e.kind != PointerDeviceKind.touch) return;
@@ -540,31 +695,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
       }
     }
     final order = mode == 'rtl' ? groups.reversed.toList() : groups;
+    Size? content;
+    final Widget page;
     if (fit != 'contain' && groups.length == 1) {
       final g = groups.single;
-      if (g.length > 1) {
-        return switch (fit) {
-          'width' => Center(child: SingleChildScrollView(child: SizedBox(width: viewW, child: _stacked(g)))),
-          'height' => Center(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(height: viewH, child: _stacked(g)))),
-          _ => Center(child: SingleChildScrollView(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(width: sizes[g[0]]?.width ?? viewW, child: _stacked(g))))),
-        };
-      }
-      return switch (fit) {
-        'width' => Center(child: SingleChildScrollView(child: _img(g[0], BoxFit.fitWidth, w: viewW))),
-        'height' => Center(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: _img(g[0], BoxFit.fitHeight, h: viewH))),
-        _ => Center(child: SingleChildScrollView(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: _img(g[0], BoxFit.none)))),
-      };
-    }
-    return _Zoom(
-      level: app.settings.d('reader.doubleTapZoom'),
-      wheel: ctrl || app.settings.s('reader.wheel') == 'zoom',
-      onZoom: (z) => zoomed == z ? null : setState(() => zoomed = z),
-      onTap: _tap,
-      // Mouse clicks act at once. Double-click only zooms where a click toggles the bars, so fast
-      // page turns never zoom.
-      fast: isDesktop(context) || app.settings.b('reader.fastTaps') ? (p) => _actionAt(p) == 'menu' : null,
-      wait: !isDesktop(context),
-      child: Row(children: [
+      final c = content = _fitSize(g, fit);
+      // One gesture system: the zoom view itself moves along a tall or wide page.
+      page = SizedBox(
+        width: math.max(c.width, viewW),
+        height: math.max(c.height, viewH),
+        child: Center(child: SizedBox.fromSize(size: c, child: g.length > 1 ? _stacked(g) : _img(g[0], BoxFit.contain))),
+      );
+    } else {
+      page = Row(children: [
         for (final g in order)
           Expanded(
             child: Align(
@@ -574,8 +717,42 @@ class _ReaderScreenState extends State<ReaderScreen> {
               child: g.length == 1 ? SizedBox.expand(child: _img(g[0], BoxFit.contain)) : _stacked(g),
             ),
           ),
-      ]),
+      ]);
+    }
+    return _Zoom(
+      level: app.settings.d('reader.doubleTapZoom'),
+      wheel: ctrl || app.settings.s('reader.wheel') == 'zoom',
+      onZoom: (z) => zoomed == z ? null : setState(() => zoomed = z),
+      onTap: _tap,
+      // Mouse clicks act at once. Double-click only zooms where a click toggles the bars, so fast
+      // page turns never zoom.
+      fast: isDesktop(context) || app.settings.b('reader.fastTaps') ? (g) => _actionAt(_onScreen(g)) == 'menu' : null,
+      wait: !isDesktop(context),
+      content: content == null ? null : Size(math.max(content.width, viewW), math.max(content.height, viewH)),
+      child: page,
     );
+  }
+
+  /// A page's size on screen in a fit other than whole page; before it loads, the screen's.
+  Size _fitSize(List<int> g, String fit) {
+    final r = g.every(heights.containsKey) ? g.fold(0.0, (a, i) => a + heights[i]!) : null;
+    final px = sizes[g.first];
+    if (r == null) return Size(viewW, viewH);
+    return switch (fit) {
+      'width' => Size(viewW, viewW * r),
+      'height' => Size(viewH / r, viewH),
+      _ => px == null ? Size(viewW, viewH) : Size(px.width, px.width * r),
+    };
+  }
+
+  /// The page on screen is longer than the screen along the way pages turn: a swipe moves along it.
+  bool get _overflows {
+    final fit = app.settings.s('reader.fit');
+    if (fit == 'contain' || webtoon || spreads.isEmpty) return false;
+    final i = _spreadOf(page);
+    if (i >= spreads.length || spreads[i].length != 1 && !spreads[i].skip(1).every(_joined.contains)) return false;
+    final c = _fitSize(spreads[i], fit);
+    return mode == 'vertical' ? c.height > viewH + 1 : c.width > viewW + 1;
   }
 
   Set<int> get _joined => app.settings.b('reader.joinStrips') ? strips : const {};
@@ -653,17 +830,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
       controller: pager,
       scrollDirection: mode == 'vertical' ? Axis.vertical : Axis.horizontal,
       reverse: mode == 'rtl',
-      physics: zoomed || ctrl || _fingers.length > 1 || (mode == 'vertical' && s.s('reader.wheel') == 'page' && isDesktop(context))
+      physics: zoomed || ctrl || _fingers.length > 1 || _overflows || (mode == 'vertical' && s.s('reader.wheel') == 'page' && isDesktop(context))
           ? const NeverScrollableScrollPhysics()
           : null,
       itemCount: spreads.length,
       onPageChanged: (i) => _setPage(spreads[i].first),
       itemBuilder: (_, i) => _spread(spreads[i]),
     );
-    final zoomable = s.s('reader.fit') == 'contain' || two;
-    return zoomable
-        ? pv
-        : GestureDetector(behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onTapUp: _tap, child: pv);
+    // A swipe takes over from a tap's slide.
+    return NotificationListener<ScrollStartNotification>(
+      onNotification: (n) {
+        if (n.dragDetails != null) _slide.stop();
+        return false;
+      },
+      child: pv,
+    );
   }
 
   List<Widget> _touchBars(BuildContext context) {
@@ -1028,9 +1209,10 @@ class _Zoom extends StatefulWidget {
   final bool wheel;
   final void Function(bool) onZoom;
   final void Function(TapUpDetails) onTap;
-  final bool Function(Offset)? fast; // where a double click zooms
+  final bool Function(Offset)? fast; // where a double click zooms, given a global position
   final bool wait; // hold taps there until they can't become one
-  const _Zoom({this.fast, this.wait = false, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
+  final Size? content; // a page bigger than the screen, moved by the zoom view; null: the screen
+  const _Zoom({this.fast, this.wait = false, this.content, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
   @override
   State<_Zoom> createState() => _ZoomState();
 }
@@ -1064,7 +1246,7 @@ class _ZoomState extends State<_Zoom> {
 
   void _fastTap(TapUpDetails d) {
     if (widget.wait) {
-      final waits = widget.level > 1 && (z || widget.fast!(d.localPosition));
+      final waits = widget.level > 1 && (z || widget.fast!(d.globalPosition));
       final twice = waits && (pending?.isActive ?? false) && (d.localPosition - at).distance < kDoubleTapSlop;
       at = d.localPosition;
       pending?.cancel();
@@ -1075,7 +1257,7 @@ class _ZoomState extends State<_Zoom> {
     }
     final now = DateTime.now();
     final twice = widget.level > 1 &&
-        widget.fast!(d.localPosition) &&
+        widget.fast!(d.globalPosition) &&
         now.difference(lastTap) < kDoubleTapTimeout &&
         (d.localPosition - at).distance < kDoubleTapSlop;
     lastTap = twice ? DateTime(0) : now;
@@ -1085,13 +1267,17 @@ class _ZoomState extends State<_Zoom> {
   }
 
   void _double() {
+    final view = context.size ?? Size.zero, c = widget.content ?? view;
+    final p = t.toScene(at);
     if (z) {
-      t.value = Matrix4.identity();
+      // Back to scale 1 with the same spot under the finger, kept inside the page.
+      t.value = Matrix4.translationValues(
+          (at.dx - p.dx).clamp(math.min(0.0, view.width - c.width), 0.0), (at.dy - p.dy).clamp(math.min(0.0, view.height - c.height), 0.0), 0);
       return;
     }
     final l = widget.level;
     t.value = Matrix4.identity()
-      ..translateByDouble(-at.dx * (l - 1), -at.dy * (l - 1), 0, 1)
+      ..translateByDouble(at.dx - p.dx * l, at.dy - p.dy * l, 0, 1)
       ..scaleByDouble(l, l, l, 1);
   }
 
@@ -1105,10 +1291,12 @@ class _ZoomState extends State<_Zoom> {
         onDoubleTap: widget.level > 1 && widget.fast == null ? _double : null,
         child: InteractiveViewer(
           transformationController: t,
+          constrained: widget.content == null,
+          minScale: 1,
           maxScale: 8,
           // A huge factor turns the wheel off while pinch still works.
           scaleFactor: widget.wheel ? 300 : 1e12,
-          panEnabled: z,
+          panEnabled: z || widget.content != null,
           child: widget.child,
         ),
       );

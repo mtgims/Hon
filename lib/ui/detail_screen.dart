@@ -92,9 +92,9 @@ class _DetailScreenState extends State<DetailScreen> {
       error = errorCode = null;
     });
     try {
-      final d = await src!.detail(g);
+      // Shared with Read pressed meanwhile: the site is asked once.
+      final d = await fetchSeries(src!, g);
       if (!mounted) return;
-      rememberSeries(d);
       setState(() {
         g = d;
         loading = false;

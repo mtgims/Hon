@@ -33,31 +33,39 @@ String displayTitle(Gallery g) {
 /// Pages, a saved copy, or a series' chapters.
 bool canRead(Gallery g, LibraryItem? it) => g.pages > 0 || it != null || g.isSeries;
 
-/// Opens the reader over everything, resuming unless [page] is given. Series open where they
-/// were left off; [replace] swaps the open reader (next chapter).
-Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int? page, bool replace = false}) async {
-  if (g.isSeries) return continueSeries(context, item?.gallery ?? g);
+/// Opens the reader at once, over everything; it shows a spinner while [load] fetches what it
+/// shows (a series, a chapter, an archive's pages). [replace] swaps the open reader (next chapter).
+/// Returns when the reader closes.
+Future<void> openLoading(BuildContext context, String title, Future<Widget> Function() load, {bool replace = false}) {
+  // A second tap before the first push lands.
+  if (readerOpening.value) return Future.value();
+  readerOpening.value = true;
+  final route = MaterialPageRoute<void>(builder: (_) => ReaderLoading(title: title, load: load));
+  final nav = Navigator.of(context, rootNavigator: true);
+  return replace ? nav.pushReplacement<void, void>(route) : nav.push<void>(route);
+}
+
+/// Opens the reader, resuming unless [page] is given. Series open where they were left off.
+Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int? page, bool replace = false}) =>
+    openLoading(context, g.title, () => readerFor(g, item: item, page: page), replace: replace);
+
+/// The reader for [g], once its pages are known.
+Future<Widget> readerFor(Gallery g, {LibraryItem? item, int? page}) async {
+  if (g.isSeries) return seriesReader(item?.gallery ?? g);
   List<LocalPage>? pages;
   if (item != null) {
     try {
       pages = await app.library.pages(item);
     } catch (e) {
-      if (context.mounted) toast(context, tr('Could not open: {error}', {'error': e}));
-      return;
+      throw ReaderProblem(tr('Could not open: {error}', {'error': e}));
     }
-    if (pages.isEmpty) {
-      if (context.mounted) toast(context, tr('No images found in this gallery'));
-      return;
-    }
+    if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
   }
-  if (!context.mounted) return;
   final h = app.history.entries[g.key];
   final start = page ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.page : 0);
   final saved = savedSeries(g.key);
   final next = g.chapter.isNotEmpty || saved != null ? nextChapter(g) : null;
-  final route = MaterialPageRoute<void>(builder: (_) => ReaderScreen(g, pages: pages, start: start, next: next));
-  final nav = Navigator.of(context, rootNavigator: true);
-  await (replace ? nav.pushReplacement(route) : nav.push(route));
+  return ReaderScreen(g, pages: pages, start: start, next: next);
 }
 
 void queueDownloads(BuildContext context, Iterable<Gallery> gs) {

@@ -446,6 +446,19 @@ Future<void> tour(Audit a) async {
   await a.menusHere();
   root.pop();
   await settle(t);
+
+  // Opened before its chapter came: a spinner, or what went wrong.
+  unawaited(root.push(MaterialPageRoute<void>(builder: (_) => ReaderLoading(title: Site.series.title, load: () => Completer<Widget>().future))));
+  await settle(t);
+  await a.check('Reader › loading');
+  root.pop();
+  await settle(t);
+  unawaited(root.push(MaterialPageRoute<void>(
+      builder: (_) => ReaderLoading(title: Site.series.title, load: () async => throw ReaderProblem(tr('No chapter to read'))))));
+  await settle(t);
+  await a.check('Reader › could not open');
+  root.pop();
+  await settle(t);
 }
 
 /// Pages for the reader: plain coloured pictures with a number.

@@ -138,6 +138,10 @@ and the files it exports and imports (settings, rules, backups).
 - Extensions can only connect to the sites they list, and each extension's page shows them under **Connects to**.
 
 ### Fixed
+- Reader: quick taps on the edges turn a page each. Taps while a page was still sliding were ignored or sent it back, and a tap's zone was taken from the page sliding in, so some opened the controls instead.
+- Leaving the reader no longer makes the bottom bar jump up: Android's system bars come back as the reader starts to close (Back or the back gesture), not after. Going on to the next chapter keeps them hidden.
+- Read, a chapter or a card opens the reader at once, with a spinner while the series or chapter loads; what goes wrong shows there with Retry. Pressing Read again while a series loaded opened it many times.
+- Reader: pages zoom with a pinch or a double-tap whatever the Page fit; with Fit width, Fit height or Original size they didn't zoom at all.
 - Settings opens on its list, scrolled to the top, when you come back to it from another section. Before, it reopened on the last page you had open there, or where the list was scrolled. Going back from a settings page to the list still keeps its place.
 - Read on a series' page opens the chapter over that page instead of opening a second copy of it, so one Back leaves the series again.
 - Android: browser checks can pass out of sight. The hidden page was never drawn, so Cloudflare's check never finished there and always came back to you.
