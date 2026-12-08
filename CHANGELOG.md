@@ -43,6 +43,8 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-08
+
 ### Added
 - First release of Hon: a reader for manga, manhwa and comics, on Android, iOS, Linux, macOS and Windows.
 - Your library is plain folders and CBZ files on disk, with categories, unread counts, History and Updates for new chapters.
@@ -50,3 +52,6 @@ and the files it exports and imports (settings, rules, backups).
 - A reader with page and continuous-scroll modes, manhwa in long strips, and zoom in every page fit.
 - Every filter and blacklist is yours to write, import, export and turn off, and nearly everything else is a setting.
 - In English and Spanish (Latin America and Spain).
+
+[Unreleased]: https://github.com/mtgims/Hon/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/mtgims/Hon/releases/tag/v1.0.0
