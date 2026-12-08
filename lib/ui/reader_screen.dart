@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/reading_mode.dart';
 import '../core/settings.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
@@ -64,6 +65,10 @@ Set<int> stripsOf(Map<int, Size> sizes, int n) {
   return out;
 }
 
+/// Series by how the first page opened looked: tall (read like manhwa) or not. Kept while Hon
+/// runs, so the next chapter opens at once.
+final _tallSeries = <String, bool>{};
+
 class ReaderScreen extends StatefulWidget {
   final Gallery gallery;
   final List<LocalPage>? pages; // null reads from the source
@@ -105,7 +110,43 @@ class _ReaderScreenState extends State<ReaderScreen> {
   double viewW = 0, viewH = 0;
   final retryTick = <int, int>{};
 
-  String get mode => app.settings.s('reader.mode');
+  // Read in scroll and gesture handlers: worked out again only when a setting changes.
+  String? _mode;
+  String get mode => _mode ??= app.settings.modeFor(widget.gallery, tall: _tallSeries[widget.gallery.seriesKey]);
+
+  /// Not known as manhwa and nothing picked: the opening page's shape decides. It is measured as
+  /// it loads, so the mode changes before that page shows.
+  bool get _shapeWanted =>
+      !_tallSeries.containsKey(widget.gallery.seriesKey) &&
+      app.settings.ownMode(widget.gallery) == null &&
+      !app.settings.readsAsStrip(widget.gallery);
+
+  void _measureShape() {
+    final key = widget.gallery.seriesKey;
+    final stream = image(page).resolve(createLocalImageConfiguration(context));
+    late final ImageStreamListener l;
+    void decided(bool tall) {
+      stream.removeListener(l);
+      _tallSeries[key] = tall;
+      if (mounted) setState(() => _mode = null);
+    }
+
+    l = ImageStreamListener((info, _) {
+      final w = info.image.width, h = info.image.height;
+      info.dispose();
+      decided(w > 0 && h / w >= tallPage);
+    }, onError: (_, _) => decided(false));
+    stream.addListener(l);
+  }
+  void _forgetMode() => _mode = null;
+
+  @override
+  void didUpdateWidget(ReaderScreen old) {
+    super.didUpdateWidget(old);
+    if (old.gallery.key == widget.gallery.key) return;
+    _mode = null;
+    if (_shapeWanted) WidgetsBinding.instance.addPostFrameCallback((_) => mounted && _shapeWanted ? _measureShape() : null);
+  }
   bool get webtoon => mode == 'webtoon';
 
   ImageProvider image(int i) => widget.pages != null
@@ -120,12 +161,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
     super.initState();
     widget.next?.then((l) => mounted ? setState(() => _next = l) : null, onError: (Object _) {});
     _system();
+    app.settings.addListener(_forgetMode);
     app.settings.addListener(_system);
     scroll.addListener(_onScroll);
     // After the first frame: pages below (a series' chapter list) rebuild on change.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       app.history.record(widget.gallery, page);
+      if (_shapeWanted) _measureShape();
       _measureAhead();
     });
     HardwareKeyboard.instance.addHandler(_watchCtrl);
@@ -168,6 +211,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_watchCtrl);
     app.settings.removeListener(_system);
+    app.settings.removeListener(_forgetMode);
     if (madeFullscreen) AppWindow.setFullscreen(false);
     if (_awake ?? false) AppWindow.keepAwake(false);
     if (_orientation != 'auto') SystemChrome.setPreferredOrientations(const []);
@@ -358,7 +402,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   void _setMode(String m) {
     final keep = page;
-    app.settings.set('reader.mode', m);
+    app.settings.pickMode(widget.gallery, m, tall: _tallSeries[widget.gallery.seriesKey]);
     pager?.dispose();
     pager = null;
     setState(() => zoomed = false);
@@ -642,10 +686,11 @@ class _ReaderScreenState extends State<ReaderScreen> {
         );
     void choose(BuildContext at, String key, {void Function(String)? set}) {
       final o = opt(key);
+      final now = key == 'reader.mode' ? mode : s.s(key);
       showActions(at, [
         MenuAct.header(o.title),
         for (final e in o.choices.entries)
-          MenuAct(e.value, () => (set ?? (v) => s.set(key, v))(e.key), checked: s.s(key) == e.key),
+          MenuAct(e.value, () => (set ?? (v) => s.set(key, v))(e.key), checked: now == e.key),
       ]);
     }
 

@@ -109,6 +109,13 @@ Only `id` and `title` are required. Search results may be brief. `item(id)` give
 `category`. Users write blacklist rules and searches against whatever namespaces you use, so
 keep them stable.
 
+**How a title reads:** give its kind when the site does, as `category` (`'Manhwa'`) or a
+`type:` or `format:` tag (`type:manhua`, `format:long strip`). Hon opens titles whose kind has a
+word from Settings › Reader › Read as manhwa (manhwa, manhua, webtoon, webcomic, long strip) in
+the user's mode for those, continuous scroll unless they changed it. A site whose titles are all
+strips can say so with `format:webtoon`. Otherwise a tall first page (strips) also opens that
+way.
+
 `blacklisted` reports the user's own account blacklist on the site. Hon shows it, and hides
 or blurs it only if the user chose that (Settings › Blacklist behavior).
 

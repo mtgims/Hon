@@ -120,6 +120,10 @@ const options = <Opt>[
   Opt('reader.mode', 'Reader', 'Reading mode', SType.choice, 'ltr', choices: {
     'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous scroll',
   }),
+  Opt('reader.modeStrip', 'Reader', 'Reading mode for manhwa', SType.choice, 'webtoon', choices: {
+    'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous scroll',
+  }),
+  Opt('reader.stripKinds', 'Reader', 'Read as manhwa', SType.text, 'manhwa, manhua, webtoon, webcomic, long strip'),
   Opt('reader.double', 'Reader', 'Two pages side by side', SType.choice, 'tablet',
       choices: {'never': 'Never', 'tablet': 'Tablets in landscape', 'landscape': 'In landscape', 'always': 'Always'}),
   Opt('reader.coverAlone', 'Reader', 'First page alone in two-page mode', SType.toggle, true),

@@ -1,0 +1,139 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:hon/core/app.dart';
+import 'package:hon/core/library.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/core/reading_mode.dart';
+import 'package:hon/core/secrets.dart';
+import 'package:hon/ui/reader_screen.dart';
+import 'package:material_ui/material_ui.dart';
+
+Gallery series(String id, {String category = '', List<Tag> tags = const []}) =>
+    Gallery(source: 'none', id: id, title: 'Series $id', kind: 'series', category: category, tags: [...tags],
+        chapters: [for (var i = 1; i <= 2; i++) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 4)]);
+
+Future<void> start(WidgetTester t) async {
+  t.view.physicalSize = const Size(375, 834);
+  t.view.devicePixelRatio = 1;
+  addTearDown(t.view.reset);
+  await t.runAsync(() async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
+    app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+  });
+  app.settings
+    ..set('ui.layout', 'touch')
+    ..set('theme.animations', false);
+}
+
+/// A chapter opened the way Hon opens one: the series' chapter, with its kind and tags.
+Future<void> read(WidgetTester t, Gallery g) async {
+  await t.pumpWidget(MaterialApp(home: ReaderScreen(g, pages: [for (var i = 0; i < 4; i++) FilePage(File('/nonexistent/$i.png'))])));
+  await t.pump(const Duration(milliseconds: 300));
+}
+
+bool continuous(WidgetTester t) => find.byType(ListView).evaluate().isNotEmpty && find.byType(PageView).evaluate().isEmpty;
+
+void main() {
+  testWidgets('manhwa, manhua, webtoons and long strips open in continuous scroll; manga in pages', (t) async {
+    await start(t);
+    for (final g in [
+      series('a', category: 'Manhwa'),
+      series('b', category: 'Manhua'),
+      series('c', tags: [Tag('type', 'webtoon')]),
+      series('d', category: 'Comic', tags: [Tag('format', 'long strip')]),
+      series('e', category: 'Manhwa 18+'),
+    ]) {
+      await read(t, g.chapterOf(g.chapters.first));
+      expect(continuous(t), isTrue, reason: '${g.category} ${g.tags}');
+    }
+    for (final g in [series('f', category: 'Manga'), series('g'), series('h', tags: [Tag('type', 'manga')])]) {
+      await read(t, g.chapterOf(g.chapters.first));
+      expect(continuous(t), isFalse, reason: '${g.category} ${g.tags}');
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('both defaults and the words are the user’s', (t) async {
+    await start(t);
+    final manhwa = series('a', category: 'Manhwa'), manga = series('b', category: 'Manga');
+    app.settings
+      ..set('reader.modeStrip', 'vertical')
+      ..set('reader.mode', 'rtl');
+    expect(app.settings.modeFor(manhwa), 'vertical');
+    expect(app.settings.modeFor(manga), 'rtl');
+    app.settings.set('reader.stripKinds', 'manga');
+    expect(app.settings.modeFor(manga), 'vertical');
+    expect(app.settings.modeFor(manhwa), 'rtl');
+    app.settings.set('reader.stripKinds', '');
+    expect(app.settings.readsAsStrip(manhwa), isFalse);
+  });
+
+  testWidgets('the reader’s menu picks a mode for that series only; the default picked again forgets it', (t) async {
+    await start(t);
+    final a = series('a', category: 'Manhwa'), b = series('b', category: 'Manhwa');
+    await read(t, a.chapterOf(a.chapters.first));
+    expect(continuous(t), isTrue);
+
+    await t.tapAt(const Offset(187, 417));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('Continuous'));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('Left to right').last);
+    await t.pump(const Duration(milliseconds: 400));
+    expect(continuous(t), isFalse);
+
+    await read(t, a.chapterOf(a.chapters.last));
+    expect(continuous(t), isFalse, reason: 'another chapter of the same series');
+    await read(t, b.chapterOf(b.chapters.first));
+    expect(continuous(t), isTrue, reason: 'another manhwa keeps the default');
+    expect(app.settings.s('reader.modeStrip'), 'webtoon');
+    expect(app.settings.s('reader.mode'), 'ltr');
+
+    app.settings.pickMode(a.chapterOf(a.chapters.first), 'webtoon');
+    expect(app.settings.raw('seriesModes'), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a tall first page opens in continuous scroll, whatever the source calls it', (t) async {
+    await start(t);
+    late List<FilePage> tall, page;
+    await t.runAsync(() async {
+      final d = await Directory.systemTemp.createTemp();
+      addTearDown(() => d.deleteSync(recursive: true));
+      List<FilePage> pages(String name, int w, int h) {
+        final f = File('${d.path}/$name.png')..writeAsBytesSync(img.encodePng(img.Image(width: w, height: h)));
+        return [for (var i = 0; i < 3; i++) FilePage(f)];
+      }
+
+      tall = pages('tall', 80, 400);
+      page = pages('page', 100, 142);
+    });
+    Future<bool> opens(Gallery g, List<FilePage> pages) async {
+      await t.pumpWidget(MaterialApp(home: ReaderScreen(g, key: UniqueKey(), pages: pages)));
+      for (var i = 0; i < 50 && !continuous(t); i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump();
+      }
+      return continuous(t);
+    }
+
+    final unknown = series('u'), oel = series('o', category: 'OEL'), manga = series('m', category: 'Manga');
+    expect(await opens(unknown.chapterOf(unknown.chapters.first), tall), isTrue);
+    expect(await opens(oel.chapterOf(oel.chapters.first), tall), isTrue, reason: 'Atsumaru calls Hand Jumper OEL');
+    expect(await opens(manga.chapterOf(manga.chapters.first), page), isFalse);
+    app.settings.pickMode(oel.chapterOf(oel.chapters.first), 'ltr', tall: true);
+    expect(await opens(oel.chapterOf(oel.chapters.last), tall), isFalse, reason: 'picked in the reader');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a single gallery’s pick changes the default for its kind', (t) async {
+    await start(t);
+    final g = Gallery(source: 'none', id: 'x', title: 'One shot', pages: 4);
+    app.settings.pickMode(g, 'rtl');
+    expect(app.settings.s('reader.mode'), 'rtl');
+    expect(app.settings.raw('seriesModes'), isNull);
+  });
+}

@@ -1,0 +1,44 @@
+import 'models.dart';
+import 'settings.dart';
+
+const _known = {'ltr', 'rtl', 'vertical', 'webtoon'};
+
+/// Strip pages are far taller than wide; manga pages about 1.4.
+const tallPage = 1.8;
+
+/// Which mode a title opens in: the one picked in the reader for that series, else Reading mode
+/// for manhwa when its kind or format has a word from Read as manhwa or its pages are [tallPage]
+/// tall (sources call strips "OEL" or "Comic" too), else Reading mode.
+extension ReadingModes on Settings {
+  Map<String, dynamic> get _modes => raw('seriesModes') is Map ? Map<String, dynamic>.from(raw('seriesModes') as Map) : {};
+
+  bool readsAsStrip(Gallery g) {
+    final words = [for (final w in s('reader.stripKinds').toLowerCase().split(RegExp(r'\s*[,;]\s*'))) if (w.trim().isNotEmpty) w.trim()];
+    final kinds = [g.category, ...g.tagsIn('type'), ...g.tagsIn('format')].map((k) => k.toLowerCase());
+    return kinds.any((k) => words.any(k.contains));
+  }
+
+  /// The mode picked in the reader for [g]'s series, if any.
+  String? ownMode(Gallery g) {
+    final own = _modes[g.seriesKey];
+    return own is String && _known.contains(own) ? own : null;
+  }
+
+  /// The setting that holds [g]'s default; [tall] says what its pages look like.
+  String modeKey(Gallery g, {bool? tall}) => tall == true || readsAsStrip(g) ? 'reader.modeStrip' : 'reader.mode';
+
+  String modeFor(Gallery g, {bool? tall}) => ownMode(g) ?? s(modeKey(g, tall: tall));
+
+  /// Picked in the reader: a series keeps it, a single gallery changes the default for its kind.
+  /// Picking the default forgets the series' own.
+  void pickMode(Gallery g, String mode, {bool? tall}) {
+    if (!g.isSeries && g.chapter.isEmpty) return set(modeKey(g, tall: tall), mode);
+    final all = _modes;
+    if (mode == s(modeKey(g, tall: tall))) {
+      all.remove(g.seriesKey);
+    } else {
+      all[g.seriesKey] = mode;
+    }
+    set('seriesModes', all.isEmpty ? null : all);
+  }
+}

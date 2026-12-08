@@ -383,7 +383,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _ when k.startsWith('grid.title') => 'Titles',
           _ when k.startsWith('grid.') => 'Layout',
           _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => 'Mouse and touch',
-          'reader.mode' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => 'Pages',
+          'reader.mode' || 'reader.modeStrip' || 'reader.stripKinds' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => 'Pages',
           _ when k.startsWith('reader.') => 'Behavior',
           'dl.dir' || 'dl.format' || 'dl.inCache' || 'dl.folder' || 'dl.file' => 'Files',
           'dl.autoResume' || 'dl.syncFavs' => 'On start',
