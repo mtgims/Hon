@@ -111,6 +111,25 @@ void main() {
     expect(lines(RegExp(r"Text\('(Yes|No)'\)")), isEmpty, reason: 'name the action instead of Yes or No');
   });
 
+  // The owner: "way too many subtexts… unnecessary explanations". A row is its title and its
+  // control; help only for a format, a state or a real warning, in a few words.
+  test('help text is rare and short', () {
+    final helped = options.where((o) => o.help.isNotEmpty).toList();
+    expect(helped.length, lessThanOrEqualTo(12), reason: 'settings with help: ${helped.map((o) => o.key)}');
+    for (final o in helped) {
+      if (RegExp(r'^(\{\w+\}\s*)+$').hasMatch(o.help)) continue; // a template's placeholders
+      expect(o.help.length, lessThanOrEqualTo(40), reason: '${o.key}: "${o.help}"');
+    }
+    for (final (f, s) in literals('help:')) {
+      expect(s.length, lessThanOrEqualTo(60), reason: '$f"$s"');
+      expect('. '.allMatches(s).length, lessThanOrEqualTo(1), reason: '$f"$s": one sentence');
+    }
+    for (final (f, s) in literals('EmptyState(')) {
+      expect(s.length <= 40 && !s.contains(r'\n'), isTrue, reason: '$f"$s": one short line');
+    }
+    expect(lines(RegExp(r'Text\(c\.help')), isEmpty, reason: 'settings categories have no subtitles');
+  });
+
   test('settings are titled, helped and offered alike', () {
     final bad = <String>[];
     final titles = <String, String>{};

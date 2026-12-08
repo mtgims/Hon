@@ -248,7 +248,7 @@ class _SourcesViewState extends State<SourcesView> {
               onChanged: (on) => set(() => on == true ? picked.add(l) : picked.remove(l)),
             ),
         ]);
-    const help = 'Browse lists sources in these languages, and those that don’t name any. None ticked: all.';
+    const help = 'None ticked: all';
     final r = await showDialog<List<String>>(
       context: context,
       animationStyle: Motion.popup,
@@ -334,8 +334,7 @@ class NoSources extends StatelessWidget {
   @override
   Widget build(BuildContext context) => EmptyState(
         Icons.extension_outlined,
-        'No sources yet.\nExtensions add sites to browse, search and read: add a repo its author gives you, '
-        'or install one from a file. Your library works without any.',
+        'No sources yet',
         action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
           FilledButton.tonal(onPressed: () => nav.go('extensions'), child: const Text('Add extensions')),
           OutlinedButton(onPressed: () => nav.go('library'), child: const Text('Open the library')),

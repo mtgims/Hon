@@ -93,7 +93,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
                         Icons.new_releases_outlined,
                         shelf.entries.values.any((e) => e.gallery.isSeries)
                             ? 'No new chapters yet.\nSeries in your library are checked ${_every()}.${status == null ? '' : '\n$status.'}'
-                            : 'No series in your library yet.\nAdd series with the bookmark button on their page, and their new chapters show up here.',
+                            : 'No series in your library',
                         action: run == null && shelf.entries.isNotEmpty ? FilledButton.tonal(onPressed: _check, child: const Text('Check now')) : null)
                     : ListView.builder(
                         padding: withBarRoom(context, EdgeInsets.symmetric(horizontal: isDesktop(context) ? 24 : 8, vertical: 8)),

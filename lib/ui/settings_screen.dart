@@ -32,6 +32,7 @@ void openSettings(String category) {
 }
 
 class _Cat {
+  /// Not shown; extra words Settings search finds it by.
   final String name, help;
   final IconData icon;
   final Widget Function()? page; // null = generated from the option table
@@ -357,7 +358,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _page(_Cat c, {bool heading = false}) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (heading) ...[
           Text(c.name, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
-          Padding(padding: const EdgeInsets.only(top: 2, bottom: 20), child: Text(c.help, style: TextStyle(color: Palette(context).muted))),
+          const SizedBox(height: 20),
         ],
         if (c.page != null)
           c.page!()
@@ -417,7 +418,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (pages.isNotEmpty)
         Section(title: 'Pages', children: [
           for (final c in pages)
-            ListTile(leading: Icon(c.icon), title: Text(c.name), subtitle: Text(c.help), onTap: () => _open(c)),
+            ListTile(leading: Icon(c.icon), title: Text(c.name), onTap: () => _open(c)),
         ]),
       for (final e in groups.entries)
         Section(title: e.key, children: [for (final o in e.value) OptTile(o, key: ValueKey(o.key))]),
@@ -453,7 +454,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onPopInvokedWithResult: (didPop, _) => didPop ? null : settingsCategory.value = null,
                 child: Pane(
                   title: current.name,
-                  subtitle: desk ? null : current.help,
                   onBack: () => settingsCategory.value = null,
                   actions: [if (desk) BarAction(Icons.list, 'All settings', () => settingsCategory.value = null)],
                   body: scroll(_page(current, heading: desk)),
@@ -472,7 +472,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ListTile(
                                 leading: Icon(c.icon, color: desk ? null : p.s.primary),
                                 title: Text(c.name, style: desk ? null : RowText.title(context)?.copyWith(fontWeight: FontWeight.w600)),
-                                subtitle: Text(c.help, maxLines: desk ? null : 3, overflow: desk ? null : TextOverflow.ellipsis),
                                 trailing: const Icon(Icons.chevron_right),
                                 onTap: () => _open(c)),
                         ]),
@@ -493,7 +492,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md)),
                 leading: Icon(c.icon, color: on ? null : p.s.primary),
                 title: Text(c.name, style: RowText.title(context)?.copyWith(fontWeight: FontWeight.w600)),
-                subtitle: Text(c.help, maxLines: 3, overflow: TextOverflow.ellipsis),
                 onTap: () => _open(c),
               ),
             );
@@ -592,25 +590,20 @@ class BackupPage extends StatelessWidget {
         Section(title: 'Backup', children: [
           FieldRow(
               title: 'Export settings and filters',
-              help: 'API keys, cookies and proxy logins are never included',
               control: OutlinedButton(onPressed: () => _export(context), child: const Text('Export…'))),
           FieldRow(
               title: 'Import settings',
-              help: 'Replaces everything except accounts and downloads',
               control: OutlinedButton(onPressed: () => _import(context), child: const Text('Import…'))),
           FieldRow(
               title: 'Export library',
-              help: 'The titles you keep and their categories. Downloaded files stay where they are',
               control: OutlinedButton(onPressed: () => _exportLibrary(context), child: const Text('Export…'))),
           FieldRow(
               title: 'Import library',
-              help: 'Replaces the titles and categories',
               control: OutlinedButton(onPressed: () => _importLibrary(context), child: const Text('Import…'))),
         ]),
         Section(title: 'Reset', children: [
           FieldRow(
               title: 'Clear image cache',
-              help: 'Thumbnails and streamed pages. Downloads are kept',
               control: OutlinedButton(
                   onPressed: () async {
                     await app.images.clear();
@@ -619,7 +612,6 @@ class BackupPage extends StatelessWidget {
                   child: const Text('Clear'))),
           FieldRow(
               title: 'Reset everything',
-              help: 'Settings, filters, tabs and saved searches go back to defaults. Downloads and accounts are kept',
               control: OutlinedButton(
                   style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                   onPressed: () async {
@@ -648,7 +640,6 @@ class TabsPage extends StatelessWidget {
       ]),
       Section(
         title: 'Your feeds',
-        help: 'Drag to reorder',
         trailing: TextButton(
             onPressed: () async {
               if (await confirm(context, 'Reset your feeds?', 'Your feeds go back to the ones Hon starts with.', ok: 'Reset', danger: true)) {
@@ -710,14 +701,12 @@ class LibraryPage extends StatelessWidget {
             const SizedBox(height: 16),
             Section(
               title: 'Site favorites',
-              help: 'Imports pull new favorites each time Hon starts. Nothing is removed on either side',
               trailing: TextButton(onPressed: favoriteSources().isEmpty ? null : () => importFavoritesDialog(context), child: const Text('Import…')),
               children: [
                 for (final c in [app.shelf.all, ...cats])
                   for (final i in c.imports)
                     FieldRow(
                       title: '${app.sources[i.source]?.name ?? i.source}${i.folder.isEmpty ? '' : ' (folder ${i.folder})'} → ${c.id == Shelf.allId ? 'All' : c.name}',
-                      help: 'Pulled on every start',
                       control: IconButton(
                           tooltip: 'Stop pulling',
                           icon: const Icon(Icons.close, size: 18),
@@ -729,7 +718,7 @@ class LibraryPage extends StatelessWidget {
                 for (final s in app.sources.values.where((s) => s.hasFavorites && s.canEditFavorites))
                   FieldRow(
                     title: 'Adding to the library also favorites on ${s.name}',
-                    help: s.signedIn ? 'Off by default' : 'Needs you signed in to ${s.name}',
+                    help: s.signedIn ? '' : 'Needs you signed in to ${s.name}',
                     control: AppSwitch(
                         value: app.settings.mirrorFavorites.contains(s.id),
                         onChanged: (v) => app.settings.mirrorFavorites =
@@ -783,7 +772,6 @@ class CategoryEditor extends StatelessWidget {
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Section(
               title: 'Categories',
-              help: 'All holds every title in the library, whatever its categories. Titles in none are only in All',
               trailing: TextButton.icon(icon: const Icon(Icons.add, size: 18), label: const Text('New'), onPressed: () => newCategory(context)),
               children: [
                 // Lined up with the rows below, past their drag handles; it's always first so it has none.
@@ -876,9 +864,6 @@ class NavPage extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Section(
         title: 'Shown',
-        help: isDesktop(context)
-            ? 'Drag to reorder. The first section opens on start. Ctrl+1 to Ctrl+9 follow this order. Settings cannot be hidden.'
-            : 'Drag to reorder. The first section opens on start. Up to five fit in the bar, the rest go into More. Settings cannot be hidden.',
         trailing: TextButton(onPressed: () => app.settings.set('nav', null), child: const Text('Reset')),
         children: [
           ReorderableListView(

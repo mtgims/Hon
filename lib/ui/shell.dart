@@ -17,6 +17,7 @@ import 'desktop.dart';
 import 'extensions_screen.dart';
 import 'feed.dart';
 import 'library_screen.dart';
+import 'history_screen.dart';
 import 'lists.dart';
 import 'new_chapters_screen.dart';
 import 'search_screen.dart';

@@ -13,6 +13,7 @@ import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
+import 'package:hon/ui/history_screen.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/chapters.dart';
 import 'package:hon/ui/detail_screen.dart';
@@ -581,11 +582,75 @@ void main() {
     expect(find.text('Gallery 1'), findsNothing);
     expect(find.text('Gallery 0'), findsOneWidget);
     expect(find.text('Gallery 2'), findsOneWidget);
-    expect(app.history.entries.keys, isNot(contains(g(1).key)));
+    expect(app.history.entries[g(1).key]!.hidden, isTrue, reason: 'off the list, progress kept');
     await t.tap(find.text('Undo'));
     await t.pumpAndSettle();
     expect(find.text('Gallery 1'), findsOneWidget);
     expect(app.history.entries[g(1).key]?.page, 1);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('history: one card per series, at the chapter read last; removing it keeps what was read', (t) async {
+    await start(t);
+    final series = Gallery(source: 'none', id: 's', title: 'Long series', kind: 'series', chapters: [
+      for (var n = 1; n <= 3; n++) Chapter(id: 'c$n', title: '', number: n.toDouble(), pages: 20),
+    ]);
+    for (final c in series.chapters) {
+      app.history.record(series.chapterOf(c), 19);
+    }
+    app.history.record(series.chapterOf(series.chapters[1]), 4); // went back to chapter 2
+    app.history.record(g(7), 3);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: const HistoryScreen())));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Long series'), findsOneWidget);
+    expect(find.text('Gallery 7'), findsOneWidget);
+    expect(find.textContaining('Chapter 2 · p. 5/20 · '), findsOneWidget);
+
+    await t.longPress(find.textContaining('Long series'));
+    await t.pumpAndSettle();
+    expect(find.text('Continue Chapter 2'), findsOneWidget);
+    await t.tap(find.text('Remove from history'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Long series'), findsNothing);
+    expect(app.history.finished(series.chapterOf(series.chapters[2])), isTrue, reason: 'chapter 3 still read');
+    expect(app.history.entries[series.chapterOf(series.chapters[1]).key]!.page, 4);
+
+    app.history.record(series.chapterOf(series.chapters[2]), 2); // reading it again lists it again
+    await t.pumpAndSettle();
+    expect(find.textContaining('Chapter 3 · p. 3/20 · '), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('history: a list under day headings, with a remove button and search', (t) async {
+    await start(t);
+    for (var i = 0; i < 3; i++) {
+      app.history.record(g(i), i);
+    }
+    app.history.entries[g(0).key]!.at = DateTime.now().subtract(const Duration(days: 1));
+    app.history.entries[g(1).key]!.at = DateTime(2020, 3, 4, 10, 30);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: const HistoryScreen())));
+    await t.pumpAndSettle();
+    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Yesterday'), findsOneWidget);
+    expect(find.textContaining('2020'), findsOneWidget);
+    expect(t.getTopLeft(find.text('Today')).dy, lessThan(t.getTopLeft(find.text('Yesterday')).dy));
+    expect(find.textContaining('p. 3/9 · '), findsOneWidget);
+
+    await t.tap(find.byTooltip('Remove from history').first);
+    await t.pumpAndSettle();
+    expect(find.text('Gallery 2'), findsNothing);
+    expect(find.text('Today'), findsNothing);
+    await t.tap(find.text('Undo'));
+    await t.pumpAndSettle();
+    expect(find.text('Gallery 2'), findsOneWidget);
+
+    await t.tap(find.byTooltip('Search history'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'gallery 1');
+    await t.pumpAndSettle();
+    expect(find.text('Gallery 1'), findsOneWidget);
+    expect(find.text('Gallery 0'), findsNothing);
+    expect(find.text('Gallery 2'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 

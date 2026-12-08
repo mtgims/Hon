@@ -88,8 +88,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
   }
 
   Future<void> _addRepo() => _guard(() async {
-        final url = await promptText(context, 'Add a repo', ok: 'Continue',
-            help: 'The link its author gives: the repo folder or its index.json');
+        final url = await promptText(context, 'Add a repo', ok: 'Continue');
         if (url == null || url.trim().isEmpty || !mounted) return;
         final repo = await ext.preview(url);
         if (!mounted) return;
@@ -97,8 +96,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         final ok = await confirm(
           context,
           'Add ${repo.name}?',
-          '$n extension${n == 1 ? '' : 's'}.\n\n${repo.signed ? 'Signed. Key fingerprint:\n${repo.keys.map(keyFingerprint).join('\n')}\n\n'
-              'If the author publishes a fingerprint, check that it matches. Hon will only accept this repo from that key from now on.' : 'Not signed: whoever controls the site that hosts it can change the code you run. Add it only if you trust that site.'}',
+          '$n extension${n == 1 ? '' : 's'}. ${repo.signed ? 'Signed, key ${repo.keys.map(keyFingerprint).join(', ')}' : 'Not signed'}',
           ok: 'Add',
         );
         if (!ok || !mounted) return;
@@ -124,8 +122,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
 
   Future<void> _loadDev() => _guard(() async {
         final src = await promptText(context, 'Load for development', ok: 'Load',
-            help: 'A file or a package\'s folder, or a link from this device or your local network (http://192.168.…:8000/main.js). '
-                'Reloads whenever it changes');
+            help: 'A file, folder or link. Reloads when it changes');
         if (src == null || src.trim().isEmpty) return;
         final id = await ext.loadDev(src.trim());
         if (mounted) toast(context, 'Loaded ${ext.installed[id]?.manifest['name'] ?? id}');
@@ -179,12 +176,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                         ? '${pending.length} update${pending.length == 1 ? '' : 's'}'
                         : last == null
                             ? 'Not checked yet'
-                            : 'Everything is up to date',
-                help: ext.repos.isEmpty
-                    ? 'Add a repo to get updates'
-                    : last == null
-                        ? 'Hon checks the repos you added'
-                        : 'Checked ${timeAgo(last)}',
+                            : 'Up to date',
+                help: last == null || ext.repos.isEmpty ? '' : 'Checked ${timeAgo(last)}',
                 // A big app size leaves no room for the title beside the button.
                 small: MediaQuery.sizeOf(context).width >= 360,
                 control: ext.checking
@@ -213,7 +206,6 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                 if (list.isEmpty)
                   FieldRow(
                     title: 'No extensions yet',
-                    help: 'Extensions add sites to search and read. Add a repo from a link its author gives, or install one from a file',
                     control: FilledButton(onPressed: _addRepo, child: const Text('Add a repo…')),
                   ),
                 for (final i in list)
@@ -232,7 +224,6 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                 if (list.isNotEmpty)
                   FieldRow(
                     title: 'Check all',
-                    help: 'Tries every extension against its site on this device: lists, search, covers, pages, filters and its own tests',
                     small: true,
                     control: OutlinedButton(
                         onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CheckupScreen())),
@@ -243,10 +234,9 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
             if (pending.isEmpty) updatesSection,
             Section(
               title: 'Repos',
-              help: 'Where extensions come from. Anyone can publish one',
               trailing: TextButton.icon(onPressed: _addRepo, icon: const Icon(Icons.add_link, size: 18), label: const Text('Add')),
               children: [
-                if (ext.repos.isEmpty) const FieldRow(title: 'No repos', help: 'Add one from a link its author gives', control: SizedBox()),
+                if (ext.repos.isEmpty) const FieldRow(title: 'No repos', control: SizedBox()),
                 for (final r in ext.repos)
                   if ([for (final i in list) if (i.repo == r.url) i] case final from)
                     FieldRow(
@@ -330,8 +320,6 @@ String _summary(Installed i) {
       src.signedIn ? 'Signed in' : 'Not signed in',
   ].join(' · ');
 }
-
-String _sentTo(ExtensionSource src) => 'Hon only sends your sign-in to ${src.ext.hosts.join(' and ')}, encrypted';
 
 /// What it is, and the way into it.
 class _Header extends StatelessWidget {
@@ -646,7 +634,7 @@ class _RepoPageState extends State<RepoPage> {
                             if (r.extensions.isEmpty)
                               const FieldRow(title: 'This repo is empty', control: SizedBox())
                             else if (shown.isEmpty)
-                              const FieldRow(title: 'None of its extensions match', help: 'Choose another language or show all', control: SizedBox()),
+                              const FieldRow(title: 'None match', control: SizedBox()),
                             for (final e in shown) _entry(r, e),
                           ],
                         ),
@@ -813,7 +801,6 @@ class _ExtensionPageState extends State<ExtensionPage> {
               Section(title: 'Search', children: [
                 FieldRow(
                   title: 'Always add to searches',
-                  help: 'Text added to every search on this site, in its own search syntax',
                   wide: true,
                   control: _TextSetting(key: ValueKey('append${i.id}'), value: i.append, onSave: (v) => ext.setAppend(i.id, v)),
                 ),
@@ -821,7 +808,6 @@ class _ExtensionPageState extends State<ExtensionPage> {
               if (running != null && running.filters.isNotEmpty)
                 Section(
                   title: 'Default filters',
-                  help: 'New searches start with these. Each search, tab or saved search can change them',
                   trailing: i.filters.isEmpty ? null : TextButton(onPressed: () => ext.resetDefaultFilters(i.id), child: const Text('Reset')),
                   children: [for (final f in running.filters) _filterDefault(i, f)],
                 ),
@@ -831,12 +817,10 @@ class _ExtensionPageState extends State<ExtensionPage> {
                 if (i.dev != null)
                   FieldRow(
                     title: 'Reloads from ${i.dev}',
-                    help: 'Stop to keep the version loaded now',
                     control: OutlinedButton(onPressed: () => ext.stopDev(i.id), child: const Text('Stop')),
                   ),
                 FieldRow(
                   title: 'Uninstall',
-                  help: 'Also removes its sign-in, passwords and saved data',
                   control: OutlinedButton(
                     style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                     onPressed: () async {
@@ -861,14 +845,12 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final signs = i.manifest['login'] != null || Extension.secretKeysOf(i.manifest).isNotEmpty;
     return Section(
       title: 'Connects to',
-      help: reach.isEmpty
-          ? 'Nothing: Hon refuses every request it makes'
-          : 'Hon refuses its requests to any other site. Images load from wherever the site sends them',
       children: [
+        if (reach.isEmpty) const FieldRow(title: 'Nothing', control: SizedBox()),
         for (final h in reach)
           FieldRow(
             title: h,
-            help: signs && secret.contains(h) ? 'And its subdomains. Gets your sign-in' : 'And its subdomains',
+            help: signs && secret.contains(h) ? 'Gets your sign-in' : '',
             control: const SizedBox(),
           ),
       ],
@@ -878,19 +860,14 @@ class _ExtensionPageState extends State<ExtensionPage> {
   Widget _account(Installed i, ExtensionSource src) {
     if (src.ext.loginCookies.isEmpty) return _keyAccount(i, src);
     final page = ((i.manifest['login'] as Map?)?['url']) as String?;
-    final inApp = webLoginAvailable && page != null, names = src.ext.loginCookies.join(', ');
+    final inApp = webLoginAvailable && page != null;
     Widget signIn({bool filled = false}) => filled
         ? FilledButton(onPressed: () => _webSignIn(src, page!), child: const Text('Sign in…'))
         : OutlinedButton(onPressed: () => _webSignIn(src, page!), child: const Text('Sign in…'));
     final paste = OutlinedButton(onPressed: () => _pasteCookies(src), child: const Text('Paste cookies…'));
-    return Section(title: 'Account', help: _sentTo(src), children: [
+    return Section(title: 'Account', children: [
       FieldRow(
         title: src.signedIn ? 'Signed in' : 'Not signed in',
-        help: src.signedIn
-            ? 'With the cookies $names'
-            : inApp
-                ? "On the site's own page, inside Hon"
-                : 'Sign in on the site in your browser, then paste its cookies here ($names)',
         control: src.signedIn
             ? OutlinedButton(
                 onPressed: () async {
@@ -906,15 +883,13 @@ class _ExtensionPageState extends State<ExtensionPage> {
       if (src.signedIn)
         FieldRow(
           title: 'Sign in again',
-          help: 'For another account, or when the site asks you to sign in again',
           control: Wrap(spacing: 8, runSpacing: 8, children: [if (inApp) signIn(), paste]),
         )
       else if (inApp)
-        FieldRow(title: 'Paste cookies instead', help: 'From a browser where you are signed in ($names)', control: paste),
+        FieldRow(title: 'Paste cookies instead', control: paste),
       if (page != null)
         FieldRow(
           title: 'Sign-in page',
-          help: page,
           control: OutlinedButton(
               onPressed: () => launchUrl(Uri.parse(page), mode: LaunchMode.externalApplication), child: const Text('Open in browser')),
         ),
@@ -927,10 +902,10 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final labels = [
       for (final k in keys) '${_settings(i).where((s) => s['key'] == k).firstOrNull?['label'] ?? k}',
     ].join(', ');
-    return Section(title: 'Account', help: _sentTo(src), children: [
+    return Section(title: 'Account', children: [
       FieldRow(
         title: src.signedIn ? 'Signed in' : 'Not signed in',
-        help: src.signedIn ? 'With your $labels' : 'Fill in your $labels under Settings below',
+        help: src.signedIn ? '' : 'Set your $labels below',
         control: src.signedIn
             ? OutlinedButton(
                 onPressed: () async {
@@ -959,13 +934,10 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final agents = src.ext.agents, host = src.ext.hosts.firstOrNull;
     return Section(
       title: 'Browser check',
-      help: 'Some sites check that a browser is visiting (Cloudflare) before they answer. '
-          '${webLoginAvailable ? 'Hon shows the check when one comes up, or pass it here.' : 'Pass it in your browser, then paste its cookie and User-Agent here.'}',
       children: [
         FieldRow(
           title: agents.isEmpty ? 'Not passed' : 'Passed for ${agents.keys.join(', ')}',
           help: [
-            agents.isEmpty ? 'Nothing kept yet' : 'Requests there go as that browser: ${agents.values.first}',
             for (final e in (app.extensions.installed[src.id]?.checks ?? const <String, ({int? passed, int? lasted})>{}).entries)
               if (checkTimes(e.value) case final t?) '${e.key}: $t',
           ].join('\n'),
@@ -1014,13 +986,12 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final raw = await promptText(context, 'Paste cookies',
         lines: 3,
         ok: 'Next',
-        help: 'Open $host in your browser and pass the check. Then, in Developer tools › Storage (or Application) › Cookies, '
-            'copy cf_clearance as name=value');
+        help: 'cf_clearance=… from $host, via Developer tools › Cookies');
     if (raw == null || !mounted) return;
     final cookies = parseCookiePaste(raw);
     if (cookies.isEmpty) return toast(context, 'No name=value pairs found');
     final ua = await promptText(context, "Your browser's User-Agent", ok: 'Use cookies',
-        help: 'The site ties the cookie to it. In Developer tools › Console, type navigator.userAgent and copy the answer, without quotes');
+        help: 'navigator.userAgent in Developer tools › Console');
     if (ua == null || ua.trim().isEmpty || !mounted) return;
     try {
       src.ext.addCookies('https://$host/', [
@@ -1039,8 +1010,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
         lines: 4,
         ok: 'Use cookies',
         obscure: false,
-        help: 'As name=value pairs, separated by ; or new lines. In a desktop browser: open the site signed in, '
-            'then Developer tools › Storage (or Application) › Cookies. Needed: ${src.ext.loginCookies.join(', ')}');
+        help: 'name=value pairs. Needed: ${src.ext.loginCookies.join(', ')}');
     if (raw == null || !mounted) return;
     final cookies = parseCookiePaste(raw);
     if (cookies.isEmpty) return toast(context, 'No name=value pairs found');
@@ -1151,7 +1121,6 @@ class _ExtensionPageState extends State<ExtensionPage> {
   Widget _tests(ExtensionSource src) => Section(title: 'Check', children: [
         FieldRow(
           title: 'Checkup',
-          help: 'Tries the site on this device the way Hon uses it, then the extension\'s own tests. Uses the network',
           small: true,
           control: OutlinedButton(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CheckupScreen(only: [src.id]))),

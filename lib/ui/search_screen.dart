@@ -519,7 +519,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _start(BuildContext context) {
     final saved = app.settings.saved, recent = app.settings.recent;
     if (saved.isEmpty && recent.isEmpty) {
-      return const EmptyState(Icons.search, 'Type something to search, or set filters.\nSaved and recent searches will appear here.');
+      return const EmptyState(Icons.search, 'Saved and recent searches show here');
     }
     Widget row(FeedTab t, IconData i, {String? title, required VoidCallback remove}) => InkWell(
           onTap: () => _use(t),

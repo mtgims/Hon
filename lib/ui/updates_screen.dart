@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app.dart';
@@ -32,8 +31,6 @@ class UpdatesPage extends StatelessWidget {
             return Section(title: 'Hon $version', children: [
               FieldRow(
                 title: "This copy doesn't update itself",
-                help: 'It was built from source or by a packager, so whoever built it provides new versions. '
-                    'The downloads on the releases page update themselves',
                 control: OutlinedButton(onPressed: _openReleases, child: const Text('Releases page')),
               ),
             ]);
@@ -68,28 +65,24 @@ class UpdatesPage extends StatelessWidget {
               if (isTestBuild)
                 const FieldRow(
                   title: 'Test build',
-                  help: 'Besides the developers\' key, this copy trusts a throwaway key made for testing updates. '
-                      'Releases never do',
                   control: SizedBox.shrink(),
                 ),
               if (u.blockedReason != null)
                 FieldRow(
                   title: "Can't install by itself",
-                  help: '${u.blockedReason}. Download new versions from the releases page instead',
+                  help: '${u.blockedReason}',
                   control: OutlinedButton(onPressed: _openReleases, child: const Text('Releases page')),
                 ),
               if (u.target case FolderTarget t when Directory(t.previous).existsSync())
                 FieldRow(
                   title: 'Previous version',
-                  help: 'Kept in ${t.previous}. To go back to it, close Hon and rename that folder to '
-                      '${p.basename(t.bundle)}, in place of the current one',
+                  help: t.previous,
                   control: const SizedBox.shrink(),
                 ),
               if (u.target case AppImageTarget t when File(t.previous).existsSync())
                 FieldRow(
                   title: 'Previous version',
-                  help: 'Kept as ${t.previous}. To go back to it, close Hon and rename that file to '
-                      '${p.basename(t.image)}, in place of the current one',
+                  help: t.previous,
                   control: const SizedBox.shrink(),
                 ),
             ]),
@@ -165,7 +158,7 @@ class _Offer extends StatelessWidget {
             actions.add(TextButton(onPressed: () => u.install(restart: false), child: const Text('Install when I close Hon')));
           }
         } else if (u.needsPermission) {
-          notes.add(note('Allow Hon to install apps, then come back here. Android only lets it install its own updates.'));
+          notes.add(note('Allow Hon to install apps, then come back'));
         } else if (u.mode == 'auto' && !u.needsUser) {
           notes.add(note('It will be installed the next time you leave Hon.'));
         }

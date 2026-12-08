@@ -72,7 +72,7 @@ Future<void> openExtension(WidgetTester t) async {
   await t.pumpAndSettle();
   expect(find.text('example.com · Version 1.0.0 · Installed from a file'), findsOneWidget);
   final mid = t.view.physicalSize.center(Offset.zero) / t.view.devicePixelRatio;
-  for (final s in ['Search Example', 'Open site', 'Hon only sends your sign-in to example.com, encrypted', 'Account', 'Paste cookies…', 'Settings', 'API key', 'English', 'Large images', 'Always add to searches', 'Default filters', 'Any rating', 'Removed ones', 'Checkup', 'Connects to', 'And its subdomains. Gets your sign-in', 'Uninstall…']) {
+  for (final s in ['Search Example', 'Open site', 'Account', 'Paste cookies…', 'Settings', 'API key', 'English', 'Large images', 'Always add to searches', 'Default filters', 'Any rating', 'Removed ones', 'Checkup', 'Connects to', 'Gets your sign-in', 'Uninstall…']) {
     for (var i = 0; i < 20 && find.text(s).evaluate().isEmpty; i++) {
       await t.dragFrom(mid, const Offset(0, -200));
       await t.pump();
@@ -147,7 +147,7 @@ void main() {
       await t.pumpAndSettle();
       expect(app.extensions.installed['example.site']!.version, '1.1.0');
       expect(app.extensions.installed['example.site']!.repo, app.extensions.repos.single.url);
-      expect(find.text('Everything is up to date'), findsOneWidget);
+      expect(find.text('Up to date'), findsOneWidget);
       // The repo: its icons, where it is and what came from it, not its whole address.
       await t.scrollUntilVisible(find.text('Test repo'), 200, scrollable: find.byType(Scrollable).last);
       expect(find.text('On this device · 1 installed'), findsOneWidget);
@@ -384,11 +384,11 @@ var extension = {
     await t.pumpAndSettle();
     await t.tap(find.text('Keyed'));
     await t.pumpAndSettle();
-    expect(find.text('Fill in your API key under Settings below'), findsOneWidget);
+    expect(find.text('Set your API key below'), findsOneWidget);
     expect(find.text('Paste cookies…'), findsNothing);
     await t.runAsync(() => app.extensions.setSecret('key.site', 'apiKey', 'abc'));
     await t.pumpAndSettle();
-    expect(find.text('With your API key'), findsOneWidget);
+    expect(find.text('Signed in'), findsOneWidget);
     expect(app.sources['key.site']!.signedIn, isTrue);
     await t.tap(find.text('Sign out'));
     await t.pumpAndSettle();

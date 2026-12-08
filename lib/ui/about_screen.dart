@@ -133,15 +133,13 @@ class _AboutPageState extends State<AboutPage> {
             Section(title: 'Hon', children: [
               FieldRow(
                 title: 'Version',
-                help: 'A reader for your manga and comics library',
                 small: true,
                 control: SelectableText(info?.version ?? '…', style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
               const UpdateRow(),
               FieldRow(
                 title: 'License',
-                help: 'Free software under the GNU GPL, version 3 or later: use, study, change and share it. '
-                    'Changed versions you share must stay free too',
+                help: 'GNU GPL 3.0 or later',
                 control: OutlinedButton(
                   onPressed: () =>
                       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LicensesPage(version: info?.version))),

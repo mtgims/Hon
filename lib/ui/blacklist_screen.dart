@@ -195,7 +195,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
 
   Future<void> _paste() async {
     final s = await promptText(context, 'Paste a list', lines: 10, ok: 'Add rules',
-        help: 'One tag per line. Prefix: ! allow, ~ blur, ? dim. Also field=value, /regex/ and * wildcards.');
+        help: 'One per line: ! allow ~ blur ? dim, field=value, /regex/, *');
     if (s != null && mounted) _add(_parse(s));
   }
 
@@ -357,7 +357,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
             ]),
             body: rules.isEmpty
                 ? EmptyState(Icons.filter_alt_off_outlined,
-                    'No rules: nothing is filtered.\nAdd one above, or ${isDesktop(context) ? 'right-click' : 'long-press'} any tag.')
+                    'No rules')
                 : SingleChildScrollView(
                     padding: withBarRoom(context, EdgeInsets.fromLTRB(isDesktop(context) ? 24 : 12, 20, isDesktop(context) ? 24 : 12, 90)),
                     child: Align(

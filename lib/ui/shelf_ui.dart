@@ -269,7 +269,6 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Keep pulling new favorites'),
-                    subtitle: const Text('Each time Hon starts. Nothing is ever removed on either side'),
                     value: keep,
                     onChanged: (v) => update(() => keep = v),
                   ),

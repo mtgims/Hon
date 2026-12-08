@@ -196,7 +196,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       child: GridLayout(
         layout: c.display,
         child: rows.isEmpty
-            ? Padding(padding: EdgeInsets.only(top: room), child: EmptyState(Icons.collections_bookmark_outlined, 'Nothing in ${c.name} yet.'))
+            ? Padding(padding: EdgeInsets.only(top: room), child: EmptyState(Icons.collections_bookmark_outlined, 'Nothing in ${c.name} yet'))
             : GalleryGrid(
                 rows.length,
                 (i) => GalleryCard(rows[i].title.gallery, key: ValueKey(rows[i].title.key), where: 'library', item: rows[i].title.item, unread: rows[i].unread),
@@ -277,11 +277,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Widget withHeader(Widget w) => header == null ? w : Column(children: [header, Expanded(child: w)]);
           final empty = total == 0
               ? saved
-                  ? 'Nothing saved yet.\nDownloads, image folders, CBZ and ZIP files placed in\n${app.root}\nappear here.'
-                  : 'Nothing here yet.\nAdd titles with the bookmark button on a gallery page, or from Downloads › Saved.'
+                  ? 'Nothing saved in ${app.root}'
+                  : 'Nothing here yet'
               : query.isNotEmpty || filters > 0
                   ? 'No matches'
-                  : 'Nothing in ${c.name} yet.';
+                  : 'Nothing in ${c.name} yet';
           final options = BarAction(Icons.filter_list, filters == 0 ? 'Filter, sort and display' : 'Filters: $filters',
               () => showLibraryOptions(context, c), iconOnly: filters == 0);
           final label = saved ? 'Search downloads' : 'Search the library';

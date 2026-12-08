@@ -259,7 +259,7 @@ void main() {
     expect(app.shelf.categories.single.name, 'Later');
     await t.tap(find.text('Later'));
     await t.pumpAndSettle();
-    expect(find.text('Nothing in Later yet.'), findsOneWidget);
+    expect(find.text('Nothing in Later yet'), findsOneWidget);
 
     app.settings.set('lib.tabCounts', true);
     await t.pumpAndSettle();

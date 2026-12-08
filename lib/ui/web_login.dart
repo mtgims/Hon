@@ -854,11 +854,7 @@ class _WebLoginPageState extends State<_WebLoginPage> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Text(
-                widget.check
-                    ? '${widget.hosts.join(', ')} checks that a browser is visiting before it answers ${widget.name}. Pass the check here: '
-                        'Hon keeps its cookie in your keyring and closes this page. Press Done if it does not.'
-                    : 'Hon keeps only the cookies for ${widget.hosts.join(', ')}, in your keyring, and closes this page once you are signed in. '
-                        'Press Done if it does not.',
+                widget.check ? 'Pass the check, then press Done if this page stays open' : 'Sign in, then press Done if this page stays open',
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
           ),
         ),

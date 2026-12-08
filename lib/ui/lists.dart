@@ -128,7 +128,7 @@ class _TabbedState extends State<_Tabbed> {
               title: title,
               actions: [BarAction(Icons.tune, 'Customize feeds', edit, iconOnly: true)],
               body: EmptyState(Icons.dynamic_feed_outlined,
-                  'No feeds yet.\nA feed is a source\'s list or a search you keep, to open in one tap.',
+                  'No feeds yet',
                   action: FilledButton(onPressed: () => addFeed(context, at), child: const Text('Add a feed'))),
             );
           }
@@ -400,7 +400,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
             return Pane(
                 title: 'Favorites',
                 onBack: back,
-                body: EmptyState(Icons.favorite_border, 'No source with favorites yet.\nExtensions for sites with accounts bring your favorites here.',
+                body: EmptyState(Icons.favorite_border, 'No source with favorites',
                     action: FilledButton.tonal(onPressed: () => openSettings('Extensions'), child: const Text('Add extensions'))));
           }
           if (!all.any((x) => x.id == source)) source = all.first.id;
@@ -472,43 +472,10 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                         key: ValueKey('$source $folder $query'), where: 'favorites', header: header)
                     : Column(children: [
                         ?header,
-                        Expanded(child: EmptyState(Icons.favorite_border, 'Sign in to ${s.name} to see and download your favorites.')),
+                        Expanded(child: EmptyState(Icons.favorite_border, 'Sign in to ${s.name}')),
                       ]),
               ),
             ]),
-          );
-        },
-      );
-}
-
-class HistoryScreen extends StatelessWidget {
-  const HistoryScreen({super.key});
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.history, app.settings, app.library]),
-        builder: (context, _) {
-          final l = app.history.sorted;
-          return Pane(
-            title: 'History',
-            subtitle: l.isEmpty ? null : l.length == 1 ? '1 gallery' : '${l.length} galleries',
-            actions: [
-              if (l.isNotEmpty)
-                BarAction(Icons.delete_sweep_outlined, 'Clear history', () async {
-                  if (await confirm(context, 'Clear history?', 'Reading positions and chapters marked read are removed too.', ok: 'Clear', danger: true)) app.history.clear();
-                }),
-              const GridTools(),
-            ],
-            body: l.isEmpty
-                ? EmptyState(Icons.history, app.settings.b('priv.history') ? 'Nothing read yet' : 'History is turned off in Settings › Privacy')
-                : GalleryGrid(l.length, (i) {
-                    final g = l[i].gallery;
-                    return GalleryCard(g, key: ValueKey(g.key), where: 'none', item: app.library.byKey[g.key], note: 'p. ${l[i].page + 1} / ${g.pages}', extra: [
-                      MenuAct('Remove from history', () {
-                        final e = app.history.remove(g.key);
-                        if (e != null) toast(context, 'Removed from history', undo: () => app.history.restore(e));
-                      }, icon: Icons.history_toggle_off),
-                    ]);
-                  }),
           );
         },
       );
@@ -520,7 +487,7 @@ Future<void> cancelAllDownloads(BuildContext? c) async {
   final n = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
   if (c == null || n == 0) return;
   final ok = await confirm(c, 'Cancel $n ${n == 1 ? 'download' : 'downloads'}?',
-      'Waiting, paused and failed downloads leave the list. What is already in your library stays.',
+      'Finished ones stay.',
       ok: 'Cancel all', cancel: 'Keep them', danger: true);
   if (ok) app.downloads.cancelUnfinished();
 }

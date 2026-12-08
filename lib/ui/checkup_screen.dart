@@ -185,7 +185,6 @@ class _CheckupScreenState extends State<CheckupScreen> {
         if (c != null && c.done && (c.status == CheckStatus.fail || c.status == CheckStatus.warn) && support != null)
           FieldRow(
             title: 'Tell the author',
-            help: 'Opens a new report at ${support.host} with these results. Nothing else is sent',
             small: true,
             control: OutlinedButton(onPressed: () => _report(s, c), child: const Text('Report a problem')),
           ),

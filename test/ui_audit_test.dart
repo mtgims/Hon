@@ -159,6 +159,17 @@ class Audit {
       for (final (i, l) in lines.indexed) {
         // Under about 2:1 it measured the wrong pixels (text it found no glyphs of), not faint text.
         final found = double.tryParse(RegExp(r'found ([\d.]+)').firstMatch(l)?.group(1) ?? '');
+        // Flutter's check finds the text by its label: when another visible text reads the same, or
+        // a bar covers it, it measures the wrong pixels. _texts() still checks its colours.
+        final label = RegExp(r'label: "([^"]*)"').firstMatch(i > 0 ? lines[i - 1] : '')?.group(1);
+        if (label != null) {
+          final shown = find.text(label).hitTestable().evaluate().toList();
+          if (shown.length != 1) continue;
+          final box = shown.single.renderObject! as RenderBox;
+          final screen = Offset.zero & t.view.physicalSize / t.view.devicePixelRatio;
+          final r = box.localToGlobal(Offset.zero) & box.size;
+          if (screen.intersect(r) != r) continue; // cut by the screen's edge
+        }
         if (l.startsWith('Expected contrast') && (found ?? 0) >= 2) add('faint text: ${_node(lines[i - 1])} ${l.replaceFirst('Expected contrast ratio of at least ', 'needs ')}');
       }
     }

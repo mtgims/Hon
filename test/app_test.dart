@@ -890,7 +890,7 @@ void main() {
       ..nav = ['blacklist', 'settings'];
     await t.pumpWidget(const ReaderApp());
     await t.pump();
-    expect(find.textContaining('nothing is filtered'), findsOneWidget);
+    expect(find.text('No rules'), findsOneWidget);
     await t.tap(find.byType(FloatingActionButton));
     await t.pumpAndSettle();
     await t.enterText(find.widgetWithText(TextFormField, 'Pattern'), 'glasses');

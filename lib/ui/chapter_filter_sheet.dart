@@ -109,8 +109,6 @@ class ChapterFilterPanel extends StatelessWidget {
                         (v) => f.copyWith(saved: v)),
                     FieldRow(
                       title: 'One copy of each chapter',
-                      help: 'When several groups have the same chapter: a preferred group, then one you downloaded, '
-                          'then the group with most chapters, then the newest',
                       small: true,
                       control: AppSwitch(value: f.onePerNumber, onChanged: (v) => set(f.copyWith(onePerNumber: v))),
                     ),
@@ -119,7 +117,6 @@ class ChapterFilterPanel extends StatelessWidget {
                 if (langs.length > 1 || f.languages.isNotEmpty)
                   Section(
                     title: 'Languages',
-                    help: 'Tap a language to show only it, again to show all',
                     children: [
                       for (final l in langs)
                         FieldRow(

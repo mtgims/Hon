@@ -63,7 +63,7 @@ void main() {
       final src = await start(t, layout: layout, size: size, style: style);
       await t.pumpWidget(const MaterialApp(home: NewChaptersScreen()));
       await t.pumpAndSettle();
-      expect(find.textContaining('No series in your library yet'), findsOneWidget);
+      expect(find.text('No series in your library'), findsOneWidget);
 
       app.shelf.add(series('1', 'Alpha', 3));
       await t.pumpAndSettle();

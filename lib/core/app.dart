@@ -32,7 +32,10 @@ class HistoryEntry {
 
   /// Marked read by hand: counts as read, but History doesn't list it.
   bool marked;
-  HistoryEntry(this.gallery, this.page, this.at, {this.marked = false});
+
+  /// Removed from History's list; its progress still counts. Reading it again lists it again.
+  bool hidden;
+  HistoryEntry(this.gallery, this.page, this.at, {this.marked = false, this.hidden = false});
 }
 
 class History extends ChangeNotifier with Generation {
@@ -47,14 +50,20 @@ class History extends ChangeNotifier with Generation {
     for (final e in j) {
       final g = Gallery.fromJson((e['gallery'] as Map).cast<String, dynamic>());
       entries[g.key] = HistoryEntry(g, (e['page'] as num).toInt(),
-          DateTime.tryParse('${e['at']}') ?? DateTime(2000), marked: e['marked'] == true);
+          DateTime.tryParse('${e['at']}') ?? DateTime(2000), marked: e['marked'] == true, hidden: e['hidden'] == true);
     }
   }
 
   void _save({bool notify = true}) {
     file.schedule(() => [
           for (final e in entries.values)
-            {'gallery': e.gallery.toJson(), 'page': e.page, 'at': e.at.toIso8601String(), if (e.marked) 'marked': true}
+            {
+              'gallery': e.gallery.toJson(),
+              'page': e.page,
+              'at': e.at.toIso8601String(),
+              if (e.marked) 'marked': true,
+              if (e.hidden) 'hidden': true,
+            }
         ]);
     if (notify) notifyListeners();
   }
@@ -139,7 +148,33 @@ class History extends ChangeNotifier with Generation {
   }
 
   /// Newest first, without hand marks.
-  List<HistoryEntry> get sorted => entries.values.where((e) => !e.marked).toList()..sort((a, b) => b.at.compareTo(a.at));
+  List<HistoryEntry> get sorted => entries.values.where((e) => !e.marked && !e.hidden).toList()..sort((a, b) => b.at.compareTo(a.at));
+
+  /// One per series (or gallery): the chapter read last.
+  List<HistoryEntry> get latest {
+    final seen = <String>{};
+    return [for (final e in sorted) if (seen.add(e.gallery.seriesKey)) e];
+  }
+
+  /// Takes a series (or gallery) off the list, keeping what was read. Returns what to [unhide].
+  List<String> hide(String seriesKey) {
+    final keys = [
+      for (final e in entries.values)
+        if (e.gallery.seriesKey == seriesKey && !e.hidden && !e.marked) e.gallery.key
+    ];
+    for (final k in keys) {
+      entries[k]!.hidden = true;
+    }
+    if (keys.isNotEmpty) _save();
+    return keys;
+  }
+
+  void unhide(List<String> keys) {
+    for (final k in keys) {
+      entries[k]?.hidden = false;
+    }
+    _save();
+  }
 }
 
 /// For thumbnails and streamed pages.
