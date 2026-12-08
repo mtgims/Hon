@@ -223,6 +223,25 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a series read to the end shows no chapter count or language, unless wanted', (t) async {
+    await start(t);
+    final g = Gallery(source: 'none', id: 's', title: 'Series', kind: 'series', tags: [Tag('language', 'english')],
+        chapters: [for (var i = 1; i <= 3; i++) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 4)]);
+    Future<void> card(int unread) => t.pumpWidget(MaterialApp(
+        home: Scaffold(body: Center(child: SizedBox(width: 170, height: 300, child: GalleryCard(g, where: 'library', unread: unread))))));
+    await card(2);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('english'), findsOneWidget);
+    await card(0);
+    expect(find.text('3 ch'), findsNothing);
+    expect(find.text('english'), findsNothing);
+    app.settings.set('grid.badgeDone', true);
+    await card(0);
+    expect(find.text('3 ch'), findsOneWidget);
+    expect(find.text('english'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   for (final style in ['material', 'ios']) {
     testWidgets('importing favorites into a new category, kept pulling ($style)', (t) async {
       await start(t, style: style);

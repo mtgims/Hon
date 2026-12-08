@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app.dart';
-import '../core/chapter_filter.dart';
 import '../core/blacklist.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
@@ -130,7 +129,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   String get _downloadLabel {
     if (!g.isSeries) return 'Download';
-    final n = missingChapters(g), all = n == chaptersOf(g).length && !app.settings.chapterFilterFor(g.key).active;
+    final n = missingChapters(g), all = n == chaptersOf(g).length;
     return item == null && all ? 'Download all chapters' : 'Download $n ${item == null ? '' : 'new '}${n == 1 ? 'chapter' : 'chapters'}';
   }
 

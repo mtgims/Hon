@@ -22,6 +22,15 @@ class _Mixed extends ChapterSource {
 }
 
 void main() {
+  testWidgets('a series shows one copy of each chapter by default, and all of them once turned off', (t) async {
+    await start(t);
+    List<Chapter> shown() => pickChapters(_Mixed.series.chapters, app.settings.chapterFilterFor(_Mixed.series.key), (c) => c,
+        isRead: (_) => false, isSaved: (_) => false);
+    expect(shown().map((c) => c.number), [1, 2, 3]);
+    app.settings.set('chapters.onePerNumber', false);
+    expect(shown(), hasLength(6));
+  });
+
   for (final (name, size, layout, style) in [
     ('phone', const Size(412, 915), 'touch', 'material'),
     ('phone, iOS style', const Size(390, 844), 'touch', 'ios'),
@@ -33,7 +42,8 @@ void main() {
       await start(t, size: size);
       app.settings
         ..set('ui.layout', layout)
-        ..set('ui.style', style);
+        ..set('ui.style', style)
+        ..set('chapters.onePerNumber', false);
       app.sources['ch'] = _Mixed();
       await t.pumpWidget(const ReaderApp());
       await t.pump();

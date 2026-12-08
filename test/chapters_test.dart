@@ -17,6 +17,7 @@ void main() {
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.delete(recursive: true));
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+    app.settings.set('chapters.onePerNumber', false); // the series below repeat numbers on purpose
   });
 
   // A series page asks for its chapters several times per frame; with thousands of chapters

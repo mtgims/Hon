@@ -11,6 +11,7 @@ import 'desktop.dart';
 import 'detail_screen.dart';
 import 'gallery_card.dart';
 import 'shelf_ui.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 /// Saved, or from its source.
@@ -95,6 +96,44 @@ List<ChapterEntry> _chaptersOf(Gallery series) {
         g.chapter.isEmpty ? Chapter(id: it.path, title: g.title, pages: g.pages) : g.asChapter, g, it));
   }
   return out;
+}
+
+final _gaps = Expando<({int settings, List<(int, int)> gaps})>();
+
+/// Numbers missing from what the source lists, after the language and group filter (a chapter
+/// not in your language is missing for you) but not read or saved, which hide on purpose.
+List<(int, int)> chapterGapsOf(Gallery series) {
+  final all = chaptersOf(series), s = app.settings, last = _gaps[all];
+  if (last != null && last.settings == s.generation) return last.gaps;
+  final f = s.chapterFilterFor(series.key).copyWith(read: 'all', saved: 'all');
+  final gaps = chapterGaps(pickChapters(all, f, (e) => e.chapter, isRead: (_) => false, isSaved: (_) => false).map((e) => e.chapter.number));
+  _gaps[all] = (settings: s.generation, gaps: gaps);
+  return gaps;
+}
+
+final _gapRows = Expando<({List<(int, int)> gaps, List<(int, List<(int, int)>)> at})>();
+
+/// Where [gaps] fall in [list] as shown: after which row, and which. Usually none or a few.
+List<(int, List<(int, int)>)> _gapsBetween(List<ChapterEntry> list, List<(int, int)> gaps) {
+  if (gaps.isEmpty) return const [];
+  final last = _gapRows[list];
+  if (last != null && identical(last.gaps, gaps)) return last.at;
+  final at = <(int, List<(int, int)>)>[];
+  for (var k = 0; k + 1 < list.length; k++) {
+    final a = list[k].chapter.number, b = list[k + 1].chapter.number;
+    if (a == null || b == null) continue;
+    final lo = a < b ? a.floor() : b.floor(), hi = a < b ? b.floor() : a.floor();
+    if (hi - lo < 2) continue;
+    final here = [for (final g in gaps) if (g.$1 > lo && g.$2 < hi) g];
+    if (here.isNotEmpty) at.add((k, a < b ? here : here.reversed.toList()));
+  }
+  _gapRows[list] = (gaps: gaps, at: at);
+  return at;
+}
+
+String _missingLabel(List<(int, int)> gaps) {
+  final n = gaps.fold(0, (sum, g) => sum + g.$2 - g.$1 + 1);
+  return '${n == 1 ? 'Missing chapter' : 'Missing chapters'} ${gapsLabel(gaps)}';
 }
 
 /// Neither saved nor queued: what downloading the series again would fetch.
@@ -290,16 +329,31 @@ class ChapterList extends StatelessWidget {
         listenable: Listenable.merge([app.library, app.history, app.settings, ?selection]),
         builder: (context, _) {
           final list = _inOrder(series), total = chaptersOf(series).length;
-          final filter = app.settings.chapterFilterFor(series.key);
+          final f = app.settings.chapterFilterFor(series.key);
+          // One copy of each chapter is on by default: it only counts once it hides some.
+          final filtering = f.copyWith(onePerNumber: false).active || list.length < total;
           final p = Palette(context), text = Theme.of(context).textTheme, sel = selection;
+          final gaps = total > 0 && app.settings.b('chapters.gaps') ? chapterGapsOf(series) : const <(int, int)>[];
           if (sel != null && !identical(sel.order, _orderKeys)) sel.order = _orderKeys!;
-          final rows = list.isEmpty ? 1 : list.length;
+          final between = _gapsBetween(list, gaps);
+          final rows = list.isEmpty ? 1 : list.length + between.length;
+          // Row r → a chapter's index, or the gaps that follow chapter k.
+          Object rowAt(int r) {
+            var skipped = 0;
+            for (final (k, g) in between) {
+              final row = k + 1 + skipped;
+              if (r == row) return g;
+              if (r < row) break;
+              skipped++;
+            }
+            return r - skipped;
+          }
           return SliverList.builder(
             itemCount: rows + 2,
             itemBuilder: (context, i) {
               if (i == 0) {
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
+                final head = Padding(
+                  padding: EdgeInsets.fromLTRB(4, 0, 0, gaps.isEmpty ? 8 : 0),
                   child: Row(children: [
                     Expanded(
                         child: Text(
@@ -307,9 +361,9 @@ class ChapterList extends StatelessWidget {
                             style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
                     if (total > 0)
                       IconButton(
-                        tooltip: filter.active ? 'Filter chapters (on)' : 'Filter chapters',
+                        tooltip: filtering ? 'Filter chapters (on)' : 'Filter chapters',
                         visualDensity: isDesktop(context) ? VisualDensity.compact : null,
-                        icon: Icon(filter.active ? Icons.filter_alt : Icons.filter_alt_outlined, size: 20, color: filter.active ? p.s.primary : p.muted),
+                        icon: Icon(filtering ? Icons.filter_alt : Icons.filter_alt_outlined, size: 20, color: filtering ? p.s.primary : p.muted),
                         onPressed: () => editChapterFilter(context, series),
                       ),
                     // Or Select in a chapter's menu.
@@ -326,6 +380,20 @@ class ChapterList extends StatelessWidget {
                       ),
                   ]),
                 );
+                if (gaps.isEmpty) return head;
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  head,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
+                    child: Row(children: [
+                      Icon(Icons.warning_amber_rounded, size: 16, color: StatusColors.warn(context)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                          child: Text(_missingLabel(gaps),
+                              style: RowText.help(context), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                    ]),
+                  ),
+                ]);
               }
               if (i == rows + 1) return const SizedBox(height: 24);
               final first = i == 1, last = i == rows;
@@ -341,7 +409,10 @@ class ChapterList extends StatelessWidget {
                         ]))
                     : list.isEmpty
                     ? Padding(padding: const EdgeInsets.all(16), child: Text('No chapters yet', style: TextStyle(color: p.muted)))
-                    : _ChapterRow(series, list[i - 1], sel, list),
+                    : switch (rowAt(i - 1)) {
+                        final int k => _ChapterRow(series, list[k], sel, list),
+                        final g => _GapRow(g as List<(int, int)>),
+                      },
               );
             },
           );
@@ -469,5 +540,21 @@ class _ChapterRow extends StatelessWidget {
             ),
           );
         },
+      );
+}
+
+/// Where chapters are missing, between the ones around them.
+class _GapRow extends StatelessWidget {
+  final List<(int, int)> gaps;
+  const _GapRow(this.gaps);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        child: Row(children: [
+          Icon(Icons.warning_amber_rounded, size: 18, color: StatusColors.warn(context)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(_missingLabel(gaps), style: RowText.help(context))),
+        ]),
       );
 }

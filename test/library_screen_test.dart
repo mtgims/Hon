@@ -577,7 +577,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a series shows one chapter count: unread while there are some, else the total', (t) async {
+  testWidgets('a series shows one chapter count: unread while there are some, else none (or the total, if wanted)', (t) async {
     await start(t);
     final alpha = series('1', 'Alpha');
     app.shelf.add(alpha);
@@ -589,6 +589,9 @@ void main() {
     app.history.markRead([for (final c in alpha.chapters) alpha.chapterOf(c)]);
     await t.pumpAndSettle();
     expect(find.text('3'), findsNothing);
+    expect(find.text('3 ch'), findsNothing);
+    app.settings.set('grid.badgeDone', true);
+    await t.pumpAndSettle();
     expect(find.text('3 ch'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });

@@ -136,3 +136,20 @@ List<T> pickChapters<T>(List<T> all, ChapterFilter f, Chapter Function(T) chapte
 
 bool _shown(Chapter c, ChapterFilter f) =>
     (f.languages.isEmpty || c.language.isEmpty || f.languages.contains(c.language)) && !f.hiddenGroups.contains(groupKey(c));
+
+/// Whole chapter numbers absent between the first and last, as ranges: 1, 2, 5, 5.5, 9 →
+/// (3, 4), (6, 8). Half chapters fill nothing and need nothing.
+List<(int, int)> chapterGaps(Iterable<double?> numbers) {
+  final whole = {for (final n in numbers) if (n != null && n >= 0 && n.isFinite) n.floor()}.toList()..sort();
+  return [
+    for (var i = 1; i < whole.length; i++)
+      if (whole[i] - whole[i - 1] > 1) (whole[i - 1] + 1, whole[i] - 1)
+  ];
+}
+
+/// "3, 7–9 and 4 more".
+String gapsLabel(List<(int, int)> gaps, {int shown = 6}) {
+  String one((int, int) g) => g.$1 == g.$2 ? '${g.$1}' : '${g.$1}–${g.$2}';
+  final head = gaps.take(shown).map(one).join(', ');
+  return gaps.length > shown ? '$head and ${gaps.length - shown} more' : head;
+}
