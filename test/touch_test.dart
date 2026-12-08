@@ -186,6 +186,56 @@ void main() {
     expect(find.byType(ReaderScreen), findsOneWidget);
   });
 
+  testWidgets('Settings opens on its list when entered from another section', (t) async {
+    await start(t);
+    app.settings.nav = ['library', 'history', 'settings'];
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    final bar = find.byType(NavigationBar);
+    Future<void> tab(String name) async {
+      showBars(); // scrolling the list folded it
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: bar, matching: find.text(name)).hitTestable());
+      await t.pumpAndSettle();
+    }
+
+    double offset() => t
+        .state<ScrollableState>(find.descendant(of: find.byType(SingleChildScrollView), matching: find.byType(Scrollable)).first)
+        .position
+        .pixels;
+
+    await tab('Settings');
+    await t.tap(find.text('Appearance'));
+    await t.pumpAndSettle();
+    expect(settingsCategory.value, 'Appearance');
+    await tab('Library');
+    await tab('Settings');
+    expect(settingsCategory.value, isNull);
+    expect(find.text('Search settings'), findsOneWidget);
+
+    await t.drag(find.byType(SettingsScreen), const Offset(0, -300));
+    await t.pumpAndSettle();
+    final scrolled = offset();
+    expect(scrolled, greaterThan(0));
+    // Back from a page keeps the list's place.
+    await t.tap(find.byIcon(Icons.chevron_right).hitTestable().first);
+    await t.pumpAndSettle();
+    expect(settingsCategory.value, isNotNull);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect((settingsCategory.value, offset()), (null, scrolled));
+
+    await tab('Library');
+    await tab('Settings');
+    expect(offset(), 0);
+
+    // A link into a page still lands on it.
+    await tab('Library');
+    openSettings('Reader');
+    await t.pumpAndSettle();
+    expect((nav.current, settingsCategory.value), ('settings', 'Reader'));
+  });
+
   testWidgets('back: page, section, first section, then out', (t) async {
     await start(t);
     app.settings.nav = ['library', 'history', 'blacklist', 'settings'];

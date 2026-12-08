@@ -91,6 +91,7 @@ and the files it exports and imports (settings, rules, backups).
 - Linux and Windows: signing in on a site's own page, its browser checks (Cloudflare's "checking your browser"), and extensions that need a hidden browser page (Comix) now work there too. The page opens in a window of its own, with a fresh profile that is gone once it closes. Linux uses WebKitGTK when it is installed (`webkit2gtk-4.1`); Hon says so when it isn't and still lets you paste cookies. Windows uses the WebView2 Runtime that comes with it. The window says at the top what it is for and that it closes by itself; when the page fails, stays blank for 10 seconds, or a browser check hasn't passed after 20 seconds (a VPN or blocker can stop it), it says so and offers Reload. Hon's own page shows the same.
 
 ### Changed
+- A new logo and app icon: an open book with a ribbon marking the page.
 - Library: a series read to the end no longer shows its chapter count or language on its cover. Settings › Gallery grid › Show chapter count and language on read series brings them back.
 - A series shows one copy of each chapter by default (Settings › Gallery page › One copy of each chapter); its filter icon lights up only when copies are hidden.
 - History is a list under day headings (Today, Yesterday, then the date): one row per series with its cover, the chapter and page you reached and the time. Tap a row for the series, ▶ to carry on reading, the bin to remove it (the chapters you read stay read; Undo puts it back). Search it from its bar.
@@ -136,6 +137,7 @@ and the files it exports and imports (settings, rules, backups).
 - Extensions can only connect to the sites they list, and each extension's page shows them under **Connects to**.
 
 ### Fixed
+- Settings opens on its list, scrolled to the top, when you come back to it from another section. Before, it reopened on the last page you had open there, or where the list was scrolled. Going back from a settings page to the list still keeps its place.
 - Read on a series' page opens the chapter over that page instead of opening a second copy of it, so one Back leaves the series again.
 - Android: browser checks can pass out of sight. The hidden page was never drawn, so Cloudflare's check never finished there and always came back to you.
 - Phones: on a page only a little taller than the screen (Browse with a few sources), scrolling down left the bottom bar half folded, its icons over the gesture bar, until the finger lifted. The bar now stays up on such pages and folds only where the page scrolls far enough to hide all of it.

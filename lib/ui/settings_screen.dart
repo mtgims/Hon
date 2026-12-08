@@ -327,18 +327,35 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   String filter = '';
   final _list = ScrollController();
+  var _was = nav.current;
+  var _visit = 0; // new keys: search, page and the list's stored place start over
 
   @override
   void initState() {
     super.initState();
     topSignal.addListener(_toTop);
+    nav.addListener(_left);
   }
 
   @override
   void dispose() {
     topSignal.removeListener(_toTop);
+    nav.removeListener(_left);
     _list.dispose();
     super.dispose();
+  }
+
+  // Coming back from another section opens the list at its top, like the first time.
+  void _left() {
+    final was = _was;
+    _was = nav.current;
+    if (was != 'settings' || nav.current == 'settings') return;
+    nav.keys['settings']!.currentState?.popUntil((r) => r.isFirst);
+    settingsCategory.value = null;
+    setState(() {
+      filter = '';
+      _visit++;
+    });
   }
 
   // Tapping Settings again goes back to the list, then to its top.
@@ -431,7 +448,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => KeyedSubtree(key: PageStorageKey(_visit), child: _build(context));
+
+  Widget _build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.settings, settingsCategory]),
         builder: (context, _) => WidthBuilder(builder: (context, width) {
           final p = Palette(context), desk = isDesktop(context);
