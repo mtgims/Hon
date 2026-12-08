@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop-library.png" alt="Hon's Library in the desktop layout, with a grid of gallery covers" width="880">
+  <img src="docs/screenshots/desktop-library.png" alt="Hon's Library in the desktop layout: a grid of series covers with unread counts, and categories in the sidebar" width="880">
 </p>
 
 ---
@@ -132,30 +132,30 @@ Every release is described by `update.json`, signed with the developers' Ed25519
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/desktop-blacklist.png" alt="Blacklist editor with rules grouped into lists"></td>
+    <td width="50%"><img src="docs/screenshots/desktop-blacklist.png" alt="Filters: rules you wrote, grouped into lists"></td>
     <td width="50%"><img src="docs/screenshots/desktop-settings.png" alt="Appearance settings in the light theme with a blue accent"></td>
   </tr>
   <tr>
-    <td align="center">Blacklists you write yourself, in as many lists as you like</td>
+    <td align="center">Filters you write yourself, in as many lists as you like</td>
     <td align="center">Light or dark theme, any accent color</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/desktop-reader.png" alt="Reader showing two pages side by side"></td>
-    <td width="50%"><img src="docs/screenshots/desktop-gallery.png" alt="Gallery page with its cover, tags and pages"></td>
+    <td width="50%"><img src="docs/screenshots/desktop-reader.png" alt="Reader showing two pages side by side, right to left"></td>
+    <td width="50%"><img src="docs/screenshots/desktop-gallery.png" alt="A series page with its chapters, and the chapters missing from it marked"></td>
   </tr>
   <tr>
     <td align="center">Reader with two-page spreads</td>
-    <td align="center">Every gallery's tags, pages and actions</td>
+    <td align="center">Every chapter of a series, and which ones are missing</td>
   </tr>
 </table>
 
 <p align="center">
   <img src="docs/screenshots/phone-library.png" alt="Library in the touch layout" width="27%">&nbsp;
-  <img src="docs/screenshots/phone-gallery.png" alt="Gallery page in the touch layout" width="27%">&nbsp;
-  <img src="docs/screenshots/phone-reader.png" alt="Reader in the touch layout with its controls shown" width="27%">
+  <img src="docs/screenshots/phone-gallery.png" alt="A series page in the touch layout" width="27%">&nbsp;
+  <img src="docs/screenshots/phone-reader.png" alt="A long-strip title in continuous scroll, with the reader's controls shown" width="27%">
 </p>
 
-<p align="center"><sub>The touch layout, as on a phone. All screenshots use generated placeholder galleries.</sub></p>
+<p align="center"><sub>The touch layout, as on a phone. All screenshots use generated placeholder titles.</sub></p>
 
 ## Usage
 
