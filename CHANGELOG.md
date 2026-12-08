@@ -43,6 +43,7 @@ and the files it exports and imports (settings, rules, backups).
 ## [Unreleased]
 
 ### Added
+- Hon in Spanish, for Latin America and for Spain. Hon asks for a language the first time it starts; Settings › Appearance › Language changes it or follows the system's.
 - A series page says which chapter numbers are missing from its list (“Missing chapters 3–4”) above the chapters and where they fall among them, counting only the languages and groups you show. Settings › Gallery page › Show missing chapter numbers turns it off.
 - “Add to Hon” links: a `hon://add-repo?url=…` link (a repo page's button) opens Hon on its Add a repo confirmation, or straight on the repo when it's already added. Works on Android, iOS, macOS, Linux and Windows; on Linux and Windows a link opened while Hon runs goes to that Hon instead of starting a second one.
 - Reader: manhwa, manhua, webtoons and other long strips open in continuous scroll. Settings › Reader › Reading mode for manhwa sets their mode, and Read as manhwa lists the kinds that count. So do titles whose first page is a tall strip, whatever the source calls them. The reading mode picked in the reader now stays with that series; a one-off gallery's pick changes the default.

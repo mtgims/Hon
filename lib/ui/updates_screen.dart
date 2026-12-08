@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/app.dart';
 import '../core/settings.dart';
 import '../core/updates.dart';
+import '../core/l10n.dart';
 import 'about_screen.dart';
 import 'desktop.dart';
 import 'settings_screen.dart';
@@ -30,31 +31,31 @@ class UpdatesPage extends StatelessWidget {
           if (!u.supported) {
             return Section(title: 'Hon $version', children: [
               FieldRow(
-                title: "This copy doesn't update itself",
-                control: OutlinedButton(onPressed: _openReleases, child: const Text('Releases page')),
+                title: tr("This copy doesn't update itself"),
+                control: OutlinedButton(onPressed: _openReleases, child: Text(tr('Releases page'))),
               ),
             ]);
           }
           final busy = u.phase == UpdatePhase.checking || u.phase == UpdatePhase.downloading;
           final checked = u.lastChecked;
           final status = switch (u.phase) {
-            UpdatePhase.checking => 'Looking for a new version…',
-            UpdatePhase.upToDate => 'Up to date${checked == null ? '' : ' · checked ${timeAgo(checked)}'}',
-            UpdatePhase.available || UpdatePhase.downloading => 'Version ${u.offer!.version} is out',
-            UpdatePhase.ready || UpdatePhase.installing => 'Version ${u.offer!.version} is ready',
-            UpdatePhase.idle => checked == null ? 'Not checked yet' : 'Checked ${timeAgo(checked)}',
+            UpdatePhase.checking => tr('Looking for a new version…'),
+            UpdatePhase.upToDate => checked == null ? tr('Up to date') : tr('Up to date · checked {when}', {'when': timeAgo(checked)}),
+            UpdatePhase.available || UpdatePhase.downloading => tr('Version {version} is out', {'version': u.offer!.version}),
+            UpdatePhase.ready || UpdatePhase.installing => tr('Version {version} is ready', {'version': u.offer!.version}),
+            UpdatePhase.idle => checked == null ? tr('Not checked yet') : tr('Checked {when}', {'when': timeAgo(checked)}),
           };
           final showOffer = u.offer != null && u.phase.index >= UpdatePhase.available.index;
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Section(title: 'Hon', children: [
+            Section(title: tr('Hon'), children: [
               FieldRow(
-                title: 'Version $version',
+                title: tr('Version {version}', {'version': version}),
                 help: status,
                 small: _readyAction(u) == null,
                 control: u.phase == UpdatePhase.checking
                     ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
                     : _readyAction(u) ??
-                        OutlinedButton(onPressed: busy ? null : () => u.check(manual: true), child: const Text('Check now')),
+                        OutlinedButton(onPressed: busy ? null : () => u.check(manual: true), child: Text(tr('Check now'))),
               ),
               if (u.error.isNotEmpty && !showOffer)
                 Padding(
@@ -63,30 +64,30 @@ class UpdatesPage extends StatelessWidget {
                 ),
               if (showOffer) _Offer(u),
               if (isTestBuild)
-                const FieldRow(
-                  title: 'Test build',
+                FieldRow(
+                  title: tr('Test build'),
                   control: SizedBox.shrink(),
                 ),
               if (u.blockedReason != null)
                 FieldRow(
-                  title: "Can't install by itself",
+                  title: tr("Can't install by itself"),
                   help: '${u.blockedReason}',
-                  control: OutlinedButton(onPressed: _openReleases, child: const Text('Releases page')),
+                  control: OutlinedButton(onPressed: _openReleases, child: Text(tr('Releases page'))),
                 ),
               if (u.target case FolderTarget t when Directory(t.previous).existsSync())
                 FieldRow(
-                  title: 'Previous version',
+                  title: tr('Previous version'),
                   help: t.previous,
                   control: const SizedBox.shrink(),
                 ),
               if (u.target case AppImageTarget t when File(t.previous).existsSync())
                 FieldRow(
-                  title: 'Previous version',
+                  title: tr('Previous version'),
                   help: t.previous,
                   control: const SizedBox.shrink(),
                 ),
             ]),
-            Section(title: 'Settings', children: [
+            Section(title: tr('Settings'), children: [
               for (final o in options)
                 if (o.group == 'Hon updates' && updateOptApplies(o)) OptTile(o, key: ValueKey(o.key)),
             ]),
@@ -100,10 +101,10 @@ Widget? _readyAction(Updater u) {
   if (u.phase != UpdatePhase.ready || u.offer == null) return null;
   if (u.target?.onClose ?? false) {
     return FilledButton(
-        onPressed: () => u.install(restart: true), child: Text(u.scheduled ? 'Restart now' : 'Install and restart'));
+        onPressed: () => u.install(restart: true), child: Text(u.scheduled ? tr('Restart now') : tr('Install and restart')));
   }
-  if (u.needsPermission) return const FilledButton(onPressed: AndroidTarget.openPermission, child: Text('Allow'));
-  return FilledButton(onPressed: u.install, child: const Text('Install now'));
+  if (u.needsPermission) return FilledButton(onPressed: AndroidTarget.openPermission, child: Text(tr('Allow')));
+  return FilledButton(onPressed: u.install, child: Text(tr('Install now')));
 }
 
 class _Offer extends StatelessWidget {
@@ -126,18 +127,18 @@ class _Offer extends StatelessWidget {
     switch (u.phase) {
       case UpdatePhase.available:
         if (m.files.isNotEmpty && file == null) {
-          notes.add(note('This version has no download for this device.'));
-          actions.add(OutlinedButton(onPressed: _openReleases, child: const Text('Releases page')));
+          notes.add(note(tr('This version has no download for this device.')));
+          actions.add(OutlinedButton(onPressed: _openReleases, child: Text(tr('Releases page'))));
         } else if (canInstall) {
-          if (u.waitingForWifi) notes.add(note('Waiting for Wi-Fi to download it.'));
+          if (u.waitingForWifi) notes.add(note(tr('Waiting for Wi-Fi to download it.')));
           actions.add(FilledButton(
               onPressed: () => u.download(manual: true),
-              child: Text(u.waitingForWifi ? 'Download now' : (u.error.isEmpty ? 'Download and install' : 'Try again'))));
+              child: Text(u.waitingForWifi ? tr('Download now') : (u.error.isEmpty ? tr('Download and install') : tr('Try again')))));
         }
         if (app.settings.raw('update.skip') == m.version) {
-          notes.add(note('Skipped: it will not be offered by itself.'));
+          notes.add(note(tr('Skipped: it will not be offered by itself.')));
         } else {
-          actions.add(TextButton(onPressed: u.skip, child: const Text('Skip this version')));
+          actions.add(TextButton(onPressed: u.skip, child: Text(tr('Skip this version'))));
         }
       case UpdatePhase.downloading:
         final f = u.total == 0 ? null : u.done / u.total;
@@ -146,24 +147,24 @@ class _Offer extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             ClipRRect(borderRadius: BorderRadius.circular(Radii.xs), child: LinearProgressIndicator(value: f, minHeight: 6)),
             const SizedBox(height: 6),
-            Text('Downloading · ${_mb(u.done)} of ${_mb(u.total)} MB${f == null ? '' : ' · ${(f * 100).floor()}%'}',
+            Text('${tr('Downloading · {done} of {total} MB', {'done': _mb(u.done), 'total': _mb(u.total)})}${f == null ? '' : ' · ${(f * 100).floor()}%'}',
                 style: text.bodySmall?.copyWith(color: pal.muted)),
           ]),
         ));
       case UpdatePhase.ready:
         if (onClose) {
           if (u.scheduled) {
-            notes.add(note('It will be installed when you close Hon.'));
+            notes.add(note(tr('It will be installed when you close Hon.')));
           } else {
-            actions.add(TextButton(onPressed: () => u.install(restart: false), child: const Text('Install when I close Hon')));
+            actions.add(TextButton(onPressed: () => u.install(restart: false), child: Text(tr('Install when I close Hon'))));
           }
         } else if (u.needsPermission) {
-          notes.add(note('Allow Hon to install apps, then come back'));
+          notes.add(note(tr('Allow Hon to install apps, then come back')));
         } else if (u.mode == 'auto' && !u.needsUser) {
-          notes.add(note('It will be installed the next time you leave Hon.'));
+          notes.add(note(tr('It will be installed the next time you leave Hon.')));
         }
       case UpdatePhase.installing:
-        notes.add(note('Installing… Hon closes when Android replaces it.'));
+        notes.add(note(tr('Installing… Hon closes when Android replaces it.')));
       default:
         break;
     }
@@ -174,7 +175,7 @@ class _Offer extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-          child: Text('What\'s new in ${m.version}', style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+          child: Text(tr("What's new in {version}", {'version': m.version}), style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
         ),
         if (!release.isEmpty) ReleaseChanges(release) else const SizedBox(height: 10),
         Padding(
@@ -201,25 +202,25 @@ class UpdateNotices {
     final c = context();
     if (!c.mounted) return;
     String? message;
-    String label = 'See';
+    String label = tr('See');
     VoidCallback action = () => openSettings('Hon updates');
     if (u.wantsAttention) {
       if (u.phase == UpdatePhase.available) {
-        message = 'Hon ${m.version} is out';
+        message = tr('Hon {version} is out', {'version': m.version});
       } else if (u.target?.onClose ?? false) {
-        message = 'Hon ${m.version} is ready';
-        label = 'Restart now';
+        message = tr('Hon {version} is ready', {'version': m.version});
+        label = tr('Restart now');
         action = () => u.install(restart: true);
       } else if (!u.needsPermission) {
-        message = 'Hon ${m.version} is ready to install';
-        label = 'Install';
+        message = tr('Hon {version} is ready to install', {'version': m.version});
+        label = tr('Install');
         action = u.install;
       } else {
-        message = 'Hon ${m.version} is ready. Allow it to install updates';
+        message = tr('Hon {version} is ready. Allow it to install updates', {'version': m.version});
       }
     } else if (u.scheduled && u.mode == 'auto') {
-      message = 'Hon ${m.version} will be installed when you close it';
-      label = 'Restart now';
+      message = tr('Hon {version} will be installed when you close it', {'version': m.version});
+      label = tr('Restart now');
       action = () => u.install(restart: true);
     }
     final key = '${m.version}/$message';
@@ -243,14 +244,14 @@ class UpdateRow extends StatelessWidget {
         builder: (context, _) {
           final u = app.updates;
           return FieldRow(
-            title: 'Hon updates',
+            title: tr('Hon updates'),
             help: !u.supported
-                ? "This copy doesn't update itself"
+                ? tr("This copy doesn't update itself")
                 : u.offer != null && u.phase.index >= UpdatePhase.available.index
-                    ? 'Version ${u.offer!.version} is ${u.phase.index >= UpdatePhase.ready.index ? 'ready' : 'out'}'
+                    ? (u.phase.index >= UpdatePhase.ready.index ? tr('Version {version} is ready', {'version': u.offer!.version}) : tr('Version {version} is out', {'version': u.offer!.version}))
                     : u.phase == UpdatePhase.upToDate
-                        ? 'Up to date'
-                        : 'How Hon gets new versions',
+                        ? tr('Up to date')
+                        : tr('How Hon gets new versions'),
             onTap: () => openSettings('Hon updates'),
             small: true,
             control: const Icon(Icons.chevron_right),

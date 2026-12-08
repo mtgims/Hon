@@ -4,6 +4,7 @@ import '../core/app.dart';
 import '../core/downloads.dart';
 import '../core/models.dart';
 import '../core/shelf.dart';
+import '../core/l10n.dart';
 import 'chapters.dart';
 import 'desktop.dart';
 import 'gallery_card.dart';
@@ -14,9 +15,9 @@ import 'widgets.dart';
 String _day(DateTime t) {
   final now = DateTime.now(), today = DateTime(now.year, now.month, now.day), d = DateTime(t.year, t.month, t.day);
   final n = today.difference(d).inDays;
-  if (n == 0) return 'Today';
-  if (n == 1) return 'Yesterday';
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  if (n == 0) return tr('Today');
+  if (n == 1) return tr('Yesterday');
+  final months = [tr('Jan'), tr('Feb'), tr('Mar'), tr('Apr'), tr('May'), tr('Jun'), tr('Jul'), tr('Aug'), tr('Sep'), tr('Oct'), tr('Nov'), tr('Dec')];
   return '${d.day} ${months[d.month - 1]}${d.year == now.year ? '' : ' ${d.year}'}';
 }
 
@@ -54,7 +55,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
   Future<void> _check() async {
     final n = await app.checkUpdates();
     if (!mounted || n == null) return;
-    toast(context, n == 0 ? 'No new chapters' : n == 1 ? '1 new chapter' : '$n new chapters');
+    toast(context, n == 0 ? tr('No new chapters') : plural(n, '1 new chapter', '{n} new chapters'));
   }
 
   @override
@@ -73,17 +74,17 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
           }
           // In the list, not under the title: Updates' title stays the height of every other page's.
           final status = run != null
-              ? 'Checking ${run.done} of ${run.total}…'
+              ? tr('Checking {at} of {n}…', {'at': run.done, 'n': run.total})
               : shelf.lastCheck == null
                   ? null
-                  : 'Checked ${timeAgo(shelf.lastCheck!)}';
+                  : tr('Checked {when}', {'when': timeAgo(shelf.lastCheck!)});
           final p = Palette(context);
           return Pane(
-            title: 'Updates',
+            title: tr('Updates'),
             actions: [
               run == null
-                  ? BarAction(Icons.refresh, 'Check now', _check)
-                  : BarAction(Icons.stop_circle_outlined, 'Stop', shelf.stopCheck),
+                  ? BarAction(Icons.refresh, tr('Check now'), _check)
+                  : BarAction(Icons.stop_circle_outlined, tr('Stop'), shelf.stopCheck),
             ],
             body: Column(children: [
               if (run != null) LinearProgressIndicator(value: run.total == 0 ? null : run.done / run.total, minHeight: 2),
@@ -92,9 +93,9 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
                     ? EmptyState(
                         Icons.new_releases_outlined,
                         shelf.entries.values.any((e) => e.gallery.isSeries)
-                            ? 'No new chapters yet.\nSeries in your library are checked ${_every()}.${status == null ? '' : '\n$status.'}'
-                            : 'No series in your library',
-                        action: run == null && shelf.entries.isNotEmpty ? FilledButton.tonal(onPressed: _check, child: const Text('Check now')) : null)
+                            ? '${tr('No new chapters yet.\nSeries in your library are checked {when}.', {'when': _every()})}${status == null ? '' : '\n$status.'}'
+                            : tr('No series in your library'),
+                        action: run == null && shelf.entries.isNotEmpty ? FilledButton.tonal(onPressed: _check, child: Text(tr('Check now'))) : null)
                     : ListView.builder(
                         padding: withBarRoom(context, EdgeInsets.symmetric(horizontal: isDesktop(context) ? 24 : 8, vertical: 8)),
                         itemCount: rows.length + (status == null ? 0 : 1),
@@ -118,11 +119,11 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
       );
 
   String _every() => switch (app.settings.s('upd.every')) {
-        'off' => 'when you ask (Check now)',
-        'start' => 'each time Hon starts',
-        '6' => 'every 6 hours',
-        '168' => 'once a week',
-        _ => 'once a day',
+        'off' => tr('when you ask (Check now)'),
+        'start' => tr('each time Hon starts'),
+        '6' => tr('every 6 hours'),
+        '168' => tr('once a week'),
+        _ => tr('once a day'),
       };
 }
 
@@ -137,11 +138,11 @@ class _UpdateRow extends StatelessWidget {
     final g = _chapter, read = app.history.finished(g);
     showActions(context, at: at, [
       MenuAct.header('${series.title} · ${update.chapter.label}'),
-      MenuAct(read ? 'Mark unread' : 'Mark read', () => read ? app.history.markUnread([g.key]) : app.history.markRead([g]),
+      MenuAct(read ? tr('Mark unread') : tr('Mark read'), () => read ? app.history.markUnread([g.key]) : app.history.markRead([g]),
           icon: read ? Icons.remove_done : Icons.done_all),
       if (app.library.byKey[g.key] == null && app.sources.containsKey(series.source))
-        MenuAct('Download', () => queueDownloads(context, [g]), icon: Icons.download),
-      MenuAct('Open series', () => openDetail(context, series, item: app.library.byKey[series.key]), icon: Icons.info_outline),
+        MenuAct(tr('Download'), () => queueDownloads(context, [g]), icon: Icons.download),
+      MenuAct(tr('Open series'), () => openDetail(context, series, item: app.library.byKey[series.key]), icon: Icons.info_outline),
     ]);
   }
 
@@ -155,14 +156,14 @@ class _UpdateRow extends StatelessWidget {
         ? Padding(padding: const EdgeInsets.all(12), child: Icon(Icons.download_done, size: 20, color: p.muted))
         : busy
             ? IconButton(
-                tooltip: 'Cancel download',
+                tooltip: tr('Cancel download'),
                 onPressed: () => app.downloads.remove(task),
                 icon: SizedBox(
                     width: 20,
                     height: 20,
                     child: CircularProgressIndicator(strokeWidth: 2.5, value: task.done == 0 || g.pages == 0 ? null : task.done / g.pages)))
             : IconButton(
-                tooltip: 'Download',
+                tooltip: tr('Download'),
                 onPressed: app.sources.containsKey(series.source) ? () => app.downloads.add(g) : null,
                 icon: const Icon(Icons.download_outlined, size: 20));
     return Builder(

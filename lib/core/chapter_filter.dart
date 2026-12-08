@@ -1,5 +1,6 @@
 import 'models.dart';
 import 'settings.dart';
+import 'l10n.dart';
 
 /// Which chapters of a series to show, download and read through. Set per series; the rest use
 /// the defaults in Settings › Gallery page.
@@ -151,5 +152,5 @@ List<(int, int)> chapterGaps(Iterable<double?> numbers) {
 String gapsLabel(List<(int, int)> gaps, {int shown = 6}) {
   String one((int, int) g) => g.$1 == g.$2 ? '${g.$1}' : '${g.$1}–${g.$2}';
   final head = gaps.take(shown).map(one).join(', ');
-  return gaps.length > shown ? '$head and ${gaps.length - shown} more' : head;
+  return gaps.length > shown ? tr('{list} and {n} more', {'list': head, 'n': gaps.length - shown}) : head;
 }

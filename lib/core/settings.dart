@@ -7,6 +7,7 @@ import 'store.dart';
 import 'update_manifest.dart' show defaultUpdateUrl;
 import 'user_agents.dart';
 import 'generation.dart';
+import 'l10n.dart' show languages, tr;
 
 enum SType { toggle, slider, choice, text, color }
 
@@ -30,11 +31,20 @@ class Opt {
       {this.help = '', this.min = 0, this.max = 1, this.divisions = 0, this.choices = const {}, this.ui = '', this.open = false});
 }
 
+/// What the screen shows, in the user's language; the fields stay English (search finds both).
+extension OptText on Opt {
+  String get label => tr(title);
+  String get hint => help.isEmpty ? '' : tr(help);
+  // Languages keep their own names.
+  Map<String, String> get choiceLabels => {for (final e in choices.entries) e.key: languages.containsKey(e.key) ? e.value : tr(e.value)};
+}
+
 const tapChoices = {
   'prev': 'Previous page', 'next': 'Next page', 'menu': 'Toggle menu', 'none': 'Nothing',
 };
 
 const options = <Opt>[
+  Opt('ui.language', 'Appearance', 'Language', SType.choice, 'system', choices: {'system': 'Follow system', ...languages}),
   Opt('theme.mode', 'Appearance', 'Theme', SType.choice, 'dark',
       choices: {'system': 'Follow system', 'light': 'Light', 'dark': 'Dark'}),
   Opt('theme.seed', 'Appearance', 'Accent color', SType.color, 0xFFE0436B),
@@ -433,6 +443,10 @@ class Settings extends ChangeNotifier with Generation {
   List<FeedTab> get recent =>
       [for (final t in (_v['recentSearches'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
   set recent(List<FeedTab> t) => set('recentSearches', [for (final x in t) x.toJson()]);
+
+  /// Whether Hon asked for a language (the first start since it has more than one).
+  bool get languageAsked => _v['ui.languageAsked'] == true;
+  set languageAsked(bool v) => set('ui.languageAsked', v ? true : null);
 
   /// Whether the user was told downloads left the library.
   bool get downloadsMoved => _v['lib.downloadsMoved'] == true;

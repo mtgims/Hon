@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
+import 'package:hon/core/l10n.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
@@ -184,6 +185,31 @@ void main() {
     await settle(t);
     expect(t.takeException(), isNull);
     expect(find.byType(ReaderScreen), findsOneWidget);
+  });
+
+  testWidgets('the first start asks for a language, and the pick shows at once', (t) async {
+    await start(t);
+    app.persist = true; // the question is only skipped for tests
+    addTearDown(() => setLanguage('en'));
+    app.settings.nav = ['library', 'history', 'settings'];
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    expect(find.text('Español (España)'), findsOneWidget);
+    await t.tap(find.text('Español (España)'));
+    await t.pumpAndSettle();
+    expect(find.text('Continuar'), findsOneWidget);
+    await t.tap(find.text('Continuar'));
+    await t.pumpAndSettle();
+    expect(app.settings.s('ui.language'), 'es-ES');
+    expect(app.settings.languageAsked, isTrue);
+    expect(find.text('Biblioteca'), findsWidgets);
+    expect(find.text('Ajustes'), findsWidgets);
+
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    expect(find.text('Español (España)'), findsNothing);
+    app.persist = false;
   });
 
   testWidgets('Settings opens on its list when entered from another section', (t) async {
@@ -1103,8 +1129,11 @@ void main() {
     final pos = Scrollable.of(t.element(find.descendant(of: list, matching: find.byType(Column)).first)).position;
     final full = bar();
     final g = await t.startGesture(t.getCenter(list));
-    await g.moveBy(const Offset(0, -30)); // past the touch slop
-    await t.pump();
+    // Past the touch slop, in steps like a finger: one 30 px jump over a switch row went to the switch.
+    for (var i = 0; i < 3; i++) {
+      await g.moveBy(const Offset(0, -10));
+      await t.pump();
+    }
     final (h0, p0) = (bar(), pos.pixels);
     expect(h0, lessThan(full));
     await g.moveBy(const Offset(0, -12));

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/l10n.dart';
 import 'tokens.dart';
 
 
@@ -33,7 +34,7 @@ bool isTablet(BuildContext c) => !isDesktop(c) && MediaQuery.sizeOf(c).shortestS
 bool touchColumns(BuildContext c, double width, {double min = 700}) =>
     !isDesktop(c) && app.settings.b('ui.columns') && width >= min;
 
-String keyName(LogicalKeyboardKey k) => k.keyLabel == ' ' ? 'Space' : k.keyLabel;
+String keyName(LogicalKeyboardKey k) => k.keyLabel == ' ' ? tr('Space') : k.keyLabel;
 
 final _modifiers = {
   LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlRight, LogicalKeyboardKey.shiftLeft,
@@ -47,10 +48,10 @@ bool isModifier(LogicalKeyboardKey k) => _modifiers.contains(k);
 String chordOf(KeyEvent e) {
   final h = HardwareKeyboard.instance;
   return [
-    if (h.isControlPressed) 'Ctrl',
-    if (h.isAltPressed) 'Alt',
-    if (h.isMetaPressed) 'Super',
-    if (h.isShiftPressed) 'Shift',
+    if (h.isControlPressed) tr('Ctrl'),
+    if (h.isAltPressed) tr('Alt'),
+    if (h.isMetaPressed) tr('Super'),
+    if (h.isShiftPressed) tr('Shift'),
     keyName(e.logicalKey),
   ].join('+');
 }
@@ -235,7 +236,7 @@ class Pane extends StatelessWidget {
           child: Row(children: [
             if (canPop) ...[
               IconButton(
-                  tooltip: 'Back (${app.settings.keysFor('app.back').firstOrNull ?? 'mouse back button'})',
+                  tooltip: tr('Back ({key})', {'key': app.settings.keysFor('app.back').firstOrNull ?? tr('mouse back button')}),
                   icon: const Icon(Icons.arrow_back),
                   onPressed: () => Navigator.of(context).maybePop()),
               const SizedBox(width: 8),
@@ -978,7 +979,7 @@ Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<Me
     context: context,
     useRootNavigator: true,
     barrierDismissible: true,
-    barrierLabel: 'Close menu',
+    barrierLabel: tr('Close menu'),
     barrierColor: Colors.black38,
     transitionDuration: Motion.of(Motion.medium),
     transitionBuilder: (c, a, _, child) {
@@ -1318,7 +1319,7 @@ class BarSearchState extends State<BarSearch> with SingleTickerProviderStateMixi
             focus: widget.focus,
             width: double.infinity,
             onChanged: widget.onChanged,
-            suffix: IconButton(tooltip: 'Close search', icon: const Icon(Icons.close, size: 18), onPressed: close)),
+            suffix: IconButton(tooltip: tr('Close search'), icon: const Icon(Icons.close, size: 18), onPressed: close)),
       ),
     );
     return PopScope(
@@ -1370,12 +1371,12 @@ class SearchBox extends StatelessWidget {
       );
 }
 
-const _layouts = {
-  'cover': ('Cover and title', Icons.grid_view), 'overlay': ('Title over cover', Icons.photo),
-  'bare': ('Cover only', Icons.apps), 'list': ('Detailed list', Icons.view_list),
+Map<String, (String, IconData)> get _layouts => {
+  'cover': (tr('Cover and title'), Icons.grid_view), 'overlay': (tr('Title over cover'), Icons.photo),
+  'bare': (tr('Cover only'), Icons.apps), 'list': (tr('Detailed list'), Icons.view_list),
 };
 
-const gridLayouts = _layouts;
+Map<String, (String, IconData)> get gridLayouts => _layouts;
 
 List<MenuAct> layoutActions() => [
       const MenuAct.divider(),
@@ -1405,7 +1406,7 @@ class GridTools extends StatelessWidget {
   const GridTools({super.key, this.layout = '', this.onLayout});
 
   List<MenuAct> _own() => [
-        MenuAct('Same as everywhere (${_layouts[app.settings.s('grid.layout')]!.$1.toLowerCase()})', () => onLayout!(''),
+        MenuAct(tr('Same as everywhere ({layout})', {'layout': _layouts[app.settings.s('grid.layout')]!.$1.toLowerCase()}), () => onLayout!(''),
             icon: Icons.settings_outlined, checked: layout.isEmpty),
         const MenuAct.divider(),
         for (final e in _layouts.entries) MenuAct(e.value.$1, () => onLayout!(e.key), icon: e.value.$2, checked: layout == e.key),
@@ -1417,11 +1418,11 @@ class GridTools extends StatelessWidget {
     return ListenableBuilder(
       listenable: s,
       builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
-        MenuButton(_layouts[_layouts.containsKey(layout) ? layout : s.s('grid.layout')]!.$2, 'Layout',
+        MenuButton(_layouts[_layouts.containsKey(layout) ? layout : s.s('grid.layout')]!.$2, tr('Layout'),
             () => onLayout == null ? layoutActions().sublist(1) : _own()),
         if (isDesktop(context) && !_Narrow.of(context))
           Tooltip(
-            message: 'Cover size (Ctrl + wheel)',
+            message: tr('Cover size (Ctrl + wheel)'),
             child: SizedBox(
                 width: 120,
                 child: Slider(value: s.d('grid.width').clamp(90, 420), min: 90, max: 420, onChanged: (v) => s.set('grid.width', v))),
@@ -1518,7 +1519,7 @@ class _SelectionScopeState extends State<SelectionScope> {
       listenable: sel,
       builder: (context, child) {
         final fg = p.s.onPrimaryContainer;
-        final clear = IconButton(tooltip: desk ? 'Clear (Esc)' : 'Clear', icon: Icon(Icons.close, size: desk ? 18 : 23), onPressed: sel.clear);
+        final clear = IconButton(tooltip: desk ? tr('Clear (Esc)') : tr('Clear'), icon: Icon(Icons.close, size: desk ? 18 : 23), onPressed: sel.clear);
         return PopScope(
           // Back leaves selection mode first.
           canPop: desk || !sel.active,
@@ -1533,16 +1534,16 @@ class _SelectionScopeState extends State<SelectionScope> {
                     padding: EdgeInsets.symmetric(horizontal: desk ? 16 : 4, vertical: 4),
                     child: Row(children: [
                       if (!desk) clear,
-                      Text('${sel.keys.length} selected', style: TextStyle(fontWeight: FontWeight.w600, color: fg)),
+                      Text(tr('{n} selected', {'n': sel.keys.length}), style: TextStyle(fontWeight: FontWeight.w600, color: fg)),
                       const SizedBox(width: 12),
                       Expanded(
                         child: SingleChildScrollView(
                             scrollDirection: Axis.horizontal, reverse: !desk, child: Row(children: widget.actions(context))),
                       ),
                       if (desk)
-                        TextButton(onPressed: sel.all, child: const Text('Select all'))
+                        TextButton(onPressed: sel.all, child: Text(tr('Select all')))
                       else
-                        IconButton(tooltip: 'Select all', icon: const Icon(Icons.select_all), onPressed: sel.all),
+                        IconButton(tooltip: tr('Select all'), icon: const Icon(Icons.select_all), onPressed: sel.all),
                       if (desk) clear,
                     ]),
                   ),

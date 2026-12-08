@@ -13,6 +13,7 @@ import 'update_manifest.dart';
 import 'net.dart';
 import 'settings.dart';
 import 'win_spawn.dart';
+import 'l10n.dart';
 
 export 'update_manifest.dart';
 
@@ -118,10 +119,10 @@ class Updater extends ChangeNotifier {
     if (u.scheme != 'file') return net.fetchSmall(u, maxBytes: max);
     final f = File.fromUri(u);
     try {
-      if (await f.length() > max) throw UpdateException('${f.path} is too large');
+      if (await f.length() > max) throw UpdateException(tr('{path} is too large', {'path': f.path}));
       return await f.readAsBytes();
     } on FileSystemException catch (e) {
-      throw UpdateException("Couldn't read ${f.path} (${e.osError?.message ?? e.message})");
+      throw UpdateException(tr("Couldn't read {path} ({error})", {'path': f.path, 'error': e.osError?.message ?? e.message}));
     }
   }
 
@@ -227,7 +228,7 @@ class Updater extends ChangeNotifier {
     } on Exception catch (e) {
       _set(() {
         phase = before == UpdatePhase.ready ? before : UpdatePhase.idle;
-        error = e is NetException ? "Couldn't reach the update address (${e.message})" : '$e';
+        error = e is NetException ? tr("Couldn't reach the update address ({error})", {'error': e.message}) : '$e';
         errorShown = manual;
       });
     }
@@ -257,7 +258,7 @@ class Updater extends ChangeNotifier {
         try {
           await File.fromUri(from).copy(into.path);
         } on FileSystemException catch (e) {
-          throw UpdateException("Couldn't read ${from.toFilePath()} (${e.osError?.message ?? e.message})");
+          throw UpdateException(tr("Couldn't read {path} ({error})", {'path': from.toFilePath(), 'error': e.osError?.message ?? e.message}));
         }
       } else {
         await net.download(from, into, maxBytes: file.size, progress: (d, _) {
@@ -271,7 +272,7 @@ class Updater extends ChangeNotifier {
       }
       final got = await sha256.bind(into.openRead()).first;
       if (await into.length() != file.size || '$got' != file.sha256) {
-        throw UpdateException('The download does not match the signed description, so it was not used');
+        throw UpdateException(tr('The download does not match the signed description, so it was not used'));
       }
       await t.prepare(into, m);
       _set(() => phase = UpdatePhase.ready);
@@ -280,7 +281,7 @@ class Updater extends ChangeNotifier {
       if (await into.exists()) await into.delete().catchError((_) => into);
       _set(() {
         phase = UpdatePhase.available;
-        error = e is NetException ? 'The download failed (${e.message})' : '$e';
+        error = e is NetException ? tr('The download failed ({error})', {'error': e.message}) : '$e';
         errorShown = true;
       });
     }
@@ -338,7 +339,7 @@ class Updater extends ChangeNotifier {
         phase = UpdatePhase.ready;
         needsUser = true;
         if (status == 'failed') {
-          error = message.isEmpty ? 'Android did not install the update' : 'Android did not install the update: $message';
+          error = message.isEmpty ? tr('Android did not install the update') : tr('Android did not install the update: {error}', {'error': message});
           errorShown = true;
         }
       });
@@ -426,7 +427,7 @@ abstract class FolderTarget extends UpdateTarget {
   @override
   Future<String?> blocked() async {
     if (!await Directory(p.join(bundle, 'data', 'flutter_assets')).exists()) {
-      return 'Hon is not running from a release folder';
+      return tr('Hon is not running from a release folder');
     }
     final c = carried;
     for (final d in keep()) {
@@ -434,7 +435,7 @@ abstract class FolderTarget extends UpdateTarget {
       final full = p.normalize(p.absolute(d));
       if (c != null && (p.equals(full, c) || p.isWithin(c, full))) continue;
       if (p.equals(full, bundle) || p.isWithin(bundle, full)) {
-        return '$d is inside Hon\'s own folder, and an update replaces that folder. Move it elsewhere first';
+        return tr("{path} is inside Hon's own folder, and an update replaces that folder. Move it elsewhere first", {'path': d});
       }
     }
     for (final d in [_parent, bundle]) {
@@ -443,7 +444,7 @@ abstract class FolderTarget extends UpdateTarget {
         await probe.writeAsString('');
         await probe.delete();
       } on FileSystemException {
-        return "Hon can't write to $d, so it can't replace itself";
+        return tr("Hon can't write to {path}, so it can't replace itself", {'path': d});
       }
     }
     return null;
@@ -490,11 +491,11 @@ abstract class FolderTarget extends UpdateTarget {
     try {
       await unpack(file, work);
       final top = await work.list().toList();
-      if (top.length != 1 || top.single is! Directory) throw UpdateException('The update is not laid out as expected');
+      if (top.length != 1 || top.single is! Directory) throw UpdateException(tr('The update is not laid out as expected'));
       final root = top.single.path;
       await check(root);
       final v = await _version(root);
-      if (v != m.version) throw UpdateException('The update says it is ${v ?? 'no version'}, not ${m.version}');
+      if (v != m.version) throw UpdateException(tr('The update says it is {found}, not {version}', {'found': v ?? tr('no version'), 'version': m.version}));
       if (await Directory(staged).exists()) await Directory(staged).delete(recursive: true);
       await Directory(root).rename(staged);
     } finally {
@@ -513,13 +514,13 @@ abstract class FolderTarget extends UpdateTarget {
 
   @override
   Future<String?> install({required bool restart}) async {
-    if (!await Directory(staged).exists()) return 'The prepared update is gone; check again';
+    if (!await Directory(staged).exists()) return tr('The prepared update is gone; check again');
     if (restart) await File(marker).writeAsString('');
     if (!_spawned) {
       try {
         await startHelper();
       } on Exception catch (e) {
-        return "Couldn't start the installer ($e)";
+        return tr("Couldn't start the installer ({error})", {'error': e});
       }
       _spawned = true;
     }
@@ -544,7 +545,7 @@ class LinuxTarget extends FolderTarget {
   @override
   Future<void> unpack(File file, Directory into) async {
     final r = await Process.run('tar', ['-xzf', file.path, '-C', into.path, '--no-same-owner']);
-    if (r.exitCode != 0) throw UpdateException('The update could not be unpacked: ${r.stderr}'.trim());
+    if (r.exitCode != 0) throw UpdateException(tr('The update could not be unpacked: {error}', {'error': r.stderr}).trim());
   }
 
   @override
@@ -552,9 +553,9 @@ class LinuxTarget extends FolderTarget {
     // The helper starts the program by name, so it keeps its name across versions.
     final program = File(p.join(root, p.basename(exe)));
     if (!await program.exists() || (await program.stat()).mode & 0x40 == 0) {
-      throw UpdateException('The update has no ${p.basename(exe)} program');
+      throw UpdateException(tr('The update has no {name} program', {'name': p.basename(exe)}));
     }
-    if (!await Directory(p.join(root, 'lib')).exists()) throw UpdateException('The update is missing its libraries');
+    if (!await Directory(p.join(root, 'lib')).exists()) throw UpdateException(tr('The update is missing its libraries'));
   }
 
   @override
@@ -589,7 +590,7 @@ class AppImageTarget extends UpdateTarget {
       await probe.writeAsString('');
       await probe.delete();
     } on FileSystemException {
-      return "Hon can't write to $dir, so it can't replace itself";
+      return tr("Hon can't write to {path}, so it can't replace itself", {'path': dir});
     }
     return null;
   }
@@ -615,7 +616,7 @@ class AppImageTarget extends UpdateTarget {
     // ELF, then the AppImage type 2 magic at offset 8.
     if (head.length < 11 || head[0] != 0x7f || head[1] != 0x45 || head[8] != 0x41 || head[9] != 0x49 || head[10] != 2) {
       await file.delete();
-      throw UpdateException('The download is not an AppImage');
+      throw UpdateException(tr('The download is not an AppImage'));
     }
     await Process.run('chmod', ['755', file.path]);
     await file.rename(staged);
@@ -630,7 +631,7 @@ class AppImageTarget extends UpdateTarget {
   @override
   Future<String?> install({required bool restart}) async {
     if (!await File(staged).exists()) {
-      if (!restart) return 'The prepared update is gone; check again';
+      if (!restart) return tr('The prepared update is gone; check again');
     } else {
       try {
         if (await File(previous).exists()) await File(previous).delete();
@@ -642,7 +643,7 @@ class AppImageTarget extends UpdateTarget {
           rethrow;
         }
       } on FileSystemException catch (e) {
-        return "Couldn't replace ${p.basename(image)} (${e.message})";
+        return tr("Couldn't replace {name} ({error})", {'name': p.basename(image), 'error': e.message});
       }
     }
     if (restart) {
@@ -761,7 +762,7 @@ class WindowsZipTarget extends FolderTarget {
     try {
       for (final f in ZipDecoder().decodeStream(input).files) {
         final out = p.normalize(p.join(into.path, f.name));
-        if (!p.isWithin(into.path, out)) throw UpdateException('The update has a file outside its folder');
+        if (!p.isWithin(into.path, out)) throw UpdateException(tr('The update has a file outside its folder'));
         if (f.isFile) {
           await Directory(p.dirname(out)).create(recursive: true);
           await File(out).writeAsBytes(f.content);
@@ -770,7 +771,7 @@ class WindowsZipTarget extends FolderTarget {
         }
       }
     } on FormatException catch (e) {
-      throw UpdateException('The update could not be unpacked ($e)');
+      throw UpdateException(tr('The update could not be unpacked ({error})', {'error': e}));
     } finally {
       input.closeSync();
     }
@@ -779,7 +780,7 @@ class WindowsZipTarget extends FolderTarget {
   @override
   Future<void> check(String root) async {
     for (final f in [p.basename(exe), 'flutter_windows.dll']) {
-      if (!await File(p.join(root, f)).exists()) throw UpdateException('The update has no $f');
+      if (!await File(p.join(root, f)).exists()) throw UpdateException(tr('The update has no {name}', {'name': f}));
     }
   }
 
@@ -840,7 +841,7 @@ class WindowsSetupTarget extends UpdateTarget {
     final head = await file.openRead(0, 2).expand((b) => b).toList();
     if (head.length < 2 || head[0] != 0x4d || head[1] != 0x5a) {
       await file.delete();
-      throw UpdateException('The download is not a Windows installer');
+      throw UpdateException(tr('The download is not a Windows installer'));
     }
     _staged = _setup(m.version);
     await file.rename(_staged!);
@@ -857,13 +858,13 @@ class WindowsSetupTarget extends UpdateTarget {
   @override
   Future<String?> install({required bool restart}) async {
     final setup = _staged;
-    if (setup == null || !await File(setup).exists()) return 'The prepared update is gone; check again';
+    if (setup == null || !await File(setup).exists()) return tr('The prepared update is gone; check again');
     if (restart) await File(marker).writeAsString('');
     if (!_spawned) {
       try {
         await spawn(p.join(_dir.path, 'update.ps1'), ['setup', exe, setup, 'none', marker, 'none', _lockName(p.dirname(exe))]);
       } on Exception catch (e) {
-        return "Couldn't start the installer ($e)";
+        return tr("Couldn't start the installer ({error})", {'error': e});
       }
       _spawned = true;
     }
@@ -878,7 +879,7 @@ class IosTarget extends UpdateTarget {
   String? get asset => ReleaseFiles.ios;
 
   @override
-  Future<String?> blocked() async => "iOS doesn't let sideloaded apps replace themselves";
+  Future<String?> blocked() async => tr("iOS doesn't let sideloaded apps replace themselves");
 
   @override
   Future<String?> tidy(String current) async => null;
@@ -896,7 +897,7 @@ class IosTarget extends UpdateTarget {
   bool get onClose => false;
 
   @override
-  Future<String?> install({required bool restart}) async => "iOS doesn't let sideloaded apps replace themselves";
+  Future<String?> install({required bool restart}) async => tr("iOS doesn't let sideloaded apps replace themselves");
 }
 
 /// PackageInstaller (`MainActivity.kt`). From Android 12, once the user allowed Hon to install
@@ -912,7 +913,7 @@ class AndroidTarget extends UpdateTarget {
   String? get asset => ReleaseFiles.android();
 
   @override
-  Future<String?> blocked() async => asset == null ? "There is no build for this phone's processor" : null;
+  Future<String?> blocked() async => asset == null ? tr("There is no build for this phone's processor") : null;
 
   @override
   Future<String?> tidy(String current) async {
@@ -931,8 +932,8 @@ class AndroidTarget extends UpdateTarget {
   @override
   Future<void> prepare(File file, UpdateManifest m) async {
     final info = await channel.invokeMapMethod<String, Object?>('checkApk', file.path);
-    if (info == null || info['ours'] != true) throw UpdateException('The download is not a Hon update');
-    if (info['version'] != m.version) throw UpdateException('The download says it is ${info['version']}, not ${m.version}');
+    if (info == null || info['ours'] != true) throw UpdateException(tr('The download is not a Hon update'));
+    if (info['version'] != m.version) throw UpdateException(tr('The update says it is {found}, not {version}', {'found': info['version'], 'version': m.version}));
   }
 
   @override
@@ -950,7 +951,7 @@ class AndroidTarget extends UpdateTarget {
   @override
   Future<String?> install({required bool restart}) async {
     final f = await downloadFile();
-    if (!await f.exists()) return 'The downloaded update is gone; check again';
+    if (!await f.exists()) return tr('The downloaded update is gone; check again');
     final r = await channel.invokeMethod<String>('install', f.path);
     return r == 'committed' ? null : (r ?? 'failed');
   }

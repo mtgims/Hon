@@ -7,6 +7,7 @@ import '../core/blacklist.dart';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
+import '../core/l10n.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/protocol.dart' show siteOf;
 import '../sources/source.dart';
@@ -52,12 +53,12 @@ void openFavorites(BuildContext context, Source s) =>
 
 List<MenuAct> sourceActions(BuildContext context, Source s) => [
       MenuAct.header(s.name),
-      MenuAct('Open', () => openSource(context, s), icon: Icons.open_in_new),
-      MenuAct('Search ${s.name}', () => openSearch(context, s.id), icon: Icons.search),
-      MenuAct(app.settings.pinnedSources.contains(s.id) ? 'Unpin' : 'Pin to the top', () => togglePin(s),
+      MenuAct(tr('Open'), () => openSource(context, s), icon: Icons.open_in_new),
+      MenuAct(tr('Search {site}', {'site': s.name}), () => openSearch(context, s.id), icon: Icons.search),
+      MenuAct(app.settings.pinnedSources.contains(s.id) ? tr('Unpin') : tr('Pin to the top'), () => togglePin(s),
           icon: Icons.push_pin_outlined),
-      if (s.hasFavorites) MenuAct('Favorites', () => openFavorites(context, s), icon: Icons.favorite_outline),
-      MenuAct('Extension settings', () => openExtensionPage(context, s), icon: Icons.tune),
+      if (s.hasFavorites) MenuAct(tr('Favorites'), () => openFavorites(context, s), icon: Icons.favorite_outline),
+      MenuAct(tr('Extension settings'), () => openExtensionPage(context, s), icon: Icons.tune),
     ];
 
 /// Browse while feeds have their own section.
@@ -66,11 +67,11 @@ class BrowseSources extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Pane(
-        title: 'Browse',
+        title: tr('Browse'),
         actions: [
-          MenuButton(Icons.more_vert, 'More', () => [
-                MenuAct('Extensions', () => nav.go('extensions'), icon: Icons.extension_outlined),
-                MenuAct('Where feeds go…', () => openSettings('Feeds'), icon: Icons.dynamic_feed_outlined),
+          MenuButton(Icons.more_vert, tr('More'), () => [
+                MenuAct(tr('Extensions'), () => nav.go('extensions'), icon: Icons.extension_outlined),
+                MenuAct(tr('Where feeds go…'), () => openSettings('Feeds'), icon: Icons.dynamic_feed_outlined),
               ]),
         ],
         toolbar: app.settings.b('nav.search') ? const SearchLauncher() : null,
@@ -115,7 +116,7 @@ class _SearchLauncherState extends State<SearchLauncher> {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
-    final hint = target == allSources ? 'Search all sources' : 'Search ${app.sources[target]?.name ?? ''}';
+    final hint = target == allSources ? tr('Search all sources') : tr('Search {site}', {'site': app.sources[target]?.name ?? ''});
     if (isDesktop(context)) {
       return Row(children: [
         Flexible(
@@ -124,7 +125,7 @@ class _SearchLauncherState extends State<SearchLauncher> {
           }),
         ),
         const SizedBox(width: 4),
-        IconButton(tooltip: 'Search with filters', icon: const Icon(Icons.tune, size: 20), onPressed: _build),
+        IconButton(tooltip: tr('Search with filters'), icon: const Icon(Icons.tune, size: 20), onPressed: _build),
       ]);
     }
     return Material(
@@ -153,7 +154,7 @@ class SourcesView extends StatefulWidget {
   State<SourcesView> createState() => _SourcesViewState();
 }
 
-Map<String, String> get _sortChoices => options.firstWhere((o) => o.key == 'browse.sort').choices;
+Map<String, String> get _sortChoices => options.firstWhere((o) => o.key == 'browse.sort').choiceLabels;
 
 /// What the desktop search field holds, so the list can narrow to matching sources.
 final browseTyped = ValueNotifier('');
@@ -201,7 +202,7 @@ class _SourcesViewState extends State<SourcesView> {
                     TextButton.icon(
                       icon: const Icon(Icons.translate, size: 18),
                       label: Text(mine.isEmpty
-                          ? 'All languages'
+                          ? tr('All languages')
                           : mine.length == 1
                               ? languageName(spelled[mine.single]!)
                               : '${languageName(spelled[mine.first]!)} +${mine.length - 1}'),
@@ -210,9 +211,9 @@ class _SourcesViewState extends State<SourcesView> {
                   Builder(
                     builder: (b) => TextButton.icon(
                       icon: const Icon(Icons.sort, size: 18),
-                      label: Text(_sortChoices[set.s('browse.sort')] ?? 'Name'),
+                      label: Text(_sortChoices[set.s('browse.sort')] ?? tr('Name')),
                       onPressed: () => showActions(b, [
-                        MenuAct.header('Sort sources by'),
+                        MenuAct.header(tr('Sort sources by')),
                         for (final MapEntry(:key, :value) in _sortChoices.entries)
                           MenuAct(value, () => set.set('browse.sort', key), checked: set.s('browse.sort') == key),
                       ]),
@@ -220,14 +221,14 @@ class _SourcesViewState extends State<SourcesView> {
                   ),
                 ]),
               ),
-              if (top.isNotEmpty) Section(title: 'Pinned', children: [for (final s in top) _SourceRow(s, mine)]),
-              if (recent.isNotEmpty) Section(title: 'Recent', children: [for (final s in recent) _SourceRow(s, mine)]),
+              if (top.isNotEmpty) Section(title: tr('Pinned'), children: [for (final s in top) _SourceRow(s, mine)]),
+              if (recent.isNotEmpty) Section(title: tr('Recent'), children: [for (final s in recent) _SourceRow(s, mine)]),
               if (rest.isNotEmpty)
-                Section(title: top.isEmpty && recent.isEmpty ? null : 'All sources', children: [for (final s in rest) _SourceRow(s, mine)]),
+                Section(title: top.isEmpty && recent.isEmpty ? null : tr('All sources'), children: [for (final s in rest) _SourceRow(s, mine)]),
               if (top.isEmpty && recent.isEmpty && rest.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Text(typed.isNotEmpty ? 'No source is called “${browseTyped.value.trim()}”. Press Enter to search all sources for it.' : 'No source in these languages.',
+                  child: Text(typed.isNotEmpty ? tr('No source is called “{name}”. Press Enter to search all sources for it.', {'name': browseTyped.value.trim()}) : tr('No source in these languages.'),
                       textAlign: TextAlign.center, style: TextStyle(color: Palette(context).muted)),
                 ),
             ],
@@ -248,33 +249,33 @@ class _SourcesViewState extends State<SourcesView> {
               onChanged: (on) => set(() => on == true ? picked.add(l) : picked.remove(l)),
             ),
         ]);
-    const help = 'None ticked: all';
+    final help = tr('None ticked: all');
     final r = await showDialog<List<String>>(
       context: context,
       animationStyle: Motion.popup,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => iosStyle(c)
             ? IosAlert(
-                title: 'Languages',
-                ok: 'Done',
+                title: tr('Languages'),
+                ok: tr('Done'),
                 content: ConstrainedBox(
                     constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * .55),
-                    child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [const Text(help), list(c, set)]))),
+                    child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [Text(help), list(c, set)]))),
                 onOk: () => Navigator.pop(c, picked.toList()))
             : AlertDialog(
-                title: const Text('Languages'),
+                title: Text(tr('Languages')),
                 content: SizedBox(
                     width: 360,
                     child: SingleChildScrollView(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                      const Text(help),
+                      Text(help),
                       const SizedBox(height: 8),
                       list(c, set),
                     ]))),
                 actions: [
-                  TextButton(onPressed: () => set(picked.clear), child: const Text('Clear')),
-                  TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-                  FilledButton(onPressed: () => Navigator.pop(c, picked.toList()), child: const Text('Done')),
+                  TextButton(onPressed: () => set(picked.clear), child: Text(tr('Clear'))),
+                  TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Cancel'))),
+                  FilledButton(onPressed: () => Navigator.pop(c, picked.toList()), child: Text(tr('Done'))),
                 ],
               ),
       ),
@@ -320,8 +321,8 @@ class _SourceRow extends StatelessWidget {
           control: Row(mainAxisSize: MainAxisSize.min, children: [
             if (s.signedIn)
               Tooltip(
-                message: 'Signed in',
-                child: Semantics(label: 'Signed in', child: Icon(Icons.how_to_reg_outlined, size: 18, color: Palette(context).muted)),
+                message: tr('Signed in'),
+                child: Semantics(label: tr('Signed in'), child: Icon(Icons.how_to_reg_outlined, size: 18, color: Palette(context).muted)),
               ),
             const Icon(Icons.chevron_right),
           ])),
@@ -334,23 +335,23 @@ class NoSources extends StatelessWidget {
   @override
   Widget build(BuildContext context) => EmptyState(
         Icons.extension_outlined,
-        'No sources yet',
+        tr('No sources yet'),
         action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
-          FilledButton.tonal(onPressed: () => nav.go('extensions'), child: const Text('Add extensions')),
-          OutlinedButton(onPressed: () => nav.go('library'), child: const Text('Open the library')),
+          FilledButton.tonal(onPressed: () => nav.go('extensions'), child: Text(tr('Add extensions'))),
+          OutlinedButton(onPressed: () => nav.go('library'), child: Text(tr('Open the library'))),
         ]),
       );
 }
 
 /// For the language codes extensions use, with a region when they give one (`pt-BR`).
 String languageName(String code) {
-  const names = {
-    'en': 'English', 'ja': 'Japanese', 'zh': 'Chinese', 'ko': 'Korean', 'es': 'Spanish', 'pt': 'Portuguese',
-    'fr': 'French', 'de': 'German', 'it': 'Italian', 'ru': 'Russian', 'pl': 'Polish', 'tr': 'Turkish',
-    'id': 'Indonesian', 'vi': 'Vietnamese', 'th': 'Thai', 'ar': 'Arabic', 'uk': 'Ukrainian', 'nl': 'Dutch',
-    'hi': 'Hindi', 'ms': 'Malay', 'fil': 'Filipino', 'tl': 'Tagalog', 'he': 'Hebrew', 'fa': 'Persian',
+  final names = {
+    'en': tr('English'), 'ja': tr('Japanese'), 'zh': tr('Chinese'), 'ko': tr('Korean'), 'es': tr('Spanish'), 'pt': tr('Portuguese'),
+    'fr': tr('French'), 'de': tr('German'), 'it': tr('Italian'), 'ru': tr('Russian'), 'pl': tr('Polish'), 'tr': tr('Turkish'),
+    'id': tr('Indonesian'), 'vi': tr('Vietnamese'), 'th': tr('Thai'), 'ar': tr('Arabic'), 'uk': tr('Ukrainian'), 'nl': tr('Dutch'),
+    'hi': tr('Hindi'), 'ms': tr('Malay'), 'fil': tr('Filipino'), 'tl': tr('Tagalog'), 'he': tr('Hebrew'), 'fa': tr('Persian'),
   };
-  const regions = {'br': 'Brazil', 'pt': 'Portugal', '419': 'Latin America', 'mx': 'Mexico', 'hk': 'Hong Kong', 'tw': 'Taiwan', 'cn': 'China', 'hant': 'Traditional', 'hans': 'Simplified'};
+  final regions = {'br': tr('Brazil'), 'pt': tr('Portugal'), '419': tr('Latin America'), 'mx': tr('Mexico'), 'hk': tr('Hong Kong'), 'tw': tr('Taiwan'), 'cn': tr('China'), 'hant': tr('Traditional'), 'hans': tr('Simplified')};
   final parts = code.toLowerCase().split(RegExp('[-_]'));
   final name = names[parts.first];
   if (name == null) return code;
@@ -381,7 +382,7 @@ class _SourceScreenState extends State<SourceScreen> {
 
   /// The plain listing, then each feed.
   static List<FeedTab> tabsOf(Source s) => [
-        FeedTab(s.sorts.values.firstOrNull ?? 'Latest', s.id, SearchQuery()),
+        FeedTab(s.sorts.values.firstOrNull ?? tr('Latest'), s.id, SearchQuery()),
         for (final MapEntry(:key, :value) in s.feeds.entries)
           if (key != 'search') FeedTab(value, s.id, SearchQuery(feed: key)),
       ];
@@ -397,34 +398,34 @@ class _SourceScreenState extends State<SourceScreen> {
         builder: (context, _) {
           void back() => Navigator.of(context).maybePop();
           final s = app.sources[widget.id];
-          if (s == null) return Pane(title: 'Source', onBack: back, body: const EmptyState(Icons.extension_off_outlined, 'Not installed'));
+          if (s == null) return Pane(title: tr('Source'), onBack: back, body: EmptyState(Icons.extension_off_outlined, tr('Not installed')));
           final tabs = tabsOf(s);
           if (at >= tabs.length) at = 0;
           final t = tabs[at], desk = isDesktop(context);
           final pinned = app.settings.pinnedSources.contains(s.id);
           List<MenuAct> account() => [
-                MenuAct.header(s.signedIn ? '${s.name} account' : 'Not signed in to ${s.name}'),
+                MenuAct.header(s.signedIn ? tr('{site} account', {'site': s.name}) : tr('Not signed in to {site}', {'site': s.name})),
                 if (s.hasFavorites) ...[
-                  MenuAct('Favorites', () => openFavorites(context, s), icon: Icons.favorite_outline),
-                  MenuAct('Import favorites into the library…', s.signedIn ? () => importFavoritesDialog(context, from: s) : null,
+                  MenuAct(tr('Favorites'), () => openFavorites(context, s), icon: Icons.favorite_outline),
+                  MenuAct(tr('Import favorites into the library…'), s.signedIn ? () => importFavoritesDialog(context, from: s) : null,
                       icon: Icons.bookmark_add_outlined),
                 ],
                 if (s.hasAccountBlacklist)
-                  MenuAct('Import account blacklist into Filters', s.signedIn ? () => importAccountBlacklist(context, s) : null,
+                  MenuAct(tr('Import account blacklist into Filters'), s.signedIn ? () => importAccountBlacklist(context, s) : null,
                       icon: Icons.filter_alt_outlined),
                 const MenuAct.divider(),
-                MenuAct(s.signedIn ? 'Account and settings' : 'Sign in and settings', () => openExtensionPage(context, s), icon: Icons.tune),
+                MenuAct(s.signedIn ? tr('Account and settings') : tr('Sign in and settings'), () => openExtensionPage(context, s), icon: Icons.tune),
               ];
           final actions = <Widget>[
             if (s.hasFavorites)
-              MenuButton(Icons.account_circle_outlined, 'Account', account)
+              MenuButton(Icons.account_circle_outlined, tr('Account'), account)
             else
-              BarAction(Icons.tune, 'Extension settings', () => openExtensionPage(context, s), iconOnly: true),
-            MenuButton(Icons.more_vert, 'More', () => [
-                  MenuAct('Refresh', () => refreshSignal.value++, icon: Icons.refresh),
-                  MenuAct(feedsInBrowse ? 'Add “${t.name}” to Browse' : 'Add “${t.name}” to Feeds',
+              BarAction(Icons.tune, tr('Extension settings'), () => openExtensionPage(context, s), iconOnly: true),
+            MenuButton(Icons.more_vert, tr('More'), () => [
+                  MenuAct(tr('Refresh'), () => refreshSignal.value++, icon: Icons.refresh),
+                  MenuAct(feedsInBrowse ? tr('Add “{name}” to Browse', {'name': t.name}) : tr('Add “{name}” to Feeds', {'name': t.name}),
                       () => keepAsFeed(context, FeedTab('${s.name} ${t.name}', s.id, t.query)), icon: Icons.dynamic_feed_outlined),
-                  MenuAct(pinned ? 'Unpin' : 'Pin to the top', () => togglePin(s), icon: Icons.push_pin_outlined),
+                  MenuAct(pinned ? tr('Unpin') : tr('Pin to the top'), () => togglePin(s), icon: Icons.push_pin_outlined),
                   ...layoutActions(),
                 ]),
           ];
@@ -565,7 +566,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
                           TextButton(
                             onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                                 builder: (_) => SearchScreen(initial: FeedTab('', s.id, _forEach())))),
-                            child: const Text('More'),
+                            child: Text(tr('More')),
                           ),
                         ]),
                       ),
@@ -575,7 +576,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
                             child: Row(children: [
                               const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                               const SizedBox(width: 12),
-                              Expanded(child: WaitingText('Searching…', s)),
+                              Expanded(child: WaitingText(tr('Searching…'), s)),
                             ])),
                         (error: final Object e, items: _) => Padding(
                             padding: EdgeInsets.symmetric(horizontal: edge),
@@ -590,7 +591,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
                         (items: final l, error: _) => switch ([for (final g in l) if (!_hidden(g)) g]) {
                             [] => Padding(
                                 padding: EdgeInsets.symmetric(horizontal: edge),
-                                child: Text(l.isEmpty ? 'Nothing found' : 'Only titles your filters hide', style: TextStyle(color: p.muted))),
+                                child: Text(l.isEmpty ? tr('Nothing found') : tr('Only titles your filters hide'), style: TextStyle(color: p.muted))),
                             final shown => SizedBox(
                                 height: h,
                                 child: ListView.separated(

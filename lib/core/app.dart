@@ -262,6 +262,9 @@ class App {
   late Updater updates;
   Timer? _updateTimer;
 
+  /// False in tests: nothing is written, and first-start questions aren't asked.
+  var persist = true;
+
   App._(this.settings, this.secrets, this.net, this.sources, this.library, this.shelf, this.downloads,
       this.history, this.images, this.extensions, this.defaultRoot);
 
@@ -326,7 +329,7 @@ class App {
       extNet = now;
       unawaited(extensions.reconfigure());
     });
-    a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions, lib);
+    a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions, lib)..persist = persist;
     if (Platform.isAndroid && persist) {
       var media = (a.root, settings.b('dl.nomedia'));
       settings.addListener(() {

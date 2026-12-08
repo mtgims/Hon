@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'models.dart';
 import 'naming.dart';
 import 'generation.dart';
+import 'l10n.dart';
 
 const imageExts = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'};
 bool isImage(String path) => imageExts.contains(p.extension(path).toLowerCase());
@@ -425,8 +426,8 @@ const maxPageBytes = 256 * 1024 * 1024;
 
 /// Stored and deflated entries directly, anything else through the archive package.
 Uint8List readZipPage(ZipPage z) {
-  if (z.flags & 1 != 0) throw const FormatException('This page is encrypted');
-  if (z.size > maxPageBytes) throw const FormatException('This page is too large');
+  if (z.flags & 1 != 0) throw FormatException(tr('This page is encrypted'));
+  if (z.size > maxPageBytes) throw FormatException(tr('This page is too large'));
   if (z.method != 0 && z.method != 8) return _readOther(z);
   final f = File(z.archive).openSync();
   try {
@@ -434,10 +435,10 @@ Uint8List readZipPage(ZipPage z) {
     final h = f.readSync(30);
     final b = ByteData.sublistView(h);
     if (h.length < 30 || b.getUint32(0, Endian.little) != 0x04034b50) {
-      throw const FormatException('This archive is damaged');
+      throw FormatException(tr('This archive is damaged'));
     }
     final start = z.header + 30 + b.getUint16(26, Endian.little) + b.getUint16(28, Endian.little);
-    if (start + z.packed > f.lengthSync()) throw const FormatException('This archive is damaged');
+    if (start + z.packed > f.lengthSync()) throw FormatException(tr('This archive is damaged'));
     f.setPositionSync(start);
     final data = f.readSync(z.packed);
     return z.method == 0 ? data : _inflate(data);
@@ -460,7 +461,7 @@ class _Capped implements Sink<List<int>> {
   _Capped(this.out);
   @override
   void add(List<int> chunk) {
-    if (out.length + chunk.length > maxPageBytes) throw const FormatException('This page is too large');
+    if (out.length + chunk.length > maxPageBytes) throw FormatException(tr('This page is too large'));
     out.add(chunk);
   }
 
@@ -472,7 +473,7 @@ Uint8List _readOther(ZipPage z) {
   final input = InputFileStream(z.archive);
   try {
     final f = ZipDecoder().decodeStream(input).files.where((f) => f.isFile && f.name == z.name).firstOrNull;
-    if (f == null) throw const FormatException('Page not found in the archive');
+    if (f == null) throw FormatException(tr('Page not found in the archive'));
     return Uint8List.fromList(f.content);
   } finally {
     input.closeSync();

@@ -10,6 +10,7 @@ import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'blacklist_screen.dart';
 import 'chapters.dart';
@@ -41,11 +42,11 @@ Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int
     try {
       pages = await app.library.pages(item);
     } catch (e) {
-      if (context.mounted) toast(context, 'Could not open: $e');
+      if (context.mounted) toast(context, tr('Could not open: {error}', {'error': e}));
       return;
     }
     if (pages.isEmpty) {
-      if (context.mounted) toast(context, 'No images found in this gallery');
+      if (context.mounted) toast(context, tr('No images found in this gallery'));
       return;
     }
   }
@@ -62,16 +63,16 @@ Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int
 void queueDownloads(BuildContext context, Iterable<Gallery> gs) {
   final added = gs.where(app.downloads.add).toList();
   final n = added.length;
-  downloadedToLibrary(context, added, n == 0 ? 'Already downloaded or queued' : n == 1 ? 'Added to downloads' : '$n added to downloads');
+  downloadedToLibrary(context, added, n == 0 ? tr('Already downloaded or queued') : plural(n, 'Added to downloads', '{n} added to downloads'));
 }
 
 void hideGalleries(BuildContext context, Iterable<Gallery> gs) {
   final before = app.settings.rules;
   app.settings.rules = [
     ...before,
-    for (final g in gs) BlRule(field: BlField.id, pattern: g.id, sources: {g.source}, list: 'Hidden galleries'),
+    for (final g in gs) BlRule(field: BlField.id, pattern: g.id, sources: {g.source}, list: tr('Hidden galleries')),
   ];
-  toast(context, '${gs.length == 1 ? 'Gallery' : '${gs.length} galleries'} hidden',
+  toast(context, plural(gs.length, 'Gallery hidden', '{n} galleries hidden'),
       undo: () => app.settings.rules = before);
 }
 
@@ -80,32 +81,32 @@ Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at
   void quick(BlAction a) {
     final before = app.settings.rules;
     app.settings.rules = [...before, BlRule(pattern: t.key, action: a)];
-    toast(context, '“${t.key}” added to your filters (${a.name})', undo: () => app.settings.rules = before);
+    toast(context, tr('“{tag}” added to your filters ({action})', {'tag': t.key, 'action': tr(a.name, const {}, 'action')}), undo: () => app.settings.rules = before);
   }
 
   return showActions(context, at: at, [
     MenuAct.header(t.key),
     if (app.sources.containsKey(source)) ...[
-      MenuAct('Search this tag', () => openSearch(context, source, include: [t.key]), icon: Icons.search),
-      MenuAct('Search without this tag', () => openSearch(context, source, exclude: [t.key]), icon: Icons.search_off),
+      MenuAct(tr('Search this tag'), () => openSearch(context, source, include: [t.key]), icon: Icons.search),
+      MenuAct(tr('Search without this tag'), () => openSearch(context, source, exclude: [t.key]), icon: Icons.search_off),
     ],
-    MenuAct('Copy', () => Clipboard.setData(ClipboardData(text: t.key)), icon: Icons.copy),
+    MenuAct(tr('Copy'), () => Clipboard.setData(ClipboardData(text: t.key)), icon: Icons.copy),
     const MenuAct.divider(),
-    const MenuAct.header('Add to my filters'),
-    MenuAct('Hide', () => quick(BlAction.hide), icon: Icons.visibility_off_outlined),
-    MenuAct('Blur', () => quick(BlAction.blur), icon: Icons.blur_on),
-    MenuAct('Dim', () => quick(BlAction.dim), icon: Icons.opacity),
-    MenuAct('Always allow', () => quick(BlAction.allow), icon: Icons.verified_outlined),
-    MenuAct('Custom rule…', () => editRule(context, BlRule(pattern: t.key)), icon: Icons.tune),
+    MenuAct.header(tr('Add to my filters')),
+    MenuAct(tr('Hide'), () => quick(BlAction.hide), icon: Icons.visibility_off_outlined),
+    MenuAct(tr('Blur'), () => quick(BlAction.blur), icon: Icons.blur_on),
+    MenuAct(tr('Dim'), () => quick(BlAction.dim), icon: Icons.opacity),
+    MenuAct(tr('Always allow'), () => quick(BlAction.allow), icon: Icons.verified_outlined),
+    MenuAct(tr('Custom rule…'), () => editRule(context, BlRule(pattern: t.key)), icon: Icons.tune),
   ]);
 }
 
 Future<void> deleteItem(BuildContext context, LibraryItem it) async {
-  if (!await confirm(context, 'Delete from disk?', displayTitle(it.gallery), ok: 'Delete', danger: true)) return;
+  if (!await confirm(context, tr('Delete from disk?'), displayTitle(it.gallery), ok: tr('Delete'), danger: true)) return;
   try {
     await app.library.delete(it);
   } catch (e) {
-    if (context.mounted) toast(context, 'Could not delete: $e');
+    if (context.mounted) toast(context, tr('Could not delete: {error}', {'error': e}));
   }
 }
 
@@ -122,7 +123,7 @@ Future<String?> pickFavoriteFolder(BuildContext context, Source s) async {
   if (l.isEmpty || !context.mounted) return '';
   String? picked;
   await showActions(context, [
-    const MenuAct.header('Add to which folder?'),
+    MenuAct.header(tr('Add to which folder?')),
     for (final f in l)
       MenuAct(f.name, () => picked = f.id, icon: Icons.folder_outlined, hint: f.count > 0 ? '${f.count}' : ''),
   ]);
@@ -137,29 +138,29 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
   final touch = !isDesktop(context);
   return showActions(context, at: at, top: touch ? _SheetHead(g, it) : null, [
     MenuAct.header(displayTitle(g)),
-    MenuAct('Read', !canRead(g, it) ? null : () => openReader(context, g, item: it), icon: Icons.menu_book, quick: true),
-    MenuAct('Details', () => openDetail(context, g, item: it), icon: Icons.info_outline, quick: true),
+    MenuAct(tr('Read'), !canRead(g, it) ? null : () => openReader(context, g, item: it), icon: Icons.menu_book, quick: true),
+    MenuAct(tr('Details'), () => openDetail(context, g, item: it), icon: Icons.info_outline, quick: true),
     if (src != null && (it == null || g.isSeries))
-      MenuAct(g.isSeries ? (it == null ? 'Download all chapters' : 'Download new chapters') : 'Download', () => queueDownloads(context, [g]),
-          icon: Icons.download, quick: true, short: g.isSeries ? (it == null ? 'Download all' : 'Download new') : null),
-    if (selection != null) MenuAct('Select', () => selection.toggle(g.key), icon: Icons.check_circle_outline, quick: true),
+      MenuAct(g.isSeries ? (it == null ? tr('Download all chapters') : tr('Download new chapters')) : tr('Download'), () => queueDownloads(context, [g]),
+          icon: Icons.download, quick: true, short: g.isSeries ? (it == null ? tr('Download all') : tr('Download new')) : null),
+    if (selection != null) MenuAct(tr('Select'), () => selection.toggle(g.key), icon: Icons.check_circle_outline, quick: true),
     ...libraryActions(context, g),
     if ((src?.canEditFavorites ?? false) && src!.isFavorite(g) == true)
-      MenuAct('Remove from favorites', () async {
+      MenuAct(tr('Remove from favorites'), () async {
         try {
           await src.setFavorite(g, false);
-          if (context.mounted) toast(context, 'Removed from favorites');
+          if (context.mounted) toast(context, tr('Removed from favorites'));
         } catch (e) {
           if (context.mounted) toast(context, '$e');
         }
       }, icon: Icons.favorite)
     else if (src?.canEditFavorites ?? false)
-      MenuAct('Add to favorites', () async {
+      MenuAct(tr('Add to favorites'), () async {
         try {
           final folder = await pickFavoriteFolder(context, src!);
           if (folder == null) return;
           await src.setFavorite(g, true, folder: folder);
-          if (context.mounted) toast(context, 'Added to favorites');
+          if (context.mounted) toast(context, tr('Added to favorites'));
         } catch (e) {
           if (context.mounted) toast(context, '$e');
         }
@@ -167,25 +168,25 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
     if (src != null) ...[
       const MenuAct.divider(),
       for (final a in g.tagsIn('artist').take(2))
-        MenuAct('More by $a', () => openSearch(context, g.source, include: ['artist:$a']), icon: Icons.brush_outlined),
-      MenuAct('Copy link', () {
+        MenuAct(tr('More by {artist}', {'artist': a}), () => openSearch(context, g.source, include: ['artist:$a']), icon: Icons.brush_outlined),
+      MenuAct(tr('Copy link'), () {
         Clipboard.setData(ClipboardData(text: '${src.webUrl(g)}'));
-        toast(context, 'Link copied');
+        toast(context, tr('Link copied'));
       }, icon: Icons.link),
-      MenuAct('Open in browser', () => launchUrl(src.webUrl(g), mode: LaunchMode.externalApplication), icon: Icons.open_in_browser),
+      MenuAct(tr('Open in browser'), () => launchUrl(src.webUrl(g), mode: LaunchMode.externalApplication), icon: Icons.open_in_browser),
       for (final o in elsewhere(g, app.sources))
-        MenuAct('Open in ${o.name}', () => openDetail(context, galleryOn(g, o)), icon: Icons.swap_horiz),
+        MenuAct(tr('Open in {site}', {'site': o.name}), () => openDetail(context, galleryOn(g, o)), icon: Icons.swap_horiz),
       const MenuAct.divider(),
       if (rule != null)
-        MenuAct('Edit matching rule: ${rule.pattern}', () => editRule(context, rule, existing: rule), icon: Icons.rule),
-      MenuAct('Hide this gallery', () => hideGalleries(context, [g]), icon: Icons.visibility_off_outlined),
+        MenuAct(tr('Edit matching rule: {rule}', {'rule': rule.pattern}), () => editRule(context, rule, existing: rule), icon: Icons.rule),
+      MenuAct(tr('Hide this gallery'), () => hideGalleries(context, [g]), icon: Icons.visibility_off_outlined),
     ],
     if (extra.isNotEmpty) ...[const MenuAct.divider(), ...extra],
     if (it != null) ...[
       const MenuAct.divider(),
       if (!Platform.isAndroid && !Platform.isIOS)
-        MenuAct('Open folder', () => launchUrl(Uri.directory(it.isArchive ? File(it.path).parent.path : it.path)), icon: Icons.folder_open),
-      MenuAct('Delete from disk…', () => deleteItem(context, it), icon: Icons.delete_outline, danger: true),
+        MenuAct(tr('Open folder'), () => launchUrl(Uri.directory(it.isArchive ? File(it.path).parent.path : it.path)), icon: Icons.folder_open),
+      MenuAct(tr('Delete from disk…'), () => deleteItem(context, it), icon: Icons.delete_outline, danger: true),
     ],
   ]);
 }
@@ -213,9 +214,9 @@ class _SheetHead extends StatelessWidget {
           const SizedBox(height: 4),
           Text([
             if (g.tagsIn('artist').isNotEmpty) g.tagsIn('artist').first,
-            if (g.isSeries) _chapterCount(g) else if (g.pages > 0) '${g.pages} pages',
+            if (g.isSeries) _chapterCount(g) else if (g.pages > 0) plural(g.pages, '1 page', '{n} pages'),
             if (g.language.isNotEmpty) g.language,
-            app.sources[g.source]?.name ?? 'Local',
+            app.sources[g.source]?.name ?? tr('Local'),
           ].join('  ·  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.muted)),
         ]),
       ),
@@ -371,11 +372,11 @@ class _GalleryCardState extends State<GalleryCard> {
       if (s.b('grid.badgePages') && g.isSeries && !unread && !done) _badge(_chapterCount(g))
       else if (s.b('grid.badgePages') && !g.isSeries && g.pages > 0) _badge('${g.pages}p'),
       if (s.b('grid.badgeLang') && g.language.isNotEmpty && !done) _badge(g.language),
-      if (s.b('grid.badgeSource')) _badge(app.sources[g.source]?.name ?? 'Local'),
+      if (s.b('grid.badgeSource')) _badge(app.sources[g.source]?.name ?? tr('Local')),
       if (s.b('grid.badgeRating') && (g.rating > 0 || g.favorites > 0))
         _badge(g.rating > 0 ? '★ ${g.rating.toStringAsFixed(1)}' : '♡ ${g.favorites}'),
     ];
-    final name = blurred ? 'Blurred by your filters' : displayTitle(g);
+    final name = blurred ? tr('Blurred by your filters') : displayTitle(g);
     Widget title(TextStyle? st) => Tooltip(
         message: desk ? name : '',
         waitDuration: Delays.coverTooltip,
@@ -383,10 +384,10 @@ class _GalleryCardState extends State<GalleryCard> {
     final quick = desk && s.b('grid.hover') && hover && !blurred
         ? Row(mainAxisSize: MainAxisSize.min, children: [
             if (canRead(g, widget.item))
-              _quick(Icons.menu_book, 'Read', () => openReader(context, g, item: widget.item ?? app.library.byKey[g.key])),
+              _quick(Icons.menu_book, tr('Read'), () => openReader(context, g, item: widget.item ?? app.library.byKey[g.key])),
             if (app.sources.containsKey(g.source) && (!saved || g.isSeries))
-              _quick(Icons.download, g.isSeries ? 'Download chapters' : 'Download', () => queueDownloads(context, [g])),
-            Builder(builder: (c) => _quick(Icons.more_horiz, 'More', () {
+              _quick(Icons.download, g.isSeries ? tr('Download chapters') : tr('Download'), () => queueDownloads(context, [g])),
+            Builder(builder: (c) => _quick(Icons.more_horiz, tr('More'), () {
                   final b = c.findRenderObject() as RenderBox;
                   _menu(b.localToGlobal(Offset(0, b.size.height)));
                 })),
@@ -406,11 +407,11 @@ class _GalleryCardState extends State<GalleryCard> {
               Text([
                 ?widget.note,
                 if (g.tagsIn('artist').isNotEmpty) g.tagsIn('artist').join(', '),
-                if (g.isSeries) _chapterCount(g) else if (g.pages > 0) '${g.pages} pages',
+                if (g.isSeries) _chapterCount(g) else if (g.pages > 0) plural(g.pages, '1 page', '{n} pages'),
                 if (g.language.isNotEmpty) g.language,
                 if (g.rating > 0) '★ ${g.rating}',
                 if (g.favorites > 0) '♡ ${g.favorites}',
-                app.sources[g.source]?.name ?? 'Local',
+                app.sources[g.source]?.name ?? tr('Local'),
               ].join('  ·  '), maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.muted)),
               if (!blurred)
                 Expanded(
@@ -600,5 +601,5 @@ class _NoCtrlScroll extends AlwaysScrollableScrollPhysics {
 /// "12 ch": saved chapters in the library, else what the source lists.
 String _chapterCount(Gallery g) {
   final n = app.library.byKey[g.key]?.chapters.length ?? g.chapters.length;
-  return n == 0 ? 'Series' : '$n ch';
+  return n == 0 ? tr('Series') : tr('{n} ch', {'n': n});
 }

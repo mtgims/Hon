@@ -16,6 +16,7 @@ import 'net.dart';
 import 'settings.dart';
 import 'store.dart';
 import 'generation.dart';
+import 'l10n.dart';
 
 enum DlStatus { queued, running, paused, failed, done }
 
@@ -216,7 +217,7 @@ class Downloads extends ChangeNotifier with Generation {
 
     String? claimed;
     try {
-      final src = sources[t.gallery.source] ?? (throw SourceException('Unknown source'));
+      final src = sources[t.gallery.source] ?? (throw SourceException(tr('Unknown source')));
       if (t.gallery.isSeries) return await _expand(src, t);
       Gallery? series;
       if (t.gallery.chapter.isNotEmpty) {
@@ -311,7 +312,7 @@ class Downloads extends ChangeNotifier with Generation {
     }
   }
 
-  static SourceException _taken() => SourceException('Folder already holds another gallery. Add {id} to the folder template.');
+  static SourceException _taken() => SourceException(tr('Folder already holds another gallery. Add {id} to the folder template.'));
 
   Future<bool> _startedIn(Directory dir, String key) async {
     final marker = File(p.join(dir.path, '.incomplete'));
@@ -367,7 +368,7 @@ class Downloads extends ChangeNotifier with Generation {
   /// Replaces a queued series with its chapters not saved or queued yet.
   Future<void> _expand(Source src, DlTask t) async {
     final series = await src.detail(t.gallery);
-    if (series.chapters.isEmpty) throw SourceException('${src.name} lists no chapters for this series');
+    if (series.chapters.isEmpty) throw SourceException(tr('{site} lists no chapters for this series', {'site': src.name}));
     tasks.remove(t);
     for (final c in chaptersToGet(series)) {
       add(series.chapterOf(c));
@@ -385,11 +386,11 @@ class Downloads extends ChangeNotifier with Generation {
         final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
         final r = await net.get(u);
         if (r.status >= 400 || r.bytes.isEmpty) {
-          throw NetException('Page ${i + 1}: server sent ${r.status >= 400 ? 'error ${r.status}' : 'nothing'}');
+          throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
         }
         final bytes = await src.fixPage(u, r.bytes);
         final ext = imageExt(bytes, u.path);
-        if (ext.isEmpty) throw NetException('Page ${i + 1}: server sent no image');
+        if (ext.isEmpty) throw NetException(tr('Page {page}: server sent no image', {'page': i + 1}));
         if (removed()) throw _Stopped();
         final name = expandFile(settings.s('dl.file'), g, i);
         final tmp = File(p.join(dir.path, '$name.part'));

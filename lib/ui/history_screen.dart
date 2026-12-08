@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/l10n.dart';
 import 'desktop.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
@@ -41,10 +42,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
           }
           final desk = isDesktop(context);
           return Pane(
-            title: 'History',
+            title: tr('History'),
             search: !searching
                 ? null
-                : BarSearch('Search history',
+                : BarSearch(tr('Search history'),
                     controller: _text,
                     focus: _focus,
                     from: _icon,
@@ -54,18 +55,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           query = '';
                         })),
             actions: [
-              if (all.isNotEmpty) KeyedSubtree(key: _icon, child: BarAction(Icons.search, 'Search history', () => setState(() => searching = true), iconOnly: true)),
+              if (all.isNotEmpty) KeyedSubtree(key: _icon, child: BarAction(Icons.search, tr('Search history'), () => setState(() => searching = true), iconOnly: true)),
               if (all.isNotEmpty)
-                BarAction(Icons.delete_sweep_outlined, 'Clear history…', () async {
-                  if (await confirm(context, 'Clear history?', 'Reading positions and chapters marked read go too.', ok: 'Clear', danger: true)) {
+                BarAction(Icons.delete_sweep_outlined, tr('Clear history…'), () async {
+                  if (await confirm(context, tr('Clear history?'), tr('Reading positions and chapters marked read go too.'), ok: tr('Clear'), danger: true)) {
                     app.history.clear();
                   }
                 }, iconOnly: true),
             ],
             body: all.isEmpty
-                ? EmptyState(Icons.history, app.settings.b('priv.history') ? 'Nothing read yet' : 'History is off (Settings › Privacy)')
+                ? EmptyState(Icons.history, app.settings.b('priv.history') ? tr('Nothing read yet') : tr('History is off (Settings › Privacy)'))
                 : l.isEmpty
-                    ? const EmptyState(Icons.search_off, 'No matches')
+                    ? EmptyState(Icons.search_off, tr('No matches'))
                     : WidthBuilder(builder: (context, width) {
                         final pad = desk ? 24.0 : 8.0, side = ((width - 860) / 2).clamp(pad, double.infinity);
                         return ListView.builder(
@@ -87,8 +88,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
 String dayLabel(BuildContext context, DateTime d) {
   final today = DateUtils.dateOnly(DateTime.now()), days = today.difference(d).inDays;
   final l = MaterialLocalizations.of(context);
-  if (days == 0) return 'Today';
-  if (days == 1) return 'Yesterday';
+  if (days == 0) return tr('Today');
+  if (days == 1) return tr('Yesterday');
   if (days > 1 && days < 7) return l.formatFullDate(d).split(',').first;
   return d.year == today.year ? l.formatMediumDate(d) : l.formatFullDate(d).split(', ').skip(1).join(', ');
 }
@@ -117,13 +118,13 @@ class _Row extends StatelessWidget {
     final line = [if (chapter) read.chapterTitle, page, TimeOfDay.fromDateTime(e.at).format(context)].join(' · ');
     void remove() {
       final keys = app.history.hide(g.seriesKey);
-      if (keys.isNotEmpty) toast(context, 'Removed from history', undo: () => app.history.unhide(keys));
+      if (keys.isNotEmpty) toast(context, tr('Removed from history'), undo: () => app.history.unhide(keys));
     }
 
     void resume() => openReader(context, read, item: readItem);
     void menu([Offset? at]) => showGalleryMenu(context, g, at: at, item: item, extra: [
-          MenuAct(chapter ? 'Continue ${read.chapterTitle}' : 'Continue', resume, icon: Icons.play_arrow),
-          MenuAct('Remove from history', remove, icon: Icons.history_toggle_off),
+          MenuAct(chapter ? tr('Continue {chapter}', {'chapter': read.chapterTitle}) : tr('Continue'), resume, icon: Icons.play_arrow),
+          MenuAct(tr('Remove from history'), remove, icon: Icons.history_toggle_off),
         ]);
     const coverW = 52.0;
     return InkWell(
@@ -151,8 +152,8 @@ class _Row extends StatelessWidget {
           ),
           // Narrow (a big app size): the title needs the room; Remove stays in the menu.
           if (MediaQuery.sizeOf(context).width >= 360)
-            IconButton(tooltip: 'Remove from history', icon: const Icon(Icons.delete_outline), onPressed: remove),
-          IconButton(tooltip: chapter ? 'Continue ${read.chapterTitle}' : 'Continue', icon: const Icon(Icons.play_arrow), onPressed: resume),
+            IconButton(tooltip: tr('Remove from history'), icon: const Icon(Icons.delete_outline), onPressed: remove),
+          IconButton(tooltip: chapter ? tr('Continue {chapter}', {'chapter': read.chapterTitle}) : tr('Continue'), icon: const Icon(Icons.play_arrow), onPressed: resume),
         ]),
       ),
     );

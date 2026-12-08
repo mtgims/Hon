@@ -1,5 +1,6 @@
 import 'models.dart';
 import 'query.dart';
+import 'l10n.dart';
 
 /// Rules only come from the user. Nothing in the app adds one or filters on its own.
 enum BlAction { hide, blur, dim, allow }
@@ -62,17 +63,17 @@ class BlRule {
 
   /// Null when valid, otherwise a message for the editor.
   String? get problem {
-    if (pattern.trim().isEmpty) return 'Pattern is empty';
+    if (pattern.trim().isEmpty) return tr('Pattern is empty');
     if (numericFields.contains(field)) {
       return compareNum(0, pattern) == null
-          ? 'Use a number with an optional operator, e.g. <5 or >=200'
+          ? tr('Use a number with an optional operator, e.g. <5 or >=200')
           : null;
     }
     if (match == BlMatch.regex) {
       try {
         RegExp(pattern);
       } on FormatException catch (e) {
-        return 'Invalid regex: ${e.message}';
+        return tr('Invalid regex: {error}', {'error': e.message});
       }
     }
     return null;

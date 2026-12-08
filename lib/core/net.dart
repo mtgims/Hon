@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
+import 'l10n.dart';
 
 class NetException implements Exception {
   final String message;
@@ -147,13 +148,13 @@ class Net {
       }
       final length = int.tryParse(res.header('content-length') ?? '') ?? 0;
       final total = length > 0 ? length : 0;
-      if (total > maxBytes) throw NetException('${uri.host}: the file is larger than expected');
+      if (total > maxBytes) throw NetException(tr('{host}: the file is larger than expected', {'host': uri.host}));
       await into.parent.create(recursive: true);
       sink = part.openWrite();
       var done = 0;
       await for (final chunk in res.body.timeout(stall)) {
         done += chunk.length;
-        if (done > maxBytes) throw NetException('${uri.host}: the file is larger than expected');
+        if (done > maxBytes) throw NetException(tr('{host}: the file is larger than expected', {'host': uri.host}));
         sink.add(chunk);
         progress?.call(done, total);
       }
@@ -179,7 +180,7 @@ class Net {
       final b = BytesBuilder(copy: false);
       await for (final chunk in res.body.timeout(timeout)) {
         b.add(chunk);
-        if (b.length > maxBytes) throw NetException('${uri.host}: reply too large');
+        if (b.length > maxBytes) throw NetException(tr('{host}: reply too large', {'host': uri.host}));
       }
       return b.takeBytes();
     } on Exception catch (e) {
@@ -195,19 +196,19 @@ class Net {
       if (!const {301, 302, 303, 307, 308}.contains(res.status)) return res;
       final loc = res.header('location');
       await res.drain();
-      if (loc == null) throw NetException('${u.host}: redirect without location');
+      if (loc == null) throw NetException(tr('{host}: redirect without location', {'host': u.host}));
       final next = u.resolve(loc);
-      if (u.scheme == 'https' && next.scheme != 'https') throw NetException('${u.host}: redirected to an insecure address');
+      if (u.scheme == 'https' && next.scheme != 'https') throw NetException(tr('{host}: redirected to an insecure address', {'host': u.host}));
       u = next;
     }
-    throw NetException('${uri.host}: too many redirects');
+    throw NetException(tr('{host}: too many redirects', {'host': uri.host}));
   }
 
   static String _short(Object e) => switch (e) {
-        TimeoutException() => 'timed out',
+        TimeoutException() => tr('timed out'),
         TransportException() => e.message,
         SocketException() => e.osError?.message ?? e.message,
-        HandshakeException() => 'TLS handshake failed',
+        HandshakeException() => tr('TLS handshake failed'),
         _ => '$e',
       };
 
@@ -230,7 +231,7 @@ class Net {
       if (follow && const {301, 302, 303, 307, 308}.contains(res.status)) {
         final loc = res.header('location');
         await res.drain();
-        if (loc == null) throw NetException('${u.host}: redirect without location');
+        if (loc == null) throw NetException(tr('{host}: redirect without location', {'host': u.host}));
         u = u.resolve(loc);
         continue;
       }
@@ -240,6 +241,6 @@ class Net {
       }
       return Resp(res.status, b.takeBytes(), res.contentType?.mimeType ?? '', u);
     }
-    throw NetException('${uri.host}: too many redirects');
+    throw NetException(tr('{host}: too many redirects', {'host': uri.host}));
   }
 }

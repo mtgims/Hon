@@ -14,6 +14,7 @@ import '../core/store.dart';
 import '../sources/source.dart';
 import 'extension_source.dart';
 import 'protocol.dart';
+import '../core/l10n.dart';
 
 /// With the keys pinned when it was added (empty: unsigned).
 class TrustedRepo {
@@ -195,7 +196,7 @@ class Extensions extends ChangeNotifier {
     try {
       package ??= ExtensionPackage.fromBytes(await _read(i.id));
     } on FileSystemException {
-      errors[i.id] = 'Its file is missing; install it again';
+      errors[i.id] = tr('Its file is missing; install it again');
       return;
     } on ExtensionException catch (e) {
       errors[i.id] = e.message;
@@ -229,13 +230,13 @@ class Extensions extends ChangeNotifier {
       onAgents: persist ? (a) => unawaited(secrets.set('ext.$id.agents', a.isEmpty ? '' : jsonEncode(a))) : null,
       onBrowserCheck: (url, cookies) async {
         if (!settings.b('ext.browserCheck')) {
-          throw StateError('${url.host} asks to check the browser first${cookies.isEmpty ? ' (Cloudflare)' : ''}. '
-              'Turn on Settings › Network › Pass browser checks, or paste the cookies from your browser');
+          throw StateError('${tr('{host} asks to check the browser first', {'host': url.host})}${cookies.isEmpty ? ' (Cloudflare)' : ''}. '
+              '${tr('Turn on Settings › Network › Pass browser checks, or paste the cookies from your browser')}');
         }
         final pass = browserCheck;
         if (pass == null) {
-          throw StateError('${url.host} asks to check the browser first${cookies.isEmpty ? ' (Cloudflare)' : ''}, and this device has no browser Hon can show. '
-              'Open the site in your browser and paste its cookies on the extension\'s page');
+          throw StateError('${tr('{host} asks to check the browser first', {'host': url.host})}${cookies.isEmpty ? ' (Cloudflare)' : ''}. '
+              '${tr("This device has no browser Hon can show. Open the site in your browser and paste its cookies on the extension's page")}');
         }
         final asked = _showCheck.remove(id);
         _checkNeeded(id, url.host);
@@ -246,7 +247,7 @@ class Extensions extends ChangeNotifier {
       onBrowserRun: (r) async {
         final run = browserRun;
         if (run == null) {
-          throw StateError('${r.url.host} needs a web page to run in, and Hon has none on this device');
+          throw StateError(tr('{host} needs a web page to run in, and Hon has none on this device', {'host': r.url.host}));
         }
         final src = sources[id];
         return run(r, src is ExtensionSource ? src.ext.cookieHeader(r.url) : '');
@@ -572,7 +573,7 @@ class Extensions extends ChangeNotifier {
         notifyListeners();
       }
     }, onError: (Object e) {
-      errors[id] = 'Could not reload from $source: $e';
+      errors[id] = tr('Could not reload from {path}: {error}', {'path': source, 'error': e});
       notifyListeners();
     });
   }

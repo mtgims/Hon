@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'l10n.dart';
 
 class Tag {
   final String ns, name;
@@ -61,7 +62,7 @@ class Chapter {
   String get label {
     final n = number == null ? '' : number! == number!.roundToDouble() ? '${number!.toInt()}' : '$number';
     if (title.trim().isNotEmpty) return title.trim();
-    return n.isEmpty ? 'Chapter $id' : 'Chapter $n';
+    return tr('Chapter {n}', {'n': n.isEmpty ? id : n});
   }
 }
 

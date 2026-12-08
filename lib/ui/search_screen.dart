@@ -6,6 +6,7 @@ import '../core/app.dart';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
+import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'browse.dart';
 import 'desktop.dart';
@@ -41,7 +42,7 @@ String get searchSource => switch (searchTarget) {
       final s => s,
     };
 
-String get searchTargetName => searchTarget == allSources ? 'all sources' : app.sources[searchTarget]?.name ?? '';
+String get searchTargetName => searchTarget == allSources ? tr('all sources') : app.sources[searchTarget]?.name ?? '';
 
 FeedTab newSearch(String text) => FeedTab('', searchTarget, SearchQuery(text: text));
 
@@ -64,14 +65,14 @@ String describe(FeedTab t) {
     if (q.sort.isNotEmpty) app.sources[t.source]?.sorts[q.sort] ?? q.sort,
     if (app.sources[t.source] case final s?) for (final f in s.filters) ?s.filterChange(f, q),
   ];
-  final name = t.source == allSources ? 'All sources' : app.sources[t.source]?.name ?? t.source;
-  return '$name: ${parts.isEmpty ? 'everything' : parts.join('  ')}';
+  final name = t.source == allSources ? tr('All sources') : app.sources[t.source]?.name ?? t.source;
+  return '$name: ${parts.isEmpty ? tr('everything') : parts.join('  ')}';
 }
 
 Widget feedFor(FeedTab t, {Key? key, ValueChanged<int?>? onTotal}) {
   if (t.source == allSources) return AllSourcesResults(t.query, key: key);
   final s = app.sources[t.source];
-  if (s == null) return const EmptyState(Icons.help_outline, 'Unknown source');
+  if (s == null) return EmptyState(Icons.help_outline, tr('Unknown source'));
   return Feed((c) => s.search(t.query, cursor: c), key: key, onTotal: onTotal);
 }
 
@@ -225,15 +226,15 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _save({required bool home}) async {
     tab.query.text = text.text.trim();
-    final n = await promptText(context, home ? _keepLabel : 'Save search', initial: tab.name, help: 'Name');
+    final n = await promptText(context, home ? _keepLabel : tr('Save search'), initial: tab.name, help: tr('Name'));
     if (n == null || n.trim().isEmpty || !mounted) return;
     final t = FeedTab.fromJson(tab.toJson())..name = n.trim();
     if (home) return keepAsFeed(context, t);
     app.settings.saved = [...app.settings.saved, t];
-    toast(context, 'Search saved');
+    toast(context, tr('Search saved'));
   }
 
-  String get _keepLabel => feedsInBrowse ? 'Pin to Browse' : 'Add to Feeds';
+  String get _keepLabel => feedsInBrowse ? tr('Pin to Browse') : tr('Add to Feeds');
 
   @override
   Widget build(BuildContext context) =>
@@ -241,7 +242,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Widget _build(BuildContext context) {
     final q = tab.query, desk = isDesktop(context), s = app.settings;
-    if (app.sources.isEmpty) return const Pane(title: 'Search', body: NoSources());
+    if (app.sources.isEmpty) return Pane(title: tr('Search'), body: NoSources());
     if (!app.sources.containsKey(tab.source) && (tab.source != allSources || app.sources.length < 2)) {
       // Opened before any extension was installed, or this one was removed.
       tab.source = shown.source = searchSource;
@@ -252,27 +253,27 @@ class _SearchScreenState extends State<SearchScreen> {
       final panelFits = desk && width > 760;
       final panel = panelFits && s.b('search.panel') && !every;
       return Pane(
-        title: 'Search',
-        subtitle: total == null ? null : '$total results',
+        title: tr('Search'),
+        subtitle: total == null ? null : plural(total!, '1 result', '{n} results'),
         actions: [
-          BarAction(Icons.saved_search, 'Save search', () => _save(home: false)),
+          BarAction(Icons.saved_search, tr('Save search'), () => _save(home: false)),
           BarAction(Icons.dynamic_feed_outlined, _keepLabel, () => _save(home: true)),
           if (desk) const GridTools(),
-          BarAction(Icons.tune, 'Filters', every ? null : panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
+          BarAction(Icons.tune, tr('Filters'), every ? null : panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
         ],
         toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SearchBox('Keywords, gallery code or link',
+            SearchBox(tr('Keywords, gallery code or link'),
                 controller: text, focus: focus, width: 460, onSubmitted: (_) => _go(),
-                suffix: IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close, size: 16), onPressed: _clear)),
-            MenuButton(Icons.public, 'Site', label: _siteName, () => _sites((id) {
+                suffix: IconButton(tooltip: tr('Clear search'), icon: const Icon(Icons.close, size: 16), onPressed: _clear)),
+            MenuButton(Icons.public, tr('Site'), label: _siteName, () => _sites((id) {
                   setState(() {
                     tab.source = lastSource = id;
                     formGen++;
                   });
                   if (ran) _go();
                 })),
-            if (desk) FilledButton(onPressed: _go, child: const Text('Search')),
+            if (desk) FilledButton(onPressed: _go, child: Text(tr('Search'))),
           ]),
           if (q.include.isNotEmpty || q.exclude.isNotEmpty)
             Padding(
@@ -303,12 +304,12 @@ class _SearchScreenState extends State<SearchScreen> {
     });
   }
 
-  String get _siteName => tab.source == allSources ? 'All sources' : app.sources[tab.source]?.name ?? tab.source;
+  String get _siteName => tab.source == allSources ? tr('All sources') : app.sources[tab.source]?.name ?? tab.source;
 
   /// Every source, plus all of them at once when there are several.
   List<MenuAct> _sites(void Function(String id) pick) => [
         if (app.sources.length > 1) ...[
-          MenuAct('All sources', () => pick(allSources), checked: tab.source == allSources, icon: Icons.travel_explore),
+          MenuAct(tr('All sources'), () => pick(allSources), checked: tab.source == allSources, icon: Icons.travel_explore),
           const MenuAct.divider(),
         ],
         for (final x in sortedSources()) MenuAct(x.name, () => pick(x.id), checked: x.id == tab.source),
@@ -352,7 +353,7 @@ class _SearchScreenState extends State<SearchScreen> {
               onSubmitted: (_) => _go(),
               decoration: InputDecoration(
                 // The whole hint once it fits (small phones, large App size).
-                hintText: box.maxWidth < 290 ? 'Search' : 'Keywords, code or link',
+                hintText: box.maxWidth < 290 ? tr('Search') : tr('Keywords, code or link'),
                 isDense: true,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.xl), borderSide: BorderSide.none),
                 enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.xl), borderSide: BorderSide.none),
@@ -363,7 +364,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   builder: (_, _) => text.text.isEmpty && !ran
                       ? const SizedBox()
                       : IconButton(
-                          tooltip: 'Clear search',
+                          tooltip: tr('Clear search'),
                           icon: const Icon(Icons.close, size: 20),
                           onPressed: () {
                             tips = [];
@@ -374,10 +375,10 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
             )),
           ),
-          MenuButton(Icons.more_vert, 'Options', () => [
-                MenuAct('Save this search', () => _save(home: false), icon: Icons.saved_search),
+          MenuButton(Icons.more_vert, tr('Options'), () => [
+                MenuAct(tr('Save this search'), () => _save(home: false), icon: Icons.saved_search),
                 MenuAct(_keepLabel, () => _save(home: true), icon: Icons.dynamic_feed_outlined),
-                MenuAct('Refresh', ran ? () => refreshSignal.value++ : null, icon: Icons.refresh),
+                MenuAct(tr('Refresh'), ran ? () => refreshSignal.value++ : null, icon: Icons.refresh),
                 ...layoutActions(),
               ]),
           const SizedBox(width: 4),
@@ -388,15 +389,15 @@ class _SearchScreenState extends State<SearchScreen> {
           height: 48,
           child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), children: [
             for (final w in [
-              MenuButton(Icons.public, 'Site', label: _siteName, pill: true, () => _sites((id) => pick(() => tab.source = lastSource = id))),
-              if (tab.source != allSources) PillButton(Icons.tune, n == 0 ? 'Filters' : 'Filters  $n', _filters, on: n > 0, menu: false),
+              MenuButton(Icons.public, tr('Site'), label: _siteName, pill: true, () => _sites((id) => pick(() => tab.source = lastSource = id))),
+              if (tab.source != allSources) PillButton(Icons.tune, n == 0 ? tr('Filters') : '${tr('Filters')}  $n', _filters, on: n > 0, menu: false),
               if (feeds.isNotEmpty)
-                MenuButton(Icons.list, 'List', label: feeds[q.feed] ?? feeds.values.first, pill: true, () => [
+                MenuButton(Icons.list, tr('List'), label: feeds[q.feed] ?? feeds.values.first, pill: true, () => [
                       for (final (i, e) in feeds.entries.indexed)
                         MenuAct(e.value, () => pick(() => q.feed = e.key), checked: e.key == q.feed || (i == 0 && !feeds.containsKey(q.feed))),
                     ]),
               if (sorts.isNotEmpty)
-                MenuButton(Icons.sort, 'Sort', label: sorts[q.sort] ?? sorts.values.first, pill: true, () => [
+                MenuButton(Icons.sort, tr('Sort'), label: sorts[q.sort] ?? sorts.values.first, pill: true, () => [
                       for (final (i, e) in sorts.entries.indexed)
                         MenuAct(e.value, () => pick(() => q.sort = e.key), checked: e.key == q.sort || (i == 0 && !sorts.containsKey(q.sort))),
                     ]),
@@ -425,7 +426,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       if (total != null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
-                          child: Text('$total results', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
+                          child: Text(plural(total!, '1 result', '{n} results'), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
                         ),
                       Expanded(child: feedFor(shown, key: ValueKey(run), onTotal: (n) => setState(() => total = n))),
                     ])
@@ -453,14 +454,14 @@ class _SearchScreenState extends State<SearchScreen> {
       child: ListView(padding: withBarRoom(context, const EdgeInsets.only(bottom: 24)), keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag, children: [
         ListTile(
             leading: const Icon(Icons.search),
-            title: Text('Search “$v”', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+            title: Text(tr('Search “{text}”', {'text': v}), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
             onTap: _go),
         // Browse's search also finds the sources themselves.
         if (tab.source == allSources)
           for (final src in sortedSources().where((x) => x.name.toLowerCase().contains(v.toLowerCase())).take(3))
             ListTile(
               leading: sourceIcon(src, size: 28),
-              title: Text('Open ${src.name}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              title: Text(tr('Open {site}', {'site': src.name}), maxLines: 1, overflow: TextOverflow.ellipsis),
               onTap: () => openSource(context, src),
             ),
         for (final f in tips)
@@ -469,7 +470,7 @@ class _SearchScreenState extends State<SearchScreen> {
             title: Text(f.tag.name),
             subtitle: Text([f.tag.ns, if (f.count > 0) '${f.count}'].join('  ·  ')),
             trailing: IconButton(
-                tooltip: 'Must not have', icon: const Icon(Icons.remove_circle_outline), onPressed: () => _useTip(f.tag, exclude: true)),
+                tooltip: tr('Must not have'), icon: const Icon(Icons.remove_circle_outline), onPressed: () => _useTip(f.tag, exclude: true)),
             onTap: () => _useTip(f.tag),
           ),
         for (final t in past.take(6))
@@ -491,14 +492,14 @@ class _SearchScreenState extends State<SearchScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
           child: Row(children: [
-            Expanded(child: Text('Filters', style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+            Expanded(child: Text(tr('Filters'), style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
             TextButton(
                 onPressed: () => setState(() {
                       tab.query = SearchQuery(text: text.text.trim());
                       formGen++;
                       if (ran) _changed();
                     }),
-                child: const Text('Reset')),
+                child: Text(tr('Reset'))),
           ]),
         ),
         Expanded(
@@ -510,7 +511,7 @@ class _SearchScreenState extends State<SearchScreen> {
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(border: Border(top: BorderSide(color: p.border))),
-          child: FilledButton.icon(icon: const Icon(Icons.search, size: 18), label: const Text('Apply filters'), onPressed: _go),
+          child: FilledButton.icon(icon: const Icon(Icons.search, size: 18), label: Text(tr('Apply filters')), onPressed: _go),
         ),
       ])),
     );
@@ -519,7 +520,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _start(BuildContext context) {
     final saved = app.settings.saved, recent = app.settings.recent;
     if (saved.isEmpty && recent.isEmpty) {
-      return const EmptyState(Icons.search, 'Saved and recent searches show here');
+      return EmptyState(Icons.search, tr('Saved and recent searches show here'));
     }
     Widget row(FeedTab t, IconData i, {String? title, required VoidCallback remove}) => InkWell(
           onTap: () => _use(t),
@@ -535,7 +536,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       style: title == null ? null : TextStyle(color: Palette(context).muted)),
                 ]),
               ),
-              IconButton(tooltip: 'Remove', icon: const Icon(Icons.close, size: 16), onPressed: remove),
+              IconButton(tooltip: tr('Remove'), icon: const Icon(Icons.close, size: 16), onPressed: remove),
             ]),
           ),
         );
@@ -547,14 +548,14 @@ class _SearchScreenState extends State<SearchScreen> {
           constraints: const BoxConstraints(maxWidth: 820),
           child: Column(children: [
             if (saved.isNotEmpty)
-              Section(title: 'Saved searches', children: [
+              Section(title: tr('Saved searches'), children: [
                 for (final (i, t) in saved.indexed)
                   row(t, Icons.bookmark_outline, title: t.name, remove: () => app.settings.saved = [...saved]..removeAt(i)),
               ]),
             if (recent.isNotEmpty)
               Section(
-                title: 'Recent searches',
-                trailing: TextButton(onPressed: () => app.settings.recent = [], child: const Text('Clear all')),
+                title: tr('Recent searches'),
+                trailing: TextButton(onPressed: () => app.settings.recent = [], child: Text(tr('Clear all'))),
                 children: [
                   for (final (i, t) in recent.indexed) row(t, Icons.history, remove: () => app.settings.recent = [...recent]..removeAt(i)),
                 ],
@@ -603,15 +604,15 @@ class _QueryEditorState extends State<QueryEditor> {
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.border))),
             child: Row(children: [
               Expanded(
-                  child: Text(widget.withName ? 'Edit tab' : 'Filters for ${t.source == allSources ? 'all sources' : app.sources[t.source]?.name ?? t.source}',
+                  child: Text(widget.withName ? tr('Edit tab') : t.source == allSources ? tr('Filters for all sources') : tr('Filters for {site}', {'site': app.sources[t.source]?.name ?? t.source}),
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
               TextButton(
                   onPressed: () => setState(() {
                         t.query = SearchQuery();
                         gen++;
                       }),
-                  child: const Text('Reset')),
-              IconButton(tooltip: 'Close', icon: const Icon(Icons.close, size: 20), onPressed: () => Navigator.pop(context)),
+                  child: Text(tr('Reset'))),
+              IconButton(tooltip: tr('Close'), icon: const Icon(Icons.close, size: 20), onPressed: () => Navigator.pop(context)),
             ]),
           ),
           Expanded(
@@ -626,7 +627,7 @@ class _QueryEditorState extends State<QueryEditor> {
             decoration: BoxDecoration(border: Border(top: BorderSide(color: p.border))),
             child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
               if (!touch) ...[
-                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+                TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
                 const SizedBox(width: 8),
               ],
               Expanded(
@@ -634,7 +635,7 @@ class _QueryEditorState extends State<QueryEditor> {
                 child: FilledButton(
                     style: touch ? FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)) : null,
                     onPressed: () => Navigator.pop(context, t),
-                    child: Text(widget.withName ? 'Save' : 'Search')),
+                    child: Text(widget.withName ? tr('Save') : tr('Search'))),
               ),
             ]),
           ),
@@ -687,44 +688,44 @@ class _QueryFormState extends State<QueryForm> {
         ]);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       if (widget.showName) ...[
-        _label('Name'),
+        _label(tr('Name')),
         TextFormField(initialValue: t.name, onChanged: (v) => t.name = v),
       ],
       if (widget.showSource) ...[
-        _label('Source'),
+        _label(tr('Source')),
         Align(
           alignment: Alignment.centerLeft,
-          child: MenuButton(Icons.public, 'Source', label: t.source == allSources ? 'All sources' : src?.name ?? t.source, pill: true, () => [
-                if (app.sources.length > 1) MenuAct('All sources', () => _set(() => t.source = allSources), checked: t.source == allSources),
+          child: MenuButton(Icons.public, tr('Source'), label: t.source == allSources ? tr('All sources') : src?.name ?? t.source, pill: true, () => [
+                if (app.sources.length > 1) MenuAct(tr('All sources'), () => _set(() => t.source = allSources), checked: t.source == allSources),
                 for (final s in app.sources.values) MenuAct(s.name, () => _set(() => t.source = s.id), checked: s.id == t.source),
               ]),
         ),
       ],
       if (widget.showText) ...[
-        _label('Text'),
+        _label(tr('Text')),
         TextFormField(
           initialValue: q.text,
-          decoration: const InputDecoration(helperText: "Sent as is: the site's own search syntax works"),
+          decoration: InputDecoration(helperText: tr("Sent as is: the site's own search syntax works")),
           onChanged: (v) => q.text = v,
         ),
       ],
-      _label('Must have'),
-      TagListField('Add a tag', q.include, Icons.add, source: t.source, onChanged: widget.onChanged),
-      _label('Must not have'),
-      TagListField('Add a tag', q.exclude, Icons.add, source: t.source, onChanged: widget.onChanged),
+      _label(tr('Must have')),
+      TagListField(tr('Add a tag'), q.include, Icons.add, source: t.source, onChanged: widget.onChanged),
+      _label(tr('Must not have')),
+      TagListField(tr('Add a tag'), q.exclude, Icons.add, source: t.source, onChanged: widget.onChanged),
       if (feeds.isNotEmpty) ...[
-        _label('List'),
+        _label(tr('List')),
         choices(feeds, q.feed, (v) => q.feed = v),
       ],
       if (sorts.isNotEmpty) ...[
-        _label('Sort'),
+        _label(tr('Sort')),
         choices(sorts, q.sort, (v) => q.sort = v),
       ],
-      _label('Pages'),
+      _label(tr('Pages')),
       Row(children: [
-        _num('From', q.minPages, (v) => q.minPages = v),
+        _num(tr('From'), q.minPages, (v) => q.minPages = v),
         const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('to')),
-        _num('Any', q.maxPages, (v) => q.maxPages = v),
+        _num(tr('Any'), q.maxPages, (v) => q.maxPages = v),
       ]),
       for (final f in src?.filters ?? const <SearchFilter>[]) ..._filter(src!, f),
     ]);
@@ -760,8 +761,8 @@ class _QueryFormState extends State<QueryForm> {
           Row(children: [
             Expanded(child: _label(f.label)),
             if (f.options.length > 3) ...[
-              TextButton(onPressed: () => set([for (final o in f.options) o.value]), child: const Text('All')),
-              TextButton(onPressed: () => set(<String>[]), child: const Text('None')),
+              TextButton(onPressed: () => set([for (final o in f.options) o.value]), child: Text(tr('All', const {}, 'options'))),
+              TextButton(onPressed: () => set(<String>[]), child: Text(tr('None'))),
             ],
           ]),
           ...help,
@@ -849,8 +850,8 @@ class _TagListFieldState extends State<TagListField> {
           TextField(
             controller: c,
             decoration: InputDecoration(
-              hintText: '${widget.label}, or namespace:tag',
-              suffixIcon: IconButton(icon: Icon(widget.icon), tooltip: 'Add', onPressed: () => _add(c.text)),
+              hintText: tr('{field}, or namespace:tag', {'field': widget.label}),
+              suffixIcon: IconButton(icon: Icon(widget.icon), tooltip: tr('Add'), onPressed: () => _add(c.text)),
             ),
             onChanged: _typed,
             onSubmitted: _add,

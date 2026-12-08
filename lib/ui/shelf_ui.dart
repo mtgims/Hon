@@ -4,6 +4,7 @@ import '../core/app.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/shelf.dart';
+import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
 import 'desktop.dart';
@@ -12,7 +13,8 @@ import 'tokens.dart';
 import 'widgets.dart';
 
 /// Null when cancelled. Empty is fine: the title is in All.
-Future<List<String>?> pickCategories(BuildContext context, {List<String> initial = const [], String title = 'Add to library'}) {
+Future<List<String>?> pickCategories(BuildContext context, {List<String> initial = const [], String? title}) {
+  final heading = title ?? tr('Add to library');
   final picked = {...initial};
   Widget list(BuildContext c, StateSetter set) => Column(mainAxisSize: MainAxisSize.min, children: [
         for (final cat in app.shelf.categories)
@@ -28,9 +30,9 @@ Future<List<String>?> pickCategories(BuildContext context, {List<String> initial
           alignment: AlignmentDirectional.centerStart,
           child: TextButton.icon(
             icon: const Icon(Icons.add, size: 18),
-            label: const Text('New category'),
+            label: Text(tr('New category')),
             onPressed: () async {
-              final name = await promptText(c, 'New category', ok: 'Create');
+              final name = await promptText(c, tr('New category'), ok: tr('Create'));
               if (name == null || name.trim().isEmpty) return;
               final cat = app.shelf.addCategory(name);
               set(() => picked.add(cat.id));
@@ -43,13 +45,13 @@ Future<List<String>?> pickCategories(BuildContext context, {List<String> initial
     animationStyle: Motion.popup,
     builder: (c) => StatefulBuilder(
       builder: (c, set) => iosStyle(c)
-          ? IosAlert(title: title, ok: 'Done', content: list(c, set), onOk: () => Navigator.pop(c, picked.toList()))
+          ? IosAlert(title: heading, ok: tr('Done'), content: list(c, set), onOk: () => Navigator.pop(c, picked.toList()))
           : AlertDialog(
-              title: Text(title),
+              title: Text(heading),
               content: SizedBox(width: 360, child: SingleChildScrollView(child: list(c, set))),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-                FilledButton(onPressed: () => Navigator.pop(c, picked.toList()), child: const Text('Done')),
+                TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Cancel'))),
+                FilledButton(onPressed: () => Navigator.pop(c, picked.toList()), child: Text(tr('Done'))),
               ],
             ),
     ),
@@ -64,7 +66,7 @@ Future<void> addToLibrary(BuildContext context, List<Gallery> gs) async {
     if (cats == null) return;
   }
   app.shelf.addAll(gs, categories: cats);
-  if (context.mounted) toast(context, gs.length == 1 ? 'Added to library' : 'Added ${gs.length} to library');
+  if (context.mounted) toast(context, plural(gs.length, 'Added to library', 'Added {n} to library'));
   if (context.mounted) await _favoriteOnSite(context, gs);
 }
 
@@ -96,7 +98,7 @@ Future<void> changeCategories(BuildContext context, List<Gallery> gs) async {
     for (final c in app.shelf.categories)
       if (keys.every((k) => app.shelf[k]?.categories.contains(c.id) ?? false)) c.id,
   ];
-  final cats = await pickCategories(context, initial: shared, title: 'Categories');
+  final cats = await pickCategories(context, initial: shared, title: tr('Categories'));
   if (cats == null) return;
   app.shelf.addAll(gs);
   app.shelf.setCategories(keys, cats);
@@ -113,9 +115,9 @@ Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
   if (saved.isNotEmpty) {
     bool? choice;
     await showActions(context, [
-      const MenuAct.header('Also delete the files?'),
-      MenuAct('Remove, keep the files', () => choice = false, icon: Icons.bookmark_remove_outlined),
-      MenuAct('Remove and delete the files', () => choice = true, icon: Icons.delete_outline, danger: true),
+      MenuAct.header(tr('Also delete the files?')),
+      MenuAct(tr('Remove, keep the files'), () => choice = false, icon: Icons.bookmark_remove_outlined),
+      MenuAct(tr('Remove and delete the files'), () => choice = true, icon: Icons.delete_outline, danger: true),
     ]);
     if (choice == null) return;
     delete = choice!;
@@ -127,16 +129,16 @@ Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
       try {
         await app.library.delete(it);
       } catch (err) {
-        if (context.mounted) toast(context, 'Could not delete ${it.gallery.title}: $err');
+        if (context.mounted) toast(context, tr('Could not delete {title}: {error}', {'title': it.gallery.title, 'error': err}));
         return;
       }
     }
   }
   if (!context.mounted) return;
   if (delete) {
-    toast(context, 'Removed and deleted');
+    toast(context, tr('Removed and deleted'));
   } else if (removed.isNotEmpty) {
-    toast(context, removed.length == 1 ? 'Removed from library' : 'Removed ${removed.length} from library', undo: () {
+    toast(context, plural(removed.length, 'Removed from library', 'Removed {n} from library'), undo: () {
       for (final e in removed) {
         app.shelf.restore(e);
       }
@@ -145,34 +147,34 @@ Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
 }
 
 Future<void> newCategory(BuildContext context) async {
-  final name = await promptText(context, 'New category', ok: 'Create');
+  final name = await promptText(context, tr('New category'), ok: tr('Create'));
   if (name != null && name.trim().isNotEmpty) app.shelf.addCategory(name);
 }
 
 Future<void> renameCategory(BuildContext context, ShelfCategory c) async {
-  final name = await promptText(context, 'Rename category', initial: c.name, ok: 'Rename');
+  final name = await promptText(context, tr('Rename category'), initial: c.name, ok: tr('Rename'));
   if (name != null && name.trim().isNotEmpty) app.shelf.renameCategory(c.id, name);
 }
 
 Future<void> deleteCategory(BuildContext context, ShelfCategory c) async {
-  if (await confirm(context, 'Delete “${c.name}”?', 'Its titles stay in the library.', ok: 'Delete', danger: true)) {
+  if (await confirm(context, tr('Delete “{name}”?', {'name': c.name}), tr('Its titles stay in the library.'), ok: tr('Delete'), danger: true)) {
     app.shelf.deleteCategory(c.id);
   }
 }
 
 List<MenuAct> libraryActions(BuildContext context, Gallery g) => app.shelf.contains(g)
     ? [
-        if (app.shelf.categories.isNotEmpty) MenuAct('Change categories…', () => changeCategories(context, [g]), icon: Icons.label_outline),
-        MenuAct('Remove from library', () => removeFromLibrary(context, [g]), icon: Icons.bookmark),
+        if (app.shelf.categories.isNotEmpty) MenuAct(tr('Change categories…'), () => changeCategories(context, [g]), icon: Icons.label_outline),
+        MenuAct(tr('Remove from library'), () => removeFromLibrary(context, [g]), icon: Icons.bookmark),
       ]
-    : [MenuAct('Add to library', () => addToLibrary(context, [g]), icon: Icons.bookmark_add_outlined)];
+    : [MenuAct(tr('Add to library'), () => addToLibrary(context, [g]), icon: Icons.bookmark_add_outlined)];
 
 List<Source> favoriteSources() => [for (final s in app.sources.values) if (s.hasFavorites && s.signedIn) s];
 
 /// Once, or pulled again on every start.
 Future<void> importFavoritesDialog(BuildContext context, {Source? from, String folder = '', ShelfCategory? into}) async {
   final sources = favoriteSources();
-  if (sources.isEmpty) return toast(context, 'Sign in to a site with favorites first (Extensions)');
+  if (sources.isEmpty) return toast(context, tr('Sign in to a site with favorites first (Extensions)'));
   var src = from ?? sources.first, fold = folder, target = into?.id ?? (app.shelf.categories.isEmpty ? '+' : app.shelf.categories.first.id);
   var keep = false, running = false, cancel = false, closed = false;
   var seen = 0, added = 0;
@@ -193,7 +195,7 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
           error = '';
         });
         var id = target;
-        if (id == '+') id = app.shelf.addCategory('${src.name} favorites').id;
+        if (id == '+') id = app.shelf.addCategory(tr('{site} favorites', {'site': src.name})).id;
         final cat = app.shelf.category(id)!;
         cat.imports.removeWhere((i) => i.source == src.id && i.folder == fold);
         if (keep) cat.imports.add(ShelfImport(src.id, folder: fold, keep: true));
@@ -204,7 +206,7 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
           if (closed) return;
           closed = true;
           if (c.mounted) Navigator.pop(c);
-          if (context.mounted) toast(context, 'Added ${r.added} of ${r.seen} favorites to ${cat.name}');
+          if (context.mounted) toast(context, tr('Added {added} of {n} favorites to {category}', {'added': r.added, 'n': r.seen, 'category': cat.name}));
         } catch (e) {
           update(() {
             running = false;
@@ -219,18 +221,18 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
             child: Row(children: [SizedBox(width: 90, child: Text(label)), Expanded(child: field)]),
           );
       return AlertDialog(
-        title: const Text('Import favorites'),
+        title: Text(tr('Import favorites')),
         content: SizedBox(
           width: 420,
           child: running
               ? Column(mainAxisSize: MainAxisSize.min, children: [
                   const LinearProgressIndicator(),
                   const SizedBox(height: 16),
-                  Text('$seen found, $added added'),
+                  Text(tr('{n} found, {added} added', {'n': seen, 'added': added})),
                 ])
               : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   row(
-                      'From',
+                      tr('From'),
                       DropdownButton<String>(
                         isExpanded: true,
                         value: src.id,
@@ -244,31 +246,31 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
                     FutureBuilder<List<FavoriteFolder>>(
                       future: foldersOf(src),
                       builder: (_, f) => row(
-                          'Folder',
+                          tr('Folder'),
                           DropdownButton<String>(
                             isExpanded: true,
                             value: (f.data ?? const []).any((x) => x.id == fold) ? fold : '',
                             items: [
-                              const DropdownMenuItem(value: '', child: Text('All folders')),
+                              DropdownMenuItem(value: '', child: Text(tr('All folders'))),
                               for (final x in f.data ?? const <FavoriteFolder>[]) DropdownMenuItem(value: x.id, child: Text(x.name)),
                             ],
                             onChanged: (v) => update(() => fold = v ?? ''),
                           )),
                     ),
                   row(
-                      'Into',
+                      tr('Into'),
                       DropdownButton<String>(
                         isExpanded: true,
                         value: target,
                         items: [
-                          for (final x in cats) DropdownMenuItem(value: x.id, child: Text(x.id == Shelf.allId ? 'All (no category)' : x.name)),
-                          DropdownMenuItem(value: '+', child: Text('New category: ${src.name} favorites')),
+                          for (final x in cats) DropdownMenuItem(value: x.id, child: Text(x.id == Shelf.allId ? tr('All (no category)') : x.name)),
+                          DropdownMenuItem(value: '+', child: Text(tr('New category: {site} favorites', {'site': src.name}))),
                         ],
                         onChanged: (v) => update(() => target = v ?? target),
                       )),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Keep pulling new favorites'),
+                    title: Text(tr('Keep pulling new favorites')),
                     value: keep,
                     onChanged: (v) => update(() => keep = v),
                   ),
@@ -282,8 +284,8 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
                 closed = true;
                 Navigator.pop(c);
               },
-              child: Text(running ? 'Stop' : 'Cancel')),
-          if (!running) FilledButton(onPressed: run, child: const Text('Import')),
+              child: Text(running ? tr('Stop') : tr('Cancel'))),
+          if (!running) FilledButton(onPressed: run, child: Text(tr('Import'))),
         ],
       );
     }),
@@ -297,9 +299,9 @@ void downloadedToLibrary(BuildContext context, List<Gallery> gs, String message)
   switch (outside.isEmpty ? 'never' : app.settings.s('dl.addToLibrary')) {
     case 'always':
       app.shelf.addAll(outside);
-      toast(context, '$message, and to the library');
+      toast(context, tr('{message}, and to the library', {'message': message}));
     case 'ask':
-      toast(context, message, action: ('Add to library', () => addToLibrary(context, outside)));
+      toast(context, message, action: (tr('Add to library'), () => addToLibrary(context, outside)));
     default:
       toast(context, message);
   }

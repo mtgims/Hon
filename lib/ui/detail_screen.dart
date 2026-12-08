@@ -9,6 +9,7 @@ import '../core/blacklist.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
 import 'desktop.dart';
@@ -120,17 +121,17 @@ class _DetailScreenState extends State<DetailScreen> {
   String _readLabel(int progress, {bool short = false}) {
     if (g.isSeries) {
       final (:at, :started) = seriesProgress(g);
-      if (at == null) return 'Read';
-      return '${started ? 'Continue' : 'Read'}: ${at.entry.chapter.label}';
+      if (at == null) return tr('Read');
+      return '${started ? tr('Continue') : tr('Read')}: ${at.entry.chapter.label}';
     }
-    if (progress == 0) return 'Read';
-    return short ? 'Continue, page ${progress + 1}' : 'Continue from page ${progress + 1}';
+    if (progress == 0) return tr('Read');
+    return short ? tr('Continue, page {page}', {'page': progress + 1}) : tr('Continue from page {page}', {'page': progress + 1});
   }
 
   String get _downloadLabel {
-    if (!g.isSeries) return 'Download';
+    if (!g.isSeries) return tr('Download');
     final n = missingChapters(g), all = n == chaptersOf(g).length;
-    return item == null && all ? 'Download all chapters' : 'Download $n ${item == null ? '' : 'new '}${n == 1 ? 'chapter' : 'chapters'}';
+    return item == null && all ? tr('Download all chapters') : item == null ? plural(n, 'Download 1 chapter', 'Download {n} chapters') : plural(n, 'Download 1 new chapter', 'Download {n} new chapters');
   }
 
   bool get _allThere => g.isSeries && missingChapters(g) == 0;
@@ -163,7 +164,7 @@ class _DetailScreenState extends State<DetailScreen> {
         builder: (context, _) {
           if (item != null && !(g.isSeries && src != null && !_allThere)) {
             return OutlinedButton.icon(
-                icon: Icon(Icons.delete_outline, size: 18, color: Palette(context).s.error), label: const Text('Delete from disk'), onPressed: _delete);
+                icon: Icon(Icons.delete_outline, size: 18, color: Palette(context).s.error), label: Text(tr('Delete from disk')), onPressed: _delete);
           }
           if (src == null) return const SizedBox();
           final t = app.downloads.taskFor(g);
@@ -171,13 +172,13 @@ class _DetailScreenState extends State<DetailScreen> {
           if (t != null && t.status != DlStatus.failed && t.status != DlStatus.done) {
             return OutlinedButton.icon(
               icon: const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-              label: Text(t.status == DlStatus.running ? 'Cancel (${t.done}/${t.gallery.pages})' : 'Cancel (${t.status.name})'),
+              label: Text(t.status == DlStatus.running ? tr('Cancel ({done}/{pages})', {'done': t.done, 'pages': t.gallery.pages}) : tr('Cancel ({status})', {'status': tr(t.status.name, const {}, 'status')})),
               onPressed: () => app.downloads.remove(t),
             );
           }
           return OutlinedButton.icon(
             icon: const Icon(Icons.download, size: 18),
-            label: Text(t?.status == DlStatus.failed ? 'Retry download' : _downloadLabel),
+            label: Text(t?.status == DlStatus.failed ? tr('Retry download') : _downloadLabel),
             onPressed: () => queueDownloads(context, [g]),
           );
         },
@@ -200,12 +201,12 @@ class _DetailScreenState extends State<DetailScreen> {
     final it = item, style = s.s('detail.cover'), readable = canRead(g, it);
     final cover = Semantics(
       button: true,
-      label: 'Read',
+      label: tr('Read'),
       child: GestureDetector(onTap: readable ? _read : null, child: coverImg),
     );
     final facts = [
-      [src?.name ?? 'Local', if (g.source != 'local') '#${g.shortId}'].join(' '),
-      if (g.isSeries && g.chapters.isNotEmpty) '${g.chapters.length} chapters' else if (g.pages > 0) '${g.pages} pages',
+      [src?.name ?? tr('Local'), if (g.source != 'local') '#${g.shortId}'].join(' '),
+      if (g.isSeries && g.chapters.isNotEmpty) plural(g.chapters.length, '1 chapter', '{n} chapters') else if (g.pages > 0) plural(g.pages, '1 page', '{n} pages'),
       if (g.language.isNotEmpty) g.language,
       if (g.category.isNotEmpty) g.category,
       if (g.rating > 0) '★ ${g.rating.toStringAsFixed(1)}',
@@ -244,13 +245,13 @@ class _DetailScreenState extends State<DetailScreen> {
             );
             final more = [
               if (it != null && g.isSeries && src != null && !busy && !_allThere)
-                _BarButton(const Icon(Icons.download), _downloadLabel, () => queueDownloads(context, [g]), short: stacked ? 'New' : null),
+                _BarButton(const Icon(Icons.download), _downloadLabel, () => queueDownloads(context, [g]), short: stacked ? tr('New', const {}, 'chapters') : null),
               if (it != null)
                 Builder(
-                    builder: (c) => _BarButton(Icon(Icons.download_done, color: p.s.primary), 'Saved', () => showActions(c, [
-                          const MenuAct.header('Saved on this device'),
-                          MenuAct('Delete from disk…', _delete, icon: Icons.delete_outline, danger: true),
-                        ]), short: stacked ? 'Saved' : null))
+                    builder: (c) => _BarButton(Icon(Icons.download_done, color: p.s.primary), tr('Saved'), () => showActions(c, [
+                          MenuAct.header(tr('Saved on this device')),
+                          MenuAct(tr('Delete from disk…'), _delete, icon: Icons.delete_outline, danger: true),
+                        ]), short: stacked ? tr('Saved') : null))
               else if (src != null && (busy || !_allThere))
                 busy
                     ? _BarButton(
@@ -258,22 +259,22 @@ class _DetailScreenState extends State<DetailScreen> {
                           SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 3, value: t.done == 0 || total == 0 ? null : t.done / total)),
                           const Icon(Icons.close, size: 16),
                         ]),
-                        'Cancel download (${t.done} of $total)',
+                        tr('Cancel download ({done} of {n})', {'done': t.done, 'n': total}),
                         () => app.downloads.remove(t),
-                        short: stacked ? 'Cancel' : null)
+                        short: stacked ? tr('Cancel') : null)
                     : _BarButton(Icon(t?.status == DlStatus.failed ? Icons.replay : Icons.download),
-                        t?.status == DlStatus.failed ? 'Retry download' : _downloadLabel, () => queueDownloads(context, [g]),
-                        short: stacked ? (t?.status == DlStatus.failed ? 'Retry' : 'Download') : null),
+                        t?.status == DlStatus.failed ? tr('Retry download') : _downloadLabel, () => queueDownloads(context, [g]),
+                        short: stacked ? (t?.status == DlStatus.failed ? tr('Retry') : tr('Download')) : null),
               Builder(builder: (c) {
                 final kept = app.shelf.contains(g);
                 return _BarButton(Icon(kept ? Icons.bookmark : Icons.bookmark_border, color: kept ? p.s.primary : null),
-                    kept ? 'In library' : 'Add to library', () => kept ? _libraryMenu(c) : addToLibrary(context, [g]),
-                    short: stacked ? (kept ? 'In library' : 'Library') : null);
+                    kept ? tr('In library') : tr('Add to library'), () => kept ? _libraryMenu(c) : addToLibrary(context, [g]),
+                    short: stacked ? (kept ? tr('In library') : tr('Library')) : null);
               }),
               if (src?.canEditFavorites ?? false)
                 _BarButton(Icon(favorite == true ? Icons.favorite : Icons.favorite_border, color: favorite == true ? p.s.primary : null),
-                    favorite == true ? 'Remove favorite' : 'Add to favorites', _favorite,
-                    short: stacked ? (favorite == true ? 'Favorited' : 'Favorite') : null),
+                    favorite == true ? tr('Remove favorite') : tr('Add to favorites'), _favorite,
+                    short: stacked ? (favorite == true ? tr('Favorited') : tr('Favorite')) : null),
             ];
             Widget column() => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   read,
@@ -305,7 +306,7 @@ class _DetailScreenState extends State<DetailScreen> {
               ),
               const SizedBox(width: 12),
               Text('${progress + 1} / ${g.pages}', style: text.labelMedium?.copyWith(color: p.muted)),
-              TextButton(onPressed: () => _read(page: 0), child: const Text('Start over')),
+              TextButton(onPressed: () => _read(page: 0), child: Text(tr('Start over'))),
             ]),
           )
         : null;
@@ -322,11 +323,11 @@ class _DetailScreenState extends State<DetailScreen> {
       ),
       actions: [
         if (src != null)
-          IconButton(tooltip: 'Copy link', icon: const Icon(Icons.link), onPressed: () {
+          IconButton(tooltip: tr('Copy link'), icon: const Icon(Icons.link), onPressed: () {
             Clipboard.setData(ClipboardData(text: '${src!.webUrl(g)}'));
-            toast(context, 'Link copied');
+            toast(context, tr('Link copied'));
           }),
-        Builder(builder: (c) => IconButton(tooltip: 'More', icon: const Icon(Icons.more_vert), onPressed: () => showGalleryMenu(c, g, item: it))),
+        Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: const Icon(Icons.more_vert), onPressed: () => showGalleryMenu(c, g, item: it))),
         const SizedBox(width: 4),
       ],
     );
@@ -467,7 +468,7 @@ class _DetailScreenState extends State<DetailScreen> {
         label: ReadLabel(_readLabel(progress)),
         onPressed: !canRead(g, it) ? null : _read,
       ),
-      if (progress > 0 && !g.isSeries) OutlinedButton.icon(icon: const Icon(Icons.first_page, size: 18), label: const Text('Read from the start'), onPressed: () => _read(page: 0)),
+      if (progress > 0 && !g.isSeries) OutlinedButton.icon(icon: const Icon(Icons.first_page, size: 18), label: Text(tr('Read from the start')), onPressed: () => _read(page: 0)),
       _download(),
       ListenableBuilder(
         listenable: app.shelf,
@@ -475,7 +476,7 @@ class _DetailScreenState extends State<DetailScreen> {
           final kept = app.shelf.contains(g);
           return OutlinedButton.icon(
             icon: Icon(kept ? Icons.bookmark : Icons.bookmark_border, size: 18),
-            label: Text(kept ? 'In library' : 'Add to library'),
+            label: Text(kept ? tr('In library') : tr('Add to library')),
             onPressed: () => kept ? _libraryMenu(c) : addToLibrary(context, [g]),
           );
         },
@@ -483,7 +484,7 @@ class _DetailScreenState extends State<DetailScreen> {
       if (src?.canEditFavorites ?? false)
         OutlinedButton.icon(
           icon: Icon(favorite == true ? Icons.favorite : Icons.favorite_border, size: 18),
-          label: Text(favorite == true ? 'Remove favorite' : 'Add to favorites'),
+          label: Text(favorite == true ? tr('Remove favorite') : tr('Add to favorites')),
           onPressed: _favorite,
         ),
     ];
@@ -497,7 +498,7 @@ class _DetailScreenState extends State<DetailScreen> {
     for (final t in sorted) {
       groups.putIfAbsent(t.ns, () => []).add(t);
     }
-    const labels = {'artist': 'Artist', 'group': 'Circle', 'parody': 'Parody', 'character': 'Characters', 'language': 'Language', 'category': 'Category', 'female': 'Female', 'male': 'Male', 'mixed': 'Mixed', 'other': 'Other', 'tag': 'Tags'};
+    final labels = {'artist': tr('Artist'), 'group': tr('Circle'), 'parody': tr('Parody'), 'character': tr('Characters'), 'language': tr('Language'), 'category': tr('Category'), 'female': tr('Female'), 'male': tr('Male'), 'mixed': tr('Mixed'), 'other': tr('Other'), 'tag': tr('Tags')};
 
     // A repaint boundary per chip: hundreds of tags repainted every frame made long series lag,
     // and one layer for all of them was too big for the phone and stayed blank.
@@ -519,28 +520,28 @@ class _DetailScreenState extends State<DetailScreen> {
             Expanded(child: SelectableText(error!, style: TextStyle(color: p.s.error))),
             if (errorCode == 'notFound')
               for (final o in elsewhere(g, app.sources))
-                TextButton(onPressed: () => openDetail(context, galleryOn(g, o)), child: Text('Open in ${o.name}')),
+                TextButton(onPressed: () => openDetail(context, galleryOn(g, o)), child: Text(tr('Open in {site}', {'site': o.name}))),
             if (errorCode == 'browserCheck')
               TextButton(
                   onPressed: () {
                     app.extensions.showNextCheck(g.source);
                     _load();
                   },
-                  child: const Text('Open the check')),
-            TextButton(onPressed: _load, child: const Text('Retry')),
+                  child: Text(tr('Open the check'))),
+            TextButton(onPressed: _load, child: Text(tr('Retry'))),
           ]),
         ),
-      if (g.description.isNotEmpty) Section(title: 'About', children: [_About(g.description)]),
+      if (g.description.isNotEmpty) Section(title: tr('About'), children: [_About(g.description)]),
     ];
     final help = app.settings.s('detail.tagTap') == 'menu'
         ? null
-        : desk ? 'Click to search. Right-click to filter.' : 'Tap to search. Long-press for more, including your filters.';
+        : desk ? tr('Click to search. Right-click to filter.') : tr('Tap to search. Long-press for more, including your filters.');
     // Built row by row: tags sit below the chapters, and building hundreds of chips up front
     // dropped frames on open.
     final infoBottom = <Widget>[
       if (groups.isNotEmpty) ...[
         Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text('Tags', style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text(tr('Tags'), style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
         if (help != null) Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text(help, style: text.bodySmall?.copyWith(color: p.muted))),
         for (final (i, e) in groups.entries.indexed)
           SectionRow(
@@ -564,15 +565,15 @@ class _DetailScreenState extends State<DetailScreen> {
           ),
         const SizedBox(height: 24),
       ],
-      Section(title: 'Information', children: [
-        _info(context, 'Source', [src?.name ?? 'Local', if (g.source != 'local') '#${g.shortId}'].join('  ')),
-        if (g.pages > 0 && !g.isSeries) _info(context, 'Pages', '${g.pages}'),
-        if (g.category.isNotEmpty) _info(context, 'Category', g.category),
-        if (g.rating > 0) _info(context, 'Rating', '${g.rating}'),
-        if (g.favorites > 0) _info(context, 'Favorites', '${g.favorites}'),
-        if (g.uploader.isNotEmpty) _info(context, 'Uploader', g.uploader),
-        if (g.posted != null && g.posted!.year > 2000) _info(context, 'Posted', g.posted!.toIso8601String().substring(0, 10)),
-        if (it != null) _info(context, 'Saved in', it.path),
+      Section(title: tr('Information'), children: [
+        _info(context, tr('Source'), [src?.name ?? tr('Local'), if (g.source != 'local') '#${g.shortId}'].join('  ')),
+        if (g.pages > 0 && !g.isSeries) _info(context, tr('Pages'), '${g.pages}'),
+        if (g.category.isNotEmpty) _info(context, tr('Category'), g.category),
+        if (g.rating > 0) _info(context, tr('Rating'), '${g.rating}'),
+        if (g.favorites > 0) _info(context, tr('Favorites'), '${g.favorites}'),
+        if (g.uploader.isNotEmpty) _info(context, tr('Uploader'), g.uploader),
+        if (g.posted != null && g.posted!.year > 2000) _info(context, tr('Posted'), g.posted!.toIso8601String().substring(0, 10)),
+        if (it != null) _info(context, tr('Saved in'), it.path),
       ]),
     ];
 
@@ -603,13 +604,13 @@ class _DetailScreenState extends State<DetailScreen> {
       title: displayTitle(g),
       actions: [
         if (src != null) ...[
-          BarAction(Icons.link, 'Copy link', () {
+          BarAction(Icons.link, tr('Copy link'), () {
             Clipboard.setData(ClipboardData(text: '${src!.webUrl(g)}'));
-            toast(context, 'Link copied');
+            toast(context, tr('Link copied'));
           }, iconOnly: true),
-          BarAction(Icons.open_in_browser, 'Open in browser', () => launchUrl(src!.webUrl(g), mode: LaunchMode.externalApplication), iconOnly: true),
+          BarAction(Icons.open_in_browser, tr('Open in browser'), () => launchUrl(src!.webUrl(g), mode: LaunchMode.externalApplication), iconOnly: true),
         ],
-        Builder(builder: (c) => IconButton(tooltip: 'More', icon: const Icon(Icons.more_horiz, size: 20), onPressed: () => showGalleryMenu(c, g, item: it))),
+        Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: const Icon(Icons.more_horiz, size: 20), onPressed: () => showGalleryMenu(c, g, item: it))),
       ],
       body: ListenableBuilder(
         listenable: Listenable.merge([app.library, app.settings]),
@@ -626,7 +627,7 @@ class _DetailScreenState extends State<DetailScreen> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                         MouseRegion(
                           cursor: SystemMouseCursors.click,
-                          child: Semantics(button: true, label: 'Read', child: GestureDetector(onTap: !canRead(g, it) ? null : _read, child: coverImg)),
+                          child: Semantics(button: true, label: tr('Read'), child: GestureDetector(onTap: !canRead(g, it) ? null : _read, child: coverImg)),
                         ),
                         const SizedBox(height: 16),
                         for (final b in buttons) Padding(padding: const EdgeInsets.only(bottom: 8), child: b),
@@ -757,7 +758,7 @@ class TagChip extends StatelessWidget {
     // On touch the chip answers 4 px around itself too, so with the gap it's a 48 px target.
     final gap = desk ? 0.0 : 4.0;
     return Tooltip(
-      message: listed ? '${tag.key}: in your filters (${v.action!.name})' : tag.key,
+      message: listed ? tr('{tag}: in your filters ({action})', {'tag': tag.key, 'action': tr(v.action!.name, const {}, 'action')}) : tag.key,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
@@ -839,7 +840,7 @@ class _AboutState extends State<_About> {
             TextButton(
               style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
               onPressed: () => setState(() => open = !open),
-              child: Text(open ? 'Less' : 'More'),
+              child: Text(open ? tr('Less') : tr('More')),
             )
           else
             const SizedBox(height: 4),

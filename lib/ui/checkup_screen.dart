@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app.dart';
+import '../core/l10n.dart';
 import '../extensions/checkup.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/protocol.dart';
@@ -111,7 +112,7 @@ class _CheckupScreenState extends State<CheckupScreen> {
   Future<void> _save() async {
     final stamp = DateTime.now().toIso8601String().substring(0, 16).replaceAll(':', '-');
     final path = await exportText('hon-checkup-$stamp.txt', await run.text());
-    if (path != null && mounted) toast(context, 'Saved to $path');
+    if (path != null && mounted) toast(context, tr('Saved to {path}', {'path': path}));
   }
 
   Future<void> _report(ExtensionSource s, Checkup c) async {
@@ -135,23 +136,23 @@ class _CheckupScreenState extends State<CheckupScreen> {
           final desk = isDesktop(context);
           final done = run.results.values.where((c) => c.done).length;
           return Pane(
-            title: widget.only?.length == 1 ? 'Check ${run.sources.firstOrNull?.name ?? ''}' : 'Check extensions',
-            subtitle: run.running ? 'Checking ${done + 1} of ${run.sources.length}' : '$done checked',
+            title: widget.only?.length == 1 ? tr('Check {name}', {'name': run.sources.firstOrNull?.name ?? ''}) : tr('Check extensions'),
+            subtitle: run.running ? tr('Checking {at} of {n}', {'at': done + 1, 'n': run.sources.length}) : tr('{n} checked', {'n': done}),
             onBack: () => Navigator.of(context).maybePop(),
             actions: [
               run.running
-                  ? BarAction(Icons.stop_circle_outlined, 'Stop', run.stop)
-                  : BarAction(Icons.refresh, 'Check again', () => run.start()),
-              BarAction(Icons.copy, 'Copy results', () async {
+                  ? BarAction(Icons.stop_circle_outlined, tr('Stop'), run.stop)
+                  : BarAction(Icons.refresh, tr('Check again'), () => run.start()),
+              BarAction(Icons.copy, tr('Copy results'), () async {
                 await Clipboard.setData(ClipboardData(text: await run.text()));
-                if (context.mounted) toast(context, 'Copied');
+                if (context.mounted) toast(context, tr('Copied'));
               }),
-              BarAction(Icons.save_alt, 'Save results', _save),
+              BarAction(Icons.save_alt, tr('Save results'), _save),
             ],
             body: ListView(
               padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)),
               children: [
-                if (run.sources.isEmpty) const Section(children: [FieldRow(title: 'No extensions installed', control: SizedBox())]),
+                if (run.sources.isEmpty) Section(children: [FieldRow(title: tr('No extensions installed'), control: SizedBox())]),
                 for (final s in run.sources) _source(s, run.results[s.id]),
               ],
             ),
@@ -165,7 +166,7 @@ class _CheckupScreenState extends State<CheckupScreen> {
       title: '${s.name} ${s.ext.manifest['version'] ?? ''}',
       trailing: c == null ? null : _Mark(c.done ? c.status : null),
       children: [
-        if (c == null) const FieldRow(title: 'Waiting', small: true, control: SizedBox()),
+        if (c == null) FieldRow(title: tr('Waiting'), small: true, control: SizedBox()),
         for (final st in c?.steps ?? const <CheckStep>[])
           FieldRow(
             leading: _Mark(st.status),
@@ -175,18 +176,18 @@ class _CheckupScreenState extends State<CheckupScreen> {
             control: const SizedBox(),
           ),
         if (c != null && c.done && c.status == CheckStatus.blocked && c.needsSignIn)
-          const FieldRow(title: 'Sign in on the extension\'s page to check it', small: true, control: SizedBox()),
+          FieldRow(title: tr('Sign in on the extension\'s page to check it'), small: true, control: SizedBox()),
         if (c != null && c.done && c.status == CheckStatus.blocked && !c.needsSignIn)
           FieldRow(
-            title: 'The site wants its browser check passed',
+            title: tr('The site wants its browser check passed'),
             small: true,
             control: openCheckButton(s.id, () => run.start(only: [s.id])),
           ),
         if (c != null && c.done && (c.status == CheckStatus.fail || c.status == CheckStatus.warn) && support != null)
           FieldRow(
-            title: 'Tell the author',
+            title: tr('Tell the author'),
             small: true,
-            control: OutlinedButton(onPressed: () => _report(s, c), child: const Text('Report a problem')),
+            control: OutlinedButton(onPressed: () => _report(s, c), child: Text(tr('Report a problem'))),
           ),
       ],
     );
@@ -200,12 +201,12 @@ class _Mark extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final (icon, color, label) = switch (status) {
-      null => (Icons.hourglass_empty, cs.outline, 'Running'),
-      CheckStatus.pass => (Icons.check_circle_outline, StatusColors.ok(context), 'Passed'),
-      CheckStatus.warn => (Icons.warning_amber_rounded, StatusColors.warn(context), 'Passed with remarks'),
-      CheckStatus.fail => (Icons.error_outline, cs.error, 'Failed'),
-      CheckStatus.blocked => (Icons.shield_outlined, cs.outline, 'Blocked by a browser check'),
-      CheckStatus.skipped => (Icons.remove, cs.outline, 'Skipped'),
+      null => (Icons.hourglass_empty, cs.outline, tr('Running')),
+      CheckStatus.pass => (Icons.check_circle_outline, StatusColors.ok(context), tr('Passed')),
+      CheckStatus.warn => (Icons.warning_amber_rounded, StatusColors.warn(context), tr('Passed with remarks')),
+      CheckStatus.fail => (Icons.error_outline, cs.error, tr('Failed')),
+      CheckStatus.blocked => (Icons.shield_outlined, cs.outline, tr('Blocked by a browser check')),
+      CheckStatus.skipped => (Icons.remove, cs.outline, tr('Skipped')),
     };
     return Tooltip(message: label, child: Icon(icon, color: color, size: 22));
   }
@@ -244,7 +245,7 @@ Future<void> _runRequest(Directory dir, File req) async {
   final problems = <String>[];
   // Installed sources were built before any proxy was set, so only tried files are recorded.
   final record = body is Map ? body['record'] : null;
-  if (record != null && files.isEmpty) problems.add('record: only files listed in the request can be recorded; checked without recording');
+  if (record != null && files.isEmpty) problems.add(tr('record: only files listed in the request can be recorded; checked without recording'));
   final rec = files.isEmpty ? null : _Recording.from(record, problems);
   final ext = app.extensions, check = ext.browserCheck, browse = ext.browserRun;
   if (rec != null) {
@@ -319,7 +320,7 @@ class _Recording {
     if (r is! Map) return null;
     final proxy = '${r['proxy'] ?? ''}', ca = '${r['ca'] ?? ''}';
     if (!RegExp(r'^(127\.0\.0\.1|localhost):\d{1,5}$').hasMatch(proxy) || !ca.contains('BEGIN CERTIFICATE')) {
-      problems.add('record: needs a proxy on 127.0.0.1 and its CA; checked without recording');
+      problems.add(tr('record: needs a proxy on 127.0.0.1 and its CA; checked without recording'));
       return null;
     }
     try {

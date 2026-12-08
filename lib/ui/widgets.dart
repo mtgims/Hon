@@ -6,15 +6,16 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/images.dart';
 import '../core/library.dart';
+import '../core/l10n.dart';
 import 'desktop.dart';
 import 'tokens.dart';
 
 String timeAgo(DateTime t) {
   final d = DateTime.now().difference(t);
-  if (d.inMinutes < 1) return 'just now';
-  if (d.inHours < 1) return '${d.inMinutes} min ago';
-  if (d.inDays < 1) return '${d.inHours} h ago';
-  return d.inDays == 1 ? 'yesterday' : '${d.inDays} days ago';
+  if (d.inMinutes < 1) return tr('just now');
+  if (d.inHours < 1) return tr('{n} min ago', {'n': d.inMinutes});
+  if (d.inDays < 1) return tr('{n} h ago', {'n': d.inHours});
+  return d.inDays == 1 ? tr('yesterday') : tr('{n} days ago', {'n': d.inDays});
 }
 
 /// Fetched through the app's own client (proxy, cookies, disk cache).
@@ -81,7 +82,7 @@ class BoxImage extends ImageProvider<BoxImageKey> {
         decode(buffer, getTargetSize: (w, h) {
           final sx = width / w, sy = height / h;
           final s = fit == BoxFit.cover ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
-          if (s >= 1) return const ui.TargetImageSize();
+          if (s >= 1) return ui.TargetImageSize();
           return ui.TargetImageSize(width: (w * s).ceil().clamp(1, w), height: (h * s).ceil().clamp(1, h));
         });
     // ignore: invalid_use_of_protected_member
@@ -128,7 +129,7 @@ class BoxImageKey {
 
 /// [undo] or [action] adds a button.
 void toast(BuildContext c, String m, {VoidCallback? undo, (String, VoidCallback)? action}) {
-  final a = undo != null ? ('Undo', undo) : action;
+  final a = undo != null ? (tr('Undo'), undo) : action;
   ScaffoldMessenger.of(c)
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(
@@ -141,11 +142,12 @@ void toast(BuildContext c, String m, {VoidCallback? undo, (String, VoidCallback)
 
 /// Centered text, two capsule buttons side by side.
 class IosAlert extends StatelessWidget {
-  final String title, ok, cancel;
+  final String title, ok;
+  final String? cancel;
   final Widget? content;
   final bool danger;
   final VoidCallback onOk;
-  const IosAlert({super.key, required this.title, this.content, required this.ok, this.cancel = 'Cancel', this.danger = false, required this.onOk});
+  const IosAlert({super.key, required this.title, this.content, required this.ok, this.cancel, this.danger = false, required this.onOk});
 
   @override
   Widget build(BuildContext context) {
@@ -162,26 +164,26 @@ class IosAlert extends StatelessWidget {
               const SizedBox(height: 6),
               DefaultTextStyle.merge(textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: p.muted), child: content!),
             ],
-            const SizedBox(height: 18),
+            SizedBox(height: 18),
             Row(children: [
               Expanded(
                 child: FilledButton(
                   style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    shape: const StadiumBorder(),
+                    minimumSize: Size.fromHeight(46),
+                    shape: StadiumBorder(),
                     backgroundColor: p.s.surfaceContainerHighest,
                     foregroundColor: p.s.onSurface,
                   ),
                   onPressed: () => Navigator.pop(context),
-                  child: Text(cancel, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  child: Text(cancel ?? tr('Cancel'), maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
               ),
-              const SizedBox(width: 10),
+              SizedBox(width: 10),
               Expanded(
                 child: FilledButton(
                   style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(46),
-                    shape: const StadiumBorder(),
+                    minimumSize: Size.fromHeight(46),
+                    shape: StadiumBorder(),
                     // iOS system red
                     backgroundColor: danger ? StatusColors.iosRed(context) : null,
                     foregroundColor: danger ? Colors.white : null,
@@ -199,7 +201,7 @@ class IosAlert extends StatelessWidget {
 }
 
 /// [ok] names what happens ("Delete", not "OK"); [cancel] changes when it would sound like [ok].
-Future<bool> confirm(BuildContext c, String title, String body, {required String ok, String cancel = 'Cancel', bool danger = false}) async =>
+Future<bool> confirm(BuildContext c, String title, String body, {required String ok, String? cancel, bool danger = false}) async =>
     await showDialog<bool>(
       animationStyle: Motion.popup,
       context: c,
@@ -209,7 +211,7 @@ Future<bool> confirm(BuildContext c, String title, String body, {required String
         title: Text(title),
         content: Text(body),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(cancel)),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(cancel ?? tr('Cancel'))),
           FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(ok)),
         ],
       ),
@@ -217,7 +219,8 @@ Future<bool> confirm(BuildContext c, String title, String body, {required String
     false;
 
 Future<String?> promptText(BuildContext c, String title,
-    {String initial = '', String help = '', int lines = 1, bool obscure = false, String ok = 'Save'}) {
+    {String initial = '', String help = '', int lines = 1, bool obscure = false, String? ok}) {
+  final save = ok ?? tr('Save');
   final t = TextEditingController(text: initial);
   Widget field(BuildContext c) => TextField(
         controller: t,
@@ -232,13 +235,13 @@ Future<String?> promptText(BuildContext c, String title,
     animationStyle: Motion.popup,
     context: c,
     builder: (c) => iosStyle(c)
-        ? IosAlert(title: title, content: field(c), ok: ok, onOk: () => Navigator.pop(c, t.text))
+        ? IosAlert(title: title, content: field(c), ok: save, onOk: () => Navigator.pop(c, t.text))
         : AlertDialog(
             title: Text(title),
             content: SizedBox(width: 480, child: field(c)),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-              FilledButton(onPressed: () => Navigator.pop(c, t.text), child: Text(ok)),
+              TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Cancel'))),
+              FilledButton(onPressed: () => Navigator.pop(c, t.text), child: Text(save)),
             ],
           ),
   );
@@ -287,7 +290,7 @@ Future<int?> pickColor(BuildContext context, int initial) {
                     }))),
           ]);
       return AlertDialog(
-        title: const Text('Pick a color'),
+        title: Text(tr('Pick a color')),
         content: SizedBox(
           width: 380,
           child: SingleChildScrollView(
@@ -306,12 +309,12 @@ Future<int?> pickColor(BuildContext context, int initial) {
                         decoration: BoxDecoration(color: Color(s), shape: BoxShape.circle, border: Border.all(color: Theme.of(context).colorScheme.outline))),
                   ),
               ]),
-              slider('Hue', hsv.hue, 360, (x) => hsv.withHue(x.clamp(0, 359.9))),
-              slider('Saturation', hsv.saturation, 1, hsv.withSaturation),
-              slider('Brightness', hsv.value, 1, hsv.withValue),
+              slider(tr('Hue'), hsv.hue, 360, (x) => hsv.withHue(x.clamp(0, 359.9))),
+              slider(tr('Saturation'), hsv.saturation, 1, hsv.withSaturation),
+              slider(tr('Brightness'), hsv.value, 1, hsv.withValue),
               TextField(
                 controller: hex,
-                decoration: const InputDecoration(prefixText: '#', labelText: 'Hex'),
+                decoration: InputDecoration(prefixText: '#', labelText: tr('Hex')),
                 onChanged: (v) {
                   final n = v.length == 6 ? int.tryParse(v, radix: 16) : null;
                   if (n != null) set(() => hsv = HSVColor.fromColor(Color(n | 0xFF000000)));
@@ -321,8 +324,8 @@ Future<int?> pickColor(BuildContext context, int initial) {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, value()), child: const Text('Use color')),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(c, value()), child: Text(tr('Use color'))),
         ],
       );
     }),

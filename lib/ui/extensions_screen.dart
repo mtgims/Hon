@@ -11,6 +11,7 @@ import '../core/app.dart';
 import '../core/links.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
+import '../core/l10n.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
 import '../extensions/protocol.dart';
@@ -28,7 +29,7 @@ import 'widgets.dart';
 /// Asks for a repo's link, or takes [url] from an "Add to Hon" link, shows what it holds and
 /// adds it once confirmed, then opens its page. A repo already added just opens.
 Future<void> addRepo(BuildContext context, [String? url]) async {
-  url ??= await promptText(context, 'Add a repo', ok: 'Continue');
+  url ??= await promptText(context, tr('Add a repo'), ok: tr('Continue'));
   if (url == null || url.trim().isEmpty || !context.mounted) return;
   final ext = app.extensions;
   final repo = await ext.preview(url);
@@ -37,9 +38,9 @@ Future<void> addRepo(BuildContext context, [String? url]) async {
     final n = repo.extensions.length;
     final ok = await confirm(
       context,
-      'Add ${repo.name}?',
-      '$n extension${n == 1 ? '' : 's'}. ${repo.signed ? 'Signed, key ${repo.keys.map(keyFingerprint).join(', ')}' : 'Not signed'}',
-      ok: 'Add',
+      tr('Add {name}?', {'name': repo.name}),
+      '${plural(n, '1 extension.', '{n} extensions.')} ${repo.signed ? tr('Signed, key {key}', {'key': repo.keys.map(keyFingerprint).join(', ')}) : tr('Not signed')}',
+      ok: tr('Add'),
     );
     if (!ok || !context.mounted) return;
     ext.addRepo(repo);
@@ -50,13 +51,13 @@ Future<void> addRepo(BuildContext context, [String? url]) async {
 /// A `hon://` link opened from outside (lib/core/links.dart).
 Future<void> openLink(BuildContext context, String link) async {
   final repo = repoFromLink(link);
-  if (repo == null) return toast(context, "Hon can't open this link");
+  if (repo == null) return toast(context, tr("Hon can't open this link"));
   try {
     await addRepo(context, repo.toString());
   } on RepoException catch (e) {
     if (context.mounted) toast(context, e.message);
   } on Exception catch (e) {
-    if (context.mounted) toast(context, "Couldn't open the repo: ${'$e'.replaceFirst('Exception: ', '')}");
+    if (context.mounted) toast(context, tr("Couldn't open the repo: {error}", {'error': '$e'.replaceFirst('Exception: ', '')}));
   }
 }
 
@@ -65,7 +66,7 @@ class ExtensionsScreen extends StatelessWidget {
   const ExtensionsScreen({super.key});
   @override
   Widget build(BuildContext context) => Pane(
-        title: 'Extensions',
+        title: tr('Extensions'),
         body: SingleChildScrollView(
           padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 28 : 16)),
           child: Align(
@@ -130,29 +131,29 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         // refuse what isn't an extension when reading it.
         final f = await openFile(acceptedTypeGroups: [
           Platform.isAndroid
-              ? const XTypeGroup(label: 'Hon extensions')
-              : const XTypeGroup(
-                  label: 'Hon extensions',
+              ? XTypeGroup(label: tr('Hon extensions'))
+              : XTypeGroup(
+                  label: tr('Hon extensions'),
                   extensions: ['js', 'honx'],
                   uniformTypeIdentifiers: ['com.netscape.javascript-source', 'public.zip-archive', 'public.data']),
         ]);
         if (f == null) return;
         final id = await ext.installFile(await f.readAsBytes());
-        if (mounted) toast(context, 'Installed ${ext.installed[id]?.manifest['name'] ?? id}');
+        if (mounted) toast(context, tr('Installed {name}', {'name': ext.installed[id]?.manifest['name'] ?? id}));
       });
 
   Future<void> _loadDev() => _guard(() async {
-        final src = await promptText(context, 'Load for development', ok: 'Load',
-            help: 'A file, folder or link. Reloads when it changes');
+        final src = await promptText(context, tr('Load for development'), ok: tr('Load'),
+            help: tr('A file, folder or link. Reloads when it changes'));
         if (src == null || src.trim().isEmpty) return;
         final id = await ext.loadDev(src.trim());
-        if (mounted) toast(context, 'Loaded ${ext.installed[id]?.manifest['name'] ?? id}');
+        if (mounted) toast(context, tr('Loaded {name}', {'name': ext.installed[id]?.manifest['name'] ?? id}));
       });
 
   List<MenuAct> _addMenu() => [
-        MenuAct('Add a repo…', _addRepo, icon: Icons.add_link),
-        MenuAct('Install from a file…', _installFile, icon: Icons.file_open_outlined),
-        MenuAct('Load for development…', _loadDev, icon: Icons.code),
+        MenuAct(tr('Add a repo…'), _addRepo, icon: Icons.add_link),
+        MenuAct(tr('Install from a file…'), _installFile, icon: Icons.file_open_outlined),
+        MenuAct(tr('Load for development…'), _loadDev, icon: Icons.code),
       ];
 
   /// Uninstall them all, or all in one language.
@@ -165,11 +166,11 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
     }
     final langs = by.keys.toList()..sort((a, b) => languageName(a).compareTo(languageName(b)));
     return [
-      for (final r in ext.repos) MenuAct('Install more from ${r.name}', () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))), icon: Icons.inventory_2_outlined),
+      for (final r in ext.repos) MenuAct(tr('Install more from {name}', {'name': r.name}), () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))), icon: Icons.inventory_2_outlined),
       if (ext.repos.isNotEmpty) const MenuAct.divider(),
-      MenuAct('Uninstall all ${list.length}…', () => uninstallMany(context, [for (final i in list) i.id]), icon: Icons.delete_outline, danger: true),
+      MenuAct(tr('Uninstall all {n}…', {'n': list.length}), () => uninstallMany(context, [for (final i in list) i.id]), icon: Icons.delete_outline, danger: true),
       if (langs.length > 1) ...[
-        const MenuAct.header('Uninstall all in'),
+        MenuAct.header(tr('Uninstall all in')),
         for (final l in langs) MenuAct('${languageName(l)} (${by[l]!.length})…', () => uninstallMany(context, by[l]!), danger: true),
       ],
     ];
@@ -184,28 +185,28 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
           final pending = {for (final u in ext.pending) u.installed.id: u};
           final problems = [
             for (final e in ext.checkFailed.entries) '${e.key}: ${e.value}',
-            for (final e in ext.updateFailed.entries) "Couldn't update ${e.key}: ${e.value}",
+            for (final e in ext.updateFailed.entries) tr("Couldn't update {name}: {error}", {'name': e.key, 'error': e.value}),
           ];
           final last = ext.lastChecked;
           final updatesSection = Section(
-            title: 'Updates',
+            title: tr('Updates', const {}, 'extensions'),
             children: [
               FieldRow(
                 title: ext.checking
-                    ? 'Checking the repos…'
+                    ? tr('Checking the repos…')
                     : pending.isNotEmpty
-                        ? '${pending.length} update${pending.length == 1 ? '' : 's'}'
+                        ? plural(pending.length, '1 update', '{n} updates')
                         : last == null
-                            ? 'Not checked yet'
-                            : 'Up to date',
-                help: last == null || ext.repos.isEmpty ? '' : 'Checked ${timeAgo(last)}',
+                            ? tr('Not checked yet')
+                            : tr('Up to date'),
+                help: last == null || ext.repos.isEmpty ? '' : tr('Checked {when}', {'when': timeAgo(last)}),
                 // A big app size leaves no room for the title beside the button.
                 small: MediaQuery.sizeOf(context).width >= 360,
                 control: ext.checking
                     ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
                     : pending.isNotEmpty
-                        ? FilledButton(onPressed: updating.isEmpty ? _updateAll : null, child: const Text('Update all'))
-                        : OutlinedButton(onPressed: ext.repos.isEmpty ? null : () => ext.checkUpdates(manual: true), child: const Text('Check now')),
+                        ? FilledButton(onPressed: updating.isEmpty ? _updateAll : null, child: Text(tr('Update all')))
+                        : OutlinedButton(onPressed: ext.repos.isEmpty ? null : () => ext.checkUpdates(manual: true), child: Text(tr('Check now'))),
               ),
               if (problems.isNotEmpty)
                 Padding(
@@ -218,52 +219,52 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (pending.isNotEmpty) updatesSection,
             Section(
-              title: 'Installed',
+              title: tr('Installed'),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                MenuButton(Icons.add, 'Add extensions', _addMenu, label: 'Add'),
-                if (list.length > 1) MenuButton(Icons.more_horiz, 'More', () => _manyMenu(list)),
+                MenuButton(Icons.add, tr('Add extensions'), _addMenu, label: tr('Add')),
+                if (list.length > 1) MenuButton(Icons.more_horiz, tr('More'), () => _manyMenu(list)),
               ]),
               children: [
                 if (list.isEmpty)
                   FieldRow(
-                    title: 'No extensions yet',
-                    control: FilledButton(onPressed: _addRepo, child: const Text('Add a repo…')),
+                    title: tr('No extensions yet'),
+                    control: FilledButton(onPressed: _addRepo, child: Text(tr('Add a repo…'))),
                   ),
                 for (final i in list)
                   FieldRow(
                     leading: ExtensionIcon(i.manifest, size: 40),
                     title: _name(i),
-                    help: [_summary(i), if (pending[i.id] case final u?) 'Version ${u.entry.version} is out'].join(' · '),
+                    help: [_summary(i), if (pending[i.id] case final u?) tr('Version {version} is out', {'version': u.entry.version})].join(' · '),
                     small: true,
                     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(i.id))),
                     control: switch (pending[i.id]) {
                       _ when updating.contains(i.id) => const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
-                      final u? => FilledButton.tonal(onPressed: () => _update(u), child: const Text('Update')),
+                      final u? => FilledButton.tonal(onPressed: () => _update(u), child: Text(tr('Update'))),
                       null => const Icon(Icons.chevron_right),
                     },
                   ),
                 if (list.isNotEmpty)
                   FieldRow(
-                    title: 'Check all',
+                    title: tr('Check all'),
                     small: true,
                     control: OutlinedButton(
                         onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CheckupScreen())),
-                        child: const Text('Check')),
+                        child: Text(tr('Check'))),
                   ),
               ],
             ),
             if (pending.isEmpty) updatesSection,
             Section(
-              title: 'Repos',
-              trailing: TextButton.icon(onPressed: _addRepo, icon: const Icon(Icons.add_link, size: 18), label: const Text('Add')),
+              title: tr('Repos'),
+              trailing: TextButton.icon(onPressed: _addRepo, icon: const Icon(Icons.add_link, size: 18), label: Text(tr('Add'))),
               children: [
-                if (ext.repos.isEmpty) const FieldRow(title: 'No repos', control: SizedBox()),
+                if (ext.repos.isEmpty) FieldRow(title: tr('No repos'), control: SizedBox()),
                 for (final r in ext.repos)
                   if ([for (final i in list) if (i.repo == r.url) i] case final from)
                     FieldRow(
                       leading: RepoIcons([for (final i in from) i.manifest]),
                       title: r.name,
-                      help: [repoPlace(r.url), from.isEmpty ? 'Nothing installed' : '${from.length} installed'].join(' · '),
+                      help: [repoPlace(r.url), from.isEmpty ? tr('Nothing installed') : '${from.length} installed'].join(' · '),
                       small: true,
                       onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))),
                       control: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -291,18 +292,18 @@ class ExtensionUpdateNotices {
   void call() {
     final ext = app.extensions;
     String? message;
-    var label = 'See';
+    var label = tr('See');
     VoidCallback action = openExtensions;
     if (ext.justUpdated.isNotEmpty) {
       final names = ext.justUpdated;
       ext.justUpdated = [];
-      message = 'Updated ${names.length <= 3 ? _and(names) : '${names.length} extensions'}';
+      message = names.length <= 3 ? tr('Updated {names}', {'names': _and(names)}) : plural(names.length, 'Updated 1 extension', 'Updated {n} extensions');
     } else if (ext.updateMode == 'notify' && !ext.checking) {
       final p = ext.pending;
       final key = [for (final u in p) '${u.installed.id}@${u.entry.version}'].join(',');
       if (p.isEmpty || !_told.add(key)) return;
-      message = p.length == 1 ? '${p.single.entry.name} ${p.single.entry.version} is out' : '${p.length} extension updates';
-      label = p.length == 1 ? 'Update' : 'Update all';
+      message = p.length == 1 ? tr('{name} {version} is out', {'name': p.single.entry.name, 'version': p.single.entry.version}) : plural(p.length, '1 extension update', '{n} extension updates');
+      label = p.length == 1 ? tr('Update') : tr('Update all');
       action = ext.updateAll;
     }
     final c = context();
@@ -319,15 +320,15 @@ class ExtensionUpdateNotices {
 }
 
 String _and(List<String> names) =>
-    names.length == 1 ? names.single : '${names.take(names.length - 1).join(', ')} and ${names.last}';
+    names.length == 1 ? names.single : tr('{list} and {last}', {'list': names.take(names.length - 1).join(', '), 'last': names.last});
 
 String _name(Installed i) => '${i.manifest['name'] ?? i.id}';
 
 String _from(Installed i) => i.dev != null
-    ? 'Development: ${i.dev}'
+    ? tr('Development: {path}', {'path': i.dev})
     : i.repo != null
         ? 'From ${app.extensions.repos.where((r) => r.url == i.repo).firstOrNull?.name ?? i.repo}'
-        : 'Installed from a file';
+        : tr('Installed from a file');
 
 /// The site, the version, and anything wrong.
 String _summary(Installed i) {
@@ -336,9 +337,9 @@ String _summary(Installed i) {
     ?siteOf(i.manifest)?.host,
     i.version,
     if (err != null)
-      'Not working: $err'
+      tr('Not working: {error}', {'error': err})
     else if (src is ExtensionSource && (src.ext.loginCookies.isNotEmpty || src.ext.loginSecrets.isNotEmpty))
-      src.signedIn ? 'Signed in' : 'Not signed in',
+      src.signedIn ? tr('Signed in') : tr('Not signed in'),
   ].join(' · ');
 }
 
@@ -366,7 +367,7 @@ class _Header extends StatelessWidget {
                 Text(_name(i), style: (narrow ? text.titleLarge : text.headlineSmall)?.copyWith(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 2),
                 Text(
-                  [?site?.host, 'Version ${i.version}', _from(i), if (inLibrary > 0) '$inLibrary in your library'].join(' · '),
+                  [?site?.host, tr('Version {version}', {'version': i.version}), _from(i), if (inLibrary > 0) tr('{n} in your library', {'n': inLibrary})].join(' · '),
                   style: text.bodyMedium?.copyWith(color: p.muted),
                 ),
               ]),
@@ -378,7 +379,7 @@ class _Header extends StatelessWidget {
           ],
           if (err != null) ...[
             const SizedBox(height: 10),
-            Text('Not working: $err', style: text.bodyMedium?.copyWith(color: p.s.error)),
+            Text(tr('Not working: {error}', {'error': err}), style: text.bodyMedium?.copyWith(color: p.s.error)),
           ],
           const SizedBox(height: 16),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -393,19 +394,19 @@ class _Header extends StatelessWidget {
                     }
                   },
                   icon: const Icon(Icons.system_update_alt, size: 18),
-                  label: Text('Update to ${u.entry.version}'),
+                  label: Text(tr('Update to {version}', {'version': u.entry.version})),
                 ),
             if (running != null && err == null)
               FilledButton.icon(
                 onPressed: () => searchFor(FeedTab('', i.id, SearchQuery())),
                 icon: const Icon(Icons.search, size: 18),
-                label: Text('Search ${_name(i)}'),
+                label: Text(tr('Search {site}', {'site': _name(i)})),
               ),
             if (site != null)
               OutlinedButton.icon(
                 onPressed: () => launchUrl(site, mode: LaunchMode.externalApplication),
                 icon: const Icon(Icons.open_in_new, size: 18),
-                label: const Text('Open site'),
+                label: Text(tr('Open site')),
               ),
           ]),
         ]);
@@ -418,7 +419,7 @@ class _Header extends StatelessWidget {
 String repoPlace(String url) {
   final u = Uri.tryParse(url);
   if (u == null) return url;
-  if (u.scheme == 'file') return 'On this device';
+  if (u.scheme == 'file') return tr('On this device');
   final s = u.pathSegments.where((p) => p.isNotEmpty).toList();
   if (u.host == 'raw.githubusercontent.com' && s.length >= 2) return 'github.com/${s[0]}/${s[1]}';
   if (const {'github.com', 'gitlab.com', 'codeberg.org'}.contains(u.host) && s.length >= 2) return '${u.host}/${s[0]}/${s[1]}';
@@ -456,9 +457,9 @@ class _Trust extends StatelessWidget {
   const _Trust({required this.signed});
   @override
   Widget build(BuildContext context) => Tooltip(
-        message: signed ? 'Signed' : 'Not signed',
+        message: signed ? tr('Signed') : tr('Not signed'),
         child: Icon(signed ? Icons.verified_user_outlined : Icons.gpp_maybe_outlined,
-            size: 20, color: signed ? StatusColors.ok(context) : StatusColors.warn(context), semanticLabel: signed ? 'Signed' : 'Not signed'),
+            size: 20, color: signed ? StatusColors.ok(context) : StatusColors.warn(context), semanticLabel: signed ? tr('Signed') : tr('Not signed')),
       );
 }
 
@@ -487,7 +488,7 @@ class _RepoHeader extends StatelessWidget {
                 Text(r.name, style: (narrow ? text.titleLarge : text.headlineSmall)?.copyWith(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 2),
                 Text(
-                  [repoPlace(url), '$n extension${n == 1 ? '' : 's'}', if (have > 0) '$have installed'].join(' · '),
+                  [repoPlace(url), plural(n, '1 extension', '{n} extensions'), if (have > 0) tr('{n} installed', {'n': have})].join(' · '),
                   style: text.bodyMedium?.copyWith(color: p.muted),
                 ),
               ]),
@@ -500,10 +501,10 @@ class _RepoHeader extends StatelessWidget {
             Expanded(
               child: r.signed
                   ? Text.rich(TextSpan(children: [
-                      TextSpan(text: 'Signed', style: TextStyle(color: trustColor, fontWeight: FontWeight.w600)),
-                      TextSpan(text: ' · key ${r.keys.map(keyFingerprint).join(', ')}', style: TextStyle(color: p.muted)),
+                      TextSpan(text: tr('Signed'), style: TextStyle(color: trustColor, fontWeight: FontWeight.w600)),
+                      TextSpan(text: ' · ${tr('key {key}', {'key': r.keys.map(keyFingerprint).join(', ')})}', style: TextStyle(color: p.muted)),
                     ]), style: text.bodyMedium)
-                  : Text('Not signed: whoever runs the site that hosts it can change the code you run',
+                  : Text(tr('Not signed: whoever runs the site that hosts it can change the code you run'),
                       style: text.bodyMedium?.copyWith(color: trustColor)),
             ),
           ]),
@@ -512,24 +513,24 @@ class _RepoHeader extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: url));
-                if (context.mounted) toast(context, 'Link copied');
+                if (context.mounted) toast(context, tr('Link copied'));
               },
               icon: const Icon(Icons.link, size: 18),
-              label: const Text('Copy link'),
+              label: Text(tr('Copy link')),
             ),
             if (added != null)
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                 onPressed: () async {
-                  if (!await confirm(context, 'Remove ${added.name}?', 'Extensions installed from it stay, but won’t get updates.',
-                      ok: 'Remove', danger: true)) {
+                  if (!await confirm(context, tr('Remove {name}?', {'name': added.name}), tr('Extensions installed from it stay, but won’t get updates.'),
+                      ok: tr('Remove'), danger: true)) {
                     return;
                   }
                   ext.removeRepo(added.url);
                   if (context.mounted) Navigator.of(context).maybePop();
                 },
                 icon: const Icon(Icons.delete_outline, size: 18),
-                label: const Text('Remove repo…'),
+                label: Text(tr('Remove repo…')),
               ),
           ]),
         ]);
@@ -559,19 +560,19 @@ Future<void> uninstallMany(BuildContext context, List<String> ids) async {
   final one = names.length == 1;
   if (!await confirm(
       context,
-      one ? 'Uninstall ${names.single}?' : 'Uninstall ${names.length} extensions?',
-      '${one ? '' : '${_and(names)}.\n\n'}Their sign-ins, passwords and saved data go too. Downloaded galleries stay.',
-      ok: 'Uninstall',
+      one ? tr('Uninstall {name}?', {'name': names.single}) : tr('Uninstall {n} extensions?', {'n': names.length}),
+      '${one ? '' : '${_and(names)}.\n\n'}${tr('Their sign-ins, passwords and saved data go too. Downloaded galleries stay.')}',
+      ok: tr('Uninstall'),
       danger: true)) {
     return;
   }
   for (final id in ids) {
     await ext.uninstall(id);
   }
-  if (context.mounted) toast(context, one ? 'Uninstalled ${names.single}' : 'Uninstalled ${names.length} extensions');
+  if (context.mounted) toast(context, one ? tr('Uninstalled {name}', {'name': names.single}) : tr('Uninstalled {n} extensions', {'n': names.length}));
 }
 
-const _shows = {'all': 'All', 'installed': 'Installed', 'missing': 'Not installed', 'updates': 'Updates'};
+Map<String, String> get _shows => {'all': tr('All', const {}, 'extensions'), 'installed': tr('Installed'), 'missing': tr('Not installed'), 'updates': tr('Updates', const {}, 'extensions')};
 
 class _RepoPageState extends State<RepoPage> {
   late Future<Repo> repo = app.extensions.preview(widget.url);
@@ -613,7 +614,7 @@ class _RepoPageState extends State<RepoPage> {
     }
     if (!mounted) return;
     setState(() => bulk = null);
-    toast(context, ok == list.length ? 'Installed $ok' : 'Installed $ok of ${list.length}');
+    toast(context, ok == list.length ? plural(ok, 'Installed 1', 'Installed {n}') : tr('Installed {done} of {n}', {'done': ok, 'n': list.length}));
   }
 
   bool _shown(RepoEntry e) {
@@ -634,9 +635,9 @@ class _RepoPageState extends State<RepoPage> {
         builder: (context, snap) {
           final r = snap.data, desk = isDesktop(context);
           return Pane(
-            title: r?.name ?? 'Repo',
+            title: r?.name ?? tr('Repo'),
             onBack: () => Navigator.of(context).maybePop(),
-            actions: [BarAction(Icons.refresh, 'Reload', () => setState(() => repo = app.extensions.preview(widget.url)))],
+            actions: [BarAction(Icons.refresh, tr('Reload'), () => setState(() => repo = app.extensions.preview(widget.url)))],
             body: r == null
                 ? Center(
                     child: snap.hasError
@@ -653,9 +654,9 @@ class _RepoPageState extends State<RepoPage> {
                         Section(
                           children: [
                             if (r.extensions.isEmpty)
-                              const FieldRow(title: 'This repo is empty', control: SizedBox())
+                              FieldRow(title: tr('This repo is empty'), control: SizedBox())
                             else if (shown.isEmpty)
-                              const FieldRow(title: 'None match', control: SizedBox()),
+                              FieldRow(title: tr('None match'), control: SizedBox()),
                             for (final e in shown) _entry(r, e),
                           ],
                         ),
@@ -687,12 +688,12 @@ class _RepoPageState extends State<RepoPage> {
           Builder(
             builder: (b) => TextButton.icon(
               icon: const Icon(Icons.translate, size: 18),
-              label: Text(lang == '' ? 'All languages' : lang == '-' ? 'No language given' : languageName(lang)),
+              label: Text(lang == '' ? tr('All languages') : lang == '-' ? tr('No language given') : languageName(lang)),
               onPressed: () => showActions(b, [
-                MenuAct.header('Show extensions in'),
-                MenuAct('All languages (${r.extensions.length})', () => setState(() => lang = ''), checked: lang == ''),
+                MenuAct.header(tr('Show extensions in')),
+                MenuAct(tr('All languages ({n})', {'n': r.extensions.length}), () => setState(() => lang = ''), checked: lang == ''),
                 for (final l in langs) MenuAct('${languageName(l)} (${count[l]})', () => setState(() => lang = l), checked: lang == l),
-                if (none > 0) MenuAct('No language given ($none)', () => setState(() => lang = '-'), checked: lang == '-'),
+                if (none > 0) MenuAct(tr('No language given ({n})', {'n': none}), () => setState(() => lang = '-'), checked: lang == '-'),
               ]),
             ),
           ),
@@ -701,7 +702,7 @@ class _RepoPageState extends State<RepoPage> {
             icon: const Icon(Icons.filter_list, size: 18),
             label: Text(_shows[show]!),
             onPressed: () => showActions(b, [
-              MenuAct.header('Show'),
+              MenuAct.header(tr('Show')),
               for (final MapEntry(:key, :value) in _shows.entries) MenuAct(value, () => setState(() => show = key), checked: show == key),
             ]),
           ),
@@ -726,28 +727,28 @@ class _RepoPageState extends State<RepoPage> {
           ? Row(children: [
               const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
               const SizedBox(width: 12),
-              Expanded(child: Text(stop ? 'Stopping after this one…' : 'Installing ${b.done + 1} of ${b.of}…')),
-              TextButton(onPressed: stop ? null : () => setState(() => stop = true), child: const Text('Stop')),
+              Expanded(child: Text(stop ? tr('Stopping after this one…') : tr('Installing {at} of {n}…', {'at': b.done + 1, 'n': b.of}))),
+              TextButton(onPressed: stop ? null : () => setState(() => stop = true), child: Text(tr('Stop'))),
             ])
           : Wrap(spacing: 8, runSpacing: 8, children: [
               if (missing.isNotEmpty)
                 FilledButton.icon(
                   onPressed: busy.isEmpty ? () => _installAll(r, missing) : null,
                   icon: const Icon(Icons.download_outlined, size: 18),
-                  label: Text(missing.length == shown.length ? 'Install all ${missing.length}' : 'Install ${missing.length} more'),
+                  label: Text(missing.length == shown.length ? tr('Install all {n}', {'n': missing.length}) : tr('Install {n} more', {'n': missing.length})),
                 ),
               if (newer.isNotEmpty)
                 OutlinedButton.icon(
                   onPressed: busy.isEmpty ? () => _installAll(r, newer) : null,
                   icon: const Icon(Icons.system_update_alt, size: 18),
-                  label: Text('Update ${newer.length}'),
+                  label: Text(tr('Update {n}', {'n': newer.length})),
                 ),
               if (have.isNotEmpty)
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                   onPressed: busy.isEmpty ? () => uninstallMany(context, have) : null,
                   icon: const Icon(Icons.delete_outline, size: 18),
-                  label: Text(have.length == 1 ? 'Uninstall 1…' : 'Uninstall ${have.length}…'),
+                  label: Text(plural(have.length, 'Uninstall 1…', 'Uninstall {n}…')),
                 ),
             ]),
     );
@@ -762,8 +763,8 @@ class _RepoPageState extends State<RepoPage> {
       leading: ExtensionIcon({'id': e.id, 'name': e.name, ...e.entry}, size: 40),
       help: [
         e.version,
-        if (have != null) newer ? '${have.version} installed' : 'Installed',
-        if (langs.isNotEmpty) langs.length == 1 ? languageName(langs.single) : '${langs.length} languages',
+        if (have != null) newer ? tr('{version} installed', {'version': have.version}) : tr('Installed', const {}, 'one'),
+        if (langs.isNotEmpty) langs.length == 1 ? languageName(langs.single) : tr('{n} languages', {'n': langs.length}),
         ?e.description,
       ].join(' · '),
       helpLines: 2,
@@ -772,9 +773,9 @@ class _RepoPageState extends State<RepoPage> {
       control: busy.contains(e.id)
           ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
           : have == null
-              ? FilledButton.tonal(onPressed: bulk == null ? () => _install(r, e) : null, child: const Text('Install'))
+              ? FilledButton.tonal(onPressed: bulk == null ? () => _install(r, e) : null, child: Text(tr('Install')))
               : newer
-                  ? FilledButton.tonal(onPressed: bulk == null ? () => _install(r, e) : null, child: const Text('Update'))
+                  ? FilledButton.tonal(onPressed: bulk == null ? () => _install(r, e) : null, child: Text(tr('Update')))
                   : const Icon(Icons.chevron_right),
     );
   }
@@ -806,7 +807,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
           final i = ext.installed[widget.id];
           final desk = isDesktop(context);
           if (i == null) {
-            return Pane(title: 'Extension', onBack: () => Navigator.of(context).maybePop(), body: const EmptyState(Icons.extension_off_outlined, 'Not installed'));
+            return Pane(title: tr('Extension'), onBack: () => Navigator.of(context).maybePop(), body: EmptyState(Icons.extension_off_outlined, tr('Not installed')));
           }
           final src = app.sources[i.id];
           final running = src is ExtensionSource ? src : null;
@@ -818,18 +819,18 @@ class _ExtensionPageState extends State<ExtensionPage> {
               _Header(i, running, inLibrary: inLibrary),
               if (running != null && (running.ext.loginCookies.isNotEmpty || running.ext.loginSecrets.isNotEmpty)) _account(i, running),
               if (running != null && (i.manifest['browserCheck'] == true || running.ext.agents.isNotEmpty)) _browserCheck(running),
-              if (_settings(i).isNotEmpty) Section(title: 'Settings', children: [for (final s in _settings(i)) _setting(i, s)]),
-              Section(title: 'Search', children: [
+              if (_settings(i).isNotEmpty) Section(title: tr('Settings'), children: [for (final s in _settings(i)) _setting(i, s)]),
+              Section(title: tr('Search'), children: [
                 FieldRow(
-                  title: 'Always add to searches',
+                  title: tr('Always add to searches'),
                   wide: true,
                   control: _TextSetting(key: ValueKey('append${i.id}'), value: i.append, onSave: (v) => ext.setAppend(i.id, v)),
                 ),
               ]),
               if (running != null && running.filters.isNotEmpty)
                 Section(
-                  title: 'Default filters',
-                  trailing: i.filters.isEmpty ? null : TextButton(onPressed: () => ext.resetDefaultFilters(i.id), child: const Text('Reset')),
+                  title: tr('Default filters'),
+                  trailing: i.filters.isEmpty ? null : TextButton(onPressed: () => ext.resetDefaultFilters(i.id), child: Text(tr('Reset'))),
                   children: [for (final f in running.filters) _filterDefault(i, f)],
                 ),
               if (running != null) _tests(running),
@@ -837,22 +838,22 @@ class _ExtensionPageState extends State<ExtensionPage> {
               Section(children: [
                 if (i.dev != null)
                   FieldRow(
-                    title: 'Reloads from ${i.dev}',
-                    control: OutlinedButton(onPressed: () => ext.stopDev(i.id), child: const Text('Stop')),
+                    title: tr('Reloads from {path}', {'path': i.dev}),
+                    control: OutlinedButton(onPressed: () => ext.stopDev(i.id), child: Text(tr('Stop'))),
                   ),
                 FieldRow(
-                  title: 'Uninstall',
+                  title: tr('Uninstall'),
                   control: OutlinedButton(
                     style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                     onPressed: () async {
-                      if (!await confirm(context, 'Uninstall ${_name(i)}?', 'Its sign-in, passwords and saved data go too. Downloaded galleries stay.',
-                          ok: 'Uninstall', danger: true)) {
+                      if (!await confirm(context, tr('Uninstall {name}?', {'name': _name(i)}), tr('Its sign-in, passwords and saved data go too. Downloaded galleries stay.'),
+                          ok: tr('Uninstall'), danger: true)) {
                         return;
                       }
                       await ext.uninstall(i.id);
                       if (context.mounted) Navigator.of(context).maybePop();
                     },
-                    child: const Text('Uninstall…'),
+                    child: Text(tr('Uninstall…')),
                   ),
                 ),
               ]),
@@ -865,13 +866,13 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final reach = Extension.reachOf(i.manifest), secret = Extension.hostsOf(i.manifest).toSet();
     final signs = i.manifest['login'] != null || Extension.secretKeysOf(i.manifest).isNotEmpty;
     return Section(
-      title: 'Connects to',
+      title: tr('Connects to'),
       children: [
-        if (reach.isEmpty) const FieldRow(title: 'Nothing', control: SizedBox()),
+        if (reach.isEmpty) FieldRow(title: tr('Nothing'), control: SizedBox()),
         for (final h in reach)
           FieldRow(
             title: h,
-            help: signs && secret.contains(h) ? 'Gets your sign-in' : '',
+            help: signs && secret.contains(h) ? tr('Gets your sign-in') : '',
             control: const SizedBox(),
           ),
       ],
@@ -883,36 +884,36 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final page = ((i.manifest['login'] as Map?)?['url']) as String?;
     final inApp = webLoginAvailable && page != null;
     Widget signIn({bool filled = false}) => filled
-        ? FilledButton(onPressed: () => _webSignIn(src, page!), child: const Text('Sign in…'))
-        : OutlinedButton(onPressed: () => _webSignIn(src, page!), child: const Text('Sign in…'));
-    final paste = OutlinedButton(onPressed: () => _pasteCookies(src), child: const Text('Paste cookies…'));
-    return Section(title: 'Account', children: [
+        ? FilledButton(onPressed: () => _webSignIn(src, page!), child: Text(tr('Sign in…')))
+        : OutlinedButton(onPressed: () => _webSignIn(src, page!), child: Text(tr('Sign in…')));
+    final paste = OutlinedButton(onPressed: () => _pasteCookies(src), child: Text(tr('Paste cookies…')));
+    return Section(title: tr('Account'), children: [
       FieldRow(
-        title: src.signedIn ? 'Signed in' : 'Not signed in',
+        title: src.signedIn ? tr('Signed in') : tr('Not signed in'),
         control: src.signedIn
             ? OutlinedButton(
                 onPressed: () async {
-                  if (await confirm(context, 'Sign out of ${src.name}?', 'Hon forgets its cookies for this site.', ok: 'Sign out')) {
+                  if (await confirm(context, tr('Sign out of {site}?', {'site': src.name}), tr('Hon forgets its cookies for this site.'), ok: tr('Sign out'))) {
                     src.ext.clearCookies();
                   }
                 },
-                child: const Text('Sign out'))
+                child: Text(tr('Sign out')))
             : inApp
                 ? signIn(filled: true)
-                : FilledButton(onPressed: () => _pasteCookies(src), child: const Text('Paste cookies…')),
+                : FilledButton(onPressed: () => _pasteCookies(src), child: Text(tr('Paste cookies…'))),
       ),
       if (src.signedIn)
         FieldRow(
-          title: 'Sign in again',
+          title: tr('Sign in again'),
           control: Wrap(spacing: 8, runSpacing: 8, children: [if (inApp) signIn(), paste]),
         )
       else if (inApp)
-        FieldRow(title: 'Paste cookies instead', control: paste),
+        FieldRow(title: tr('Paste cookies instead'), control: paste),
       if (page != null)
         FieldRow(
-          title: 'Sign-in page',
+          title: tr('Sign-in page'),
           control: OutlinedButton(
-              onPressed: () => launchUrl(Uri.parse(page), mode: LaunchMode.externalApplication), child: const Text('Open in browser')),
+              onPressed: () => launchUrl(Uri.parse(page), mode: LaunchMode.externalApplication), child: Text(tr('Open in browser'))),
         ),
     ]);
   }
@@ -923,20 +924,20 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final labels = [
       for (final k in keys) '${_settings(i).where((s) => s['key'] == k).firstOrNull?['label'] ?? k}',
     ].join(', ');
-    return Section(title: 'Account', children: [
+    return Section(title: tr('Account'), children: [
       FieldRow(
-        title: src.signedIn ? 'Signed in' : 'Not signed in',
-        help: src.signedIn ? '' : 'Set your $labels below',
+        title: src.signedIn ? tr('Signed in') : tr('Not signed in'),
+        help: src.signedIn ? '' : tr('Set your {fields} below', {'fields': labels}),
         control: src.signedIn
             ? OutlinedButton(
                 onPressed: () async {
-                  if (await confirm(context, 'Sign out of ${src.name}?', 'Hon forgets your $labels.', ok: 'Sign out')) {
+                  if (await confirm(context, tr('Sign out of {site}?', {'site': src.name}), tr('Hon forgets your {fields}.', {'fields': labels}), ok: tr('Sign out'))) {
                     for (final k in keys) {
                       await ext.setSecret(i.id, k, '');
                     }
                   }
                 },
-                child: const Text('Sign out'))
+                child: Text(tr('Sign out')))
             : const SizedBox(),
       ),
     ]);
@@ -946,7 +947,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
     final got = await webLogin(context,
         name: src.name, start: Uri.parse(page), hosts: src.ext.hosts, needed: src.ext.loginCookies);
     if (got == null || !mounted) return;
-    if (got.values.every((l) => l.isEmpty)) return toast(context, 'The site gave no cookies yet. Nothing changed');
+    if (got.values.every((l) => l.isEmpty)) return toast(context, tr('The site gave no cookies yet. Nothing changed'));
     _save(src, got);
   }
 
@@ -954,19 +955,19 @@ class _ExtensionPageState extends State<ExtensionPage> {
   Widget _browserCheck(ExtensionSource src) {
     final agents = src.ext.agents, host = src.ext.hosts.firstOrNull;
     return Section(
-      title: 'Browser check',
+      title: tr('Browser check'),
       children: [
         FieldRow(
-          title: agents.isEmpty ? 'Not passed' : 'Passed for ${agents.keys.join(', ')}',
+          title: agents.isEmpty ? tr('Not passed') : tr('Passed for {names}', {'names': agents.keys.join(', ')}),
           help: [
             for (final e in (app.extensions.installed[src.id]?.checks ?? const <String, ({int? passed, int? lasted})>{}).entries)
               if (checkTimes(e.value) case final t?) '${e.key}: $t',
           ].join('\n'),
           control: Wrap(spacing: 8, runSpacing: 8, children: [
             if (host != null && webLoginAvailable)
-              OutlinedButton(onPressed: () => _passCheck(src, host), child: Text(agents.isEmpty ? 'Pass it…' : 'Pass it again…'))
+              OutlinedButton(onPressed: () => _passCheck(src, host), child: Text(agents.isEmpty ? tr('Pass it…') : tr('Pass it again…')))
             else if (host != null)
-              OutlinedButton(onPressed: () => _pasteCheck(src, host), child: const Text('Paste…')),
+              OutlinedButton(onPressed: () => _pasteCheck(src, host), child: Text(tr('Paste…'))),
             if (agents.isNotEmpty)
               OutlinedButton(
                   onPressed: () {
@@ -981,7 +982,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
                     }
                     setState(() {});
                   },
-                  child: const Text('Forget')),
+                  child: Text(tr('Forget'))),
           ]),
         ),
       ],
@@ -1000,19 +1001,19 @@ class _ExtensionPageState extends State<ExtensionPage> {
     src.ext.setAgent(host, got.userAgent);
     app.extensions.checkPassed(src.id, host);
     setState(() {});
-    toast(context, 'Passed');
+    toast(context, tr('Passed'));
   }
 
   Future<void> _pasteCheck(ExtensionSource src, String host) async {
-    final raw = await promptText(context, 'Paste cookies',
+    final raw = await promptText(context, tr('Paste cookies'),
         lines: 3,
-        ok: 'Next',
-        help: 'cf_clearance=… from $host, via Developer tools › Cookies');
+        ok: tr('Next'),
+        help: tr('cf_clearance=… from {host}, via Developer tools › Cookies', {'host': host}));
     if (raw == null || !mounted) return;
     final cookies = parseCookiePaste(raw);
-    if (cookies.isEmpty) return toast(context, 'No name=value pairs found');
-    final ua = await promptText(context, "Your browser's User-Agent", ok: 'Use cookies',
-        help: 'navigator.userAgent in Developer tools › Console');
+    if (cookies.isEmpty) return toast(context, tr('No name=value pairs found'));
+    final ua = await promptText(context, tr("Your browser's User-Agent"), ok: tr('Use cookies'),
+        help: tr('navigator.userAgent in Developer tools › Console'));
     if (ua == null || ua.trim().isEmpty || !mounted) return;
     try {
       src.ext.addCookies('https://$host/', [
@@ -1023,18 +1024,18 @@ class _ExtensionPageState extends State<ExtensionPage> {
       return toast(context, e.message);
     }
     setState(() {});
-    toast(context, 'Saved');
+    toast(context, tr('Saved'));
   }
 
   Future<void> _pasteCookies(ExtensionSource src) async {
-    final raw = await promptText(context, 'Paste cookies',
+    final raw = await promptText(context, tr('Paste cookies'),
         lines: 4,
-        ok: 'Use cookies',
+        ok: tr('Use cookies'),
         obscure: false,
-        help: 'name=value pairs. Needed: ${src.ext.loginCookies.join(', ')}');
+        help: tr('name=value pairs. Needed: {names}', {'names': src.ext.loginCookies.join(', ')}));
     if (raw == null || !mounted) return;
     final cookies = parseCookiePaste(raw);
-    if (cookies.isEmpty) return toast(context, 'No name=value pairs found');
+    if (cookies.isEmpty) return toast(context, tr('No name=value pairs found'));
     _save(src, {
       for (final h in src.ext.hosts)
         h: [for (final c in cookies.entries) {'name': c.key, 'value': c.value, 'domain': h, 'secure': true, 'maxAge': 365 * 86400}],
@@ -1051,7 +1052,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
     }
     final got = {for (final l in byHost.values) for (final c in l) c['name']};
     final missing = src.ext.loginCookies.where((n) => !got.contains(n)).toList();
-    toast(context, missing.isEmpty ? 'Signed in to ${src.name}' : 'Saved, but still missing: ${missing.join(', ')}');
+    toast(context, missing.isEmpty ? tr('Signed in to {site}', {'site': src.name}) : tr('Saved, but still missing: {names}', {'names': missing.join(', ')}));
   }
 
   List<Map> _settings(Installed i) => [for (final s in (i.manifest['settings'] as List?) ?? const []) if (s is Map && s['key'] is String) s];
@@ -1074,15 +1075,15 @@ class _ExtensionPageState extends State<ExtensionPage> {
         final has = ext.hasSecret(i.id, key);
         return FieldRow(
           title: label,
-          help: [if (help.isNotEmpty) help, has ? 'Saved in your keyring' : 'Not set'].join(' · '),
+          help: [if (help.isNotEmpty) help, has ? tr('Saved in your keyring') : tr('Not set')].join(' · '),
           control: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (has) TextButton(onPressed: () => ext.setSecret(i.id, key, ''), child: const Text('Clear')),
+            if (has) TextButton(onPressed: () => ext.setSecret(i.id, key, ''), child: Text(tr('Clear'))),
             OutlinedButton(
                 onPressed: () async {
                   final v = await promptText(context, label, obscure: true, help: help);
                   if (v != null && v.trim().isNotEmpty) await ext.setSecret(i.id, key, v.trim());
                 },
-                child: Text(has ? 'Change…' : 'Set…')),
+                child: Text(has ? tr('Change…') : tr('Set…'))),
           ]),
         );
       case 'toggle':
@@ -1100,7 +1101,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
               ]),
               icon: const Icon(Icons.arrow_drop_down),
               iconAlignment: IconAlignment.end,
-              label: Text('${current?['label'] ?? value ?? 'Choose'}'),
+              label: Text('${current?['label'] ?? value ?? tr('Choose')}'),
             ),
           ),
         );
@@ -1139,13 +1140,13 @@ class _ExtensionPageState extends State<ExtensionPage> {
     }
   }
 
-  Widget _tests(ExtensionSource src) => Section(title: 'Check', children: [
+  Widget _tests(ExtensionSource src) => Section(title: tr('Check'), children: [
         FieldRow(
-          title: 'Checkup',
+          title: tr('Checkup'),
           small: true,
           control: OutlinedButton(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CheckupScreen(only: [src.id]))),
-              child: const Text('Check')),
+              child: Text(tr('Check'))),
         ),
       ]);
 }
@@ -1221,14 +1222,14 @@ class _Readable extends StatelessWidget {
 /// "passed 2 h ago; the one before lasted about 1 day", so the user knows when to expect the next.
 String? checkTimes(({int? passed, int? lasted}) c) {
   String span(Duration d) => d.inMinutes < 60
-      ? '${d.inMinutes.clamp(1, 59)} min'
+      ? tr('{n} min', {'n': d.inMinutes.clamp(1, 59)})
       : d.inHours < 48
-          ? '${d.inHours} h'
-          : '${d.inDays} days';
+          ? tr('{n} h', {'n': d.inHours})
+          : plural(d.inDays, '1 day', '{n} days');
   final passed = c.passed == null ? null : DateTime.fromMillisecondsSinceEpoch(c.passed!);
   final ago = passed == null ? null : DateTime.now().difference(passed);
-  final lasted = c.lasted == null ? null : 'about ${span(Duration(milliseconds: c.lasted!))}';
-  if (ago == null) return lasted == null ? null : 'the last pass lasted $lasted';
-  final when = ago.inMinutes < 1 ? 'just now' : '${span(ago)} ago';
-  return lasted == null ? 'passed $when' : 'passed $when; the one before lasted $lasted';
+  final lasted = c.lasted == null ? null : tr('about {time}', {'time': span(Duration(milliseconds: c.lasted!))});
+  if (ago == null) return lasted == null ? null : tr('the last pass lasted {time}', {'time': lasted});
+  final when = ago.inMinutes < 1 ? tr('just now') : tr('{time} ago', {'time': span(ago)});
+  return lasted == null ? tr('passed {when}', {'when': when}) : tr('passed {when}; the one before lasted {time}', {'when': when, 'time': lasted});
 }

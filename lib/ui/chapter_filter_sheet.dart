@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/chapter_filter.dart';
 import '../core/models.dart';
+import '../core/l10n.dart';
 import 'chapters.dart';
 import 'desktop.dart';
 import 'tokens.dart';
@@ -26,15 +27,15 @@ void showAllChapters(Gallery series) {
   app.settings.setChapterFilter(series.key, app.settings.defaultChapterFilter == none ? null : none);
 }
 
-const _languageNames = {
-  'en': 'English', 'es': 'Spanish', 'es-la': 'Spanish (Latin America)', 'pt': 'Portuguese', 'pt-br': 'Portuguese (Brazil)',
-  'fr': 'French', 'de': 'German', 'it': 'Italian', 'ca': 'Catalan', 'ru': 'Russian', 'uk': 'Ukrainian', 'pl': 'Polish',
-  'tr': 'Turkish', 'ar': 'Arabic', 'fa': 'Persian', 'he': 'Hebrew', 'hi': 'Hindi', 'bn': 'Bengali', 'id': 'Indonesian',
-  'ms': 'Malay', 'th': 'Thai', 'vi': 'Vietnamese', 'tl': 'Filipino', 'fil': 'Filipino', 'ja': 'Japanese', 'ko': 'Korean',
-  'zh': 'Chinese', 'zh-hk': 'Chinese (Hong Kong)', 'zh-cn': 'Chinese (Simplified)', 'zh-tw': 'Chinese (Traditional)',
-  'nl': 'Dutch', 'sv': 'Swedish', 'no': 'Norwegian', 'da': 'Danish', 'fi': 'Finnish', 'cs': 'Czech', 'sk': 'Slovak',
-  'hu': 'Hungarian', 'ro': 'Romanian', 'bg': 'Bulgarian', 'el': 'Greek', 'sr': 'Serbian', 'hr': 'Croatian', 'lt': 'Lithuanian',
-  'mn': 'Mongolian', 'my': 'Burmese', 'kk': 'Kazakh', 'ta': 'Tamil', 'ne': 'Nepali', 'eo': 'Esperanto', 'la': 'Latin',
+Map<String, String> get _languageNames => {
+  'en': tr('English'), 'es': tr('Spanish'), 'es-la': tr('Spanish (Latin America)'), 'pt': tr('Portuguese'), 'pt-br': tr('Portuguese (Brazil)'),
+  'fr': tr('French'), 'de': tr('German'), 'it': tr('Italian'), 'ca': tr('Catalan'), 'ru': tr('Russian'), 'uk': tr('Ukrainian'), 'pl': tr('Polish'),
+  'tr': tr('Turkish'), 'ar': tr('Arabic'), 'fa': tr('Persian'), 'he': tr('Hebrew'), 'hi': tr('Hindi'), 'bn': tr('Bengali'), 'id': tr('Indonesian'),
+  'ms': tr('Malay'), 'th': tr('Thai'), 'vi': tr('Vietnamese'), 'tl': tr('Filipino'), 'fil': tr('Filipino'), 'ja': tr('Japanese'), 'ko': tr('Korean'),
+  'zh': tr('Chinese'), 'zh-hk': tr('Chinese (Hong Kong)'), 'zh-cn': tr('Chinese (Simplified)'), 'zh-tw': tr('Chinese (Traditional)'),
+  'nl': tr('Dutch'), 'sv': tr('Swedish'), 'no': tr('Norwegian'), 'da': tr('Danish'), 'fi': tr('Finnish'), 'cs': tr('Czech'), 'sk': tr('Slovak'),
+  'hu': tr('Hungarian'), 'ro': tr('Romanian'), 'bg': tr('Bulgarian'), 'el': tr('Greek'), 'sr': tr('Serbian'), 'hr': tr('Croatian'), 'lt': tr('Lithuanian'),
+  'mn': tr('Mongolian'), 'my': tr('Burmese'), 'kk': tr('Kazakh'), 'ta': tr('Tamil'), 'ne': tr('Nepali'), 'eo': tr('Esperanto'), 'la': tr('Latin'),
 };
 
 String languageName(String code) => _languageNames[code] ?? code.toUpperCase();
@@ -82,33 +83,33 @@ class ChapterFilterPanel extends StatelessWidget {
               child: Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Filter chapters', style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                    Text(tr('Filter chapters'), style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                     const SizedBox(height: 2),
-                    Text(shown == all.length ? 'Showing all ${all.length}' : 'Showing $shown of ${all.length}',
+                    Text(shown == all.length ? tr('Showing all {n}', {'n': all.length}) : tr('Showing {shown} of {n}', {'shown': shown, 'n': all.length}),
                         style: text.bodySmall?.copyWith(color: p.muted)),
                   ]),
                 ),
                 TextButton(
                   onPressed: f.active ? () => showAllChapters(series) : null,
-                  child: const Text('Show all'),
+                  child: Text(tr('Show all')),
                 ),
                 if (own)
                   TextButton(
                     onPressed: () => s.setChapterFilter(key, null),
-                    child: const Text('Use defaults'),
+                    child: Text(tr('Use defaults')),
                   ),
               ]),
             ),
             Expanded(
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
                 Section(
-                  title: 'Show',
+                  title: tr('Show'),
                   children: [
-                    choice('Read', f.read, const {'all': 'All', 'unread': 'Unread only', 'read': 'Read only'}, (v) => f.copyWith(read: v)),
-                    choice('Downloaded', f.saved, const {'all': 'All', 'saved': 'Downloaded only', 'missing': 'Not downloaded'},
+                    choice(tr('Read', const {}, 'state'), f.read, {'all': tr('All'), 'unread': tr('Unread only'), 'read': tr('Read only')}, (v) => f.copyWith(read: v)),
+                    choice(tr('Downloaded'), f.saved, {'all': tr('All'), 'saved': tr('Downloaded only'), 'missing': tr('Not downloaded')},
                         (v) => f.copyWith(saved: v)),
                     FieldRow(
-                      title: 'One copy of each chapter',
+                      title: tr('One copy of each chapter'),
                       small: true,
                       control: AppSwitch(value: f.onePerNumber, onChanged: (v) => set(f.copyWith(onePerNumber: v))),
                     ),
@@ -116,12 +117,12 @@ class ChapterFilterPanel extends StatelessWidget {
                 ),
                 if (langs.length > 1 || f.languages.isNotEmpty)
                   Section(
-                    title: 'Languages',
+                    title: tr('Languages'),
                     children: [
                       for (final l in langs)
                         FieldRow(
                           title: languageName(l),
-                          help: '${languages[l]} ${languages[l] == 1 ? 'chapter' : 'chapters'}',
+                          help: plural(languages[l]!, '1 chapter', '{n} chapters'),
                           small: true,
                           onTap: () => set(f.copyWith(languages: f.languages.length == 1 && f.languages.contains(l) ? {} : {l})),
                           control: AppSwitch(
@@ -138,18 +139,18 @@ class ChapterFilterPanel extends StatelessWidget {
                   ),
                 if (groupList.length > 1)
                   Section(
-                    title: 'Groups',
-                    help: f.onePerNumber ? 'The star marks groups to prefer' : null,
+                    title: tr('Groups'),
+                    help: f.onePerNumber ? tr('The star marks groups to prefer') : null,
                     children: [
                       for (final g in groupList)
                         FieldRow(
-                          title: g.isEmpty ? 'No group' : g,
-                          help: '${groups[g]} ${groups[g] == 1 ? 'chapter' : 'chapters'}',
+                          title: g.isEmpty ? tr('No group') : g,
+                          help: plural(groups[g]!, '1 chapter', '{n} chapters'),
                           small: true,
                           control: Row(mainAxisSize: MainAxisSize.min, children: [
                             if (f.onePerNumber)
                               IconButton(
-                                tooltip: f.preferred.contains(g) ? 'Preferred' : 'Prefer this group',
+                                tooltip: f.preferred.contains(g) ? tr('Preferred') : tr('Prefer this group'),
                                 icon: Icon(f.preferred.contains(g) ? Icons.star : Icons.star_border,
                                     color: f.preferred.contains(g) ? p.s.primary : p.muted),
                                 onPressed: () => set(f.copyWith(

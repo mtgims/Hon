@@ -11,6 +11,7 @@ import '../core/library.dart';
 import '../core/models.dart';
 import '../core/reading_mode.dart';
 import '../core/settings.dart';
+import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
 import 'desktop.dart';
@@ -19,7 +20,10 @@ import 'settings_screen.dart' show OptTile, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
 
-const modeNames = {'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous'};
+Map<String, String> get modeNames => {'ltr': tr('Left to right'), 'rtl': tr('Right to left'), 'vertical': tr('Vertical pages'), 'webtoon': tr('Continuous')};
+
+/// For the reader's toolbar, where a label gets two short lines.
+Map<String, String> get modeShortNames => {...modeNames, 'ltr': tr('Left to right', const {}, 'short'), 'rtl': tr('Right to left', const {}, 'short')};
 
 Opt opt(String key) => options.firstWhere((o) => o.key == key);
 
@@ -154,7 +158,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
       : AppImage('${widget.gallery.key}#$i', (attempt) => _source.pageUrl(widget.gallery, i, attempt: attempt),
           fix: (u, b) => _source.fixPage(u, b));
 
-  Source get _source => app.sources[widget.gallery.source] ?? (throw SourceException('Source not installed'));
+  Source get _source => app.sources[widget.gallery.source] ?? (throw SourceException(tr('Source not installed')));
 
   @override
   void initState() {
@@ -688,8 +692,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       final o = opt(key);
       final now = key == 'reader.mode' ? mode : s.s(key);
       showActions(at, [
-        MenuAct.header(o.title),
-        for (final e in o.choices.entries)
+        MenuAct.header(o.label),
+        for (final e in o.choiceLabels.entries)
           MenuAct(e.value, () => (set ?? (v) => s.set(key, v))(e.key), checked: now == e.key),
       ]);
     }
@@ -708,7 +712,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                 Expanded(
                     child: Text(displayName, maxLines: 2, overflow: TextOverflow.ellipsis,
                         style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.25))),
-                IconButton(tooltip: 'Reader settings', icon: const Icon(Icons.tune), onPressed: _sheet),
+                IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet),
                 const SizedBox(width: 4),
               ]),
             ),
@@ -749,19 +753,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 640),
                 child: Row(children: [
-                  tool(Icons.auto_stories_outlined, modeNames[mode]!, (c) => choose(c, 'reader.mode', set: _setMode)),
-                  tool(Icons.fit_screen_outlined, webtoon ? 'Fit' : opt('reader.fit').choices[s.s('reader.fit')]!, webtoon ? null : (c) => choose(c, 'reader.fit')),
-                  tool(Icons.menu_book_outlined, _two(MediaQuery.sizeOf(context)) ? 'Two pages' : 'One page', webtoon ? null : (c) => choose(c, 'reader.double')),
+                  tool(Icons.auto_stories_outlined, modeShortNames[mode]!, (c) => choose(c, 'reader.mode', set: _setMode)),
+                  tool(Icons.fit_screen_outlined, webtoon ? tr('Fit') : opt('reader.fit').choiceLabels[s.s('reader.fit')]!, webtoon ? null : (c) => choose(c, 'reader.fit')),
+                  tool(Icons.menu_book_outlined, _two(MediaQuery.sizeOf(context)) ? tr('Two pages') : tr('One page'), webtoon ? null : (c) => choose(c, 'reader.double')),
                   tool(
                       switch (s.s('reader.orientation')) {
                         'portrait' => Icons.stay_current_portrait,
                         'landscape' => Icons.stay_current_landscape,
                         _ => Icons.screen_rotation_outlined,
                       },
-                      'Rotation',
+                      tr('Rotation'),
                       (c) => choose(c, 'reader.orientation'),
                       on: s.s('reader.orientation') != 'auto'),
-                  tool(auto == null ? Icons.play_arrow : Icons.pause, auto == null ? 'Auto' : 'Stop', (_) => _toggleAuto(), on: auto != null),
+                  tool(auto == null ? Icons.play_arrow : Icons.pause, auto == null ? tr('Auto') : tr('Stop'), (_) => _toggleAuto(), on: auto != null),
                 ]),
               ),
             ]),
@@ -786,7 +790,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           child: Center(
             child: FilledButton.icon(
               icon: const Icon(Icons.skip_next),
-              label: Text('Next: ${link.label}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              label: Text(tr('Next: {chapter}', {'chapter': link.label}), maxLines: 1, overflow: TextOverflow.ellipsis),
               onPressed: () => link.open(context),
             ),
           ),
@@ -804,7 +808,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
           child: ListenableBuilder(
             listenable: app.settings,
             builder: (c, _) => ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-              Section(title: 'Reader settings', margin: EdgeInsets.zero, children: [
+              Section(title: tr('Reader settings'), margin: EdgeInsets.zero, children: [
                 for (final o in options)
                   if (o.group == 'Reader' && o.ui != 'desktop') OptTile(o, key: ValueKey(o.key)),
               ]),
@@ -816,7 +820,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   @override
   Widget build(BuildContext context) {
     if (count == 0) {
-      return Scaffold(appBar: AppBar(), body: const EmptyState(Icons.image_not_supported, 'No pages'));
+      return Scaffold(appBar: AppBar(), body: EmptyState(Icons.image_not_supported, tr('No pages')));
     }
     return ListenableBuilder(
       listenable: app.settings,
@@ -844,8 +848,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   // Screen readers hear where they are, and a tap brings the controls.
                   child: Semantics(
                     container: true,
-                    label: 'Page ${page + 1} of $count',
-                    onTapHint: menu ? 'Hide the controls' : 'Show the controls',
+                    label: tr('Page {page} of {pages}', {'page': page + 1, 'pages': count}),
+                    onTapHint: menu ? tr('Hide the controls') : tr('Show the controls'),
                     onTap: () => act('menu'),
                     child: _content(),
                   ),
@@ -872,23 +876,23 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       child: Row(children: [
                         const BackButton(),
                         Expanded(child: Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
-                        MenuButton(Icons.auto_stories_outlined, 'Reading mode', label: modeNames[mode], () => [
+                        MenuButton(Icons.auto_stories_outlined, tr('Reading mode'), label: modeNames[mode], () => [
                               for (final e in modeNames.entries) MenuAct(e.value, () => _setMode(e.key), checked: mode == e.key),
                             ]),
-                        MenuButton(Icons.fit_screen_outlined, 'Page fit', label: 'Fit', () => [
-                              for (final e in opt('reader.fit').choices.entries)
+                        MenuButton(Icons.fit_screen_outlined, tr('Page fit'), label: tr('Fit'), () => [
+                              for (final e in opt('reader.fit').choiceLabels.entries)
                                 MenuAct(e.value, () => app.settings.set('reader.fit', e.key), checked: app.settings.s('reader.fit') == e.key),
                             ]),
-                        MenuButton(Icons.chrome_reader_mode_outlined, 'Two pages', label: 'Pages', () => [
-                              for (final e in opt('reader.double').choices.entries)
+                        MenuButton(Icons.chrome_reader_mode_outlined, tr('Two pages'), label: tr('Pages'), () => [
+                              for (final e in opt('reader.double').choiceLabels.entries)
                                 MenuAct(e.value, () => app.settings.set('reader.double', e.key), checked: app.settings.s('reader.double') == e.key),
                             ]),
                         IconButton(
-                            tooltip: auto == null ? 'Start auto-advance' : 'Stop auto-advance',
+                            tooltip: auto == null ? tr('Start auto-advance') : tr('Stop auto-advance'),
                             icon: Icon(auto == null ? Icons.play_arrow : Icons.pause),
                             onPressed: _toggleAuto),
                         if (isDesktop(context))
-                          IconButton(tooltip: 'Full screen (F)', icon: const Icon(Icons.fullscreen), onPressed: _fullscreen),
+                          IconButton(tooltip: tr('Full screen (F)'), icon: const Icon(Icons.fullscreen), onPressed: _fullscreen),
                         const SizedBox(width: 8),
                       ]),
                     ),
@@ -902,9 +906,9 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       top: false,
                       child: Row(children: [
                         const SizedBox(width: 8),
-                        IconButton(tooltip: 'Previous', icon: const Icon(Icons.chevron_left), onPressed: () => step(mode == 'rtl' ? 1 : -1)),
+                        IconButton(tooltip: tr('Previous'), icon: const Icon(Icons.chevron_left), onPressed: () => step(mode == 'rtl' ? 1 : -1)),
                         Text('${page + 1} / $count', style: const TextStyle(fontWeight: FontWeight.w600)),
-                        IconButton(tooltip: 'Next', icon: const Icon(Icons.chevron_right), onPressed: () => step(mode == 'rtl' ? -1 : 1)),
+                        IconButton(tooltip: tr('Next'), icon: const Icon(Icons.chevron_right), onPressed: () => step(mode == 'rtl' ? -1 : 1)),
                         Expanded(
                           child: Directionality(
                             textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
@@ -1001,13 +1005,13 @@ class _PageImageState extends State<_PageImage> {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text('Page ${widget.label}: $e', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
+              Text(tr('Page {page}: {error}', {'page': widget.label, 'error': e}), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
               const SizedBox(height: 8),
               Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
                 if (e is SourceException && e.code == 'notFound')
                   for (final s in widget.elsewhere)
-                    FilledButton(onPressed: () => widget.onElsewhere(s), child: Text('Open in ${s.name}')),
-                FilledButton.tonal(onPressed: widget.onRetry, child: const Text('Retry')),
+                    FilledButton(onPressed: () => widget.onElsewhere(s), child: Text(tr('Open in {site}', {'site': s.name}))),
+                FilledButton.tonal(onPressed: widget.onRetry, child: Text(tr('Retry'))),
               ]),
             ]),
           ),

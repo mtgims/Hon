@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/license_text.dart';
+import '../core/l10n.dart';
 import 'desktop.dart';
 import 'shell.dart';
 import 'tokens.dart';
@@ -12,7 +13,7 @@ class LicensePackage {
   final String name;
   final List<String> texts;
   const LicensePackage(this.name, this.texts);
-  String get count => texts.length == 1 ? '1 license' : '${texts.length} licenses';
+  String get count => plural(texts.length, '1 license', '{n} licenses');
 }
 
 const appName = 'Hon';
@@ -54,18 +55,18 @@ class _LicensesPageState extends State<LicensesPage> {
         builder: (context, snap) => WidthBuilder(builder: (context, width) {
           final all = snap.data;
           final desk = isDesktop(context), two = desk && width > 720;
-          final subtitle = all == null ? null : '${all.length} packages';
+          final subtitle = all == null ? null : plural(all.length, '1 package', '{n} packages');
           if (all == null) {
             return Pane(
-              title: 'Licenses',
+              title: tr('Licenses'),
               onBack: () => Navigator.of(context).maybePop(),
               body: Center(
-                  child: snap.hasError ? Text('The licenses could not be read: ${snap.error}') : const CircularProgressIndicator()),
+                  child: snap.hasError ? Text(tr('The licenses could not be read: {error}', {'error': snap.error})) : const CircularProgressIndicator()),
             );
           }
           final q = filter.trim().toLowerCase();
           final shown = [for (final pk in all) if (q.isEmpty || pk.name.toLowerCase().contains(q)) pk];
-          final search = SearchBox('Search packages', width: 600, onChanged: (v) => setState(() => filter = v));
+          final search = SearchBox(tr('Search packages'), width: 600, onChanged: (v) => setState(() => filter = v));
           final current = all.where((pk) => pk.name == open).firstOrNull;
 
           if (!two) {
@@ -81,7 +82,7 @@ class _LicensesPageState extends State<LicensesPage> {
               );
             }
             return Pane(
-              title: 'Licenses',
+              title: tr('Licenses'),
               subtitle: subtitle,
               onBack: () => Navigator.of(context).maybePop(),
               toolbar: search,
@@ -110,7 +111,7 @@ class _LicensesPageState extends State<LicensesPage> {
           final p = Palette(context);
           final selected = current ?? all.first;
           return Pane(
-            title: 'Licenses',
+            title: tr('Licenses'),
             subtitle: subtitle,
             body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Container(
@@ -151,7 +152,7 @@ class _NoMatch extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.all(24),
-        child: Text('No package matches', textAlign: TextAlign.center, style: TextStyle(color: Palette(context).muted)),
+        child: Text(tr('No package matches'), textAlign: TextAlign.center, style: TextStyle(color: Palette(context).muted)),
       );
 }
 
@@ -175,7 +176,7 @@ class _LicenseText extends StatelessWidget {
         ],
         Text(
             own
-                ? [if (version != null) 'Version $version', 'Copyright (C) 2026 Hon contributors', 'GNU GPL, version 3 or later'].join('  ·  ')
+                ? [if (version != null) tr('Version {version}', {'version': version}), tr('Copyright (C) 2026 Hon contributors'), tr('GNU GPL, version 3 or later')].join('  ·  ')
                 : pk.count,
             style: text.bodyMedium?.copyWith(color: p.muted)),
       ]),
@@ -196,7 +197,7 @@ class _LicenseText extends StatelessWidget {
       if (pk.texts.length > 1) {
         items.add(() => Padding(
               padding: EdgeInsets.fromLTRB(4, n == 0 ? 0 : 24, 4, 8),
-              child: Text('License ${n + 1} of ${pk.texts.length}', style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+              child: Text(tr('License {at} of {n}', {'at': n + 1, 'n': pk.texts.length}), style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
             ));
       } else if (n > 0) {
         items.add(() => const SizedBox(height: 24));

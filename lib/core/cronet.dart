@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:cronet_http/cronet_http.dart';
 import 'package:extension_engine/extension_engine.dart';
+import 'l10n.dart';
 import 'package:http/http.dart' as http;
 
 /// Android's Cronet, Chrome's network code, for HTTPS. Sites behind Cloudflare turn away
@@ -33,9 +34,9 @@ class CronetTransport implements Transport {
         for (final e in res.headersSplitValues.entries) e.key.toLowerCase(): e.value,
       }, res.stream.handleError((Object e) => throw TransportException('network', '${uri.host}: ${_why(e)}'), test: (e) => e is http.ClientException));
     } on TimeoutException {
-      throw TransportException('timeout', '${uri.host} did not answer in ${timeout.inSeconds} s');
+      throw TransportException('timeout', tr('{host} did not answer in {s} s', {'host': uri.host, 's': timeout.inSeconds}));
     } on http.ClientException catch (e) {
-      throw TransportException('network', 'Could not reach ${uri.host}: ${_why(e)}');
+      throw TransportException('network', tr('Could not reach {host}: {error}', {'host': uri.host, 'error': _why(e)}));
     }
   }
 

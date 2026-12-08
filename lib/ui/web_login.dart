@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
+import '../core/l10n.dart';
 import 'desktop.dart';
 import 'widgets.dart';
 
@@ -51,7 +52,7 @@ Future<void> checkDesktopWeb() async {
   try {
     _desktopMissing = await _Desktop.ch.invokeMethod<String>('available');
   } on MissingPluginException {
-    _desktopMissing = 'This build of Hon has no web pages';
+    _desktopMissing = tr('This build of Hon has no web pages');
   }
 }
 
@@ -148,8 +149,8 @@ Future<BrowserCheckPass?> passBrowserCheck(BuildContext? Function() context, Str
     {required bool show, required bool openWhenNeeded}) async {
   await checkDesktopWeb();
   if (!webLoginAvailable) {
-    throw StateError("${url.host} asks to check the browser first, and Hon can't show it here${desktopWebMissing == null ? '' : ': $desktopWebMissing'}. "
-        "Or open the site in your browser and paste its cookies on the extension's page");
+    throw StateError('${tr("{host} asks to check the browser first, and Hon can't show it here", {'host': url.host})}${desktopWebMissing == null ? '' : ': $desktopWebMissing'}. '
+        '${tr("Or open the site in your browser and paste its cookies on the extension's page")}');
   }
   if (!show) {
     var challenged = false;
@@ -163,11 +164,11 @@ Future<BrowserCheckPass?> passBrowserCheck(BuildContext? Function() context, Str
         // Same as not passing.
       }
     }
-    if (!openWhenNeeded) throw StateError('${url.host} wants a person to pass its browser check. Open it to answer it');
+    if (!openWhenNeeded) throw StateError(tr('{host} wants a person to pass its browser check. Open it to answer it', {'host': url.host}));
   }
   if (fakeBrowserCheck != null) return fakeBrowserCheck!(url, cookies);
   final c = context();
-  if (c == null || !c.mounted) throw StateError('${url.host} asks to check the browser first, and Hon is not showing a window');
+  if (c == null || !c.mounted) throw StateError(tr('{host} asks to check the browser first, and Hon is not showing a window', {'host': url.host}));
   return browserCheck(c, name: name, url: url, cookies: cookies);
 }
 
@@ -301,7 +302,7 @@ class _DesktopHidden implements _Hidden {
     try {
       return _unquote(await _Desktop.ch.invokeMethod<String>('eval', {'id': _id, 'js': js}));
     } on PlatformException catch (e) {
-      if (e.code == 'crashed') throw StateError('The hidden page stopped working');
+      if (e.code == 'crashed') throw StateError(tr('The hidden page stopped working'));
       return null;
     }
   }
@@ -617,11 +618,11 @@ class _DesktopWeb implements _Web {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Icon(Icons.open_in_new, size: 40, color: Palette(context).muted),
           const SizedBox(height: 12),
-          Text('The page is open in its own window', style: t.titleMedium, textAlign: TextAlign.center),
+          Text(tr('The page is open in its own window'), style: t.titleMedium, textAlign: TextAlign.center),
           const SizedBox(height: 4),
-          Text('Close that window to cancel.', style: t.bodySmall?.copyWith(color: Palette(context).muted), textAlign: TextAlign.center),
+          Text(tr('Close that window to cancel.'), style: t.bodySmall?.copyWith(color: Palette(context).muted), textAlign: TextAlign.center),
           const SizedBox(height: 16),
-          OutlinedButton(onPressed: () => _call<void>('present'), child: const Text('Show the window')),
+          OutlinedButton(onPressed: () => _call<void>('present'), child: Text(tr('Show the window'))),
         ]),
       ),
     );
@@ -720,7 +721,7 @@ class _WebLoginPageState extends State<_WebLoginPage> {
 
   Future<void> _start() async {
     try {
-      await web.start(widget.start, widget.check ? 'Browser check for ${widget.name}' : 'Sign in to ${widget.name}');
+      await web.start(widget.start, widget.check ? tr('Browser check for {site}', {'site': widget.name}) : tr('Sign in to {site}', {'site': widget.name}));
     } catch (e) {
       error = '$e';
     }
@@ -732,10 +733,10 @@ class _WebLoginPageState extends State<_WebLoginPage> {
 
   String? get _notice {
     final host = at?.host.isNotEmpty == true ? at!.host : widget.start.host;
-    if (error != null) return '$error. Reload to try again.';
-    if (stalled) return '$host has shown a blank page for ${blankFor * 2} seconds. A VPN, proxy or blocker can stop it: try without it, then Reload.';
+    if (error != null) return '$error. ${tr('Reload to try again.')}';
+    if (stalled) return tr('{host} has shown a blank page for {s} seconds. A VPN, proxy or blocker can stop it: try without it, then Reload.', {'host': host, 's': blankFor * 2});
     if (widget.check && polls >= waitFor) {
-      return "Not passed yet. If there's nothing to click, a VPN, proxy or blocker may be stopping the check: try without it, then Reload.";
+      return tr("Not passed yet. If there's nothing to click, a VPN, proxy or blocker may be stopping the check: try without it, then Reload.");
     }
     return null;
   }
@@ -743,8 +744,8 @@ class _WebLoginPageState extends State<_WebLoginPage> {
   String get _guide {
     final hosts = widget.hosts.join(', ');
     return widget.check
-        ? '$hosts checks that a browser is visiting before it answers ${widget.name}. Pass the check below: this window closes by itself once it has passed.'
-        : "Sign in to ${widget.name} below. This window closes by itself once you're signed in; Hon keeps only the cookies for $hosts.";
+        ? tr('{hosts} checks that a browser is visiting before it answers {site}. Pass the check below: this window closes by itself once it has passed.', {'hosts': hosts, 'site': widget.name})
+        : tr("Sign in to {site} below. This window closes by itself once you're signed in; Hon keeps only the cookies for {hosts}.", {'site': widget.name, 'hosts': hosts});
   }
 
   void _notify() {
@@ -841,12 +842,12 @@ class _WebLoginPageState extends State<_WebLoginPage> {
     final p = Palette(context);
     final host = at == null ? null : '${at!.scheme == 'https' ? '' : '${at!.scheme}://'}${at!.host}';
     return Pane(
-      title: widget.check ? 'Browser check for ${widget.name}' : 'Sign in to ${widget.name}',
+      title: widget.check ? tr('Browser check for {site}', {'site': widget.name}) : tr('Sign in to {site}', {'site': widget.name}),
       subtitle: host,
       onBack: () => Navigator.of(context).maybePop(),
       actions: [
-        BarAction(Icons.refresh, 'Reload', ready ? _reload : null, iconOnly: true),
-        BarAction(Icons.check, 'Done', ready ? _done : null),
+        BarAction(Icons.refresh, tr('Reload'), ready ? _reload : null, iconOnly: true),
+        BarAction(Icons.check, tr('Done'), ready ? _done : null),
       ],
       body: Column(children: [
         Material(
@@ -854,7 +855,7 @@ class _WebLoginPageState extends State<_WebLoginPage> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             child: Text(
-                widget.check ? 'Pass the check, then press Done if this page stays open' : 'Sign in, then press Done if this page stays open',
+                widget.check ? tr('Pass the check, then press Done if this page stays open') : tr('Sign in, then press Done if this page stays open'),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
           ),
         ),
@@ -866,7 +867,7 @@ class _WebLoginPageState extends State<_WebLoginPage> {
               dense: true,
               leading: const Icon(Icons.error_outline),
               title: Text(notice),
-              trailing: TextButton(onPressed: _reload, child: const Text('Reload')),
+              trailing: TextButton(onPressed: _reload, child: Text(tr('Reload'))),
             ),
           ),
         Expanded(

@@ -11,6 +11,7 @@ import '../core/downloads.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/shelf.dart';
+import '../core/l10n.dart';
 import 'about_screen.dart';
 import 'blacklist_screen.dart';
 import 'desktop.dart';
@@ -27,23 +28,23 @@ import 'tokens.dart';
 import 'updates_screen.dart';
 import 'widgets.dart';
 
-const sections = <String, (String, IconData, Widget)>{
-  'home': ('Browse', Icons.explore_outlined, HomeScreen()),
-  'feeds': ('Feeds', Icons.dynamic_feed_outlined, FeedsScreen()),
-  'search': ('Search', Icons.search, SearchScreen()),
-  'favorites': ('Favorites', Icons.favorite_outline, FavoritesScreen()),
-  'library': ('Library', Icons.collections_bookmark_outlined, LibraryScreen()),
-  'updates': ('Updates', Icons.new_releases_outlined, NewChaptersScreen()),
-  'downloads': ('Downloads', Icons.download_outlined, DownloadsScreen()),
-  'history': ('History', Icons.history, HistoryScreen()),
-  'blacklist': ('Filters', Icons.filter_alt_outlined, BlacklistScreen()),
-  'extensions': ('Extensions', Icons.extension_outlined, ExtensionsScreen()),
-  'settings': ('Settings', Icons.settings_outlined, SettingsScreen()),
+Map<String, (String, IconData, Widget)> get sections => {
+  'home': (tr('Browse'), Icons.explore_outlined, HomeScreen()),
+  'feeds': (tr('Feeds'), Icons.dynamic_feed_outlined, FeedsScreen()),
+  'search': (tr('Search'), Icons.search, SearchScreen()),
+  'favorites': (tr('Favorites'), Icons.favorite_outline, FavoritesScreen()),
+  'library': (tr('Library'), Icons.collections_bookmark_outlined, LibraryScreen()),
+  'updates': (tr('Updates'), Icons.new_releases_outlined, NewChaptersScreen()),
+  'downloads': (tr('Downloads'), Icons.download_outlined, DownloadsScreen()),
+  'history': (tr('History'), Icons.history, HistoryScreen()),
+  'blacklist': (tr('Filters'), Icons.filter_alt_outlined, BlacklistScreen()),
+  'extensions': (tr('Extensions'), Icons.extension_outlined, ExtensionsScreen()),
+  'settings': (tr('Settings'), Icons.settings_outlined, SettingsScreen()),
 };
 
-const _groupOf = {
-  'home': 'Browse', 'feeds': 'Browse', 'search': 'Browse', 'favorites': 'Collection', 'library': 'Collection',
-  'history': 'Collection', 'updates': 'Collection', 'downloads': 'Collection', 'blacklist': 'Customize', 'extensions': 'Customize', 'settings': 'Customize',
+Map<String, String> get _groupOf => {
+  'home': tr('Browse'), 'feeds': tr('Browse'), 'search': tr('Browse'), 'favorites': tr('Collection'), 'library': tr('Collection'),
+  'history': tr('Collection'), 'updates': tr('Collection'), 'downloads': tr('Collection'), 'blacklist': tr('Customize'), 'extensions': tr('Customize'), 'settings': tr('Customize'),
 };
 
 /// Each section has its own Navigator, so switching back returns to the same page.
@@ -150,7 +151,10 @@ class _ShellState extends State<Shell> {
     barsShown.value = true;
     restoreLibraryTab();
     HardwareKeyboard.instance.addHandler(_key);
-    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? checkWhatsNew(context) : null);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (app.persist && !app.settings.languageAsked && mounted) await askLanguage(context);
+      if (mounted) await checkWhatsNew(context);
+    });
     app.updates.addListener(_notices.call);
     app.extensions.addListener(_extNotices.call);
     _life = AppLifecycleListener(onResume: () {
@@ -459,7 +463,7 @@ class _ShellState extends State<Shell> {
                           _ => '',
                         }),
                   const MenuAct.divider(),
-                  MenuAct('Customize this bar', () => openSettings('Navigation'), icon: Icons.tune),
+                  MenuAct(tr('Customize this bar'), () => openSettings('Navigation'), icon: Icons.tune),
                 ]);
               },
               destinations: [
@@ -472,7 +476,7 @@ class _ShellState extends State<Shell> {
                   NavigationDestination(
                       icon: icon(Icons.more_horiz, rest),
                       selectedIcon: icon(_filled[nav.current] ?? Icons.more_horiz, rest),
-                      label: idx < 0 ? sections[nav.current]!.$1 : 'More'),
+                      label: idx < 0 ? sections[nav.current]!.$1 : tr('More')),
               ],
             );
           },
@@ -503,18 +507,18 @@ List<MenuAct> sectionMenu(String n, List<String> order) {
   final s = app.settings;
   return [
     MenuAct.header(sections[n]!.$1),
-    if (n == 'home' && feedsInBrowse || n == 'feeds') MenuAct('Customize feeds…', () => openSettings('Feeds'), icon: Icons.tab),
-    if (n == 'library') MenuAct('Rescan folder', app.library.scan, icon: Icons.refresh),
+    if (n == 'home' && feedsInBrowse || n == 'feeds') MenuAct(tr('Customize feeds…'), () => openSettings('Feeds'), icon: Icons.tab),
+    if (n == 'library') MenuAct(tr('Rescan folder'), app.library.scan, icon: Icons.refresh),
     if (n == 'downloads')
-      MenuAct(app.downloads.paused ? 'Resume all' : 'Pause all', () => app.downloads.setPaused(!app.downloads.paused),
+      MenuAct(app.downloads.paused ? tr('Resume all') : tr('Pause all'), () => app.downloads.setPaused(!app.downloads.paused),
           icon: app.downloads.paused ? Icons.play_arrow : Icons.pause),
     if (n == 'downloads' && app.downloads.tasks.any((t) => t.status != DlStatus.done))
-      MenuAct('Cancel all downloads…', () => cancelAllDownloads(null), icon: Icons.cancel_outlined, danger: true),
+      MenuAct(tr('Cancel all downloads…'), () => cancelAllDownloads(null), icon: Icons.cancel_outlined, danger: true),
     if (n == 'blacklist')
-      MenuAct(s.b('bl.enabled') ? 'Turn off all filtering' : 'Turn filtering on', () => s.set('bl.enabled', !s.b('bl.enabled')),
+      MenuAct(s.b('bl.enabled') ? tr('Turn off all filtering') : tr('Turn filtering on'), () => s.set('bl.enabled', !s.b('bl.enabled')),
           icon: Icons.power_settings_new),
-    if (n != 'settings' && order.length > 2) MenuAct('Hide this section', () => s.nav = [...order]..remove(n), icon: Icons.visibility_off_outlined),
-    MenuAct('Customize navigation…', () => openSettings('Navigation'), icon: Icons.tune),
+    if (n != 'settings' && order.length > 2) MenuAct(tr('Hide this section'), () => s.nav = [...order]..remove(n), icon: Icons.visibility_off_outlined),
+    MenuAct(tr('Customize navigation…'), () => openSettings('Navigation'), icon: Icons.tune),
   ];
 }
 
@@ -557,13 +561,13 @@ class Sidebar extends StatelessWidget {
           if (collapsed)
             Padding(
               padding: const EdgeInsets.only(top: 12),
-              child: IconButton(tooltip: 'Expand sidebar (Ctrl+B)', icon: const Icon(Icons.menu), onPressed: () => s.set('side.mode', 'full')),
+              child: IconButton(tooltip: tr('Expand sidebar (Ctrl+B)'), icon: const Icon(Icons.menu), onPressed: () => s.set('side.mode', 'full')),
             )
           else
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
               child: SearchBox(
-                'Search  ${s.keysFor('app.search').firstOrNull ?? ''}',
+                '${tr('Search')}  ${s.keysFor('app.search').firstOrNull ?? ''}',
                 controller: text,
                 focus: focus,
                 width: 400,
@@ -586,7 +590,7 @@ class Sidebar extends StatelessWidget {
                 ],
               ],
               if (saved.isNotEmpty) ...[
-                _heading(context, 'Saved searches'),
+                _heading(context, tr('Saved searches')),
                 for (final (i, t) in saved.indexed)
                   SideItem(
                     icon: Icons.bookmark_outline,
@@ -595,14 +599,14 @@ class Sidebar extends StatelessWidget {
                     onTap: () => searchFor(t),
                     onMenu: (at) => showActions(context, at: at, [
                       MenuAct.header(t.name),
-                      MenuAct('Open', () => searchFor(t), icon: Icons.open_in_new),
-                      MenuAct('Edit…', () async {
+                      MenuAct(tr('Open'), () => searchFor(t), icon: Icons.open_in_new),
+                      MenuAct(tr('Edit…'), () async {
                         final r = await editQuery(context, t, withName: true);
                         if (r != null) s.saved = [...s.saved]..[i] = r;
                       }, icon: Icons.edit_outlined),
-                      MenuAct(feedsInBrowse ? 'Pin to Browse' : 'Add to Feeds', () => keepAsFeed(context, t), icon: Icons.dynamic_feed_outlined),
+                      MenuAct(feedsInBrowse ? tr('Pin to Browse') : tr('Add to Feeds'), () => keepAsFeed(context, t), icon: Icons.dynamic_feed_outlined),
                       const MenuAct.divider(),
-                      MenuAct('Delete', () => forgetSearch(context, i), icon: Icons.delete_outline, danger: true),
+                      MenuAct(tr('Delete'), () => forgetSearch(context, i), icon: Icons.delete_outline, danger: true),
                     ]),
                   ),
               ],
@@ -683,7 +687,7 @@ class Sidebar extends StatelessWidget {
                 },
                 onMenu: (pos) => showActions(context, at: pos, categoryActions(context, c)),
               ),
-            SideItem(icon: Icons.add, label: 'New category', indent: true, onTap: () => newCategory(context)),
+            SideItem(icon: Icons.add, label: tr('New category'), indent: true, onTap: () => newCategory(context)),
           ]);
         },
       );
@@ -691,7 +695,7 @@ class Sidebar extends StatelessWidget {
   Widget _sourcesItem(BuildContext context) => ListenableBuilder(
         listenable: homeTab,
         builder: (context, _) => SideItem(
-          label: 'Sources',
+          label: tr('Sources'),
           indent: true,
           selected: nav.current == 'home' && shownBrowseTab() == sourcesTab,
           onTap: () {
@@ -699,7 +703,7 @@ class Sidebar extends StatelessWidget {
             nav.go('home');
           },
           onMenu: (at) => showActions(context, at: at, [
-            MenuAct('Customize feeds…', () => openSettings('Feeds'), icon: Icons.tab),
+            MenuAct(tr('Customize feeds…'), () => openSettings('Feeds'), icon: Icons.tab),
           ]),
         ),
       );
@@ -720,20 +724,20 @@ class Sidebar extends StatelessWidget {
           },
           onMenu: (at) => showActions(context, at: at, [
             MenuAct.header(t.name),
-            MenuAct('Edit…', () async {
+            MenuAct(tr('Edit…'), () async {
               final r = await editQuery(context, t, withName: true);
               if (r != null) app.settings.tabs = [...app.settings.tabs]..[i] = r;
             }, icon: Icons.edit_outlined),
-            MenuAct('Duplicate', () => app.settings.tabs = [...app.settings.tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = '${t.name} copy'),
+            MenuAct(tr('Duplicate'), () => app.settings.tabs = [...app.settings.tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = '${t.name} copy'),
                 icon: Icons.copy),
-            MenuAct('Move up', i == 0 ? null : () {
+            MenuAct(tr('Move up'), i == 0 ? null : () {
               final l = [...app.settings.tabs];
               l.insert(i - 1, l.removeAt(i));
               app.settings.tabs = l;
               if (sel.value == i) sel.value = i - 1;
             }, icon: Icons.arrow_upward),
             const MenuAct.divider(),
-            MenuAct('Remove', () => removeFeed(context, i), icon: Icons.delete_outline, danger: true),
+            MenuAct(tr('Remove'), () => removeFeed(context, i), icon: Icons.delete_outline, danger: true),
           ]),
         ),
       );
@@ -817,7 +821,7 @@ class SideItem extends StatelessWidget {
 void toggleSidebar() => app.settings.set('nav.style', app.settings.s('nav.style') == 'sidebar' ? 'auto' : 'sidebar');
 
 Widget _sidebarButton(BuildContext context, {required bool open}) => IconButton(
-      tooltip: open ? 'Hide sidebar' : 'Show sidebar',
+      tooltip: open ? tr('Hide sidebar') : tr('Show sidebar'),
       icon: Transform.flip(flipX: true, child: Icon(open ? Icons.view_sidebar : Icons.view_sidebar_outlined)),
       onPressed: toggleSidebar,
     );
@@ -845,7 +849,7 @@ class _TopBar extends StatelessWidget {
             Expanded(child: _Tabs(tabs: tabs)),
             const SizedBox(width: 8),
             IconButton(
-              tooltip: 'Settings',
+              tooltip: tr('Settings'),
               isSelected: nav.current == 'settings',
               onPressed: () => nav.go('settings'),
               style: IconButton.styleFrom(
@@ -995,7 +999,7 @@ class _TouchSidebar extends StatelessWidget {
                       ),
                   ],
                   if (s.b('side.saved') && s.saved.isNotEmpty) ...[
-                    heading('Saved searches'),
+                    heading(tr('Saved searches')),
                     for (final (i, t) in s.saved.indexed)
                       _SidebarRow(
                         icon: Icons.bookmark_outline,
@@ -1003,8 +1007,8 @@ class _TouchSidebar extends StatelessWidget {
                         onTap: () => searchFor(t),
                         menu: () => [
                           MenuAct.header(t.name),
-                          MenuAct(feedsInBrowse ? 'Pin to Browse' : 'Add to Feeds', () => keepAsFeed(context, t), icon: Icons.dynamic_feed_outlined),
-                          MenuAct('Delete', () => forgetSearch(context, i), icon: Icons.delete_outline, danger: true),
+                          MenuAct(feedsInBrowse ? tr('Pin to Browse') : tr('Add to Feeds'), () => keepAsFeed(context, t), icon: Icons.dynamic_feed_outlined),
+                          MenuAct(tr('Delete'), () => forgetSearch(context, i), icon: Icons.delete_outline, danger: true),
                         ],
                       ),
                   ],
@@ -1129,7 +1133,7 @@ class _IosTabBar extends StatelessWidget {
         double sum(Iterable<String> l) => l.fold(0, (a, n) => a + width(sections[n]!.$1));
         var bar = tabs;
         if (sum(tabs) > room || (!flat && tabs.length > 5)) {
-          final more = width('More');
+          final more = width(tr('More'));
           bar = [];
           for (final n in tabs) {
             if (bar.length >= 4 && !flat) break;
@@ -1183,7 +1187,7 @@ class _IosTabBar extends StatelessWidget {
 
         final moreTab = Builder(
           builder: (c) => item(
-            inRest ? sections[current]!.$1 : 'More',
+            inRest ? sections[current]!.$1 : tr('More'),
             inRest ? _filled[current]! : Icons.more_horiz,
             inRest,
             () => showActions(c, [
@@ -1191,7 +1195,7 @@ class _IosTabBar extends StatelessWidget {
                 MenuAct(sections[n]!.$1, () => nav.go(n),
                     icon: n == current ? _filled[n] : sections[n]!.$2, checked: n == current, hint: s.b('nav.badges') ? sectionBadge(n) : ''),
               const MenuAct.divider(),
-              MenuAct('Customize this bar', () => openSettings('Navigation'), icon: Icons.tune),
+              MenuAct(tr('Customize this bar'), () => openSettings('Navigation'), icon: Icons.tune),
             ]),
             badge: !s.b('nav.badges') ? '' : rest.where(_counted.contains).map(sectionBadge).firstWhere((b) => b.isNotEmpty, orElse: () => ''),
           ),
@@ -1252,11 +1256,11 @@ class _IosTabBar extends StatelessWidget {
 void removeFeed(BuildContext context, int i) {
   final before = app.settings.tabs;
   app.settings.tabs = [...before]..removeAt(i);
-  toast(context, 'Feed removed', undo: () => app.settings.tabs = before);
+  toast(context, tr('Feed removed'), undo: () => app.settings.tabs = before);
 }
 
 void forgetSearch(BuildContext context, int i) {
   final before = app.settings.saved;
   app.settings.saved = [...before]..removeAt(i);
-  toast(context, 'Search deleted', undo: () => app.settings.saved = before);
+  toast(context, tr('Search deleted'), undo: () => app.settings.saved = before);
 }

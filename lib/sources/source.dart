@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../core/models.dart';
 import '../core/query.dart';
+import '../core/l10n.dart';
 
 class ResultPage {
   final List<Gallery> items;
@@ -149,7 +150,7 @@ abstract class Source {
   /// With its page count, ready to read or download.
   Future<Gallery> chapter(Gallery series, String chapterId) async {
     final c = series.chapters.where((c) => c.id == chapterId).firstOrNull ??
-        (throw SourceException('$name no longer lists this chapter', code: 'notFound'));
+        (throw SourceException(tr('{site} no longer lists this chapter', {'site': name}), code: 'notFound'));
     return series.chapterOf(c);
   }
 
@@ -160,7 +161,7 @@ abstract class Source {
   Future<Uint8List> fixPage(Uri url, Uint8List bytes) async => bytes;
   /// [folder] is empty when the user didn't pick one.
   Future<bool> setFavorite(Gallery g, bool on, {String folder = ''}) =>
-      throw SourceException('$name favorites are read-only in this app');
+      throw SourceException(tr('{site} favorites are read-only in this app', {'site': name}));
   Uri webUrl(Gallery g);
 
   /// count 0 means unknown.

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/changelog.dart';
 import '../core/settings.dart';
+import '../core/l10n.dart';
 import 'desktop.dart';
 import 'licenses_screen.dart';
 import 'settings_screen.dart';
@@ -30,7 +31,7 @@ class AppInfo {
   static set testValue(AppInfo? i) => _cached = i;
 }
 
-const _months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+List<String> get _months => [tr('January'), tr('February'), tr('March'), tr('April'), tr('May'), tr('June'), tr('July'), tr('August'), tr('September'), tr('October'), tr('November'), tr('December')];
 String _day(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
 
 const _icons = <String, IconData>{
@@ -130,38 +131,38 @@ class _AboutPageState extends State<AboutPage> {
         builder: (context, snap) {
           final info = snap.data, p = Palette(context);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Section(title: 'Hon', children: [
+            Section(title: tr('Hon'), children: [
               FieldRow(
-                title: 'Version',
+                title: tr('Version'),
                 small: true,
                 control: SelectableText(info?.version ?? '…', style: const TextStyle(fontWeight: FontWeight.w600)),
               ),
               const UpdateRow(),
               FieldRow(
-                title: 'License',
-                help: 'GNU GPL 3.0 or later',
+                title: tr('License'),
+                help: tr('GNU GPL 3.0 or later'),
                 control: OutlinedButton(
                   onPressed: () =>
                       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LicensesPage(version: info?.version))),
-                  child: const Text('Licenses…'),
+                  child: Text(tr('Licenses…')),
                 ),
               ),
             ]),
-            Section(title: "What's new", children: [OptTile(_opt('about.whatsNew')), OptTile(_opt('about.internal'))]),
+            Section(title: tr("What's new"), children: [OptTile(_opt('about.whatsNew')), OptTile(_opt('about.internal'))]),
             if (snap.hasError)
               Section(children: [
                 Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Text('The changelog could not be read: ${snap.error}', style: TextStyle(color: p.s.error)),
+                  child: Text(tr('The changelog could not be read: {error}', {'error': snap.error}), style: TextStyle(color: p.s.error)),
                 ),
               ]),
             if (info != null)
               for (final r in info.log.releases.map(_visible))
                 if (!r.isEmpty)
                   Section(
-                    title: r.unreleased ? 'Not released yet' : 'Version ${r.version}',
-                    help: r.unreleased ? 'Changes waiting for the next version' : (r.date == null ? null : _day(r.date!)),
-                    trailing: r.version == info.version ? _Badge('Installed', p.s.primary) : null,
+                    title: r.unreleased ? tr('Not released yet') : tr('Version {version}', {'version': r.version}),
+                    help: r.unreleased ? tr('Changes waiting for the next version') : (r.date == null ? null : _day(r.date!)),
+                    trailing: r.version == info.version ? _Badge(tr('Installed', const {}, 'version'), p.s.primary) : null,
                     children: [ReleaseChanges(r)],
                   ),
           ]);
@@ -212,7 +213,7 @@ class WhatsNewDialog extends StatelessWidget {
     final text = Theme.of(context).textTheme, p = Palette(context);
     return AlertDialog(
       insetPadding: isDesktop(context) ? null : const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      title: Text("What's new in $version"),
+      title: Text(tr("What's new in {version}", {'version': version})),
       contentPadding: const EdgeInsets.fromLTRB(8, 16, 8, 0),
       content: SizedBox(
         width: 560,
@@ -222,7 +223,7 @@ class WhatsNewDialog extends StatelessWidget {
               if (releases.length > 1)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: Text('Version ${r.version}', style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700, color: p.muted)),
+                  child: Text(tr('Version {version}', {'version': r.version}), style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700, color: p.muted)),
                 ),
               ReleaseChanges(r),
             ],
@@ -235,14 +236,14 @@ class WhatsNewDialog extends StatelessWidget {
             app.settings.set('about.whatsNew', false);
             Navigator.pop(context);
           },
-          child: const Text("Don't show again"),
+          child: Text(tr("Don't show again")),
         ),
         TextButton(
           onPressed: () {
             Navigator.pop(context);
             openSettings('About');
           },
-          child: const Text('Full changelog'),
+          child: Text(tr('Full changelog')),
         ),
         FilledButton(onPressed: () => Navigator.pop(context), child: const Text('OK')),
       ],

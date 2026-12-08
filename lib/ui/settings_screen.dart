@@ -10,6 +10,7 @@ import '../core/app.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/shelf.dart';
+import '../core/l10n.dart';
 import 'about_screen.dart';
 import 'blacklist_screen.dart';
 import 'desktop.dart';
@@ -41,29 +42,29 @@ class _Cat {
 }
 
 final _cats = <String, List<_Cat>>{
-  'Interface': [
-    _Cat('Appearance', Icons.palette_outlined, 'Theme, colors, fonts, sidebar'),
-    _Cat('Gallery grid', Icons.grid_view, 'Covers, titles and badges'),
-    _Cat('Gallery page', Icons.article_outlined, 'Cover, buttons and tags of one gallery'),
-    _Cat('Reader', Icons.menu_book_outlined, 'Modes, fit, taps and mouse'),
-    _Cat('Navigation', Icons.menu_open, 'Order and visibility of sections', NavPage.new),
-    _Cat('Browse', Icons.explore_outlined, 'Order of sources'),
-    _Cat('Feeds', Icons.dynamic_feed_outlined, 'Lists and searches you keep', TabsPage.new),
-    _Cat('Library', Icons.collections_bookmark_outlined, 'Categories and adding titles', LibraryPage.new),
-    _Cat('Shortcuts', Icons.keyboard_outlined, 'Every key, rebindable', KeysPage.new, 'desktop'),
+  trKey('Interface'): [
+    _Cat(trKey('Appearance'), Icons.palette_outlined, trKey('Theme, colors, fonts, sidebar')),
+    _Cat(trKey('Gallery grid'), Icons.grid_view, trKey('Covers, titles and badges')),
+    _Cat(trKey('Gallery page'), Icons.article_outlined, trKey('Cover, buttons and tags of one gallery')),
+    _Cat(trKey('Reader'), Icons.menu_book_outlined, trKey('Modes, fit, taps and mouse')),
+    _Cat(trKey('Navigation'), Icons.menu_open, trKey('Order and visibility of sections'), NavPage.new),
+    _Cat(trKey('Browse'), Icons.explore_outlined, trKey('Order of sources')),
+    _Cat(trKey('Feeds'), Icons.dynamic_feed_outlined, trKey('Lists and searches you keep'), TabsPage.new),
+    _Cat(trKey('Library'), Icons.collections_bookmark_outlined, trKey('Categories and adding titles'), LibraryPage.new),
+    _Cat(trKey('Shortcuts'), Icons.keyboard_outlined, trKey('Every key, rebindable'), KeysPage.new, 'desktop'),
   ],
-  'Content': [
-    _Cat('Extensions', Icons.extension_outlined, 'Sites, repos and sign-ins', ExtensionsPage.new),
-    _Cat('Search', Icons.search, 'Defaults and suggestions'),
-    _Cat('Filter behavior', Icons.rule, 'Where your rules apply'),
+  trKey('Content'): [
+    _Cat(trKey('Extensions'), Icons.extension_outlined, trKey('Sites, repos and sign-ins'), ExtensionsPage.new),
+    _Cat(trKey('Search'), Icons.search, trKey('Defaults and suggestions')),
+    _Cat(trKey('Filter behavior'), Icons.rule, trKey('Where your rules apply')),
   ],
-  'System': [
-    _Cat('Privacy', Icons.lock_outline, 'What the app remembers'),
-    _Cat('Downloads', Icons.download_outlined, 'Folder, format and naming'),
-    _Cat('Network', Icons.public, 'Proxy, limits and cache'),
-    _Cat('Backup and reset', Icons.settings_backup_restore, 'Export, import, reset', BackupPage.new),
-    _Cat('Hon updates', Icons.system_update_alt, 'New versions of Hon', UpdatesPage.new),
-    _Cat('About', Icons.info_outline, "Version, what's new and licenses", AboutPage.new),
+  trKey('System'): [
+    _Cat(trKey('Privacy'), Icons.lock_outline, trKey('What the app remembers')),
+    _Cat(trKey('Downloads'), Icons.download_outlined, trKey('Folder, format and naming')),
+    _Cat(trKey('Network'), Icons.public, trKey('Proxy, limits and cache')),
+    _Cat(trKey('Backup and reset'), Icons.settings_backup_restore, trKey('Export, import, reset'), BackupPage.new),
+    _Cat(trKey('Hon updates'), Icons.system_update_alt, trKey('New versions of Hon'), UpdatesPage.new),
+    _Cat(trKey('About'), Icons.info_outline, trKey("Version, what's new and licenses"), AboutPage.new),
   ],
 };
 
@@ -81,14 +82,49 @@ bool _applies(Opt o) => switch (o.group) {
 
 /// Plus the ones only known at run time.
 Map<String, String> choicesOf(Opt o) {
-  if (o.key != 'search.source') return o.choices;
+  if (o.key != 'search.source') return o.choiceLabels;
   final v = app.settings.s(o.key);
   return {
-    ...o.choices,
-    if (app.sources.length > 1) allSources: 'All sources',
+    ...o.choiceLabels,
+    if (app.sources.length > 1) allSources: tr('All sources'),
     for (final s in app.sources.values) s.id: s.name,
-    if (!o.choices.containsKey(v) && !app.sources.containsKey(v)) v: '$v (not installed)',
+    if (!o.choices.containsKey(v) && !app.sources.containsKey(v)) v: tr('{name} (not installed)', {'name': v}),
   };
+}
+
+/// The first start asks for a language; a pick shows at once. Picking the system's own keeps
+/// following the system.
+Future<void> askLanguage(BuildContext context) async {
+  final s = app.settings, system = systemLanguage();
+  var picked = languages.containsKey(s.s('ui.language')) ? s.s('ui.language') : system;
+  void pick(String l) {
+    picked = l;
+    s.set('ui.language', l == system ? 'system' : l);
+  }
+
+  pick(picked);
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    animationStyle: Motion.popup,
+    builder: (c) => StatefulBuilder(
+      builder: (c, set) => AlertDialog(
+        title: Text(tr('Language')),
+        contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          for (final e in languages.entries)
+            ListTile(
+              title: Text(e.value),
+              trailing: e.key == picked ? Icon(Icons.check, color: Palette(c).s.primary) : null,
+              selected: e.key == picked,
+              onTap: () => set(() => pick(e.key)),
+            ),
+        ]),
+        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text(tr('Continue')))],
+      ),
+    ),
+  );
+  s.languageAsked = true;
 }
 
 /// Value, control and reset button.
@@ -102,11 +138,11 @@ class OptTile extends StatelessWidget {
     if (!desk) return _touch(context);
     final reset = s.isDefault(o.key)
         ? const SizedBox(width: 34)
-        : IconButton(icon: const Icon(Icons.undo, size: 17), tooltip: 'Reset to default', onPressed: () => s.set(o.key, null));
+        : IconButton(icon: const Icon(Icons.undo, size: 17), tooltip: tr('Reset to default'), onPressed: () => s.set(o.key, null));
     Widget row(Widget control, {VoidCallback? onTap, bool wide = false, String? help}) => FieldRow(
-          title: o.title,
+          title: o.label,
           small: !wide,
-          help: help ?? o.help,
+          help: help ?? o.hint,
           onTap: onTap,
           wide: wide,
           control: Row(mainAxisSize: wide ? MainAxisSize.max : MainAxisSize.min, children: [reset, wide ? Expanded(child: control) : control]),
@@ -125,11 +161,11 @@ class OptTile extends StatelessWidget {
             SizedBox(
               width: 56,
               child: Tooltip(
-                message: 'Type a value (${o.min.toStringAsFixed(o.min == o.min.roundToDouble() ? 0 : 2)} to ${o.max.toStringAsFixed(o.max == o.max.roundToDouble() ? 0 : 2)})',
+                message: tr('Type a value ({min} to {max})', {'min': o.min.toStringAsFixed(o.min == o.min.roundToDouble() ? 0 : 2), 'max': o.max.toStringAsFixed(o.max == o.max.roundToDouble() ? 0 : 2)}),
                 child: TextButton(
                   style: TextButton.styleFrom(padding: EdgeInsets.zero),
                   onPressed: () async {
-                    final t = await promptText(context, o.title, initial: label);
+                    final t = await promptText(context, o.label, initial: label);
                     final n = double.tryParse(t?.trim() ?? '');
                     if (n != null) s.set(o.key, n.clamp(o.min, o.max));
                   },
@@ -174,7 +210,7 @@ class OptTile extends StatelessWidget {
           if (dir) app.library.scan();
         }
         Future<void> edit() async {
-          final v = await promptText(context, o.title, initial: s.s(o.key), help: o.help);
+          final v = await promptText(context, o.label, initial: s.s(o.key), help: o.hint);
           if (v != null) store(v);
         }
         final value = dir ? app.root : s.s(o.key);
@@ -185,18 +221,18 @@ class OptTile extends StatelessWidget {
             Expanded(
                 child: Tooltip(
                     message: value.length > 28 ? value : '',
-                    child: Text(value.isEmpty ? 'Not set' : value,
+                    child: Text(value.isEmpty ? tr('Not set') : value,
                         textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: value.isEmpty ? Palette(context).muted : null)))),
             if (dir && !Platform.isAndroid && !Platform.isIOS)
               IconButton(
-                  tooltip: 'Choose folder',
+                  tooltip: tr('Choose folder'),
                   icon: const Icon(Icons.folder_open, size: 18),
                   onPressed: () async {
                     final d = await getDirectoryPath();
                     if (d != null) store(d);
                   }),
-            IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: edit),
+            IconButton(tooltip: tr('Edit'), icon: const Icon(Icons.edit_outlined, size: 18), onPressed: edit),
           ]),
         );
     }
@@ -208,8 +244,8 @@ extension on OptTile {
   Widget _touch(BuildContext context) {
     final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme, k = o.key;
     final changed = !s.isDefault(k);
-    final reset = IconButton(icon: const Icon(Icons.undo, size: 20), tooltip: 'Reset to default', onPressed: () => s.set(k, null));
-    final help = Padding(padding: const EdgeInsets.only(top: 3), child: Text(o.help, style: text.bodySmall?.copyWith(color: p.muted)));
+    final reset = IconButton(icon: const Icon(Icons.undo, size: 20), tooltip: tr('Reset to default'), onPressed: () => s.set(k, null));
+    final help = Padding(padding: const EdgeInsets.only(top: 3), child: Text(o.hint, style: text.bodySmall?.copyWith(color: p.muted)));
     Widget row({String value = '', Widget? trailing, Widget? below, VoidCallback? onTap, bool onTitleLine = false}) => InkWell(
           onTap: onTap,
           child: Padding(
@@ -218,34 +254,34 @@ extension on OptTile {
               Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(o.title, style: RowText.title(context)),
+                    Text(o.label, style: RowText.title(context)),
                     if (value.isNotEmpty)
                       Padding(
                           padding: const EdgeInsets.only(top: 2),
                           child: Text(value, maxLines: 2, overflow: TextOverflow.ellipsis,
                               style: text.bodyMedium?.copyWith(color: p.s.onSurfaceVariant))),
-                    if (o.help.isNotEmpty && !onTitleLine) help,
+                    if (o.hint.isNotEmpty && !onTitleLine) help,
                   ]),
                 ),
                 if (changed) reset,
                 ?trailing,
               ]),
               // Under the title line across the row, so the value beside the title keeps its room.
-              if (o.help.isNotEmpty && onTitleLine) Padding(padding: EdgeInsets.only(right: changed || trailing != null ? 8 : 0), child: help),
+              if (o.hint.isNotEmpty && onTitleLine) Padding(padding: EdgeInsets.only(right: changed || trailing != null ? 8 : 0), child: help),
               ?below,
             ]),
           ),
         );
     switch (o.type) {
       case SType.toggle:
-        return row(trailing: AppSwitch(label: o.title, value: s.b(k), onChanged: (v) => s.set(k, v)), onTap: () => s.set(k, !s.b(k)));
+        return row(trailing: AppSwitch(label: o.label, value: s.b(k), onChanged: (v) => s.set(k, v)), onTap: () => s.set(k, !s.b(k)));
       case SType.slider:
         final v = s.d(k).clamp(o.min, o.max);
         final label = v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
         return row(
           trailing: TextButton(
             onPressed: () async {
-              final t = await promptText(context, o.title, initial: label);
+              final t = await promptText(context, o.label, initial: label);
               final n = double.tryParse(t?.trim() ?? '');
               if (n != null) s.set(k, n.clamp(o.min, o.max));
             },
@@ -257,7 +293,7 @@ extension on OptTile {
         final label = choicesOf(o)[s.s(k)] ?? s.s(k);
         final arrow = iosStyle(context) ? Icon(Icons.chevron_right, size: 20, color: p.muted) : Icon(Icons.arrow_drop_down, color: p.muted);
         void pick() => showActions(context, [
-              MenuAct.header(o.title),
+              MenuAct.header(o.label),
               for (final e in choicesOf(o).entries) MenuAct(e.value, () => s.set(k, e.key), checked: s.s(k) == e.key),
             ]);
         return LayoutBuilder(builder: (context, box) {
@@ -269,7 +305,7 @@ extension on OptTile {
           // for a few words; else under it, so the title isn't squeezed to a word per line.
           final room = box.maxWidth - 16 - 8 - (changed ? 48 : 0) - 12 - 24;
           final valueRoom = math.min(width(label, text.bodyMedium), room / 2);
-          if (room - valueRoom < math.min(width(o.title, RowText.title(context)), 120)) {
+          if (room - valueRoom < math.min(width(o.label, RowText.title(context)), 120)) {
             return row(value: label, trailing: Padding(padding: const EdgeInsets.only(left: 8, right: 8), child: arrow), onTap: pick);
           }
           return row(
@@ -305,10 +341,10 @@ extension on OptTile {
       case SType.text:
         final dir = k == 'dl.dir', v = dir ? app.root : s.s(k);
         return row(
-          value: v.isEmpty ? 'Not set' : v,
+          value: v.isEmpty ? tr('Not set') : v,
           trailing: Padding(padding: const EdgeInsets.only(left: 8, right: 8), child: Icon(Icons.edit_outlined, size: 20, color: p.muted)),
           onTap: () async {
-            final n = await promptText(context, o.title, initial: s.s(k), help: o.help);
+            final n = await promptText(context, o.label, initial: s.s(k), help: o.hint);
             if (n == null) return;
             s.set(k, n.trim().isEmpty && o.def == '' ? null : n.trim());
             if (dir) app.library.scan();
@@ -374,18 +410,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _page(_Cat c, {bool heading = false}) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (heading) ...[
-          Text(c.name, style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
+          Text(tr(c.name), style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
           const SizedBox(height: 20),
         ],
         if (c.page != null)
           c.page!()
         else ...[
           for (final e in _grouped(c.name).entries)
-            Section(title: e.key.isEmpty ? null : e.key, children: [for (final o in e.value) OptTile(o, key: ValueKey(o.key))]),
+            Section(title: e.key.isEmpty ? null : tr(e.key), children: [for (final o in e.value) OptTile(o, key: ValueKey(o.key))]),
           Align(
             alignment: Alignment.centerLeft,
             child: OutlinedButton.icon(
-                icon: const Icon(Icons.undo, size: 18), label: Text('Reset ${c.name.toLowerCase()}'), onPressed: () => app.settings.resetGroup(c.name)),
+                icon: const Icon(Icons.undo, size: 18), label: Text(tr('Reset {page}', {'page': tr(c.name).toLowerCase()})), onPressed: () => app.settings.resetGroup(c.name)),
           ),
         ],
       ]);
@@ -393,19 +429,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// Long categories split into titled cards.
   Map<String, List<Opt>> _grouped(String cat) {
     String sub(String k) => switch (k) {
-          _ when k.startsWith('side.') => 'Sidebar',
-          _ when k.startsWith('nav.') || k == 'ui.hideBars' => 'Navigation',
-          _ when k.startsWith('theme.') || k.startsWith('ui.') => 'Look',
-          _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' => 'Badges and actions',
-          _ when k.startsWith('grid.title') => 'Titles',
-          _ when k.startsWith('grid.') => 'Layout',
-          _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => 'Mouse and touch',
-          'reader.mode' || 'reader.modeStrip' || 'reader.stripKinds' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => 'Pages',
-          _ when k.startsWith('reader.') => 'Behavior',
-          'dl.dir' || 'dl.format' || 'dl.inCache' || 'dl.folder' || 'dl.file' => 'Files',
-          'dl.autoResume' || 'dl.syncFavs' => 'On start',
-          _ when k.startsWith('dl.') => 'Transfers',
-          _ when k.startsWith('net.') => 'Connection',
+          _ when k.startsWith('side.') => trKey('Sidebar'),
+          _ when k.startsWith('nav.') || k == 'ui.hideBars' => trKey('Navigation'),
+          _ when k.startsWith('theme.') || k.startsWith('ui.') => trKey('Look'),
+          _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' => trKey('Badges and actions'),
+          _ when k.startsWith('grid.title') => trKey('Titles'),
+          _ when k.startsWith('grid.') => trKey('Layout'),
+          _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => trKey('Mouse and touch'),
+          'reader.mode' || 'reader.modeStrip' || 'reader.stripKinds' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => trKey('Pages'),
+          _ when k.startsWith('reader.') => trKey('Behavior'),
+          'dl.dir' || 'dl.format' || 'dl.inCache' || 'dl.folder' || 'dl.file' => trKey('Files'),
+          'dl.autoResume' || 'dl.syncFavs' => trKey('On start'),
+          _ when k.startsWith('dl.') => trKey('Transfers'),
+          _ when k.startsWith('net.') => trKey('Connection'),
           _ => '',
         };
     final m = <String, List<Opt>>{};
@@ -420,25 +456,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final words = filter.trim().toLowerCase().split(RegExp(r'\s+'));
     final hits = [
       for (final o in options)
-        if (_applies(o) && words.every('${o.group} ${o.title} ${o.help} ${o.choices.values.join(' ')}'.toLowerCase().contains)) o
+        if (_applies(o) && words.every('${o.group} ${o.title} ${o.help} ${o.choices.values.join(' ')} ${tr(o.group)} ${o.label} ${o.hint} ${o.choiceLabels.values.join(' ')}'.toLowerCase().contains)) o
     ];
     final pages = [
       for (final c in _all)
-        if (c.page != null && words.every('${c.name} ${c.help}'.toLowerCase().contains)) c
+        if (c.page != null && words.every('${c.name} ${c.help} ${tr(c.name)} ${tr(c.help)}'.toLowerCase().contains)) c
     ];
-    if (hits.isEmpty && pages.isEmpty) return const EmptyState(Icons.search_off, 'No settings found');
+    if (hits.isEmpty && pages.isEmpty) return EmptyState(Icons.search_off, tr('No settings found'));
     final groups = <String, List<Opt>>{};
     for (final o in hits) {
       groups.putIfAbsent(o.group, () => []).add(o);
     }
     return Column(children: [
       if (pages.isNotEmpty)
-        Section(title: 'Pages', children: [
+        Section(title: tr('Pages'), children: [
           for (final c in pages)
-            ListTile(leading: Icon(c.icon), title: Text(c.name), onTap: () => _open(c)),
+            ListTile(leading: Icon(c.icon), title: Text(tr(c.name)), onTap: () => _open(c)),
         ]),
       for (final e in groups.entries)
-        Section(title: e.key, children: [for (final o in e.value) OptTile(o, key: ValueKey(o.key))]),
+        Section(title: tr(e.key), children: [for (final o in e.value) OptTile(o, key: ValueKey(o.key))]),
     ]);
   }
 
@@ -464,7 +500,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 padding: withBarRoom(context, pad),
                 child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: w)),
               );
-          final search = SearchBox('Search settings', width: 600, onChanged: (v) => setState(() => filter = v));
+          final search = SearchBox(tr('Search settings'), width: 600, onChanged: (v) => setState(() => filter = v));
 
           if (!two) {
             if (current != null && filter.isEmpty) {
@@ -472,25 +508,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 canPop: false,
                 onPopInvokedWithResult: (didPop, _) => didPop ? null : settingsCategory.value = null,
                 child: Pane(
-                  title: current.name,
+                  title: tr(current.name),
                   onBack: () => settingsCategory.value = null,
-                  actions: [if (desk) BarAction(Icons.list, 'All settings', () => settingsCategory.value = null)],
+                  actions: [if (desk) BarAction(Icons.list, tr('All settings'), () => settingsCategory.value = null)],
                   body: scroll(_page(current, heading: desk)),
                 ),
               );
             }
             return Pane(
-              title: 'Settings',
+              title: tr('Settings'),
               toolbar: search,
               body: filter.isNotEmpty
                   ? scroll(_results())
                   : scroll(list: true, Column(children: [
                       for (final g in _cats.entries)
-                        Section(title: g.key, children: [
+                        Section(title: tr(g.key), children: [
                           for (final c in g.value.where(_shows))
                             ListTile(
                                 leading: Icon(c.icon, color: desk ? null : p.s.primary),
-                                title: Text(c.name, style: desk ? null : RowText.title(context)?.copyWith(fontWeight: FontWeight.w600)),
+                                title: Text(tr(c.name), style: desk ? null : RowText.title(context)?.copyWith(fontWeight: FontWeight.w600)),
                                 trailing: const Icon(Icons.chevron_right),
                                 onTap: () => _open(c)),
                         ]),
@@ -501,7 +537,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           final shown = current ?? _all.firstWhere((c) => c.name == 'Appearance');
           Widget item(_Cat c) {
             final on = filter.isEmpty && c == shown;
-            if (desk) return SideItem(icon: c.icon, label: c.name, tooltip: c.help, selected: on, onTap: () => _open(c));
+            if (desk) return SideItem(icon: c.icon, label: tr(c.name), tooltip: tr(c.help), selected: on, onTap: () => _open(c));
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 1),
               child: ListTile(
@@ -510,14 +546,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 selectedColor: p.s.onPrimaryContainer,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md)),
                 leading: Icon(c.icon, color: on ? null : p.s.primary),
-                title: Text(c.name, style: RowText.title(context)?.copyWith(fontWeight: FontWeight.w600)),
+                title: Text(tr(c.name), style: RowText.title(context)?.copyWith(fontWeight: FontWeight.w600)),
                 onTap: () => _open(c),
               ),
             );
           }
 
           return Pane(
-            title: 'Settings',
+            title: tr('Settings'),
             body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Container(
                 width: desk ? 236 : 320,
@@ -532,9 +568,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           Padding(
                             padding: EdgeInsets.fromLTRB(desk ? 10 : 14, desk ? 14 : 18, 10, desk ? 4 : 6),
                             child: desk
-                                ? Text(g.key.toUpperCase(),
+                                ? Text(tr(g.key).toUpperCase(),
                                     style: Theme.of(context).textTheme.labelSmall?.copyWith(color: p.muted, fontWeight: FontWeight.w700, letterSpacing: .8))
-                                : Text(g.key, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: p.muted, fontWeight: FontWeight.w700)),
+                                : Text(tr(g.key), style: Theme.of(context).textTheme.titleSmall?.copyWith(color: p.muted, fontWeight: FontWeight.w700)),
                           ),
                           for (final c in g.value.where(_shows)) item(c),
                         ],
@@ -556,7 +592,7 @@ class BackupPage extends StatelessWidget {
   Future<void> _export(BuildContext context) async {
     try {
       final p = await exportText('hon_settings.json', const JsonEncoder.withIndent('  ').convert(app.settings.export()));
-      if (p != null && context.mounted) toast(context, 'Saved to $p');
+      if (p != null && context.mounted) toast(context, tr('Saved to {path}', {'path': p}));
     } catch (e) {
       if (context.mounted) toast(context, '$e');
     }
@@ -567,21 +603,21 @@ class BackupPage extends StatelessWidget {
       final f = await openFile();
       if (f == null) return;
       final j = jsonDecode(await f.readAsString());
-      if (j is! Map<String, dynamic>) throw const FormatException('Not a settings file');
+      if (j is! Map<String, dynamic>) throw FormatException(tr('Not a settings file'));
       if (!context.mounted ||
-          !await confirm(context, 'Replace all settings?', 'Your current settings and filters will be overwritten.', ok: 'Replace', danger: true)) {
+          !await confirm(context, tr('Replace all settings?'), tr('Your current settings and filters will be overwritten.'), ok: tr('Replace'), danger: true)) {
         return;
       }
       app.settings.import(j);
     } catch (e) {
-      if (context.mounted) toast(context, 'Import failed: $e');
+      if (context.mounted) toast(context, tr('Import failed: {error}', {'error': e}));
     }
   }
 
   Future<void> _exportLibrary(BuildContext context) async {
     try {
       final p = await exportText('hon_library.json', const JsonEncoder.withIndent('  ').convert(app.shelf.toJson()));
-      if (p != null && context.mounted) toast(context, 'Saved to $p');
+      if (p != null && context.mounted) toast(context, tr('Saved to {path}', {'path': p}));
     } catch (e) {
       if (context.mounted) toast(context, '$e');
     }
@@ -592,53 +628,53 @@ class BackupPage extends StatelessWidget {
       final f = await openFile();
       if (f == null) return;
       final j = jsonDecode(await f.readAsString());
-      if (j is! Map || j['entries'] is! List) throw const FormatException('Not a library file');
+      if (j is! Map || j['entries'] is! List) throw FormatException(tr('Not a library file'));
       if (!context.mounted ||
-          !await confirm(context, 'Replace your library list?', 'Titles and categories are replaced by the file\'s. Nothing on disk is deleted.',
-              ok: 'Replace', danger: true)) {
+          !await confirm(context, tr('Replace your library list?'), tr('Titles and categories are replaced by the file\'s. Nothing on disk is deleted.'),
+              ok: tr('Replace'), danger: true)) {
         return;
       }
       app.shelf.import(j);
     } catch (e) {
-      if (context.mounted) toast(context, 'Import failed: $e');
+      if (context.mounted) toast(context, tr('Import failed: {error}', {'error': e}));
     }
   }
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Section(title: 'Backup', children: [
+        Section(title: tr('Backup'), children: [
           FieldRow(
-              title: 'Export settings and filters',
-              control: OutlinedButton(onPressed: () => _export(context), child: const Text('Export…'))),
+              title: tr('Export settings and filters'),
+              control: OutlinedButton(onPressed: () => _export(context), child: Text(tr('Export…')))),
           FieldRow(
-              title: 'Import settings',
-              control: OutlinedButton(onPressed: () => _import(context), child: const Text('Import…'))),
+              title: tr('Import settings'),
+              control: OutlinedButton(onPressed: () => _import(context), child: Text(tr('Import…')))),
           FieldRow(
-              title: 'Export library',
-              control: OutlinedButton(onPressed: () => _exportLibrary(context), child: const Text('Export…'))),
+              title: tr('Export library'),
+              control: OutlinedButton(onPressed: () => _exportLibrary(context), child: Text(tr('Export…')))),
           FieldRow(
-              title: 'Import library',
-              control: OutlinedButton(onPressed: () => _importLibrary(context), child: const Text('Import…'))),
+              title: tr('Import library'),
+              control: OutlinedButton(onPressed: () => _importLibrary(context), child: Text(tr('Import…')))),
         ]),
-        Section(title: 'Reset', children: [
+        Section(title: tr('Reset'), children: [
           FieldRow(
-              title: 'Clear image cache',
+              title: tr('Clear image cache'),
               control: OutlinedButton(
                   onPressed: () async {
                     await app.images.clear();
-                    if (context.mounted) toast(context, 'Cache cleared');
+                    if (context.mounted) toast(context, tr('Cache cleared'));
                   },
-                  child: const Text('Clear'))),
+                  child: Text(tr('Clear')))),
           FieldRow(
-              title: 'Reset everything',
+              title: tr('Reset everything'),
               control: OutlinedButton(
                   style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                   onPressed: () async {
-                    if (await confirm(context, 'Reset everything?', 'All settings, filters, tabs and saved searches go back to defaults.', ok: 'Reset', danger: true)) {
+                    if (await confirm(context, tr('Reset everything?'), tr('All settings, filters, tabs and saved searches go back to defaults.'), ok: tr('Reset'), danger: true)) {
                       app.settings.resetAll();
                     }
                   },
-                  child: const Text('Reset…'))),
+                  child: Text(tr('Reset…')))),
         ]),
       ]);
 }
@@ -658,14 +694,14 @@ class TabsPage extends StatelessWidget {
         for (final o in options.where((o) => o.group == 'Feeds')) OptTile(o, key: ValueKey(o.key)),
       ]),
       Section(
-        title: 'Your feeds',
+        title: tr('Your feeds'),
         trailing: TextButton(
             onPressed: () async {
-              if (await confirm(context, 'Reset your feeds?', 'Your feeds go back to the ones Hon starts with.', ok: 'Reset', danger: true)) {
+              if (await confirm(context, tr('Reset your feeds?'), tr('Your feeds go back to the ones Hon starts with.'), ok: tr('Reset'), danger: true)) {
                 app.settings.set('tabs', null);
               }
             },
-            child: const Text('Reset…')),
+            child: Text(tr('Reset…'))),
         children: [
           ReorderableListView(
             shrinkWrap: true,
@@ -685,8 +721,8 @@ class TabsPage extends StatelessWidget {
                   help: describe(t),
                   onTap: () => edit(i),
                   actions: [
-                    IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => edit(i)),
-                    IconButton(tooltip: 'Remove', icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => removeFeed(context, i)),
+                    IconButton(tooltip: tr('Edit'), icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => edit(i)),
+                    IconButton(tooltip: tr('Remove'), icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => removeFeed(context, i)),
                   ],
                 ),
             ],
@@ -697,9 +733,9 @@ class TabsPage extends StatelessWidget {
         alignment: Alignment.centerLeft,
         child: FilledButton.icon(
           icon: const Icon(Icons.add, size: 18),
-          label: const Text('Add a feed'),
+          label: Text(tr('Add a feed')),
           onPressed: app.sources.isEmpty ? null : () async {
-            final t = await editQuery(context, FeedTab('New feed', searchSource, SearchQuery()), withName: true);
+            final t = await editQuery(context, FeedTab(tr('New feed'), searchSource, SearchQuery()), withName: true);
             if (t != null) app.settings.tabs = [...app.settings.tabs, t];
           },
         ),
@@ -719,15 +755,15 @@ class LibraryPage extends StatelessWidget {
             const CategoryEditor(),
             const SizedBox(height: 16),
             Section(
-              title: 'Site favorites',
-              trailing: TextButton(onPressed: favoriteSources().isEmpty ? null : () => importFavoritesDialog(context), child: const Text('Import…')),
+              title: tr('Site favorites'),
+              trailing: TextButton(onPressed: favoriteSources().isEmpty ? null : () => importFavoritesDialog(context), child: Text(tr('Import…'))),
               children: [
                 for (final c in [app.shelf.all, ...cats])
                   for (final i in c.imports)
                     FieldRow(
-                      title: '${app.sources[i.source]?.name ?? i.source}${i.folder.isEmpty ? '' : ' (folder ${i.folder})'} → ${c.id == Shelf.allId ? 'All' : c.name}',
+                      title: '${app.sources[i.source]?.name ?? i.source}${i.folder.isEmpty ? '' : ' ${tr('(folder {name})', {'name': i.folder})}'} → ${c.id == Shelf.allId ? tr('All') : c.name}',
                       control: IconButton(
-                          tooltip: 'Stop pulling',
+                          tooltip: tr('Stop pulling'),
                           icon: const Icon(Icons.close, size: 18),
                           onPressed: () {
                             c.imports.remove(i);
@@ -736,8 +772,8 @@ class LibraryPage extends StatelessWidget {
                     ),
                 for (final s in app.sources.values.where((s) => s.hasFavorites && s.canEditFavorites))
                   FieldRow(
-                    title: 'Adding to the library also favorites on ${s.name}',
-                    help: s.signedIn ? '' : 'Needs you signed in to ${s.name}',
+                    title: tr('Adding to the library also favorites on {site}', {'site': s.name}),
+                    help: s.signedIn ? '' : tr('Needs you signed in to {site}', {'site': s.name}),
                     control: AppSwitch(
                         value: app.settings.mirrorFavorites.contains(s.id),
                         onChanged: (v) => app.settings.mirrorFavorites =
@@ -746,7 +782,7 @@ class LibraryPage extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 16),
-            Section(title: 'Adding and showing', children: [
+            Section(title: tr('Adding and showing'), children: [
               for (final o in options.where((o) => o.group == 'Library')) OptTile(o, key: ValueKey(o.key)),
             ]),
           ]);
@@ -767,34 +803,34 @@ class CategoryEditor extends StatelessWidget {
           String help(ShelfCategory c) {
             final n = c.id == Shelf.allId ? app.shelf.entries.length : app.shelf.entries.values.where((e) => e.categories.contains(c.id)).length;
             return [
-              n == 1 ? '1 title' : '$n titles',
-              if (c.check) 'checked for new chapters',
-              if (c.autoDownload) 'downloads them',
+              plural(n, '1 title', '{n} titles'),
+              if (c.check) tr('checked for new chapters'),
+              if (c.autoDownload) tr('downloads them'),
             ].join(' · ');
           }
 
-          Widget options(ShelfCategory c) => MenuButton(Icons.more_vert, 'Options for “${c.name}”', () => [
-                MenuAct('Check for new chapters', () {
+          Widget options(ShelfCategory c) => MenuButton(Icons.more_vert, tr('Options for “{name}”', {'name': c.name}), () => [
+                MenuAct(tr('Check for new chapters'), () {
                   c.check = !c.check;
                   app.shelf.changed(c);
                 }, icon: Icons.new_releases_outlined, checked: c.check),
-                MenuAct('Download new chapters', () {
+                MenuAct(tr('Download new chapters'), () {
                   c.autoDownload = !c.autoDownload;
                   app.shelf.changed(c);
                 }, icon: Icons.download_outlined, checked: c.autoDownload),
                 if (c.id != Shelf.allId) ...[
                   const MenuAct.divider(),
-                  MenuAct('Rename…', () => renameCategory(context, c), icon: Icons.edit_outlined),
-                  MenuAct('Delete…', () => deleteCategory(context, c), icon: Icons.delete_outline, danger: true),
+                  MenuAct(tr('Rename…'), () => renameCategory(context, c), icon: Icons.edit_outlined),
+                  MenuAct(tr('Delete…'), () => deleteCategory(context, c), icon: Icons.delete_outline, danger: true),
                 ],
               ]);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Section(
-              title: 'Categories',
-              trailing: TextButton.icon(icon: const Icon(Icons.add, size: 18), label: const Text('New'), onPressed: () => newCategory(context)),
+              title: tr('Categories'),
+              trailing: TextButton.icon(icon: const Icon(Icons.add, size: 18), label: Text(tr('New')), onPressed: () => newCategory(context)),
               children: [
                 // Lined up with the rows below, past their drag handles; it's always first so it has none.
-                FieldRow(title: 'All', help: help(app.shelf.all), small: true, leading: const SizedBox(width: 16), control: options(app.shelf.all)),
+                FieldRow(title: tr('All'), help: help(app.shelf.all), small: true, leading: const SizedBox(width: 16), control: options(app.shelf.all)),
                 if (cats.isNotEmpty)
                   ReorderableListView(
                     shrinkWrap: true,
@@ -826,7 +862,7 @@ class CategoriesScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Pane(
-        title: 'Categories',
+        title: tr('Categories'),
         onBack: () => Navigator.of(context).maybePop(),
         body: ListView(
           padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 24 : 16)),
@@ -882,8 +918,8 @@ class NavPage extends StatelessWidget {
     final off = allSections.where((n) => !order.contains(n)).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Section(
-        title: 'Shown',
-        trailing: TextButton(onPressed: () => app.settings.set('nav', null), child: const Text('Reset')),
+        title: tr('Shown'),
+        trailing: TextButton(onPressed: () => app.settings.set('nav', null), child: Text(tr('Reset'))),
         children: [
           ReorderableListView(
             shrinkWrap: true,
@@ -897,14 +933,14 @@ class NavPage extends StatelessWidget {
             children: [
               for (final (i, n) in order.indexed)
                 _DragRow(key: ValueKey(n), index: i, icon: sections[n]!.$2, title: sections[n]!.$1, actions: [
-                  AppSwitch(label: 'Show ${sections[n]!.$1}', value: true, onChanged: n == 'settings' || order.length <= 2 ? null : (_) => app.settings.nav = [...order]..remove(n)),
+                  AppSwitch(label: tr('Show {section}', {'section': sections[n]!.$1}), value: true, onChanged: n == 'settings' || order.length <= 2 ? null : (_) => app.settings.nav = [...order]..remove(n)),
                 ]),
             ],
           ),
         ],
       ),
       if (off.isNotEmpty)
-        Section(title: 'Hidden', children: [
+        Section(title: tr('Hidden'), children: [
           for (final n in off)
             FieldRow(title: sections[n]!.$1, small: true, control: AppSwitch(value: false, onChanged: (_) => app.settings.nav = [...order, n])),
         ]),
@@ -912,16 +948,16 @@ class NavPage extends StatelessWidget {
   }
 }
 
-const readerActions = {
-  'next': 'Next page', 'prev': 'Previous page', 'first': 'First page', 'last': 'Last page',
-  'menu': 'Show or hide the bars', 'auto': 'Auto-advance', 'mode': 'Change reading mode',
-  'fullscreen': 'Full screen', 'close': 'Close reader',
+Map<String, String> get readerActions => {
+  'next': tr('Next page'), 'prev': tr('Previous page'), 'first': tr('First page'), 'last': tr('Last page'),
+  'menu': tr('Show or hide the bars'), 'auto': tr('Auto-advance'), 'mode': tr('Change reading mode'),
+  'fullscreen': tr('Full screen'), 'close': tr('Close reader'),
 };
 
-const appActions = {
-  'app.search': 'Search', 'app.back': 'Go back', 'app.refresh': 'Refresh', 'app.sidebar': 'Collapse or expand sidebar',
-  'app.fullscreen': 'Full screen', 'app.settings': 'Open settings', 'app.blacklist': 'Open filters',
-  'app.selectAll': 'Select all galleries', 'app.zoomIn': 'Bigger covers', 'app.zoomOut': 'Smaller covers',
+Map<String, String> get appActions => {
+  'app.search': tr('Search'), 'app.back': tr('Go back'), 'app.refresh': tr('Refresh'), 'app.sidebar': tr('Collapse or expand sidebar'),
+  'app.fullscreen': tr('Full screen'), 'app.settings': tr('Open settings'), 'app.blacklist': tr('Open filters'),
+  'app.selectAll': tr('Select all galleries'), 'app.zoomIn': tr('Bigger covers'), 'app.zoomOut': tr('Smaller covers'),
 };
 
 class KeysPage extends StatelessWidget {
@@ -936,7 +972,7 @@ class KeysPage extends StatelessWidget {
             if (e is KeyDownEvent && !isModifier(e.logicalKey) && keyName(e.logicalKey).isNotEmpty) Navigator.pop(c, chordOf(e));
             return KeyEventResult.handled;
           },
-          child: const AlertDialog(title: Text('Press a key or combination…'), content: Text('Click outside to cancel')),
+          child: AlertDialog(title: Text(tr('Press a key or combination…')), content: Text(tr('Click outside to cancel'))),
         ),
       );
 
@@ -953,7 +989,7 @@ class KeysPage extends StatelessWidget {
                       label: Text(k),
                       onDeleted: () => app.settings.setKeys(a.key, [...app.settings.keysFor(a.key)]..remove(k))),
                 ActionChip(
-                  label: const Text('+ Add'),
+                  label: Text(tr('+ Add')),
                   onPressed: () async {
                     final k = await _listen(context);
                     if (k == null) return;
@@ -972,18 +1008,18 @@ class KeysPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _group(context, 'Everywhere', appActions),
-        _group(context, 'Reader', readerActions),
-        const Section(title: 'Mouse', children: [
-          FieldRow(title: 'Right-click', wide: true, control: Text('Menu for galleries, tags, rules and sidebar')),
-          FieldRow(title: 'Ctrl + click, Shift + click', wide: true, control: Text('Select several galleries')),
-          FieldRow(title: 'Ctrl + wheel', wide: true, control: Text('Cover size, or zoom in the reader')),
-          FieldRow(title: 'Back button', wide: true, control: Text('Go back')),
+        _group(context, tr('Everywhere'), appActions),
+        _group(context, tr('Reader'), readerActions),
+        Section(title: tr('Mouse'), children: [
+          FieldRow(title: tr('Right-click'), wide: true, control: Text(tr('Menu for galleries, tags, rules and sidebar'))),
+          FieldRow(title: tr('Ctrl + click, Shift + click'), wide: true, control: Text(tr('Select several galleries'))),
+          FieldRow(title: tr('Ctrl + wheel'), wide: true, control: Text(tr('Cover size, or zoom in the reader'))),
+          FieldRow(title: tr('Back button'), wide: true, control: Text(tr('Go back'))),
         ]),
         Align(
           alignment: Alignment.centerLeft,
           child: OutlinedButton.icon(
-              icon: const Icon(Icons.undo, size: 18), label: const Text('Reset shortcuts'), onPressed: () => app.settings.set('keys', null)),
+              icon: const Icon(Icons.undo, size: 18), label: Text(tr('Reset shortcuts')), onPressed: () => app.settings.set('keys', null)),
         ),
       ]);
 }

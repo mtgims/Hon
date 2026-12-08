@@ -6,6 +6,7 @@ import '../core/chapter_filter.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/l10n.dart';
 import 'chapter_filter_sheet.dart';
 import 'desktop.dart';
 import 'detail_screen.dart';
@@ -133,7 +134,7 @@ List<(int, List<(int, int)>)> _gapsBetween(List<ChapterEntry> list, List<(int, i
 
 String _missingLabel(List<(int, int)> gaps) {
   final n = gaps.fold(0, (sum, g) => sum + g.$2 - g.$1 + 1);
-  return '${n == 1 ? 'Missing chapter' : 'Missing chapters'} ${gapsLabel(gaps)}';
+  return '${n == 1 ? 'Missing chapter' : tr('Missing chapters')} ${gapsLabel(gaps)}';
 }
 
 /// Neither saved nor queued: what downloading the series again would fetch.
@@ -199,21 +200,21 @@ List<Widget> chapterActions(BuildContext context, Gallery series, Selection sel)
       if (e.item == null && src != null && _notQueued(e)) e.gallery,
   ];
   return [
-    BarAction(Icons.done_all, 'Mark as read', () => markChapters(context, picked, read: true, sel: sel)),
-    BarAction(Icons.remove_done, 'Mark as unread', () => markChapters(context, picked, read: false, sel: sel)),
+    BarAction(Icons.done_all, tr('Mark as read'), () => markChapters(context, picked, read: true, sel: sel)),
+    BarAction(Icons.remove_done, tr('Mark as unread'), () => markChapters(context, picked, read: false, sel: sel)),
     if (missing.isNotEmpty)
-      BarAction(Icons.download, 'Download', () {
+      BarAction(Icons.download, tr('Download'), () {
         missing.forEach(app.downloads.add);
-        downloadedToLibrary(context, missing, missing.length == 1 ? '1 chapter queued' : '${missing.length} chapters queued');
+        downloadedToLibrary(context, missing, plural(missing.length, '1 chapter queued', '{n} chapters queued'));
         sel.clear();
       }),
-    if (saved.isNotEmpty) BarAction(Icons.delete_outline, 'Delete from disk', () => deleteChapters(context, saved, sel: sel)),
+    if (saved.isNotEmpty) BarAction(Icons.delete_outline, tr('Delete from disk'), () => deleteChapters(context, saved, sel: sel)),
   ];
 }
 
 void markChapters(BuildContext context, List<ChapterEntry> list, {required bool read, Selection? sel}) {
   if (read && !app.settings.b('priv.history')) {
-    return toast(context, 'History is off in Settings › Privacy, so Hon keeps nothing as read');
+    return toast(context, tr('History is off in Settings › Privacy, so Hon keeps nothing as read'));
   }
   read ? app.history.markRead([for (final e in list) e.gallery]) : app.history.markUnread([for (final e in list) e.gallery.key]);
   sel?.clear();
@@ -221,8 +222,8 @@ void markChapters(BuildContext context, List<ChapterEntry> list, {required bool 
 
 Future<void> deleteChapters(BuildContext context, List<LibraryItem> items, {Selection? sel}) async {
   final n = items.length;
-  if (!await confirm(context, n == 1 ? 'Delete 1 chapter from disk?' : 'Delete $n chapters from disk?', 'Reading positions stay.',
-      ok: 'Delete', danger: true)) {
+  if (!await confirm(context, plural(n, 'Delete 1 chapter from disk?', 'Delete {n} chapters from disk?'), tr('Reading positions stay.'),
+      ok: tr('Delete'), danger: true)) {
     return;
   }
   sel?.clear();
@@ -230,7 +231,7 @@ Future<void> deleteChapters(BuildContext context, List<LibraryItem> items, {Sele
     try {
       await app.library.delete(it);
     } catch (e) {
-      if (context.mounted) toast(context, 'Could not delete: $e');
+      if (context.mounted) toast(context, tr('Could not delete: {error}', {'error': e}));
       return;
     }
   }
@@ -240,7 +241,7 @@ Future<void> deleteChapters(BuildContext context, List<LibraryItem> items, {Sele
 Future<void> openChapter(BuildContext context, Gallery series, ChapterEntry e, {int? page, bool replace = false}) async {
   if (e.item != null) return openReader(context, e.gallery, item: e.item, page: page, replace: replace);
   final src = app.sources[series.source];
-  if (src == null) return toast(context, 'Not saved, and ${series.source} is not installed');
+  if (src == null) return toast(context, tr('Not saved, and {site} is not installed', {'site': series.source}));
   final Gallery g;
   try {
     g = await src.chapter(series, e.chapter.id);
@@ -265,7 +266,7 @@ Future<void> continueSeries(BuildContext context, Gallery series) async {
   }
   final at = seriesProgress(s).at;
   if (!context.mounted) return;
-  if (at == null) return toast(context, 'No chapter to read');
+  if (at == null) return toast(context, tr('No chapter to read'));
   // Opened from a card or list: put the series page under the reader, so Back goes to its
   // chapters instead of where the card was.
   // The series' page's own context (its Read button) is that page too, not only what's under it.
@@ -357,11 +358,11 @@ class ChapterList extends StatelessWidget {
                   child: Row(children: [
                     Expanded(
                         child: Text(
-                            total == 0 ? 'Chapters' : list.length == total ? 'Chapters ($total)' : 'Chapters (${list.length} of $total)',
+                            total == 0 ? tr('Chapters') : list.length == total ? tr('Chapters ({n})', {'n': total}) : tr('Chapters ({shown} of {n})', {'shown': list.length, 'n': total}),
                             style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
                     if (total > 0)
                       IconButton(
-                        tooltip: filtering ? 'Filter chapters (on)' : 'Filter chapters',
+                        tooltip: filtering ? tr('Filter chapters (on)') : tr('Filter chapters'),
                         visualDensity: isDesktop(context) ? VisualDensity.compact : null,
                         icon: Icon(filtering ? Icons.filter_alt : Icons.filter_alt_outlined, size: 20, color: filtering ? p.s.primary : p.muted),
                         onPressed: () => editChapterFilter(context, series),
@@ -376,7 +377,7 @@ class ChapterList extends StatelessWidget {
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap)
                             : TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 12)),
                         onPressed: sel.all,
-                        child: const Text('Select all'),
+                        child: Text(tr('Select all')),
                       ),
                   ]),
                 );
@@ -404,11 +405,11 @@ class ChapterList extends StatelessWidget {
                     ? Padding(
                         padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
                         child: Row(children: [
-                          Expanded(child: Text('No chapters match the filter', style: TextStyle(color: p.muted))),
-                          TextButton(onPressed: () => showAllChapters(series), child: const Text('Show all')),
+                          Expanded(child: Text(tr('No chapters match the filter'), style: TextStyle(color: p.muted))),
+                          TextButton(onPressed: () => showAllChapters(series), child: Text(tr('Show all'))),
                         ]))
                     : list.isEmpty
-                    ? Padding(padding: const EdgeInsets.all(16), child: Text('No chapters yet', style: TextStyle(color: p.muted)))
+                    ? Padding(padding: const EdgeInsets.all(16), child: Text(tr('No chapters yet'), style: TextStyle(color: p.muted)))
                     : switch (rowAt(i - 1)) {
                         final int k => _ChapterRow(series, list[k], sel, list),
                         final g => _GapRow(g as List<(int, int)>),
@@ -450,13 +451,13 @@ class _ChapterRow extends StatelessWidget {
         : app.settings.s('detail.chapterOrder') == 'newest' ? shown.sublist(i + 1) : shown.sublist(0, i);
     showActions(context, at: at, [
       MenuAct.header(e.chapter.label),
-      if (e.readable) MenuAct('Read', () => openChapter(context, series, e, page: 0), icon: Icons.menu_book, quick: true),
-      if (sel != null) MenuAct('Select', () => sel!.toggle(e.gallery.key), icon: Icons.check_circle_outline, quick: true),
+      if (e.readable) MenuAct(tr('Read'), () => openChapter(context, series, e, page: 0), icon: Icons.menu_book, quick: true),
+      if (sel != null) MenuAct(tr('Select'), () => sel!.toggle(e.gallery.key), icon: Icons.check_circle_outline, quick: true),
       done
-          ? MenuAct('Mark as unread', () => markChapters(context, [e], read: false), icon: Icons.remove_done)
-          : MenuAct('Mark as read', () => markChapters(context, [e], read: true), icon: Icons.done_all),
-      if (earlier.isNotEmpty) MenuAct('Mark earlier ones as read', () => markChapters(context, earlier, read: true), icon: Icons.playlist_add_check),
-      if (e.item != null) MenuAct('Delete from disk…', () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
+          ? MenuAct(tr('Mark as unread'), () => markChapters(context, [e], read: false), icon: Icons.remove_done)
+          : MenuAct(tr('Mark as read'), () => markChapters(context, [e], read: true), icon: Icons.done_all),
+      if (earlier.isNotEmpty) MenuAct(tr('Mark earlier ones as read'), () => markChapters(context, earlier, read: true), icon: Icons.playlist_add_check),
+      if (e.item != null) MenuAct(tr('Delete from disk…'), () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
     ]);
   }
 
@@ -475,8 +476,8 @@ class _ChapterRow extends StatelessWidget {
             if (e.chapter.posted != null && e.chapter.posted!.year > 2000) e.chapter.posted!.toIso8601String().substring(0, 10),
             if (e.chapter.groups.isNotEmpty) e.chapter.groups.join(', '),
             if (e.chapter.language.isNotEmpty) e.chapter.language.toUpperCase(),
-            if (h != null && !done && pages > 0) 'Page ${h.page + 1} of $pages' else if (pages > 0) '$pages pages',
-            if (e.item != null) 'Saved',
+            if (h != null && !done && pages > 0) tr('Page {page} of {pages}', {'page': h.page + 1, 'pages': pages}) else if (pages > 0) plural(pages, '1 page', '{n} pages'),
+            if (e.item != null) tr('Saved'),
           ];
           final picking = sel?.active ?? false, picked = sel?.keys.contains(e.gallery.key) ?? false;
           Widget trailing;
@@ -488,15 +489,15 @@ class _ChapterRow extends StatelessWidget {
                 child: Icon(picked ? Icons.check_circle : Icons.radio_button_unchecked, color: picked ? p.s.primary : p.muted));
           } else if (e.item != null) {
             trailing = RowIconButton(
-                tooltip: 'Saved',
+                tooltip: tr('Saved'),
                 icon: Icon(Icons.download_done, color: p.s.primary),
                 onPressed: () => showActions(context, [
                       MenuAct.header(e.chapter.label),
-                      MenuAct('Delete from disk…', () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
+                      MenuAct(tr('Delete from disk…'), () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
                     ]));
           } else if (busy) {
             trailing = RowIconButton(
-                tooltip: 'Cancel download',
+                tooltip: tr('Cancel download'),
                 icon: SizedBox(
                     width: 22,
                     height: 22,
@@ -506,10 +507,10 @@ class _ChapterRow extends StatelessWidget {
                 onPressed: () => app.downloads.remove(task));
           } else if (src != null) {
             trailing = RowIconButton(
-                tooltip: task?.status == DlStatus.failed ? 'Retry download: ${task!.error}' : 'Download',
+                tooltip: task?.status == DlStatus.failed ? tr('Retry download: {error}', {'error': task!.error}) : tr('Download'),
                 icon: Icon(task?.status == DlStatus.failed ? Icons.replay : Icons.download_outlined),
                 onPressed: () {
-                  if (app.downloads.add(e.gallery)) downloadedToLibrary(context, [e.gallery], 'Chapter queued');
+                  if (app.downloads.add(e.gallery)) downloadedToLibrary(context, [e.gallery], tr('Chapter queued'));
                 });
           } else {
             trailing = const SizedBox(width: 48);

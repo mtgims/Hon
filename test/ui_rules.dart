@@ -1,5 +1,6 @@
 // Wording and menu rules shared by the UI audit (screens as drawn) and the style test
 // (strings in the source).
+import 'package:hon/core/l10n.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -14,6 +15,9 @@ const properNouns = {
   'Library', 'Browse', 'Extensions', 'Downloads', 'Updates', 'History', 'Filters', 'Feeds', 'Favorites', 'Search', 'Collection',
   'Appearance', 'Reader', 'Navigation', 'Privacy', 'Network', 'About', 'Interface', 'Content', 'System', 'Shortcuts', 'Saved', 'Queue',
 };
+
+/// A proper noun, or a word of one in the language shown (“Listas”, “Mayús”).
+bool _isName(String w) => properNouns.contains(w) || properNouns.any((n) => tr(n) != n && tr(n).split(' ').contains(w));
 
 /// Words that destroy what the user has; their menu rows are red.
 final _destroys = RegExp(r'^(Delete|Erase|Uninstall|Reset|Wipe|Clear all|Remove all|Forget)\b');
@@ -32,7 +36,7 @@ List<String> wordingProblems(String s) {
   var after = false;
   for (final (i, w) in words.indexed) {
     final clean = w.replaceAll(RegExp(r'^[("“‘]+|[)"”’,.:;!?…]+$'), '');
-    if (i > 0 && !after && clean.length > 1 && RegExp(r'^[A-Z][a-z]').hasMatch(clean) && !properNouns.contains(clean)) {
+    if (i > 0 && !after && clean.length > 1 && RegExp(r'^[A-Z][a-z]').hasMatch(clean) && !_isName(clean)) {
       out.add('Title Case ("$clean"); use sentence case');
       break;
     }
@@ -88,7 +92,7 @@ List<String> iconProblems(Map<String, List<MenuAct>> menus, {Set<IconData> free 
   ];
 }
 
-String _verb(String label) => label.split(' ').first.toLowerCase().replaceAll(RegExp(r'[^\w-]'), '');
+String _verb(String label) => label.split(' ').first.toLowerCase().replaceAll(RegExp(r'[^\p{L}\d-]', unicode: true), '');
 
 /// Verbs that may share an icon.
 const _alike = [
@@ -100,5 +104,14 @@ const _alike = [
   {'refresh', 'rescan', 'reload', 'check'},
   {'import', 'install'},
   {'edit', 'change'},
+  // Spanish
+  {'borrar', 'quitar', 'desinstalar'},
+  {'abrir', 'leer', 'continuar', 'seguir', 'empezar'},
+  {'seleccionar', 'elegir'},
+  {'descargar', 'guardar'},
+  {'agregar', 'añadir', 'nueva', 'nuevo'},
+  {'actualizar', 'escanear', 'recargar', 'revisar', 'comprobar'},
+  {'importar', 'instalar'},
+  {'editar', 'cambiar'},
 ];
 bool _sameIdea(Iterable<String> verbs) => verbs.length < 2 || _alike.any((s) => s.containsAll(verbs));

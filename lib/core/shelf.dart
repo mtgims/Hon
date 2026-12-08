@@ -6,6 +6,7 @@ import 'generation.dart';
 import 'library.dart';
 import 'models.dart';
 import 'store.dart';
+import 'l10n.dart';
 
 /// Site favorites a category pulls in, once or on every start ([keep]).
 class ShelfImport {
@@ -22,7 +23,11 @@ class ShelfImport {
 
 class ShelfCategory {
   final String id;
-  String name;
+  String _name;
+
+  /// All and Saved are Hon's, so they show in the user's language.
+  String get name => switch (id) { Shelf.allId => tr('All'), Shelf.savedId => tr('Saved', const {}, 'downloads'), _ => _name };
+  set name(String v) => _name = v;
 
   /// `added`, `read`, `title`, `artist` or `unread`.
   String sort;
@@ -38,14 +43,15 @@ class ShelfCategory {
   /// Check its series for new chapters, and download them with [autoDownload].
   bool check, autoDownload;
 
-  ShelfCategory(this.id, this.name,
+  ShelfCategory(this.id, String name,
       {this.sort = 'added', this.display = '', Map<String, Object?>? filter, List<ShelfImport>? imports, this.check = true, this.autoDownload = false})
-      : filter = filter ?? {},
+      : _name = name,
+        filter = filter ?? {},
         imports = imports ?? [];
 
   Map<String, dynamic> toJson() => {
         'id': id,
-        'name': name,
+        'name': _name,
         if (sort != 'added') 'sort': sort,
         if (display.isNotEmpty) 'display': display,
         if (filter.isNotEmpty) 'filter': filter,
@@ -480,7 +486,7 @@ class Shelf extends ChangeNotifier with Generation {
 
   /// Replaces everything with an export; files on disk aren't touched.
   void import(Object? j) {
-    if (j is! Map || j['entries'] is! List) throw const FormatException('Not a library file');
+    if (j is! Map || j['entries'] is! List) throw FormatException(tr('Not a library file'));
     _read(j);
     _save();
   }

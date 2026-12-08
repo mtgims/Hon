@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import 'core/app.dart';
 import 'core/images.dart';
+import 'core/l10n.dart';
 import 'core/links.dart';
 import 'core/settings.dart' show options;
 import 'ui/checkup_screen.dart';
@@ -276,14 +277,16 @@ class ReaderApp extends StatefulWidget {
   State<ReaderApp> createState() => _ReaderAppState();
 }
 
-class _ReaderAppState extends State<ReaderApp> {
+class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
   late final AppLifecycleListener _life;
   final _navigator = GlobalKey<NavigatorState>();
 
   @override
   void initState() {
     super.initState();
-    desktopWebDir = p.join(app.images.dir.parent.path, 'webview');
+    setLanguage(app.settings.s('ui.language'));
+    app.settings.addListener(_language);
+    WidgetsBinding.instance.addObserver(this);
     desktopWebDir = p.join(app.images.dir.parent.path, 'webview');
     // Checks open on top of wherever the user is. On Linux and Windows the web engine may be
     // missing, so ask each time.
@@ -292,7 +295,7 @@ class _ReaderAppState extends State<ReaderApp> {
     app.extensions.browserRun = (run, cookie) async {
       await checkDesktopWeb();
       if (!webLoginAvailable) {
-        throw StateError('${run.url.host} needs a web page to run in${desktopWebMissing == null ? ', and Hon has none on this device' : ': $desktopWebMissing'}');
+        throw StateError(desktopWebMissing == null ? tr('{host} needs a web page to run in, and Hon has none on this device', {'host': run.url.host}) : '${tr('{host} needs a web page to run in', {'host': run.url.host})}: $desktopWebMissing');
       }
       return browserRun(run, cookie: cookie);
     };
@@ -338,9 +341,25 @@ class _ReaderAppState extends State<ReaderApp> {
   }
 
   @override
+  void didChangeLocales(List<Locale>? locales) => _language();
+
+  @override
   void dispose() {
+    app.settings.removeListener(_language);
+    WidgetsBinding.instance.removeObserver(this);
     _life.dispose();
     super.dispose();
+  }
+
+  // Texts come from tr(), which no widget depends on: a new language rebuilds them all.
+  void _language() {
+    final was = language;
+    setLanguage(app.settings.s('ui.language'));
+    if (language == was || !mounted) return;
+    void all(Element e) => e
+      ..markNeedsBuild()
+      ..visitChildren(all);
+    (context as Element).visitChildren(all);
   }
 
   @override
@@ -352,6 +371,9 @@ class _ReaderAppState extends State<ReaderApp> {
           final large = !d && (ios || MediaQuery.sizeOf(context).shortestSide >= 600);
           return MaterialApp(
             title: 'Hon',
+            locale: locale,
+            supportedLocales: const [Locale('en'), Locale('es'), Locale('es', '419'), Locale('es', 'ES')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
             debugShowCheckedModeBanner: false,
             themeMode: ThemeMode.values.byName(app.settings.s('theme.mode')),
             theme: buildTheme(Brightness.light, desktop: d, large: large, ios: ios),

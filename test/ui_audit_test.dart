@@ -4,6 +4,7 @@
 // repeated or badly cased entries, icons that mean two things.
 //
 // AUDIT_SHOTS=dir also saves a screenshot of every page and menu, to look over by eye.
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -12,6 +13,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/l10n.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
@@ -79,17 +81,23 @@ class Site extends Source {
 }
 
 /// [scale] is Settings › Appearance › App size.
-typedef Config = ({String name, Size size, double dpr, String layout, String style, String theme, double text, double scale});
+/// [lang] is Settings › Appearance › Language.
+typedef Config = ({String name, Size size, double dpr, String layout, String style, String theme, double text, double scale, String lang});
 
 const configs = <Config>[
-  (name: 'desktop-1400', size: Size(1400, 860), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1),
-  (name: 'desktop-940-light', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'light', text: 1, scale: 1),
-  (name: 'desktop-640', size: Size(640, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1),
-  (name: 'android', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1),
-  (name: 'android-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1),
-  (name: 'ios', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1),
-  (name: 'tablet', size: Size(1024, 1366), dpr: 1, layout: 'touch', style: 'ios', theme: 'light', text: 1, scale: 1),
-  (name: 'android-app-size-150', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1.5),
+  (name: 'desktop-1400', size: Size(1400, 860), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'en'),
+  (name: 'desktop-940-light', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'light', text: 1, scale: 1, lang: 'en'),
+  (name: 'desktop-640', size: Size(640, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'en'),
+  (name: 'android', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'en'),
+  (name: 'android-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'en'),
+  (name: 'ios', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en'),
+  (name: 'tablet', size: Size(1024, 1366), dpr: 1, layout: 'touch', style: 'ios', theme: 'light', text: 1, scale: 1, lang: 'en'),
+  (name: 'android-app-size-150', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1.5, lang: 'en'),
+  // Spanish runs longer than English.
+  (name: 'android-es', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'es-419'),
+  (name: 'android-es-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'es-419'),
+  (name: 'ios-es-ES', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'es-ES'),
+  (name: 'desktop-940-es', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'es-419'),
 ];
 
 Future<void> settle(WidgetTester t, [int n = 4]) async {
@@ -298,6 +306,7 @@ Future<Audit> boot(WidgetTester t, Config c) async {
   debugDisableShadows = false;
   addTearDown(() => debugDisableShadows = true);
   addTearDown(t.view.reset);
+  addTearDown(() => setLanguage('en'));
   addTearDown(t.platformDispatcher.clearAllTestValues);
   late Directory d;
   await t.runAsync(() async {
@@ -321,7 +330,8 @@ Future<Audit> boot(WidgetTester t, Config c) async {
     ..set('theme.mode', c.theme)
     ..set('theme.animations', false)
     ..set('theme.font', 'Roboto')
-    ..set('theme.uiScale', c.scale);
+    ..set('theme.uiScale', c.scale)
+    ..set('ui.language', c.lang);
   app.settings.nav = [...sections.keys];
   app.sources['site'] = Site();
   final items = [
@@ -372,6 +382,14 @@ Future<void> tour(Audit a) async {
   settingsCategory.value = null;
   nav.go('library');
   await settle(t);
+  final before = app.settings.s('ui.language');
+  unawaited(askLanguage(nav.keys['library']!.currentContext!));
+  await settle(t);
+  await a.check('First start › language');
+  await t.tap(find.byType(FilledButton).last);
+  await settle(t);
+  app.settings.set('ui.language', before);
+  await settle(t);
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
   await settle(t, 6);
   await a.check('Series page');
@@ -401,7 +419,7 @@ Future<void> tour(Audit a) async {
   }
   await a.close();
 
-  await t.tap(find.byTooltip('Filter, sort and display').hitTestable().first);
+  await t.tap(find.byTooltip(tr('Filter, sort and display')).hitTestable().first);
   await settle(t, 3);
   await a.check('Library › filter, sort and display');
   await a.close();

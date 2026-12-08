@@ -7,13 +7,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/blacklist.dart';
+import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'desktop.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
-const _actionLabels = {
-  BlAction.hide: 'Hide', BlAction.blur: 'Blur', BlAction.dim: 'Dim', BlAction.allow: 'Always allow',
+Map<BlAction, String> get _actionLabels => {
+  BlAction.hide: tr('Hide'), BlAction.blur: tr('Blur'), BlAction.dim: tr('Dim'), BlAction.allow: tr('Always allow'),
 };
 const _actionIcons = {
   BlAction.hide: Icons.visibility_off, BlAction.blur: Icons.blur_on, BlAction.dim: Icons.opacity, BlAction.allow: Icons.verified,
@@ -46,7 +47,7 @@ class _RuleEditorState extends State<RuleEditor> {
     final numeric = numericFields.contains(r.field);
     final problem = r.problem;
     return AlertDialog(
-      title: const Text('Filter rule'),
+      title: Text(tr('Filter rule')),
       content: SizedBox(
         width: 520,
         // Top padding for the first row's labels, which sit above their fields and got cut off once
@@ -64,7 +65,7 @@ class _RuleEditorState extends State<RuleEditor> {
                   child: DropdownButtonFormField<BlField>(
                     initialValue: r.field,
                     isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'What to check'),
+                    decoration: InputDecoration(labelText: tr('What to check')),
                     onChanged: (v) => setState(() => r.field = v ?? r.field),
                     items: [for (final f in BlField.values) DropdownMenuItem(value: f, child: Text(_cap(f.name)))],
                   ),
@@ -75,7 +76,7 @@ class _RuleEditorState extends State<RuleEditor> {
                     child: DropdownButtonFormField<BlMatch>(
                       initialValue: r.match,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'How'),
+                      decoration: InputDecoration(labelText: tr('How')),
                       onChanged: (v) => setState(() => r.match = v ?? r.match),
                       items: [for (final m in BlMatch.values) DropdownMenuItem(value: m, child: Text(_cap(m.name)))],
                     ),
@@ -87,14 +88,14 @@ class _RuleEditorState extends State<RuleEditor> {
               initialValue: r.pattern,
               autofocus: r.pattern.isEmpty,
               decoration: InputDecoration(
-                labelText: 'Pattern',
+                labelText: tr('Pattern'),
                 errorText: r.pattern.isEmpty ? null : problem,
                 helperMaxLines: 6,
                 helperText: numeric
                     ? 'e.g. <5 or >=200'
                     : r.field == BlField.tag
-                        ? '“name” matches any namespace, “namespace:name” only that one'
-                        : r.match == BlMatch.wildcard ? '* = anything, ? = one character' : null,
+                        ? tr('“name” matches any namespace, “namespace:name” only that one')
+                        : r.match == BlMatch.wildcard ? tr('* = anything, ? = one character') : null,
               ),
               onChanged: (v) => setState(() => r.pattern = v),
             ),
@@ -110,7 +111,7 @@ class _RuleEditorState extends State<RuleEditor> {
             ]),
             if (app.sources.isNotEmpty || r.sources.isNotEmpty) ...[
               const SizedBox(height: 12),
-              const Text('Only on (none selected = everywhere)'),
+              Text(tr('Only on (none selected = everywhere)')),
               const SizedBox(height: 6),
               Wrap(spacing: 6, children: [
                 for (final id in {...app.sources.keys, ...r.sources})
@@ -122,11 +123,11 @@ class _RuleEditorState extends State<RuleEditor> {
               ]),
             ],
             const SizedBox(height: 12),
-            TextFormField(initialValue: r.list, decoration: const InputDecoration(labelText: 'List'), onChanged: (v) => r.list = v.trim().isEmpty ? 'Default' : v.trim()),
+            TextFormField(initialValue: r.list, decoration: InputDecoration(labelText: tr('List')), onChanged: (v) => r.list = v.trim().isEmpty ? tr('Default') : v.trim()),
             if (!numeric)
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Case sensitive'),
+                title: Text(tr('Case sensitive')),
                 value: r.caseSensitive,
                 onChanged: (v) => setState(() => r.caseSensitive = v),
               ),
@@ -134,8 +135,8 @@ class _RuleEditorState extends State<RuleEditor> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: problem != null ? null : () => Navigator.pop(context, r), child: const Text('Save')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
+        FilledButton(onPressed: problem != null ? null : () => Navigator.pop(context, r), child: Text(tr('Save'))),
       ],
     );
   }
@@ -194,8 +195,8 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
   }
 
   Future<void> _paste() async {
-    final s = await promptText(context, 'Paste a list', lines: 10, ok: 'Add rules',
-        help: 'One per line: ! allow ~ blur ? dim, field=value, /regex/, *');
+    final s = await promptText(context, tr('Paste a list'), lines: 10, ok: tr('Add rules'),
+        help: tr('One per line: ! allow ~ blur ? dim, field=value, /regex/, *'));
     if (s != null && mounted) _add(_parse(s));
   }
 
@@ -211,27 +212,27 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
   Future<void> _account(Source s) => importAccountBlacklist(context, s);
 
   List<MenuAct> _more() => [
-        MenuAct('Paste a list…', () => _run(_paste), icon: Icons.content_paste),
-        MenuAct('Import file…', () => _run(_file), icon: Icons.file_open_outlined),
+        MenuAct(tr('Paste a list…'), () => _run(_paste), icon: Icons.content_paste),
+        MenuAct(tr('Import file…'), () => _run(_file), icon: Icons.file_open_outlined),
         for (final s in app.sources.values.where((s) => s.hasAccountBlacklist))
-          MenuAct('Import from my ${s.name} account', s.signedIn ? () => _run(() => _account(s)) : null, icon: Icons.cloud_download_outlined),
+          MenuAct(tr('Import from my {site} account', {'site': s.name}), s.signedIn ? () => _run(() => _account(s)) : null, icon: Icons.cloud_download_outlined),
         const MenuAct.divider(),
-        MenuAct('Export to file…', () => _run(() async {
+        MenuAct(tr('Export to file…'), () => _run(() async {
               final p = await exportText('filters.json', _json);
-              if (p != null && mounted) toast(context, 'Saved to $p');
+              if (p != null && mounted) toast(context, tr('Saved to {path}', {'path': p}));
             }), icon: Icons.save_alt),
-        MenuAct('Copy all as JSON', () async {
+        MenuAct(tr('Copy all as JSON'), () async {
           await Clipboard.setData(ClipboardData(text: _json));
-          if (mounted) toast(context, 'Copied');
+          if (mounted) toast(context, tr('Copied'));
         }, icon: Icons.copy),
         const MenuAct.divider(),
-        MenuAct('Delete all rules…', () async {
-          if (await confirm(context, 'Delete every rule?', 'All your lists will be empty.', ok: 'Delete', danger: true)) app.settings.rules = [];
+        MenuAct(tr('Delete all rules…'), () async {
+          if (await confirm(context, tr('Delete every rule?'), tr('All your lists will be empty.'), ok: tr('Delete'), danger: true)) app.settings.rules = [];
         }, icon: Icons.delete_outline, danger: true),
       ];
 
   void _renameList(String n) async {
-    final v = await promptText(context, 'Rename list', initial: n, ok: 'Rename');
+    final v = await promptText(context, tr('Rename list'), initial: n, ok: tr('Rename'));
     if (v == null || v.trim().isEmpty) return;
     for (final r in app.settings.rules.where((r) => r.list == n)) {
       r.list = v.trim();
@@ -242,7 +243,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
   void _remove(List<BlRule> gone) {
     final before = app.settings.rules;
     app.settings.rules = [for (final r in before) if (!gone.contains(r)) r];
-    toast(context, gone.length == 1 ? 'Rule deleted' : '${gone.length} rules deleted', undo: () => app.settings.rules = before);
+    toast(context, plural(gone.length, 'Rule deleted', '{n} rules deleted'), undo: () => app.settings.rules = before);
   }
 
   Widget _rule(BuildContext context, BlRule r) {
@@ -253,13 +254,13 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
         : [
             r.field.name,
             numericFields.contains(r.field) ? 'number' : r.match.name,
-            if (r.caseSensitive) 'case sensitive',
-            r.sources.isEmpty ? 'all sites' : r.sources.map((x) => app.sources[x]?.name ?? x).join(', '),
+            if (r.caseSensitive) tr('case sensitive'),
+            r.sources.isEmpty ? tr('all sites') : r.sources.map((x) => app.sources[x]?.name ?? x).join(', '),
           ].join('  ·  ');
     void menu(Offset? at) => showActions(context, at: at, [
           MenuAct.header(r.pattern),
-          MenuAct('Edit…', () => editRule(context, r, existing: r), icon: Icons.edit_outlined),
-          MenuAct('Duplicate', () => s.rules = [...s.rules, r.copy()], icon: Icons.copy),
+          MenuAct(tr('Edit…'), () => editRule(context, r, existing: r), icon: Icons.edit_outlined),
+          MenuAct(tr('Duplicate'), () => s.rules = [...s.rules, r.copy()], icon: Icons.copy),
           const MenuAct.divider(),
           for (final a in BlAction.values)
             MenuAct(_actionLabels[a]!, () {
@@ -267,7 +268,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
               s.rules = [...s.rules];
             }, icon: _actionIcons[a], checked: r.action == a),
           const MenuAct.divider(),
-          MenuAct('Delete', () => _remove([r]), icon: Icons.delete_outline, danger: true),
+          MenuAct(tr('Delete'), () => _remove([r]), icon: Icons.delete_outline, danger: true),
         ]);
     return InkWell(
       onTap: () => editRule(context, r, existing: r),
@@ -289,14 +290,14 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
             ),
             if (MediaQuery.sizeOf(context).width > 560) SizedBox(width: 100, child: Text(_actionLabels[r.action]!, style: TextStyle(color: p.muted))),
             AppSwitch(
-              label: 'Use rule ${r.pattern}',
+              label: tr('Use rule {rule}', {'rule': r.pattern}),
               value: r.enabled,
               onChanged: (v) {
                 r.enabled = v;
                 s.rules = [...s.rules];
               },
             ),
-            IconButton(icon: const Icon(Icons.delete_outline, size: 20), tooltip: 'Delete', onPressed: () => _remove([r])),
+            IconButton(icon: const Icon(Icons.delete_outline, size: 20), tooltip: tr('Delete'), onPressed: () => _remove([r])),
           ]),
         ),
       ),
@@ -311,14 +312,14 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
           final f = filter.toLowerCase();
           final names = {for (final r in rules) r.list}.toList()..sort();
           return Pane(
-            title: 'Filters',
+            title: tr('Filters'),
             subtitle: rules.isEmpty ? null : s.b('bl.enabled') ? '${rules.length} ${rules.length == 1 ? 'rule' : 'rules'}' : 'Filtering is off',
             actions: [
-              if (isDesktop(context)) Text('Filtering', style: TextStyle(color: Palette(context).muted)),
-              Tooltip(message: 'Use my filters', child: AppSwitch(label: 'Use my filters', value: s.b('bl.enabled'), onChanged: (v) => s.set('bl.enabled', v))),
-              MenuButton(Icons.import_export, 'Import and export', _more, label: 'Import / export'),
+              if (isDesktop(context)) Text(tr('Filtering'), style: TextStyle(color: Palette(context).muted)),
+              Tooltip(message: tr('Use my filters'), child: AppSwitch(label: tr('Use my filters'), value: s.b('bl.enabled'), onChanged: (v) => s.set('bl.enabled', v))),
+              MenuButton(Icons.import_export, tr('Import and export'), _more, label: tr('Import / export')),
             ],
-            fab: PaneButton(Icons.add, 'New rule', () => editRule(context, BlRule())),
+            fab: PaneButton(Icons.add, tr('New rule'), () => editRule(context, BlRule())),
             toolbar: !isDesktop(context)
                 ? Column(children: [
                     TextField(
@@ -328,36 +329,36 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                       decoration: InputDecoration(
                         hintText: 'tag, artist=name, *wildcard*',
                         hintMaxLines: 2,
-                        prefixIcon: MenuButton(_actionIcons[quickAction]!, 'What the quick rule does: ${_actionLabels[quickAction]}', () => [
-                              const MenuAct.header('What the quick rule does'),
+                        prefixIcon: MenuButton(_actionIcons[quickAction]!, tr('What the quick rule does: {action}', {'action': _actionLabels[quickAction]}), () => [
+                              MenuAct.header(tr('What the quick rule does')),
                               for (final a in BlAction.values)
                                 MenuAct(_actionLabels[a]!, () => setState(() => quickAction = a), icon: _actionIcons[a], checked: a == quickAction),
                             ]),
-                        suffixIcon: IconButton(tooltip: 'Add', icon: const Icon(Icons.add), onPressed: _quickAdd),
+                        suffixIcon: IconButton(tooltip: tr('Add'), icon: const Icon(Icons.add), onPressed: _quickAdd),
                       ),
                     ),
                     if (rules.length > 8)
-                      Padding(padding: const EdgeInsets.only(top: 8), child: SearchBox('Filter rules', onChanged: (v) => setState(() => filter = v))),
+                      Padding(padding: const EdgeInsets.only(top: 8), child: SearchBox(tr('Filter rules'), onChanged: (v) => setState(() => filter = v))),
                   ])
                 : Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 360),
                 child: TextField(
                   controller: quick,
-                  decoration: const InputDecoration(hintText: 'Quick add: tag, artist=name, *wildcard*', prefixIcon: Icon(Icons.add, size: 18)),
+                  decoration: InputDecoration(hintText: tr('Quick add: tag, artist=name, *wildcard*'), prefixIcon: Icon(Icons.add, size: 18)),
                   onSubmitted: (_) => _quickAdd(),
                 ),
               ),
-              MenuButton(_actionIcons[quickAction]!, 'What the quick rule does', label: _actionLabels[quickAction], () => [
+              MenuButton(_actionIcons[quickAction]!, tr('What the quick rule does'), label: _actionLabels[quickAction], () => [
                     for (final a in BlAction.values)
                       MenuAct(_actionLabels[a]!, () => setState(() => quickAction = a), icon: _actionIcons[a], checked: a == quickAction),
                   ]),
-              OutlinedButton(onPressed: _quickAdd, child: const Text('Add')),
-              if (rules.length > 8) SearchBox('Filter rules', width: 220, onChanged: (v) => setState(() => filter = v)),
+              OutlinedButton(onPressed: _quickAdd, child: Text(tr('Add'))),
+              if (rules.length > 8) SearchBox(tr('Filter rules'), width: 220, onChanged: (v) => setState(() => filter = v)),
             ]),
             body: rules.isEmpty
                 ? EmptyState(Icons.filter_alt_off_outlined,
-                    'No rules')
+                    tr('No rules'))
                 : SingleChildScrollView(
                     padding: withBarRoom(context, EdgeInsets.fromLTRB(isDesktop(context) ? 24 : 12, 20, isDesktop(context) ? 24 : 12, 90)),
                     child: Align(
@@ -369,11 +370,11 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                             Section(
                               title: '$n (${rules.where((r) => r.list == n).length})',
                               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                                Text(off.contains(n) ? 'List off' : 'List on', style: TextStyle(color: Palette(context).muted)),
-                                AppSwitch(label: 'Use list $n', value: !off.contains(n), onChanged: (v) => s.disabledLists = v ? ({...off}..remove(n)) : {...off, n}),
-                                MenuButton(Icons.more_horiz, 'List options', () => [
-                                      MenuAct('Rename list…', () => _renameList(n), icon: Icons.edit_outlined),
-                                      MenuAct('Delete list', () => _remove([for (final r in rules) if (r.list == n) r]), icon: Icons.delete_outline, danger: true),
+                                Text(off.contains(n) ? tr('List off') : tr('List on'), style: TextStyle(color: Palette(context).muted)),
+                                AppSwitch(label: tr('Use list {name}', {'name': n}), value: !off.contains(n), onChanged: (v) => s.disabledLists = v ? ({...off}..remove(n)) : {...off, n}),
+                                MenuButton(Icons.more_horiz, tr('List options'), () => [
+                                      MenuAct(tr('Rename list…'), () => _renameList(n), icon: Icons.edit_outlined),
+                                      MenuAct(tr('Delete list'), () => _remove([for (final r in rules) if (r.list == n) r]), icon: Icons.delete_outline, danger: true),
                                     ]),
                               ]),
                               children: [for (final r in rules.where((r) => r.list == n && r.pattern.toLowerCase().contains(f))) _rule(context, r)],
@@ -409,7 +410,7 @@ Future<void> importAccountBlacklist(BuildContext context, Source s) async {
     final have = app.settings.rules.map((r) => r.pattern).toSet();
     final r = [for (final t in tags) if (!have.contains(t.key)) BlRule(pattern: t.key, list: '${s.name} account')];
     app.settings.rules = [...app.settings.rules, ...r];
-    toast(context, r.isEmpty ? 'Nothing new on your ${s.name} account' : '${r.length} ${r.length == 1 ? 'rule' : 'rules'} added to Filters');
+    toast(context, r.isEmpty ? tr('Nothing new on your {site} account', {'site': s.name}) : plural(r.length, '1 rule added to Filters', '{n} rules added to Filters'));
   } catch (e) {
     if (context.mounted) toast(context, '$e');
   }

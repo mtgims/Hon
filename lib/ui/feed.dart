@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/models.dart';
+import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'desktop.dart';
 import 'gallery_card.dart';
@@ -17,7 +18,7 @@ String? checkSourceOf(Object? e) => e is SourceException && e.needsCheck ? e.sou
 /// [retry] then shows the check on screen.
 Widget openCheckButton(String id, VoidCallback retry) => FilledButton.icon(
       icon: const Icon(Icons.verified_user_outlined, size: 18),
-      label: const Text('Open the check'),
+      label: Text(tr('Open the check')),
       onPressed: () {
         app.extensions.showNextCheck(id);
         retry();
@@ -141,16 +142,16 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
     return SelectionScope(
       selection: selection,
       actions: (context) => [
-        BarAction(Icons.download, 'Download', () {
+        BarAction(Icons.download, tr('Download'), () {
           queueDownloads(context, _picked);
           selection.clear();
         }),
-        BarAction(Icons.bookmark_add_outlined, 'Add to library', () async {
+        BarAction(Icons.bookmark_add_outlined, tr('Add to library'), () async {
           final l = _picked;
           await addToLibrary(context, l);
           selection.clear();
         }),
-        BarAction(Icons.visibility_off_outlined, 'Hide', () {
+        BarAction(Icons.visibility_off_outlined, tr('Hide'), () {
           hideGalleries(context, _picked);
           selection.clear();
         }),
@@ -168,7 +169,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
               if (hidden > 0 && app.settings.b('bl.showCount') || showHidden)
                 TextButton(
                   onPressed: () => setState(() => showHidden = !showHidden),
-                  child: Text(showHidden ? 'Hide filtered again' : '$hidden hidden by your settings · Show'),
+                  child: Text(showHidden ? tr('Hide filtered again') : tr('{n} hidden by your settings · Show', {'n': hidden})),
                 ),
               if (loading && items.isNotEmpty) const Padding(padding: EdgeInsets.all(12), child: _Waiting()),
               if (error != null && items.isNotEmpty) ...[
@@ -177,11 +178,11 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
                 if (checkSourceOf(failure) case final id?)
                   openCheckButton(id, () => _load(manual: true))
                 else
-                  FilledButton.tonal(onPressed: () => _load(manual: true), child: const Text('Retry')),
+                  FilledButton.tonal(onPressed: () => _load(manual: true), child: Text(tr('Retry'))),
               ] else if (!loading && !end && items.isNotEmpty)
-                OutlinedButton(onPressed: () => _load(manual: true), child: const Text('Load more'))
+                OutlinedButton(onPressed: () => _load(manual: true), child: Text(tr('Load more')))
               else if (end && items.isNotEmpty)
-                Text('End of results', style: TextStyle(color: p.muted)),
+                Text(tr('End of results'), style: TextStyle(color: p.muted)),
             ]),
           );
           if (items.isEmpty) {
@@ -195,15 +196,15 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
                         const SizedBox(height: 12),
                         ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 480),
-                          child: SelectableText(error ?? 'Nothing found', textAlign: TextAlign.center),
+                          child: SelectableText(error ?? tr('Nothing found'), textAlign: TextAlign.center),
                         ),
                         const SizedBox(height: 16),
                         if (checkSourceOf(failure) case final id?) ...[
                           openCheckButton(id, _refresh),
                           const SizedBox(height: 8),
-                          TextButton(onPressed: _refresh, child: const Text('Try again')),
+                          TextButton(onPressed: _refresh, child: Text(tr('Try again'))),
                         ] else
-                          FilledButton.tonal(onPressed: _refresh, child: const Text('Try again')),
+                          FilledButton.tonal(onPressed: _refresh, child: Text(tr('Try again'))),
                       ]),
               ),
             );
@@ -237,7 +238,7 @@ class WaitingText extends StatelessWidget {
         stream: Stream.periodic(const Duration(seconds: 1)),
         builder: (context, _) {
           final s = source.waiting.inSeconds;
-          return Text(s < 2 ? text : '$text Waiting for ${source.name}\'s request limit, about $s s.');
+          return Text(s < 2 ? text : '$text ${tr("Waiting for {site}'s request limit, about {s} s.", {'site': source.name, 's': s})}');
         },
       );
 }
@@ -254,7 +255,7 @@ class _Waiting extends StatelessWidget {
             final s = app.waiting.inSeconds;
             return Padding(
               padding: const EdgeInsets.only(top: 14),
-              child: Text(s < 2 ? '' : 'Waiting for the site\'s request limit, about $s s',
+              child: Text(s < 2 ? '' : tr("Waiting for the site's request limit, about {s} s", {'s': s}),
                   style: TextStyle(color: Palette(context).muted)),
             );
           },

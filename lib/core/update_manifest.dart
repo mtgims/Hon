@@ -7,6 +7,7 @@ import 'dart:ffi' show Abi;
 
 import 'changelog.dart';
 import 'package:extension_engine/ed25519.dart';
+import 'l10n.dart';
 
 const defaultUpdateUrl = 'https://github.com/mtgims/hon/releases/latest/download/';
 const releasesPage = 'https://github.com/mtgims/hon/releases';
@@ -59,10 +60,10 @@ class UpdateManifest {
     try {
       s = base64.decode(sig.trim());
     } on FormatException {
-      throw UpdateException('The update signature is unreadable');
+      throw UpdateException(tr('The update signature is unreadable'));
     }
     if (!keys.any((k) => ed25519Verify(base64.decode(k), json, s))) {
-      throw UpdateException('The update is not signed by the Hon developers, so it was not used');
+      throw UpdateException(tr('The update is not signed by the Hon developers, so it was not used'));
     }
     return parse(utf8.decode(json));
   }
@@ -86,7 +87,7 @@ class UpdateManifest {
           ChangeGroup('${(g as Map)['kind']}', [for (final i in g['items'] as List) '$i'])
       ], files);
     } on Exception catch (e) {
-      throw UpdateException('The update description is unreadable ($e)');
+      throw UpdateException(tr('The update description is unreadable ({error})', {'error': e}));
     }
   }
 }

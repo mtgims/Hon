@@ -8,6 +8,7 @@ import '../core/query.dart';
 import '../core/unscramble.dart';
 import '../sources/source.dart';
 import 'protocol.dart';
+import '../core/l10n.dart';
 
 /// See docs/EXTENSIONS.md.
 class ExtensionSource extends Source {
@@ -100,12 +101,12 @@ class ExtensionSource extends Source {
       if (thumb != null) _remember(thumb);
       return g;
     } on FormatException catch (e) {
-      throw SourceException('$name returned a broken item: ${e.message}');
+      throw SourceException(tr('{site} returned a broken item: {error}', {'site': name, 'error': e.message}));
     }
   }
 
   ResultPage _page(Object? raw, [SearchQuery? q, bool favorites = false]) {
-    if (raw is! Map || raw['items'] is! List) throw SourceException('$name returned a broken result page');
+    if (raw is! Map || raw['items'] is! List) throw SourceException(tr('{site} returned a broken result page', {'site': name}));
     final items = [for (final i in raw['items'] as List) _gallery(i, favorite: favorites)];
     final next = raw['next'];
     return ResultPage(q == null ? items : [for (final g in items) if (inPageRange(g, q)) g],
@@ -140,7 +141,7 @@ class ExtensionSource extends Source {
 
   @override
   Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
-    if (!hasFavorites) throw SourceException('$name has no favorites');
+    if (!hasFavorites) throw SourceException(tr('{site} has no favorites', {'site': name}));
     return _page(
         await _call('favorites', [
           {'text': query, 'folder': folder},
@@ -174,7 +175,7 @@ class ExtensionSource extends Source {
 
   Future<Set<String>> get _methodSet => _methods ??= ext.methods().catchError((Object e) {
         _methods = null;
-        throw SourceException('$name failed to start: $e');
+        throw SourceException(tr('{site} failed to start: {error}', {'site': name, 'error': e}));
       });
 
   Future<List<ImageRef>> _pageList(Gallery g, {bool fresh = false}) async {
@@ -198,7 +199,7 @@ class ExtensionSource extends Source {
     final g = await super.chapter(series, chapterId);
     // Chapter lists often leave out page counts; pages() knows.
     if (g.pages == 0 && (await _methodSet).contains('pages')) g.pages = (await _pageList(g)).length;
-    if (g.pages == 0) throw SourceException('$name did not say how many pages this chapter has');
+    if (g.pages == 0) throw SourceException(tr('{site} did not say how many pages this chapter has', {'site': name}));
     return g;
   }
 
@@ -214,9 +215,9 @@ class ExtensionSource extends Source {
         {'id': g.id, 'chapter': g.chapter.isEmpty ? null : g.chapter, 'index': index, 'attempt': attempt, 'original': original},
       ]));
     } else {
-      throw SourceException('$name cannot show pages');
+      throw SourceException(tr('{site} cannot show pages', {'site': name}));
     }
-    if (img == null) throw SourceException('$name has no page ${index + 1}');
+    if (img == null) throw SourceException(tr('{site} has no page {page}', {'site': name, 'page': index + 1}));
     _remember(img);
     return img.url;
   }
@@ -227,7 +228,7 @@ class ExtensionSource extends Source {
     if (f == null) return bytes;
     var b = f.xor == null ? bytes : xorBytes(bytes, f.xor!);
     if (f.scramble == null) return b;
-    final size = imageSize(b) ?? (throw SourceException('$name sent a page that is not a picture'));
+    final size = imageSize(b) ?? (throw SourceException(tr('{site} sent a page that is not a picture', {'site': name})));
     final Unscramble plan;
     try {
       plan = Unscramble.parse(
@@ -237,7 +238,7 @@ class ExtensionSource extends Source {
           size.width,
           size.height);
     } on FormatException catch (e) {
-      throw SourceException('$name could not put the page together: ${e.message}');
+      throw SourceException(tr('{site} could not put the page together: {error}', {'site': name, 'error': e.message}));
     }
     try {
       return await unscramble(b, plan);
