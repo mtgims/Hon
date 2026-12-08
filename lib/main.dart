@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import 'core/app.dart';
 import 'core/images.dart';
 import 'core/l10n.dart';
+import 'core/locale.dart';
 import 'core/links.dart';
 import 'core/settings.dart' show options;
 import 'ui/checkup_screen.dart';
@@ -284,7 +285,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    setLanguage(app.settings.s('ui.language'));
+    setLanguage(app.settings.s('ui.language'), system: systemLanguage());
     app.settings.addListener(_language);
     WidgetsBinding.instance.addObserver(this);
     desktopWebDir = p.join(app.images.dir.parent.path, 'webview');
@@ -354,7 +355,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
   // Texts come from tr(), which no widget depends on: a new language rebuilds them all.
   void _language() {
     final was = language;
-    setLanguage(app.settings.s('ui.language'));
+    setLanguage(app.settings.s('ui.language'), system: systemLanguage());
     if (language == was || !mounted) return;
     void all(Element e) => e
       ..markNeedsBuild()

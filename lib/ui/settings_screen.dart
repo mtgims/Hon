@@ -11,6 +11,7 @@ import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
+import '../core/locale.dart';
 import 'about_screen.dart';
 import 'blacklist_screen.dart';
 import 'desktop.dart';

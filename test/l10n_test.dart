@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
+import 'package:hon/core/locale.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/l10n/es.dart';
 

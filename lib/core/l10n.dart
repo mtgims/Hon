@@ -1,5 +1,3 @@
-import 'dart:ui' show Locale, PlatformDispatcher;
-
 import '../l10n/es.dart';
 
 /// Languages Hon is translated to, each named in itself.
@@ -14,9 +12,10 @@ String get language => _language;
 var _language = 'en';
 Map<String, Object> _words = const {};
 
-/// [choice] is Settings › Appearance › Language: `system` or a key of [languages].
-void setLanguage(String choice) {
-  final l = languages.containsKey(choice) ? choice : systemLanguage();
+/// [choice] is Settings › Appearance › Language: `system` or a key of [languages]; [system] is
+/// what `system` means (systemLanguage in locale.dart, kept apart so plain Dart tools can use this).
+void setLanguage(String choice, {String system = 'en'}) {
+  final l = languages.containsKey(choice) ? choice : system;
   _language = l;
   _words = switch (l) {
     'es-419' => es419,
@@ -24,19 +23,6 @@ void setLanguage(String choice) {
     _ => const {},
   };
 }
-
-/// The closest of [languages] to the system's.
-String systemLanguage([Locale? l]) {
-  final at = l ?? PlatformDispatcher.instance.locale;
-  if (at.languageCode != 'es') return 'en';
-  return at.countryCode == 'ES' ? 'es-ES' : 'es-419';
-}
-
-Locale get locale => switch (_language) {
-      'es-419' => const Locale('es', '419'),
-      'es-ES' => const Locale('es', 'ES'),
-      _ => const Locale('en'),
-    };
 
 /// [en] in the user's language. `{name}` in it takes `args['name']`. [of] tells apart one English
 /// text that translates two ways ("Read" the button, "Read" the state).
