@@ -254,6 +254,16 @@ Future<Checkup> checkSource(ExtensionSource s,
     } else {
       st.detail = '${g.title}: ${g.pages} pages';
     }
+    // The title page shows its own cover, not the list's.
+    if (g.thumb.isEmpty) {
+      if (first.first.thumb.isNotEmpty) st.warn('${st.detail}, but no cover (the list has one)');
+    } else if (g.thumb != first.first.thumb) {
+      try {
+        await _decodes(await fetch(Uri.parse(g.thumb)), 'cover');
+      } catch (e) {
+        st.warn('${st.detail}, but its cover: ${'$e'.replaceFirst('Exception: ', '')}');
+      }
+    }
     return g;
   });
 

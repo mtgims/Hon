@@ -48,7 +48,7 @@ Future<void> serve(HttpRequest r) async {
 
 // [lost]: other titles' chapters point at images that are gone ('gone'), or the extension says
 // so itself ('explained').
-String code({bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false, String lost = ''}) => '''
+String code({bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false, String lost = '', bool noCover = false}) => '''
 var extension = {
   manifest: {
     id: 'test.series', name: 'Series', version: '2.1.0', api: 1, fetchHosts: ['127.0.0.1'],
@@ -69,7 +69,7 @@ var extension = {
     var ch = [1, 2, 3].map(function (n) { return { id: 'c' + n, title: '', number: n, pages: 4 }; });
     if ($reversed) ch.reverse();
     return { id: id, title: 'Moon River ' + id, kind: 'series', tags: ['genre:drama'],
-      url: 'https://series.test/${brokenLink ? 'x' : 't'}/' + id, thumb: '$base/img?c=' + id, chapters: ch };
+      url: 'https://series.test/${brokenLink ? 'x' : 't'}/' + id, thumb: ${noCover ? "''" : "'$base/img?c=' + id"}, chapters: ch };
   },
   async page(req) {
     if (req.id !== '1' && '$lost' === 'explained') throw host.error('site', 'Its images are gone from the host.');
@@ -142,6 +142,12 @@ void main() {
     expect(s['Title page'], 'warn');
     expect(s['Covers'], 'pass');
     expect(c.status, CheckStatus.fail);
+  });
+
+  test('a title page without the cover its list shows warns', () async {
+    final c = await checkSource(await source(code(noCover: true)), fetch: pictures);
+    expect(statuses(c)['Title page'], 'warn');
+    expect(c.steps.firstWhere((s) => s.name == 'Title page').detail, contains('no cover'));
   });
 
   test("random chapters of other titles: lost images fail, a loss the extension explains warns, a seed repeats", () async {
