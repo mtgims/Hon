@@ -1,5 +1,5 @@
 # Self-update with the real Windows builds from the windows-update-test job:
-# 0.9.0 installed (portable and installer), 0.9.1 in a mirror folder. Each is
+# 99.0.0 installed (portable and installer), 99.0.1 in a mirror folder. Each is
 # updated once by closing the app and once by "Restart now" (HON_TEST_RESTART,
 # honoured only by test builds).
 #   pwsh tool/windows_e2e.ps1 -Install test/install -Mirror test/mirror -Work <empty dir>
@@ -53,14 +53,14 @@ function Portable([bool]$Restart) {
   $env:HON_TEST_RESTART = $(if ($Restart) { '1' } else { '' })
   Start-Process $exe -WorkingDirectory $app
   if ($Restart) {
-    WaitFor { (Version $app) -eq '0.9.1' } 180 'portable, Restart now: swapped to 0.9.1'
-    WaitFor { Running $exe } 60 'portable, Restart now: 0.9.1 started again'
+    WaitFor { (Version $app) -eq '99.0.1' } 180 'portable, Restart now: swapped to 99.0.1'
+    WaitFor { Running $exe } 60 'portable, Restart now: 99.0.1 started again'
     StopApp
   } else {
     WaitFor { Test-Path -LiteralPath (Join-Path $dir '.Hon.update.ps1.log') } 180 'portable: helper waiting'
-    if ((Version $app) -ne '0.9.0') { throw 'portable: swapped before the app closed' }
+    if ((Version $app) -ne '99.0.0') { throw 'portable: swapped before the app closed' }
     StopApp
-    WaitFor { (Version $app) -eq '0.9.1' } 120 'portable, closed: swapped to 0.9.1'
+    WaitFor { (Version $app) -eq '99.0.1' } 120 'portable, closed: swapped to 99.0.1'
   }
   if (-not (Test-Path -LiteralPath (Join-Path $dir '.Hon.previous'))) { throw 'portable: no .Hon.previous' }
   if (-not (Test-Path -LiteralPath (Join-Path $app 'userdata\settings.json'))) { throw 'portable: userdata was not carried over' }
@@ -68,19 +68,19 @@ function Portable([bool]$Restart) {
 
 function Installer([bool]$Restart) {
   $setup = Start-Process (Join-Path $Install 'hon-windows-x64-setup.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
-  if ((Version $installed) -ne '0.9.0') { throw "installer: 0.9.0 not installed (setup exit $($setup.ExitCode))" }
+  if ((Version $installed) -ne '99.0.0') { throw "installer: 99.0.0 not installed (setup exit $($setup.ExitCode))" }
   WriteSettings (Join-Path $env:APPDATA 'Hon\Hon')
   $exe = Join-Path $installed 'hon.exe'
   $env:HON_TEST_RESTART = $(if ($Restart) { '1' } else { '' })
   Start-Process $exe -WorkingDirectory $installed
   if ($Restart) {
-    WaitFor { (Version $installed) -eq '0.9.1' } 240 'installer, Restart now: 0.9.1 installed'
-    WaitFor { Running $exe } 60 'installer, Restart now: 0.9.1 started again'
+    WaitFor { (Version $installed) -eq '99.0.1' } 240 'installer, Restart now: 99.0.1 installed'
+    WaitFor { Running $exe } 60 'installer, Restart now: 99.0.1 started again'
     StopApp
   } else {
     WaitFor { HelperLogs | Where-Object { $_.Directory.Name -eq 'updates' } } 180 'installer: helper waiting'
     StopApp
-    WaitFor { (Version $installed) -eq '0.9.1' } 180 'installer, closed: 0.9.1 installed'
+    WaitFor { (Version $installed) -eq '99.0.1' } 180 'installer, closed: 99.0.1 installed'
   }
 }
 

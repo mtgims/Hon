@@ -2,8 +2,8 @@
 # tool/build_release.sh --ci <downloaded artifacts> checks them, lists them in
 # update.json and signs that locally, so the signing key never comes here.
 #
-# Pushes to test-builds also make "windows-update-test": versions 0.9.0 and
-# 0.9.1 that trust a key made for this run only, the 0.9.1 files signed with
+# Pushes to test-builds also make "windows-update-test": versions 99.0.0 and
+# 99.0.1 that trust a key made for this run only, the 99.0.1 files signed with
 # it, to try the Windows updater by hand.
 name: Windows and iOS builds
 
@@ -100,26 +100,26 @@ jobs:
         run: |
           openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/test-key.pem"
           echo "TEST_KEY=$(openssl pkey -in "$RUNNER_TEMP/test-key.pem" -pubout -outform DER | tail -c 32 | base64)" >> "$GITHUB_ENV"
-      - name: 0.9.0, to install
+      - name: 99.0.0, to install
         shell: bash
         run: |
-          sed -i 's/^version: .*/version: 0.9.0+1/' pubspec.yaml
+          sed -i 's/^version: .*/version: 99.0.0+1/' pubspec.yaml
           flutter build windows --release --dart-define=HON_UPDATES=true "--dart-define=HON_UPDATE_TEST_KEY=$TEST_KEY"
           tool/windows_package.sh test/install
-      - name: 0.9.1, the update
+      - name: 99.0.1, the update
         shell: bash
         run: |
-          dart run tool/changelog.dart release 0.9.1
+          dart run tool/changelog.dart release 99.0.1
           flutter build windows --release --dart-define=HON_UPDATES=true "--dart-define=HON_UPDATE_TEST_KEY=$TEST_KEY"
           tool/windows_package.sh test/mirror
-          dart run tool/update_manifest.dart write test/mirror 0.9.1
+          dart run tool/update_manifest.dart write test/mirror 99.0.1
           openssl pkeyutl -sign -inkey "$RUNNER_TEMP/test-key.pem" -rawin -in test/mirror/update.json | base64 -w0 > test/mirror/update.json.sig
           rm "$RUNNER_TEMP/test-key.pem"
           cat > test/HOW-TO-TEST.txt <<'TXT'
-          install/  version 0.9.0: the portable zip and the installer
-          mirror/   version 0.9.1 with its signed update.json: put it in a folder
+          install/  version 99.0.0: the portable zip and the installer
+          mirror/   version 99.0.1 with its signed update.json: put it in a folder
 
-          In Hon 0.9.0: Settings > Updates > Update address = the path of
+          In Hon 99.0.0: Settings > Updates > Update address = the path of
           the mirror folder, then Check now. Try the portable zip and the
           installer separately.
 
