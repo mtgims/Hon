@@ -16,10 +16,12 @@ const _dav1dPerDepth = [
   'loopfilter', 'looprestoration', 'lr_apply', 'mc', 'recon',
 ];
 const _avif = [
-  'alpha', 'avif', 'codec_dav1d', 'colr', 'colrconvert', 'diag', 'exif', 'gainmap', 'io', 'mem', //
-  'obu', 'properties', 'rawdata', 'read', 'reformat', 'reformat_libsharpyuv', 'reformat_libyuv',
-  'sampletransform', 'scale', 'stream', 'utils', 'write',
+  'alpha', 'avif', 'codec_dav1d', 'colr', 'colrconvert', 'diag', 'exif', 'gainmap', 'io', //
+  'properties', 'rawdata', 'read', 'reformat', 'reformat_libsharpyuv', 'reformat_libyuv',
+  'sampletransform', 'stream', 'utils', 'write',
 ];
+// Same basename as a dav1d or libyuv file, so built through src/libavif_<name>.c.
+const _avifRenamed = ['mem', 'obu', 'scale'];
 const _yuv = ['scale', 'scale_common', 'scale_any', 'row_common', 'planar_functions'];
 
 void main(List<String> args) async {
@@ -39,6 +41,7 @@ void main(List<String> args) async {
         for (final f in _dav1dPerDepth) ...['$d/bitdepth/${f}_8.c', '$d/bitdepth/${f}_16.c'],
         if (win) '$d/src/win32/thread.c',
         for (final f in _avif) '$a/src/$f.c',
+        for (final f in _avifRenamed) 'src/libavif_$f.c',
         for (final f in _yuv) '$a/third_party/libyuv/source/$f.c',
       ],
       includes: [
