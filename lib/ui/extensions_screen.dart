@@ -233,6 +233,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                 for (final i in list)
                   FieldRow(
                     leading: ExtensionIcon(i.manifest, size: 40),
+                    leadingWidth: 40,
                     title: _name(i),
                     help: [_summary(i), if (pending[i.id] case final u?) tr('Version {version} is out', {'version': u.entry.version})].join(' · '),
                     small: true,
@@ -263,6 +264,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                   if ([for (final i in list) if (i.repo == r.url) i] case final from)
                     FieldRow(
                       leading: RepoIcons([for (final i in from) i.manifest]),
+                      leadingWidth: 40,
                       title: r.name,
                       help: [repoPlace(r.url), from.isEmpty ? tr('Nothing installed') : '${from.length} installed'].join(' · '),
                       small: true,
@@ -761,6 +763,7 @@ class _RepoPageState extends State<RepoPage> {
     return FieldRow(
       title: e.name,
       leading: ExtensionIcon({'id': e.id, 'name': e.name, ...e.entry}, size: 40),
+      leadingWidth: 40,
       help: [
         e.version,
         if (have != null) newer ? tr('{version} installed', {'version': have.version}) : tr('Installed', const {}, 'one'),

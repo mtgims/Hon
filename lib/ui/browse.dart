@@ -313,6 +313,7 @@ class _SourceRow extends StatelessWidget {
                   showActions(row, sourceActions(context, s));
                 },
           leading: sourceIcon(s, size: 32),
+          leadingWidth: 32,
           title: s.name,
           help: sourceSummary(s, mine),
           helpLines: 1,

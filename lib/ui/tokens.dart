@@ -23,6 +23,9 @@ abstract final class Radii {
   /// Sheets, panels and search pills.
   static const xl = 24.0;
 
+  /// iOS grouped lists (sections).
+  static const group = 26.0;
+
   /// iOS alerts.
   static const alert = 28.0;
 

@@ -488,7 +488,7 @@ class _LibraryOptions extends StatelessWidget {
                         small: true,
                         control: SizedBox(
                           width: 180,
-                          child: Slider(
+                          child: AppSlider(
                               value: app.settings.d('grid.width').clamp(90, 420),
                               min: 90,
                               max: 420,

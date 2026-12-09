@@ -284,7 +284,7 @@ Future<int?> pickColor(BuildContext context, int initial) {
       Widget slider(String l, double v, double max, HSVColor Function(double) f) => Row(children: [
             SizedBox(width: 76, child: Text(l)),
             Expanded(
-                child: Slider(value: v, max: max, onChanged: (x) => set(() {
+                child: AppSlider(value: v, max: max, onChanged: (x) => set(() {
                       hsv = f(x);
                       sync();
                     }))),

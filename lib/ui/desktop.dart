@@ -631,6 +631,19 @@ class BarAction extends StatelessWidget {
       : IconButton(tooltip: label, icon: Icon(icon, size: isDesktop(context) ? 20 : 23), onPressed: onPressed);
 }
 
+/// Apple's slider in the iOS style, Material's otherwise (whose value [label] shows while dragging).
+class AppSlider extends StatelessWidget {
+  final double value, min, max;
+  final int? divisions;
+  final String? label;
+  final ValueChanged<double>? onChanged, onChangeEnd;
+  const AppSlider({super.key, required this.value, this.min = 0, this.max = 1, this.divisions, this.label, this.onChanged, this.onChangeEnd});
+
+  @override
+  Widget build(BuildContext context) => (iosStyle(context) ? Slider.adaptive : Slider.new)(
+      value: value, min: min, max: max, divisions: divisions, label: label, onChanged: onChanged, onChangeEnd: onChangeEnd);
+}
+
 /// [label] is what screen readers call it; inside a [FieldRow] it's the row's title.
 class AppSwitch extends StatelessWidget {
   final bool value;
@@ -666,27 +679,31 @@ class Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context), text = Theme.of(context).textTheme;
+    final p = Palette(context), text = Theme.of(context).textTheme, ios = iosStyle(context);
+    // iOS: plain grey heading in line with the rows' text.
+    final side = ios ? 16.0 : 4.0;
     return Padding(
       padding: margin,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (title != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            padding: EdgeInsets.fromLTRB(side, 0, ios ? 8 : 4, ios ? 6 : 8),
             child: Row(children: [
-              Expanded(child: Text(title!, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+              Expanded(
+                  child: Text(title!,
+                      style: ios ? text.bodyMedium?.copyWith(color: p.muted, fontWeight: FontWeight.w500) : text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
               ?trailing,
             ]),
           ),
         if (help != null)
-          Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text(help!, style: text.bodySmall?.copyWith(color: p.muted))),
+          Padding(padding: EdgeInsets.fromLTRB(side, 0, 4, 8), child: Text(help!, style: text.bodySmall?.copyWith(color: p.muted))),
         Material(
           color: p.card,
           clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(sectionRadius(context)), side: p.side),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (final (i, c) in children.indexed) ...[
-              if (i > 0) Divider(height: 1, thickness: 1, color: p.border.withValues(alpha: .6)),
+              if (i > 0) rowSeparator(context, c),
               c,
             ],
           ]),
@@ -694,6 +711,24 @@ class Section extends StatelessWidget {
       ]),
     );
   }
+}
+
+double sectionRadius(BuildContext context) => iosStyle(context) ? Radii.group : Radii.md;
+
+/// The line above [row] in a section. iOS: a hairline from where the row's text starts, past
+/// its icon, as Apple's grouped lists.
+Widget rowSeparator(BuildContext context, Widget row) {
+  final p = Palette(context);
+  if (!iosStyle(context)) return Divider(height: 1, thickness: 1, color: p.border.withValues(alpha: .6));
+  final start = switch (row) {
+    FieldRow() => row.textStart,
+    // The tile's own spacing: 16 padding, its leading's least width, then the gap.
+    ListTile(leading: _?) => 16.0 +
+        (row.minLeadingWidth ?? ListTileTheme.of(context).minLeadingWidth ?? (Theme.of(context).useMaterial3 ? 24 : 40)) +
+        (row.horizontalTitleGap ?? ListTileTheme.of(context).horizontalTitleGap ?? 16),
+    _ => 16.0,
+  };
+  return Divider(height: 1, thickness: .5, indent: start, color: p.border);
 }
 
 /// One row of a [Section] card, for sections built row by row in a sliver list.
@@ -704,8 +739,8 @@ class SectionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context);
-    const r = Radius.circular(Radii.md);
+    final p = Palette(context), round = sectionRadius(context);
+    final r = Radius.circular(round);
     final radius = BorderRadius.vertical(top: first ? r : Radius.zero, bottom: last ? r : Radius.zero);
     return ClipRect(
       child: Stack(children: [
@@ -713,17 +748,17 @@ class SectionRow extends StatelessWidget {
         Positioned(
           left: 0,
           right: 0,
-          top: first ? 0 : -12,
-          bottom: last ? 0 : -12,
+          top: first ? 0 : -round,
+          bottom: last ? 0 : -round,
           child: DecoratedBox(
-              decoration: ShapeDecoration(color: p.card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side))),
+              decoration: ShapeDecoration(color: p.card, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(round), side: p.side))),
         ),
         ClipRRect(
           borderRadius: radius,
           child: Material(
             type: MaterialType.transparency,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (!first) Divider(height: 1, thickness: 1, color: p.border.withValues(alpha: .6)),
+              if (!first) rowSeparator(context, child),
               child,
             ]),
           ),
@@ -747,6 +782,8 @@ class FieldRow extends StatelessWidget {
   /// One of a list of choices, and whether it's the chosen one.
   final bool? selected;
   final int? helpLines; // cut with … after these
+  /// How wide [leading] is, when it isn't an [Icon] or [SizedBox] that says so.
+  final double? leadingWidth;
   const FieldRow(
       {super.key,
       required this.title,
@@ -759,7 +796,16 @@ class FieldRow extends StatelessWidget {
       this.onLongPress,
       this.onSecondaryTapUp,
       this.selected,
-      this.helpLines});
+      this.helpLines,
+      this.leadingWidth});
+
+  /// Where the title starts, for the separator above the row.
+  double get textStart {
+    final l = leading;
+    if (l == null) return 16;
+    final w = leadingWidth ?? switch (l) { Icon(:final size) => size ?? 24, SizedBox(:final width) => width ?? 24, _ => 24 };
+    return 16 + w + 12;
+  }
 
   @override
   Widget build(BuildContext context) {

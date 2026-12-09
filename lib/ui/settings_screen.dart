@@ -1042,7 +1042,7 @@ class _OptSliderState extends State<OptSlider> {
   @override
   Widget build(BuildContext context) {
     final o = widget.o, s = app.settings;
-    return Slider(
+    return AppSlider(
       value: (_held ?? s.d(o.key)).clamp(o.min, o.max),
       min: o.min,
       max: o.max,
