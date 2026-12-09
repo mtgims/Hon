@@ -108,6 +108,16 @@ void main() {
     expect(t.widget<FilledButton>(find.byWidgetPredicate((w) => w is FilledButton)).style, isNull);
   });
 
+  testWidgets('spinners: Apple’s activity indicator in the iOS style, Material’s ring otherwise', (t) async {
+    final apple = find.byWidgetPredicate((w) => w.runtimeType.toString() == 'CupertinoActivityIndicator');
+    await host(t, 'ios', const Spinner(size: 22));
+    expect(apple, findsOneWidget);
+    expect(t.getSize(find.byType(Spinner)), const Size.square(22));
+    await host(t, 'material', const Spinner(size: 22));
+    expect(apple, findsNothing);
+    expect(t.widget<CircularProgressIndicator>(find.byType(CircularProgressIndicator)).strokeWidth, 2);
+  });
+
   testWidgets('glass groups: a circle for one button, a capsule for several, frosted or solid', (t) async {
     await host(t, 'ios', Column(mainAxisSize: MainAxisSize.min, children: [
       GlassGroup([IconButton(tooltip: 'More', icon: const Icon(Icons.more_horiz), onPressed: () {})]),

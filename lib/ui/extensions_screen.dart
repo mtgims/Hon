@@ -203,7 +203,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                 // A big app size leaves no room for the title beside the button.
                 small: MediaQuery.sizeOf(context).width >= 360,
                 control: ext.checking
-                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const Spinner(size: 22)
                     : pending.isNotEmpty
                         ? FilledButton(onPressed: updating.isEmpty ? _updateAll : null, child: Text(tr('Update all')))
                         : OutlinedButton(onPressed: ext.repos.isEmpty ? null : () => ext.checkUpdates(manual: true), child: Text(tr('Check now'))),
@@ -239,7 +239,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                     small: true,
                     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(i.id))),
                     control: switch (pending[i.id]) {
-                      _ when updating.contains(i.id) => const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+                      _ when updating.contains(i.id) => const Spinner(size: 22),
                       final u? => FilledButton.tonal(onPressed: () => _update(u), child: Text(tr('Update'))),
                       null => const Icon(Icons.chevron_right),
                     },
@@ -644,7 +644,7 @@ class _RepoPageState extends State<RepoPage> {
                 ? Center(
                     child: snap.hasError
                         ? Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}', textAlign: TextAlign.center))
-                        : const CircularProgressIndicator())
+                        : const Spinner())
                 : ListenableBuilder(
                     listenable: app.extensions,
                     builder: (context, _) {
@@ -727,7 +727,7 @@ class _RepoPageState extends State<RepoPage> {
       padding: const EdgeInsets.fromLTRB(0, 4, 0, 14),
       child: b != null
           ? Row(children: [
-              const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+              const Spinner(size: 18),
               const SizedBox(width: 12),
               Expanded(child: Text(stop ? tr('Stopping after this one…') : tr('Installing {at} of {n}…', {'at': b.done + 1, 'n': b.of}))),
               TextButton(onPressed: stop ? null : () => setState(() => stop = true), child: Text(tr('Stop'))),
@@ -774,7 +774,7 @@ class _RepoPageState extends State<RepoPage> {
       small: true,
       onTap: have == null ? null : () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(e.id))),
       control: busy.contains(e.id)
-          ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+          ? const Spinner(size: 22)
           : have == null
               ? FilledButton.tonal(onPressed: bulk == null ? () => _install(r, e) : null, child: Text(tr('Install')))
               : newer

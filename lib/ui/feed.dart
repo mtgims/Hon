@@ -248,7 +248,7 @@ class _Waiting extends StatelessWidget {
   const _Waiting();
   @override
   Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
-        const CircularProgressIndicator(),
+        const Spinner(),
         StreamBuilder<void>(
           stream: Stream.periodic(const Duration(seconds: 1)),
           builder: (context, _) {

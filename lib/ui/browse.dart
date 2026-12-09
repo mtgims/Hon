@@ -575,7 +575,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
                         null => Padding(
                             padding: EdgeInsets.fromLTRB(edge, 8, edge, 8),
                             child: Row(children: [
-                              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                              const Spinner(size: 16),
                               const SizedBox(width: 12),
                               Expanded(child: WaitingText(tr('Searching…'), s)),
                             ])),

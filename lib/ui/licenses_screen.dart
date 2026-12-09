@@ -61,7 +61,7 @@ class _LicensesPageState extends State<LicensesPage> {
               title: tr('Licenses'),
               onBack: () => Navigator.of(context).maybePop(),
               body: Center(
-                  child: snap.hasError ? Text(tr('The licenses could not be read: {error}', {'error': snap.error})) : const CircularProgressIndicator()),
+                  child: snap.hasError ? Text(tr('The licenses could not be read: {error}', {'error': snap.error})) : const Spinner()),
             );
           }
           final q = filter.trim().toLowerCase();

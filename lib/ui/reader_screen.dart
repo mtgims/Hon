@@ -131,7 +131,7 @@ class _ReaderLoadingState extends State<ReaderLoading> {
               padding: const EdgeInsets.all(32),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 if (e == null) ...[
-                  CircularProgressIndicator(color: fg),
+                  Spinner(color: fg),
                   const SizedBox(height: 16),
                   Text(widget.title, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg)),
                 ] else ...[
@@ -862,8 +862,12 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(i, size: 23, color: on ? p.s.primary : p.s.onSurface),
                 const SizedBox(height: 4),
-                Text(label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis,
-                    style: text.labelSmall?.copyWith(color: on ? p.s.primary : p.muted)),
+                // Apart from the next tool's label when both fill their width.
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis,
+                      style: text.labelSmall?.copyWith(color: on ? p.s.primary : p.muted)),
+                ),
               ]),
             ),
             ),
@@ -1292,7 +1296,7 @@ class _PageImageState extends State<_PageImage> {
                 child: Padding(
                   padding: const EdgeInsets.all(40),
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const CircularProgressIndicator(),
+                    const Spinner(),
                     const SizedBox(height: 10),
                     Text(widget.label, style: const TextStyle(color: Colors.white60)),
                   ]),

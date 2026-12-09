@@ -1666,6 +1666,22 @@ class _IosSegments<T> extends StatelessWidget {
   }
 }
 
+/// Something loading with no end known: Apple's activity indicator in the iOS style, Material's
+/// ring otherwise. [size] fits it in a row.
+class Spinner extends StatelessWidget {
+  final double? size;
+  final Color? color;
+  const Spinner({super.key, this.size, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final ring = iosStyle(context)
+        ? CircularProgressIndicator.adaptive(valueColor: color == null ? null : AlwaysStoppedAnimation(color!))
+        : CircularProgressIndicator(color: color, strokeWidth: size == null ? 4 : 2);
+    return size == null ? ring : SizedBox.square(dimension: size, child: ring);
+  }
+}
+
 /// Scrolls sideways on touch, wraps on desktop.
 class ChipRow extends StatelessWidget {
   final List<Widget> children;

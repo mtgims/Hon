@@ -171,7 +171,7 @@ class _DetailScreenState extends State<DetailScreen> {
           if (t == null && _allThere) return const SizedBox();
           if (t != null && t.status != DlStatus.failed && t.status != DlStatus.done) {
             return OutlinedButton.icon(
-              icon: const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+              icon: const Spinner(size: 16),
               label: Text(t.status == DlStatus.running ? tr('Cancel ({done}/{pages})', {'done': t.done, 'pages': t.gallery.pages}) : tr('Cancel ({status})', {'status': tr(t.status.name, const {}, 'status')})),
               onPressed: () => app.downloads.remove(t),
             );

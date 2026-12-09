@@ -881,7 +881,7 @@ class _WebLoginPageState extends State<_WebLoginPage> {
         Expanded(
             child: ready
                 ? Listener(onPointerDown: (_) => touched = DateTime.now(), child: web.view(context))
-                : const Center(child: CircularProgressIndicator())),
+                : const Center(child: Spinner())),
       ]),
     );
   }

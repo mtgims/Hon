@@ -53,7 +53,7 @@ class UpdatesPage extends StatelessWidget {
                 help: status,
                 small: _readyAction(u) == null,
                 control: u.phase == UpdatePhase.checking
-                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const Spinner(size: 22)
                     : _readyAction(u) ??
                         OutlinedButton(onPressed: busy ? null : () => u.check(manual: true), child: Text(tr('Check now'))),
               ),

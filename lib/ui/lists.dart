@@ -461,7 +461,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 Material(
                   color: Palette(context).s.secondaryContainer,
                   child: ListTile(
-                    leading: const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                    leading: const Spinner(size: 20),
                     title: WaitingText(progress!, s),
                     trailing: TextButton(onPressed: () => cancel = true, child: Text(tr('Stop'))),
                   ),

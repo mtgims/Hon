@@ -355,7 +355,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               child: GridLayout(
               layout: c.display,
               child: app.library.scanning && rows.isEmpty
-                  ? withHeader(const Center(child: CircularProgressIndicator()))
+                  ? withHeader(const Center(child: Spinner()))
                   : rows.isEmpty
                       ? withHeader(EmptyState(Icons.collections_bookmark_outlined, empty,
                           action: filters > 0 ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters'))) : null))
