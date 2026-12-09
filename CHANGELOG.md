@@ -42,6 +42,8 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-09
+
 ### Changed
 - iOS and macOS: Hon connects to sites through Apple’s own network code, as it does through Chrome’s on Android, so sites that turn other apps away let it in (BaeToon’s and Manga Ball’s covers and pages). Settings › Network › Connect through Chrome’s or Apple’s network code turns it off.
 
@@ -58,5 +60,6 @@ and the files it exports and imports (settings, rules, backups).
 - Every filter and blacklist is yours to write, import, export and turn off, and nearly everything else is a setting.
 - In English and Spanish (Latin America and Spain).
 
-[Unreleased]: https://github.com/mtgims/Hon/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/mtgims/Hon/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/mtgims/Hon/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/mtgims/Hon/releases/tag/v1.0.0
