@@ -1096,18 +1096,39 @@ Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<Me
           children.add(item(i));
         }
       }
+      final ios = iosStyle(c);
       final card = Material(
         color: p.s.surfaceContainerHigh,
         elevation: 14,
         shadowColor: Colors.black54,
-        borderRadius: BorderRadius.circular(Radii.lg),
+        borderRadius: BorderRadius.circular(ios ? Radii.group : Radii.lg),
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
           width: math.min(300, MediaQuery.sizeOf(c).width - 24),
           child: SingleChildScrollView(
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
               if (top != null) Padding(padding: const EdgeInsets.all(14), child: top),
-              if (quick.isNotEmpty)
+              if (quick.isNotEmpty && ios)
+                // Apple's row of actions above a menu: cells split by hairlines, no boxes.
+                IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  for (final (n, q) in quick.indexed) ...[
+                    if (n > 0) VerticalDivider(width: .5, thickness: .5, color: p.border),
+                    Expanded(
+                      child: InkWell(
+                        onTap: q.run == null ? null : () => Navigator.pop(c, q),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 12, 4, 10),
+                          child: Column(children: [
+                            Icon(q.icon, size: 22, color: q.danger ? p.s.error : p.s.onSurface),
+                            const SizedBox(height: 4),
+                            Text(q.short ?? q.label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: text.labelMedium),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ],
+                ]))
+              else if (quick.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
                   child: IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1194,6 +1215,44 @@ Future<T?> showPanel<T>(BuildContext context, {required WidgetBuilder builder, d
       ),
     );
   }
+  if (iosStyle(context)) {
+    // Apple's sheet: inset from the screen's edges, round as the phone, with a grabber.
+    return showModalBottomSheet<T>(
+      sheetAnimationStyle: Motion.popup,
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      builder: (c) {
+        final p = Palette(c);
+        return FractionallySizedBox(
+          heightFactor: heightFactor,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Glass.inset * 2, 0, Glass.inset * 2, Glass.inset * 2),
+            child: Material(
+              color: p.s.surfaceContainerLow,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.sheet)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Center(
+                  child: Container(
+                    margin: const EdgeInsets.only(top: 6, bottom: 4),
+                    width: 36,
+                    height: 5,
+                    decoration: ShapeDecoration(color: p.s.onSurface.withValues(alpha: .3), shape: const StadiumBorder()),
+                  ),
+                ),
+                Expanded(child: builder(c)),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+  }
   return showModalBottomSheet<T>(
     sheetAnimationStyle: Motion.popup,
     context: context,
@@ -1204,6 +1263,22 @@ Future<T?> showPanel<T>(BuildContext context, {required WidgetBuilder builder, d
     constraints: BoxConstraints(maxWidth: maxWidth),
     builder: (c) => FractionallySizedBox(heightFactor: heightFactor, child: builder(c)),
   );
+}
+
+/// iOS style: the × that closes a sheet, in a glass circle. Nothing otherwise (a swipe or a tap
+/// outside closes it).
+Widget sheetClose(BuildContext context) => !iosStyle(context)
+    ? const SizedBox.shrink()
+    : Padding(
+        padding: const EdgeInsets.only(left: 4),
+        child: GlassGroup([IconButton(tooltip: tr('Close'), icon: const Icon(Icons.close), onPressed: () => Navigator.of(context).maybePop())],
+            blur: false),
+      );
+
+/// The arrow of a row that opens a list of choices: › in the iOS style, ▾ otherwise.
+Widget choiceArrow(BuildContext context) {
+  final muted = Palette(context).muted;
+  return iosStyle(context) ? Icon(Icons.chevron_right, size: 20, color: muted) : Icon(Icons.arrow_drop_down, color: muted);
 }
 
 /// An [IconButton] for rows repeated down a list, at about a third of its widgets: a series page

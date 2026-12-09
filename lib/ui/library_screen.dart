@@ -407,6 +407,29 @@ Future<void> showLibraryOptions(BuildContext context, ShelfCategory c) {
       : showPanel<void>(context, heightFactor: .7, handle: true, builder: (_) => w);
 }
 
+/// Material's tabs, or Apple's segmented control in the iOS style, over the same pages.
+class _OptionTabs extends StatelessWidget {
+  final List<String> labels;
+  const _OptionTabs(this.labels);
+
+  @override
+  Widget build(BuildContext context) {
+    if (!iosStyle(context)) return TabBar(tabs: [for (final l in labels) Tab(text: l)]);
+    final tabs = DefaultTabController.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: ListenableBuilder(
+        listenable: tabs,
+        builder: (_, _) => AppSegments(
+          segments: [for (final (i, l) in labels.indexed) (i, l)],
+          selected: tabs.index,
+          onChanged: (i) => tabs.animateTo(i, duration: Motion.on ? Motion.medium : Duration.zero),
+        ),
+      ),
+    );
+  }
+}
+
 class _LibraryOptions extends StatelessWidget {
   final ShelfCategory c;
   const _LibraryOptions(this.c);
@@ -439,9 +462,10 @@ class _LibraryOptions extends StatelessWidget {
                 child: Row(children: [
                   Expanded(child: Text(c.name, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
                   if (f.isNotEmpty) TextButton(onPressed: () => setAll(c), child: Text(tr('Clear filters'))),
+                  sheetClose(context),
                 ]),
               ),
-              TabBar(tabs: [Tab(text: f.isEmpty ? tr('Filter') : tr('Filter ({n})', {'n': f.length})), Tab(text: tr('Sort')), Tab(text: tr('Display'))]),
+              _OptionTabs([f.isEmpty ? tr('Filter') : tr('Filter ({n})', {'n': f.length}), tr('Sort'), tr('Display')]),
               Expanded(
                 child: TabBarView(children: [
                   page([

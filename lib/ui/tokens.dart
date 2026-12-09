@@ -29,6 +29,9 @@ abstract final class Radii {
   /// iOS alerts.
   static const alert = 28.0;
 
+  /// iOS sheets, near the phone's own corners.
+  static const sheet = 34.0;
+
   /// Fully round ends.
   static const pill = 999.0;
 }

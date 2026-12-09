@@ -66,7 +66,7 @@ class ChapterFilterPanel extends StatelessWidget {
                   small: true,
                   control: Row(mainAxisSize: MainAxisSize.min, children: [
                     Text(choices[value]!, style: TextStyle(color: p.muted)),
-                    Icon(Icons.arrow_drop_down, color: p.muted),
+                    choiceArrow(context),
                   ]),
                   onTap: () => showActions(c, [
                     MenuAct.header(title),
@@ -77,6 +77,19 @@ class ChapterFilterPanel extends StatelessWidget {
 
           final langs = byCount(languages);
           final groupList = byCount(groups);
+          final buttons = [
+            TextButton(
+              onPressed: f.active ? () => showAllChapters(series) : null,
+              child: Text(tr('Show all')),
+            ),
+            if (own)
+              TextButton(
+                onPressed: () => s.setChapterFilter(key, null),
+                child: Text(tr('Use defaults')),
+              ),
+          ];
+          // iOS: the title row keeps room for the ×, the buttons go under it.
+          final ios = iosStyle(context);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 8, 12, 4),
@@ -89,17 +102,10 @@ class ChapterFilterPanel extends StatelessWidget {
                         style: text.bodySmall?.copyWith(color: p.muted)),
                   ]),
                 ),
-                TextButton(
-                  onPressed: f.active ? () => showAllChapters(series) : null,
-                  child: Text(tr('Show all')),
-                ),
-                if (own)
-                  TextButton(
-                    onPressed: () => s.setChapterFilter(key, null),
-                    child: Text(tr('Use defaults')),
-                  ),
+                if (ios) sheetClose(context) else ...buttons,
               ]),
             ),
+            if (ios) Padding(padding: const EdgeInsets.only(left: 8), child: Wrap(children: buttons)),
             Expanded(
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
                 Section(

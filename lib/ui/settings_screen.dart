@@ -292,7 +292,7 @@ extension on OptTile {
         );
       case SType.choice:
         final label = choicesOf(o)[s.s(k)] ?? s.s(k);
-        final arrow = iosStyle(context) ? Icon(Icons.chevron_right, size: 20, color: p.muted) : Icon(Icons.arrow_drop_down, color: p.muted);
+        final arrow = choiceArrow(context);
         void pick() => showActions(context, [
               MenuAct.header(o.label),
               for (final e in choicesOf(o).entries) MenuAct(e.value, () => s.set(k, e.key), checked: s.s(k) == e.key),
