@@ -8,7 +8,9 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
+import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/reader_screen.dart';
+import 'package:hon/ui/tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
 Future<void> open(WidgetTester t, {required String style, bool frosted = true, TargetPlatform? device}) async {
@@ -52,16 +54,41 @@ Future<void> open(WidgetTester t, {required String style, bool frosted = true, T
 final appleSlider = find.byWidgetPredicate((w) => w.runtimeType.toString() == 'CupertinoSlider');
 
 void main() {
-  testWidgets('iOS style: frosted bars, Apple’s slider, centred title, icon tools with names', (t) async {
+  testWidgets('iOS style: frosted islands, Apple’s slider, centred title, icon tools with names', (t) async {
     await open(t, style: 'ios');
-    expect(find.byType(BackdropFilter), findsNWidgets(2));
+    // Back, title, settings, slider, tools, auto-advance: six islands, one blur pass.
+    final glass = find.byType(BackdropFilter);
+    expect(glass, findsNWidgets(6));
+    for (final e in glass.evaluate()) {
+      expect(find.ancestor(of: find.byWidget(e.widget), matching: find.byType(BackdropGroup)), findsOneWidget);
+    }
+    expect(find.ancestor(of: find.byType(BackButton), matching: find.byType(GlassGroup)), findsOneWidget);
+    expect(find.ancestor(of: find.byTooltip('Reader settings'), matching: find.byType(GlassGroup)), findsOneWidget);
+    // Auto-advance in its own circle beside the tools, as Search beside the tab bar.
+    final auto = find.ancestor(of: find.byTooltip('Start auto-advance'), matching: find.byType(GlassGroup));
+    expect(t.getSize(auto), const Size.square(Glass.toolbar));
+    expect(t.getCenter(auto).dy, closeTo(t.getCenter(find.byTooltip('Rotation')).dy, .5));
+    expect(t.getRect(auto).right, 390 - Glass.margin);
     expect(appleSlider, findsOneWidget);
     expect(find.text('Page 1 of 3'), findsOneWidget);
+    expect(t.getCenter(find.text('Page 1 of 3')).dy, closeTo(t.getCenter(appleSlider).dy, 1), reason: 'in the slider’s capsule');
     expect(t.widget<Text>(find.text('Moon River')).textAlign, TextAlign.center);
+    expect(t.getCenter(find.text('Moon River')).dx, closeTo(195, 1));
     // No labels under the tools; each one still says what it is.
     expect(find.text('Rotation'), findsNothing);
     expect(find.byTooltip('Rotation'), findsOneWidget);
     expect(find.byTooltip('Reading mode'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('iOS style: a tap on the page between the islands still hides them', (t) async {
+    await open(t, style: 'ios');
+    expect(find.byType(GlassGroup), findsWidgets);
+    await t.tapAt(const Offset(195, 422));
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(GlassGroup), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 

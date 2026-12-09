@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui show ImageFilter;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
@@ -930,64 +929,94 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
         );
 
     if (iosStyle(context)) {
-      // As Apple's readers: the page shows through the bars, the title sits in the middle, tools
-      // are icons (their names on a long press and for VoiceOver).
-      final frost = s.b('nav.frosted');
-      final line = BorderSide(color: p.border.withValues(alpha: .5), width: .5);
-      Widget bar(bool top, Widget child) {
-        Widget b = DecoratedBox(
-          decoration: BoxDecoration(
-              color: frost ? p.s.surface.withValues(alpha: .72) : bg, border: top ? Border(bottom: line) : Border(top: line)),
-          child: Material(type: MaterialType.transparency, child: SafeArea(top: top, bottom: !top, child: child)),
+      // As Apple's readers: islands of glass floating over the page (one blur pass for all of
+      // them), the title between the back and settings circles, the tools in a capsule with
+      // auto-advance in a circle beside it, as the tab bar and its search. Tools are icons, named
+      // on a long press and for VoiceOver.
+      final pad = MediaQuery.paddingOf(context);
+      Widget island(Widget child, {EdgeInsets? padding}) => glass(context, const StadiumBorder(),
+          height: Glass.toolbar, padding: padding, shadow: .12, child: Material(type: MaterialType.transparency, child: child));
+      Widget toolButton((IconData, String, String, void Function(BuildContext)?, bool) t) {
+        final (icon, name, value, f, on) = t;
+        return Builder(
+          builder: (c) => Semantics(
+            value: value == name ? null : value,
+            child: IconButton(tooltip: name, icon: Icon(icon, color: on ? p.s.primary : null), onPressed: f == null ? null : () => f(c)),
+          ),
         );
-        // Only built while the bars show, so turning pages without them costs nothing.
-        if (frost) b = ClipRect(child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24), child: b));
-        return Positioned(top: top ? 0 : null, bottom: top ? null : 0, left: 0, right: 0, child: b);
       }
 
+      final (rest, autoTool) = (tools.sublist(0, tools.length - 1), tools.last);
       return [
-        bar(
-            true,
-            SizedBox(
-              height: 48,
-              child: Row(children: [
-                const BackButton(),
-                Expanded(
-                    child: Text(displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
-                IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet),
-              ]),
-            )),
-        bar(
-            false,
-            Column(mainAxisSize: MainAxisSize.min, children: [
-              Directionality(
-                textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
-                child: Padding(padding: const EdgeInsets.fromLTRB(20, 6, 20, 0), child: SizedBox(width: double.infinity, child: slider(apple: true))),
-              ),
-              Text(tr('Page {at} of {n}', {'at': shown + 1, 'n': count}), style: text.labelMedium?.copyWith(color: p.muted)),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
+        Positioned.fill(
+          child: BackdropGroup(
+            child: Stack(children: [
+              Positioned(
+                top: pad.top + 6,
+                left: pad.left + Glass.margin,
+                right: pad.right + Glass.margin,
                 child: Row(children: [
-                  for (final (icon, name, value, f, on) in tools)
-                    Expanded(
-                      child: Builder(
-                        builder: (c) => Semantics(
-                          value: value == name ? null : value,
-                          child: IconButton(
-                            tooltip: name,
-                            icon: Icon(icon, color: on ? p.s.primary : null),
-                            onPressed: f == null ? null : () => f(c),
+                  const GlassGroup([BackButton()]),
+                  Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: glass(
+                          context,
+                          const StadiumBorder(),
+                          height: Glass.control,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          shadow: .12,
+                          child: Center(
+                            widthFactor: 1,
+                            child: Text(displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
                           ),
                         ),
                       ),
                     ),
+                  ),
+                  GlassGroup([IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet)]),
                 ]),
               ),
-            ])),
+              Positioned(
+                bottom: math.max(pad.bottom, Glass.margin),
+                left: pad.left + Glass.margin,
+                right: pad.right + Glass.margin,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 640),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      island(
+                        Row(children: [
+                          Expanded(
+                            child: Directionality(
+                              textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
+                              child: slider(apple: true),
+                            ),
+                          ),
+                          Text(tr('Page {at} of {n}', {'at': shown + 1, 'n': count}), style: text.labelMedium?.copyWith(color: p.muted)),
+                        ]),
+                        padding: const EdgeInsets.fromLTRB(8, 0, 18, 0),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        Expanded(
+                          child: island(Row(children: [for (final t in rest) Expanded(child: toolButton(t))]), padding: const EdgeInsets.symmetric(horizontal: 4)),
+                        ),
+                        const SizedBox(width: 10),
+                        GlassGroup([toolButton(autoTool)], size: Glass.toolbar),
+                      ]),
+                    ]),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
       ];
     }
 
