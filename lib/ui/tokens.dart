@@ -49,6 +49,9 @@ abstract final class Glass {
   /// Between a segmented control's track and its thumb.
   static const inset = 3.0;
 
+  /// A page's own floating toolbar (a series' Read and its buttons).
+  static const toolbar = 50.0;
+
   /// The page bar the buttons float in, leaving room around them.
   static const bar = 52.0;
 

@@ -191,7 +191,21 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
             clipBehavior: Clip.antiAlias,
             shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.xl))),
           ),
-    tabBarTheme: desktop ? null : TabBarThemeData(dividerColor: c.outlineVariant.withValues(alpha: .6), labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+    tabBarTheme: desktop
+        ? null
+        : ios
+            // Apple's scrolling tabs: the chosen one in a grey capsule, no underline or rule.
+            ? TabBarThemeData(
+                dividerColor: Colors.transparent,
+                indicatorSize: TabBarIndicatorSize.tab,
+                indicator: CapsuleIndicator(c.onSurface.withValues(alpha: .1)),
+                labelColor: c.onSurface,
+                unselectedLabelColor: c.onSurfaceVariant,
+                labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                unselectedLabelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+                overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+              )
+            : TabBarThemeData(dividerColor: c.outlineVariant.withValues(alpha: .6), labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
     inputDecorationTheme: desktop
         ? InputDecorationTheme(
             isDense: true,

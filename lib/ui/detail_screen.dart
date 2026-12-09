@@ -198,6 +198,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   Widget _touch(BuildContext context, _Content info, Widget coverImg, int progress) {
     final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
+    final ios = iosStyle(context);
     final it = item, style = s.s('detail.cover'), readable = canRead(g, it);
     final cover = Semantics(
       button: true,
@@ -221,24 +222,31 @@ class _DetailScreenState extends State<DetailScreen> {
                 child: Text(g.titleAlt,
                     maxLines: 3, overflow: TextOverflow.ellipsis, style: (large ? text.bodyMedium : text.bodySmall)?.copyWith(color: p.muted))),
           SizedBox(height: large ? 14 : 10),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (final f in facts)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: p.s.surfaceContainerHigh, borderRadius: BorderRadius.circular(Radii.sm)),
-                child: Text(f, style: text.labelMedium),
-              ),
-          ]),
+          // iOS: one grey line, as Apple Books; boxes otherwise.
+          if (ios)
+            Text(facts.join('  ·  '), style: text.bodyMedium?.copyWith(color: p.muted))
+          else
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final f in facts)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(color: p.s.surfaceContainerHigh, borderRadius: BorderRadius.circular(Radii.sm)),
+                  child: Text(f, style: text.labelMedium),
+                ),
+            ]),
         ]);
-    // Stacked: Read on its own row, the rest labelled below.
-    Widget bar({bool stacked = false}) => ListenableBuilder(
+    // Stacked: Read on its own row, the rest labelled below. Floating: over the list, so the
+    // iOS style's glass blurs what passes under it.
+    Widget bar({bool stacked = false, bool floating = false}) => ListenableBuilder(
           listenable: Listenable.merge([app.downloads, app.library, app.shelf]),
           builder: (context, _) {
             final it = item, t = app.downloads.taskFor(g);
             final busy = t != null && t.status != DlStatus.failed && t.status != DlStatus.done;
             final total = t?.gallery.pages ?? 0;
             final read = FilledButton.icon(
-              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.lg))),
+              style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(Glass.toolbar),
+                  shape: ios ? const StadiumBorder() : RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.lg))),
               icon: const Icon(Icons.menu_book, size: 20),
               label: ReadLabel(_readLabel(progress, short: true)),
               onPressed: readable ? _read : null,
@@ -286,6 +294,14 @@ class _DetailScreenState extends State<DetailScreen> {
                   ],
                 ]);
             if (stacked) return column();
+            if (ios) {
+              // Apple's toolbar: the accent capsule, then the other buttons in one glass capsule.
+              final group = more.isEmpty ? null : GlassGroup(more, size: Glass.toolbar, blur: floating);
+              return LayoutBuilder(
+                  builder: (_, box) => group != null && box.maxWidth - more.length * Glass.toolbar < 160
+                      ? Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [read, const SizedBox(height: 8), Center(child: group)])
+                      : Row(children: [Expanded(child: read), if (group != null) ...[const SizedBox(width: 8), group]]));
+            }
             // On a narrow screen (small phone, large App size) Read gets a row of its own.
             return LayoutBuilder(
                 builder: (_, box) => box.maxWidth - more.length * 60 < 160
@@ -310,7 +326,6 @@ class _DetailScreenState extends State<DetailScreen> {
             ]),
           )
         : null;
-    final ios = iosStyle(context);
     final appBar = AppBar(
       leading: hasPageBelow(context) ? glassBack(context) : null,
       leadingWidth: ios ? Glass.leadingWidth : null,
@@ -396,7 +411,7 @@ class _DetailScreenState extends State<DetailScreen> {
                         constraints: const BoxConstraints(maxWidth: 792),
                         child: Measured((h) {
                           if (h != _barHeight) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _barHeight = _lastBarHeight = h) : null);
-                        }, Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: bar())),
+                        }, Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: bar(floating: true))),
                       ),
                     ),
                   ),
@@ -717,7 +732,27 @@ class _BarButton extends StatelessWidget {
   final String? short; // next to the icon; icon only without it
   const _BarButton(this.icon, this.label, this.onTap, {this.short});
   @override
-  Widget build(BuildContext context) => Tooltip(
+  Widget build(BuildContext context) {
+    if (iosStyle(context) && short == null) {
+      // A round button inside the toolbar's glass capsule.
+      return Tooltip(
+        message: label,
+        child: Semantics(
+          button: true,
+          label: label,
+          excludeSemantics: true,
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox.square(dimension: Glass.toolbar, child: Center(child: icon)),
+          ),
+        ),
+      );
+    }
+    return _box(context);
+  }
+
+  Widget _box(BuildContext context) => Tooltip(
         message: label,
         child: Material(
           color: Palette(context).s.surfaceContainerHigh,

@@ -47,6 +47,7 @@ and the files it exports and imports (settings, rules, backups).
 - Page bars in the iOS style: a page’s buttons float together in one glass capsule (a switch sits beside it), “more” is ⋯, the back button is a glass circle, titles are centred, and lists fade out as they scroll under the bar. On tablets the sidebar and Settings buttons are glass circles too.
 - Lists in the iOS style look like Apple’s grouped lists: rounder sections, plain grey headings, and thin separators that start where the row’s text starts. Sliders in Settings (Text size, App size…) and elsewhere are Apple’s.
 - Sheets in the iOS style float inset from the screen’s edges with Apple’s grabber; the library’s Filter, Sort and Display switch with a segmented control, and it and the chapter filter close with a ×. Menus are rounder, and a title’s quick actions (Read, Details…) sit in one row as in Apple’s menus.
+- Series pages in the iOS style: Read is an accent capsule and the other buttons share one frosted glass capsule floating over the chapters; the facts under the title are one grey line. Tabs that scroll (Library categories, Feeds, a source’s lists) mark the chosen one with a grey capsule instead of an underline.
 - Downloads (Queue | Saved) and Favorites switch views with Apple’s segmented control in the iOS style: a capsule whose thumb slides to the chosen one, and follows a finger sliding along it.
 
 ### Fixed

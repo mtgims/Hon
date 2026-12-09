@@ -1468,12 +1468,32 @@ class _EdgeFadeState extends State<EdgeFade> {
   }
 }
 
+/// A tab bar's indicator as a capsule a little inside the tab, as Apple's scrolling tabs.
+class CapsuleIndicator extends Decoration {
+  final Color color;
+  const CapsuleIndicator(this.color);
+  @override
+  BoxPainter createBoxPainter([VoidCallback? onChanged]) => _CapsulePainter(color);
+}
+
+class _CapsulePainter extends BoxPainter {
+  final Color color;
+  _CapsulePainter(this.color);
+  @override
+  void paint(Canvas canvas, Offset offset, ImageConfiguration cfg) {
+    final r = (offset & cfg.size!).deflate(Glass.inset * 2);
+    canvas.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(r.height / 2)), Paint()..color = color);
+  }
+}
+
 /// Icon buttons floating on glass, as iOS bar buttons: a circle for one, one capsule for several.
 class GlassGroup extends StatelessWidget {
   final List<Widget> children;
   /// Off on an opaque bar: see [glass].
   final bool blur;
-  const GlassGroup(this.children, {super.key, this.blur = true});
+  /// Of each button, and the group's height.
+  final double size;
+  const GlassGroup(this.children, {super.key, this.blur = true, this.size = Glass.control});
 
   @override
   Widget build(BuildContext context) {
@@ -1481,8 +1501,8 @@ class GlassGroup extends StatelessWidget {
     return glass(
       context,
       one ? const CircleBorder() : const StadiumBorder(),
-      height: Glass.control,
-      width: one ? Glass.control : null,
+      height: size,
+      width: one ? size : null,
       shadow: .12,
       blur: blur,
       child: Material(
@@ -1490,8 +1510,8 @@ class GlassGroup extends StatelessWidget {
         child: IconButtonTheme(
           data: IconButtonThemeData(
             style: IconButton.styleFrom(
-              fixedSize: const Size.square(Glass.control),
-              minimumSize: const Size.square(Glass.control),
+              fixedSize: Size.square(size),
+              minimumSize: Size.square(size),
               padding: EdgeInsets.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               iconSize: 22,
