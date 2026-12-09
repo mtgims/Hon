@@ -29,7 +29,7 @@
 #
 # Environment (all optional):
 #   HON_BUILD_DIR   neutral folder (default /tmp/hon)
-#   FLUTTER_ROOT          Flutter SDK (default the mise 3.50.1 install)
+#   FLUTTER_ROOT          Flutter SDK (default the mise 3.50.2 install)
 #   JAVA_HOME             JDK 21 (default the mise temurin-21 install)
 #   ANDROID_HOME          Android SDK (default ~/Android/Sdk)
 #   HON_UPDATE_KEY  update signing key (default ~/.config/hon/update-key.pem)
@@ -69,7 +69,7 @@ version=$(git show "$commit:pubspec.yaml" | sed -n 's/^version: *\([^+ ]*\).*/\1
 [ "$(git rev-parse -q --verify "refs/tags/v$version^{commit}")" = "$commit" ] ||
   echo "Note: $ref isn't tagged v$version yet (dart run tool/changelog.dart tag)." >&2
 
-flutter_root=${FLUTTER_ROOT:-$HOME/.local/share/mise/installs/flutter/3.50.1}
+flutter_root=${FLUTTER_ROOT:-$HOME/.local/share/mise/installs/flutter/3.50.2}
 jdk=${JAVA_HOME:-$HOME/.local/share/mise/installs/java/temurin-21}
 android_home=${ANDROID_HOME:-$HOME/Android/Sdk}
 work=${HON_BUILD_DIR:-/tmp/hon}
