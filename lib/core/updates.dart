@@ -78,7 +78,11 @@ class Updater extends ChangeNotifier {
         now = now ?? DateTime.now,
         beforeExit = beforeExit ?? (() async {});
 
-  bool get supported => target != null;
+  /// A test install beside the real Hon (tool/test_apk.sh) never updates: an update would
+  /// install the real Hon over the owner's.
+  static const testApp = bool.fromEnvironment('HON_TEST_APP');
+
+  bool get supported => target != null && !testApp;
 
   /// Empty until [start]; nothing is checked before then, since focus events come first and
   /// any version beats an unknown one.

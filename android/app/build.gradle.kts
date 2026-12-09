@@ -29,7 +29,11 @@ android {
 
     defaultConfig {
         // Never change this after a release: Android treats a new id as another app.
-        applicationId = "io.reader.hon"
+        // HON_TEST_APP=true (tool/test_apk.sh) builds "Hon Test", which installs beside the
+        // owner's Hon with its own data, so trying a build never touches theirs.
+        val testApp = System.getenv("HON_TEST_APP") == "true"
+        applicationId = if (testApp) "io.reader.hon.test" else "io.reader.hon"
+        manifestPlaceholders["appLabel"] = if (testApp) "Hon Test" else "Hon"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // Split APKs get 1000 * ABI added to this by Flutter.

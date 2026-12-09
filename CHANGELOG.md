@@ -51,6 +51,7 @@ and the files it exports and imports (settings, rules, backups).
 ### Internal
 - Built with Flutter 3.50.2 (fixes a Windows crash when loading and drawing at once, and Linux rendering lockups), material_ui 1.13.0, image 4.13.1, Android Gradle Plugin 9.5.3, Kotlin 2.5.0 and Gradle 9.9.3; CI on the Node 24 versions of GitHub’s actions.
 - Extension engine: `NetConfig.rateLimited: false` (and `Extensions.rateLimited`) skips the sites’ rate limits, for checkups replayed from recordings, which reach no site.
+- `tool/test_apk.sh` builds “Hon Test” (`io.reader.hon.test`, `HON_TEST_APP`), which installs beside Hon with its own data and never updates itself, to try builds on a phone without touching the Hon on it.
 
 ## [1.0.1] - 2026-12-09
 
