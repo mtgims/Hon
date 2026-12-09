@@ -64,6 +64,9 @@ class NetConfig {
   final String? proxy;
   final List<RateLimit> rateLimits;
 
+  /// Off only where nothing reaches a site (replaying recorded answers): [rateLimits] aren't waited for.
+  final bool rateLimited;
+
   /// Concurrent requests per host.
   final int perHost;
   final int maxBody;
@@ -83,6 +86,7 @@ class NetConfig {
     this.userAgent = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
     this.proxy,
     this.rateLimits = const [],
+    this.rateLimited = true,
     this.perHost = 4,
     this.maxBody = 16 << 20,
     this.keepPages = 8,
@@ -94,6 +98,7 @@ class NetConfig {
       userAgent: userAgent,
       proxy: proxy,
       rateLimits: rateLimits ?? this.rateLimits,
+      rateLimited: rateLimited,
       perHost: perHost,
       maxBody: maxBody,
       keepPages: keepPages,
@@ -535,8 +540,9 @@ class NetHost extends JsLocalHost {
     final h = uri.host.toLowerCase();
     final site = config.rateLimits.where((l) => l.path == null && l.covers(h)).firstOrNull;
     final windows = [
-      for (final (i, l) in config.rateLimits.indexed)
-        if (l.appliesTo(uri)) _windows.putIfAbsent(i, () => _Window(l)),
+      if (config.rateLimited)
+        for (final (i, l) in config.rateLimits.indexed)
+          if (l.appliesTo(uri)) _windows.putIfAbsent(i, () => _Window(l)),
     ];
     return _hosts.putIfAbsent(site?.host ?? h, () => _HostQueue(config.perHost)).run(() async {
       final now = DateTime.now();

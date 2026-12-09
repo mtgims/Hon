@@ -148,12 +148,16 @@ class Extensions extends ChangeNotifier {
   List<int>? trustedCertificates;
   String? proxyOverride;
 
+  /// Off only for replayed checkups, which reach no site.
+  bool rateLimited = true;
+
   NetConfig get net {
     final proxy = settings.s('net.proxy').trim();
     return NetConfig(
         userAgent: settings.agentFor('ext.ua'),
         proxy: proxyOverride ?? (proxy.isEmpty ? null : proxy),
         trustedCertificates: trustedCertificates,
+        rateLimited: rateLimited,
         platform: platformTransport(settings.b('net.cronet')));
   }
 

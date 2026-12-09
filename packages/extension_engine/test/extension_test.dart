@@ -280,6 +280,14 @@ void main() {
     }
   });
 
+  test('a replay that reaches no site can skip the rate limits', () async {
+    final free = Extension(code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}', rateLimited: false));
+    addTearDown(free.dispose);
+    final sw = Stopwatch()..start();
+    expect(await free.call('limited', ['http://127.0.0.1', 4]), [200, 200, 200, 200]);
+    expect(sw.elapsedMilliseconds, lessThan(400));
+  });
+
   test('a rate limit can cover only some paths', () async {
     final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}'));
     addTearDown(limited.dispose);
