@@ -46,6 +46,16 @@ void main() {
     expect(find.descendant(of: group, matching: find.byType(BackdropFilter)), findsOneWidget);
   });
 
+  testWidgets('iOS: its glass and the tab bar’s blur in one pass', (t) async {
+    await open(t, 'ios');
+    final filters = find.byType(BackdropFilter);
+    expect(filters, findsNWidgets(3), reason: 'tab bar, search circle, button capsule');
+    final groups = {
+      for (final e in filters.evaluate()) e.findAncestorWidgetOfExactType<BackdropGroup>(),
+    };
+    expect(groups.length, 1);
+  });
+
   testWidgets('iOS: the facts under the title are one grey line', (t) async {
     await open(t, 'ios');
     expect(find.textContaining('  ·  '), findsOneWidget);

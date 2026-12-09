@@ -52,6 +52,8 @@ and the files it exports and imports (settings, rules, backups).
 - Downloads (Queue | Saved) and Favorites switch views with Apple’s segmented control in the iOS style: a capsule whose thumb slides to the chosen one, and follows a finger sliding along it.
 
 ### Fixed
+- iOS style: a page opened from More (“Downloads”) no longer has its name cut off in the tab bar; tabs share the bar by the length of their names.
+- iOS style: the tab bar and a page’s floating glass blur in one pass, so a long series scrolls as smoothly as with solid bars.
 - Reader in the Android style: the tools’ names no longer run into each other with large text (“Left to right”, “Whole page”).
 - Check extensions: when the site has lost a title’s first chapter and the extension says so, Pages opens another chapter and warns instead of failing.
 

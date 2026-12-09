@@ -401,7 +401,9 @@ class _ShellState extends State<Shell> {
           child: _shortPagesShowBars(_body()),
         ),
       );
-      return Scaffold(
+      // One blur pass for the tab bar and any glass a page floats over its content.
+      return BackdropGroup(
+          child: Scaffold(
         extendBody: true,
         // extendBody would pad the page by the bar's height, which changes every frame as it folds.
         // Lists leave BarRoom at their end instead.
@@ -416,7 +418,7 @@ class _ShellState extends State<Shell> {
             builder: (context, _) => _IosTabBar(order: order),
           ),
         ),
-      );
+      ));
     }
     // Five fit on a phone bar; the rest go under More. Fewer below 64 px a slot (small phones,
     // large App size), where labels like "Downloads" broke over two lines.
@@ -1104,18 +1106,21 @@ class _IosTabBar extends StatelessWidget {
         final height = _height(context, flat);
         final room = box.maxWidth - 28 - 8 - (search ? height + 10 : 0);
         double sum(Iterable<String> l) => l.fold(0, (a, n) => a + width(sections[n]!.$1));
+        // More shows the name of the page opened from it, so it keeps room for the longest.
+        double moreFor(Iterable<String> rest) => rest.fold(width(tr('More')), (a, n) => math.max(a, width(sections[n]!.$1)));
         var bar = tabs;
         if (sum(tabs) > room || (!flat && tabs.length > 5)) {
-          final more = width(tr('More'));
           bar = [];
           for (final n in tabs) {
             if (bar.length >= 4 && !flat) break;
-            if (sum([...bar, n]) + more > room) break;
+            if (sum([...bar, n]) + moreFor(tabs.skip(bar.length + 1)) > room) break;
             bar.add(n);
           }
           if (bar.isEmpty) bar = [tabs.first];
         }
         final rest = tabs.skip(bar.length).toList();
+        // Slots share the bar by what their labels need, not equally.
+        int share(double w) => (w * 10).round();
         final current = nav.current;
         final inRest = rest.contains(current);
         Widget item(String label, IconData icon, bool on, VoidCallback tap, {VoidCallback? hold, String badge = ''}) {
@@ -1174,8 +1179,8 @@ class _IosTabBar extends StatelessWidget {
           ),
         );
 
-        return BackdropGroup(
-          child: Material(
+        // Its blur shares the shell's BackdropGroup with the page's glass.
+        return Material(
           type: MaterialType.transparency,
           child: SafeArea(
             top: false,
@@ -1190,8 +1195,8 @@ class _IosTabBar extends StatelessWidget {
                     height: height,
                     padding: const EdgeInsets.all(4),
                     child: Row(mainAxisSize: flat ? MainAxisSize.min : MainAxisSize.max, children: [
-                      for (final n in bar) flat ? tab(n) : Expanded(child: tab(n)),
-                      if (rest.isNotEmpty) flat ? moreTab : Expanded(child: moreTab),
+                      for (final n in bar) flat ? tab(n) : Expanded(flex: share(width(sections[n]!.$1)), child: tab(n)),
+                      if (rest.isNotEmpty) flat ? moreTab : Expanded(flex: share(moreFor(rest)), child: moreTab),
                     ]),
                   ),
                 ),
@@ -1220,7 +1225,6 @@ class _IosTabBar extends StatelessWidget {
               ]),
             ),
           ),
-        ),
         );
       });
 }
