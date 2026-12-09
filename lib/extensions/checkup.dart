@@ -278,12 +278,25 @@ Future<Checkup> checkSource(ExtensionSource s,
 
   await step('Pages', (st) async {
     if (series == null) throw _Skip('no title page');
-    final g = series.isSeries ? await s.chapter(series, series.chapters.first.id) : series;
-    if (g.pages <= 0) throw Exception('${g.chapter.isEmpty ? g.title : 'chapter ${g.chapter}'}: no pages');
-    for (final i in {0, g.pages - 1}) {
-      await _decodes(await fetch(await s.pageUrl(g, i)), 'page ${i + 1}');
+    // A chapter the extension says the site lost isn't the extension's fault: try the next.
+    final chapters = series.isSeries ? series.chapters.take(3).toList() : [null];
+    final explained = <String>[];
+    for (final ch in chapters) {
+      try {
+        final g = ch == null ? series : await s.chapter(series, ch.id);
+        if (g.pages <= 0) throw Exception('${g.chapter.isEmpty ? g.title : 'chapter ${g.chapter}'}: no pages');
+        for (final i in {0, g.pages - 1}) {
+          await _decodes(await fetch(await s.pageUrl(g, i)), 'page ${i + 1}');
+        }
+        st.detail = '${g.pages} pages, first and last decoded';
+        if (explained.isNotEmpty) st.warn('${st.detail}; ${explained.join('; ')}');
+        return;
+      } on SourceException catch (e) {
+        if (e.needsCheck || e.code == 'login') rethrow;
+        explained.add('${ch?.label ?? series.title}: ${e.message}');
+      }
     }
-    st.detail = '${g.pages} pages, first and last decoded';
+    st.warn(explained.join('; '));
   });
 
   // One title's first chapter says little about the rest: a site's image hosts drop chapters

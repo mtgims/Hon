@@ -47,8 +47,9 @@ Future<void> serve(HttpRequest r) async {
 }
 
 // [lost]: other titles' chapters point at images that are gone ('gone'), or the extension says
-// so itself ('explained').
-String code({bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false, String lost = '', bool noCover = false}) => '''
+// so itself ('explained'). [firstLost]: the first title's first chapter is lost, and the extension
+// says so ('one') or every chapter of it is ('all').
+String code({String firstLost = '', bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false, String lost = '', bool noCover = false}) => '''
 var extension = {
   manifest: {
     id: 'test.series', name: 'Series', version: '2.1.0', api: 1, fetchHosts: ['127.0.0.1'],
@@ -72,6 +73,7 @@ var extension = {
       url: 'https://series.test/${brokenLink ? 'x' : 't'}/' + id, thumb: ${noCover ? "''" : "'$base/img?c=' + id"}, chapters: ch };
   },
   async page(req) {
+    if (req.id === '1' && ('$firstLost' === 'all' || ('$firstLost' === 'one' && req.chapter === 'c1'))) throw host.error('site', 'The site lost this chapter.');
     if (req.id !== '1' && '$lost' === 'explained') throw host.error('site', 'Its images are gone from the host.');
     return '$base/img?p=' + req.id + '-' + req.chapter + '-' + req.index${referer ? " + '&ref=1'" : ''} + (req.id !== '1' && '$lost' === 'gone' ? '&gone=1' : '');
   },
@@ -170,6 +172,16 @@ void main() {
     expect(again.steps.firstWhere((x) => x.name == 'Chapters').detail, lost.steps.firstWhere((x) => x.name == 'Chapters').detail);
     final none = await checkSource(await source(code(lost: 'gone')), fetch: gone, samples: 0);
     expect(statuses(none)['Chapters'], 'skipped');
+  });
+
+  test("a first chapter the extension says the site lost: Pages opens the next one and warns", () async {
+    final one = await checkSource(await source(code(firstLost: 'one')), fetch: pictures, samples: 0);
+    expect(statuses(one)['Pages'], 'warn');
+    expect(one.steps.firstWhere((x) => x.name == 'Pages').detail, allOf(contains('4 pages, first and last decoded'), contains('lost this chapter')));
+
+    final all = await checkSource(await source(code(firstLost: 'all')), fetch: pictures, samples: 0);
+    expect(statuses(all)['Pages'], 'warn');
+    expect(all.steps.firstWhere((x) => x.name == 'Pages').detail, contains('lost this chapter'));
   });
 
   test('a browser check the site asks for is blocked, not a broken extension', () async {
