@@ -83,7 +83,7 @@ const options = <Opt>[
   Opt('ui.columns', 'Appearance', 'Two columns on wide screens', SType.toggle, true, ui: 'touch'),
   Opt('nav.style', 'Appearance', 'Navigation placement', SType.choice, 'auto', ui: 'touch',
       choices: {'auto': 'Automatic', 'bottom': 'Bottom bar', 'rail': 'Side rail', 'top': 'Tab bar at the top', 'sidebar': 'Sidebar'}),
-  Opt('nav.frosted', 'Appearance', 'Frosted tab bar', SType.toggle, true, ui: 'touch'),
+  Opt('nav.frosted', 'Appearance', 'Frosted bars', SType.toggle, true, ui: 'touch'),
   Opt('nav.labels', 'Appearance', 'Show navigation labels', SType.toggle, true, ui: 'touch'),
   Opt('nav.badges', 'Appearance', 'Show download and new chapter counts', SType.toggle, true, ui: 'touch'),
   Opt('nav.search', 'Appearance', 'Search bar on Browse', SType.toggle, true),

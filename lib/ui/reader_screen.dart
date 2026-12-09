@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui show ImageFilter;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
@@ -879,6 +880,117 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
       ]);
     }
 
+    final tools = <(IconData, String, String, void Function(BuildContext)?, bool)>[
+      (Icons.auto_stories_outlined, tr('Reading mode'), modeShortNames[mode]!, (c) => choose(c, 'reader.mode', set: _setMode), false),
+      (
+        Icons.fit_screen_outlined,
+        tr('Page fit'),
+        webtoon ? tr('Fit') : opt('reader.fit').choiceLabels[s.s('reader.fit')]!,
+        webtoon ? null : (c) => choose(c, 'reader.fit'),
+        false
+      ),
+      (
+        Icons.menu_book_outlined,
+        tr('Pages'),
+        _two(MediaQuery.sizeOf(context)) ? tr('Two pages') : tr('One page'),
+        webtoon ? null : (c) => choose(c, 'reader.double'),
+        false
+      ),
+      (
+        switch (s.s('reader.orientation')) {
+          'portrait' => Icons.stay_current_portrait,
+          'landscape' => Icons.stay_current_landscape,
+          _ => Icons.screen_rotation_outlined,
+        },
+        tr('Rotation'),
+        tr('Rotation'),
+        (c) => choose(c, 'reader.orientation'),
+        s.s('reader.orientation') != 'auto'
+      ),
+      (
+        auto == null ? Icons.play_arrow : Icons.pause,
+        auto == null ? tr('Start auto-advance') : tr('Stop auto-advance'),
+        auto == null ? tr('Auto') : tr('Stop'),
+        (_) => _toggleAuto(),
+        auto != null
+      ),
+    ];
+    // Apple's slider only in iOS style: an iPhone set to Android style keeps Material's.
+    Widget slider({bool apple = false}) => (apple ? Slider.adaptive : Slider.new)(
+          value: shown.toDouble(),
+          max: count > 1 ? (count - 1).toDouble() : 1,
+          divisions: count > 1 ? count - 1 : 1,
+          label: '${shown + 1}',
+          onChanged: count < 2 ? null : (v) => setState(() => seek = v),
+          // Pages load when the thumb is released, not while dragging.
+          onChangeEnd: (v) {
+            setState(() => seek = null);
+            goTo(v.round());
+          },
+        );
+
+    if (iosStyle(context)) {
+      // As Apple's readers: the page shows through the bars, the title sits in the middle, tools
+      // are icons (their names on a long press and for VoiceOver).
+      final frost = s.b('nav.frosted');
+      final line = BorderSide(color: p.border.withValues(alpha: .5), width: .5);
+      Widget bar(bool top, Widget child) {
+        Widget b = DecoratedBox(
+          decoration: BoxDecoration(
+              color: frost ? p.s.surface.withValues(alpha: .72) : bg, border: top ? Border(bottom: line) : Border(top: line)),
+          child: Material(type: MaterialType.transparency, child: SafeArea(top: top, bottom: !top, child: child)),
+        );
+        // Only built while the bars show, so turning pages without them costs nothing.
+        if (frost) b = ClipRect(child: BackdropFilter(filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24), child: b));
+        return Positioned(top: top ? 0 : null, bottom: top ? null : 0, left: 0, right: 0, child: b);
+      }
+
+      return [
+        bar(
+            true,
+            SizedBox(
+              height: 48,
+              child: Row(children: [
+                const BackButton(),
+                Expanded(
+                    child: Text(displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
+                IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet),
+              ]),
+            )),
+        bar(
+            false,
+            Column(mainAxisSize: MainAxisSize.min, children: [
+              Directionality(
+                textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
+                child: Padding(padding: const EdgeInsets.fromLTRB(20, 6, 20, 0), child: SizedBox(width: double.infinity, child: slider(apple: true))),
+              ),
+              Text(tr('Page {at} of {n}', {'at': shown + 1, 'n': count}), style: text.labelMedium?.copyWith(color: p.muted)),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Row(children: [
+                  for (final (icon, name, value, f, on) in tools)
+                    Expanded(
+                      child: Builder(
+                        builder: (c) => Semantics(
+                          value: value == name ? null : value,
+                          child: IconButton(
+                            tooltip: name,
+                            icon: Icon(icon, color: on ? p.s.primary : null),
+                            onPressed: f == null ? null : () => f(c),
+                          ),
+                        ),
+                      ),
+                    ),
+                ]),
+              ),
+            ])),
+      ];
+    }
+
     return [
       Positioned(
         top: 0, left: 0, right: 0,
@@ -913,20 +1025,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                   child: Row(children: [
                     SizedBox(width: 34, child: Text('${shown + 1}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700))),
-                    Expanded(
-                      // Pages load when the thumb is released, not while dragging.
-                      child: Slider(
-                        value: shown.toDouble(),
-                        max: count > 1 ? (count - 1).toDouble() : 1,
-                        divisions: count > 1 ? count - 1 : 1,
-                        label: '${shown + 1}',
-                        onChanged: count < 2 ? null : (v) => setState(() => seek = v),
-                        onChangeEnd: (v) {
-                          setState(() => seek = null);
-                          goTo(v.round());
-                        },
-                      ),
-                    ),
+                    Expanded(child: slider()),
                     SizedBox(width: 34, child: Text('$count', textAlign: TextAlign.center, style: TextStyle(color: p.muted))),
                   ]),
                 ),
@@ -934,19 +1033,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 640),
                 child: Row(children: [
-                  tool(Icons.auto_stories_outlined, modeShortNames[mode]!, (c) => choose(c, 'reader.mode', set: _setMode)),
-                  tool(Icons.fit_screen_outlined, webtoon ? tr('Fit') : opt('reader.fit').choiceLabels[s.s('reader.fit')]!, webtoon ? null : (c) => choose(c, 'reader.fit')),
-                  tool(Icons.menu_book_outlined, _two(MediaQuery.sizeOf(context)) ? tr('Two pages') : tr('One page'), webtoon ? null : (c) => choose(c, 'reader.double')),
-                  tool(
-                      switch (s.s('reader.orientation')) {
-                        'portrait' => Icons.stay_current_portrait,
-                        'landscape' => Icons.stay_current_landscape,
-                        _ => Icons.screen_rotation_outlined,
-                      },
-                      tr('Rotation'),
-                      (c) => choose(c, 'reader.orientation'),
-                      on: s.s('reader.orientation') != 'auto'),
-                  tool(auto == null ? Icons.play_arrow : Icons.pause, auto == null ? tr('Auto') : tr('Stop'), (_) => _toggleAuto(), on: auto != null),
+                  for (final (icon, _, value, f, on) in tools) tool(icon, value, f, on: on),
                 ]),
               ),
             ]),
