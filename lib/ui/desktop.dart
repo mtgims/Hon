@@ -132,7 +132,7 @@ class Pane extends StatelessWidget {
     if (isDesktop(context)) return 'desktop';
     final top = onBack == null && !hasPageBelow(context);
     if (top && isTablet(context)) return 'tablet';
-    if (top && iosStyle(context)) return 'ios';
+    if (top && iosStyle(context)) return titleInBar(context, title, subtitle, actions) ? 'ios-inline' : 'ios';
     return 'phone';
   }
 
@@ -190,6 +190,7 @@ class Pane extends StatelessWidget {
     if (ios && onBack == null && !hasPageBelow(context)) {
       // The small title is centered, so the compact icons go on the other side, like iOS.
       return _LargeTitle(
+          inline: _mode(context) == 'ios-inline',
           title: title,
           subtitle: subtitle,
           actions: this.actions,
@@ -299,8 +300,10 @@ class _LargeTitle extends StatefulWidget {
   final Widget body;
   final _Link? link; // in the list header instead (PaneHeader)
   final Widget? leading, search;
+  /// In the bar beside the buttons, see [titleInBar].
+  final bool inline;
   const _LargeTitle(
-      {required this.title, this.subtitle, required this.actions, this.leading, this.toolbar, required this.body, this.fab, this.link, this.search});
+      {this.inline = false, required this.title, this.subtitle, required this.actions, this.leading, this.toolbar, required this.body, this.fab, this.link, this.search});
   @override
   State<_LargeTitle> createState() => _LargeTitleState();
 }
@@ -314,6 +317,22 @@ class _LargeTitleState extends State<_LargeTitle> {
     final text = Theme.of(context).textTheme, link = widget.link;
     final d = Motion.of(Motion.medium);
     final small = Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.titleMedium);
+    // The small title shows once scrolled; the large one in the bar fades as it comes.
+    Widget fade(Widget child, {bool out = false}) => link == null
+        ? AnimatedOpacity(duration: d, opacity: _small != out ? 1 : 0, child: child)
+        : ValueListenableBuilder(
+            valueListenable: link.scrolled,
+            builder: (_, px, child) {
+              final f = (px / 40).clamp(0.0, 1.0);
+              return Opacity(opacity: out ? 1 - f : f, child: child);
+            },
+            child: child);
+    final bar = NavigationToolbar(
+      leading: widget.leading == null ? null : Padding(padding: const EdgeInsets.only(left: Glass.margin), child: widget.leading),
+      middle: fade(small),
+      trailing: Padding(padding: const EdgeInsets.only(right: Glass.margin), child: barActions(context, widget.actions)),
+      middleSpacing: 8,
+    );
     return Scaffold(
       floatingActionButton: widget.fab == null ? null : UncoveredBottom(child: widget.fab!),
       body: SafeArea(
@@ -321,17 +340,29 @@ class _LargeTitleState extends State<_LargeTitle> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _covered(widget.search, Theme.of(context).scaffoldBackgroundColor, SizedBox(
             height: Glass.bar,
-            child: NavigationToolbar(
-              leading: widget.leading == null ? null : Padding(padding: const EdgeInsets.only(left: Glass.margin), child: widget.leading),
-              middle: link == null
-                  ? AnimatedOpacity(duration: d, opacity: _small ? 1 : 0, child: small)
-                  : ValueListenableBuilder(
-                      valueListenable: link.scrolled, builder: (_, px, child) => Opacity(opacity: (px / 40).clamp(0.0, 1.0), child: child), child: small),
-              trailing: Padding(padding: const EdgeInsets.only(right: Glass.margin), child: barActions(context, widget.actions)),
-              middleSpacing: 8,
-            ),
+            child: !widget.inline
+                ? bar
+                : Stack(children: [
+                    bar,
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      bottom: 0,
+                      right: barActionsWidth(widget.actions) + Glass.margin,
+                      child: IgnorePointer(
+                        child: fade(
+                            out: true,
+                            Padding(
+                              padding: const EdgeInsets.only(left: 18, right: 12),
+                              child: Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: largeTitleStyle(context))),
+                            )),
+                      ),
+                    ),
+                  ]),
           )),
-          if (link == null)
+          if (link == null && !widget.inline)
             ClipRect(
               child: AnimatedAlign(
                 duration: d,
@@ -353,7 +384,8 @@ class _LargeTitleState extends State<_LargeTitle> {
                         // Only if the list still overflows once the title and bars give back their room,
                         // otherwise it flips between the two states.
                         final over = n.metrics.maxScrollExtent + _barsGiven - _barsGained;
-                        final small = n.metrics.pixels > 12 && (_small || over > _titleHeight + 24);
+                        // In the bar the title takes no room of its own, so nothing flips.
+                        final small = n.metrics.pixels > 12 && (_small || widget.inline || over > _titleHeight + 24);
                         if (small != _small) setState(() => _small = small);
                       }
                       return false;
@@ -368,14 +400,29 @@ class _LargeTitleState extends State<_LargeTitle> {
   }
 }
 
+TextStyle? largeTitleStyle(BuildContext context) =>
+    Theme.of(context).textTheme.headlineMedium?.copyWith(fontSize: TextSizes.largeTitle, fontWeight: FontWeight.w700, height: 1.15);
+
+/// Whether a main page's large title fits in the bar beside its buttons, as on Apple's own main
+/// pages. Otherwise (long title, large text, a subtitle) it takes its own line below.
+bool titleInBar(BuildContext context, String title, String? subtitle, List<Widget> actions) {
+  if (subtitle != null) return false;
+  final mq = MediaQuery.of(context);
+  final t = TextPainter(
+      text: TextSpan(text: title, style: largeTitleStyle(context)), textScaler: mq.textScaler, textDirection: Directionality.of(context), maxLines: 1)
+    ..layout();
+  final fits = t.height <= Glass.bar && 18 + t.width + 12 + barActionsWidth(actions) + Glass.margin <= mq.size.width - mq.padding.horizontal;
+  t.dispose();
+  return fits;
+}
+
 Widget largeTitle(BuildContext context, String title, String? subtitle) {
-  final p = Palette(context), text = Theme.of(context).textTheme;
+  final p = Palette(context);
   return Padding(
     padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: text.headlineMedium?.copyWith(fontSize: TextSizes.largeTitle, fontWeight: FontWeight.w700, height: 1.15)),
-      if (subtitle != null) Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
+      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: largeTitleStyle(context)),
+      if (subtitle != null) Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: p.muted)),
     ]),
   );
 }
@@ -1403,13 +1450,17 @@ Widget glass(BuildContext context, OutlinedBorder shape,
   );
 }
 
+bool _toggle(Widget w) => w is AppSwitch || (w is Tooltip && w.child is AppSwitch);
+
+/// About how wide [barActions] is in the iOS style, before it's laid out.
+double barActionsWidth(List<Widget> actions) => actions.fold(0.0, (a, w) => a + (_toggle(w) ? 52 + 8 : Glass.control));
+
 /// A page bar's buttons: in one glass capsule in the iOS style, switches beside it as on iOS.
 Widget barActions(BuildContext context, List<Widget> actions) {
   if (!iosStyle(context) || actions.isEmpty) return Row(mainAxisSize: MainAxisSize.min, children: actions);
-  bool toggle(Widget w) => w is AppSwitch || (w is Tooltip && w.child is AppSwitch);
-  final buttons = [for (final a in actions) if (!toggle(a)) a];
+  final buttons = [for (final a in actions) if (!_toggle(a)) a];
   return Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
-    for (final a in actions) if (toggle(a)) a,
+    for (final a in actions) if (_toggle(a)) a,
     if (buttons.isNotEmpty) GlassGroup(buttons, blur: false),
   ]);
 }

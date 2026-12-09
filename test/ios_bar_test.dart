@@ -71,8 +71,11 @@ void main() {
       if (pos == null) continue;
       final list = (pos.context as ScrollableState).context;
       expect(_bottom(list), 844, reason: '$page goes on under the bar');
-      pos.jumpTo(pos.maxScrollExtent);
-      await t.pumpAndSettle();
+      // A lazy list only knows its true end once it has built its last rows.
+      for (var i = 0; i < 5 && pos.pixels < pos.maxScrollExtent - .5 || i == 0; i++) {
+        pos.jumpTo(pos.maxScrollExtent);
+        await t.pumpAndSettle();
+      }
       showBars();
       await t.pumpAndSettle();
       var end = 0.0;

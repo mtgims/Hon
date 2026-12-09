@@ -49,6 +49,7 @@ and the files it exports and imports (settings, rules, backups).
 - Sheets in the iOS style float inset from the screen’s edges with Apple’s grabber; the library’s Filter, Sort and Display switch with a segmented control, and it and the chapter filter close with a ×. Menus are rounder, and a title’s quick actions (Read, Details…) sit in one row as in Apple’s menus.
 - Series pages in the iOS style: Read is an accent capsule and the other buttons share one frosted glass capsule floating over the chapters; the facts under the title are one grey line. Tabs that scroll (Library categories, Feeds, a source’s lists) mark the chosen one with a grey capsule instead of an underline.
 - Loading spinners in the iOS style are Apple’s activity indicator.
+- iOS style: a main page’s large title sits in line with its buttons, as on Apple’s own main pages, and moves to its own line only when it doesn’t fit there (long names, large text).
 - Downloads (Queue | Saved) and Favorites switch views with Apple’s segmented control in the iOS style: a capsule whose thumb slides to the chosen one, and follows a finger sliding along it.
 
 ### Fixed
