@@ -54,7 +54,8 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('honx');
     addTearDown(() => dir.delete(recursive: true));
     final ours = File('${dir.path}/ours.honx')..writeAsBytesSync(package.encode());
-    final test = await Process.run('unzip', ['-t', ours.path]);
+    // Windows runners don't always have unzip; their own tar (bsdtar) reads zips.
+    final test = Platform.isWindows ? await Process.run('tar', ['-tf', ours.path]) : await Process.run('unzip', ['-t', ours.path]);
     expect(test.exitCode, 0, reason: '${test.stdout}');
 
     final src = Directory('${dir.path}/src')..createSync();
