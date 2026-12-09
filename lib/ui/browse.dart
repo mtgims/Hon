@@ -69,7 +69,7 @@ class BrowseSources extends StatelessWidget {
   Widget build(BuildContext context) => Pane(
         title: tr('Browse'),
         actions: [
-          MenuButton(Icons.more_vert, tr('More'), () => [
+          MenuButton(moreIcon(context), tr('More'), () => [
                 MenuAct(tr('Extensions'), () => nav.go('extensions'), icon: Icons.extension_outlined),
                 MenuAct(tr('Where feeds go…'), () => openSettings('Feeds'), icon: Icons.dynamic_feed_outlined),
               ]),
@@ -421,7 +421,7 @@ class _SourceScreenState extends State<SourceScreen> {
               MenuButton(Icons.account_circle_outlined, tr('Account'), account)
             else
               BarAction(Icons.tune, tr('Extension settings'), () => openExtensionPage(context, s), iconOnly: true),
-            MenuButton(Icons.more_vert, tr('More'), () => [
+            MenuButton(moreIcon(context), tr('More'), () => [
                   MenuAct(tr('Refresh'), () => refreshSignal.value++, icon: Icons.refresh),
                   MenuAct(feedsInBrowse ? tr('Add “{name}” to Browse', {'name': t.name}) : tr('Add “{name}” to Feeds', {'name': t.name}),
                       () => keepAsFeed(context, FeedTab('${s.name} ${t.name}', s.id, t.query)), icon: Icons.dynamic_feed_outlined),

@@ -262,7 +262,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
   @override
   Widget build(BuildContext context) {
     final s = app.settings, tabs = widget.tabs, order = widget.order;
-    Widget more() => MenuButton(Icons.more_vert, tr('Options'), () => [
+    Widget more() => MenuButton(moreIcon(context), tr('Options'), () => [
           MenuAct(tr('Refresh'), () => refreshSignal.value++, icon: Icons.refresh),
           ...layoutActions(),
           const MenuAct.divider(),
@@ -421,11 +421,10 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
           final tools = Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             if (!one) SizedBox(
               width: isDesktop(context) ? null : double.infinity,
-              child: SegmentedButton<String>(
-                showSelectedIcon: false,
-                segments: [for (final x in all) ButtonSegment(value: x.id, label: Text(x.name))],
-                selected: {source},
-                onSelectionChanged: (v) => pick(v.first),
+              child: AppSegments(
+                segments: [for (final x in all) (x.id, x.name)],
+                selected: source,
+                onChanged: pick,
               ),
             ),
             if (s.signedIn) SearchBox(tr('Search favorites'), focus: _search, onSubmitted: (v) => setState(() => query = v.trim())),
@@ -526,14 +525,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 alignment: Alignment.centerLeft,
                 child: SizedBox(
                 width: wide ? 360 : double.infinity,
-                child: SegmentedButton<String>(
-                  showSelectedIcon: false,
+                child: AppSegments(
                   segments: [
-                    ButtonSegment(value: 'queue', label: Text(queued == 0 ? tr('Queue') : '${tr('Queue')}  $queued')),
-                    ButtonSegment(value: 'saved', label: Text('${tr('Saved', const {}, 'downloads')}  ${savedTitles(app.shelf, app.library).length}')),
+                    ('queue', queued == 0 ? tr('Queue') : '${tr('Queue')}  $queued'),
+                    ('saved', '${tr('Saved', const {}, 'downloads')}  ${savedTitles(app.shelf, app.library).length}'),
                   ],
-                  selected: {view},
-                  onSelectionChanged: (v) => downloadsView.value = v.first,
+                  selected: view,
+                  onChanged: (v) => downloadsView.value = v,
                 ),
               ));
             },

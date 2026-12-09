@@ -30,6 +30,32 @@ abstract final class Radii {
   static const pill = 999.0;
 }
 
+/// The iOS style's controls that float over the page on frosted glass (`nav.frosted`).
+abstract final class Glass {
+  static const blur = 20.0;
+
+  /// How much of the surface colour covers what's behind when frosted.
+  static const tint = .7;
+
+  /// Round buttons, and the height of capsules: buttons, groups, segmented controls.
+  static const control = 44.0;
+
+  /// Between a segmented control's track and its thumb.
+  static const inset = 3.0;
+
+  /// The page bar the buttons float in, leaving room around them.
+  static const bar = 52.0;
+
+  /// From the screen's edge to a floating button.
+  static const margin = 12.0;
+
+  /// An app bar's room for a glass back button.
+  static const leadingWidth = control + 2 * margin;
+
+  /// The fade under the page bar that content scrolls into.
+  static const edgeFade = 20.0;
+}
+
 /// How long things move. Every animation goes through [of], so turning animations off
 /// (Settings › Appearance) stops all of them.
 abstract final class Motion {

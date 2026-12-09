@@ -310,7 +310,12 @@ class _DetailScreenState extends State<DetailScreen> {
             ]),
           )
         : null;
+    final ios = iosStyle(context);
     final appBar = AppBar(
+      leading: hasPageBelow(context) ? glassBack(context) : null,
+      leadingWidth: ios ? Glass.leadingWidth : null,
+      toolbarHeight: ios ? Glass.bar + 4 : null,
+      centerTitle: ios ? true : null,
       // The title is in the page already; show it here once it scrolled away.
       title: ListenableBuilder(
         listenable: _scroll,
@@ -322,13 +327,15 @@ class _DetailScreenState extends State<DetailScreen> {
         ),
       ),
       actions: [
-        if (src != null)
-          IconButton(tooltip: tr('Copy link'), icon: const Icon(Icons.link), onPressed: () {
-            Clipboard.setData(ClipboardData(text: '${src!.webUrl(g)}'));
-            toast(context, tr('Link copied'));
-          }),
-        Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: const Icon(Icons.more_vert), onPressed: () => showGalleryMenu(c, g, item: it))),
-        const SizedBox(width: 4),
+        barActions(context, [
+          if (src != null)
+            IconButton(tooltip: tr('Copy link'), icon: const Icon(Icons.link), onPressed: () {
+              Clipboard.setData(ClipboardData(text: '${src!.webUrl(g)}'));
+              toast(context, tr('Link copied'));
+            }),
+          Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: Icon(moreIcon(context)), onPressed: () => showGalleryMenu(c, g, item: it))),
+        ]),
+        SizedBox(width: ios ? Glass.margin : 4),
       ],
     );
     Widget scroller(List<Widget> head, EdgeInsets padding, {required double maxWidth, bool center = true, bool floating = false}) => RefreshIndicator(

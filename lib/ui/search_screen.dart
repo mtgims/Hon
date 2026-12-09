@@ -342,7 +342,12 @@ class _SearchScreenState extends State<SearchScreen> {
         titleSpacing: 0,
         toolbarHeight: 62,
         title: Row(children: [
-          hasPageBelow(context) ? const BackButton() : const SizedBox(width: 16),
+          if (!hasPageBelow(context))
+            const SizedBox(width: 16)
+          else if (iosStyle(context))
+            SizedBox(width: Glass.leadingWidth, child: glassBack(context))
+          else
+            const BackButton(),
           Expanded(
             child: LayoutBuilder(builder: (context, box) => TextField(
               controller: text,
@@ -375,13 +380,16 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
             )),
           ),
-          MenuButton(Icons.more_vert, tr('Options'), () => [
-                MenuAct(tr('Save this search'), () => _save(home: false), icon: Icons.saved_search),
-                MenuAct(_keepLabel, () => _save(home: true), icon: Icons.dynamic_feed_outlined),
-                MenuAct(tr('Refresh'), ran ? () => refreshSignal.value++ : null, icon: Icons.refresh),
-                ...layoutActions(),
-              ]),
-          const SizedBox(width: 4),
+          if (iosStyle(context)) const SizedBox(width: 8),
+          barActions(context, [
+            MenuButton(moreIcon(context), tr('Options'), () => [
+                  MenuAct(tr('Save this search'), () => _save(home: false), icon: Icons.saved_search),
+                  MenuAct(_keepLabel, () => _save(home: true), icon: Icons.dynamic_feed_outlined),
+                  MenuAct(tr('Refresh'), ran ? () => refreshSignal.value++ : null, icon: Icons.refresh),
+                  ...layoutActions(),
+                ]),
+          ]),
+          SizedBox(width: iosStyle(context) ? Glass.margin : 4),
         ]),
       ),
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

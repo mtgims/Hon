@@ -810,7 +810,7 @@ class CategoryEditor extends StatelessWidget {
             ].join(' · ');
           }
 
-          Widget options(ShelfCategory c) => MenuButton(Icons.more_vert, tr('Options for “{name}”', {'name': c.name}), () => [
+          Widget options(ShelfCategory c) => MenuButton(moreIcon(context), tr('Options for “{name}”', {'name': c.name}), () => [
                 MenuAct(tr('Check for new chapters'), () {
                   c.check = !c.check;
                   app.shelf.changed(c);

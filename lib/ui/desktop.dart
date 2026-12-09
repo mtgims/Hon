@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show lerpDouble;
+import 'dart:ui' show ImageFilter, lerpDouble;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -154,7 +154,12 @@ class Pane extends StatelessWidget {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final toolbar = link == null ? this.toolbar : null;
     final body = link == null ? this.body : link.wrap(this.body);
-    final actions = link == null || compact.isEmpty ? this.actions : [link.compact(compact), ...this.actions];
+    final ios = iosStyle(context);
+    final actions = link == null || compact.isEmpty
+        ? this.actions
+        : ios
+            ? [link.compact(compact, glassy: true), const SizedBox(width: 8), barActions(context, this.actions)]
+            : [link.compact(compact), ...this.actions];
     // Tablets get a large title at the top of a section, like iPad. Pages opened from it keep
     // the compact bar.
     if (isTablet(context) && onBack == null && !hasPageBelow(context)) {
@@ -173,22 +178,22 @@ class Pane extends StatelessWidget {
                       Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
                   ]),
                 ),
-                ...actions,
+                if (ios && (link == null || compact.isEmpty)) barActions(context, actions) else ...actions,
               ]),
             )),
             if (toolbar != null) Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 10), child: SizedBox(width: double.infinity, child: toolbar)),
-            Expanded(child: body),
+            Expanded(child: ios ? EdgeFade(child: body) : body),
           ]),
         ),
       );
     }
-    if (iosStyle(context) && onBack == null && !hasPageBelow(context)) {
+    if (ios && onBack == null && !hasPageBelow(context)) {
       // The small title is centered, so the compact icons go on the other side, like iOS.
       return _LargeTitle(
           title: title,
           subtitle: subtitle,
           actions: this.actions,
-          leading: link == null || compact.isEmpty ? null : link.compact(compact),
+          leading: link == null || compact.isEmpty ? null : link.compact(compact, glassy: true),
           toolbar: toolbar,
           body: body,
           fab: fab,
@@ -196,14 +201,20 @@ class Pane extends StatelessWidget {
           search: search);
     }
     if (!isDesktop(context)) {
+      // iOS: the back chevron in a glass circle, the actions in a glass capsule.
+      final back = onBack != null || (ios && hasPageBelow(context));
       final bar = AppBar(
-          leading: onBack == null ? null : BackButton(onPressed: onBack),
-          title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          leading: !back ? null : glassBack(context, onPressed: onBack) ?? BackButton(onPressed: onBack),
+          leadingWidth: ios ? Glass.leadingWidth : null,
+          toolbarHeight: ios ? Glass.bar + 4 : null,
+          // Apple centres titles whatever the bar holds; Flutter only with fewer than two actions.
+          centerTitle: ios ? true : null,
+          title: Column(crossAxisAlignment: ios ? CrossAxisAlignment.center : CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
             if (subtitle != null)
               Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.muted)),
           ]),
-          actions: [...actions, const SizedBox(width: 4)],
+          actions: ios ? [barActions(context, actions), const SizedBox(width: Glass.margin)] : [...actions, const SizedBox(width: 4)],
         );
       return Scaffold(
         appBar: search == null
@@ -221,7 +232,7 @@ class Pane extends StatelessWidget {
         floatingActionButton: fab == null ? null : UncoveredBottom(child: fab!),
         body: Column(children: [
           if (toolbar != null) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: SizedBox(width: double.infinity, child: toolbar)),
-          Expanded(child: body),
+          Expanded(child: ios ? EdgeFade(child: body) : body),
         ]),
       );
     }
@@ -309,14 +320,14 @@ class _LargeTitleState extends State<_LargeTitle> {
         bottom: false,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           _covered(widget.search, Theme.of(context).scaffoldBackgroundColor, SizedBox(
-            height: 44,
+            height: Glass.bar,
             child: NavigationToolbar(
-              leading: widget.leading == null ? null : Padding(padding: const EdgeInsets.only(left: 6), child: widget.leading),
+              leading: widget.leading == null ? null : Padding(padding: const EdgeInsets.only(left: Glass.margin), child: widget.leading),
               middle: link == null
                   ? AnimatedOpacity(duration: d, opacity: _small ? 1 : 0, child: small)
                   : ValueListenableBuilder(
                       valueListenable: link.scrolled, builder: (_, px, child) => Opacity(opacity: (px / 40).clamp(0.0, 1.0), child: child), child: small),
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [...widget.actions, const SizedBox(width: 6)]),
+              trailing: Padding(padding: const EdgeInsets.only(right: Glass.margin), child: barActions(context, widget.actions)),
               middleSpacing: 8,
             ),
           )),
@@ -333,6 +344,7 @@ class _LargeTitleState extends State<_LargeTitle> {
           if (widget.toolbar != null)
             Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 10), child: SizedBox(width: double.infinity, child: widget.toolbar)),
           Expanded(
+            child: EdgeFade(
             child: link != null
                 ? widget.body
                 : NotificationListener<ScrollUpdateNotification>(
@@ -348,6 +360,7 @@ class _LargeTitleState extends State<_LargeTitle> {
                     },
                     child: widget.body,
                   ),
+            ),
           ),
         ]),
       ),
@@ -486,12 +499,19 @@ class _Link {
         child: body,
       );
 
-  /// Fades [items] in as the header scrolls under the bar.
-  Widget compact(List<Widget> items) => ValueListenableBuilder<double>(
+  /// Fades [items] in as the header scrolls under the bar; [glassy] grows them in a glass
+  /// capsule instead of unrolling them.
+  Widget compact(List<Widget> items, {bool glassy = false}) => ValueListenableBuilder<double>(
         valueListenable: scrolled,
         builder: (_, px, _) {
           final f = extent <= 0 ? 0.0 : (px / extent).clamp(0.0, 1.0);
           if (f == 0) return const SizedBox.shrink();
+          if (glassy) {
+            return Opacity(
+              opacity: f,
+              child: Transform.scale(scale: .85 + .15 * f, child: IgnorePointer(ignoring: f < .6, child: GlassGroup(items, blur: false))),
+            );
+          }
           return ClipRect(
             child: Align(
               alignment: Alignment.centerLeft,
@@ -1222,6 +1242,286 @@ class PillButton extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Frosted glass over the page (`nav.frosted`) or solid. Islands under one [BackdropGroup]
+/// share a blur pass. Without [blur] (on an opaque bar, where nothing passes behind) it's the
+/// same colour with no blur to pay for.
+Widget glass(BuildContext context, OutlinedBorder shape,
+    {double? width, double? height, EdgeInsets? padding, double shadow = .22, bool blur = true, required Widget child}) {
+  final p = Palette(context), frost = app.settings.b('nav.frosted');
+  final tinted = p.s.surfaceContainerHigh.withValues(alpha: Glass.tint);
+  final surface = Container(
+    width: width,
+    height: height,
+    padding: padding,
+    decoration: ShapeDecoration(
+        color: !frost
+            ? p.s.surfaceContainerHigh
+            : blur
+                ? tinted
+                : Color.alphaBlend(tinted, Theme.of(context).scaffoldBackgroundColor),
+        shape: shape),
+    // Drawn over the content, so the outline takes no room from it.
+    foregroundDecoration: ShapeDecoration(shape: shape.copyWith(side: BorderSide(color: p.border.withValues(alpha: frost ? .45 : .6)))),
+    child: child,
+  );
+  // The shadow sits outside the clip, and stays light since it shows through the glass.
+  return DecoratedBox(
+    decoration: ShapeDecoration(
+      shape: shape,
+      shadows: [BoxShadow(color: Colors.black.withValues(alpha: frost ? shadow / 2 : shadow), blurRadius: 16, offset: const Offset(0, 4))],
+    ),
+    child: !frost || !blur
+        ? surface
+        : ClipPath(
+            clipper: ShapeBorderClipper(shape: shape),
+            child: BackdropFilter.grouped(filter: ImageFilter.blur(sigmaX: Glass.blur, sigmaY: Glass.blur), child: surface),
+          ),
+  );
+}
+
+/// A page bar's buttons: in one glass capsule in the iOS style, switches beside it as on iOS.
+Widget barActions(BuildContext context, List<Widget> actions) {
+  if (!iosStyle(context) || actions.isEmpty) return Row(mainAxisSize: MainAxisSize.min, children: actions);
+  bool toggle(Widget w) => w is AppSwitch || (w is Tooltip && w.child is AppSwitch);
+  final buttons = [for (final a in actions) if (!toggle(a)) a];
+  return Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: [
+    for (final a in actions) if (toggle(a)) a,
+    if (buttons.isNotEmpty) GlassGroup(buttons, blur: false),
+  ]);
+}
+
+/// iOS style: an app bar's back chevron in a glass circle (with [Glass.leadingWidth]). Null
+/// otherwise, for the platform's own.
+Widget? glassBack(BuildContext context, {VoidCallback? onPressed}) =>
+    iosStyle(context) ? Center(child: GlassGroup([BackButton(onPressed: onPressed)], blur: false)) : null;
+
+/// The "more" button's icon: ⋯ as Apple draws it in the iOS style, ⋮ otherwise.
+IconData moreIcon(BuildContext context) => iosStyle(context) ? Icons.more_horiz : Icons.more_vert;
+
+/// Content fading out as it scrolls under the page bar (iOS's scroll edge effect), once the
+/// page has been scrolled.
+class EdgeFade extends StatefulWidget {
+  final Widget child;
+  const EdgeFade({super.key, required this.child});
+  @override
+  State<EdgeFade> createState() => _EdgeFadeState();
+}
+
+class _EdgeFadeState extends State<EdgeFade> {
+  var _on = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = Theme.of(context).scaffoldBackgroundColor;
+    return NotificationListener<ScrollUpdateNotification>(
+      onNotification: (n) {
+        // Lists inside a page view report from one level down; swiping to another page starts over.
+        final on = n.metrics.axis == Axis.vertical ? n.metrics.pixels > 0 : false;
+        if (on != _on && (n.metrics.axis == Axis.vertical || !on)) setState(() => _on = on);
+        return false;
+      },
+      child: Stack(fit: StackFit.passthrough, children: [
+        widget.child,
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          height: Glass.edgeFade,
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              duration: Motion.of(Motion.fast),
+              opacity: _on ? 1 : 0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [bg, bg.withValues(alpha: 0)]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Icon buttons floating on glass, as iOS bar buttons: a circle for one, one capsule for several.
+class GlassGroup extends StatelessWidget {
+  final List<Widget> children;
+  /// Off on an opaque bar: see [glass].
+  final bool blur;
+  const GlassGroup(this.children, {super.key, this.blur = true});
+
+  @override
+  Widget build(BuildContext context) {
+    final one = children.length == 1;
+    return glass(
+      context,
+      one ? const CircleBorder() : const StadiumBorder(),
+      height: Glass.control,
+      width: one ? Glass.control : null,
+      shadow: .12,
+      blur: blur,
+      child: Material(
+        type: MaterialType.transparency,
+        child: IconButtonTheme(
+          data: IconButtonThemeData(
+            style: IconButton.styleFrom(
+              fixedSize: const Size.square(Glass.control),
+              minimumSize: const Size.square(Glass.control),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              iconSize: 22,
+              foregroundColor: Palette(context).s.onSurface,
+            ),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: children),
+        ),
+      ),
+    );
+  }
+}
+
+/// A button that does the page's main thing (filled accent) or another one (tonal). Capsules in
+/// the iOS style, as Apple's prominent and glass buttons.
+class AppButton extends StatelessWidget {
+  final IconData? icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final bool prominent;
+  const AppButton(this.icon, this.label, this.onPressed, {super.key, this.prominent = true});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    final style = !iosStyle(context)
+        ? null
+        : prominent
+            ? FilledButton.styleFrom(
+                shape: const StadiumBorder(),
+                minimumSize: const Size(Glass.control, Glass.control),
+                padding: const EdgeInsets.symmetric(horizontal: 20))
+            : FilledButton.styleFrom(
+                shape: const StadiumBorder(),
+                minimumSize: const Size(Glass.control, Glass.control),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                backgroundColor: p.s.onSurface.withValues(alpha: .08),
+                foregroundColor: p.s.onSurface);
+    final text = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis);
+    if (prominent) {
+      return icon == null
+          ? FilledButton(style: style, onPressed: onPressed, child: text)
+          : FilledButton.icon(style: style, onPressed: onPressed, icon: Icon(icon), label: text);
+    }
+    return icon == null
+        ? FilledButton.tonal(style: style, onPressed: onPressed, child: text)
+        : FilledButton.tonalIcon(style: style, onPressed: onPressed, icon: Icon(icon), label: text);
+  }
+}
+
+/// One of a few views or values. Material's segmented button, or Apple's capsule with a sliding
+/// thumb in the iOS style.
+class AppSegments<T> extends StatelessWidget {
+  final List<(T, String)> segments;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  const AppSegments({super.key, required this.segments, required this.selected, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) => iosStyle(context)
+      ? _IosSegments<T>(segments: segments, selected: selected, onChanged: onChanged)
+      : SegmentedButton<T>(
+          showSelectedIcon: false,
+          segments: [for (final (v, l) in segments) ButtonSegment(value: v, label: Text(l))],
+          selected: {selected},
+          onSelectionChanged: (v) => onChanged(v.first),
+        );
+}
+
+class _IosSegments<T> extends StatelessWidget {
+  final List<(T, String)> segments;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  const _IosSegments({super.key, required this.segments, required this.selected, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), dark = Theme.of(context).brightness == Brightness.dark;
+    final style = Theme.of(context).textTheme.labelLarge!;
+    final on = style.copyWith(fontWeight: FontWeight.w600, color: p.s.onSurface);
+    final off = style.copyWith(fontWeight: FontWeight.w500, color: p.s.onSurface);
+    final at = math.max(0, segments.indexWhere((s) => s.$1 == selected));
+    return LayoutBuilder(builder: (context, box) {
+      // Equal segments, as wide as the longest label when nothing sets the width.
+      var width = box.maxWidth;
+      if (!width.isFinite) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final widest = segments.fold(0.0, (w, s) {
+          final t = TextPainter(text: TextSpan(text: s.$2, style: on), textScaler: scaler, textDirection: TextDirection.ltr, maxLines: 1)..layout();
+          return math.max(w, t.width);
+        });
+        width = (widest + 32) * segments.length + 2 * Glass.inset;
+      }
+      final each = (width - 2 * Glass.inset) / segments.length;
+      void pick(double dx) {
+        final i = ((dx - Glass.inset) / each).floor().clamp(0, segments.length - 1);
+        if (i == at) return;
+        if (app.settings.b('ui.haptics')) HapticFeedback.selectionClick();
+        onChanged(segments[i].$1);
+      }
+
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        // Each segment is named and tappable for screen readers on its own.
+        excludeFromSemantics: true,
+        onTapUp: (d) => pick(d.localPosition.dx),
+        // The thumb follows a finger sliding along it.
+        onHorizontalDragUpdate: (d) => pick(d.localPosition.dx),
+        child: Container(
+          width: width,
+          height: Glass.control,
+          decoration: ShapeDecoration(color: p.s.onSurface.withValues(alpha: dark ? .12 : .07), shape: const StadiumBorder()),
+          // Only the thumb is inset: the segments under it take the whole height to be touched.
+          child: Stack(children: [
+            AnimatedPositioned(
+              duration: Motion.of(Motion.medium),
+              curve: Curves.easeOutCubic,
+              left: Glass.inset + at * each,
+              top: Glass.inset,
+              bottom: Glass.inset,
+              width: each,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  // Apple's dark thumb is a lighter grey than the track, not a surface colour.
+                  color: dark ? Color.alphaBlend(p.s.onSurface.withValues(alpha: .2), p.s.surfaceContainerHighest) : p.s.surfaceContainerLowest,
+                  shape: const StadiumBorder(),
+                  shadows: [BoxShadow(color: Colors.black.withValues(alpha: dark ? .3 : .12), blurRadius: 6, offset: const Offset(0, 2))],
+                ),
+              ),
+            ),
+            Row(children: [
+              for (final (i, (_, label)) in segments.indexed)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: i == at,
+                    inMutuallyExclusiveGroup: true,
+                    onTap: () => onChanged(segments[i].$1),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: i == at ? on : off),
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+          ]),
+        ),
+      );
+    });
   }
 }
 

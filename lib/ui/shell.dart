@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -826,6 +825,9 @@ Widget _sidebarButton(BuildContext context, {required bool open}) => IconButton(
       onPressed: toggleSidebar,
     );
 
+/// The iOS style's glass circle around a bar button.
+Widget _ios(BuildContext context, Widget button) => iosStyle(context) ? GlassGroup([button], blur: false) : button;
+
 /// Tablets: floating tab bar on top like iPadOS. Sections that don't fit are in the sidebar;
 /// Settings sits at the end.
 class _TopBar extends StatelessWidget {
@@ -844,11 +846,11 @@ class _TopBar extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
           child: Row(children: [
-            _sidebarButton(context, open: false),
+            _ios(context, _sidebarButton(context, open: false)),
             const SizedBox(width: 8),
             Expanded(child: _Tabs(tabs: tabs)),
             const SizedBox(width: 8),
-            IconButton(
+            _ios(context, IconButton(
               tooltip: tr('Settings'),
               isSelected: nav.current == 'settings',
               onPressed: () => nav.go('settings'),
@@ -857,7 +859,7 @@ class _TopBar extends StatelessWidget {
                   foregroundColor: nav.current == 'settings' ? p.s.primary : null),
               icon: Badge(isLabelVisible: settingsBadge.isNotEmpty, smallSize: 8, child: const Icon(Icons.settings_outlined)),
               selectedIcon: Badge(isLabelVisible: settingsBadge.isNotEmpty, smallSize: 8, child: const Icon(Icons.settings)),
-            ),
+            )),
           ]),
         ),
       ),
@@ -893,7 +895,7 @@ class _Tabs extends StatelessWidget {
         }
         return Center(
           child: BackdropGroup(
-            child: _glass(
+            child: glass(
               context,
               const StadiumBorder(),
               padding: const EdgeInsets.all(4),
@@ -1069,35 +1071,6 @@ class _SidebarRow extends StatelessWidget {
   }
 }
 
-/// Frosted glass over the page (`nav.frosted`) or solid. Frosted needs a [BackdropGroup] above.
-Widget _glass(BuildContext context, OutlinedBorder shape,
-    {double? width, double? height, EdgeInsets? padding, double shadow = .22, required Widget child}) {
-  final p = Palette(context), frost = app.settings.b('nav.frosted');
-  final surface = Container(
-    width: width,
-    height: height,
-    padding: padding,
-    decoration: ShapeDecoration(
-      color: frost ? p.s.surfaceContainerHigh.withValues(alpha: .7) : p.s.surfaceContainerHigh,
-      shape: shape.copyWith(side: BorderSide(color: p.border.withValues(alpha: frost ? .45 : .6))),
-    ),
-    child: child,
-  );
-  // The shadow sits outside the clip, and stays light since it shows through the glass.
-  return DecoratedBox(
-    decoration: ShapeDecoration(
-      shape: shape,
-      shadows: [BoxShadow(color: Colors.black.withValues(alpha: frost ? shadow / 2 : shadow), blurRadius: 16, offset: const Offset(0, 4))],
-    ),
-    child: !frost
-        ? surface
-        : ClipPath(
-            clipper: ShapeBorderClipper(shape: shape),
-            child: BackdropFilter.grouped(filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20), child: surface),
-          ),
-  );
-}
-
 /// iPhone: tab bar floating near the bottom with Search as its own button at the end, like iOS.
 /// Sections that don't fit go under More.
 class _IosTabBar extends StatelessWidget {
@@ -1211,7 +1184,7 @@ class _IosTabBar extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
               child: Row(mainAxisAlignment: flat ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween, children: [
                 Flexible(
-                  child: _glass(
+                  child: glass(
                     context,
                     const StadiumBorder(),
                     height: height,
@@ -1224,7 +1197,7 @@ class _IosTabBar extends StatelessWidget {
                 ),
                 if (search) ...[
                   const SizedBox(width: 10),
-                  _glass(
+                  glass(
                     context,
                     const CircleBorder(),
                     width: height,

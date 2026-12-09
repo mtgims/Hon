@@ -320,7 +320,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             actions: [
               KeyedSubtree(key: _icon, child: search),
               options,
-              MenuButton(Icons.more_vert, tr('More'), () => [
+              MenuButton(moreIcon(context), tr('More'), () => [
                     if (!saved) MenuAct(c.id == Shelf.allId ? tr('Check the library for new chapters') : tr('Check {category} for new chapters', {'category': c.name}), () => _checkNow(c), icon: Icons.new_releases_outlined),
                     MenuAct(tr('Open a random title'), rows.isEmpty ? null : () {
                       final r = (rows.toList()..shuffle()).first.title;

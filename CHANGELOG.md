@@ -44,6 +44,8 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Changed
 - Reader in the iOS style (Settings › Appearance › Style): frosted bars the page shows through, the title in the middle, Apple’s page slider with “Page 12 of 48”, and the tools as icons (long-press one for its name). Settings › Appearance › Frosted bars (was Frosted tab bar) turns the frost off for both.
+- Page bars in the iOS style: a page’s buttons float together in one glass capsule (a switch sits beside it), “more” is ⋯, the back button is a glass circle, titles are centred, and lists fade out as they scroll under the bar. On tablets the sidebar and Settings buttons are glass circles too.
+- Downloads (Queue | Saved) and Favorites switch views with Apple’s segmented control in the iOS style: a capsule whose thumb slides to the chosen one, and follows a finger sliding along it.
 
 ### Fixed
 - Check extensions: when the site has lost a title’s first chapter and the extension says so, Pages opens another chapter and warns instead of failing.
