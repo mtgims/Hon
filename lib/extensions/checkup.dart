@@ -278,8 +278,10 @@ Future<Checkup> checkSource(ExtensionSource s,
 
   await step('Pages', (st) async {
     if (series == null) throw _Skip('no title page');
-    // A chapter the extension says the site lost isn't the extension's fault: try the next.
-    final chapters = series.isSeries ? series.chapters.take(3).toList() : [null];
+    // A chapter the extension says the site lost isn't the extension's fault: try another. Old
+    // chapters are lost together, so the last and the middle one next.
+    final all = series.chapters;
+    final chapters = series.isSeries ? {all.first, all.last, all[all.length ~/ 2]}.toList() : [null];
     final explained = <String>[];
     for (final ch in chapters) {
       try {

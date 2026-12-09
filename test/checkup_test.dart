@@ -174,7 +174,7 @@ void main() {
     expect(statuses(none)['Chapters'], 'skipped');
   });
 
-  test("a first chapter the extension says the site lost: Pages opens the next one and warns", () async {
+  test("a first chapter the extension says the site lost: Pages opens another and warns", () async {
     final one = await checkSource(await source(code(firstLost: 'one')), fetch: pictures, samples: 0);
     expect(statuses(one)['Pages'], 'warn');
     expect(one.steps.firstWhere((x) => x.name == 'Pages').detail, allOf(contains('4 pages, first and last decoded'), contains('lost this chapter')));

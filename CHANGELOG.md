@@ -43,7 +43,7 @@ and the files it exports and imports (settings, rules, backups).
 ## [Unreleased]
 
 ### Fixed
-- Check extensions: when the site has lost a title’s first chapter and the extension says so, Pages opens the next chapter and warns instead of failing.
+- Check extensions: when the site has lost a title’s first chapter and the extension says so, Pages opens another chapter and warns instead of failing.
 
 ## [1.0.1] - 2026-12-09
 
