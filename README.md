@@ -102,7 +102,13 @@ Each release includes a `SHA256SUMS` file:
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-Every APK is signed with the same key; its SHA-256 certificate fingerprint will be listed here with the first release. Check it with `apksigner verify --print-certs <file>.apk` or `keytool -printcert -jarfile <file>.apk`. Android also refuses an update signed with a different key.
+Every APK is signed with the same key (`CN=Hon`), whose SHA-256 certificate fingerprint is
+
+```
+6d:5d:ee:1e:0c:0a:ee:a6:8f:28:57:c0:42:59:23:8a:a9:31:8f:3b:ca:a2:41:5f:e4:7e:9b:e3:e6:71:4f:65
+```
+
+Check it with `apksigner verify --print-certs <file>.apk` or `keytool -printcert -jarfile <file>.apk`. Android also refuses an update signed with a different key.
 
 ### Updates
 
@@ -126,7 +132,7 @@ Every release is described by `update.json`, signed with the developers' Ed25519
 | **Search** | A builder for included and excluded tags, sort and page range, with tag suggestions, or type the site's own search syntax. Each site's own options (rating, categories and so on) are filters you can set per search, with defaults you choose. Text added to every search on a site, a default site, recent searches, saved searches, and Home tabs built from any search |
 | **Favorites** | Browse your favorites on the sites you're signed in to, by folder where the site has them. Add and remove them from the gallery page or a cover's menu, download a folder at once, or download new favorites when the app starts |
 | **Reader** | Left to right, right to left, vertical and continuous scrolling. Manhwa, webtoons and other long strips open in continuous scroll by themselves, and you can pick a mode per series. Two-page spreads, fit modes with pinch and double-tap zoom in all of them, thin strips joined to their page, configurable tap zones, keyboard shortcuts, background color, preloading and auto-advance. It opens at once and loads the chapter inside |
-| **Interface** | A desktop layout with a sidebar, context menus and rebindable shortcuts, and a touch layout with bottom bars, sheets and gestures, in Material or iOS style. Theme, accent color, text size, app size, grid layout, badges and the order of every section |
+| **Interface** | A desktop layout with a sidebar, context menus and rebindable shortcuts, and a touch layout with bottom bars, sheets and gestures. On touch, a Material style, or an iOS style drawn after Apple's own apps: a floating tab bar and buttons of frosted glass, grouped lists, inset sheets, and a reader whose controls float over the page. Theme, accent color, text size, app size, grid layout, badges and the order of every section |
 | **Languages** | English and Spanish, for Latin America and for Spain. Hon asks on first start; Settings › Appearance › Language changes it or follows the system |
 | **Extensions** | Add sites from repos you choose, or from a file (Settings › Extensions). They bring search, Home tabs, downloads, favorites and account features, and your search filters, saved searches and blacklists work the same with all of them. Sign in on the site's own page inside Hon (in a window of its own on Linux and Windows), paste your cookies, or enter an API key. Each extension runs in a sandbox, and its sign-in is only ever sent to the sites it declares. Repos are signed, and Hon only accepts updates from the key you trusted. A repo's page installs, updates or removes everything in a language at once, and an “Add to Hon” link (`hon://add-repo?url=…`) adds a repo in one tap. When a gallery is missing from one site but its mirror has it, Hon offers to open it there |
 
@@ -157,7 +163,15 @@ Every release is described by `update.json`, signed with the developers' Ed25519
   <img src="docs/screenshots/phone-reader.png" alt="A long-strip title in continuous scroll, with the reader's controls shown" width="27%">
 </p>
 
-<p align="center"><sub>The touch layout, as on a phone. All screenshots use generated placeholder titles.</sub></p>
+<p align="center"><sub>The touch layout, as on a phone, in the Material style…</sub></p>
+
+<p align="center">
+  <img src="docs/screenshots/ios-library.png" alt="Library in the iOS style: the large title beside a glass capsule of buttons, and a floating tab bar" width="27%">&nbsp;
+  <img src="docs/screenshots/ios-gallery.png" alt="A series page in the iOS style: Read as a capsule, its other buttons in one glass capsule over the chapters" width="27%">&nbsp;
+  <img src="docs/screenshots/ios-reader.png" alt="The reader in the iOS style, its controls floating over the page as glass islands" width="27%">
+</p>
+
+<p align="center"><sub>…and in the iOS style (Settings › Appearance › Style). All screenshots use generated placeholder titles.</sub></p>
 
 ## Usage
 
@@ -186,6 +200,7 @@ Settings › Appearance › Interface switches between the desktop and touch lay
 
 - Long-press a cover for its actions, or to select several (Settings › Gallery grid).
 - Long-press a Home tab to edit, move or remove it. Tap the current section again to jump to the top.
+- Settings › Appearance › Style picks the Material or the iOS look on any phone or tablet; Automatic follows the device.
 - In the reader, tap the sides to turn pages (as fast as you like) and the middle for the menu. Double-tap or pinch to zoom, in any page fit. Volume-button paging, rotation lock and keeping the screen on are in the reader's settings.
 
 ### Blacklist text format
