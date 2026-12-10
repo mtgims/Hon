@@ -42,6 +42,8 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-10
+
 ### Changed
 - Reader in the iOS style (Settings › Appearance › Style): its controls float over the page as islands of frosted glass, as in Apple’s apps: back and settings in circles with the title between them, Apple’s page slider with “Page 12 of 48” in a capsule, and the tools as icons in a capsule with auto-advance in a circle beside it (long-press a tool for its name). Settings › Appearance › Frosted bars (was Frosted tab bar) turns the frost off.
 - Page bars in the iOS style: a page’s buttons float together in one glass capsule (a switch sits beside it), “more” is ⋯, the back button is a glass circle, titles are centred, and lists fade out as they scroll under the bar. On tablets the sidebar and Settings buttons are glass circles too.
@@ -87,6 +89,7 @@ and the files it exports and imports (settings, rules, backups).
 - Every filter and blacklist is yours to write, import, export and turn off, and nearly everything else is a setting.
 - In English and Spanish (Latin America and Spain).
 
-[Unreleased]: https://github.com/mtgims/Hon/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/mtgims/Hon/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/mtgims/Hon/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/mtgims/Hon/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/mtgims/Hon/releases/tag/v1.0.0
