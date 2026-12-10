@@ -125,10 +125,10 @@ Every release is described by `update.json`, signed with the developers' Ed25519
 
 | Area | What you can do |
 |---|---|
-| **Library** | Reads folders of images and CBZ archives, with a readable `info.json` for titles and tags. Sort it into categories, search it, and pick up where you left off. Series show their unread chapters, Updates lists new chapters as they come out, and History lists what you read by day |
+| **Library** | Reads folders of images and CBZ archives, with a readable `info.json` for titles and tags. Sort it into categories, search it, and pick up where you left off. Series show their unread chapters, Updates lists new chapters as they come out, and History lists what you read by day. Move a title to a source with a better copy (“Compare sources”, or “Better sources” for several at once), keeping its categories and reading progress |
 | **Series** | Every chapter in one list, filtered by language and scanlation group, with one copy of each chapter by default and the chapter numbers missing from the list marked. Download a series, only its new chapters, or a few chosen ones |
 | **Blacklists** | Match tags, titles, uploaders, categories, languages, artists, groups, parodies, characters, page counts, ratings, favorite counts or single galleries. Exact text, contains, wildcard or regular expression. Hide, blur, dim or always allow. Separate lists, each applied where you choose. Import and export as text or JSON, or import the blacklist of your account on a site. What a site's account blacklist marks is shown unless you choose to hide, blur or dim it |
-| **Search** | A builder for included and excluded tags, sort and page range, with tag suggestions, or type the site's own search syntax. Each site's own options (rating, categories and so on) are filters you can set per search, with defaults you choose. Text added to every search on a site, a default site, recent searches, saved searches, and Home tabs built from any search |
+| **Search** | A builder for included and excluded tags, sort and page range, with tag suggestions, or type the site's own search syntax. Each site's own options (rating, categories and so on) are filters you can set per search, with defaults you choose. Text added to every search on a site, a default site, recent searches, saved searches, and Home tabs built from any search. Search all your sources at once (a few at a time, as many as you set), with “Best versions” on top: for titles several sources have, the copy with the most chapters in your languages, the freshest or the sharpest, and the other copies one tap away |
 | **Favorites** | Browse your favorites on the sites you're signed in to, by folder where the site has them. Add and remove them from the gallery page or a cover's menu, download a folder at once, or download new favorites when the app starts |
 | **Reader** | Left to right, right to left, vertical and continuous scrolling. Manhwa, webtoons and other long strips open in continuous scroll by themselves, and you can pick a mode per series. Two-page spreads, fit modes with pinch and double-tap zoom in all of them, thin strips joined to their page, configurable tap zones, keyboard shortcuts, background color, preloading and auto-advance. It opens at once and loads the chapter inside |
 | **Interface** | A desktop layout with a sidebar, context menus and rebindable shortcuts, and a touch layout with bottom bars, sheets and gestures. On touch, a Material style, or an iOS style drawn after Apple's own apps: a floating tab bar and buttons of frosted glass, grouped lists, inset sheets, and a reader whose controls float over the page. Theme, accent color, text size, app size, grid layout, badges and the order of every section |
@@ -236,16 +236,15 @@ Without extensions, the only address Hon contacts is the update address in Setti
 
 ## Contributing
 
-Bug reports and fixes are welcome.
+Bug reports, fixes, translations and ideas are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has what Hon stands for, the setup and what a pull request needs; in short:
 
-- **Setup:** run `git config core.hooksPath .githooks`. The hooks stop commits that contain keys or passwords.
-- **Tests:** `flutter analyze` and `flutter test` must pass.
-- **Settings:** a new behavior that someone might reasonably want differently gets an option in `lib/core/settings.dart`. It then becomes searchable, resettable and exportable automatically.
-- **Filtering:** the app must never hide anything on its own. Only rules and filters the user created or turned on may hide, blur or dim content.
-- **Changelog and versions:** add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who use the app. It follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/); the comment at the top of that file explains both, including what counts as a breaking change.
-- **Translations:** every text the app shows goes through `tr()` or `plural()` in [`lib/core/l10n.dart`](lib/core/l10n.dart), with the English as its key. The Spanish is in [`lib/l10n/es.dart`](lib/l10n/es.dart) (Spain's is derived from Latin America's, with its own words where they differ), and `test/l10n_test.dart` fails if a text has no translation or one drops a `{placeholder}`. Translations should read like an app written in that language, not word for word. New languages are welcome.
-- **Extensions:** sites are JavaScript extensions; see [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md) for the protocol and [`extension-template/`](extension-template/) to start one. They never go in this repository.
-- **Logo and icons:** every icon file is generated from one drawing in `tool/icons.py`. Change it there and run `python3 tool/icons.py`; don't edit the generated files.
+- **Never filter on the user's behalf**, and give new behavior a setting in `lib/core/settings.dart`.
+- **`flutter analyze` and `flutter test` pass**, with a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Versioning](https://semver.org/)).
+- **Every text goes through `tr()`**, with its Spanish in [`lib/l10n/es.dart`](lib/l10n/es.dart).
+- **Sites are extensions** ([`docs/EXTENSIONS.md`](docs/EXTENSIONS.md), [`extension-template/`](extension-template/)), and their problems go to [hon-extensions](https://github.com/mtgims/hon-extensions) or the repo they came from.
+- **Logo and icons** are generated from one drawing in `tool/icons.py`; run `python3 tool/icons.py` after changing it.
+
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Report security problems privately, as [SECURITY.md](SECURITY.md) explains.
 
 <details>
 <summary>Changelog commands</summary>
