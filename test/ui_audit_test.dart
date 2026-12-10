@@ -458,6 +458,7 @@ Future<void> tour(Audit a) async {
   await settle(t);
 
   app.sources['other'] = OtherSite();
+  app.settings.set('versions.quality', false); // pages go through the disk cache
   nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(
       builder: (_) => SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'series')))));
   await settle(t, 6);
@@ -467,6 +468,7 @@ Future<void> tour(Audit a) async {
   await a.check('All sources search › other sources');
   nav.keys['home']!.currentState!.pop();
   app.sources.remove('other');
+  app.settings.set('versions.quality', null);
   await settle(t);
 
   nav.go('library');

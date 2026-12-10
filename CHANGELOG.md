@@ -44,7 +44,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Added
 
-- Searching all sources shows “Best versions”: for titles several sources have, the copy with the most chapters in your languages (or the most recently updated), with its chapter count, gaps and last update, and the other copies one tap away. Settings › Search sets how many titles to compare, what “best” means, and sources to prefer or rank last.
+- Searching all sources shows “Best versions”: for titles several sources have, the copy with the most chapters in your languages (or the most recently updated), with its chapter count, gaps, page size and last update, and the other copies one tap away. Hon loads one page of each copy (from the latest chapter, kept for reading) to compare sharpness and to mark copies whose pages don't load or load slowly. “Not the same title” (long-press or right-click a copy) keeps wrongly matched copies apart. Settings › Search sets how many titles to compare, what “best” means (most chapters, most recently updated, sharpest pages), page comparison on or off, and sources to prefer or rank last.
 
 ## [1.1.0] - 2026-12-10
 

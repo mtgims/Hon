@@ -1261,6 +1261,15 @@ const es419 = <String, Object>{
   'no gaps': 'sin huecos',
   '{n} missing': ['falta 1', 'faltan {n}'],
   'updated {when}': 'actualizada {when}',
+  'Sharpest pages': 'La de páginas más nítidas',
+  'Compare page quality': 'Comparar la calidad de las páginas',
+  'Kept apart from the others': 'Separada de las demás',
+  'Not the same title': 'No es el mismo título',
+  'pages didn\'t load': 'las páginas no cargaron',
+  'slow': 'lenta',
+  'Copies kept apart': 'Copias separadas',
+  '{n} pairs': ['1 par', '{n} pares'],
+  'Join again': 'Volver a unir',
 };
 
 /// Spain: Latin American Spanish with Spain's words, then [_esES] where that isn't enough.

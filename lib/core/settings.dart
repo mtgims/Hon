@@ -200,7 +200,8 @@ const options = <Opt>[
   Opt('versions.show', 'Search', 'Best version of titles found on several sources', SType.toggle, true),
   Opt('versions.count', 'Search', 'Titles to compare', SType.slider, 3.0, min: 1, max: 10, divisions: 9),
   Opt('versions.rank', 'Search', 'Best version', SType.choice, 'complete',
-      choices: {'complete': 'Most chapters', 'fresh': 'Most recently updated'}),
+      choices: {'complete': 'Most chapters', 'fresh': 'Most recently updated', 'quality': 'Sharpest pages'}),
+  Opt('versions.quality', 'Search', 'Compare page quality', SType.toggle, true),
   Opt('versions.prefer', 'Search', 'Preferred sources', SType.text, ''),
   Opt('versions.avoid', 'Search', 'Sources to rank last', SType.text, ''),
   Opt('bl.enabled', 'Filter behavior', 'Use my filters', SType.toggle, true),
@@ -364,6 +365,7 @@ class Settings extends ChangeNotifier with Generation {
     for (final o in options.where((o) => o.group == g)) {
       _v.remove(o.key);
     }
+    if (g == 'Search') _v.remove('versions.apart');
     _changed();
   }
 
@@ -493,6 +495,10 @@ class Settings extends ChangeNotifier with Generation {
   set pinnedSources(List<String> ids) => set('browse.pinned', ids.isEmpty ? null : ids);
 
   /// Browse lists only sources in these languages (and those that name none). Empty: all.
+  /// Copies the user said are different titles, as `apartKey`s.
+  Set<String> get versionsApart => {...?(_v['versions.apart'] as List?)?.whereType<String>()};
+  set versionsApart(Set<String> keys) => set('versions.apart', keys.isEmpty ? null : (keys.toList()..sort()));
+
   List<String> get browseLanguages => [...?(_v['browse.languages'] as List?)?.whereType<String>()];
   set browseLanguages(List<String> codes) => set('browse.languages', codes.isEmpty ? null : codes);
 

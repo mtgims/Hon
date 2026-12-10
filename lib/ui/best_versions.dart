@@ -1,10 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/chapter_filter.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
+import '../core/unscramble.dart' show imageSize;
 import '../core/versions.dart';
+import '../sources/source.dart';
 import 'browse.dart' show sourceIcon;
 import 'chapters.dart' show fetchSeries;
 import 'desktop.dart';
@@ -24,32 +28,58 @@ class BestVersions extends StatefulWidget {
 class _BestVersionsState extends State<BestVersions> {
   /// Each copy's series page, or null when it couldn't be fetched.
   final fetched = <String, Gallery?>{};
-  final asked = <String>{};
+  final probed = <String, PageProbe>{};
+  final asked = <String>{}, probing = <String>{};
   final open = <String>{};
+  bool get _quality => app.settings.b('versions.quality');
 
   void _fetch(Gallery g) {
-    if (!g.isSeries || g.chapters.isNotEmpty || !asked.add(g.key)) return;
     final src = app.sources[g.source];
-    if (src == null) return;
+    if (src == null || !asked.add(g.key)) return;
+    if (!g.isSeries || g.chapters.isNotEmpty) {
+      fetched[g.key] = g;
+      _probe(g);
+      return;
+    }
     fetchSeries(src, g).then((d) {
-      if (mounted) setState(() => fetched[g.key] = d);
+      if (!mounted) return;
+      setState(() => fetched[g.key] = d);
+      _probe(d);
     }, onError: (Object _) {
       if (mounted) setState(() => fetched[g.key] = null);
     });
   }
 
-  /// The copy as known so far, or null while it's fetched; failed ones are dropped.
-  (Gallery, bool)? _copy(Gallery g) {
-    if (!g.isSeries || g.chapters.isNotEmpty) return (g, true);
+  void _probe(Gallery g) {
+    final src = app.sources[g.source];
+    if (!_quality || src == null || !probing.add(g.key)) return;
+    probePages(src, g).then((p) {
+      if (mounted) setState(() => probed[g.key] = p);
+    });
+  }
+
+  /// The copy and its stats, or null while either is on its way; failed fetches have no stats.
+  (Gallery, VersionStats?)? _copy(Gallery g) {
     if (!fetched.containsKey(g.key)) return null;
     final d = fetched[g.key];
-    return d == null ? (g, false) : (d, true);
+    if (d == null) return (g, null);
+    if (_quality && !probed.containsKey(g.key)) {
+      _probe(d); // turned on meanwhile
+      return null;
+    }
+    return (d, versionStats(d, app.settings.chapterFilterFor(d.key), probe: _quality ? probed[g.key] : null));
+  }
+
+  void _split(Gallery g, VersionGroup gr) {
+    final before = app.settings.versionsApart;
+    app.settings.versionsApart = {...before, for (final c in gr.copies) if (c.key != g.key) apartKey(c, g)};
+    toast(context, tr('Kept apart from the others'), undo: () => app.settings.versionsApart = before);
   }
 
   @override
   Widget build(BuildContext context) {
     final s = app.settings;
-    final groups = groupVersions(widget.results).take(s.d('versions.count').round()).toList();
+    final groups = groupVersions(widget.results, apart: s.versionsApart).take(s.d('versions.count').round()).toList();
     if (groups.isEmpty) return const SizedBox.shrink();
     for (final gr in groups) {
       gr.copies.forEach(_fetch);
@@ -74,8 +104,8 @@ class _BestVersionsState extends State<BestVersions> {
         ]),
       );
     }
-    final ok = [for (final k in known) if (k!.$2) (k.$1, versionStats(k.$1, app.settings.chapterFilterFor(k.$1.key)))];
-    final failed = [for (final k in known) if (!k!.$2) k.$1];
+    final ok = [for (final k in known) if (k!.$2 case final st?) (k.$1, st)];
+    final failed = [for (final k in known) if (k!.$2 == null) k.$1];
     final ranked = rankVersions(ok, ranking, nameOf: (id) => app.sources[id]?.name ?? id);
     final best = ranked.isNotEmpty ? ranked.first : null;
     final others = [
@@ -84,11 +114,16 @@ class _BestVersionsState extends State<BestVersions> {
     ];
     final expanded = open.contains(gr.key);
     final head = best?.$1 ?? gr.copies.first;
+    List<MenuAct> menu(Gallery g) => [
+          MenuAct(tr('Open'), () => openDetail(context, g, item: app.library.byKey[g.key]), icon: Icons.open_in_new),
+          MenuAct(tr('Not the same title'), () => _split(g, gr), icon: Icons.call_split),
+        ];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _Row(
         gallery: head,
         cover: true,
         line: _SourceLine(head.source, best == null ? tr('Couldn\'t compare') : versionLine(best.$2)),
+        menu: () => menu(head),
         trailing: others.isEmpty
             ? null
             : Tooltip(
@@ -101,12 +136,43 @@ class _BestVersionsState extends State<BestVersions> {
               ),
       ),
       if (expanded)
-        for (final (g, line) in others) _Row(gallery: g, cover: false, line: _SourceLine(g.source, line)),
+        for (final (g, line) in others) _Row(gallery: g, cover: false, line: _SourceLine(g.source, line), menu: () => menu(g)),
     ]);
   }
 }
 
-/// "142 chapters · up to 145 · no gaps · EN · updated 2 days ago".
+/// Loads one page of [g] (a series: of its latest chapter in the user's languages) through the
+/// image cache, as the reader would, so reading it later costs nothing more.
+Future<PageProbe> probePages(Source src, Gallery g) async {
+  const unknown = (px: 0, broken: false, slow: false);
+  Future<PageProbe> run() async {
+    var target = g;
+    if (g.isSeries) {
+      final c = sampleChapter(g, app.settings.chapterFilterFor(g.key));
+      if (c == null) return unknown;
+      target = await src.chapter(g, c.id);
+    }
+    for (final i in samplePages(target.pages)) {
+      try {
+        final took = Stopwatch()..start();
+        final bytes = await app.images.get('${target.key}#$i', (a) => src.pageUrl(target, i, attempt: a), fix: src.fixPage);
+        final size = imageSize(bytes);
+        return (px: size == null ? 0 : math.min(size.width, size.height), broken: false, slow: took.elapsed > const Duration(seconds: 6));
+      } catch (_) {
+        // Next candidate.
+      }
+    }
+    return (px: 0, broken: true, slow: false);
+  }
+
+  try {
+    return await run().timeout(const Duration(seconds: 45), onTimeout: () => (px: 0, broken: false, slow: true));
+  } catch (_) {
+    return (px: 0, broken: true, slow: false);
+  }
+}
+
+/// "142 chapters · up to 145 · no gaps · EN · 1600 px · updated 2 days ago".
 String versionLine(VersionStats s) {
   String num(double n) => n == n.roundToDouble() ? '${n.round()}' : '$n';
   final now = DateTime.now();
@@ -115,6 +181,9 @@ String versionLine(VersionStats s) {
     if (s.last case final l? when l.floor() > s.chapters) tr('up to {n}', {'n': num(l)}),
     if (s.chapters > 1 && s.last != null) s.missing == 0 ? tr('no gaps') : plural(s.missing, '1 missing', '{n} missing'),
     if (s.language.isNotEmpty) s.language.toUpperCase(),
+    if (s.px > 0) '${s.px} px',
+    if (s.broken) tr('pages didn\'t load'),
+    if (s.slow) tr('slow'),
     if (s.updated case final u?) tr('updated {when}', {'when': timeAgo(u.isAfter(now) ? now : u)}),
   ].join(' · ');
 }
@@ -146,7 +215,8 @@ class _Row extends StatelessWidget {
   final bool cover;
   final Widget line;
   final Widget? trailing;
-  const _Row({required this.gallery, required this.cover, required this.line, this.trailing});
+  final List<MenuAct> Function()? menu;
+  const _Row({required this.gallery, required this.cover, required this.line, this.trailing, this.menu});
 
   @override
   Widget build(BuildContext context) {
@@ -154,6 +224,13 @@ class _Row extends StatelessWidget {
     final item = app.library.byKey[gallery.key];
     return InkWell(
       onTap: () => openDetail(context, gallery, item: item),
+      onLongPress: menu == null
+          ? null
+          : () {
+              haptic();
+              showActions(context, menu!());
+            },
+      onSecondaryTapUp: menu == null ? null : (d) => showActions(context, menu!(), at: d.globalPosition),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
         child: Padding(

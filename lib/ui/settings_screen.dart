@@ -419,6 +419,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         else ...[
           for (final e in _grouped(c.name).entries)
             Section(title: e.key.isEmpty ? null : tr(e.key), children: [for (final o in e.value) OptTile(o, key: ValueKey(o.key))]),
+          if (c.name == 'Search' && app.settings.versionsApart.isNotEmpty)
+            Section(children: [
+              FieldRow(
+                title: tr('Copies kept apart'),
+                help: plural(app.settings.versionsApart.length, '1 pair', '{n} pairs'),
+                control: TextButton(onPressed: () => app.settings.versionsApart = {}, child: Text(tr('Join again'))),
+              ),
+            ]),
           Align(
             alignment: Alignment.centerLeft,
             child: OutlinedButton.icon(

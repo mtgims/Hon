@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'chapter_filter.dart';
 import 'models.dart';
 
@@ -33,9 +35,13 @@ class VersionGroup {
   String get key => copies.first.key;
 }
 
+/// How [apart] stores two copies the user said are different titles.
+String apartKey(Gallery a, Gallery b) => a.key.compareTo(b.key) < 0 ? '${a.key}|${b.key}' : '${b.key}|${a.key}';
+
 /// Results that share a title (or an alternative one) across two or more sources, the titles
-/// near the top of a source's results first. [results] is source id → results in order.
-List<VersionGroup> groupVersions(Map<String, List<Gallery>> results) {
+/// near the top of a source's results first. [results] is source id → results in order; [apart]
+/// holds [apartKey]s of copies never grouped together.
+List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String> apart = const {}}) {
   final copies = <Gallery>[], rank = <Gallery, int>{};
   for (final list in results.values) {
     for (final (i, g) in list.indexed) {
@@ -57,7 +63,7 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results) {
   for (final (i, g) in copies.indexed) {
     final list = groups.putIfAbsent(root(i), () => []);
     // A source listing the same title twice: the first one counts.
-    if (!list.any((c) => c.source == g.source)) list.add(g);
+    if (!list.any((c) => c.source == g.source || apart.contains(apartKey(c, g)))) list.add(g);
   }
   final out = [for (final l in groups.values) if (l.length >= 2) l];
   int best(List<Gallery> l) => l.map((g) => rank[g]!).reduce((a, b) => a < b ? a : b);
@@ -82,13 +88,23 @@ class VersionStats {
   /// The language most chapters are in; empty when the site doesn't say.
   final String language;
   final int pages;
-  const VersionStats({this.chapters = 0, this.last, this.missing = 0, this.updated, this.language = '', this.pages = 0});
+
+  /// A sample page's shorter side in pixels; 0 when unknown.
+  final int px;
+
+  /// The sample page didn't load, or loaded slowly.
+  final bool broken, slow;
+  const VersionStats(
+      {this.chapters = 0, this.last, this.missing = 0, this.updated, this.language = '', this.pages = 0, this.px = 0, this.broken = false, this.slow = false});
 }
 
-VersionStats versionStats(Gallery g, ChapterFilter filter) {
-  if (!g.isSeries) return VersionStats(pages: g.pages, updated: g.posted);
-  final shown = pickChapters(g.chapters, filter.copyWith(read: 'all', saved: 'all'), (c) => c,
-      isRead: (_) => false, isSaved: (_) => false);
+/// What loading a sample page showed.
+typedef PageProbe = ({int px, bool broken, bool slow});
+
+VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe}) {
+  final p = probe ?? (px: 0, broken: false, slow: false);
+  if (!g.isSeries) return VersionStats(pages: g.pages, updated: g.posted, px: p.px, broken: p.broken, slow: p.slow);
+  final shown = readable(g, filter);
   final numbers = {for (final c in shown) if (c.number != null) c.number!};
   final unnumbered = shown.where((c) => c.number == null).length;
   DateTime? updated;
@@ -105,12 +121,28 @@ VersionStats versionStats(Gallery g, ChapterFilter filter) {
     updated: updated ?? g.posted,
     language: langs.isEmpty ? '' : (langs.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key,
     pages: g.pages,
+    px: p.px,
+    broken: p.broken,
+    slow: p.slow,
   );
 }
 
+/// The chapters [filter] shows, read or not, saved or not.
+List<Chapter> readable(Gallery series, ChapterFilter filter) =>
+    pickChapters(series.chapters, filter.copyWith(read: 'all', saved: 'all'), (c) => c, isRead: (_) => false, isSaved: (_) => false);
+
+/// The chapter to take a sample page from: the latest, as the site uploads now.
+Chapter? sampleChapter(Gallery series, ChapterFilter filter) =>
+    readable(series, filter).fold<Chapter?>(null, (best, c) => best == null || (c.number ?? -1) > (best.number ?? -1) ? c : best);
+
+/// Pages to try for a sample, in order: one from the middle (first pages are often covers or
+/// credits), then the first.
+List<int> samplePages(int pages) => {if (pages >= 3) pages ~/ 2, if (pages == 0) 1, 0}.toList();
+
 /// How [rankVersions] orders copies.
 class VersionRanking {
-  /// `complete`: most chapters first; `fresh`: most recently updated first.
+  /// `complete`: most chapters first; `fresh`: most recently updated first; `quality`: sharpest
+  /// pages first.
   final String by;
 
   /// Source ids or names, lower case.
@@ -118,25 +150,31 @@ class VersionRanking {
   const VersionRanking({this.by = 'complete', this.prefer = const {}, this.avoid = const {}});
 }
 
-/// Best first. Avoided sources go last; a preferred one goes first among copies that are as
-/// complete (or, ranking by updates, updated the same day).
+/// Best first. Avoided sources go last, then copies whose pages didn't load; a preferred one goes
+/// first among copies that are as complete (or as fresh, or as sharp). Sizes within 15% count as
+/// the same: sites recompress.
 List<(Gallery, VersionStats)> rankVersions(List<(Gallery, VersionStats)> copies, VersionRanking r,
     {String Function(String source)? nameOf}) {
   bool inSet(Set<String> s, Gallery g) => s.contains(g.source.toLowerCase()) || s.contains(nameOf?.call(g.source).toLowerCase());
   int day(DateTime? d) => d == null ? 0 : d.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
   int size(VersionStats s) => s.chapters > 0 ? s.chapters : s.pages;
+  int sharp(VersionStats s) => s.px <= 0 ? 0 : (math.log(s.px) / math.log(1.15)).floor();
   final order = {for (final (i, c) in copies.indexed) c.$1: i};
   int compare((Gallery, VersionStats) a, (Gallery, VersionStats) b) {
     final (ga, sa) = a;
     final (gb, sb) = b;
     final steps = <int>[
       (inSet(r.avoid, ga) ? 1 : 0).compareTo(inSet(r.avoid, gb) ? 1 : 0),
+      (sa.broken ? 1 : 0).compareTo(sb.broken ? 1 : 0),
       if (r.by == 'fresh') day(sb.updated).compareTo(day(sa.updated)),
+      if (r.by == 'quality') sharp(sb).compareTo(sharp(sa)),
       size(sb).compareTo(size(sa)),
       (inSet(r.prefer, ga) ? 0 : 1).compareTo(inSet(r.prefer, gb) ? 0 : 1),
+      sharp(sb).compareTo(sharp(sa)),
       (sb.last ?? 0).compareTo(sa.last ?? 0),
       sa.missing.compareTo(sb.missing),
       day(sb.updated).compareTo(day(sa.updated)),
+      (sa.slow ? 1 : 0).compareTo(sb.slow ? 1 : 0),
       order[ga]!.compareTo(order[gb]!),
     ];
     return steps.firstWhere((s) => s != 0, orElse: () => 0);
