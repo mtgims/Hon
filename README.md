@@ -259,6 +259,10 @@ dart run tool/changelog.dart notes 1.2.0      # print release notes as Markdown
 
 </details>
 
+## Thanks
+
+Hon's own extensions owe a lot to the maintainers and contributors of [Keiyoushi's extensions-source](https://github.com/keiyoushi/extensions-source) for Mihon. The [hon-extensions README](https://github.com/mtgims/hon-extensions#thanks) says what comes from where.
+
 ## Disclaimer
 
 Hon is an independent project. It hosts no content and ships with no sources: it shows the files you add and what the sites you choose through extensions serve. You are responsible for following the laws where you live and the terms of the sites you use.
