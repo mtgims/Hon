@@ -34,6 +34,7 @@ android {
         val testApp = System.getenv("HON_TEST_APP") == "true"
         applicationId = if (testApp) "io.reader.hon.test" else "io.reader.hon"
         manifestPlaceholders["appLabel"] = if (testApp) "Hon Test" else "Hon"
+        manifestPlaceholders["profileable"] = if (testApp) "true" else "false"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // Split APKs get 1000 * ABI added to this by Flutter.

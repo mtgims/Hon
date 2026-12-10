@@ -11,6 +11,8 @@
         android:enableOnBackInvokedCallback="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- Only Hon Test lets a computer's profiler in (tool/profile_phone.sh). -->
+        <profileable android:shell="${profileable}"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"

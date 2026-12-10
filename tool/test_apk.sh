@@ -22,8 +22,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Telemetry (lib/core/telemetry.dart) is always on here; symbols stay on this PC for the profiler.
+commit=$(git rev-parse --short HEAD)$(git diff --quiet HEAD || echo +)
+symbols=build/symbols/test-$commit
 HON_TEST_APP=true flutter build apk --release --split-per-abi --target-platform android-arm64 \
-  --dart-define=HON_TEST_APP=true "${defines[@]}"
+  --split-debug-info="$symbols" --dart-define=HON_TEST_APP=true --dart-define=HON_TELEMETRY=true --dart-define=HON_COMMIT="$commit" "${defines[@]}"
 apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
 pkg=$("$aapt2" dump packagename "$apk")
@@ -32,6 +35,7 @@ pkg=$("$aapt2" dump packagename "$apk")
 mkdir -p dist/test
 out=dist/test/hon-test-$(git rev-parse --short HEAD).apk
 cp "$apk" "$out"
+ln -sfn "$(basename "$symbols")" build/symbols/test-latest
 echo "Built $out ($pkg)"
 [ $install = 1 ] || exit 0
 "${adb[@]}" install -r "$out"
