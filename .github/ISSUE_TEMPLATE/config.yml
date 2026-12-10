@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A site or extension doesn't work
+    url: https://github.com/mtgims/hon-extensions/issues/new/choose
+    about: Hon has no sites built in. Report it where the extension came from; Hon's “Report a problem” on the extension's page fills it in.
+  - name: A security problem
+    url: https://github.com/mtgims/Hon/security/advisories/new
+    about: Report it privately, not in an issue.

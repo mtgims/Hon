@@ -1,0 +1,54 @@
+# Contributing to Hon
+
+Bug reports, fixes, translations and ideas are welcome. Sites are not part of this repository:
+they are extensions, in [hon-extensions](https://github.com/mtgims/hon-extensions) or your own
+repo.
+
+## What Hon stands for
+
+- **The user decides.** Hon never hides, blurs or drops anything on its own. Only rules and
+  filters the user wrote, imported or turned on may do that, and every filter, including a
+  site's, stays visible, editable and possible to turn off.
+- **Everything is customizable, and easily.** A new behavior that someone might reasonably want
+  differently gets an option in `lib/core/settings.dart`; it then becomes searchable,
+  resettable and exportable by itself.
+- **Local first.** The library is plain folders and CBZ files. No telemetry, accounts or
+  servers of our own.
+- **Credentials** live only in the system keyring (`Secrets`): never in settings, exports, logs
+  or the repository, and they're sent only over HTTPS to their own site.
+
+Changes that go against these aren't accepted.
+
+## Setup
+
+- Flutter 3.50.2. Import `package:material_ui/material_ui.dart`, not
+  `package:flutter/material.dart`.
+- Android builds need JDK 21.
+- Run `git config core.hooksPath .githooks` once. The hooks stop commits that contain keys or
+  passwords.
+
+## Before a pull request
+
+- `flutter analyze` and `flutter test` pass. A fix comes with a test that fails without it.
+- A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
+  use the app (the comment at the top of that file explains the sections and versions).
+- Every text the app shows goes through `tr()` or `plural()`, with its Spanish in
+  [`lib/l10n/es.dart`](lib/l10n/es.dart); `test/l10n_test.dart` checks it. Translations
+  should read like an app written in that language.
+- New screens are checked at 1400, 940 and 640 px wide, in the touch layout, on a tablet and
+  with Settings › Appearance › Style set to iOS. `test/ui_audit_test.dart` tours every screen
+  for overflow, cut-off labels, touch targets and contrast; a new screen gets a step there.
+- Corners, motion, text sizes and status colours come from `lib/ui/tokens.dart`, never raw
+  numbers. Dialog buttons name their action (“Delete”, not “OK”).
+- Please don't run `dart format` over the project; keep the style of the code around you.
+
+## Extensions
+
+The protocol is in [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md), and
+[`extension-template/`](extension-template/) is a starting point. Problems with a site go to
+the repo its extension came from.
+
+## Conduct
+
+Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Security problems are
+reported privately: see [SECURITY.md](SECURITY.md).
