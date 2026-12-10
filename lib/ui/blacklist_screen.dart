@@ -362,7 +362,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                 : SingleChildScrollView(
                     padding: withBarRoom(context, EdgeInsets.fromLTRB(isDesktop(context) ? 24 : 12, 20, isDesktop(context) ? 24 : 12, 90)),
                     child: Align(
-                      alignment: Alignment.topLeft,
+                      alignment: columnAlign(context),
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 980),
                         child: Column(children: [

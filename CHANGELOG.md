@@ -51,11 +51,13 @@ and the files it exports and imports (settings, rules, backups).
 - Loading spinners in the iOS style are Apple’s activity indicator.
 - iOS style: a main page’s large title sits in line with its buttons, as on Apple’s own main pages, and moves to its own line only when it doesn’t fit there (long names, large text).
 - Downloads (Queue | Saved) and Favorites switch views with Apple’s segmented control in the iOS style: a capsule whose thumb slides to the chosen one, and follows a finger sliding along it.
+- On tablets and iPads, Extensions, Settings, saved searches, Filters, licenses and a series’ chapters sit centred on the page instead of against its left edge.
 
 ### Fixed
 - iOS style: a page opened from More (“Downloads”) no longer has its name cut off in the tab bar; tabs share the bar by the length of their names.
 - iOS style: the tab bar and a page’s floating glass blur in one pass, so a long series scrolls as smoothly as with solid bars.
 - Reader in the Android style: the tools’ names no longer run into each other with large text (“Left to right”, “Whole page”).
+- iOS style reader: “Page 1 of 4” is easy to read over light pages in the dark theme.
 - Check extensions: when the site has lost a title’s first chapter and the extension says so, Pages opens another chapter and warns instead of failing.
 
 ### Internal

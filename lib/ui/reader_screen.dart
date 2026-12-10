@@ -1002,7 +1002,8 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
                               child: slider(apple: true),
                             ),
                           ),
-                          Text(tr('Page {at} of {n}', {'at': shown + 1, 'n': count}), style: text.labelMedium?.copyWith(color: p.muted)),
+                          // Not muted: under the glass a light page leaves grey too faint.
+                          Text(tr('Page {at} of {n}', {'at': shown + 1, 'n': count}), style: text.labelMedium),
                         ]),
                         padding: const EdgeInsets.fromLTRB(8, 0, 18, 0),
                       ),

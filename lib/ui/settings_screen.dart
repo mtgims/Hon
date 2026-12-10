@@ -499,7 +499,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 key: list ? const PageStorageKey('settings-list') : ValueKey('${settingsCategory.value}${filter.isEmpty}'),
                 controller: list ? _list : null,
                 padding: withBarRoom(context, pad),
-                child: Align(alignment: Alignment.topLeft, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: w)),
+                child: Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: w)),
               );
           final search = SearchBox(tr('Search settings'), width: 600, onChanged: (v) => setState(() => filter = v));
 

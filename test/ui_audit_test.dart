@@ -92,6 +92,7 @@ const configs = <Config>[
   (name: 'android-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'en'),
   (name: 'ios', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en'),
   (name: 'tablet', size: Size(1024, 1366), dpr: 1, layout: 'touch', style: 'ios', theme: 'light', text: 1, scale: 1, lang: 'en'),
+  (name: 'tablet-landscape', size: Size(1366, 1024), dpr: 1, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en'),
   (name: 'android-app-size-150', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1.5, lang: 'en'),
   // Spanish runs longer than English.
   (name: 'android-es', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'es-419'),

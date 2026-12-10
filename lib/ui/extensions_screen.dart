@@ -70,7 +70,7 @@ class ExtensionsScreen extends StatelessWidget {
         body: SingleChildScrollView(
           padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 28 : 16)),
           child: Align(
-              alignment: Alignment.topLeft,
+              alignment: columnAlign(context),
               child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: const ExtensionsPage())),
         ),
       );

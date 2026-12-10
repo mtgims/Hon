@@ -386,7 +386,7 @@ class _DetailScreenState extends State<DetailScreen> {
               ),
               Expanded(
                 child: _selecting(scroller([titles(large: true), const SizedBox(height: 20)], const EdgeInsets.fromLTRB(16, 4, 20, 20),
-                    maxWidth: 820, center: false)),
+                    maxWidth: 820)),
               ),
             ]),
           ),

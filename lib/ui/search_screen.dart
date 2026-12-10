@@ -551,7 +551,7 @@ class _SearchScreenState extends State<SearchScreen> {
     return SingleChildScrollView(
       padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 24 : 16)),
       child: Align(
-        alignment: Alignment.topLeft,
+        alignment: columnAlign(context),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 820),
           child: Column(children: [

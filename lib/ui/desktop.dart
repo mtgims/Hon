@@ -28,6 +28,9 @@ bool iosStyle(BuildContext c) =>
       _ => defaultTargetPlatform == TargetPlatform.iOS,
     };
 
+/// Where a column narrower than its page sits: beside the sidebar on desktop, centered on touch.
+Alignment columnAlign(BuildContext c) => isDesktop(c) ? Alignment.topLeft : Alignment.topCenter;
+
 bool isTablet(BuildContext c) => !isDesktop(c) && MediaQuery.sizeOf(c).shortestSide >= 600;
 
 /// Two columns on touch when there's room, unless turned off.

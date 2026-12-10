@@ -215,7 +215,7 @@ class _LicenseText extends StatelessWidget {
         padding: withBarRoom(context, padding),
         itemCount: items.length,
         itemBuilder: (_, i) => Align(
-          alignment: Alignment.topLeft,
+          alignment: columnAlign(context),
           child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 820), child: SizedBox(width: double.infinity, child: items[i]())),
         ),
