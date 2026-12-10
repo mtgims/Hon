@@ -42,6 +42,8 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-10
+
 ### Added
 
 - Searching all sources shows “Best versions”: for titles several sources have (matched by their alternative titles too, read from the first results' series pages), the copy with the most chapters in your languages (or the most recently updated), with its chapter count, gaps, page size and last update, and the other copies one tap away. A title's row is there from the first answer, with a small icon per source that turns solid as its copy loads (the best one ringed); it names the best copy once two sources have answered, and copies from slower sites join when they arrive, and series pages loaded in the last 10 minutes aren't asked for again. Copies in your languages rank first; chapters split in parts (12.1, 12.2) count once. Novels, doujinshi, colored or book editions, and titles with the same name by other authors stay apart. Hon loads one page of each copy (from the latest chapter, kept for reading) to compare sharpness and to mark copies whose pages don't load or load slowly. “Not the same title” (long-press or right-click a copy) keeps wrongly matched copies apart. Settings › Search sets how many titles to compare, how many results per source to open, what “best” means (most chapters, most recently updated, sharpest pages), page comparison on or off, and sources to prefer or rank last.
@@ -107,7 +109,8 @@ and the files it exports and imports (settings, rules, backups).
 - Every filter and blacklist is yours to write, import, export and turn off, and nearly everything else is a setting.
 - In English and Spanish (Latin America and Spain).
 
-[Unreleased]: https://github.com/mtgims/Hon/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/mtgims/Hon/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/mtgims/Hon/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/mtgims/Hon/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/mtgims/Hon/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/mtgims/Hon/releases/tag/v1.0.0
