@@ -20,44 +20,47 @@ import 'gallery_card.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
-/// Fetches each copy's series page and, when page quality is compared, a sample page; once each.
+/// Fetches copies' series pages and, when page quality is compared, a sample page; once each.
 class CopyLoader extends ChangeNotifier {
   /// Each copy's series page, or null when it couldn't be fetched.
   final fetched = <String, Gallery?>{};
   final probed = <String, PageProbe>{};
-  final _jobs = <String, Future<void>>{};
+  final _fetches = <String, Future<Gallery?>>{}, _probes = <String, Future<void>>{};
   bool _gone = false;
   bool get quality => app.settings.b('versions.quality');
 
-  /// Loads [g] once. [fresh]: its series page again even when [g] has chapters (a library copy's
-  /// may be old).
-  Future<void> want(Gallery g, {bool fresh = false}) => _jobs[g.key] ??= _load(g, fresh);
+  /// [g]'s series page, once. [fresh]: again even when [g] has chapters (a library copy's may be
+  /// old). Null when it couldn't be fetched.
+  Future<Gallery?> fetch(Gallery g, {bool fresh = false}) => _fetches[g.key] ??= () async {
+        final src = app.sources[g.source];
+        Gallery? d = src == null ? null : g;
+        if (src != null && g.isSeries && (fresh || g.chapters.isEmpty)) {
+          try {
+            d = await fetchSeries(src, g);
+          } catch (_) {
+            d = null;
+          }
+        }
+        fetched[g.key] = d;
+        _changed();
+        return d;
+      }();
 
-  Future<void> load(VersionGroup gr, {String? fresh}) => Future.wait([for (final g in gr.copies) want(g, fresh: g.key == fresh)]);
+  /// Whether [g]'s series page is in, or failed.
+  bool has(Gallery g) => fetched.containsKey(g.key);
 
-  Future<void> _load(Gallery g, bool fresh) async {
-    final src = app.sources[g.source];
-    if (src == null) {
-      fetched[g.key] = null;
-      return;
-    }
-    Gallery d = g;
-    if (g.isSeries && (fresh || g.chapters.isEmpty)) {
-      try {
-        d = await fetchSeries(src, g);
-      } catch (_) {
-        fetched[g.key] = null;
-        return _changed();
-      }
-    }
-    if (_gone) return;
-    fetched[g.key] = d;
-    _changed();
-    if (quality) {
-      probed[g.key] = await probePages(src, d);
-      _changed();
-    }
-  }
+  Future<void> _probe(Gallery d) => _probes[d.key] ??= () async {
+        final src = app.sources[d.source];
+        if (src == null) return;
+        probed[d.key] = await probePages(src, d);
+        _changed();
+      }();
+
+  /// Everything [compare] needs for [gr].
+  Future<void> load(VersionGroup gr, {String? fresh}) => Future.wait([
+        for (final g in gr.copies)
+          fetch(g, fresh: g.key == fresh).then((d) => d != null && quality ? _probe(d) : null),
+      ]);
 
   /// The copy and its stats, or null while either is on its way; failed fetches have no stats.
   (Gallery, VersionStats?)? copy(Gallery g) {
@@ -65,17 +68,10 @@ class CopyLoader extends ChangeNotifier {
     final d = fetched[g.key];
     if (d == null) return (g, null);
     if (quality && !probed.containsKey(g.key)) {
-      // Turned on after it loaded.
-      if (_jobs[g.key] case final job?) {
-        _jobs[g.key] = job.then((_) async {
-          final src = app.sources[g.source];
-          if (src != null && !probed.containsKey(g.key)) probed[g.key] = await probePages(src, d);
-          _changed();
-        });
-      }
+      _probe(d); // turned on after it loaded
       return null;
     }
-    return (d, versionStats(d, app.settings.chapterFilterFor(d.key), probe: quality ? probed[g.key] : null));
+    return (d, versionStats(d, app.settings.chapterFilterFor(d.key), probe: quality ? probed[g.key] : null, languages: myLanguages()));
   }
 
   /// Best first, and the copies that couldn't be compared; null while any is loading.
@@ -83,9 +79,11 @@ class CopyLoader extends ChangeNotifier {
     final known = [for (final g in gr.copies) copy(g)];
     if (known.contains(null)) return null;
     final s = app.settings;
-    final ranking = VersionRanking(by: s.s('versions.rank'), prefer: sourceList(s.s('versions.prefer')), avoid: sourceList(s.s('versions.avoid')));
+    final ranking = VersionRanking(
+        by: s.s('versions.rank'), prefer: sourceList(s.s('versions.prefer')), avoid: sourceList(s.s('versions.avoid')), languages: myLanguages(chapters: true));
     return (
-      ranked: rankVersions([for (final k in known) if (k!.$2 case final st?) (k.$1, st)], ranking, nameOf: (id) => app.sources[id]?.name ?? id),
+      ranked: rankVersions([for (final k in known) if (k!.$2 case final st?) (k.$1, st)], ranking,
+          nameOf: (id) => app.sources[id]?.name ?? id, languagesOf: (id) => app.sources[id]?.languages ?? const []),
       failed: [for (final k in known) if (k!.$2 == null) k.$1],
     );
   }
@@ -101,15 +99,60 @@ class CopyLoader extends ChangeNotifier {
   }
 }
 
-/// [g]'s title searched on every other source: source id → results, hidden ones left out.
-Future<Map<String, List<Gallery>>> searchOthers(Gallery g) async {
+/// Browse's My languages as base codes; with [chapters], Chapter languages first when set.
+Set<String> myLanguages({bool chapters = false}) {
+  final own = chapters ? parseLanguages(app.settings.s('chapters.languages')) : const <String>{};
+  return {for (final l in own.isNotEmpty ? own : app.settings.browseLanguages) baseLanguage(l)};
+}
+
+bool _shown(Gallery g) => app.settings.verdict(g, 'browse').action != BlAction.hide;
+
+/// Results with the first [depth] replaced by their series pages, which list alternative titles
+/// (search results seldom do: "So I'm a Spider, So What" is "Kumo Desu ga, Nani ka?" only there).
+/// [ready] is false while some are on their way.
+({List<Gallery> items, bool ready}) withSeriesPages(List<Gallery> items, CopyLoader loader, int depth) {
+  var ready = true;
+  final out = <Gallery>[];
+  for (final (i, g) in items.indexed) {
+    if (i >= depth) {
+      out.add(g);
+      continue;
+    }
+    loader.fetch(g);
+    if (!loader.has(g)) ready = false;
+    final d = loader.fetched[g.key] ?? g;
+    if (_shown(d)) out.add(d);
+  }
+  return (items: out, ready: ready);
+}
+
+/// [g] (its series page) searched on every other source by its title, and on those where that
+/// found nothing like it, by its alternative title: source id → results, the first few as series
+/// pages, hidden ones left out.
+Future<Map<String, List<Gallery>>> searchOthers(Gallery g, CopyLoader loader) async {
+  final depth = app.settings.d('versions.depth').round(), keys = titleKeys(g);
+  final alt = g.titleAlt.split(RegExp(r'\s*[;|\n]\s*')).where((t) => titleKey(t) != titleKey(g.title) && RegExp(r'^[\x20-\x7E]{3,}$').hasMatch(t)).firstOrNull;
+  Future<List<Gallery>> one(Source s, String text) async {
+    final r = await s.search(SearchQuery(text: text));
+    final out = <Gallery>[];
+    for (final (i, x) in r.items.where(_shown).indexed) {
+      final d = i < depth ? await loader.fetch(x) ?? x : x;
+      if (_shown(d)) out.add(d);
+    }
+    return out;
+  }
+
   final out = <String, List<Gallery>>{};
   await Future.wait([
     for (final s in app.sources.values)
       if (s.id != g.source)
-        s.search(SearchQuery(text: g.title)).then((r) {
-          out[s.id] = [for (final x in r.items) if (app.settings.verdict(x, 'browse').action != BlAction.hide) x];
-        }, onError: (Object _) {}),
+        () async {
+          var list = await one(s, g.title).catchError((Object _) => <Gallery>[]);
+          if (alt != null && !list.any((x) => titleKeys(x).any(keys.contains))) {
+            list = [...list, ...await one(s, alt).catchError((Object _) => <Gallery>[])];
+          }
+          out[s.id] = list;
+        }(),
   ]);
   return out;
 }
@@ -167,15 +210,28 @@ class _BestVersionsState extends State<BestVersions> {
 
   @override
   Widget build(BuildContext context) {
-    final s = app.settings;
-    final groups = groupVersions(widget.results, apart: s.versionsApart).take(s.d('versions.count').round()).toList();
-    if (groups.isEmpty) return const SizedBox.shrink();
+    final s = app.settings, depth = s.d('versions.depth').round();
+    var ready = true;
+    final results = <String, List<Gallery>>{};
+    for (final MapEntry(:key, :value) in widget.results.entries) {
+      final r = withSeriesPages(value, loader, depth);
+      results[key] = r.items;
+      ready = ready && r.ready;
+    }
+    final groups = groupVersions(results, apart: s.versionsApart).take(s.d('versions.count').round()).toList();
+    if (groups.isEmpty && ready) return const SizedBox.shrink();
     for (final gr in groups) {
       loader.load(gr);
     }
     return Section(
       title: tr('Best versions'),
-      children: [for (final gr in groups) _group(context, gr)],
+      children: [
+        for (final gr in groups) _group(context, gr),
+        if (!ready)
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: _Waiting(tr('Comparing sources…')))),
+      ],
     );
   }
 
@@ -260,7 +316,7 @@ class _VersionsScreenState extends State<VersionsScreen> {
   void initState() {
     super.initState();
     loader.addListener(() => setState(() {}));
-    searchOthers(current).then((r) {
+    loader.fetch(current, fresh: true).then((d) => searchOthers(d ?? current, loader)).then((r) {
       if (mounted) setState(() => results = r);
     });
   }
@@ -280,7 +336,7 @@ class _VersionsScreenState extends State<VersionsScreen> {
   @override
   Widget build(BuildContext context) {
     final r = results;
-    final gr = r == null ? null : groupWith(current, r);
+    final gr = r == null ? null : groupWith(loader.fetched[current.key] ?? current, r);
     if (gr != null) loader.load(gr, fresh: current.key);
     final cmp = gr == null ? null : loader.compare(gr);
     final Widget body;
@@ -358,9 +414,11 @@ class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
     for (final g in widget.titles) {
       if (!mounted) return;
       _set(g.key, _Check.searching);
-      final r = await searchOthers(g);
+      final mine = await loader.fetch(g, fresh: true) ?? g;
       if (!mounted) return;
-      final gr = groupWith(g, r);
+      final r = await searchOthers(mine, loader);
+      if (!mounted) return;
+      final gr = groupWith(mine, r);
       if (gr == null) {
         _set(g.key, _Check.alone);
         continue;
@@ -370,12 +428,12 @@ class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
       if (!mounted) return;
       final cmp = loader.compare(gr);
       final best = cmp?.ranked.firstOrNull;
-      final mine = cmp?.ranked.where((c) => c.$1.key == g.key).firstOrNull;
-      if (best == null || mine == null || best.$1.key == g.key) {
+      final ours = cmp?.ranked.where((c) => c.$1.key == g.key).firstOrNull;
+      if (best == null || ours == null || best.$1.key == g.key) {
         _set(g.key, _Check.best);
         continue;
       }
-      found[g.key] = (current: mine.$1, best: best, mine: mine.$2);
+      found[g.key] = (current: ours.$1, best: best, mine: ours.$2);
       _set(g.key, _Check.better);
     }
   }

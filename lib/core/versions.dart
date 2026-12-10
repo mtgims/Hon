@@ -14,12 +14,22 @@ final _brackets = RegExp(r'\([^)]*\)|\[[^\]]*\]|【[^】]*】');
 final _notWord = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
 final _altSplit = RegExp(r'\s*(?:[;|\n]|\s/\s)\s*');
 
-/// "Solo Leveling (Official)" and "solo-leveling" are the same key.
+/// Bracketed words that say nothing about which work or edition it is: "(Official)", "[English]".
+const _neutral = {
+  'official', 'oficial', 'english', 'ingles', 'spanish', 'espanol', 'castellano', 'latino', 'en', 'es', 'raw', 'raws',
+  'manga', 'manhwa', 'manhua', 'complete', 'completed', 'completo', 'finalizado', 'hd', 'scan', 'scans', 'sub',
+};
+
+String _clean(String s) => s.toLowerCase().split('').map((c) => _accents[c] ?? c).join().replaceAll(_notWord, ' ').trim();
+
+/// "Solo Leveling (Official)" and "solo-leveling" are the same key; "(Doujinshi)" or "[Web Novel]"
+/// stay, since they name another work.
 String titleKey(String title) {
-  String clean(String s) =>
-      s.toLowerCase().split('').map((c) => _accents[c] ?? c).join().replaceAll(_notWord, ' ').trim();
-  final key = clean(title.replaceAll(_brackets, ' '));
-  return key.isEmpty ? clean(title) : key;
+  final key = _clean(title.replaceAllMapped(_brackets, (m) {
+    final words = _clean(m[0]!).split(' ').where((w) => w.isNotEmpty);
+    return words.every(_neutral.contains) ? ' ' : ' ${m[0]} ';
+  }));
+  return key.isEmpty ? _clean(title) : key;
 }
 
 /// The main title and each alternative one, as keys.
@@ -27,6 +37,43 @@ Set<String> titleKeys(Gallery g) => {
       for (final t in [g.title, ...g.titleAlt.split(_altSplit)])
         if (titleKey(t) case final k when k.length >= 3) k,
     };
+
+const _editionWords = {
+  'novel': 'novel', 'novela': 'novel', 'novels': 'novel', 'doujinshi': 'dj', 'doujin': 'dj', 'dj': 'dj',
+  'color': 'color', 'colored': 'color', 'colour': 'color', 'coloured': 'color', 'coloreado': 'color', 'colorized': 'color',
+  'anthology': 'anthology', 'antologia': 'anthology', 'oneshot': 'oneshot', 'webtoon': 'webtoon',
+};
+
+/// What kind of edition the main title says it is: a novel, a doujinshi, colored… Copies only match
+/// their own kind (a colored edition's alternative title is often the plain one's name).
+Set<String> edition(Gallery g) {
+  final words = _clean(g.title).split(' ');
+  return {
+    for (final w in words) ?_editionWords[w],
+    for (var i = 0; i + 1 < words.length; i++)
+      if ('${words[i]} ${words[i + 1]}' case final two when two == 'one shot' || two == 'book version') two == 'one shot' ? 'oneshot' : 'book',
+  };
+}
+
+const _notNames = {'studio', 'studios', 'desconocido', 'unknown', 'media', 'comics', 'webtoon', 'official'};
+
+/// Author and artist names as loose word sets: "Urasawa Naoki" = "naoki urasawa", "Kentarou" =
+/// "Kentaro", "Do Dang" = "Dangdo".
+Set<String> authorWords(Gallery g) {
+  final out = <String>{};
+  for (final t in g.tags) {
+    if (t.ns != 'author' && t.ns != 'artist') continue;
+    final w = [
+      for (final x in _clean(t.name.replaceAll(RegExp(r'\([^)]*\)'), ' ')).split(' '))
+        if (x.replaceAll('ou', 'o').replaceAll('uu', 'u') case final y when y.isNotEmpty && !_notNames.contains(y)) y,
+    ];
+    out.addAll(w.where((x) => x.length >= 3));
+    for (var i = 0; i + 1 < w.length; i++) {
+      out.addAll(['${w[i]}${w[i + 1]}', '${w[i + 1]}${w[i]}']);
+    }
+  }
+  return out;
+}
 
 /// One title found on several sources: at most one copy each, in search order.
 class VersionGroup {
@@ -41,43 +88,121 @@ String apartKey(Gallery a, Gallery b) => a.key.compareTo(b.key) < 0 ? '${a.key}|
 /// Results that share a title (or an alternative one) across two or more sources, the titles
 /// near the top of a source's results first. [results] is source id → results in order; [apart]
 /// holds [apartKey]s of copies never grouped together.
+///
+/// Names link copies, strongest first (main title to main title, then to an alternative one, then
+/// alternative to alternative), unless the copies are different kinds (series or not, [edition]),
+/// list authors without one in common, or the link would put two copies from one source together.
+/// A name one source gives only as an alternative title to two of its titles (a franchise's) links
+/// nothing; one that is a main title there links only the first title it heads.
 List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String> apart = const {}}) {
-  final copies = <Gallery>[], rank = <Gallery, int>{};
+  final copies = <Gallery>[], rank = <int>[];
   for (final list in results.values) {
     for (final (i, g) in list.indexed) {
       copies.add(g);
-      rank[g] = i;
+      rank.add(i);
     }
   }
-  // Union by shared key; series and single galleries never match each other.
+  // Names per copy: key → main title or not.
+  final names = [for (final g in copies) {for (final k in titleKeys(g)) k: k == titleKey(g.title)}];
+  final banned = <String>{};
+  final bySource = <String, Map<String, List<int>>>{};
+  for (final (i, g) in copies.indexed) {
+    for (final k in names[i].keys) {
+      bySource.putIfAbsent(g.source, () => {}).putIfAbsent(k, () => []).add(i);
+    }
+  }
+  for (final keys in bySource.values) {
+    for (final MapEntry(key: k, value: holders) in keys.entries) {
+      if (holders.length < 2) continue;
+      final main = holders.where((i) => names[i][k]!).firstOrNull;
+      if (main == null) {
+        banned.add(k);
+      } else {
+        for (final i in holders) {
+          if (i != main) names[i].remove(k);
+        }
+      }
+    }
+  }
+  final holders = <String, List<int>>{};
+  for (final (i, n) in names.indexed) {
+    for (final k in n.keys) {
+      if (!banned.contains(k)) holders.putIfAbsent(k, () => []).add(i);
+    }
+  }
+  final edges = <(int, int, int)>[];
+  for (final MapEntry(key: k, value: l) in holders.entries) {
+    for (var a = 0; a < l.length; a++) {
+      for (var b = a + 1; b < l.length; b++) {
+        final i = l[a], j = l[b];
+        if (copies[i].source == copies[j].source || copies[i].isSeries != copies[j].isSeries) continue;
+        edges.add((i, j, (names[i][k]! ? 0 : 1) + (names[j][k]! ? 0 : 1)));
+      }
+    }
+  }
+  edges.sort((x, y) => x.$3.compareTo(y.$3));
+
   final parent = List<int>.generate(copies.length, (i) => i);
   int root(int i) => parent[i] == i ? i : parent[i] = root(parent[i]);
-  final byKey = <String, int>{};
-  for (final (i, g) in copies.indexed) {
-    for (final k in titleKeys(g)) {
-      final other = byKey.putIfAbsent('${g.isSeries}|$k', () => i);
-      parent[root(i)] = root(other);
-    }
+  final members = [for (var i = 0; i < copies.length; i++) [i]];
+  final authors = [for (final g in copies) authorWords(g)];
+  final kinds = [for (final g in copies) edition(g).join(',')];
+  bool fits(int a, int b) {
+    if (a == b || kinds[a] != kinds[b]) return false;
+    if (authors[a].isNotEmpty && authors[b].isNotEmpty && !authors[a].any(authors[b].contains)) return false;
+    final sources = {for (final m in members[a]) copies[m].source};
+    if (members[b].any((m) => sources.contains(copies[m].source))) return false;
+    return !members[a].any((x) => members[b].any((y) => apart.contains(apartKey(copies[x], copies[y]))));
   }
-  final groups = <int, List<Gallery>>{};
-  for (final (i, g) in copies.indexed) {
-    final list = groups.putIfAbsent(root(i), () => []);
-    // A source listing the same title twice: the first one counts.
-    if (!list.any((c) => c.source == g.source || apart.contains(apartKey(c, g)))) list.add(g);
+
+  void join(int a, int b) {
+    parent[b] = a;
+    members[a].addAll(members[b]);
+    authors[a] = {...authors[a], ...authors[b]};
+  }
+
+  // Copies that list authors first; a copy without them could otherwise tie two groups' fate to
+  // whichever it met first.
+  final credited = [for (final g in copies) authorWords(g).isNotEmpty];
+  for (final (i, j, _) in edges) {
+    if (credited[i] && credited[j] && fits(root(i), root(j))) join(root(i), root(j));
+  }
+  // Then each of the others joins the group it links to most, by its strongest names.
+  for (var i = 0; i < copies.length; i++) {
+    if (credited[i]) continue;
+    final votes = <int, (int, int)>{};
+    for (final (a, b, w) in edges) {
+      final other = a == i ? b : b == i ? a : -1;
+      if (other < 0 || !credited[other]) continue;
+      final r = root(other);
+      final (bw, n) = votes[r] ?? (9, 0);
+      votes[r] = (math.min(bw, w), n + 1);
+    }
+    final pick = (votes.entries.where((e) => fits(e.key, root(i))).toList()
+          ..sort((x, y) => x.value.$1 != y.value.$1 ? x.value.$1.compareTo(y.value.$1) : y.value.$2.compareTo(x.value.$2)))
+        .firstOrNull;
+    if (pick != null) join(pick.key, root(i));
+  }
+  for (final (i, j, _) in edges) {
+    if (fits(root(i), root(j))) join(root(i), root(j));
+  }
+  final groups = <int, List<int>>{};
+  for (var i = 0; i < copies.length; i++) {
+    groups.putIfAbsent(root(i), () => []).add(i);
   }
   final out = [for (final l in groups.values) if (l.length >= 2) l];
-  int best(List<Gallery> l) => l.map((g) => rank[g]!).reduce((a, b) => a < b ? a : b);
+  int best(List<int> l) => l.map((i) => rank[i]).reduce(math.min);
   out.sort((a, b) {
     final r = best(a).compareTo(best(b));
     return r != 0 ? r : b.length.compareTo(a.length);
   });
-  return [for (final l in out) VersionGroup(l)];
+  return [for (final l in out) VersionGroup([for (final i in l) copies[i]])];
 }
 
 /// What a copy holds, counting only chapters the user's chapter filter shows (a chapter not in
 /// their language is missing for them).
 class VersionStats {
-  /// Chapters, one per number when they have numbers.
+  /// Chapters, one per whole number when they have numbers.
   final int chapters;
   final double? last;
 
@@ -101,11 +226,20 @@ class VersionStats {
 /// What loading a sample page showed.
 typedef PageProbe = ({int px, bool broken, bool slow});
 
-VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe}) {
+/// "es-419" → "es".
+String baseLanguage(String code) => code.toLowerCase().split(RegExp('[-_]')).first;
+
+/// [languages] (base codes, like Browse's My languages) count when [filter] names none.
+VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Set<String> languages = const {}}) {
   final p = probe ?? (px: 0, broken: false, slow: false);
   if (!g.isSeries) return VersionStats(pages: g.pages, updated: g.posted, px: p.px, broken: p.broken, slow: p.slow);
-  final shown = readable(g, filter);
+  var shown = readable(g, filter);
+  if (filter.languages.isEmpty && languages.isNotEmpty) {
+    shown = [for (final c in shown) if (c.language.isEmpty || languages.contains(baseLanguage(c.language))) c];
+  }
+  // Whole numbers: some sites number a chapter's parts 12.1, 12.2…
   final numbers = {for (final c in shown) if (c.number != null) c.number!};
+  final whole = {for (final n in numbers) n.floor()};
   final unnumbered = shown.where((c) => c.number == null).length;
   DateTime? updated;
   final langs = <String, int>{};
@@ -115,7 +249,7 @@ VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe}) {
   }
   final gaps = chapterGaps(numbers);
   return VersionStats(
-    chapters: numbers.length + unnumbered,
+    chapters: whole.length + unnumbered,
     last: numbers.isEmpty ? null : numbers.reduce((a, b) => a > b ? a : b),
     missing: gaps.fold(0, (n, r) => n + r.$2 - r.$1 + 1),
     updated: updated ?? g.posted,
@@ -147,14 +281,25 @@ class VersionRanking {
 
   /// Source ids or names, lower case.
   final Set<String> prefer, avoid;
-  const VersionRanking({this.by = 'complete', this.prefer = const {}, this.avoid = const {}});
+
+  /// The user's, as base codes: copies in them go first.
+  final Set<String> languages;
+  const VersionRanking({this.by = 'complete', this.prefer = const {}, this.avoid = const {}, this.languages = const {}});
 }
 
-/// Best first. Avoided sources go last, then copies whose pages didn't load; a preferred one goes
+/// Best first. Avoided sources go last, then copies whose pages didn't load, then those not in the
+/// user's languages; a preferred one goes
 /// first among copies that are as complete (or as fresh, or as sharp). Sizes within 15% count as
 /// the same: sites recompress.
 List<(Gallery, VersionStats)> rankVersions(List<(Gallery, VersionStats)> copies, VersionRanking r,
-    {String Function(String source)? nameOf}) {
+    {String Function(String source)? nameOf, List<String> Function(String source)? languagesOf}) {
+  // 0 in the user's languages, 1 unknown, 2 another.
+  int lang((Gallery, VersionStats) c) {
+    if (r.languages.isEmpty) return 0;
+    final l = c.$2.language.isNotEmpty ? [c.$2.language] : languagesOf?.call(c.$1.source) ?? const [];
+    return l.isEmpty ? 1 : l.any((x) => r.languages.contains(baseLanguage(x))) ? 0 : 2;
+  }
+
   bool inSet(Set<String> s, Gallery g) => s.contains(g.source.toLowerCase()) || s.contains(nameOf?.call(g.source).toLowerCase());
   int day(DateTime? d) => d == null ? 0 : d.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
   int size(VersionStats s) => s.chapters > 0 ? s.chapters : s.pages;
@@ -166,6 +311,7 @@ List<(Gallery, VersionStats)> rankVersions(List<(Gallery, VersionStats)> copies,
     final steps = <int>[
       (inSet(r.avoid, ga) ? 1 : 0).compareTo(inSet(r.avoid, gb) ? 1 : 0),
       (sa.broken ? 1 : 0).compareTo(sb.broken ? 1 : 0),
+      lang(a).compareTo(lang(b)),
       if (r.by == 'fresh') day(sb.updated).compareTo(day(sa.updated)),
       if (r.by == 'quality') sharp(sb).compareTo(sharp(sa)),
       size(sb).compareTo(size(sa)),

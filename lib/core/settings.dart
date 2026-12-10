@@ -199,6 +199,7 @@ const options = <Opt>[
   Opt('search.historyMax', 'Search', 'Recent searches to keep', SType.slider, 30.0, min: 5, max: 200, divisions: 39),
   Opt('versions.show', 'Search', 'Best version of titles found on several sources', SType.toggle, true),
   Opt('versions.count', 'Search', 'Titles to compare', SType.slider, 3.0, min: 1, max: 10, divisions: 9),
+  Opt('versions.depth', 'Search', 'Results per source to open', SType.slider, 2.0, min: 1, max: 5, divisions: 4),
   Opt('versions.rank', 'Search', 'Best version', SType.choice, 'complete',
       choices: {'complete': 'Most chapters', 'fresh': 'Most recently updated', 'quality': 'Sharpest pages'}),
   Opt('versions.quality', 'Search', 'Compare page quality', SType.toggle, true),

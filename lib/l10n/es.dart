@@ -1248,6 +1248,7 @@ const es419 = <String, Object>{
   '{site} favorites': 'Favoritos de {site}',
   'Best version of titles found on several sources': 'Mejor versión de los títulos que están en varias fuentes',
   'Titles to compare': 'Títulos a comparar',
+  'Results per source to open': 'Resultados por fuente a abrir',
   'Best version': 'Mejor versión',
   'Most chapters': 'La que tiene más capítulos',
   'Most recently updated': 'La actualizada más recientemente',

@@ -59,6 +59,42 @@ class SeriesSource extends Source {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// Answers like the real sites gave (2026-12-10): search results with only a main title, series
+/// pages with an alternative one. A search finds a title by either, as the sites do.
+class SiteLike extends Source {
+  final String _id, _name;
+  final List<Gallery> pages;
+
+  /// Lists everything for any search, as a site's loose matching may.
+  final bool loose;
+  SiteLike(this._id, this._name, this.pages, {this.loose = false});
+  final searched = <String>[];
+  @override
+  String get id => _id;
+  @override
+  String get name => _name;
+  @override
+  bool get signedIn => true;
+  @override
+  bool get hasFavorites => false;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+    searched.add(q.text);
+    final k = titleKey(q.text);
+    return ResultPage([
+      for (final g in pages)
+        if (loose || titleKeys(g).any((t) => t.contains(k))) Gallery(source: g.source, id: g.id, title: g.title, kind: 'series'),
+    ]);
+  }
+
+  @override
+  Future<Gallery> detail(Gallery g) async => pages.firstWhere((p) => p.id == g.id);
+  @override
+  Gallery? parseLink(String s) => null;
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 /// Pages at `[base]/<page index>`; every page is the same picture.
 class PageSource extends SeriesSource {
   final String base;
@@ -150,6 +186,110 @@ void main() {
     expect(samplePages(1), [0]);
   });
 
+
+  group('grouping, from what the live sites answered (2026-12-10)', () {
+    Gallery g(String src, String title, {String alt = '', List<String> by = const [], String id = ''}) => Gallery(
+        source: src, id: id.isEmpty ? title : id, title: title, titleAlt: alt, kind: 'series', tags: [for (final b in by) Tag.parse('author:$b')]);
+    List<List<String>> groups(Map<String, List<Gallery>> r) => [for (final gr in groupVersions(r)) [for (final c in gr.copies) '${c.source}:${c.title}']];
+
+    test('a franchise name two arcs share links neither (Re:Zero)', () {
+      expect(
+          groups({
+            'at': [
+              g('at', 'Re:ZERO -Starting Life in Another World-, Chapter 3: Truth of Zero', alt: 'Re: Life in a different world from zero'),
+              g('at', 'Re:ZERO -Starting Life in Another World-, Chapter 1: A Day in the Capital', alt: 'Re: Life in a different world from zero'),
+            ],
+            'mb': [g('mb', 'Re:Zero kara Hajimeru Isekai Seikatsu: Dai 1-shou—Outo no Ichinichi-hen', alt: 'Re: Life in a different world from zero')],
+            'wc': [g('wc', 'Re:ZERO -Starting Life in Another World- Chapter 3 - Truth of Zero', alt: 'Re:Zero kara Hajimeru Isekai Seikatsu - Daisanshou - Truth of Zero')],
+          }),
+          [
+            ['at:Re:ZERO -Starting Life in Another World-, Chapter 3: Truth of Zero', 'wc:Re:ZERO -Starting Life in Another World- Chapter 3 - Truth of Zero']
+          ]);
+    });
+
+    test('a name that heads one title and is another\'s alternative stays with the first (One Piece and its colored edition)', () {
+      expect(
+          groups({
+            'at': [g('at', 'ONE PIECE', alt: 'Wanpiisu'), g('at', 'One Piece (Color)', alt: 'ONE PIECE')],
+            'wc': [g('wc', 'One Piece'), g('wc', 'One Piece (Color)', alt: 'One Piece - Digital Colored Comics')],
+            'mt': [g('mt', '[English] One Piece - Digital Colored Comics')],
+            'md': [g('md', 'One Piece', alt: 'ワンピース'), g('md', 'One Piece', alt: 'わんぴいす', id: 'dup')],
+          }),
+          [
+            ['at:ONE PIECE', 'wc:One Piece', 'md:One Piece'],
+            ['at:One Piece (Color)', 'wc:One Piece (Color)', 'mt:[English] One Piece - Digital Colored Comics'],
+          ]);
+    });
+
+    test('doujinshi, novels and colored editions stay apart from the series', () {
+      expect(
+          groups({
+            'mt': [g('mt', 'Boku no Hero Academia - &- (Doujinshi)')],
+            'sm': [g('sm', 'Boku no Hero Academia'), g('sm', 'Tensei Shitara Slime Datta Ken (Novela)', alt: 'Tensei Shitara Slime Datta Ken')],
+            'zt': [g('zt', 'Tensei Shitara Slime Datta Ken [Web Novel]')],
+            'lc': [g('lc', 'My Hero Academia (Official Colored)', alt: 'Boku no Hero Academia'), g('lc', 'Aquella vez que me convertí en Slime', alt: 'Tensei Shitara Slime Datta Ken')],
+            'mb': [g('mb', 'My Hero Academia (Full Colored)', alt: 'Boku no Hiiroo Akademia'), g('mb', 'Tensei Shitara Slime Datta Ken')],
+            'sh': [g('sh', 'El Comienzo Después Del Fin *NOVELA', alt: 'The Beginning After The End')],
+            'at': [g('at', 'The Beginning After the End')],
+          }),
+          [
+            ['lc:Aquella vez que me convertí en Slime', 'mb:Tensei Shitara Slime Datta Ken'],
+          ]);
+    });
+
+    test('the same name by other authors is another work (Monster); romanization and name order still match', () {
+      expect(
+          groups({
+            'sm': [g('sm', 'Monster', by: ['naoki urasawa'])],
+            'mb': [g('mb', 'Monster', by: ['urasawa naoki'])],
+            'wt': [g('wt', 'Monster', by: ['lee eun-jae'])],
+            'md': [g('md', 'Monster', by: ['lee eun-jae (이은재)'])],
+            'hm': [g('hm', 'Berserk', by: ['desconocido'])],
+            'lc': [g('lc', 'Berserk', by: ['miura kentarou', 'mori kouji'])],
+            'sh': [g('sh', 'Berserk', by: ['miura kentaro'])],
+          }).map((l) => l.toSet()),
+          unorderedEquals([
+            {'sm:Monster', 'mb:Monster'},
+            {'wt:Monster', 'md:Monster'},
+            {'hm:Berserk', 'lc:Berserk', 'sh:Berserk'},
+          ]));
+    });
+  });
+
+  test('sites crediting authors differently, and copies crediting none, still make one group (Nano Machine, Ragnarok)', () {
+    Gallery g(String src, String title, [List<String> by = const []]) =>
+        Gallery(source: src, id: title, title: title, kind: 'series', tags: [for (final b in by) Tag.parse('author:$b')]);
+    final groups = groupVersions({
+      'hm': [g('hm', 'Nano Machine', ['desconocido'])],
+      'at': [g('at', 'Nano Machine', ['hanjungwollya', 'geobalhan', 'geumgangbulgoe'])],
+      'zt': [g('zt', 'Nano Machine')],
+      'sh': [g('sh', 'Nano Machine', ['hanjung wolya (historia) geumgang bulgoe (arte)'])],
+      'md': [g('md', 'Nano Machine', ['great h (현절무)', 'hanjung wolya (한중월야)', 'ggbg (금강불괴)'])],
+      'mb': [g('mb', 'Nano Machine', ['great h', 'hanjung wolya', 'ggbg'])],
+      'wc': [g('wc', 'Solo Leveling: Ragnarok', ['dangdo', 'jin', 'redice studio'])],
+      'ab': [g('ab', 'Solo Leveling: Ragnarok', ['daul', 'do dang', 'redice'])],
+      'tm': [g('tm', 'Solo Leveling Ragnarok', ['daul', 'redice studio'])],
+      'ol': [g('ol', 'Solo Leveling: Ragnarok')],
+    });
+    expect([for (final gr in groups) gr.copies.length], [6, 4]);
+  });
+
+  test('chapters count by whole number; My languages pick what counts when no chapter language is set', () {
+    final parts = series('a', 'T', numbers: [1, 1.1, 1.2, 2, 2.1, 3]);
+    expect(versionStats(parts, const ChapterFilter()).chapters, 3);
+    final mixed = series('a', 'T', numbers: upTo(10), lang: 'en')..chapters.addAll([for (var i = 1; i <= 4; i++) Chapter(id: 'es$i', title: '', number: i.toDouble(), language: 'es-419')]);
+    expect(versionStats(mixed, const ChapterFilter(onePerNumber: false), languages: {'es'}).chapters, 4);
+    expect(versionStats(mixed, const ChapterFilter(languages: {'en'}, onePerNumber: false), languages: {'es'}).chapters, 10, reason: 'Chapter languages win');
+  });
+
+  test('copies in the user\'s languages rank first, the others stay', () {
+    (Gallery, VersionStats) v(String src, int n, String lang) => (Gallery(source: src, id: src, title: 'T', kind: 'series'), VersionStats(chapters: n, language: lang));
+    final copies = [v('en', 300, 'en'), v('es', 200, 'es-419'), v('unknown', 250, '')];
+    expect(rankVersions(copies, const VersionRanking(languages: {'es'})).map((c) => c.$1.source), ['es', 'unknown', 'en']);
+    expect(rankVersions(copies, const VersionRanking(languages: {'es'}), languagesOf: (_) => ['es']).map((c) => c.$1.source), ['unknown', 'es', 'en']);
+    expect(rankVersions(copies, const VersionRanking()).first.$1.source, 'en');
+  });
+
   group('probing pages', () {
     late HttpServer server;
     late Directory dir;
@@ -232,6 +372,59 @@ void main() {
     app.settings.versionsApart = {'a:solo-leveling|b:solo-leveling'};
     app.settings.resetGroup('Search');
     expect(app.settings.versionsApart, isEmpty, reason: 'resetting Search joins them too');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('copies named differently in search results group by the alternative titles on their series pages', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.set('versions.quality', false);
+    app.sources['wc'] = SiteLike('wc', 'Weeb Central', [
+      series('wc', "So I'm a Spider, So What", alt: 'Kumo Desu ga, Nani ka?', numbers: upTo(131)),
+      series('wc', "So I'm a Spider, So What - The Daily Lives of the Kumoko Sisters", alt: 'Kumo Desu ga Nani ka? Daily Life of the Four Spider Sisters', numbers: upTo(102)),
+    ]);
+    app.sources['lc'] = SiteLike('lc', 'LeerCapitulo', [
+      series('lc', 'Kumo Desu ga, Nani ka?', numbers: upTo(170), lang: 'es'),
+      series('lc', 'Kumo Desu ga, Nani ka? Daily Life of the Four Spider Sisters', numbers: upTo(101), lang: 'es'),
+    ]);
+    app.sources['at'] = SiteLike('at', 'Atsumaru', [
+      series('at', 'So I’m a Spider, So What?: The Daily Lives of the Kumoko Sisters', alt: 'Kumo Desu ga, Nani ka?: Daily Life of the Four Spider Sisters', numbers: upTo(102)),
+    ]);
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'kumo desu ga nani ka')))));
+    await t.pumpAndSettle();
+    expect(find.textContaining('LeerCapitulo · 170 chapters', findRichText: true), findsOneWidget);
+    await t.tap(find.text('+1'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Weeb Central · 131 chapters', findRichText: true), findsOneWidget, reason: 'the main series, not the spin-off');
+    expect(find.text('+2'), findsOneWidget, reason: 'the spin-off: its own group of three');
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('“invincible at the start”: three sites, three names, one title', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.set('versions.quality', false);
+    app.sources['wt'] = SiteLike('wt', 'WebtoonClub', [series('wt', 'Invincible at the Start', alt: 'Already Invincible at the Beginning', numbers: upTo(121))]);
+    app.sources['ms'] = SiteLike('ms', 'ManhwaShot', [series('ms', 'Invencible desde el principio', alt: 'Invincible at the Start', numbers: upTo(122), lang: 'es')]);
+    app.sources['mb'] = SiteLike('mb', 'Manga Ball', [series('mb', 'Off to an Invincible Start', alt: 'Already Invincible at the Beginning', numbers: upTo(172))], loose: true);
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'invincible at the start')))));
+    await t.pumpAndSettle();
+    expect(find.text('Best versions'), findsOneWidget);
+    expect(find.textContaining('Manga Ball · 172 chapters', findRichText: true), findsOneWidget);
+    expect(find.text('+2'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Compare sources also searches the alternative title where the main one finds nothing', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.set('versions.quality', false);
+    final mine = series('wc', "So I'm a Spider, So What", alt: 'Kumo Desu ga, Nani ka?', numbers: upTo(131));
+    app.sources['wc'] = SiteLike('wc', 'Weeb Central', [mine]);
+    final lc = app.sources['lc'] = SiteLike('lc', 'LeerCapitulo', [series('lc', 'Kumo Desu ga, Nani ka?', numbers: upTo(170))]);
+    app.shelf.add(mine);
+    await t.pumpWidget(MaterialApp(home: VersionsScreen(Gallery(source: 'wc', id: mine.id, title: mine.title, kind: 'series'))));
+    await t.pumpAndSettle();
+    expect(lc.searched, ["So I'm a Spider, So What", 'Kumo Desu ga, Nani ka?']);
+    expect(find.text('Move here'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 }
