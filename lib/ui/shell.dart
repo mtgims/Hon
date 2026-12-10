@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/telemetry.dart';
 import '../core/downloads.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
@@ -271,7 +272,7 @@ class _ShellState extends State<Shell> {
                       },
                       child: Navigator(
                         key: nav.keys[e.key],
-                        observers: [_heroes[e.key]!, _bars[e.key]!],
+                        observers: [_heroes[e.key]!, _bars[e.key]!, if (Telemetry.on) Telemetry.pagesFor(e.key)],
                         onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => e.value.$3),
                       ),
                     ),

@@ -597,6 +597,9 @@ class _RepoPageState extends State<RepoPage> {
       if (mounted) toast(context, '${e.name}: ${x.message}');
     } on ExtensionException catch (x) {
       if (mounted) toast(context, '${e.name}: ${x.message}');
+    } catch (x) {
+      // Anything else (a full disk) too, or "Install all" stopped there with its buttons off.
+      if (mounted) toast(context, '${e.name}: $x');
     } finally {
       if (mounted) setState(() => busy.remove(e.id));
     }
@@ -649,20 +652,22 @@ class _RepoPageState extends State<RepoPage> {
                     listenable: app.extensions,
                     builder: (context, _) {
                       final shown = r.extensions.where(_shown).toList();
-                      return _Readable(desk: desk, children: [
-                        _RepoHeader(r, widget.url),
-                        _filters(r),
-                        _actions(r, shown),
-                        Section(
-                          children: [
-                            if (r.extensions.isEmpty)
-                              FieldRow(title: tr('This repo is empty'), control: SizedBox())
-                            else if (shown.isEmpty)
-                              FieldRow(title: tr('None match'), control: SizedBox()),
-                            for (final e in shown) _entry(r, e),
-                          ],
+                      // Rows one by one: a repo can list hundreds, and one card holding them all lagged.
+                      return _Readable(
+                        desk: desk,
+                        rows: shown.length,
+                        row: (context, i) => Padding(
+                          padding: EdgeInsets.only(bottom: i == shown.length - 1 ? 24 : 0),
+                          child: SectionRow(first: i == 0, last: i == shown.length - 1, child: _entry(r, shown[i])),
                         ),
-                      ]);
+                        children: [
+                          _RepoHeader(r, widget.url),
+                          _filters(r),
+                          _actions(r, shown),
+                          if (shown.isEmpty)
+                            Section(children: [FieldRow(title: r.extensions.isEmpty ? tr('This repo is empty') : tr('None match'), control: SizedBox())]),
+                        ],
+                      );
                     },
                   ),
           );
@@ -1213,12 +1218,20 @@ class _TextSettingState extends State<_TextSetting> {
 class _Readable extends StatelessWidget {
   final bool desk;
   final List<Widget> children;
-  const _Readable({required this.desk, required this.children});
+
+  /// Rows after [children], built only when scrolled to.
+  final int rows;
+  final IndexedWidgetBuilder? row;
+  const _Readable({required this.desk, required this.children, this.rows = 0, this.row});
   @override
   Widget build(BuildContext context) => WidthBuilder(builder: (context, width) {
         final pad = desk ? 28.0 : 16.0;
         final side = ((width - 900) / 2).clamp(pad, double.infinity);
-        return ListView(padding: withBarRoom(context, EdgeInsets.fromLTRB(side, pad, side, pad)), children: children);
+        return ListView.builder(
+          padding: withBarRoom(context, EdgeInsets.fromLTRB(side, pad, side, pad)),
+          itemCount: children.length + (row == null ? 0 : rows),
+          itemBuilder: (context, i) => i < children.length ? children[i] : row!(context, i - children.length),
+        );
       });
 }
 

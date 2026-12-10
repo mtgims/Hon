@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -25,6 +26,7 @@ import 'shelf_ui.dart';
 import 'shell.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import '../core/telemetry.dart';
 
 /// Pinned first, then by name.
 List<Source> sortedSources() {
@@ -514,21 +516,50 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
   final results = <String, ({List<Gallery> items, Object? error})?>{};
   late final List<Source> sources = sortedSources();
 
+  /// Each source's results minus those the user's filters hide, until the filters or the
+  /// library change: checking every result of every source on each answer cost 20–70 ms a frame.
+  final _shown = <String, List<Gallery>>{};
+
   @override
   void initState() {
     super.initState();
     // Each source has its own rate limits, so all go at once.
-    sources.forEach(_run);
+    Telemetry.log('allSearch', {'sources': sources.length});
+    // A few at a time: a hundred sources starting together stalled the app for a third of a
+    // second and ran 800 threads.
+    _queue.addAll(sources);
+    for (var i = app.settings.d('search.parallel').round(); i > 0 && _queue.isNotEmpty; i--) {
+      _run(_queue.removeFirst());
+    }
+    app.settings.addListener(_refilter);
+    app.library.addListener(_refilter);
   }
+
+  @override
+  void dispose() {
+    app.settings.removeListener(_refilter);
+    app.library.removeListener(_refilter);
+    super.dispose();
+  }
+
+  void _refilter() => setState(_shown.clear);
+
+  List<Gallery> _shownOf(String id, List<Gallery> items) =>
+      _shown[id] ??= Telemetry.time('filter', () => [for (final g in items) if (!_hidden(g)) g], () => {'src': id, 'n': items.length});
 
   void _run(Source s) {
     results[s.id] = null;
+    _shown.remove(s.id);
     s.search(_forEach()).then((r) {
       if (mounted) setState(() => results[s.id] = (items: r.items, error: null));
     }, onError: (Object e) {
       if (mounted) setState(() => results[s.id] = (items: const <Gallery>[], error: e));
+    }).whenComplete(() {
+      if (mounted && _queue.isNotEmpty) _run(_queue.removeFirst());
     });
   }
+
+  final _queue = Queue<Source>();
 
   SearchQuery _forEach() {
     final q = widget.query;
@@ -542,83 +573,84 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.settings, app.library]),
-        builder: (context, _) {
-          final edge = isDesktop(context) ? 24.0 : 16.0;
-          // Narrow enough on a phone that the next cover peeks in.
-          final w = math.min(app.settings.d('grid.width'), MediaQuery.sizeOf(context).width / 2.6).clamp(100.0, 180.0);
-          final h = w / app.settings.d('grid.aspect') + captionHeight(context);
-          final p = Palette(context), text = Theme.of(context).textTheme;
-          return GridLayout(
-            layout: 'cover',
-            child: ListView(
-              padding: withBarRoom(context, EdgeInsets.symmetric(vertical: edge)),
-              children: [
-                if (app.settings.b('versions.show') && sources.length > 1)
-                  Padding(
-                    padding: EdgeInsets.symmetric(horizontal: edge),
-                    child: BestVersions({
-                      for (final s in sources)
-                        if (results[s.id] case (items: final l, error: null)) s.id: [for (final g in l) if (!_hidden(g)) g],
-                    }),
-                  ),
+  Widget build(BuildContext context) {
+    final edge = isDesktop(context) ? 24.0 : 16.0;
+    // Narrow enough on a phone that the next cover peeks in.
+    final w = math.min(app.settings.d('grid.width'), MediaQuery.sizeOf(context).width / 2.6).clamp(100.0, 180.0);
+    final h = w / app.settings.d('grid.aspect') + captionHeight(context);
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final versions = app.settings.b('versions.show') && sources.length > 1;
+    // Sections one by one, built as they scroll in: a phone can have a hundred sources.
+    return GridLayout(
+      layout: 'cover',
+      child: ListView.builder(
+        padding: withBarRoom(context, EdgeInsets.symmetric(vertical: edge)),
+        itemCount: sources.length + (versions ? 1 : 0),
+        itemBuilder: (context, i) {
+          if (versions && i == 0) {
+            return Padding(
+              padding: EdgeInsets.symmetric(horizontal: edge),
+              child: BestVersions({
                 for (final s in sources)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 20),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(edge, 0, edge - 8, 6),
-                        child: Row(children: [
-                          sourceIcon(s, size: 24),
-                          const SizedBox(width: 10),
-                          Expanded(child: Text(s.name, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
-                          TextButton(
-                            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                                builder: (_) => SearchScreen(initial: FeedTab('', s.id, _forEach())))),
-                            child: Text(tr('More')),
-                          ),
-                        ]),
-                      ),
-                      switch (results[s.id]) {
-                        null => Padding(
-                            padding: EdgeInsets.fromLTRB(edge, 8, edge, 8),
-                            child: Row(children: [
-                              const Spinner(size: 16),
-                              const SizedBox(width: 12),
-                              Expanded(child: WaitingText(tr('Searching…'), s)),
-                            ])),
-                        (error: final Object e, items: _) => Padding(
-                            padding: EdgeInsets.symmetric(horizontal: edge),
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text('$e', maxLines: 3, style: TextStyle(color: p.s.error)),
-                              if (checkSourceOf(e) case final id?)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  child: openCheckButton(id, () => setState(() => _run(s))),
-                                ),
-                            ])),
-                        (items: final l, error: _) => switch ([for (final g in l) if (!_hidden(g)) g]) {
-                            [] => Padding(
-                                padding: EdgeInsets.symmetric(horizontal: edge),
-                                child: Text(l.isEmpty ? tr('Nothing found') : tr('Only titles your filters hide'), style: TextStyle(color: p.muted))),
-                            final shown => SizedBox(
-                                height: h,
-                                child: ListView.separated(
-                                  scrollDirection: Axis.horizontal,
-                                  padding: EdgeInsets.symmetric(horizontal: edge),
-                                  itemCount: shown.length,
-                                  separatorBuilder: (_, _) => const SizedBox(width: 10),
-                                  itemBuilder: (_, i) => SizedBox(width: w, child: GalleryCard(shown[i], key: ValueKey(shown[i].key))),
-                                ),
-                              ),
-                          },
-                      },
-                    ]),
+                  if (results[s.id] case (items: final l, error: null)) s.id: _shownOf(s.id, l),
+              }),
+            );
+          }
+          final s = sources[i - (versions ? 1 : 0)];
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 20),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(edge, 0, edge - 8, 6),
+                child: Row(children: [
+                  sourceIcon(s, size: 24),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(s.name, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => SearchScreen(initial: FeedTab('', s.id, _forEach())))),
+                    child: Text(tr('More')),
                   ),
-              ],
-            ),
+                ]),
+              ),
+              switch (results[s.id]) {
+                null => Padding(
+                    padding: EdgeInsets.fromLTRB(edge, 8, edge, 8),
+                    child: Row(children: [
+                      const Spinner(size: 16),
+                      const SizedBox(width: 12),
+                      Expanded(child: WaitingText(tr('Searching…'), s)),
+                    ])),
+                (error: final Object e, items: _) => Padding(
+                    padding: EdgeInsets.symmetric(horizontal: edge),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('$e', maxLines: 3, style: TextStyle(color: p.s.error)),
+                      if (checkSourceOf(e) case final id?)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: openCheckButton(id, () => setState(() => _run(s))),
+                        ),
+                    ])),
+                (items: final l, error: _) => switch (_shownOf(s.id, l)) {
+                    [] => Padding(
+                        padding: EdgeInsets.symmetric(horizontal: edge),
+                        child: Text(l.isEmpty ? tr('Nothing found') : tr('Only titles your filters hide'), style: TextStyle(color: p.muted))),
+                    final shown => SizedBox(
+                        height: h,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          padding: EdgeInsets.symmetric(horizontal: edge),
+                          itemCount: shown.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 10),
+                          itemBuilder: (_, i) => SizedBox(width: w, child: GalleryCard(shown[i], key: ValueKey(shown[i].key))),
+                        ),
+                      ),
+                  },
+              },
+            ]),
           );
         },
-      );
+      ),
+    );
+  }
 }

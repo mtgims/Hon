@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -51,6 +53,23 @@ class FeedSource extends Source {
   Gallery? parseLink(String s) => null;
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+/// Answers only when the test lets it, counting how many search at the same time.
+class HeldSource extends FeedSource {
+  HeldSource(String id, this.held) : super(id, 'Held $id');
+  final List<Completer<void>> held;
+  static var running = 0, most = 0;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+    running++;
+    if (running > most) most = running;
+    final c = Completer<void>();
+    held.add(c);
+    await c.future;
+    running--;
+    return ResultPage([Gallery(source: id, id: 'g', title: '$name result', pages: 3)]);
+  }
 }
 
 /// Wants its browser check passed by a person until it is asked again.
@@ -177,6 +196,32 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets('all sources search a few at a time, as many as Settings says, and every one gets its turn', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final held = <Completer<void>>[];
+    HeldSource.running = 0;
+    HeldSource.most = 0;
+    app.sources.clear();
+    for (var i = 0; i < 9; i++) {
+      app.sources['s$i'] = HeldSource('s$i', held);
+    }
+    app.settings.set('search.parallel', 2.0);
+    app.settings.set('versions.show', false);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'x')))));
+    await t.pump();
+    expect(held.length, 2);
+    while (held.any((c) => !c.isCompleted)) {
+      for (final c in [...held.where((c) => !c.isCompleted)]) {
+        c.complete();
+      }
+      await t.pump();
+      await t.pump();
+    }
+    expect(held.length, 9, reason: 'each source searched once');
+    expect(HeldSource.most, 2);
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets('opening sources is not remembered with history off', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');

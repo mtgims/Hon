@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,7 @@ import 'desktop.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import '../core/telemetry.dart';
 
 /// Series pages and sample pages loaded in the last few minutes, per app: searching again, or
 /// comparing a title just seen in a search, needs no new requests.
@@ -94,7 +96,21 @@ class CopyLoader extends ChangeNotifier {
       _probe(d); // turned on after it loaded
       return null;
     }
-    return (d, versionStats(d, app.settings.chapterFilterFor(d.key), probe: quality ? probed[g.key] : null, languages: myLanguages()));
+    final probe = quality ? probed[g.key] : null;
+    final kept = _stats[g.key];
+    if (kept != null && identical(kept.$1, d) && identical(kept.$2, probe)) return (d, kept.$3);
+    final st = versionStats(d, app.settings.chapterFilterFor(d.key), probe: probe, languages: myLanguages());
+    _stats[g.key] = (d, probe, st);
+    return (d, st);
+  }
+
+  /// Each copy's stats while its page, probe and the settings stay the same: every rebuild
+  /// counted every copy's chapters again, a quarter of the UI thread in an all-sources search.
+  final _stats = <String, (Gallery, PageProbe?, VersionStats)>{};
+  final _settings = app.settings;
+
+  CopyLoader() {
+    _settings.addListener(_stats.clear);
   }
 
   /// Best first, the copies that couldn't be compared, and those still loading. Null until all
@@ -122,6 +138,7 @@ class CopyLoader extends ChangeNotifier {
   @override
   void dispose() {
     _gone = true;
+    _settings.removeListener(_stats.clear);
     super.dispose();
   }
 }
@@ -216,7 +233,11 @@ class BestVersions extends StatefulWidget {
   State<BestVersions> createState() => _BestVersionsState();
 }
 
-class _BestVersionsState extends State<BestVersions> {
+class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClientMixin {
+  // In a lazy list: scrolled away, it would forget the series pages it loaded.
+  @override
+  bool get wantKeepAlive => true;
+
   final loader = CopyLoader();
   final open = <String>{};
 
@@ -228,14 +249,48 @@ class _BestVersionsState extends State<BestVersions> {
 
   void _update() => setState(() {});
 
+  /// The last grouping, kept while the same copies come back: this rebuilds on every answer.
+  ({Map<String, List<Gallery>> results, Set<String> apart, List<VersionGroup> groups})? _last;
+
+  List<VersionGroup> _groups(Map<String, List<Gallery>> results, Set<String> apart) {
+    final l = _last;
+    bool same(List<Gallery>? a, List<Gallery> b) => a != null && a.length == b.length && [for (var i = 0; i < b.length; i++) identical(a[i], b[i])].every((x) => x);
+    if (l != null && l.apart.length == apart.length && l.apart.containsAll(apart) && l.results.length == results.length && results.entries.every((e) => same(l.results[e.key], e.value))) {
+      return l.groups;
+    }
+    // A hundred sources answer within seconds, and grouping them took 50 ms a time on a phone:
+    // once it's slow, it waits ten times as long as it took, the last answers included.
+    final wait = _took < const Duration(milliseconds: 8) ? Duration.zero : _took * 10;
+    final since = DateTime.now().difference(_grouped);
+    if (l != null && since < wait) {
+      _later ??= Timer(wait - since, () {
+        _later = null;
+        if (mounted) setState(() {});
+      });
+      return l.groups;
+    }
+    final w = Stopwatch()..start();
+    final groups = Telemetry.time('group', () => groupVersions(results, apart: apart), () => {'sources': results.length, 'copies': results.values.fold<int>(0, (a, l) => a + l.length)});
+    _took = w.elapsed;
+    _grouped = DateTime.now();
+    _last = (results: results, apart: {...apart}, groups: groups);
+    return groups;
+  }
+
+  DateTime _grouped = DateTime(0);
+  Duration _took = Duration.zero;
+  Timer? _later;
+
   @override
   void dispose() {
+    _later?.cancel();
     loader.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final s = app.settings, depth = s.d('versions.depth').round();
     var ready = true;
     final results = <String, List<Gallery>>{};
@@ -244,7 +299,7 @@ class _BestVersionsState extends State<BestVersions> {
       results[key] = r.items;
       ready = ready && r.ready;
     }
-    final groups = groupVersions(results, apart: s.versionsApart).take(s.d('versions.count').round()).toList();
+    final groups = _groups(results, s.versionsApart).take(s.d('versions.count').round()).toList();
     if (groups.isEmpty && ready) return const SizedBox.shrink();
     for (final gr in groups) {
       loader.load(gr);

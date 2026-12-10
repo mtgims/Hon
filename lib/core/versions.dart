@@ -20,11 +20,24 @@ const _neutral = {
   'manga', 'manhwa', 'manhua', 'complete', 'completed', 'completo', 'finalizado', 'hd', 'scan', 'scans', 'sub',
 };
 
-String _clean(String s) => s.toLowerCase().split('').map((c) => _accents[c] ?? c).join().replaceAll(_notWord, ' ').trim();
+final _plain = RegExp(r'^[\x00-\x7F]*$');
+
+String _clean(String s) {
+  final low = s.toLowerCase();
+  return (_plain.hasMatch(low) ? low : low.split('').map((c) => _accents[c] ?? c).join()).replaceAll(_notWord, ' ').trim();
+}
 
 /// "Solo Leveling (Official)" and "solo-leveling" are the same key; "(Doujinshi)" or "[Web Novel]"
 /// stay, since they name another work.
 String titleKey(String title) {
+  // An all-sources search regroups every result each time another source answers.
+  if (_keys.length > 20000) _keys.clear();
+  return _keys[title] ??= _titleKey(title);
+}
+
+final _keys = <String, String>{};
+
+String _titleKey(String title) {
   final key = _clean(title.replaceAllMapped(_brackets, (m) {
     final words = _clean(m[0]!).split(' ').where((w) => w.isNotEmpty);
     return words.every(_neutral.contains) ? ' ' : ' ${m[0]} ';
@@ -141,6 +154,13 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
     }
   }
   edges.sort((x, y) => x.$3.compareTo(y.$3));
+  // Each copy's links, strongest first: looking them up in all edges per copy took seconds with
+  // a hundred sources.
+  final links = [for (var i = 0; i < copies.length; i++) <(int, int)>[]];
+  for (final (a, b, w) in edges) {
+    links[a].add((b, w));
+    links[b].add((a, w));
+  }
 
   final parent = List<int>.generate(copies.length, (i) => i);
   int root(int i) => parent[i] == i ? i : parent[i] = root(parent[i]);
@@ -171,9 +191,8 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
   for (var i = 0; i < copies.length; i++) {
     if (credited[i]) continue;
     final votes = <int, (int, int)>{};
-    for (final (a, b, w) in edges) {
-      final other = a == i ? b : b == i ? a : -1;
-      if (other < 0 || !credited[other]) continue;
+    for (final (other, w) in links[i]) {
+      if (!credited[other]) continue;
       final r = root(other);
       final (bw, n) = votes[r] ?? (9, 0);
       votes[r] = (math.min(bw, w), n + 1);

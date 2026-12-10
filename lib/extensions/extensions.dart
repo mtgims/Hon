@@ -15,6 +15,7 @@ import '../sources/source.dart';
 import 'extension_source.dart';
 import 'protocol.dart';
 import '../core/l10n.dart';
+import '../core/telemetry.dart';
 
 /// With the keys pinned when it was added (empty: unsigned).
 class TrustedRepo {
@@ -309,8 +310,25 @@ class Extensions extends ChangeNotifier {
       _saveCookies.remove(id);
       unawaited(secrets.set('ext.$id.cookies', jar.isEmpty ? '' : jsonEncode(jar)));
     });
-    notifyListeners();
+    // A sign-in or out shows at once; other cookie changes at most twice a second: with a
+    // hundred sources searching, rebuilding every page that shows extensions on each response
+    // took most of the UI thread.
+    final signedIn = sources[id]?.signedIn ?? false;
+    if (_signedIn[id] != signedIn) {
+      _signedIn[id] = signedIn;
+      _cookiesChanged?.cancel();
+      _cookiesChanged = null;
+      notifyListeners();
+      return;
+    }
+    _cookiesChanged ??= Timer(const Duration(milliseconds: 500), () {
+      _cookiesChanged = null;
+      notifyListeners();
+    });
   }
+
+  Timer? _cookiesChanged;
+  final _signedIn = <String, bool>{};
 
   Future<void> flush() async {
     for (final id in [..._saveCookies.keys]) {
@@ -346,8 +364,10 @@ class Extensions extends ChangeNotifier {
   }
 
   Future<void> install(RepoEntry entry, Repo repo) async {
-    final d = await repoClient(net).download(entry);
-    await _install(d.bytes, repo: repo.url.toString());
+    await Telemetry.span('install', () async {
+      final d = await repoClient(net).download(entry);
+      await _install(d.bytes, repo: repo.url.toString());
+    }, {'src': entry.id});
   }
 
   /// `.js` or `.honx`.

@@ -342,7 +342,7 @@ class App {
     final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
     final extDir = Directory(p.join(data, 'extensions'));
     final extensions = Extensions(extDir, sec, settings, sources,
-        file: jf('extensions.json'),
+        file: JsonFile(p.join(data, 'extensions.json'), persist: persist, away: true),
         storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
     await extensions.load();
     net.authHeaders = extensions.headersFor;

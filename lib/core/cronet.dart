@@ -16,12 +16,16 @@ Transport cronetTransport() => CronetTransport();
 
 class CronetTransport implements Transport {
   static CronetEngine? _engine;
+  static int _users = 0;
   final http.Client _client;
+  bool _closed = false;
 
   // One engine per isolate: it holds the connection pool. Cookies stay with the callers.
   CronetTransport()
       : _client = CronetClient.fromCronetEngine(
-            _engine ??= CronetEngine.build(cacheMode: CacheMode.disabled, enableBrotli: true, enableHttp2: true, enableQuic: true));
+            _engine ??= CronetEngine.build(cacheMode: CacheMode.disabled, enableBrotli: true, enableHttp2: true, enableQuic: true)) {
+    _users++;
+  }
 
   @override
   Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async {
@@ -47,8 +51,22 @@ class CronetTransport implements Transport {
     return RegExp(r'net::(ERR_[A-Z_]+)').firstMatch(s)?.group(1) ?? s;
   }
 
+  /// The last one shuts the engine down. Its threads outlive the isolate otherwise: each
+  /// extension that went idle and started again left one, 339 on the owner's phone (2026-12-10).
   @override
-  void close() => _client.close();
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _client.close();
+    if (--_users > 0) return;
+    final e = _engine;
+    _engine = null;
+    try {
+      e?.close();
+    } catch (_) {
+      // Requests still running: Cronet won't shut down, and the isolate is going anyway.
+    }
+  }
 }
 
 /// The platform's own client, unless turned off in Settings › Network: Cronet on Android,

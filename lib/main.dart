@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'core/app.dart';
 import 'core/images.dart';
@@ -14,6 +15,7 @@ import 'core/l10n.dart';
 import 'core/locale.dart';
 import 'core/links.dart';
 import 'core/settings.dart' show options;
+import 'core/telemetry.dart';
 import 'ui/checkup_screen.dart';
 import 'ui/desktop.dart';
 import 'ui/extensions_screen.dart' show openLink;
@@ -36,6 +38,10 @@ Future<void> main(List<String> args) async {
     });
   }
   app = await App.create();
+  if (Telemetry.on) {
+    Telemetry.section = () => nav.current;
+    await Telemetry.start(Platform.isAndroid ? (await getExternalStorageDirectory())! : await getApplicationSupportDirectory());
+  }
   runApp(const ReaderApp());
   unawaited(app.start());
 }
@@ -400,7 +406,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
               child: UiScale(app.settings.d('theme.uiScale'), child: Actions(actions: _tapOutside, child: child!)),
             ),
             navigatorKey: _navigator,
-            navigatorObservers: [rootPopups],
+            navigatorObservers: [rootPopups, if (Telemetry.on) Telemetry.pagesFor('root')],
             home: const _SystemBars(child: Shell()),
           );
         },

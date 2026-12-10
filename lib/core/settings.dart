@@ -195,6 +195,7 @@ const options = <Opt>[
   Opt('search.panelWidth', 'Search', 'Filter panel width', SType.slider, 320.0, min: 260, max: 520, divisions: 26, ui: 'desktop'),
   Opt('search.suggest', 'Search', 'Tag suggestions while typing', SType.toggle, true,
       help: 'Sends what you type to the site'),
+  Opt('search.parallel', 'Search', 'All sources: how many search at once', SType.slider, 12.0, min: 2, max: 60, divisions: 29),
   Opt('search.history', 'Search', 'Remember recent searches', SType.toggle, true),
   Opt('search.historyMax', 'Search', 'Recent searches to keep', SType.slider, 30.0, min: 5, max: 200, divisions: 39),
   Opt('versions.show', 'Search', 'Best version of titles found on several sources', SType.toggle, true),

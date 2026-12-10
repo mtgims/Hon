@@ -231,6 +231,40 @@ void main() {
     await t.pump(const Duration(minutes: 3));
   });
 
+  testWidgets('a repo of hundreds builds only the rows on screen, and scrolls to the last', (t) async {
+    await start(t, const Size(390, 844), layout: 'touch', style: 'material');
+    late String url;
+    await t.runAsync(() async {
+      final repo = Directory('${app.extensions.dir.path}/../big')..createSync(recursive: true);
+      File('${repo.path}/index.json').writeAsStringSync(jsonEncode({
+        'name': 'Big repo',
+        'extensions': [
+          for (var i = 0; i < 200; i++) {'id': 'site$i', 'name': 'Site $i', 'version': '1.0.0', 'url': 'site$i.js', 'languages': ['en']}
+        ],
+      }));
+      url = (await app.extensions.preview(repo.uri.toString())).url.toString();
+    });
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    Navigator.of(t.element(find.byType(Scaffold).first)).push(MaterialPageRoute<void>(builder: (_) => RepoPage(url)));
+    for (var i = 0; i < 200 && find.text('Site 0').evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump();
+    }
+    await t.pumpAndSettle();
+    expect(find.text('Site 0'), findsOneWidget);
+    expect(find.byType(ExtensionIcon).evaluate().length, lessThan(40));
+    final mid = t.view.physicalSize.center(Offset.zero) / t.view.devicePixelRatio;
+    for (var i = 0; i < 300 && find.text('Site 199').evaluate().isEmpty; i++) {
+      await t.dragFrom(mid, const Offset(0, -400));
+      await t.pump();
+    }
+    expect(find.text('Site 199'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(minutes: 3));
+  });
+
   test('a repo is named by where it lives, not its whole address', () {
     expect(repoPlace('https://raw.githubusercontent.com/someone/exts/main/site/index.json'), 'github.com/someone/exts');
     expect(repoPlace('https://gitlab.com/someone/exts/-/raw/main/index.json'), 'gitlab.com/someone/exts');

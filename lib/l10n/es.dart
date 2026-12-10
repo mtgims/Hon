@@ -1159,6 +1159,7 @@ const es419 = <String, Object>{
   'Sends what you type to the site': 'Envía lo que escribes al sitio',
   'Remember recent searches': 'Recordar búsquedas recientes',
   'Recent searches to keep': 'Búsquedas recientes a conservar',
+  'All sources: how many search at once': 'Todas las fuentes: cuántas buscan a la vez',
   'Apply while browsing': 'Aplicar al explorar',
   'Apply to favorites': 'Aplicar a favoritos',
   'Apply to my library': 'Aplicar a mi biblioteca',

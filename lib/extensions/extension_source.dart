@@ -9,6 +9,7 @@ import '../core/unscramble.dart';
 import '../sources/source.dart';
 import 'protocol.dart';
 import '../core/l10n.dart';
+import '../core/telemetry.dart';
 
 /// See docs/EXTENSIONS.md.
 class ExtensionSource extends Source {
@@ -81,7 +82,7 @@ class ExtensionSource extends Source {
 
   Future<Object?> _call(String method, [List<Object?> args = const []]) async {
     try {
-      return await ext.call(method, args);
+      return await Telemetry.span('ext.$method', () => ext.call(method, args), {'src': id});
     } on ExtensionException catch (e) {
       throw SourceException(e.message, code: e.code, source: id);
     }
@@ -107,7 +108,7 @@ class ExtensionSource extends Source {
 
   ResultPage _page(Object? raw, [SearchQuery? q, bool favorites = false]) {
     if (raw is! Map || raw['items'] is! List) throw SourceException(tr('{site} returned a broken result page', {'site': name}));
-    final items = [for (final i in raw['items'] as List) _gallery(i, favorite: favorites)];
+    final items = Telemetry.time('results', () => [for (final i in raw['items'] as List) _gallery(i, favorite: favorites)], () => {'src': id, 'n': (raw['items'] as List).length});
     final next = raw['next'];
     return ResultPage(q == null ? items : [for (final g in items) if (inPageRange(g, q)) g],
         next: next == null ? null : jsonEncode(next), total: (raw['total'] as num?)?.toInt());

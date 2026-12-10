@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+import 'telemetry.dart';
 
 /// Debounced, atomic writes (temp file + rename).
 class JsonFile {
@@ -9,7 +12,11 @@ class JsonFile {
   Object? Function()? _pending;
   Future<void> _writing = Future.value();
   final bool persist;
-  JsonFile(String path, {this.persist = true}) : file = File(path);
+
+  /// Encoded on another isolate: for big files saved often (extensions.json with every icon, saved
+  /// after each install of "Install all"). Its data must be plain JSON values.
+  final bool away;
+  JsonFile(String path, {this.persist = true, this.away = false}) : file = File(path);
 
   Future<dynamic> read() async {
     try {
@@ -38,8 +45,13 @@ class JsonFile {
     return _writing = _writing.catchError((_) {}).then((_) async {
       await file.parent.create(recursive: true);
       final tmp = File('${file.path}.tmp');
-      await tmp.writeAsString(jsonEncode(p()), flush: true);
+      final data = p();
+      final name = file.uri.pathSegments.last;
+      final bytes = away ? await Telemetry.span('encode', () => _encodeAway(data), {'src': name}) : Telemetry.time('encode', () => utf8.encode(jsonEncode(data)), () => {'src': name});
+      await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(file.path);
     });
   }
 }
+
+Future<Uint8List> _encodeAway(Object? data) => Isolate.run(() => utf8.encode(jsonEncode(data)));

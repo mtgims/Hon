@@ -46,6 +46,19 @@ and the files it exports and imports (settings, rules, backups).
 
 - Searching all sources shows “Best versions”: for titles several sources have (matched by their alternative titles too, read from the first results' series pages), the copy with the most chapters in your languages (or the most recently updated), with its chapter count, gaps, page size and last update, and the other copies one tap away. A title's row is there from the first answer, with a small icon per source that turns solid as its copy loads (the best one ringed); it names the best copy once two sources have answered, and copies from slower sites join when they arrive, and series pages loaded in the last 10 minutes aren't asked for again. Copies in your languages rank first; chapters split in parts (12.1, 12.2) count once. Novels, doujinshi, colored or book editions, and titles with the same name by other authors stay apart. Hon loads one page of each copy (from the latest chapter, kept for reading) to compare sharpness and to mark copies whose pages don't load or load slowly. “Not the same title” (long-press or right-click a copy) keeps wrongly matched copies apart. Settings › Search sets how many titles to compare, how many results per source to open, what “best” means (most chapters, most recently updated, sharpest pages), page comparison on or off, and sources to prefer or rank last.
 - Moving a library title to another source: “Compare sources” in a title's menu lists every copy, best first, with “Move here”; “Better sources” for titles selected in the library checks them one by one (searching the alternative title too where the main one finds nothing) and offers to move those with a better copy elsewhere. Categories, date added, reading progress (matched by chapter number), chapter filter and reading mode go along; downloads stay in Downloads; Undo puts it back.
+- Settings › Search › “All sources: how many search at once” (12 unless changed): searching all sources starts that many at a time instead of every source together.
+
+### Fixed
+
+- Searching all sources no longer stutters with many sources installed, and each source answers sooner: Best versions doesn't recount every copy's chapters on each update, and cookies sites set while searching no longer redraw every page.
+- A repo's extension list (Extensions › a repo) scrolls smoothly with hundreds of extensions.
+- On Android, Hon no longer piles up network threads and memory over time: each extension that went idle and started again had left its network engine behind.
+- “Install all” in a repo no longer stops, with its buttons greyed out, when one extension fails in an unexpected way; it says why and goes on with the rest.
+- Installing many extensions at once no longer stutters while saving the list.
+
+### Internal
+
+- Hon Test (`tool/test_apk.sh`) records where it lags, on the phone only (`lib/core/telemetry.dart`; `tool/telemetry.sh` pulls and summarises it), and can be CPU-profiled with its Dart functions named (`tool/profile_phone.sh`).
 
 ## [1.1.0] - 2026-12-10
 

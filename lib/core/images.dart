@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:avif/avif.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'telemetry.dart';
 
 // Flutter on Linux and Windows has no AVIF decoder (some sites serve nothing else). Buffers
 // made by [imageBuffer] remember AVIF bytes, and [HonBinding] decodes those with libavif.
@@ -25,7 +26,7 @@ Future<ui.Codec> decodeImageBuffer(ui.ImmutableBuffer buffer, {ui.TargetImageSiz
 }
 
 Future<ui.Codec> avifCodec(Uint8List bytes, {ui.TargetImageSizeCallback? getTargetSize}) async {
-  final image = await Isolate.run(() => _decode(bytes));
+  final image = await Telemetry.span('avif', () => Isolate.run(() => _decode(bytes)), {'kb': bytes.length >> 10});
   final pixels = await ui.ImmutableBuffer.fromUint8List(image.pixels);
   final descriptor =
       ui.ImageDescriptor.raw(pixels, width: image.width, height: image.height, pixelFormat: ui.PixelFormat.rgba8888);
