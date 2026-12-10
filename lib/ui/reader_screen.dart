@@ -517,8 +517,18 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
         _fullscreen();
       case 'close':
         Navigator.maybePop(context);
+      case 'zoomIn' || 'zoomOut' || 'zoomReset':
+        final k = switch (a) { 'zoomIn' => 1.25, 'zoomOut' => 1 / 1.25, _ => 0.0 };
+        if (webtoon) {
+          _zoomTo(k == 0 ? 1 : wz * k, Offset(viewW / 2, viewH / 2));
+        } else {
+          _pageZoom.page?.zoomBy(k);
+        }
     }
   }
+
+  /// The zoom view of the page on screen, for the zoom keys.
+  final _pageZoom = _ZoomTarget();
 
   Future<void> _fullscreen() async {
     final on = !await AppWindow.isFullscreen();
@@ -701,7 +711,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     );
   }
 
-  Widget _spread(List<int> s) {
+  Widget _spread(List<int> s, {bool active = false}) {
     final fit = app.settings.s('reader.fit');
     final groups = <List<int>>[];
     for (final i in s) {
@@ -737,6 +747,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
       ]);
     }
     return _Zoom(
+      active: active ? _pageZoom : null,
       level: app.settings.d('reader.doubleTapZoom'),
       wheel: ctrl || app.settings.s('reader.wheel') == 'zoom',
       onZoom: (z) => zoomed == z ? null : setState(() => zoomed = z),
@@ -854,7 +865,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
           : null,
       itemCount: spreads.length,
       onPageChanged: (i) => _setPage(spreads[i].first),
-      itemBuilder: (_, i) => _spread(spreads[i]),
+      itemBuilder: (_, i) => _spread(spreads[i], active: i == _spreadOf(page)),
     );
     // A swipe takes over from a tap's slide.
     return NotificationListener<ScrollStartNotification>(
@@ -1343,7 +1354,13 @@ class _PageImageState extends State<_PageImage> {
 /// How long a tap waits to become a double-tap.
 const doubleTapWindow = Duration(milliseconds: 260);
 
+/// Which page's zoom view the zoom keys move: the one on screen.
+class _ZoomTarget {
+  _ZoomState? page;
+}
+
 class _Zoom extends StatefulWidget {
+  final _ZoomTarget? active;
   final Widget child;
   final double level;
   final bool wheel;
@@ -1352,7 +1369,7 @@ class _Zoom extends StatefulWidget {
   final bool Function(Offset)? fast; // where a double click zooms, given a global position
   final bool wait; // hold taps there until they can't become one
   final Size? content; // a page bigger than the screen, moved by the zoom view; null: the screen
-  const _Zoom({this.fast, this.wait = false, this.content, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
+  const _Zoom({this.active, this.fast, this.wait = false, this.content, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
   @override
   State<_Zoom> createState() => _ZoomState();
 }
@@ -1376,9 +1393,21 @@ class _ZoomState extends State<_Zoom> {
 
   @override
   void dispose() {
+    if (widget.active?.page == this) widget.active!.page = null;
     pending?.cancel();
     t.dispose();
     super.dispose();
+  }
+
+  /// Zooms by [k] around the middle of the screen, kept inside the page; 0 goes back to the fit.
+  void zoomBy(double k) {
+    final view = context.size ?? Size.zero, c = widget.content ?? view, mid = view.center(Offset.zero);
+    final s = t.value.getMaxScaleOnAxis(), n = k == 0 ? 1.0 : (s * k).clamp(1.0, 8.0);
+    final p = t.toScene(mid);
+    t.value = Matrix4.identity()
+      ..translateByDouble((mid.dx - p.dx * n).clamp(math.min(0.0, view.width - c.width * n), 0.0),
+          (mid.dy - p.dy * n).clamp(math.min(0.0, view.height - c.height * n), 0.0), 0, 1)
+      ..scaleByDouble(n, n, n, 1);
   }
 
   DateTime lastTap = DateTime(0);
@@ -1422,7 +1451,12 @@ class _ZoomState extends State<_Zoom> {
   }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
+  Widget build(BuildContext context) {
+    if (widget.active != null) widget.active!.page = this;
+    return _gestures();
+  }
+
+  Widget _gestures() => GestureDetector(
         // The reader's page area speaks for it.
         excludeFromSemantics: true,
         behavior: HitTestBehavior.opaque,

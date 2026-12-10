@@ -696,6 +696,42 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('Ctrl + =, Ctrl + - and Ctrl + 0 zoom the page, in pages and in continuous scroll', (t) async {
+    await start(t, size: const Size(1600, 900));
+    app.settings
+      ..set('ui.layout', 'desktop')
+      ..set('reader.mode', 'ltr');
+    Future<void> keys(LogicalKeyboardKey k, [int times = 1]) async {
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      for (var i = 0; i < times; i++) {
+        await t.sendKeyEvent(k);
+      }
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle(t);
+    }
+
+    await t.pumpWidget(MaterialApp(
+        home: ReaderScreen(Gallery(source: 'none', id: 'keys', title: 'Keys', pages: 6),
+            pages: [for (var i = 0; i < 6; i++) FilePage(File('/nonexistent/$i.png'))])));
+    await settle(t);
+    double scale() => t.widget<InteractiveViewer>(find.byType(InteractiveViewer).hitTestable().first).transformationController!.value.getMaxScaleOnAxis();
+    await keys(LogicalKeyboardKey.equal, 2);
+    expect(scale(), closeTo(1.5625, .01));
+    await keys(LogicalKeyboardKey.minus);
+    expect(scale(), closeTo(1.25, .01));
+    await keys(LogicalKeyboardKey.digit0);
+    expect(scale(), closeTo(1, .01));
+
+    app.settings.set('reader.mode', 'webtoon');
+    await settle(t);
+    double width() => t.getSize(find.byKey(const ValueKey('0-0'))).width;
+    await keys(LogicalKeyboardKey.minus, 3);
+    expect(width(), closeTo(1600 / math.pow(1.25, 3), 4));
+    await keys(LogicalKeyboardKey.digit0);
+    expect(width(), closeTo(1600, 1));
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('continuous: pinch keeps the place, double-tap resets, mode change keeps the page', (t) async {
     await start(t);
     app.settings
