@@ -11,6 +11,7 @@ import '../core/l10n.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/protocol.dart' show siteOf;
 import '../sources/source.dart';
+import 'best_versions.dart';
 import 'blacklist_screen.dart';
 import 'desktop.dart';
 import 'extension_look.dart';
@@ -554,6 +555,14 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
             child: ListView(
               padding: withBarRoom(context, EdgeInsets.symmetric(vertical: edge)),
               children: [
+                if (app.settings.b('versions.show') && sources.length > 1)
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: edge),
+                    child: BestVersions({
+                      for (final s in sources)
+                        if (results[s.id] case (items: final l, error: null)) s.id: [for (final g in l) if (!_hidden(g)) g],
+                    }),
+                  ),
                 for (final s in sources)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 20),

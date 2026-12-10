@@ -1246,6 +1246,21 @@ const es419 = <String, Object>{
   '{n} licenses': ['1 licencia', '{n} licencias'],
   '{n} packages': ['1 paquete', '{n} paquetes'],
   '{site} favorites': 'Favoritos de {site}',
+  'Best version of titles found on several sources': 'Mejor versión de los títulos que están en varias fuentes',
+  'Titles to compare': 'Títulos a comparar',
+  'Best version': 'Mejor versión',
+  'Most chapters': 'La que tiene más capítulos',
+  'Most recently updated': 'La actualizada más recientemente',
+  'Preferred sources': 'Fuentes preferidas',
+  'Sources to rank last': 'Fuentes para poner al final',
+  'Best versions': 'Mejores versiones',
+  'Comparing {n} sources…': 'Comparando {n} fuentes…',
+  'Couldn\'t compare': 'No se pudo comparar',
+  '{n} other sources': ['1 fuente más', '{n} fuentes más'],
+  'up to {n}': 'hasta el {n}',
+  'no gaps': 'sin huecos',
+  '{n} missing': ['falta 1', 'faltan {n}'],
+  'updated {when}': 'actualizada {when}',
 };
 
 /// Spain: Latin American Spanish with Spain's words, then [_esES] where that isn't enough.

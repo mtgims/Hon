@@ -18,6 +18,7 @@ import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
+import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
@@ -27,6 +28,7 @@ import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/library_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/browse.dart';
+import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
@@ -78,6 +80,24 @@ class Site extends Source {
   Uri webUrl(Gallery g) => Uri.parse('https://example.org/${g.id}');
   @override
   Gallery? parseLink(String text) => null;
+}
+
+/// The same series as [Site] with fewer chapters, for the all-sources search's best versions.
+class OtherSite extends Site {
+  @override
+  String get id => 'other';
+  @override
+  String get name => 'Another site';
+  static final copy = Gallery(
+      source: 'other',
+      id: 's',
+      title: Site.series.title,
+      kind: 'series',
+      chapters: [for (final c in Site.series.chapters.take(8)) Chapter(id: c.id, title: c.title, number: c.number, pages: c.pages, posted: c.posted)]);
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor}) async => ResultPage([copy]);
+  @override
+  Future<Gallery> detail(Gallery g) async => copy;
 }
 
 /// [scale] is Settings › Appearance › App size.
@@ -435,6 +455,18 @@ Future<void> tour(Audit a) async {
   await a.check('Source page');
   await a.menusHere();
   nav.keys['home']!.currentState!.pop();
+  await settle(t);
+
+  app.sources['other'] = OtherSite();
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(
+      builder: (_) => SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'series')))));
+  await settle(t, 6);
+  await a.check('All sources search');
+  await t.tap(find.text('+1').hitTestable().first);
+  await settle(t, 2);
+  await a.check('All sources search › other sources');
+  nav.keys['home']!.currentState!.pop();
+  app.sources.remove('other');
   await settle(t);
 
   nav.go('library');
