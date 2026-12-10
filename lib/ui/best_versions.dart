@@ -20,6 +20,24 @@ import 'gallery_card.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
+/// Series pages and sample pages loaded in the last few minutes, per app: searching again, or
+/// comparing a title just seen in a search, needs no new requests.
+final _recent = Expando<Map<String, (DateTime, Object)>>();
+const _keepFor = Duration(minutes: 10);
+
+T? _remembered<T>(String key) {
+  final m = _recent[app];
+  final e = m?[key];
+  if (e == null || DateTime.now().difference(e.$1) > _keepFor || e.$2 is! T) return null;
+  return e.$2 as T;
+}
+
+void _remember(String key, Object value) {
+  final m = _recent[app] ??= {};
+  m.removeWhere((_, e) => DateTime.now().difference(e.$1) > _keepFor);
+  m[key] = (DateTime.now(), value);
+}
+
 /// Fetches copies' series pages and, when page quality is compared, a sample page; once each.
 class CopyLoader extends ChangeNotifier {
   /// Each copy's series page, or null when it couldn't be fetched.
@@ -35,10 +53,14 @@ class CopyLoader extends ChangeNotifier {
         final src = app.sources[g.source];
         Gallery? d = src == null ? null : g;
         if (src != null && g.isSeries && (fresh || g.chapters.isEmpty)) {
-          try {
-            d = await fetchSeries(src, g);
-          } catch (_) {
-            d = null;
+          d = fresh ? null : _remembered<Gallery>('series ${g.key}');
+          if (d == null) {
+            try {
+              d = await fetchSeries(src, g);
+              _remember('series ${g.key}', d);
+            } catch (_) {
+              d = null;
+            }
           }
         }
         fetched[g.key] = d;
@@ -52,7 +74,8 @@ class CopyLoader extends ChangeNotifier {
   Future<void> _probe(Gallery d) => _probes[d.key] ??= () async {
         final src = app.sources[d.source];
         if (src == null) return;
-        probed[d.key] = await probePages(src, d);
+        final p = probed[d.key] = _remembered<PageProbe>('probe ${d.key}') ?? await probePages(src, d);
+        _remember('probe ${d.key}', p);
         _changed();
       }();
 
@@ -74,17 +97,21 @@ class CopyLoader extends ChangeNotifier {
     return (d, versionStats(d, app.settings.chapterFilterFor(d.key), probe: quality ? probed[g.key] : null, languages: myLanguages()));
   }
 
-  /// Best first, and the copies that couldn't be compared; null while any is loading.
-  ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed})? compare(VersionGroup gr) {
-    final known = [for (final g in gr.copies) copy(g)];
-    if (known.contains(null)) return null;
+  /// Best first, the copies that couldn't be compared, and those still loading. Null until all
+  /// are in or, with [partial], until two are: a slow source shouldn't hold up the rest.
+  ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed, List<Gallery> waiting})? compare(VersionGroup gr, {bool partial = false}) {
+    final all = [for (final g in gr.copies) (g, copy(g))];
+    final waiting = [for (final (g, k) in all) if (k == null) g];
+    final known = [for (final (_, k) in all) ?k];
+    if (waiting.isNotEmpty && (!partial || known.length < 2)) return null;
     final s = app.settings;
     final ranking = VersionRanking(
         by: s.s('versions.rank'), prefer: sourceList(s.s('versions.prefer')), avoid: sourceList(s.s('versions.avoid')), languages: myLanguages(chapters: true));
     return (
-      ranked: rankVersions([for (final k in known) if (k!.$2 case final st?) (k.$1, st)], ranking,
+      ranked: rankVersions([for (final k in known) if (k.$2 case final st?) (k.$1, st)], ranking,
           nameOf: (id) => app.sources[id]?.name ?? id, languagesOf: (id) => app.sources[id]?.languages ?? const []),
-      failed: [for (final k in known) if (k!.$2 == null) k.$1],
+      failed: [for (final k in known) if (k.$2 == null) k.$1],
+      waiting: waiting,
     );
   }
 
@@ -129,17 +156,15 @@ bool _shown(Gallery g) => app.settings.verdict(g, 'browse').action != BlAction.h
 /// [g] (its series page) searched on every other source by its title, and on those where that
 /// found nothing like it, by its alternative title: source id → results, the first few as series
 /// pages, hidden ones left out.
-Future<Map<String, List<Gallery>>> searchOthers(Gallery g, CopyLoader loader) async {
+/// [each] gets each source's results as they come.
+Future<Map<String, List<Gallery>>> searchOthers(Gallery g, CopyLoader loader, {void Function(String source, List<Gallery> results)? each}) async {
   final depth = app.settings.d('versions.depth').round(), keys = titleKeys(g);
   final alt = g.titleAlt.split(RegExp(r'\s*[;|\n]\s*')).where((t) => titleKey(t) != titleKey(g.title) && RegExp(r'^[\x20-\x7E]{3,}$').hasMatch(t)).firstOrNull;
   Future<List<Gallery>> one(Source s, String text) async {
     final r = await s.search(SearchQuery(text: text));
-    final out = <Gallery>[];
-    for (final (i, x) in r.items.where(_shown).indexed) {
-      final d = i < depth ? await loader.fetch(x) ?? x : x;
-      if (_shown(d)) out.add(d);
-    }
-    return out;
+    final items = r.items.where(_shown).toList();
+    final opened = await Future.wait([for (final x in items.take(depth)) loader.fetch(x).then((d) => d ?? x)]);
+    return [...opened, ...items.skip(depth)].where(_shown).toList();
   }
 
   final out = <String, List<Gallery>>{};
@@ -152,6 +177,7 @@ Future<Map<String, List<Gallery>>> searchOthers(Gallery g, CopyLoader loader) as
             list = [...list, ...await one(s, alt).catchError((Object _) => <Gallery>[])];
           }
           out[s.id] = list;
+          each?.call(s.id, list);
         }(),
   ]);
   return out;
@@ -236,15 +262,17 @@ class _BestVersionsState extends State<BestVersions> {
   }
 
   Widget _group(BuildContext context, VersionGroup gr) {
-    final cmp = loader.compare(gr);
+    final cmp = loader.compare(gr, partial: true);
     if (cmp == null) return _Comparing(gr);
     final best = cmp.ranked.firstOrNull;
-    final others = [
-      for (final r in cmp.ranked.skip(1)) (r.$1, versionLine(r.$2)),
-      for (final g in cmp.failed) (g, tr('Couldn\'t compare')),
+    final others = <(Gallery, Widget)>[
+      for (final r in cmp.ranked.skip(1)) (r.$1, SourceLine(r.$1.source, versionLine(r.$2))),
+      for (final g in cmp.failed) (g, SourceLine(g.source, tr('Couldn\'t compare'))),
+      for (final g in cmp.waiting) (g, _Waiting(tr('Loading…'))),
     ];
     final expanded = open.contains(gr.key);
     final head = best?.$1 ?? gr.copies.first;
+    final waiting = cmp.waiting.length;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       CopyRow(
         gallery: head,
@@ -253,16 +281,20 @@ class _BestVersionsState extends State<BestVersions> {
         trailing: others.isEmpty
             ? null
             : Tooltip(
-                message: plural(others.length, '1 other source', '{n} other sources'),
+                message: [
+                  plural(others.length, '1 other source', '{n} other sources'),
+                  if (waiting > 0) plural(waiting, '1 still loading', '{n} still loading'),
+                ].join(' · '),
                 child: TextButton.icon(
                   onPressed: () => setState(() => expanded ? open.remove(gr.key) : open.add(gr.key)),
-                  icon: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+                  icon: waiting > 0 ? const Spinner(size: 14) : Icon(expanded ? Icons.expand_less : Icons.expand_more),
                   label: Text('+${others.length}'),
                 ),
               ),
       ),
       if (expanded)
-        for (final (g, line) in others) CopyRow(gallery: g, cover: false, line: SourceLine(g.source, line), menu: () => _menu(context, g, gr)),
+        for (final (g, line) in others)
+          CopyRow(gallery: g, cover: false, line: line, menu: cmp.waiting.contains(g) ? null : () => _menu(context, g, gr)),
     ]);
   }
 }
@@ -310,14 +342,20 @@ class VersionsScreen extends StatefulWidget {
 class _VersionsScreenState extends State<VersionsScreen> {
   final loader = CopyLoader();
   Map<String, List<Gallery>>? results;
+  bool searching = true;
   late final Gallery current = widget.gallery;
 
   @override
   void initState() {
     super.initState();
     loader.addListener(() => setState(() {}));
-    loader.fetch(current, fresh: true).then((d) => searchOthers(d ?? current, loader)).then((r) {
-      if (mounted) setState(() => results = r);
+    loader.fetch(current, fresh: true).then((d) {
+      if (mounted) setState(() => results = {});
+      return searchOthers(d ?? current, loader, each: (id, l) {
+        if (mounted) setState(() => results = {...?results, id: l});
+      });
+    }).then((r) {
+      if (mounted) setState(() => searching = false);
     });
   }
 
@@ -338,10 +376,12 @@ class _VersionsScreenState extends State<VersionsScreen> {
     final r = results;
     final gr = r == null ? null : groupWith(loader.fetched[current.key] ?? current, r);
     if (gr != null) loader.load(gr, fresh: current.key);
-    final cmp = gr == null ? null : loader.compare(gr);
+    final cmp = gr == null ? null : loader.compare(gr, partial: true);
     final Widget body;
-    if (r == null) {
-      body = _Waiting(tr('Searching {n} sources…', {'n': app.sources.length - 1}));
+    final left = app.sources.length - 1 - (r?.length ?? 0);
+    final searchingRow = _Waiting(tr('Searching {n} sources…', {'n': left}));
+    if (r == null || (gr == null && searching)) {
+      body = searchingRow;
     } else if (gr == null) {
       body = EmptyState(Icons.search_off, tr('No other source has it'));
     } else if (cmp == null) {
@@ -359,6 +399,8 @@ class _VersionsScreenState extends State<VersionsScreen> {
                 : TextButton(onPressed: () => _move(mine, g), child: Text(tr('Move here'))),
           ),
         for (final g in cmp.failed) CopyRow(gallery: g, line: SourceLine(g.source, tr('Couldn\'t compare'))),
+        for (final g in cmp.waiting) CopyRow(gallery: g, line: _Waiting(tr('Loading…'))),
+        if (searching && left > 0) ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: searchingRow)),
       ]);
     }
     final desk = isDesktop(context);

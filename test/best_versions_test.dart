@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +32,17 @@ Gallery series(String source, String title, {String alt = '', List<double> numbe
 List<double> upTo(int n, {Set<int> skip = const {}}) => [for (var i = 1; i <= n; i++) if (!skip.contains(i)) i.toDouble()];
 
 /// Search results without chapters; the series page has them.
+/// Answers series pages once [gate] opens.
+class SlowSource extends SeriesSource {
+  final gate = Completer<void>();
+  SlowSource(super.id, super.name, super.full);
+  @override
+  Future<Gallery> detail(Gallery g) async {
+    await gate.future;
+    return super.detail(g);
+  }
+}
+
 class SeriesSource extends Source {
   final String _id, _name;
   final List<Gallery> full;
@@ -347,6 +359,39 @@ void main() {
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
     await t.pumpAndSettle();
     expect(find.text('Best versions'), findsNothing);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a slow source doesn\'t hold up the rest: its copy joins when it comes; a second search asks no source again', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.set('versions.quality', false);
+    final a = app.sources['a'] = SeriesSource('a', 'Alpha', [series('a', 'Solo Leveling', numbers: upTo(80))]);
+    final b = app.sources['b'] = SeriesSource('b', 'Beta', [series('b', 'Solo Leveling', numbers: upTo(120))]);
+    final slow = app.sources['c'] = SlowSource('c', 'Gamma', [series('c', 'Solo Leveling', numbers: upTo(200))]);
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.textContaining('Beta · 120 chapters', findRichText: true), findsOneWidget, reason: 'shown before Gamma answers');
+    expect(find.byTooltip('2 other sources · 1 still loading'), findsOneWidget);
+    await t.tap(find.text('+2'));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('Loading…'), findsOneWidget);
+
+    slow.gate.complete();
+    await t.pumpAndSettle();
+    expect(find.textContaining('Gamma · 200 chapters', findRichText: true), findsOneWidget, reason: 'now the best');
+    expect(find.text('Loading…'), findsNothing);
+    expect(find.byTooltip('2 other sources'), findsOneWidget);
+
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Gamma · 200 chapters', findRichText: true), findsOneWidget);
+    expect((a.details.length, b.details.length, slow.details.length), (1, 1, 1), reason: 'series pages from minutes ago are reused');
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
