@@ -20,7 +20,6 @@
   <a href="#screenshots">Screenshots</a> ·
   <a href="#usage">Usage</a> ·
   <a href="#privacy">Privacy</a> ·
-  <a href="#building-from-source">Building</a> ·
   <a href="#contributing">Contributing</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
@@ -234,21 +233,6 @@ Without extensions, the only address Hon contacts is the update address in Setti
 - Settings exports exclude logins and proxy passwords.
 - The update check downloads `update.json` and nothing else; turn it off in Settings › Hon updates.
 - Nothing is collected or sent anywhere else.
-
-## Building from source
-
-Requires Flutter 3.50 or later, and JDK 21 for Android.
-
-```sh
-flutter pub get
-flutter run -d linux                            # or a device id
-flutter build linux --release
-flutter build apk --release --split-per-abi
-```
-
-Release builds are signed with the key described by the `key.properties` file at `$HON_KEY_PROPERTIES`, or `~/.config/hon/key.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without one, they fall back to the debug key.
-
-To produce the files for a release, use `tool/build_release.sh`. It builds from a clean copy of a commit, refuses debug-signed APKs and versions without a changelog entry, and writes everything to `dist/<version>/` with release notes and checksums.
 
 ## Contributing
 
