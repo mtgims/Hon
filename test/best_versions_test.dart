@@ -32,6 +32,8 @@ Gallery series(String source, String title, {String alt = '', List<double> numbe
 List<double> upTo(int n, {Set<int> skip = const {}}) => [for (var i = 1; i <= n; i++) if (!skip.contains(i)) i.toDouble()];
 
 /// Search results without chapters; the series page has them.
+Finder _strip(String label) => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == label);
+
 /// Answers series pages once [gate] opens.
 class SlowSource extends SeriesSource {
   final gate = Completer<void>();
@@ -375,6 +377,7 @@ void main() {
     }
     expect(find.textContaining('Beta · 120 chapters', findRichText: true), findsOneWidget, reason: 'shown before Gamma answers');
     expect(find.byTooltip('2 other sources · 1 still loading'), findsOneWidget);
+    expect(_strip('Sources in: 2 of 3'), findsOneWidget);
     await t.tap(find.text('+2'));
     for (var i = 0; i < 10; i++) {
       await t.pump(const Duration(milliseconds: 100));
@@ -386,12 +389,40 @@ void main() {
     expect(find.textContaining('Gamma · 200 chapters', findRichText: true), findsOneWidget, reason: 'now the best');
     expect(find.text('Loading…'), findsNothing);
     expect(find.byTooltip('2 other sources'), findsOneWidget);
+    expect(_strip('Sources in: 3 of 3'), findsOneWidget);
 
     await t.pumpWidget(const SizedBox());
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
     await t.pumpAndSettle();
     expect(find.textContaining('Gamma · 200 chapters', findRichText: true), findsOneWidget);
     expect((a.details.length, b.details.length, slow.details.length), (1, 1, 1), reason: 'series pages from minutes ago are reused');
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a title\'s row is there before any of its copies has loaded', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.set('versions.quality', false);
+    final slow = [
+      for (final (id, n) in [('a', 80), ('b', 120)]) SlowSource(id, id.toUpperCase(), [series(id, 'Solo Leveling', numbers: upTo(n))]),
+    ];
+    for (final s in slow) {
+      app.sources[s.id] = s;
+    }
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.descendant(of: find.byType(CopyRow), matching: find.text('Solo Leveling')), findsOneWidget);
+    expect(find.text('Comparing…'), findsOneWidget);
+    expect(_strip('Sources in: 0 of 2'), findsOneWidget);
+    for (final s in slow) {
+      s.gate.complete();
+    }
+    await t.pumpAndSettle();
+    expect(find.textContaining('B · 120 chapters', findRichText: true), findsOneWidget);
+    expect(find.text('Comparing…'), findsNothing);
+    expect(_strip('Sources in: 2 of 2'), findsOneWidget);
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });

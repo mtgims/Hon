@@ -262,21 +262,34 @@ class _BestVersionsState extends State<BestVersions> {
   }
 
   Widget _group(BuildContext context, VersionGroup gr) {
+    // The row is there from the first answer; what's known fills it in, so nothing below moves.
     final cmp = loader.compare(gr, partial: true);
-    if (cmp == null) return _Comparing(gr);
-    final best = cmp.ranked.firstOrNull;
-    final others = <(Gallery, Widget)>[
-      for (final r in cmp.ranked.skip(1)) (r.$1, SourceLine(r.$1.source, versionLine(r.$2))),
-      for (final g in cmp.failed) (g, SourceLine(g.source, tr('Couldn\'t compare'))),
-      for (final g in cmp.waiting) (g, _Waiting(tr('Loading…'))),
-    ];
-    final expanded = open.contains(gr.key);
+    final best = cmp?.ranked.firstOrNull;
     final head = best?.$1 ?? gr.copies.first;
-    final waiting = cmp.waiting.length;
+    final List<(Gallery, Widget)> others = cmp == null
+        ? [for (final g in gr.copies.skip(1)) (g, _Waiting(tr('Loading…')))]
+        : [
+            for (final r in cmp.ranked.skip(1)) (r.$1, SourceLine(r.$1.source, versionLine(r.$2))),
+            for (final g in cmp.failed) (g, SourceLine(g.source, tr('Couldn\'t compare'))),
+            for (final g in cmp.waiting) (g, _Waiting(tr('Loading…'))),
+          ];
+    final waiting = cmp?.waiting.length ?? gr.copies.length;
+    final expanded = open.contains(gr.key);
+    final Widget summary = cmp == null
+        ? Text(tr('Comparing…'), key: const ValueKey(''), style: RowText.help(context))
+        : SourceLine(head.source, best == null ? tr('Couldn\'t compare') : versionLine(best.$2), key: ValueKey('${head.key} ${best?.$2.chapters}'));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       CopyRow(
         gallery: head,
-        line: SourceLine(head.source, best == null ? tr('Couldn\'t compare') : versionLine(best.$2)),
+        line: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          AnimatedSwitcher(
+            duration: Motion.of(Motion.medium),
+            layoutBuilder: (current, previous) => Stack(alignment: Alignment.topLeft, children: [...previous, ?current]),
+            child: summary,
+          ),
+          const SizedBox(height: 4),
+          SourceStrip(gr.copies, loaded: (g) => loader.copy(g)?.$2 != null, best: best?.$1.key),
+        ]),
         menu: () => _menu(context, head, gr),
         trailing: others.isEmpty
             ? null
@@ -294,8 +307,57 @@ class _BestVersionsState extends State<BestVersions> {
       ),
       if (expanded)
         for (final (g, line) in others)
-          CopyRow(gallery: g, cover: false, line: line, menu: cmp.waiting.contains(g) ? null : () => _menu(context, g, gr)),
+          CopyRow(gallery: g, cover: false, line: line, menu: cmp == null || cmp.waiting.contains(g) ? null : () => _menu(context, g, gr)),
     ]);
+  }
+}
+
+/// One small icon per copy's source, in search order: faint while it loads, solid once it's in,
+/// ringed for the best. As many as fit, then "+n".
+class SourceStrip extends StatelessWidget {
+  final List<Gallery> copies;
+  final bool Function(Gallery) loaded;
+  final String? best;
+  const SourceStrip(this.copies, {super.key, required this.loaded, this.best});
+
+  static const _icon = 16.0, _slot = 22.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Theme.of(context).colorScheme;
+    final done = copies.where(loaded).length;
+    return Semantics(
+      label: tr('Sources in: {n} of {m}', {'n': done, 'm': copies.length}),
+      excludeSemantics: true,
+      child: SizedBox(
+        height: _slot,
+        child: LayoutBuilder(builder: (context, c) {
+          final fit = math.max(1, (c.maxWidth / _slot).floor());
+          final shown = copies.length <= fit ? copies : copies.take(fit - 1).toList();
+          return Row(children: [
+            for (final g in shown)
+              if (app.sources[g.source] case final src?)
+                SizedBox.square(
+                  dimension: _slot,
+                  child: Center(
+                    child: AnimatedOpacity(
+                      opacity: loaded(g) ? 1 : 0.3,
+                      duration: Motion.of(Motion.medium),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(Radii.sm),
+                          border: Border.all(color: g.key == best ? p.primary : Colors.transparent, width: 1.5),
+                        ),
+                        child: Padding(padding: const EdgeInsets.all(1.5), child: sourceIcon(src, size: _icon)),
+                      ),
+                    ),
+                  ),
+                ),
+            if (shown.length < copies.length) Text('+${copies.length - shown.length}', style: RowText.help(context)),
+          ]);
+        }),
+      ),
+    );
   }
 }
 
@@ -308,13 +370,6 @@ void keepApart(BuildContext context, Gallery g, VersionGroup gr) {
   final before = app.settings.versionsApart;
   app.settings.versionsApart = {...before, for (final c in gr.copies) if (c.key != g.key) apartKey(c, g)};
   toast(context, tr('Kept apart from the others'), undo: () => app.settings.versionsApart = before);
-}
-
-class _Comparing extends StatelessWidget {
-  final VersionGroup gr;
-  const _Comparing(this.gr);
-  @override
-  Widget build(BuildContext context) => CopyRow(gallery: gr.copies.first, line: _Waiting(tr('Comparing {n} sources…', {'n': gr.copies.length})));
 }
 
 class _Waiting extends StatelessWidget {

@@ -1260,6 +1260,8 @@ const es419 = <String, Object>{
   '{n} other sources': ['1 fuente más', '{n} fuentes más'],
   '{n} still loading': ['1 aún cargando', '{n} aún cargando'],
   'Loading…': 'Cargando…',
+  'Comparing…': 'Comparando…',
+  'Sources in: {n} of {m}': 'Fuentes listas: {n} de {m}',
   'up to {n}': 'hasta el {n}',
   'no gaps': 'sin huecos',
   '{n} missing': ['falta 1', 'faltan {n}'],
