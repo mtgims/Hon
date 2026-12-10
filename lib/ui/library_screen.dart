@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../core/query.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
+import 'best_versions.dart' show BetterSourcesScreen;
 import 'desktop.dart';
 import 'gallery_card.dart';
 import 'settings_screen.dart';
@@ -376,6 +377,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 BarAction(Icons.bookmark_remove_outlined, tr('Remove'), () async {
                                   await removeFromLibrary(b, [for (final g in picked) if (app.shelf.contains(g)) g]);
                                   selection.clear();
+                                }),
+                              if (app.sources.length > 1 && picked.any((g) => app.shelf.contains(g) && app.sources.containsKey(g.source)))
+                                BarAction(Icons.compare_arrows, tr('Better sources'), () {
+                                  final titles = [for (final g in picked) if (app.shelf.contains(g) && app.sources.containsKey(g.source)) app.shelf[g.seriesKey]!.gallery];
+                                  selection.clear();
+                                  Navigator.of(b).push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen(titles)));
                                 }),
                               if (picked.any((g) => savedFor(g) != null)) BarAction(Icons.delete_outline, tr('Delete'), _deletePicked),
                             ];

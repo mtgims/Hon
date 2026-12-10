@@ -254,6 +254,30 @@ class Shelf extends ChangeNotifier with Generation {
     _save();
   }
 
+  /// [to] takes [fromKey]'s place, with its categories and date added. [filesKept]: the old one's
+  /// downloads stay on disk and update checks leave them out. Returns what to put back for undo.
+  ({ShelfEntry? old, ShelfEntry? there, bool wasLeftOut}) replace(String fromKey, Gallery to, {bool filesKept = false}) {
+    final old = entries.remove(fromKey), there = entries[to.seriesKey], wasLeftOut = leftOut.contains(fromKey);
+    if (old != null) {
+      entries[to.seriesKey] = ShelfEntry(_summary(to), old.added, categories: {...?there?.categories, ...old.categories}.toList());
+    }
+    if (filesKept) leftOut.add(fromKey);
+    leftOut.remove(to.seriesKey);
+    _save();
+    return (old: old, there: there, wasLeftOut: wasLeftOut);
+  }
+
+  void undoReplace(String fromKey, String toKey, ({ShelfEntry? old, ShelfEntry? there, bool wasLeftOut}) r) {
+    if (r.there case final t?) {
+      entries[toKey] = t;
+    } else {
+      entries.remove(toKey);
+    }
+    if (r.old case final o?) entries[fromKey] = o;
+    if (!r.wasLeftOut) leftOut.remove(fromKey);
+    _save();
+  }
+
   void setCategories(Iterable<String> keys, List<String> ids) {
     final known = _known(ids);
     for (final k in keys) {

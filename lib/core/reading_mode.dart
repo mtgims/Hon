@@ -41,4 +41,17 @@ extension ReadingModes on Settings {
     }
     set('seriesModes', all.isEmpty ? null : all);
   }
+
+  /// What the reader keeps for [seriesKey]'s series, if anything.
+  String? seriesMode(String seriesKey) => _modes[seriesKey] is String ? _modes[seriesKey] as String : null;
+
+  void setSeriesMode(String seriesKey, String? mode) {
+    final all = _modes;
+    if (mode == null) {
+      all.remove(seriesKey);
+    } else {
+      all[seriesKey] = mode;
+    }
+    set('seriesModes', all.isEmpty ? null : all);
+  }
 }

@@ -27,6 +27,7 @@ import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/library_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
+import 'package:hon/ui/best_versions.dart';
 import 'package:hon/ui/browse.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
@@ -93,7 +94,7 @@ class OtherSite extends Site {
       id: 's',
       title: Site.series.title,
       kind: 'series',
-      chapters: [for (final c in Site.series.chapters.take(8)) Chapter(id: c.id, title: c.title, number: c.number, pages: c.pages, posted: c.posted)]);
+      chapters: [for (var i = 1; i <= 14; i++) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2026, 1, i))]);
   @override
   Future<ResultPage> search(SearchQuery q, {String? cursor}) async => ResultPage([copy]);
   @override
@@ -466,6 +467,16 @@ Future<void> tour(Audit a) async {
   await t.tap(find.text('+1').hitTestable().first);
   await settle(t, 2);
   await a.check('All sources search › other sources');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => VersionsScreen(Site.series)));
+  await settle(t, 6);
+  await a.check('Compare sources');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen([Site.series, Site.single(1)])));
+  await settle(t, 6);
+  await a.check('Better sources');
   nav.keys['home']!.currentState!.pop();
   app.sources.remove('other');
   app.settings.set('versions.quality', null);

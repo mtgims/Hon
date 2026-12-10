@@ -1270,6 +1270,22 @@ const es419 = <String, Object>{
   'Copies kept apart': 'Copias separadas',
   '{n} pairs': ['1 par', '{n} pares'],
   'Join again': 'Volver a unir',
+  'Compare sources': 'Comparar fuentes',
+  'Better sources': 'Mejores fuentes',
+  'Move to {site}?': '¿Pasar a {site}?',
+  'Progress, categories and reading settings go with it.': 'El progreso, las categorías y los ajustes de lectura se pasan con él.',
+  'Downloaded chapters stay in Downloads.': 'Los capítulos descargados se quedan en Descargas.',
+  'Move': 'Pasar',
+  'Moved to {site}': 'Pasado a {site}',
+  'Searching {n} sources…': 'Buscando en {n} fuentes…',
+  'No other source has it': 'Ninguna otra fuente lo tiene',
+  'Current': 'Actual',
+  'Move here': 'Pasar aquí',
+  'Comparing sources…': 'Comparando fuentes…',
+  'Already the best copy': 'Ya es la mejor copia',
+  'Moved here': 'Pasado aquí',
+  'in your library': 'en tu biblioteca',
+  '{done} of {n} checked': '{done} de {n} revisados',
 };
 
 /// Spain: Latin American Spanish with Spain's words, then [_esES] where that isn't enough.

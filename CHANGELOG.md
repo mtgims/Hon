@@ -45,6 +45,7 @@ and the files it exports and imports (settings, rules, backups).
 ### Added
 
 - Searching all sources shows “Best versions”: for titles several sources have, the copy with the most chapters in your languages (or the most recently updated), with its chapter count, gaps, page size and last update, and the other copies one tap away. Hon loads one page of each copy (from the latest chapter, kept for reading) to compare sharpness and to mark copies whose pages don't load or load slowly. “Not the same title” (long-press or right-click a copy) keeps wrongly matched copies apart. Settings › Search sets how many titles to compare, what “best” means (most chapters, most recently updated, sharpest pages), page comparison on or off, and sources to prefer or rank last.
+- Moving a library title to another source: “Compare sources” in a title's menu lists every copy, best first, with “Move here”; “Better sources” for titles selected in the library checks them one by one and offers to move those with a better copy elsewhere. Categories, date added, reading progress (matched by chapter number), chapter filter and reading mode go along; downloads stay in Downloads; Undo puts it back.
 
 ## [1.1.0] - 2026-12-10
 

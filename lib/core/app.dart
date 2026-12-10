@@ -131,6 +131,30 @@ class History extends ChangeNotifier with Generation {
     if (changed) _save();
   }
 
+  /// Sets [moved] unless what's there was read later. Returns each key's entry before, for [putBack].
+  Map<String, HistoryEntry?> put(Iterable<HistoryEntry> moved) {
+    final before = <String, HistoryEntry?>{};
+    for (final e in moved) {
+      final had = entries[e.gallery.key];
+      if (had != null && had.at.isAfter(e.at)) continue;
+      before[e.gallery.key] = had;
+      entries[e.gallery.key] = e;
+    }
+    if (before.isNotEmpty) _save();
+    return before;
+  }
+
+  void putBack(Map<String, HistoryEntry?> before) {
+    for (final MapEntry(:key, :value) in before.entries) {
+      if (value == null) {
+        entries.remove(key);
+      } else {
+        entries[key] = value;
+      }
+    }
+    if (before.isNotEmpty) _save();
+  }
+
   HistoryEntry? remove(String key) {
     final e = entries.remove(key);
     _save();

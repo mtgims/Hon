@@ -17,6 +17,7 @@ import 'chapters.dart';
 import 'desktop.dart';
 import 'detail_screen.dart';
 import 'reader_screen.dart';
+import 'best_versions.dart' show openVersions;
 import 'search_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
@@ -153,6 +154,8 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
           icon: Icons.download, quick: true, short: g.isSeries ? (it == null ? tr('Download all') : tr('Download new')) : null),
     if (selection != null) MenuAct(tr('Select'), () => selection.toggle(g.key), icon: Icons.check_circle_outline, quick: true),
     ...libraryActions(context, g),
+    if (src != null && app.shelf.contains(g) && app.sources.length > 1)
+      MenuAct(tr('Compare sources'), () => openVersions(context, g), icon: Icons.compare_arrows),
     if ((src?.canEditFavorites ?? false) && src!.isFavorite(g) == true)
       MenuAct(tr('Remove from favorites'), () async {
         try {
