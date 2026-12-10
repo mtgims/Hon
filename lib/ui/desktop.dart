@@ -1781,7 +1781,7 @@ class BarSearchState extends State<BarSearch> with SingleTickerProviderStateMixi
       vsync: this, duration: Motion.of(Motion.medium));
   late final _curve = CurvedAnimation(parent: _grow, curve: Curves.easeOutCubic);
   Rect? _icon; // where [BarSearch.from] sits in this box
-  var _closing = false;
+  var _measured = false, _closing = false;
 
   @override
   void initState() {
@@ -1790,8 +1790,9 @@ class BarSearchState extends State<BarSearch> with SingleTickerProviderStateMixi
       if (!mounted) return;
       final me = context.findRenderObject() as RenderBox?, icon = widget.from?.currentContext?.findRenderObject() as RenderBox?;
       if (me != null && icon != null && icon.attached && icon.hasSize) {
-        setState(() => _icon = MatrixUtils.transformRect(icon.getTransformTo(me), Offset.zero & icon.size));
+        _icon = MatrixUtils.transformRect(icon.getTransformTo(me), Offset.zero & icon.size);
       }
+      setState(() => _measured = true);
       _grow.forward();
       widget.focus.requestFocus();
     });
@@ -1837,19 +1838,25 @@ class BarSearchState extends State<BarSearch> with SingleTickerProviderStateMixi
       canPop: false,
       onPopInvokedWithResult: (done, _) => done ? null : close(),
       child: LayoutBuilder(builder: (_, box) {
+        // Nothing until the button it grows from is found: a guess covered another button.
+        if (!_measured) return const SizedBox.shrink();
         final w = box.maxWidth, side = isDesktop(context) ? 16.0 : 12.0;
         final icon = _icon ?? Rect.fromLTWH(w - 56, 0, 40, box.maxHeight);
+        // iOS style: the buttons share a glass capsule, which a box sliding over would cut in two.
+        // The whole bar fades instead, while the field grows from the button.
+        final ios = iosStyle(context);
         return AnimatedBuilder(
           animation: _curve,
           builder: (_, child) {
-            final t = _curve.value;
+            final t = _curve.value, shown = Opacity(opacity: t.clamp(0, 1), child: child);
             return Stack(children: [
+              if (ios) Positioned.fill(child: Opacity(opacity: t.clamp(0, 1), child: ColoredBox(color: color))),
               Positioned(
                 left: lerpDouble(icon.left, 0, t),
                 right: lerpDouble(w - icon.right, 0, t),
                 top: 0,
                 bottom: 0,
-                child: ColoredBox(color: color, child: Opacity(opacity: t.clamp(0, 1), child: child)),
+                child: ios ? shown : ColoredBox(color: color, child: shown),
               ),
             ]);
           },

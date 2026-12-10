@@ -964,6 +964,33 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a bar search opens without covering the other buttons: nothing before it finds its button, and in the iOS style no box over half the capsule', (t) async {
+    await start(t, size: const Size(1180, 820));
+    app.settings
+      ..set('ui.style', 'ios')
+      ..set('theme.animations', true)
+      ..nav = ['history', 'library', 'settings'];
+    for (var i = 0; i < 3; i++) {
+      app.history.record(g(i), 2);
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    final boxes = find.descendant(of: find.byType(BarSearch), matching: find.byType(ColoredBox));
+    await t.tap(find.byTooltip('Search history'));
+    await t.pump();
+    expect(boxes, findsNothing, reason: 'its first frame guessed the button and hid Clear history');
+    for (var i = 0; i < 12; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+      final full = t.getRect(find.byType(BarSearch)).width;
+      for (final e in boxes.evaluate()) {
+        expect(e.size!.width, closeTo(full, .5), reason: 'frame $i: a box over part of the bar');
+      }
+    }
+    await t.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('category pages list what applies; search finds every option', (t) async {
     await start(t);
     app.settings.nav = ['settings', 'library'];

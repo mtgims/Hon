@@ -59,6 +59,7 @@ and the files it exports and imports (settings, rules, backups).
 - Reader in the Android style: the tools’ names no longer run into each other with large text (“Left to right”, “Whole page”).
 - Continuous scroll zooms out too: pinch, or Ctrl + mouse wheel on a computer (it didn’t zoom there at all), makes the strip narrower than the window, down to a fifth of it, centred. The series keeps that width while Hon runs, and a double-tap zooms back out to it.
 - Reader: a thin piece under a page is joined to it up to a third of the page’s height (was a quarter), so covers cut into a page and its title strip show as one page.
+- Search in a page’s bar (History, Library…) opens without a flash over the other buttons; in the iOS style the bar fades evenly instead of a box cutting its glass capsule in two.
 - iOS style reader: “Page 1 of 4” is easy to read over light pages in the dark theme.
 - Check extensions: when the site has lost a title’s first chapter and the extension says so, Pages opens another chapter and warns instead of failing.
 
