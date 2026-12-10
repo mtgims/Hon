@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math show pow;
 import 'dart:math' show max;
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -621,6 +623,76 @@ void main() {
     await thumb.up();
     await settle(t);
     expect(width(), greaterThan(before * 1.5));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('continuous: pinching in makes the strip narrower than the screen, centred, and the next chapter opens as narrow', (t) async {
+    await start(t);
+    app.settings.set('reader.mode', 'webtoon');
+    Widget open(String chapter) => MaterialApp(
+        home: ReaderScreen(Gallery(source: 'none', id: 'narrow', title: 'Narrow', chapter: chapter, pages: 6),
+            pages: [for (var i = 0; i < 6; i++) FilePage(File('/nonexistent/$i.png'))]));
+    // Whichever page is on screen: zoomed in, the first may have scrolled away.
+    Rect pageRect() => t.getRect(find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.endsWith('-0')).first);
+    await t.pumpWidget(open('c1'));
+    await t.pump();
+    expect(pageRect().width, closeTo(375, 1));
+    await pinch(t, const Offset(187, 417), 240, 120);
+    await settle(t);
+    final r = pageRect();
+    expect(r.width, closeTo(375 / 2, 12));
+    expect(r.center.dx, closeTo(187.5, 1));
+    expect(t.takeException(), isNull);
+
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(open('c2'));
+    await t.pump();
+    expect(pageRect().width, closeTo(r.width, 1));
+
+    // A double-tap zooms in and the next goes back out to that width, not the screen's.
+    await t.tapAt(const Offset(187, 417));
+    await t.pump(const Duration(milliseconds: 80));
+    await t.tapAt(const Offset(187, 417));
+    await settle(t);
+    expect(pageRect().width, greaterThan(375));
+    await t.pump(const Duration(seconds: 1));
+    await t.tapAt(const Offset(187, 417));
+    await t.pump(const Duration(milliseconds: 80));
+    await t.tapAt(const Offset(187, 417));
+    await settle(t);
+    expect(pageRect().width, closeTo(r.width, 1));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('continuous on desktop: Ctrl + wheel zooms out and in without scrolling', (t) async {
+    await start(t, size: const Size(1600, 900));
+    app.settings
+      ..set('ui.layout', 'desktop')
+      ..set('reader.mode', 'webtoon');
+    await t.pumpWidget(MaterialApp(
+        home: ReaderScreen(Gallery(source: 'none', id: 'wheel', title: 'Wheel', pages: 6),
+            pages: [for (var i = 0; i < 6; i++) FilePage(File('/nonexistent/$i.png'))])));
+    await t.pump();
+    double width() => t.getSize(find.byKey(const ValueKey('0-0'))).width;
+    ScrollPosition pos() => t.state<ScrollableState>(find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable))).position;
+    expect(width(), closeTo(1600, 1));
+    final mouse = TestPointer(1, PointerDeviceKind.mouse);
+    await t.sendEventToBinding(mouse.hover(const Offset(800, 450)));
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.pump();
+    for (var i = 0; i < 8; i++) {
+      await t.sendEventToBinding(mouse.scroll(const Offset(0, 100)));
+      await t.pump();
+    }
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t);
+    expect(width(), closeTo(1600 / math.pow(1.1, 8), 4));
+    expect(pos().pixels, 0);
+    expect(t.getCenter(find.byKey(const ValueKey('0-0'))).dx, closeTo(800, 1));
+    // Without Ctrl the wheel scrolls.
+    await t.sendEventToBinding(mouse.scroll(const Offset(0, 100)));
+    await settle(t);
+    expect(pos().pixels, greaterThan(0));
     await t.pumpWidget(const SizedBox());
   });
 

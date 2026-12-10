@@ -51,8 +51,8 @@ List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone
   return out;
 }
 
-/// Pages that continue the one before: as wide, and under a quarter of its height. Some
-/// uploads cut each page into a page and a thin strip (1500 + 100 px).
+/// Pages that continue the one before: as wide, and under a third of its height. Some
+/// uploads cut each page into a page and a thin strip (1500 + 100 px, or + 420 for a cover).
 Set<int> stripsOf(Map<int, Size> sizes, int n) {
   final out = <int>{};
   Size? base;
@@ -60,7 +60,7 @@ Set<int> stripsOf(Map<int, Size> sizes, int n) {
     final s = sizes[i];
     if (s == null) {
       base = null;
-    } else if (base != null && (s.width - base.width).abs() <= 2 && s.height * 4 < base.height) {
+    } else if (base != null && (s.width - base.width).abs() <= 2 && s.height * 3 < base.height) {
       out.add(i);
     } else {
       base = s;
@@ -72,6 +72,10 @@ Set<int> stripsOf(Map<int, Size> sizes, int n) {
 /// Series by how the first page opened looked: tall (read like manhwa) or not. Kept while Hon
 /// runs, so the next chapter opens at once.
 final _tallSeries = <String, bool>{};
+
+/// Continuous mode zoomed out below the screen's width, by series while Hon runs, so the next
+/// chapter opens as narrow.
+final _stripZoom = <String, double>{};
 
 /// A reader that couldn't open, in words for the reader's loading screen.
 class ReaderProblem implements Exception {
@@ -524,6 +528,10 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
 
   /// Wheel turns pages; Ctrl + wheel is left to the zoom viewer.
   void _wheel(PointerSignalEvent e) {
+    if (e is PointerScrollEvent && webtoon && ctrl) {
+      if (e.scrollDelta.dy != 0) _zoomTo(wz * math.pow(1.1, -e.scrollDelta.dy.sign), e.localPosition);
+      return;
+    }
     if (e is! PointerScrollEvent || ctrl || zoomed || webtoon) return;
     if (app.settings.s('reader.wheel') != 'page' || app.settings.s('reader.fit') != 'contain') return;
     final d = e.scrollDelta.dy.abs() >= e.scrollDelta.dx.abs() ? e.scrollDelta.dy : e.scrollDelta.dx;
@@ -609,7 +617,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
 
   void _fingerUp(PointerEvent e) {
     if (_fingers.remove(e.pointer) == null || _fingers.length != 1) return;
-    if (webtoon && wz < 1.06) _zoomTo(1, Offset(viewW / 2, viewH / 2));
+    if (webtoon && (wz - 1).abs() < .06) _zoomTo(1, Offset(viewW / 2, viewH / 2));
     setState(() {});
   }
 
@@ -635,14 +643,23 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
   /// Continuous mode: keeps [focal] under the fingers.
   void _zoomTo(double z, Offset focal, {Offset move = Offset.zero}) {
     if (!scroll.hasClients) return;
-    z = z.clamp(1.0, 6.0);
+    // Out to a fifth of the screen's width: a strip that fills a wide window is too big to read.
+    z = z.clamp(math.min(1.0, 20 / app.settings.d('reader.maxWidth')), 6.0);
     final k = z / wz;
     final y = (scroll.offset + focal.dy) * k - focal.dy - move.dy;
     setState(() {
-      wx = ((wx - focal.dx) * k + focal.dx + move.dx).clamp(math.min(0.0, viewW - viewW * z), 0.0);
+      // Narrower than the screen, the strip stays centred.
+      wx = z <= 1 ? 0 : ((wx - focal.dx) * k + focal.dx + move.dx).clamp(viewW - viewW * z, 0.0);
       wz = z;
       zoomed = z > 1.01;
     });
+    // Zooming in keeps it: a double-tap goes back out to it.
+    final key = widget.gallery.seriesKey;
+    if (z < .99) {
+      _stripZoom[key] = z;
+    } else if (z <= 1.01) {
+      _stripZoom.remove(key);
+    }
     scroll.position.correctPixels(math.max(0, y));
   }
 
@@ -654,7 +671,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     final twice = waits && (_tapWait?.isActive ?? false) && (d.localPosition - _tapPos).distance < kDoubleTapSlop;
     _tapPos = d.localPosition;
     _tapWait?.cancel();
-    if (twice) return _zoomTo(zoomed ? 1 : level, d.localPosition);
+    if (twice) return _zoomTo(zoomed ? _stripZoom[widget.gallery.seriesKey] ?? 1 : level, d.localPosition);
     if (!waits) return _tap(d);
     _tapWait = Timer(doubleTapWindow, () => mounted ? _tap(d) : null);
   }
@@ -783,13 +800,15 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
         wx = 0;
         zoomed = false;
       }
+      if (webtoon) wz = _stripZoom[widget.gallery.seriesKey] ?? 1;
       _lastMode = mode;
     }
     if (webtoon) {
       final w = viewW * s.d('reader.maxWidth') / 100 * wz;
       final strip = ListView.builder(
           controller: scroll,
-          physics: _fingers.length > 1 ? const NeverScrollableScrollPhysics() : null,
+          // Ctrl + wheel zooms.
+          physics: _fingers.length > 1 || ctrl ? const NeverScrollableScrollPhysics() : null,
           itemCount: count,
           itemExtentBuilder: (i, _) => i < count ? _extent(i) : null,
           itemBuilder: (_, i) => Align(
@@ -804,8 +823,8 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
         child: ClipRect(
           child: OverflowBox(
             alignment: Alignment.topLeft,
-            minWidth: viewW * wz,
-            maxWidth: viewW * wz,
+            minWidth: viewW * math.max(wz, 1),
+            maxWidth: viewW * math.max(wz, 1),
             child: Transform.translate(offset: Offset(wx, 0), child: strip),
           ),
         ),

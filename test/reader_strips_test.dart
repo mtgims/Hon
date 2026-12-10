@@ -13,12 +13,14 @@ import 'package:material_ui/material_ui.dart';
 // Manga Ball's "Mato Seihei no Slave" chapter 0 (Articuno, from ComicK): every page cut into
 // 1133×1500 and a 1133×100 strip, so "One page" showed a sliver every other page.
 void main() {
-  test('a page as wide as the one before and under a quarter of its height is a strip', () {
+  test('a page as wide as the one before and under a third of its height is a strip', () {
     const page = Size(1133, 1500), strip = Size(1133, 100);
     expect(stripsOf({0: page, 1: strip, 2: page, 3: strip}, 4), {1, 3});
     expect(stripsOf({0: page, 1: strip, 2: strip}, 3), {1, 2}, reason: 'several strips under one page');
     expect(stripsOf({0: page, 1: const Size(1000, 100)}, 2), isEmpty, reason: 'another width');
-    expect(stripsOf({0: page, 1: const Size(1133, 400)}, 2), isEmpty, reason: 'more than a quarter');
+    // MangaDot's "I Got Reincarnated as a Mid-Boss…": the cover as 1350×1500 and its title, 1350×420.
+    expect(stripsOf({0: const Size(1350, 1500), 1: const Size(1350, 420)}, 2), {1});
+    expect(stripsOf({0: page, 1: const Size(1133, 520)}, 2), isEmpty, reason: 'more than a third');
     expect(stripsOf({1: strip}, 2), isEmpty, reason: 'the page before is not known yet');
     expect(stripsOf({0: strip, 1: strip}, 2), isEmpty, reason: 'a short first page is a page');
   });
