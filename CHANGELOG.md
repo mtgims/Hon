@@ -50,7 +50,7 @@ and the files it exports and imports (settings, rules, backups).
 - Selecting many titles in the library: “Select all” and each tap after it no longer freeze for a tenth of a second, and each tap redraws only the title tapped. Scrolled while selecting, the titles no longer cover the selection bar and its buttons.
 - Opening the library right after starting no longer freezes with a big library: unread chapters are counted for the titles on screen (all of them only when a category sorts or filters by unread), once instead of twice.
 - Typing in the library's search, and changing a category's sort or filters, no longer stutter with a big library: a key typed redraws only what changed, not every title still listed. The first change after starting no longer freezes for over half a second.
-- With a big library and long History, Hon no longer feels sluggish for the first half minute after starting (menus, taps, scrolling): what it prepares for saving is now worked out in the background, in about 5 seconds instead of 47 on a mid-range phone.
+- With a big library and long History, Hon no longer feels sluggish for the first half minute after starting (menus, taps, scrolling): what it prepares for saving is now worked out in the background, in about 5 seconds instead of 47 on a mid-range phone. A save in those first seconds (after the first check for new chapters, or reading a page) no longer freezes the app for close to a second.
 - Checking for new chapters no longer redraws the library for every title it checks, only when one has news.
 
 ### Internal

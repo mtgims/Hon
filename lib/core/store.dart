@@ -39,6 +39,10 @@ class JsonFile {
     }
   }
 
+  /// A write waits for this first: the work that makes encoding the file cheap (a warm-up after
+  /// start). Saving before it was done froze a PC for 895 ms with a big library.
+  Future<void>? waitFor;
+
   void schedule(Object? Function() data) {
     if (!persist) return;
     _pending = data;
@@ -53,6 +57,7 @@ class JsonFile {
     if (p == null) return _writing;
     return _writing = _writing.catchError((_) {}).then((_) async {
       await file.parent.create(recursive: true);
+      if (waitFor case final w?) await w;
       final tmp = File('${file.path}.tmp');
       final data = p();
       final name = file.uri.pathSegments.last;

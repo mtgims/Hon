@@ -127,7 +127,13 @@ class History extends ChangeNotifier with Generation {
   /// The first save encodes every entry (seconds with a big history), so that's done beforehand:
   /// encoded from the file on another isolate (in slices on this one it took 36 s on a mid-range
   /// phone, slowing everything meanwhile), then given to the entries that didn't change since.
-  Future<void> warmSave() async {
+  Future<void> warmSave() {
+    final w = _warm();
+    file.waitFor = w.catchError((Object _) {});
+    return w;
+  }
+
+  Future<void> _warm() async {
     final epoch = _epoch, versions = Map.of(_versions);
     final encoded = await file.readAs(_encodeAll);
     if (encoded == null || epoch != _epoch) return;
@@ -601,10 +607,11 @@ class App {
     }
     await downloads.load();
     if (history.file.persist) {
-      unawaited(() async {
-        await Telemetry.span('warmShelf', shelf.warmSave);
-        await Telemetry.span('warmHistory', history.warmSave);
-      }());
+      // One after the other, and History's saves wait for both.
+      final warm = Telemetry.span('warmShelf', shelf.warmSave)
+          .catchError((Object _) {})
+          .then((_) => Telemetry.span('warmHistory', history.warmSave));
+      history.file.waitFor = warm.catchError((Object _) {});
     }
     unawaited(images.trim());
     unawaited(shelf.pullImports(sources));

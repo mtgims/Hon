@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -95,6 +96,32 @@ void main() {
     final cold = await afterChange(Shelf(JsonFile(p.join(dir.path, 'cold.json'))), warm: false);
     expect(warm.replaceAll(RegExp(r'"added":"[^"]*"'), ''), cold.replaceAll(RegExp(r'"added":"[^"]*"'), ''));
     expect(warm, contains('Renamed'));
+  });
+
+  // On the PC an update check saved the library 2 s after start, before the warm-up was done,
+  // and encoding every title froze it for 895 ms.
+  test('a save during the warm-up waits for it, and keeps what changed', () async {
+    final f = JsonFile(p.join(dir.path, 'x.json')), ready = Completer<void>();
+    f.waitFor = ready.future;
+    f.schedule(() => {'a': 1});
+    final writing = f.flush();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(f.file.existsSync(), isFalse, reason: 'written before the warm-up was done');
+    ready.complete();
+    await writing;
+    expect(jsonDecode(f.file.readAsStringSync()), {'a': 1});
+
+    final s = Shelf(JsonFile(p.join(dir.path, 'library.json')));
+    s.add(series('1'));
+    await s.file!.flush();
+    final x = Shelf(JsonFile(p.join(dir.path, 'library.json')));
+    await x.load();
+    final w = x.warmSave();
+    expect(x.file!.waitFor, isNotNull);
+    x.add(series('new'));
+    await x.file!.flush();
+    expect(await x.file!.file.readAsString(), contains('Series new'));
+    await w;
   });
 
   test('history from before, with every chapter in full, still loads', () async {
