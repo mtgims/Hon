@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:async';
-import 'dart:ui' show AppExitResponse, PointerDeviceKind;
+import 'dart:ui' show AppExitResponse, FramePhase, PointerDeviceKind;
 
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/scheduler.dart';
@@ -33,7 +33,7 @@ Future<void> main(List<String> args) async {
   if (const bool.fromEnvironment('HON_FRAMES')) {
     SchedulerBinding.instance.addTimingsCallback((l) {
       for (final f in l) {
-        debugPrint('HONFRAME build=${f.buildDuration.inMicroseconds} raster=${f.rasterDuration.inMicroseconds} semantics=${WidgetsBinding.instance.semanticsEnabled}');
+        debugPrint('HONFRAME build=${f.buildDuration.inMicroseconds} raster=${f.rasterDuration.inMicroseconds} at=${f.timestampInMicroseconds(FramePhase.vsyncStart)} semantics=${WidgetsBinding.instance.semanticsEnabled}');
       }
     });
   }

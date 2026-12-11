@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/gallery_card.dart';
+import 'package:hon/ui/library_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'library_screen_test.dart' as l;
@@ -71,6 +72,40 @@ void main() {
     expect(settle.layouts['RenderCustomMultiChildLayoutBox'], isNull, reason: '${settle.layouts}');
     await t.pumpAndSettle();
     expect(app.settings.libraryTab, fmc.id);
+  });
+
+  // 300 series of 150 chapters: each swipe sorted and counted the unread chapters of the
+  // category coming in twice and of the one going out once, in the frames the swipe began and
+  // ended, and saving the category rebuilt the app.
+  testWidgets('a swipe finds both categories ready, and reading counts only its own series again', (t) async {
+    await l.start(t);
+    app.settings.set('theme.animations', true);
+    final fmc = app.shelf.addCategory('FMC'), manhwa = app.shelf.addCategory('Manhwa');
+    for (var i = 0; i < 60; i++) {
+      app.shelf.add(l.series('s$i', 'Title $i', chapters: 150), categories: [i.isEven ? fmc.id : manhwa.id]);
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 1)); // the neighbours, once the list is still
+
+    final rows = rowsWorkedOut, unread = unreadCounted, settings = app.settings.generation;
+    final g = await t.startGesture(t.getCenter(find.byType(GalleryGrid)));
+    for (var i = 0; i < 6; i++) {
+      await g.moveBy(const Offset(-40, 0));
+      await t.pump(const Duration(milliseconds: 8));
+    }
+    await g.up();
+    await t.pumpAndSettle();
+    expect(app.settings.libraryTab, fmc.id);
+    expect(rowsWorkedOut, rows, reason: 'a category was worked out during the swipe');
+    expect(unreadCounted, unread);
+    expect(app.settings.generation, settings, reason: 'saving the category told every settings listener');
+
+    final s = app.shelf.entries.values.first.gallery;
+    app.history.record(s.chapterOf(s.chapters.first.withPages(4)), 3);
+    await t.pump();
+    expect(unreadCounted, unread + 1, reason: 'reading one chapter counted other series again');
+    await t.pumpAndSettle();
   });
 
   testWidgets('the theme is the same object while its settings stay the same', (t) async {

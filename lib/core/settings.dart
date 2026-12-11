@@ -466,7 +466,15 @@ class Settings extends ChangeNotifier with Generation {
   set downloadsMoved(bool v) => set('lib.downloadsMoved', v ? true : null);
 
   String? get libraryTab => _v['lib.lastTab'] as String?;
-  set libraryTab(String? id) => set('lib.lastTab', id);
+  // Shown nowhere, so listeners aren't told: a category swipe would rebuild the whole app.
+  set libraryTab(String? id) {
+    if (id == null) {
+      _v.remove('lib.lastTab');
+    } else {
+      _v['lib.lastTab'] = id;
+    }
+    _file?.schedule(() => _v);
+  }
 
   /// What Hon tells sites it is, unless the user typed one.
   String agentFor(String key) {

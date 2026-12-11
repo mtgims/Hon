@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../sources/source.dart';
@@ -169,9 +171,15 @@ class Shelf extends ChangeNotifier with Generation {
   ({int done, int total})? checking;
   bool _stop = false;
 
-  Future<void> load() async => _read(await file?.read());
+  Future<void> load() async {
+    if (await file?.readAs(_parse) case (final j, final e)) _read(j, e);
+  }
 
-  void _read(Object? j) {
+  // The titles are made on another isolate for a big library.
+  static (Object?, List<ShelfEntry>) _parse(Object? j) =>
+      (j, [for (final e in j is Map && j['entries'] is List ? j['entries'] as List : const []) ?ShelfEntry.fromJson(e)]);
+
+  void _read(Object? j, [List<ShelfEntry>? parsed]) {
     if (j is! Map) return;
     categories = [
       for (final c in j['categories'] is List ? j['categories'] as List : const [])
@@ -185,20 +193,29 @@ class Shelf extends ChangeNotifier with Generation {
     leftOut = {for (final k in j['leftOut'] is List ? j['leftOut'] as List : const []) if (k is String) k};
     final known = {for (final c in categories) c.id};
     entries = {};
-    for (final e in j['entries'] is List ? j['entries'] as List : const []) {
-      final x = ShelfEntry.fromJson(e);
-      if (x == null) continue;
+    for (final x in parsed ?? _parse(j).$2) {
       x.categories.removeWhere((c) => !known.contains(c));
       entries[x.key] = x;
     }
   }
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson() => {..._head(), 'entries': [for (final e in entries.values) e.toJson()]};
+
+  /// What [toJson] gives, with each title's JSON kept from the last save.
+  RawJson _encoded() {
+    final head = jsonEncode(_head());
+    final list = [
+      for (final e in entries.values)
+        '{"gallery":${encodedGallery(e.gallery)},"added":"${e.added.toIso8601String()}"${e.categories.isEmpty ? '' : ',"categories":${jsonEncode(e.categories)}'}}'
+    ];
+    return RawJson('${head.substring(0, head.length - 1)},"entries":[${list.join(',')}]}');
+  }
+
+  Map<String, dynamic> _head() => {
         'version': version,
         'all': all.toJson(),
         'saved': saved.toJson(),
         'categories': [for (final c in categories) c.toJson()],
-        'entries': [for (final e in entries.values) e.toJson()],
         if (updates.isNotEmpty) 'updates': [for (final u in updates) u.toJson()],
         if (lastCheck != null) 'lastCheck': lastCheck!.toIso8601String(),
         if (lastSeen != null) 'lastSeen': lastSeen!.toIso8601String(),
@@ -206,7 +223,7 @@ class Shelf extends ChangeNotifier with Generation {
       };
 
   void _save() {
-    file?.schedule(toJson);
+    file?.schedule(_encoded);
     notifyListeners();
   }
 

@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'l10n.dart';
 
 class Tag {
@@ -65,6 +66,11 @@ class Chapter {
     return tr('Chapter {n}', {'n': n.isEmpty ? id : n});
   }
 }
+
+/// [g]'s JSON, encoded once: the library and history save thousands of them, and a gallery
+/// isn't changed after it's stored there (changes replace it).
+String encodedGallery(Gallery g) => _encoded[g] ??= jsonEncode(g.toJson());
+final _encoded = Expando<String>();
 
 class Gallery {
   final String source;

@@ -60,8 +60,26 @@ Set<String> _languages(Gallery g) => {
       for (final c in g.chapters) if (c.language.isNotEmpty) c.language.toLowerCase(),
     };
 
+// Counting a long series' unread chapters walks all of them, for every title of every category.
+final _unread = Expando<(Object, int?)>();
+
+/// How often a category's rows and a title's unread chapters were worked out.
+@visibleForTesting
+int rowsWorkedOut = 0, unreadCounted = 0;
+
+/// Kept until that series' reading, the downloads or the settings change.
+int? _unreadOf(LibraryTitle t) {
+  final g = t.gallery, stamp = (app.history.versionOf(g.seriesKey), app.library.generation, app.settings.generation, t.item);
+  if (_unread[g] case (final at, final n) when at == stamp) return n;
+  unreadCounted++;
+  final n = unreadIn(t, finished: app.history.finishedKey, filter: app.settings.chapterFilterFor(t.key));
+  _unread[g] = (stamp, n);
+  return n;
+}
+
 /// [c]'s rows for the text filter [query], in its order.
 List<LibraryRow> libraryRows(ShelfCategory c, String query) {
+  rowsWorkedOut++;
   final s = app.settings, h = app.history, f = c.filter;
   final rows = <LibraryRow>[];
   final saved = c.id == Shelf.savedId;
@@ -73,7 +91,7 @@ List<LibraryRow> libraryRows(ShelfCategory c, String query) {
     if (saved && (f['library'] == 'yes' && t.entry == null || f['library'] == 'no' && t.entry != null)) continue;
     if (f['source'] case final String src when g.source != src) continue;
     if (f['language'] case final String l when !_languages(g).contains(l)) continue;
-    final unread = unreadIn(t, finished: h.finishedKey, filter: s.chapterFilterFor(t.key));
+    final unread = _unreadOf(t);
     if (f['unread'] == true && unread == 0) continue;
     rows.add((title: t, unread: unread));
   }
@@ -147,13 +165,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _swipe = _Swipe();
   final _scroll = ScrollController();
 
-  // Cached until anything they come from changes, so a build per scroll frame doesn't merge and
-  // sort the whole library again.
-  Object? _rowsKey;
+  // Each category's, kept until anything they come from changes, so a build per scroll frame
+  // or a swipe doesn't merge and sort the whole library again.
+  final _cached = <String, (Object, List<LibraryRow>)>{};
   List<LibraryRow> _rows = const [];
+  Timer? _warm;
 
   @override
   void dispose() {
+    _warm?.cancel();
     selection.dispose();
     _swipe.dispose();
     _scroll.dispose();
@@ -164,11 +184,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   List<LibraryRow> _rowsFor(ShelfCategory c) {
     final key = (c, query, app.shelf.generation, app.library.generation, app.history.generation, app.settings.generation);
-    if (key != _rowsKey) {
-      _rowsKey = key;
-      _rows = libraryRows(c, query);
-    }
-    return _rows;
+    if (_cached[c.id] case (final at, final rows) when at == key) return rows;
+    final rows = libraryRows(c, query);
+    _cached[c.id] = (key, rows);
+    return rows;
+  }
+
+  /// The categories beside this one, once the list has been still for a moment, so a swipe finds
+  /// them ready. (Not an idle-priority task: those wait out animations by re-queuing themselves
+  /// in a busy loop.)
+  void _warmNeighbours() {
+    _warm?.cancel();
+    _warm = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted) return;
+      final tabs = libraryTabs(), i = tabs.indexOf(shownCategory());
+      for (final j in [i + 1, i - 1]) {
+        if (j >= 0 && j < tabs.length) _rowsFor(tabs[j]);
+      }
+    });
   }
 
   List<Gallery> _picked() => [for (final r in _rows) if (selection.keys.contains(r.title.gallery.key)) r.title.gallery];
@@ -192,7 +225,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// [c]'s top titles, shown beside the list while swiping. Its header is a spacer; the real
   /// one stays put over it.
   Widget _peek(ShelfCategory c) {
-    final rows = libraryRows(c, query);
+    final rows = _rowsFor(c);
     final room = (_header.currentContext?.findRenderObject() as RenderBox?)?.size.height ?? 0;
     return IgnorePointer(
       child: GridLayout(
@@ -237,7 +270,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         builder: (context, _) {
           final desk = isDesktop(context), saved = widget.saved;
           final tabs = libraryTabs(), c = saved ? app.shelf.saved : shownCategory();
-          final rows = _rowsFor(c);
+          final rows = _rows = _rowsFor(c);
           selection.order = [for (final r in rows) r.title.gallery.key];
           final total = saved ? savedTitles(app.shelf, app.library).length : libraryCount(app.shelf);
           final filters = c.filter.length;
@@ -256,6 +289,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     if (showTabs) _CategoryTabs(tabs, c, _swipe, key: ValueKey(tabs.map((t) => '${t.id}:${t.name}').join('\n'))),
                   ])));
           final swipes = showTabs && header != null && app.settings.b('lib.swipe');
+          if (swipes) _warmNeighbours();
           final chips = !desk || !showTabs
               ? null
               : Wrap(spacing: 6, runSpacing: 6, children: [
@@ -635,20 +669,57 @@ class _SwipeCategories extends StatefulWidget {
 }
 
 class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerProviderStateMixin {
-  late final _settle = AnimationController(vsync: this, duration: Motion.medium)..addListener(_settling);
-  double _from = 0;
+  late final _settle = AnimationController(vsync: this, duration: Motion.medium)
+    ..addListener(_settling)
+    ..addStatusListener(_settled);
+  double _from = 0, _to = 0;
   double get _width => widget.swipe.width;
 
   /// Built once per swipe.
   final _peeks = <int, Widget>{};
 
+  /// Neighbours kept built offstage, once the list has been still a moment: building one in the
+  /// first frame of a swipe took longer than a frame.
+  int _ready = 0;
+  Timer? _prepare;
+
+  void _prepareSoon() {
+    _prepare?.cancel();
+    _prepare = Timer(const Duration(milliseconds: 500), () {
+      if (!mounted || _ready >= 2) return;
+      // One per idle moment: each is a whole grid.
+      setState(() => _ready++);
+      _prepareSoon();
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _prepareSoon();
+  }
+
   @override
   void dispose() {
+    _prepare?.cancel();
     _settle.dispose();
     super.dispose();
   }
 
-  void _settling() => widget.swipe.value = _from * (1 - Curves.easeOutCubic.transform(_settle.value));
+  void _settling() => widget.swipe.value = _from + (_to - _from) * Curves.easeOutCubic.transform(_settle.value);
+
+  // The next category slides all the way in before it takes over, so the frame that builds its
+  // list (the longest of a swipe) has nothing moving on screen.
+  void _settled(AnimationStatus s) {
+    if (s != AnimationStatus.completed || _to == 0) return;
+    final step = _to.sign.toInt();
+    _to = 0;
+    _peeks.clear(); // its neighbours are different now
+    _ready = 0;
+    _prepareSoon();
+    widget.go(step);
+    widget.swipe.value = 0;
+  }
 
   void _start(DragStartDetails _) {
     _settle.stop();
@@ -671,14 +742,8 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
   void _end(DragEndDetails d) {
     final o = widget.swipe.value, v = -(d.primaryVelocity ?? 0) / _width;
     final step = o > 0.25 || (v > 1 && o > 0) ? 1 : o < -0.25 || (v < -1 && o < 0) ? -1 : 0;
-    if (step != 0 && widget.canGo(step)) {
-      _peeks.clear(); // its neighbours are different now
-      widget.go(step);
-      _from = o - step; // start where it sat beside the old one
-    } else {
-      _from = o;
-    }
-    widget.swipe.value = _from;
+    _from = o;
+    _to = step != 0 && widget.canGo(step) ? step.toDouble() : 0;
     _settle
       ..duration = Motion.of(Motion.medium)
       ..forward(from: 0);
@@ -703,11 +768,30 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
           child: ValueListenableBuilder<double>(
             valueListenable: widget.swipe,
             builder: (_, o, child) {
-              final step = o > 0 ? 1 : o < 0 ? -1 : 0;
-              final peek = step == 0 || !widget.canGo(step) ? null : _peeks[step] ??= widget.peek(step);
+              final shown = o > 0 ? 1 : o < 0 ? -1 : 0;
+              Widget? side(int step) {
+                final on = step == shown, kept = step == 1 ? _ready >= 1 : _ready >= 2;
+                if (!widget.canGo(step) || !on && !kept) return null;
+                return Positioned.fill(
+                  key: ValueKey(step),
+                  // Its list isn't the page's: the bars and title follow only the real one.
+                  child: NotificationListener<Notification>(
+                    onNotification: (_) => true,
+                    child: Offstage(
+                    offstage: !on,
+                    child: TickerMode(
+                      enabled: on,
+                      child: Transform.translate(offset: Offset((step - o) * _width, 0), child: _peeks[step] ??= widget.peek(step)),
+                    ),
+                  ),
+                  ),
+                );
+              }
+
               return Stack(children: [
                 Transform.translate(offset: Offset(-o * _width, 0), child: child),
-                if (peek != null) Positioned.fill(child: Transform.translate(offset: Offset((step - o) * _width, 0), child: peek)),
+                ?side(-1),
+                ?side(1),
               ]);
             },
             child: widget.child,

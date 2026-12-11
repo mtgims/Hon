@@ -42,6 +42,16 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+### Fixed
+
+- Swiping between library categories no longer stutters: the next category is ready before your finger moves, and it takes over only once it has slid in. With 1000 titles, a swipe used to freeze for up to a fifth of a second.
+- Big libraries and long reading histories: reading no longer pauses the app while History saves (it is about four times smaller on disk), reading a chapter no longer recounts every series' unread chapters, and History opens at once.
+
+### Internal
+
+- `history.json` keeps a series' details once, on its first entry; older versions of Hon show the other chapters of a series without a title in History. Big `library.json` and `history.json` files are read and written on another isolate.
+- Hon Test takes a `library.json`/`history.json` pushed to `files/seed/` at its next start (an empty `files/seed/restore` puts its own back), and `HON_FRAMES` logs each frame's vsync time.
+
 ## [1.2.0] - 2026-12-10
 
 ### Added

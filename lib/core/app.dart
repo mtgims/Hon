@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -44,27 +45,88 @@ class History extends ChangeNotifier with Generation {
   History(this.file, this.settings);
   Map<String, HistoryEntry> entries = {};
 
-  Future<void> load() async {
-    final j = await file.read();
-    if (j is! List) return;
+  Future<void> load() async => entries = await file.readAs(_parse) ?? {};
+
+  static Map<String, HistoryEntry> _parse(Object? j) {
+    final entries = <String, HistoryEntry>{};
+    if (j is! List) return entries;
+    // Chapters are saved without their series' details, which one entry of the series carries.
+    final series = <String, Gallery>{};
     for (final e in j) {
-      final g = Gallery.fromJson((e['gallery'] as Map).cast<String, dynamic>());
+      final g = e['gallery'] as Map;
+      if (g['title'] != null) series.putIfAbsent('${g['source'] ?? 'local'}:${g['id'] ?? ''}', () => Gallery.fromJson(g.cast<String, dynamic>()));
+    }
+    for (final e in j) {
+      final m = (e['gallery'] as Map).cast<String, dynamic>();
+      final s = m['title'] == null ? series['${m['source'] ?? 'local'}:${m['id'] ?? ''}'] : null;
+      final g = s == null ? Gallery.fromJson(m) : _chapterOf(s, m);
       entries[g.key] = HistoryEntry(g, (e['page'] as num).toInt(),
           DateTime.tryParse('${e['at']}') ?? DateTime(2000), marked: e['marked'] == true, hidden: e['hidden'] == true);
     }
+    return entries;
+  }
+
+  static Gallery _chapterOf(Gallery s, Map<String, dynamic> m) => Gallery(
+        source: s.source,
+        id: s.id,
+        title: s.title,
+        titleAlt: s.titleAlt,
+        category: s.category,
+        uploader: s.uploader,
+        thumb: s.thumb,
+        url: s.url,
+        description: s.description,
+        pages: (m['pages'] as num?)?.toInt() ?? 0,
+        favorites: s.favorites,
+        rating: s.rating,
+        posted: DateTime.tryParse('${m['posted']}'),
+        tags: s.tags,
+        chapter: '${m['chapter'] ?? ''}',
+        chapterTitle: m['chapterTitle'] as String? ?? '',
+        chapterNumber: (m['chapterNumber'] as num?)?.toDouble(),
+      );
+
+  /// Changes when anything read in that series does, so its unread count is kept until then.
+  Object versionOf(String seriesKey) => (_epoch, _versions[seriesKey] ?? 0);
+  int _epoch = 0;
+  final _versions = <String, int>{};
+
+  void _touch(HistoryEntry? e) {
+    if (e == null) return;
+    _versions.update(e.gallery.seriesKey, (v) => v + 1, ifAbsent: () => 1);
+    _full[e] = null;
+    _slim[e] = null;
+  }
+
+  // Each entry's JSON, kept between saves: a big history is tens of thousands of entries, saved
+  // after every page turn.
+  final _full = Expando<String>(), _slim = Expando<String>();
+
+  String _entryJson(HistoryEntry e, String gallery) =>
+      '{"gallery":$gallery,"page":${e.page},"at":"${e.at.toIso8601String()}"${e.marked ? ',"marked":true' : ''}${e.hidden ? ',"hidden":true' : ''}}';
+
+  RawJson _encoded() {
+    final carried = <String>{};
+    final list = [
+      for (final e in entries.values)
+        if (e.gallery.chapter.isEmpty || carried.add(e.gallery.seriesKey))
+          _full[e] ??= _entryJson(e, encodedGallery(e.gallery))
+        else
+          _slim[e] ??= _entryJson(e, jsonEncode({
+            'source': e.gallery.source,
+            'id': e.gallery.id,
+            'chapter': e.gallery.chapter,
+            'chapterTitle': e.gallery.chapterTitle,
+            if (e.gallery.chapterNumber != null) 'chapterNumber': e.gallery.chapterNumber,
+            if (e.gallery.pages > 0) 'pages': e.gallery.pages,
+            if (e.gallery.posted != null) 'posted': e.gallery.posted!.toIso8601String(),
+          }))
+    ];
+    return RawJson('[${list.join(',')}]');
   }
 
   void _save({bool notify = true}) {
-    file.schedule(() => [
-          for (final e in entries.values)
-            {
-              'gallery': e.gallery.toJson(),
-              'page': e.page,
-              'at': e.at.toIso8601String(),
-              if (e.marked) 'marked': true,
-              if (e.hidden) 'hidden': true,
-            }
-        ]);
+    file.schedule(_encoded);
     if (notify) notifyListeners();
   }
 
@@ -73,7 +135,7 @@ class History extends ChangeNotifier with Generation {
   void record(Gallery g, int page, {bool quiet = false}) {
     if (!settings.b('priv.history')) return;
     final known = entries.containsKey(g.key);
-    entries[g.key] = HistoryEntry(g, page, DateTime.now());
+    _put(HistoryEntry(g, page, DateTime.now()));
     if (quiet && known) {
       _quiet = true;
       _save(notify: false);
@@ -83,6 +145,14 @@ class History extends ChangeNotifier with Generation {
   }
 
   bool _quiet = false;
+
+  void _put(HistoryEntry e) => _touch(entries[e.gallery.key] = e);
+
+  HistoryEntry? _remove(String key) {
+    final e = entries.remove(key);
+    _touch(e);
+    return e;
+  }
 
   /// Read to the last page, or marked read.
   bool finished(Gallery g) => finishedKey(g.key, g.pages);
@@ -109,7 +179,7 @@ class History extends ChangeNotifier with Generation {
     for (final g in galleries) {
       final e = entries[g.key];
       if (e == null) {
-        entries[g.key] = HistoryEntry(g, g.pages > 0 ? g.pages - 1 : 0, now, marked: true);
+        _put(HistoryEntry(g, g.pages > 0 ? g.pages - 1 : 0, now, marked: true));
         continue;
       }
       final pages = e.gallery.pages > 0 ? e.gallery.pages : g.pages;
@@ -118,6 +188,7 @@ class History extends ChangeNotifier with Generation {
       } else {
         e.marked = true;
       }
+      _touch(e);
     }
     _save();
   }
@@ -126,7 +197,7 @@ class History extends ChangeNotifier with Generation {
   void markUnread(Iterable<String> keys) {
     var changed = false;
     for (final k in keys) {
-      changed = entries.remove(k) != null || changed;
+      changed = _remove(k) != null || changed;
     }
     if (changed) _save();
   }
@@ -138,7 +209,7 @@ class History extends ChangeNotifier with Generation {
       final had = entries[e.gallery.key];
       if (had != null && had.at.isAfter(e.at)) continue;
       before[e.gallery.key] = had;
-      entries[e.gallery.key] = e;
+      _put(e);
     }
     if (before.isNotEmpty) _save();
     return before;
@@ -147,38 +218,50 @@ class History extends ChangeNotifier with Generation {
   void putBack(Map<String, HistoryEntry?> before) {
     for (final MapEntry(:key, :value) in before.entries) {
       if (value == null) {
-        entries.remove(key);
+        _remove(key);
       } else {
-        entries[key] = value;
+        _put(value);
       }
     }
     if (before.isNotEmpty) _save();
   }
 
   HistoryEntry? remove(String key) {
-    final e = entries.remove(key);
+    final e = _remove(key);
     _save();
     return e;
   }
 
   void restore(HistoryEntry e) {
-    entries[e.gallery.key] = e;
+    _put(e);
     _save();
   }
 
   void clear() {
     entries.clear();
+    _epoch++;
     _save();
   }
 
   /// Newest first, without hand marks.
   List<HistoryEntry> get sorted => entries.values.where((e) => !e.marked && !e.hidden).toList()..sort((a, b) => b.at.compareTo(a.at));
 
-  /// One per series (or gallery): the chapter read last.
+  /// One per series (or gallery), newest first: the chapter read last. Kept until the history
+  /// changes; only those are sorted, not every chapter ever read.
   List<HistoryEntry> get latest {
-    final seen = <String>{};
-    return [for (final e in sorted) if (seen.add(e.gallery.seriesKey)) e];
+    if (_latest case (final at, final l) when at == generation) return l;
+    final last = <String, HistoryEntry>{};
+    for (final e in entries.values) {
+      if (e.marked || e.hidden) continue;
+      final k = e.gallery.seriesKey, was = last[k];
+      if (was == null || e.at.isAfter(was.at)) last[k] = e;
+    }
+    final l = List<HistoryEntry>.unmodifiable(last.values.toList()..sort((a, b) => b.at.compareTo(a.at)));
+    _latest = (generation, l);
+    return l;
   }
+
+  (int, List<HistoryEntry>)? _latest;
 
   /// Takes a series (or gallery) off the list, keeping what was read. Returns what to [unhide].
   List<String> hide(String seriesKey) {
@@ -187,7 +270,7 @@ class History extends ChangeNotifier with Generation {
         if (e.gallery.seriesKey == seriesKey && !e.hidden && !e.marked) e.gallery.key
     ];
     for (final k in keys) {
-      entries[k]!.hidden = true;
+      _touch(entries[k]!..hidden = true);
     }
     if (keys.isNotEmpty) _save();
     return keys;
@@ -195,7 +278,7 @@ class History extends ChangeNotifier with Generation {
 
   void unhide(List<String> keys) {
     for (final k in keys) {
-      entries[k]?.hidden = false;
+      _touch(entries[k]?..hidden = false);
     }
     _save();
   }
@@ -297,12 +380,35 @@ class App {
     return d.isEmpty ? defaultRoot : d;
   }
 
+  /// Hon Test only: a library.json or history.json pushed to files/seed/ replaces its own (the
+  /// first one kept as .bak), to try a big library on a phone; an empty files/seed/restore puts
+  /// the kept ones back.
+  static Future<void> _seed(String data, String lib) async {
+    final restore = File(p.join(p.dirname(lib), 'seed', 'restore'));
+    if (await restore.exists()) {
+      for (final n in ['library.json', 'history.json']) {
+        final bak = File(p.join(data, '$n.bak'));
+        if (await bak.exists()) await bak.rename(p.join(data, n));
+      }
+      await restore.delete();
+    }
+    for (final n in ['library.json', 'history.json']) {
+      final f = File(p.join(p.dirname(lib), 'seed', n));
+      if (!await f.exists()) continue;
+      final to = File(p.join(data, n)), bak = File('${to.path}.bak');
+      if (await to.exists() && !await bak.exists()) await to.rename(bak.path);
+      await f.copy(to.path);
+      await f.delete();
+    }
+  }
+
   static Future<App> create({String? dataDir, String? libraryDir, Secrets? secrets, bool persist = true}) async {
     final portable = dataDir == null ? portableDir(Platform.resolvedExecutable) : null;
     final data = dataDir ?? portable ?? (await getApplicationSupportDirectory()).path;
     final cache = dataDir ?? (portable != null ? p.join(portable, 'cache') : (await getApplicationCacheDirectory()).path);
     final lib = libraryDir ?? (portable != null ? p.join(portable, 'Library') : defaultLibrary((await _docs()).path));
     await _private(data);
+    if (Updater.testApp && persist) await _seed(data, lib);
     JsonFile jf(String n) => JsonFile(p.join(data, n), persist: persist);
 
     final settings = Settings(jf('settings.json'));
@@ -336,9 +442,8 @@ class App {
     if (persist) unawaited(Library.dropOldCaches(cache));
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
     final history = History(jf('history.json'), settings);
-    await history.load();
     final shelf = Shelf(jf('library.json'));
-    await shelf.load();
+    await Future.wait([history.load(), shelf.load()]);
     final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
     final extDir = Directory(p.join(data, 'extensions'));
     final extensions = Extensions(extDir, sec, settings, sources,

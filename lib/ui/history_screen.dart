@@ -35,9 +35,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
           final l = q.isEmpty ? all : all.where((e) => '${e.gallery.title} ${e.gallery.titleAlt}'.toLowerCase().contains(q)).toList();
           // Headings and rows in one flat list, for a lazy builder.
           final rows = <Object>[];
+          DateTime? day;
           for (final e in l) {
             final d = DateUtils.dateOnly(e.at);
-            if (rows.isEmpty || rows.whereType<DateTime>().last != d) rows.add(d);
+            if (d != day) rows.add(day = d);
             rows.add(e);
           }
           final desk = isDesktop(context);
