@@ -13,7 +13,9 @@ repo.
   differently gets an option in `lib/core/settings.dart`; it then becomes searchable,
   resettable and exportable by itself.
 - **Local first.** The library is plain folders and CBZ files. No telemetry, accounts or
-  servers of our own.
+  servers of our own, and no analytics or crash-reporting libraries. Each download is
+  self-contained: its details go inside it, caches go in the cache folder, and nothing is
+  written beside the user's files.
 - **Credentials** live only in the system keyring (`Secrets`): never in settings, exports, logs
   or the repository, and they're sent only over HTTPS to their own site.
 
@@ -29,7 +31,13 @@ Changes that go against these aren't accepted.
 
 ## Before a pull request
 
-- `flutter analyze` and `flutter test` pass. A fix comes with a test that fails without it.
+- `flutter analyze` and `flutter test` pass, and `dart test` in `packages/extension_engine`
+  and `packages/qjs` if you changed them. A fix comes with a test that fails without it.
+  Tests make no live network calls, and a flaky test gets fixed at its cause, never by
+  loosening a timing or threshold.
+- Code in `lib/core`, `lib/extensions` and `lib/sources` never imports `lib/ui`, and the
+  packages never import the app (they stay plain Dart, without Flutter).
+- A new dependency needs a reason and a licence compatible with GPL-3.0.
 - A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
   use the app (the comment at the top of that file explains the sections and versions).
 - Every text the app shows goes through `tr()` or `plural()`, with its Spanish in
@@ -39,13 +47,17 @@ Changes that go against these aren't accepted.
   with Settings › Appearance › Style set to iOS. `test/ui_audit_test.dart` tours every screen
   for overflow, cut-off labels, touch targets and contrast; a new screen gets a step there.
 - Corners, motion, text sizes and status colours come from `lib/ui/tokens.dart`, never raw
-  numbers. Dialog buttons name their action (“Delete”, not “OK”).
+  numbers. Dialog buttons name their action (“Delete”, not “OK”). Rows are a title and a
+  control: help text only for live state, a field's format or a real consequence, not to
+  explain.
 - Please don't run `dart format` over the project; keep the style of the code around you.
 
 ## Extensions
 
 The protocol is in [`docs/EXTENSIONS.md`](docs/EXTENSIONS.md), and
-[`extension-template/`](extension-template/) is a starting point. Problems with a site go to
+[`extension-template/`](extension-template/) is a starting point. Changes to the protocol
+follow Semantic Versioning and update `docs/EXTENSIONS.md` and the types in `types/` and
+`packages/extension_engine/types/` together. Problems with a site go to
 the repo its extension came from.
 
 ## Conduct
