@@ -184,7 +184,6 @@ class IosAlert extends StatelessWidget {
                   style: FilledButton.styleFrom(
                     minimumSize: Size.fromHeight(46),
                     shape: StadiumBorder(),
-                    // iOS system red
                     backgroundColor: danger ? StatusColors.iosRed(context) : null,
                     foregroundColor: danger ? Colors.white : null,
                   ),

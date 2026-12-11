@@ -91,6 +91,15 @@ void main() {
     expect((await client.fetch('$base/a/index.json', pinned: [pub(seed)])).extensions, hasLength(2));
   });
 
+  test('a repo says which key signed it, and an unsigned one names none', () async {
+    publish('s', {'one.site': ext('one.site', '1.0.0')}, signer: seed);
+    expect((await client.fetch('$base/s')).signer, pub(seed));
+    publish('s', {'one.site': ext('one.site', '1.0.0')}, signer: seed, keys: [pub(otherSeed), pub(seed)]);
+    expect((await client.fetch('$base/s')).signer, pub(seed));
+    publish('u', {'one.site': ext('one.site', '1.0.0')});
+    expect((await client.fetch('$base/u')).signer, isNull);
+  });
+
   test('pinned keys: a new key, a dropped signature or a changed index are refused', () async {
     publish('b', {'one.site': ext('one.site', '1.0.0')}, signer: seed);
     final pinned = (await client.fetch('$base/b')).keys;
@@ -111,8 +120,16 @@ void main() {
     publish('c', {'one.site': ext('one.site', '1.1.0')}, signer: seed, keys: [pub(seed), pub(otherSeed)]);
     final moved = await client.fetch('$base/c', pinned: old);
     expect(moved.keys, [pub(seed), pub(otherSeed)]);
+    expect(moved.signer, pub(seed));
     publish('c', {'one.site': ext('one.site', '1.2.0')}, signer: otherSeed, keys: [pub(otherSeed)]);
-    expect((await client.fetch('$base/c', pinned: moved.keys)).extensions.single.version, '1.2.0');
+    final now = await client.fetch('$base/c', pinned: moved.keys);
+    expect(now.extensions.single.version, '1.2.0');
+    expect(now.signer, pub(otherSeed));
+
+    publish('c', {'one.site': ext('one.site', '1.3.0')}, signer: seed, keys: [pub(otherSeed)]);
+    final last = await client.fetch('$base/c', pinned: old);
+    expect(last.signer, pub(seed), reason: 'the old key signs the index that drops it');
+    expect(last.keys, [pub(otherSeed)]);
   });
 
   test('downloads must match the index', () async {

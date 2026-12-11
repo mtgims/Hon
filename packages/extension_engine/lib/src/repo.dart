@@ -63,9 +63,13 @@ class Repo {
   /// Public keys (base64, raw Ed25519) the index says may sign it; one of them did. Empty for an
   /// unsigned repo. Pin them when the user adds the repo.
   final List<String> keys;
+
+  /// The key that signed this index: one of [keys], or a pinned key the index no longer lists
+  /// (the last index an old key signs when replacing it). Null for an unsigned repo.
+  final String? signer;
   final List<RepoEntry> extensions;
   final List<RepoTheme> themes;
-  Repo(this.url, this.name, this.keys, this.extensions, {this.themes = const []});
+  Repo(this.url, this.name, this.keys, this.extensions, {this.themes = const [], this.signer});
 
   bool get signed => keys.isNotEmpty;
 }
@@ -123,6 +127,7 @@ class RepoClient {
       throw RepoException(RepoException.badIndex, 'The repo index is not valid JSON');
     }
     final keys = [for (final k in (j['keys'] as List?) ?? const []) '$k'];
+    String? signer;
     if (sig == null) {
       if (pinned != null && pinned.isNotEmpty) {
         throw RepoException(RepoException.unsigned, 'This repo was signed and now is not, so it was not used');
@@ -131,7 +136,8 @@ class RepoClient {
     } else {
       final trusted = pinned != null && pinned.isNotEmpty ? pinned : keys;
       if (keys.isEmpty) throw RepoException(RepoException.badIndex, 'A signed repo must list its keys');
-      if (!trusted.any((k) => _verify(k, bytes, sig!))) {
+      signer = trusted.where((k) => _verify(k, bytes, sig!)).firstOrNull;
+      if (signer == null) {
         throw pinned != null && pinned.isNotEmpty
             ? RepoException(RepoException.keyChanged, 'This repo is no longer signed by the key you trusted, so it was not used')
             : RepoException(RepoException.badSignature, 'The repo signature does not match its keys');
@@ -174,7 +180,7 @@ class RepoClient {
           theme: themed ? theme : null,
           config: themed ? {...config.cast<String, Object?>(), if (!config.containsKey('icon') && m['icon'] is String) 'icon': m['icon']} : null));
     }
-    return Repo(indexUrl, '${j['name'] ?? indexUrl.host}', sig == null ? const [] : keys, entries, themes: themes);
+    return Repo(indexUrl, '${j['name'] ?? indexUrl.host}', sig == null ? const [] : keys, entries, themes: themes, signer: signer);
   }
 
   /// Checks the hash, and that the manifest has the id and version the index promised.

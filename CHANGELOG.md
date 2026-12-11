@@ -57,11 +57,20 @@ and the files it exports and imports (settings, rules, backups).
 ### Fixed
 
 - Closing an extension's checkup while a step still waits on the site no longer leaves an error behind.
+- iOS style: the red button of a confirmation that deletes something (Clear history, Delete every rule and others) is a deeper red, so its white label is easier to read.
+
+### Security
+
+- An extension updates only from a repo signed by the key it was installed with, even when that repo is served from another address; once that repo is removed, no other repo can update it. Extensions installed from a file no longer update from a repo by themselves.
+- An update that would let an extension connect to new sites, or read its sign-in cookies, waits in Extensions › Updates (“Needs your OK”) and names those sites before it installs, also with “Install automatically”. Updates that reach no further still install by themselves.
+- A repo's page shows another source's copy of an installed extension as **Replace**, not Update; replacing it, or installing a file or development code over it, asks first and removes its sign-in, cookies and saved data. Its settings, filters and search text are kept.
+- A site from one repo can no longer replace a theme installed from another repo, which would have changed the code of every site on it.
 
 ### Internal
 
 - Extension protocol additions, all optional: `updates({ since }, cursor)`, `moreChapters` with `chapters({ id, cursor })`, `manifest.requires`, typed arrays (`Uint8Array`, `ArrayBuffer`) between scripts and the host with the `'uint8array'` output, and themes (`themes/<id>.js` with `<id>.sites.json` in a repo; `repo build` writes both forms). Unknown capability names are now ignored instead of refused. See docs/EXTENSIONS.md.
 - All extensions share one network engine (Cronet on Android) on its own isolate instead of starting one each.
+- `extensions.json` records each extension's and theme's repo keys (`keys`); older Hon ignores them. Extensions installed before take their repo's pinned keys on start while that repo is still added. `RepoClient.fetch` reports which key signed the index (`Repo.signer`).
 
 ## [1.3.0] - 2026-12-11
 

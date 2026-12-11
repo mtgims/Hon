@@ -23,9 +23,11 @@ import 'package:hon/core/shelf.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/tokens.dart';
+import 'package:hon/ui/widgets.dart' show confirm;
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/extensions/extensions.dart' show WiderReach;
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/library_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
@@ -581,6 +583,21 @@ Future<void> tour(Audit a) async {
   await a.check('Extensions › a site on a theme');
   nav.keys['home']!.currentState!.pop();
   await settle(t);
+
+  // The questions before an update reaches further, and before another copy replaces one.
+  final extContext = nav.keys['home']!.currentContext!;
+  unawaited(confirmReach(extContext, WiderReach('com.mine', 'Mine', ['collect.example.com', 'images.collect.example.com'], ['session'])));
+  await settle(t, 2);
+  await a.check('Extensions › an update that reaches further');
+  await a.close();
+  unawaited(confirmReplace(extContext, 'Mine'));
+  await settle(t, 2);
+  await a.check('Extensions › replace from elsewhere');
+  await a.close();
+  unawaited(confirm(extContext, tr('Clear history?'), tr('Reading positions and chapters marked read go too.'), ok: tr('Clear'), danger: true));
+  await settle(t, 2);
+  await a.check('A confirmation that deletes');
+  await a.close();
 
   nav.go('library');
   await settle(t);

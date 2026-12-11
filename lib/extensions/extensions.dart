@@ -36,6 +36,11 @@ class Installed {
   /// Null when loaded from a file or in development.
   String? repo;
 
+  /// The keys its repo was signed with when it came, so only an index one of them signs can
+  /// update it, wherever that index is served. Empty from a file, or from an unsigned repo
+  /// (which then updates only from that same repo while it's added).
+  List<String> keys;
+
   /// Where development code is reloaded from.
   String? dev;
   Map<String, Object?> settings;
@@ -57,6 +62,7 @@ class Installed {
   Map<String, Object?> overrides;
   Installed(this.id, this.version, this.sha256, this.manifest,
       {this.repo,
+      List<String>? keys,
       this.dev,
       Map<String, Object?>? settings,
       this.append = '',
@@ -65,7 +71,8 @@ class Installed {
       this.theme,
       this.config,
       Map<String, Object?>? overrides})
-      : settings = settings ?? {},
+      : keys = keys ?? [],
+        settings = settings ?? {},
         filters = filters ?? {},
         checks = checks ?? {},
         overrides = overrides ?? {};
@@ -79,6 +86,7 @@ class Installed {
         'sha256': sha256,
         'manifest': manifest,
         'repo': ?repo,
+        if (keys.isNotEmpty) 'keys': keys,
         'dev': ?dev,
         if (settings.isNotEmpty) 'settings': settings,
         if (append.isNotEmpty) 'append': append,
@@ -93,6 +101,7 @@ class Installed {
     if (j is! Map || j['id'] is! String || j['manifest'] is! Map) return null;
     return Installed(j['id'] as String, '${j['version']}', '${j['sha256']}', (j['manifest'] as Map).cast(),
         repo: j['repo'] as String?,
+        keys: _strings(j['keys']),
         dev: j['dev'] as String?,
         settings: (j['settings'] as Map?)?.cast(),
         append: j['append'] as String? ?? '',
@@ -113,21 +122,52 @@ class InstalledTheme {
   String version, sha256;
   Map<String, Object?> manifest;
 
-  /// The repo it came from, for updates.
+  /// The repo it came from, and the keys that signed it (see [Installed.keys]).
   String? repo;
-  InstalledTheme(this.id, this.version, this.sha256, this.manifest, {this.repo});
+  List<String> keys;
+  InstalledTheme(this.id, this.version, this.sha256, this.manifest, {this.repo, List<String>? keys}) : keys = keys ?? [];
 
   String get name => '${manifest['name'] ?? id}';
 
   /// The theme's own fields for a site, beyond address, name and languages.
   List<Map<String, Object?>> get fields => [for (final f in (manifest['fields'] as List?) ?? const []) if (f is Map) f.cast()];
 
-  Map<String, Object?> toJson() => {'id': id, 'version': version, 'sha256': sha256, 'manifest': manifest, 'repo': ?repo};
+  Map<String, Object?> toJson() =>
+      {'id': id, 'version': version, 'sha256': sha256, 'manifest': manifest, 'repo': ?repo, if (keys.isNotEmpty) 'keys': keys};
 
   static InstalledTheme? fromJson(Object? j) {
     if (j is! Map || j['id'] is! String || j['manifest'] is! Map) return null;
-    return InstalledTheme(j['id'] as String, '${j['version']}', '${j['sha256']}', (j['manifest'] as Map).cast(), repo: j['repo'] as String?);
+    return InstalledTheme(j['id'] as String, '${j['version']}', '${j['sha256']}', (j['manifest'] as Map).cast(),
+        repo: j['repo'] as String?, keys: _strings(j['keys']));
   }
+}
+
+List<String> _strings(Object? j) => [for (final k in j is List ? j : const []) '$k'];
+
+/// An install over an extension that came from somewhere else: another repo, a file, or a
+/// different file. Its sign-in, cookies and stored data don't carry over to the new code.
+class OtherSource implements Exception {
+  final String id, name;
+  OtherSource(this.id, this.name);
+
+  @override
+  String toString() => tr('{name} is installed from another source', {'name': name});
+}
+
+/// An update that would let [name] connect to [hosts] it couldn't reach before, or read sign-in
+/// [cookies] that were hidden from it. Held until the user agrees; passing this back as
+/// `approved` installs it as long as the update asks for no more than this.
+class WiderReach implements Exception {
+  final String id, name;
+  final List<String> hosts, cookies;
+  WiderReach(this.id, this.name, this.hosts, this.cookies);
+
+  bool covers(WiderReach other) => other.hosts.every(hosts.contains) && other.cookies.every(cookies.contains);
+
+  @override
+  String toString() => hosts.isEmpty
+      ? tr('{name} could read its sign-in cookies', {'name': name})
+      : tr('{name} would also connect to {hosts}', {'name': name, 'hosts': hosts.join(', ')});
 }
 
 /// A newer theme in a repo than the one installed.
@@ -259,12 +299,116 @@ class Extensions extends ChangeNotifier {
       }
       lastChecked = DateTime.tryParse('${j['checked'] ?? ''}');
     }
+    if (_bindToPinned()) _save();
     await _share();
     for (final i in installed.values) {
       await _activate(i);
       if (i.dev != null) _watch(i.id, i.dev!);
     }
     notifyListeners();
+  }
+
+  /// What was installed before keys were recorded takes its repo's pinned keys, while that repo
+  /// is still added. What has none stays unbound: no updates until the user replaces it.
+  bool _bindToPinned() {
+    var changed = false;
+    for (final x in [
+      for (final i in installed.values) (i.repo, i.keys, (List<String> k) => i.keys = k),
+      for (final t in themes.values) (t.repo, t.keys, (List<String> k) => t.keys = k),
+    ]) {
+      final (url, keys, set) = x;
+      if (keys.isNotEmpty || url == null) continue;
+      final pinned = repos.where((r) => r.url == url).firstOrNull?.keys ?? const [];
+      if (pinned.isEmpty) continue;
+      set([...pinned]);
+      changed = true;
+    }
+    return changed;
+  }
+
+  /// The keys to record for what comes from [repo]: those it lists, plus the one that signed
+  /// it when a replaced key signs the index that drops it.
+  static List<String> _keysOf(Repo repo) => repo.signer == null ? const [] : {...repo.keys, repo.signer!}.toList();
+
+  /// Whether [repo], read from [url], speaks for what came with [keys] from [from].
+  bool _vouches(List<String> keys, String? from, Repo repo, String url) => keys.isNotEmpty
+      ? repo.signer != null && keys.contains(repo.signer)
+      : from != null && from == url && repos.any((r) => r.url == url);
+
+  /// Whether [repo] may update [id]: it's signed by the keys [id] came with, or for one from an
+  /// unsigned repo, it is that repo. Any other copy replaces it ([OtherSource]).
+  bool sameSource(String id, Repo repo) {
+    final i = installed[id];
+    return i != null && i.dev == null && _vouches(i.keys, i.repo, repo, repo.url.toString());
+  }
+
+  /// A repo whose keys changed (signed by a key we hold): what came with the old ones follows.
+  void _followKeys(Repo repo, String url) {
+    final now = _keysOf(repo);
+    if (now.isEmpty) return;
+    var changed = false;
+    for (final i in installed.values) {
+      if (i.dev != null || listEquals(i.keys, now) || !_vouches(i.keys, i.repo, repo, url)) continue;
+      i.keys = now;
+      changed = true;
+    }
+    for (final t in themes.values) {
+      if (listEquals(t.keys, now) || !_vouches(t.keys, t.repo, repo, url)) continue;
+      t.keys = now;
+      changed = true;
+    }
+    if (changed) _save();
+  }
+
+  static List<String> _loginCookiesOf(Map<String, Object?> m) => [for (final c in ((m['login'] as Map?)?['cookies'] as List?) ?? const []) '$c'];
+
+  static bool _covered(List<String> list, String host) {
+    final h = host.toLowerCase();
+    return list.any((d) => h == d || h.endsWith('.$d'));
+  }
+
+  /// What [next] may reach or read that [was] could not: hosts it may fetch (or send secrets to)
+  /// beyond the old ones, and sign-in cookies it no longer hides from itself.
+  static ({List<String> hosts, List<String> cookies}) _widening(Map<String, Object?> was, Map<String, Object?> next) {
+    final oldHosts = Extension.hostsOf(was), oldReach = Extension.reachOf(was), cookies = _loginCookiesOf(next);
+    return (
+      hosts: {
+        for (final h in Extension.hostsOf(next)) if (!_covered(oldHosts, h)) h,
+        for (final h in Extension.reachOf(next)) if (!_covered(oldReach, h)) h,
+      }.toList(),
+      cookies: [for (final c in _loginCookiesOf(was)) if (!cookies.contains(c)) c],
+    );
+  }
+
+  /// Throws [WiderReach] when any of [changes] (old manifest, new one) widens, unless [approved]
+  /// already covers it.
+  static void _checkReach(String id, String name, Iterable<(Map<String, Object?>, Map<String, Object?>)> changes, WiderReach? approved) {
+    final hosts = <String>{}, cookies = <String>{};
+    for (final (was, next) in changes) {
+      final w = _widening(was, next);
+      hosts.addAll(w.hosts);
+      cookies.addAll(w.cookies);
+    }
+    if (hosts.isEmpty && cookies.isEmpty) return;
+    final wider = WiderReach(id, name, hosts.toList(), cookies.toList());
+    if (approved != null && approved.id == id && approved.covers(wider)) return;
+    throw wider;
+  }
+
+  /// Before code from somewhere else takes over [id]: stops it and drops its sign-in, cookies,
+  /// browser identities and stored data, which belonged to the old code.
+  Future<void> _forget(String id, Map<String, Object?> manifest) async {
+    unawaited(_watches.remove(id)?.cancel());
+    final src = sources.remove(id);
+    if (src is ExtensionSource) await src.ext.dispose();
+    _saveCookies.remove(id)?.cancel();
+    _signedIn.remove(id);
+    await secrets.set('ext.$id.cookies', '');
+    await secrets.set('ext.$id.agents', '');
+    for (final k in Extension.secretKeysOf(manifest)) {
+      await secrets.set('ext.$id.secret.$k', '');
+    }
+    await storage.write(id, const {});
   }
 
   void _save() => file.schedule(() => {
@@ -443,25 +587,55 @@ class Extensions extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> install(RepoEntry entry, Repo repo) async {
+  /// From [repo], or an update when [entry] is already installed from it ([sameSource]); then an
+  /// update that reaches further throws [WiderReach] unless [approved] covers it. Over a copy from
+  /// elsewhere it throws [OtherSource], unless [replace], which drops that copy's sign-in first.
+  Future<void> install(RepoEntry entry, Repo repo, {bool replace = false, WiderReach? approved}) async {
     await Telemetry.span('install', () async {
+      final url = repo.url.toString(), have = installed[entry.id];
+      final same = have != null && sameSource(entry.id, repo);
+      if (have != null && !same && !replace) throw OtherSource(entry.id, '${have.manifest['name'] ?? entry.id}');
       final theme = repo.themes.where((t) => t.id == entry.theme).firstOrNull;
       if (theme != null && entry.config != null) {
-        await _ensureTheme(theme, repo.url.toString());
-        await _installSite(theme.id, entry.config!, repo: repo.url.toString());
+        _checkTheme(theme, repo);
+        await _ensureTheme(theme, repo, approved: approved);
+        if (have != null && !same) await _forget(entry.id, have.manifest);
+        await _installSite(theme.id, entry.config!, repo: url, keys: _keysOf(repo), approved: same ? approved : null, check: same);
         return;
       }
       final d = await repoClient(net).download(entry);
-      await _install(d.bytes, repo: repo.url.toString());
+      if (same) _checkReach(entry.id, entry.name, [(have.manifest, checkHonManifest(d.manifest))], approved);
+      if (have != null && !same) await _forget(entry.id, have.manifest);
+      await _install(d.bytes, repo: url, keys: _keysOf(repo));
     }, {'src': entry.id});
   }
 
+  /// A theme installed from another source can't be replaced from [repo]: its sites would all
+  /// run code they didn't come with.
+  void _checkTheme(RepoTheme t, Repo repo) {
+    final have = themes[t.id];
+    if (have == null || _vouches(have.keys, have.repo, repo, repo.url.toString())) return;
+    throw RepoException('otherTheme', tr('Uses the theme {name} from another repo, so it was not installed', {'name': have.name}));
+  }
+
   /// [t] at least at the repo's version: downloaded when missing or older, and its sites
-  /// started again with the new code.
-  Future<void> _ensureTheme(RepoTheme t, String repo) async {
+  /// started again with the new code. Throws [WiderReach] when the new code would let a site
+  /// reach further, unless [approved] covers it.
+  Future<void> _ensureTheme(RepoTheme t, Repo repo, {WiderReach? approved}) async {
+    _checkTheme(t, repo);
     final have = themes[t.id];
     if (have != null && compareVersions(t.version, have.version) <= 0) return;
     final d = await repoClient(net).downloadTheme(t);
+    final sites = [...installed.values.where((i) => i.theme == t.id)];
+    final next = <String, Map<String, Object?>>{};
+    for (final i in sites) {
+      try {
+        next[i.id] = checkHonManifest(await Extension.readThemedManifest(d.code, i.siteConfig));
+      } on ExtensionException catch (e) {
+        errors[i.id] = e.message;
+      }
+    }
+    _checkReach(t.id, '${d.manifest['name'] ?? t.name}', [for (final i in sites) if (next[i.id] case final m?) (i.manifest, m)], approved);
     await dir.create(recursive: true);
     final f = _themeFile(t.id);
     await f.parent.create(recursive: true);
@@ -469,21 +643,19 @@ class Extensions extends ChangeNotifier {
     await tmp.writeAsBytes(d.bytes, flush: true);
     await tmp.rename(f.path);
     _themeCode[t.id] = d.code;
-    themes[t.id] = InstalledTheme(t.id, d.manifest['version'] as String, d.sha256, d.manifest, repo: repo);
+    themes[t.id] = InstalledTheme(t.id, d.manifest['version'] as String, d.sha256, d.manifest, repo: repo.url.toString(), keys: _keysOf(repo));
     _save();
-    for (final i in [...installed.values.where((i) => i.theme == t.id)]) {
-      try {
-        i.manifest = await _siteManifest(i.theme!, i.siteConfig);
+    for (final i in sites) {
+      if (next[i.id] case final m?) {
+        i.manifest = m;
         await _activate(i);
-      } on ExtensionException catch (e) {
-        errors[i.id] = e.message;
       }
     }
     notifyListeners();
   }
 
   /// For a user's own site on a theme a repo lists but nothing installed uses yet.
-  Future<void> installTheme(RepoTheme t, Repo repo) => _ensureTheme(t, repo.url.toString());
+  Future<void> installTheme(RepoTheme t, Repo repo) => _ensureTheme(t, repo);
 
   Future<Map<String, Object?>> _siteManifest(String theme, Map<String, Object?> config) async =>
       checkHonManifest(await Extension.readThemedManifest(await _readTheme(theme), config));
@@ -491,11 +663,15 @@ class Extensions extends ChangeNotifier {
   /// Config keys a user may not change: they name the site and its version.
   static const _fixed = {'id', 'version'};
 
-  Future<String> _installSite(String theme, Map<String, Object?> config, {String? repo}) async {
+  /// With [check], an update: throws [WiderReach] when the site would reach further than the
+  /// installed one, unless [approved] covers it.
+  Future<String> _installSite(String theme, Map<String, Object?> config,
+      {String? repo, List<String> keys = const [], WiderReach? approved, bool check = false}) async {
     final id = config['id'] as String;
     final old = installed[id];
     final overrides = {...?old?.overrides}..removeWhere((k, _) => _fixed.contains(k));
     final manifest = await _siteManifest(theme, {...config, ...overrides});
+    if (check && old != null) _checkReach(id, '${manifest['name'] ?? id}', [(old.manifest, manifest)], approved);
     await dir.create(recursive: true);
     // The same site as one file, from before.
     for (final f in [_file(id, packed: true), _file(id, packed: false)]) {
@@ -503,6 +679,7 @@ class Extensions extends ChangeNotifier {
     }
     final i = installed[id] = Installed(id, config['version'] as String, sha256.convert(utf8.encode(jsonEncode(config))).toString(), manifest,
         repo: repo,
+        keys: keys,
         settings: old?.settings,
         append: old?.append ?? '',
         filters: old?.filters,
@@ -542,15 +719,23 @@ class Extensions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// `.js` or `.honx`.
-  Future<String> installFile(Uint8List bytes) => _install(bytes);
+  /// `.js` or `.honx`. Over an installed extension it throws [OtherSource], unless [replace]:
+  /// nothing says a file comes from whoever wrote the installed one, so its sign-in is dropped.
+  Future<String> installFile(Uint8List bytes, {bool replace = false}) => _install(bytes, own: true, replace: replace);
 
-  Future<String> installCode(String code) => _install(utf8.encode(code));
+  Future<String> installCode(String code, {bool replace = false}) => _install(utf8.encode(code), own: true, replace: replace);
 
-  Future<String> _install(Uint8List bytes, {String? repo, String? dev}) async {
+  /// [own]: brought by the user (a file, code, a development source), see [installFile].
+  Future<String> _install(Uint8List bytes,
+      {String? repo, List<String> keys = const [], String? dev, bool own = false, bool replace = false}) async {
     final package = ExtensionPackage.fromBytes(bytes);
     final manifest = checkHonManifest(await package.readManifest());
     final id = manifest['id'] as String;
+    final have = installed[id];
+    if (own && have != null && (have.dev == null || have.dev != dev)) {
+      if (!replace) throw OtherSource(id, '${have.manifest['name'] ?? id}');
+      await _forget(id, have.manifest);
+    }
     await dir.create(recursive: true);
     final file = _file(id, packed: package.packed), other = _file(id, packed: !package.packed);
     final tmp = File('${file.path}.tmp');
@@ -559,7 +744,7 @@ class Extensions extends ChangeNotifier {
     if (await other.exists()) await other.delete();
     final old = installed[id];
     final i = installed[id] = Installed(id, manifest['version'] as String, sha256.convert(bytes).toString(), manifest,
-        repo: repo, dev: dev, settings: old?.settings, append: old?.append ?? '', filters: old?.filters);
+        repo: repo, keys: keys, dev: dev, settings: old?.settings, append: old?.append ?? '', filters: old?.filters);
     _save();
     await _activate(i, package);
     notifyListeners();
@@ -569,17 +754,10 @@ class Extensions extends ChangeNotifier {
   /// Along with its sign-in, password settings and stored data.
   Future<void> uninstall(String id) async {
     stopDev(id);
-    final src = sources.remove(id);
-    if (src is ExtensionSource) await src.ext.dispose();
     final i = installed.remove(id);
     errors.remove(id);
-    _saveCookies.remove(id)?.cancel();
-    await secrets.set('ext.$id.cookies', '');
-    await secrets.set('ext.$id.agents', '');
-    for (final k in i == null ? const <String>[] : Extension.secretKeysOf(i.manifest)) {
-      await secrets.set('ext.$id.secret.$k', '');
-    }
-    await storage.write(id, const {});
+    held.remove(id);
+    await _forget(id, i?.manifest ?? const {});
     final theme = i?.theme;
     final unused = theme != null && !installed.values.any((x) => x.theme == theme);
     if (unused) {
@@ -597,9 +775,9 @@ class Extensions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Newest versions only. Repos that fail are skipped and listed in [failed]. An extension
-  /// installed from a file is updated from a repo that has it; one from a repo, from that repo
-  /// while it's added, else from another that has it.
+  /// Newest versions only. Repos that fail are skipped and listed in [failed]. An extension or
+  /// theme updates only from an index signed by the keys it came with (any repo serving it), or
+  /// from the same unsigned repo while it's added; one from a file never updates by itself.
   Future<List<ExtensionUpdate>> updates({Map<String, String>? failed}) async {
     final best = <String, ExtensionUpdate>{};
     final newThemes = <String, ThemeUpdate>{};
@@ -618,11 +796,11 @@ class Extensions extends ChangeNotifier {
         _save();
       }
       _fetched[r.url] = repo;
+      _followKeys(repo, r.url);
       for (final t in repo.themes) {
         final have = themes[t.id];
         if (have == null || compareVersions(t.version, have.version) <= 0) continue;
-        final own = have.repo != null && repos.any((x) => x.url == have.repo);
-        if (own && have.repo != r.url) continue;
+        if (!_vouches(have.keys, have.repo, repo, r.url)) continue;
         final had = newThemes[t.id];
         if (had == null || compareVersions(t.version, had.theme.version) > 0) newThemes[t.id] = (installed: have, theme: t, repo: r.url);
       }
@@ -631,12 +809,11 @@ class Extensions extends ChangeNotifier {
         if (i == null || i.dev != null) continue;
         // A user's own site on a theme only follows the theme.
         if (i.theme != null && i.repo == null) continue;
+        if (!_vouches(i.keys, i.repo, repo, r.url)) continue;
         final c = compareVersions(e.version, i.version);
         // The same version as one file: it becomes a site on the theme, quietly.
-        if (c == 0 && i.theme == null && e.theme != null && i.repo == r.url) _conversions.add((installed: i, entry: e, repo: r.url));
+        if (c == 0 && i.theme == null && e.theme != null) _conversions.add((installed: i, entry: e, repo: r.url));
         if (c <= 0) continue;
-        final own = i.repo != null && repos.any((x) => x.url == i.repo);
-        if (own && i.repo != r.url) continue;
         final had = best[e.id];
         if (had == null || compareVersions(e.version, had.entry.version) > 0) best[e.id] = (installed: i, entry: e, repo: r.url);
       }
@@ -649,17 +826,25 @@ class Extensions extends ChangeNotifier {
   final _fetched = <String, Repo>{};
   final _conversions = <ExtensionUpdate>[];
 
-  Future<void> update(ExtensionUpdate u) async {
+  /// Throws [WiderReach] (and holds it in [held]) when the update would reach further, unless
+  /// [approved] covers it.
+  Future<void> update(ExtensionUpdate u, {WiderReach? approved}) async {
     final repo = _fetched[u.repo];
-    if (repo != null && u.entry.theme != null) {
-      await install(u.entry, repo);
-    } else {
-      final d = await repoClient(net).download(u.entry);
-      await _install(d.bytes, repo: u.repo);
+    if (repo == null) throw RepoException(RepoException.network, tr('Check for updates again first'));
+    try {
+      await install(u.entry, repo, approved: approved);
+    } on WiderReach catch (e) {
+      held[e.id] = e;
+      notifyListeners();
+      rethrow;
     }
+    held.remove(u.installed.id);
     available.removeWhere((x) => x.installed.id == u.installed.id);
     notifyListeners();
   }
+
+  /// Updates waiting for the user to agree to what they'd newly reach, by extension or theme id.
+  final held = <String, WiderReach>{};
 
   /// Newer themes from the last check.
   List<ThemeUpdate> themeUpdates = [];
@@ -668,8 +853,17 @@ class Extensions extends ChangeNotifier {
           if (themes[u.installed.id] case final t? when compareVersions(u.theme.version, t.version) > 0) u,
       ];
 
-  Future<void> updateTheme(ThemeUpdate u) async {
-    await _ensureTheme(u.theme, u.repo);
+  Future<void> updateTheme(ThemeUpdate u, {WiderReach? approved}) async {
+    final repo = _fetched[u.repo];
+    if (repo == null) throw RepoException(RepoException.network, tr('Check for updates again first'));
+    try {
+      await _ensureTheme(u.theme, repo, approved: approved);
+    } on WiderReach catch (e) {
+      held[e.id] = e;
+      notifyListeners();
+      rethrow;
+    }
+    held.remove(u.installed.id);
     notifyListeners();
   }
 
@@ -718,9 +912,9 @@ class Extensions extends ChangeNotifier {
       _save();
       for (final c in [..._conversions]) {
         try {
-          await update(c);
+          await install(c.entry, _fetched[c.repo]!);
         } on Exception {
-          // Stays one file; the next check tries again.
+          // Stays one file (also when the theme would reach further); the next check tries again.
         }
       }
     } finally {
@@ -736,6 +930,8 @@ class Extensions extends ChangeNotifier {
       try {
         await updateTheme(t);
         done.add(t.installed.name);
+      } on WiderReach {
+        // Waits in [held] for the user.
       } on RepoException catch (e) {
         failed[t.installed.name] = e.message;
       }
@@ -745,6 +941,8 @@ class Extensions extends ChangeNotifier {
       try {
         await update(u);
         done.add(name);
+      } on WiderReach {
+        // Waits in [held] for the user.
       } on RepoException catch (e) {
         failed[name] = e.message;
       } on ExtensionException catch (e) {
@@ -809,10 +1007,10 @@ class Extensions extends ChangeNotifier {
   bool hasSecret(String id, String key) => secrets['ext.$id.secret.$key'].isNotEmpty;
 
   /// From a file, a package folder, or a URL on this device or the LAN, reloading on every change
-  /// until [stopDev].
-  Future<String> loadDev(String source) async {
+  /// until [stopDev]. Over an installed extension from elsewhere, as [installFile].
+  Future<String> loadDev(String source, {bool replace = false}) async {
     final code = await watchExtension(source).first;
-    final id = await _install(code, dev: source);
+    final id = await _install(code, dev: source, own: true, replace: replace);
     _watch(id, source);
     return id;
   }
@@ -866,6 +1064,7 @@ class Extensions extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cookiesChanged?.cancel();
     for (final w in _watches.values) {
       unawaited(w.cancel());
     }

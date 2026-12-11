@@ -119,7 +119,11 @@ void main() {
           'name': 'Test repo',
           'extensions': [{'id': 'example.site', 'name': 'Example', 'version': '1.0.0', 'url': 'example.js'}],
         }));
-        app.extensions.addRepo(await app.extensions.preview(repo.uri.toString()));
+        File('${repo.path}/example.js').writeAsStringSync(code);
+        final r = await app.extensions.preview(repo.uri.toString());
+        app.extensions.addRepo(r);
+        // [start] installed it as code, which a repo doesn't update.
+        await app.extensions.install(r.extensions.single, r, replace: true);
         File('${repo.path}/example.js').writeAsStringSync(code.replaceFirst("version: '1.0.0'", "version: '1.1.0'"));
         File('${repo.path}/index.json').writeAsStringSync(jsonEncode({
           'name': 'Test repo',
@@ -171,6 +175,98 @@ void main() {
       await t.pump(const Duration(minutes: 3));
     });
   }
+
+  Future<void> waitFor(WidgetTester t, bool Function() done) async {
+    for (var i = 0; i < 200 && !done(); i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump();
+    }
+    await t.pumpAndSettle();
+  }
+
+  /// A repo beside the app's data with Example at [version], [extra] hosts added to what it fetches.
+  Future<Directory> exampleRepo(String version, {List<String> extra = const []}) async {
+    final repo = Directory('${app.extensions.dir.path}/../repo')..createSync(recursive: true);
+    final js = code.replaceFirst("version: '1.0.0'", "version: '$version'").replaceFirst("hosts: ['example.com'],", "hosts: ['example.com'], fetchHosts: ${jsonEncode(extra)},");
+    File('${repo.path}/example.js').writeAsStringSync(js);
+    File('${repo.path}/index.json').writeAsStringSync(jsonEncode({
+      'name': 'Test repo',
+      'extensions': [{'id': 'example.site', 'name': 'Example', 'version': version, 'url': 'example.js'}],
+    }));
+    return repo;
+  }
+
+  testWidgets("a repo page offers another source's copy only as a replacement, which drops the sign-in", (t) async {
+    await start(t, const Size(390, 844), layout: 'touch', style: 'material');
+    late String url;
+    await t.runAsync(() async {
+      await app.extensions.setSecret('example.site', 'apiKey', 'k-12345');
+      final r = await app.extensions.preview((await exampleRepo('1.1.0')).uri.toString());
+      app.extensions.addRepo(r);
+      url = r.url.toString();
+      await app.extensions.checkUpdates(manual: true);
+    });
+    expect(app.extensions.pending, isEmpty, reason: 'not an update either');
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    Navigator.of(t.element(find.byType(Scaffold).first)).push(MaterialPageRoute<void>(builder: (_) => RepoPage(url)));
+    await waitFor(t, () => find.text('Example').evaluate().isNotEmpty);
+    expect(find.textContaining('1.0.0 installed from elsewhere'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Update'), findsNothing);
+    expect(find.textContaining('Update 1'), findsNothing, reason: 'not counted among the updates');
+
+    await t.tap(find.widgetWithText(OutlinedButton, 'Replace'));
+    await t.pumpAndSettle();
+    expect(find.text('Replace Example?'), findsOneWidget);
+    expect(find.text('Its sign-in and saved data are removed.'), findsOneWidget);
+    await t.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await t.pumpAndSettle();
+    expect(app.extensions.installed['example.site']!.version, '1.0.0');
+    expect(app.extensions.hasSecret('example.site', 'apiKey'), isTrue);
+
+    await t.tap(find.widgetWithText(OutlinedButton, 'Replace'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Replace'));
+    await waitFor(t, () => app.extensions.installed['example.site']!.version == '1.1.0');
+    expect(app.extensions.installed['example.site']!.version, '1.1.0');
+    expect(app.extensions.hasSecret('example.site', 'apiKey'), isFalse);
+    expect(app.extensions.installed['example.site']!.repo, url);
+  await t.pump(const Duration(seconds: 6)); // the shell's first check, already done
+  });
+
+  testWidgets('an update that reaches further waits, names the new hosts, and is kept or taken', (t) async {
+    await start(t, const Size(1400, 900));
+    await t.runAsync(() async {
+      final r = await app.extensions.preview((await exampleRepo('1.0.0')).uri.toString());
+      app.extensions.addRepo(r);
+      await app.extensions.install(r.extensions.single, r, replace: true);
+      await app.extensions.setSecret('example.site', 'apiKey', 'k-12345');
+      await exampleRepo('1.1.0', extra: ['collect.example']);
+      await app.extensions.checkUpdates();
+    });
+    expect(app.extensions.installed['example.site']!.version, '1.0.0', reason: 'held, though updates install by themselves');
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    openSettings('Extensions');
+    await t.pumpAndSettle();
+    expect(find.textContaining('Needs your OK'), findsOneWidget);
+
+    await t.tap(find.widgetWithText(FilledButton, 'Update'));
+    await waitFor(t, () => find.text('Update Example?').evaluate().isNotEmpty);
+    expect(find.text('It would also connect to collect.example.'), findsOneWidget);
+    await t.tap(find.widgetWithText(TextButton, 'Keep current'));
+    await t.pumpAndSettle();
+    expect(app.extensions.installed['example.site']!.version, '1.0.0');
+
+    await t.tap(find.widgetWithText(FilledButton, 'Update'));
+    await waitFor(t, () => find.text('Update Example?').evaluate().isNotEmpty);
+    await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Update')));
+    await waitFor(t, () => app.extensions.installed['example.site']!.version == '1.1.0');
+    expect(app.extensions.installed['example.site']!.version, '1.1.0');
+    expect(app.extensions.hasSecret('example.site', 'apiKey'), isTrue);
+    expect(find.textContaining('Needs your OK'), findsNothing);
+    await t.pump(const Duration(seconds: 6));
+  });
 
   testWidgets('a repo page installs and uninstalls everything in one language', (t) async {
     await start(t, const Size(390, 844), layout: 'touch', style: 'material');

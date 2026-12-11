@@ -143,6 +143,7 @@ abstract final class StatusColors {
   static Color warn(BuildContext c) => Theme.of(c).brightness == Brightness.dark ? const Color(0xFFF0B254) : const Color(0xFF8A5A00);
   static Color bad(BuildContext c) => Theme.of(c).colorScheme.error;
 
-  /// iOS system red, for the button of an alert that destroys something.
-  static Color iosRed(BuildContext c) => Theme.of(c).brightness == Brightness.dark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30);
+  /// iOS system red in its Increase Contrast shade, for the filled button of an alert that
+  /// destroys something: white on the standard reds (#FF3B30, #FF453A) is under 4.5:1.
+  static Color iosRed(BuildContext c) => const Color(0xFFD70015);
 }

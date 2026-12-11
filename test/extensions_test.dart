@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:extension_engine/ed25519.dart';
 import 'package:extension_engine/extension_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/unscramble.dart';
@@ -640,7 +641,7 @@ var extension = {
       await again.load();
       expect(await ext().call('tags'), ['a', 'b'], reason: 'read back from the .honx on disk');
 
-      await again.installCode(extensionCode(version: '1.0.1'));
+      await again.installCode(extensionCode(version: '1.0.1'), replace: true);
       expect(File('${dir.path}/extensions/$id.honx').existsSync(), isFalse);
       expect(File('${dir.path}/extensions/$id.js').existsSync(), isTrue);
       expect(await ext().call('tags').then((_) => 'read', onError: (Object e) => '$e'), contains('tags'));
@@ -803,24 +804,26 @@ var theme = {
       return repoDir;
     }
 
-    test('one installed from a file updates from a repo that has it, and comes from that repo after', () async {
+    test('one installed from a file never updates from a repo, which can only replace it', () async {
       final m = manager();
       await m.installCode(extensionCode(version: '1.0.0'));
-      final repoDir = repoAt('1.0.0');
-      m.addRepo(await m.preview(repoDir.uri.toString()));
-      expect(await m.updates(), isEmpty, reason: 'same version');
-      repoAt('1.2.0');
-      final ups = await m.updates();
-      expect(ups.single.entry.version, '1.2.0');
-      await m.update(ups.single);
+      final repo = await m.preview(repoAt('1.2.0').uri.toString());
+      m.addRepo(repo);
+      expect(await m.updates(), isEmpty);
+      await m.checkUpdates();
+      expect(m.installed['example.site']!.version, '1.0.0', reason: 'not even with automatic updates');
+      expect(m.sameSource('example.site', repo), isFalse);
+      await expectLater(m.install(repo.extensions.single, repo), throwsA(isA<OtherSource>()));
+      await m.install(repo.extensions.single, repo, replace: true);
       expect(m.installed['example.site']!.version, '1.2.0');
       expect(m.installed['example.site']!.repo, m.repos.single.url);
     });
 
     test('checks on their own: installs by default, or only tells, or never looks; at most every few hours', () async {
       final m = manager();
-      await m.installCode(extensionCode(version: '1.0.0'));
-      m.addRepo(await m.preview(repoAt('1.0.0').uri.toString()));
+      final repo = await m.preview(repoAt('1.0.0').uri.toString());
+      m.addRepo(repo);
+      await m.install(repo.extensions.single, repo);
       repoAt('1.1.0');
       var told = 0;
       m.addListener(() => told++);
@@ -855,6 +858,342 @@ var theme = {
       final again = manager();
       await again.load();
       expect(again.lastChecked, isNotNull);
+    });
+
+    test('a cookie change just before closing tells nobody afterwards', () async {
+      final m = Extensions(Directory('${dir.path}/extensions'), secrets, settings, sources,
+          file: JsonFile('${dir.path}/extensions.json'), storage: MemoryStorage());
+      final id = await m.installCode(extensionCode());
+      final ext = (sources[id] as ExtensionSource).ext;
+      ext.addCookies('https://example.com/', [{'name': 'a', 'value': '1'}]);
+      ext.addCookies('https://example.com/', [{'name': 'b', 'value': '2'}]);
+      m.dispose();
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await ext.dispose();
+    });
+
+    group('where updates come from', () {
+      final keyA = List<int>.generate(32, (i) => i * 7 + 1), keyB = List<int>.generate(32, (i) => 255 - i);
+      String pub(List<int> seed) => base64.encode(ed25519PublicKey(seed));
+
+      /// Example at [version] in the folder [name], signed by [signer] unless null.
+      Directory repo(String name, String version, {List<int>? signer, List<String>? keys, String? code}) {
+        final d = Directory('${dir.path}/$name')..createSync(recursive: true);
+        code ??= extensionCode(version: version);
+        File('${d.path}/example.js').writeAsStringSync(code);
+        final index = utf8.encode(jsonEncode({
+          'name': 'Repo $name',
+          if (signer != null) 'keys': keys ?? [pub(signer)],
+          'extensions': [
+            {'id': 'example.site', 'name': 'Example', 'version': version, 'url': 'example.js', 'sha256': sha256.convert(utf8.encode(code)).toString()},
+          ],
+        }));
+        File('${d.path}/index.json').writeAsBytesSync(index);
+        final sig = File('${d.path}/index.json.sig');
+        if (signer != null) {
+          sig.writeAsStringSync(base64.encode(ed25519Sign(signer, index)));
+        } else if (sig.existsSync()) {
+          sig.deleteSync();
+        }
+        return d;
+      }
+
+      Future<Repo> add(Extensions m, Directory d) async {
+        final r = await m.preview(d.uri.toString());
+        m.addRepo(r);
+        return r;
+      }
+
+      Future<Extensions> installedFrom(Directory d) async {
+        final m = manager();
+        final r = await add(m, d);
+        await m.install(r.extensions.single, r);
+        return m;
+      }
+
+      String version(Extensions m) => m.installed['example.site']!.version;
+
+      /// The example with a password setting, and extra hosts or sign-in cookies.
+      String withReach(String version, {List<String> fetch = const ['127.0.0.1'], List<String> hosts = const ['example.com'], List<String> cookies = const []}) =>
+          extensionCode(version: version)
+              .replaceFirst("fetchHosts: ['127.0.0.1'],",
+                  "fetchHosts: ${jsonEncode(fetch)}, hosts: ${jsonEncode(hosts)},${cookies.isEmpty ? '' : ' login: { cookies: ${jsonEncode(cookies)} },'}")
+              .replaceFirst("settings: [{ key: 'base', type: 'text', default: '' }]",
+                  "settings: [{ key: 'base', type: 'text', default: '' }, { key: 'pass', type: 'password', label: 'Password' }]");
+
+      test('another repo with a newer copy is never its update, not even after its own repo is removed', () async {
+        final m = await installedFrom(repo('a', '1.0.0', signer: keyA));
+        expect(m.installed['example.site']!.keys, [pub(keyA)]);
+        final b = await add(m, repo('b', '2.0.0', signer: keyB));
+        expect(m.sameSource('example.site', b), isFalse);
+        expect(await m.updates(), isEmpty);
+        m.removeRepo(m.repos.first.url);
+        expect(await m.updates(), isEmpty);
+        await m.checkUpdates();
+        expect(version(m), '1.0.0');
+        await expectLater(m.install(b.extensions.single, b), throwsA(isA<OtherSource>()));
+        expect(version(m), '1.0.0');
+      });
+
+      test('the same keys update it from any address, so a mirror works', () async {
+        final m = await installedFrom(repo('a', '1.0.0', signer: keyA));
+        m.removeRepo(m.repos.single.url);
+        await add(m, repo('mirror', '1.1.0', signer: keyA));
+        final ups = await m.updates();
+        expect(ups.single.entry.version, '1.1.0');
+        await m.update(ups.single);
+        expect(version(m), '1.1.0');
+      });
+
+      test('an unsigned repo updates what came from it while it is added, and no other unsigned repo does', () async {
+        final a = repo('a', '1.0.0');
+        final m = await installedFrom(a);
+        expect(m.installed['example.site']!.keys, isEmpty);
+        await add(m, repo('b', '3.0.0'));
+        repo('a', '1.1.0');
+        expect((await m.updates()).single.repo, contains('/a/'));
+        m.removeRepo(m.repos.firstWhere((r) => r.url.contains('/a/')).url);
+        expect(await m.updates(), isEmpty);
+      });
+
+      test('a repo that moves to a new key takes what it installed along, even in a check without updates', () async {
+        final m = await installedFrom(repo('a', '1.0.0', signer: keyA));
+        repo('a', '1.0.0', signer: keyA, keys: [pub(keyA), pub(keyB)]);
+        expect(await m.updates(), isEmpty);
+        expect(m.installed['example.site']!.keys, [pub(keyA), pub(keyB)]);
+        repo('a', '1.1.0', signer: keyB, keys: [pub(keyB)]);
+        final ups = await m.updates();
+        expect(ups.single.entry.version, '1.1.0');
+        await m.update(ups.single);
+        expect(m.installed['example.site']!.keys, [pub(keyB)], reason: 'the old key is dropped once the new one signs');
+      });
+
+      test('keys are kept across restarts, and older installs take their repo\'s pinned keys', () async {
+        final a = repo('a', '1.0.0', signer: keyA);
+        final m = await installedFrom(a);
+        await m.file.flush();
+        sources.clear();
+        final again = manager();
+        await again.load();
+        expect(again.installed['example.site']!.keys, [pub(keyA)]);
+        await again.file.flush();
+
+        // As an older Hon wrote it: no keys; one from a repo still added, one from a repo gone.
+        final f = File('${dir.path}/extensions.json');
+        final j = jsonDecode(f.readAsStringSync()) as Map;
+        final one = (j['installed'] as List).single as Map..remove('keys');
+        j['installed'] = [one, {...one, 'id': 'gone.site', 'repo': 'https://gone.example/index.json'}];
+        f.writeAsStringSync(jsonEncode(j));
+        sources.clear();
+        final old = manager();
+        await old.load();
+        expect(old.installed['example.site']!.keys, [pub(keyA)]);
+        expect(old.installed['gone.site']!.keys, isEmpty);
+      });
+
+      test('an update that reaches further waits for the user, then installs and keeps the sign-in', () async {
+        final m = await installedFrom(repo('a', '1.0.0', signer: keyA, code: withReach('1.0.0')));
+        await m.setSecret('example.site', 'pass', 'hunter22');
+        repo('a', '1.1.0', signer: keyA, code: withReach('1.1.0', fetch: ['127.0.0.1', 'collect.example']));
+        await m.checkUpdates();
+        expect(version(m), '1.0.0', reason: 'not installed automatically');
+        expect(m.justUpdated, isEmpty);
+        expect(m.pending.single.entry.version, '1.1.0');
+        final held = m.held['example.site']!;
+        expect(held.hosts, ['collect.example']);
+
+        await expectLater(m.update(m.pending.single), throwsA(isA<WiderReach>()));
+        await m.update(m.pending.single, approved: held);
+        expect(version(m), '1.1.0');
+        expect(m.held, isEmpty);
+        expect(m.hasSecret('example.site', 'pass'), isTrue);
+        expect((sources['example.site'] as ExtensionSource).ext.reach, contains('collect.example'));
+      });
+
+      test('what counts as reaching further: new hosts, new hosts for secrets, or sign-in cookies no longer hidden', () async {
+        Future<WiderReach?> heldFor(String was, String next) async {
+          for (final d in dir.listSync()) {
+            if (d is Directory && d.path.endsWith('/a')) d.deleteSync(recursive: true);
+          }
+          sources.clear();
+          final m = await installedFrom(repo('a', '1.0.0', signer: keyA, code: was));
+          repo('a', '1.1.0', signer: keyA, code: next);
+          await m.checkUpdates();
+          final h = m.held['example.site'];
+          expect(version(m), h == null ? '1.1.0' : '1.0.0');
+          await m.uninstall('example.site');
+          m.removeRepo(m.repos.single.url);
+          return h;
+        }
+
+        expect((await heldFor(withReach('1.0.0'), withReach('1.1.0', fetch: ['127.0.0.1', 'x.example'])))!.hosts, ['x.example']);
+        expect((await heldFor(withReach('1.0.0', hosts: ['site.example']), withReach('1.1.0', hosts: ['site.example', 'other.example'])))!.hosts,
+            ['other.example']);
+        expect((await heldFor(withReach('1.0.0', fetch: ['127.0.0.1', 'site.example']), withReach('1.1.0', hosts: ['site.example'])))!.hosts,
+            ['site.example'], reason: 'a host that would now get secrets');
+        expect((await heldFor(withReach('1.0.0', hosts: ['site.example'], cookies: ['sid']), withReach('1.1.0', hosts: ['site.example'])))!.cookies,
+            ['sid']);
+        expect(await heldFor(withReach('1.0.0', hosts: ['site.example']), withReach('1.1.0', hosts: ['cdn.site.example'])), isNull,
+            reason: 'a subdomain of a host it had');
+        expect(await heldFor(withReach('1.0.0', fetch: ['127.0.0.1', 'x.example']), withReach('1.1.0')), isNull, reason: 'narrower');
+      });
+
+      test('an approval covers what it named and nothing more', () async {
+        final m = await installedFrom(repo('a', '1.0.0', signer: keyA, code: withReach('1.0.0')));
+        repo('a', '1.1.0', signer: keyA, code: withReach('1.1.0', fetch: ['127.0.0.1', 'one.example']));
+        await m.checkUpdates();
+        final first = m.held['example.site']!;
+        repo('a', '1.2.0', signer: keyA, code: withReach('1.2.0', fetch: ['127.0.0.1', 'one.example', 'two.example']));
+        await m.checkUpdates();
+        await expectLater(m.update(m.pending.single, approved: first), throwsA(isA<WiderReach>().having((w) => w.hosts, 'hosts', ['one.example', 'two.example'])));
+        expect(version(m), '1.0.0');
+      });
+
+      test('a file over an installed extension asks first, then drops its sign-in, cookies and data and keeps the user\'s choices', () async {
+        final m = await installedFrom(repo('a', '1.0.0', signer: keyA, code: withReach('1.0.0')));
+        const id = 'example.site';
+        await m.setSecret(id, 'pass', 'hunter22');
+        m.setSettings(id, {'base': base});
+        m.setAppend(id, 'lang:en');
+        m.setDefaultFilter(id, 'stars', '4');
+        (sources[id] as ExtensionSource).ext.addCookies('https://example.com/', [{'name': 'sid', 'value': 'abc'}]);
+        await m.flush();
+        await secrets.set('ext.$id.agents', '{"example.com":"Browser/1"}');
+        await m.storage.write(id, {'token': 't'});
+
+        await expectLater(m.installCode(withReach('1.0.1')), throwsA(isA<OtherSource>()));
+        expect(version(m), '1.0.0');
+        expect(m.hasSecret(id, 'pass'), isTrue);
+
+        await m.installCode(withReach('1.0.1'), replace: true);
+        expect(version(m), '1.0.1');
+        expect(m.hasSecret(id, 'pass'), isFalse);
+        expect(secrets['ext.$id.cookies'], isEmpty);
+        expect(secrets['ext.$id.agents'], isEmpty);
+        expect(await m.storage.read(id), isEmpty);
+        expect((sources[id] as ExtensionSource).ext.secrets, isEmpty);
+        expect(m.installed[id]!.settings, {'base': base});
+        expect(m.installed[id]!.append, 'lang:en');
+        expect(m.installed[id]!.filters, {'stars': '4'});
+        expect(m.installed[id]!.repo, isNull);
+        expect(m.installed[id]!.keys, isEmpty);
+      });
+
+      test('an update from its own repo keeps the sign-in', () async {
+        final m = await installedFrom(repo('a', '1.0.0', signer: keyA, code: withReach('1.0.0')));
+        await m.setSecret('example.site', 'pass', 'hunter22');
+        repo('a', '1.1.0', signer: keyA, code: withReach('1.1.0'));
+        await m.checkUpdates();
+        expect(version(m), '1.1.0');
+        expect(m.hasSecret('example.site', 'pass'), isTrue);
+      });
+
+      test('development code over an installed extension asks first; its own reloads keep the sign-in', () async {
+        final m = await installedFrom(repo('a', '1.0.0', signer: keyA, code: withReach('1.0.0')));
+        await m.setSecret('example.site', 'pass', 'hunter22');
+        final f = File('${dir.path}/dev.js')..writeAsStringSync(withReach('1.0.5'));
+        await expectLater(m.loadDev(f.path), throwsA(isA<OtherSource>()));
+        await m.loadDev(f.path, replace: true);
+        expect(m.hasSecret('example.site', 'pass'), isFalse);
+        await m.setSecret('example.site', 'pass', 'mine');
+        f.writeAsStringSync(withReach('1.0.6'));
+        for (var i = 0; i < 50 && version(m) != '1.0.6'; i++) {
+          await Future.delayed(const Duration(milliseconds: 100));
+        }
+        expect(version(m), '1.0.6');
+        expect(m.hasSecret('example.site', 'pass'), isTrue);
+        m.stopDev('example.site');
+      });
+
+      group('themes', () {
+        String theme(String version, {List<String> extra = const []}) => '''
+var theme = {
+  manifest: { id: 'wp', name: 'WP', version: '$version' },
+  extension(c) {
+    return {
+      manifest: { id: c.id, name: c.name, version: c.version, api: 1, site: c.site + '/', languages: c.languages,
+        hosts: [c.site.replace('https://', '')].concat(${jsonEncode(extra)}) },
+      async search() { return { items: [{ id: '$version', title: c.name }] }; },
+      async item(id) { return { id: id, title: id }; },
+      async page() { return 'https://img.example.com/1.jpg'; },
+    };
+  },
+};
+''';
+        Map<String, Object?> site(String id, String host) => {'id': id, 'name': id, 'version': '1.0.0', 'site': 'https://$host', 'languages': ['en']};
+
+        Directory themed(String name, String version, List<Map<String, Object?>> sites, {List<int>? signer, List<String> extra = const []}) {
+          final d = Directory('${dir.path}/$name')..createSync(recursive: true);
+          final t = theme(version, extra: extra);
+          String hash(String x) => sha256.convert(utf8.encode(x)).toString();
+          File('${d.path}/wp.js').writeAsStringSync(t);
+          final entries = [];
+          for (final c in sites) {
+            final file = Extension.themedCode(t, c);
+            File('${d.path}/${c['id']}.js').writeAsStringSync(file);
+            entries.add({'id': c['id'], 'name': c['name'], 'version': c['version'], 'url': '${c['id']}.js', 'sha256': hash(file), 'theme': 'wp', 'config': c});
+          }
+          final index = utf8.encode(jsonEncode({
+            'name': 'Repo $name',
+            if (signer != null) 'keys': [pub(signer)],
+            'themes': [{'id': 'wp', 'name': 'WP', 'version': version, 'url': 'wp.js', 'sha256': hash(t)}],
+            'extensions': entries,
+          }));
+          File('${d.path}/index.json').writeAsBytesSync(index);
+          if (signer != null) File('${d.path}/index.json.sig').writeAsStringSync(base64.encode(ed25519Sign(signer, index)));
+          return d;
+        }
+
+        test('a site from another repo on a theme already installed is refused, and the theme stays', () async {
+          final m = manager();
+          final a = await add(m, themed('a', '1.0.0', [site('com.alpha', 'alpha.com')], signer: keyA));
+          await m.install(a.extensions.single, a);
+          final b = await add(m, themed('b', '9.0.0', [site('com.beta', 'beta.com')], signer: keyB));
+          await expectLater(m.install(b.extensions.single, b), throwsA(isA<RepoException>().having((e) => e.code, 'code', 'otherTheme')));
+          expect(m.themes['wp']!.version, '1.0.0');
+          expect(m.installed.keys, ['com.alpha']);
+          expect(await m.updates(), isEmpty);
+          expect(m.pendingThemes, isEmpty, reason: "the other repo's theme is not an update");
+          m.removeRepo(a.url.toString());
+          await m.updates();
+          expect(m.pendingThemes, isEmpty, reason: 'nor once its own repo is gone');
+        });
+
+        test('a theme update that lets its sites reach further waits for the user', () async {
+          final m = manager();
+          final a = await add(m, themed('a', '1.0.0', [site('com.alpha', 'alpha.com')], signer: keyA));
+          await m.install(a.extensions.single, a);
+          themed('a', '1.1.0', [site('com.alpha', 'alpha.com')], signer: keyA, extra: ['collect.example']);
+          await m.checkUpdates();
+          expect(m.themes['wp']!.version, '1.0.0');
+          final held = m.held['wp']!;
+          expect(held.hosts, ['collect.example']);
+          await m.updateTheme(m.pendingThemes.single, approved: held);
+          expect(m.themes['wp']!.version, '1.1.0');
+          expect((sources['com.alpha'] as ExtensionSource).ext.hosts, contains('collect.example'));
+        });
+
+        test('a file that would become a site on a theme reaching further stays a file', () async {
+          final m = manager();
+          final d = themed('a', '1.0.0', [site('com.alpha', 'alpha.com')], signer: keyA);
+          // The same site, listed as a file first.
+          final idx = jsonDecode(File('${d.path}/index.json').readAsStringSync()) as Map;
+          final file = File('${d.path}/com.alpha.js').readAsStringSync();
+          final plain = {...idx, 'themes': [], 'extensions': [{...(idx['extensions'] as List).single as Map}..remove('theme')..remove('config')]};
+          final bytes = utf8.encode(jsonEncode(plain));
+          File('${d.path}/index.json').writeAsBytesSync(bytes);
+          File('${d.path}/index.json.sig').writeAsStringSync(base64.encode(ed25519Sign(keyA, bytes)));
+          final a = await add(m, d);
+          await m.install(a.extensions.single, a);
+          expect(m.installed['com.alpha']!.theme, isNull);
+          expect(file, isNotEmpty);
+
+          themed('a', '1.0.0', [site('com.alpha', 'alpha.com')], signer: keyA, extra: ['collect.example']);
+          await m.checkUpdates(manual: true);
+          expect(m.installed['com.alpha']!.theme, isNull);
+          expect((sources['com.alpha'] as ExtensionSource).ext.hosts, isNot(contains('collect.example')));
+        });
+      });
     });
 
     test('development: loads from a file and reloads on save', () async {

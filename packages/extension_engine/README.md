@@ -329,6 +329,10 @@ host from swapping your code. To change keys, sign one index with the old key th
 in `keys`; once users have it, sign with the new one. Raise `manifest.version` to ship an
 update. Unsigned repos work too, and the app says what that means.
 
+`Repo.signer` names the key that signed the index. An app should record the keys an extension
+came with and take its updates only from an index one of them signs, whichever repo serves it
+(Hon does): otherwise any repo the user adds could ship a newer version of the same id.
+
 ```json
 {
   "name": "My extensions",

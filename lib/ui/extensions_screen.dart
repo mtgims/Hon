@@ -94,14 +94,15 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(ext.checkIfDue(every: const Duration(minutes: 10))));
   }
 
-  Future<void> _update(ExtensionUpdate u) => _guard(() async {
+  // The spinner shows while it installs, not while it asks.
+  Future<void> _update(ExtensionUpdate u) => _guard(() => updateAsking(context, (ok) async {
         setState(() => updating.add(u.installed.id));
         try {
-          await ext.update(u);
+          await ext.update(u, approved: ok);
         } finally {
           if (mounted) setState(() => updating.remove(u.installed.id));
         }
-      });
+      }));
 
   Future<void> _updateAll() async {
     setState(() => updating.addAll(ext.pending.map((u) => u.installed.id)));
@@ -138,7 +139,14 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                   uniformTypeIdentifiers: ['com.netscape.javascript-source', 'public.zip-archive', 'public.data']),
         ]);
         if (f == null) return;
-        final id = await ext.installFile(await f.readAsBytes());
+        final bytes = await f.readAsBytes();
+        String id;
+        try {
+          id = await ext.installFile(bytes);
+        } on OtherSource catch (o) {
+          if (!mounted || !await confirmReplace(context, o.name)) return;
+          id = await ext.installFile(bytes, replace: true);
+        }
         if (mounted) toast(context, tr('Installed {name}', {'name': ext.installed[id]?.manifest['name'] ?? id}));
       });
 
@@ -146,7 +154,13 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         final src = await promptText(context, tr('Load for development'), ok: tr('Load'),
             help: tr('A file, folder or link. Reloads when it changes'));
         if (src == null || src.trim().isEmpty) return;
-        final id = await ext.loadDev(src.trim());
+        String id;
+        try {
+          id = await ext.loadDev(src.trim());
+        } on OtherSource catch (o) {
+          if (!mounted || !await confirmReplace(context, o.name)) return;
+          id = await ext.loadDev(src.trim(), replace: true);
+        }
         if (mounted) toast(context, tr('Loaded {name}', {'name': ext.installed[id]?.manifest['name'] ?? id}));
       });
 
@@ -215,9 +229,10 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
               for (final t in themeUps)
                 FieldRow(
                   title: tr('{name} theme {version}', {'name': t.installed.name, 'version': t.theme.version}),
-                  help: plural(ext.sitesOn(t.installed.id), 'For 1 site', 'For {n} sites'),
+                  help: [plural(ext.sitesOn(t.installed.id), 'For 1 site', 'For {n} sites'), if (ext.held.containsKey(t.installed.id)) tr('Needs your OK')].join(' · '),
                   control: FilledButton.tonal(
-                      onPressed: updating.isEmpty ? () => _guard(() => ext.updateTheme(t)) : null, child: Text(tr('Update'))),
+                      onPressed: updating.isEmpty ? () => _guard(() => updateAsking(context, (ok) => ext.updateTheme(t, approved: ok))) : null,
+                      child: Text(tr('Update'))),
                 ),
               if (problems.isNotEmpty)
                 Padding(
@@ -268,7 +283,11 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                     leading: ExtensionIcon(i.manifest, size: 40),
                     leadingWidth: 40,
                     title: _name(i),
-                    help: [_summary(i), if (pending[i.id] case final u?) tr('Version {version} is out', {'version': u.entry.version})].join(' · '),
+                    help: [
+                      _summary(i),
+                      if (pending[i.id] case final u?) tr('Version {version} is out', {'version': u.entry.version}),
+                      if (pending.containsKey(i.id) && ext.held.containsKey(i.id)) tr('Needs your OK'),
+                    ].join(' · '),
                     small: true,
                     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(i.id))),
                     control: switch (pending[i.id]) {
@@ -293,6 +312,32 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
       );
 }
 
+/// Asks before an update that lets an extension or theme connect to more sites, or read its
+/// sign-in cookies.
+Future<bool> confirmReach(BuildContext context, WiderReach w) => confirm(
+      context,
+      tr('Update {name}?', {'name': w.name}),
+      [
+        if (w.hosts.isNotEmpty) tr('It would also connect to {hosts}.', {'hosts': w.hosts.join(', ')}),
+        if (w.cookies.isNotEmpty) tr('It could read its sign-in cookies.'),
+      ].join(' '),
+      ok: tr('Update'),
+      cancel: tr('Keep current'),
+    );
+
+/// Runs [update]; one that would reach further is asked about, then run again with the OK.
+Future<void> updateAsking(BuildContext context, Future<void> Function(WiderReach? approved) update) async {
+  try {
+    await update(null);
+  } on WiderReach catch (w) {
+    if (context.mounted && await confirmReach(context, w)) await update(w);
+  }
+}
+
+/// Before code from somewhere else takes [name]'s place.
+Future<bool> confirmReplace(BuildContext context, String name) =>
+    confirm(context, tr('Replace {name}?', {'name': name}), tr('Its sign-in and saved data are removed.'), ok: tr('Replace'));
+
 /// Its own section when it's in the navigation, else Settings › Extensions.
 void openExtensions() => app.settings.nav.contains('extensions') ? nav.go('extensions') : openSettings('Extensions');
 
@@ -307,10 +352,14 @@ class ExtensionUpdateNotices {
     String? message;
     var label = tr('See');
     VoidCallback action = openExtensions;
+    final held = ext.held.values.toList();
+    final heldKey = [for (final w in held) w.id].join(',');
     if (ext.justUpdated.isNotEmpty) {
       final names = ext.justUpdated;
       ext.justUpdated = [];
       message = names.length <= 3 ? tr('Updated {names}', {'names': _and(names)}) : plural(names.length, 'Updated 1 extension', 'Updated {n} extensions');
+    } else if (held.isNotEmpty && !ext.checking && _told.add('held:$heldKey')) {
+      message = held.length == 1 ? tr('{name} needs your OK to update', {'name': held.single.name}) : plural(held.length, '1 update needs your OK', '{n} updates need your OK');
     } else if (ext.updateMode == 'notify' && !ext.checking) {
       final p = ext.pending;
       final key = [for (final u in p) '${u.installed.id}@${u.entry.version}'].join(',');
@@ -403,7 +452,7 @@ class _Header extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: () async {
                     try {
-                      await app.extensions.update(u);
+                      await updateAsking(context, (ok) => app.extensions.update(u, approved: ok));
                     } on Exception catch (e) {
                       if (context.mounted) toast(context, '$e');
                     }
@@ -601,11 +650,19 @@ class _RepoPageState extends State<RepoPage> {
   ({int done, int of})? bulk;
   bool stop = false;
 
-  Future<bool> _install(Repo r, RepoEntry e) async {
-    setState(() => busy.add(e.id));
+  Future<bool> _install(Repo r, RepoEntry e, {bool replace = false}) async {
+    var done = false;
     try {
-      await app.extensions.install(e, r);
-      return true;
+      // The spinner shows while it installs, not while it asks.
+      await updateAsking(context, (ok) async {
+        setState(() => busy.add(e.id));
+        try {
+          await app.extensions.install(e, r, replace: replace, approved: ok);
+          done = true;
+        } finally {
+          if (mounted) setState(() => busy.remove(e.id));
+        }
+      });
     } on RepoException catch (x) {
       if (mounted) toast(context, '${e.name}: ${x.message}');
     } on ExtensionException catch (x) {
@@ -613,10 +670,8 @@ class _RepoPageState extends State<RepoPage> {
     } catch (x) {
       // Anything else (a full disk) too, or "Install all" stopped there with its buttons off.
       if (mounted) toast(context, '${e.name}: $x');
-    } finally {
-      if (mounted) setState(() => busy.remove(e.id));
     }
-    return false;
+    return done;
   }
 
   Future<void> _installAll(Repo r, List<RepoEntry> list) async {
@@ -737,7 +792,7 @@ class _RepoPageState extends State<RepoPage> {
     final missing = [for (final e in shown) if (!ext.installed.containsKey(e.id)) e];
     final newer = [
       for (final e in shown)
-        if (ext.installed[e.id] case final i? when compareVersions(e.version, i.version) > 0) e
+        if (ext.installed[e.id] case final i? when compareVersions(e.version, i.version) > 0 && ext.sameSource(e.id, r)) e
     ];
     final have = [for (final e in shown) if (ext.installed.containsKey(e.id)) e.id];
     final b = bulk;
@@ -774,9 +829,15 @@ class _RepoPageState extends State<RepoPage> {
     );
   }
 
+  Future<void> _replace(Repo r, RepoEntry e) async {
+    final name = '${app.extensions.installed[e.id]?.manifest['name'] ?? e.name}';
+    if (await confirmReplace(context, name) && mounted) await _install(r, e, replace: true);
+  }
+
   Widget _entry(Repo r, RepoEntry e) {
     final have = app.extensions.installed[e.id];
-    final newer = have != null && compareVersions(e.version, have.version) > 0;
+    final other = have != null && !app.extensions.sameSource(e.id, r);
+    final newer = have != null && !other && compareVersions(e.version, have.version) > 0;
     final langs = entryLanguages(e);
     return FieldRow(
       title: e.name,
@@ -784,7 +845,10 @@ class _RepoPageState extends State<RepoPage> {
       leadingWidth: 40,
       help: [
         e.version,
-        if (have != null) newer ? tr('{version} installed', {'version': have.version}) : tr('Installed', const {}, 'one'),
+        if (other)
+          tr('{version} installed from elsewhere', {'version': have.version})
+        else if (have != null)
+          newer ? tr('{version} installed', {'version': have.version}) : tr('Installed', const {}, 'one'),
         if (langs.isNotEmpty) langs.length == 1 ? languageName(langs.single) : tr('{n} languages', {'n': langs.length}),
         ?e.description,
       ].join(' · '),
@@ -795,9 +859,11 @@ class _RepoPageState extends State<RepoPage> {
           ? const Spinner(size: 22)
           : have == null
               ? FilledButton.tonal(onPressed: bulk == null ? () => _install(r, e) : null, child: Text(tr('Install')))
-              : newer
-                  ? FilledButton.tonal(onPressed: bulk == null ? () => _install(r, e) : null, child: Text(tr('Update')))
-                  : const Icon(Icons.chevron_right),
+              : other
+                  ? OutlinedButton(onPressed: bulk == null ? () => _replace(r, e) : null, child: Text(tr('Replace')))
+                  : newer
+                      ? FilledButton.tonal(onPressed: bulk == null ? () => _install(r, e) : null, child: Text(tr('Update')))
+                      : const Icon(Icons.chevron_right),
     );
   }
 }
