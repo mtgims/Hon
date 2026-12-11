@@ -20,6 +20,7 @@ import 'secrets.dart';
 import 'settings.dart';
 import 'shelf.dart';
 import 'store.dart';
+import 'telemetry.dart';
 import 'updates.dart';
 import 'chapter_filter.dart';
 import 'generation.dart';
@@ -120,13 +121,34 @@ class History extends ChangeNotifier with Generation {
   // Each entry's JSON is kept between saves (on the entry): a big history is tens of thousands
   // of entries, saved after every page turn.
 
-  String _entryJson(HistoryEntry e, String gallery) =>
+  static String _entryJson(HistoryEntry e, String gallery) =>
       '{"gallery":$gallery,"page":${e.page},"at":"${e.at.toIso8601String()}"${e.marked ? ',"marked":true' : ''}${e.hidden ? ',"hidden":true' : ''}}';
 
-  /// The first save encodes every entry (seconds with a big history); done beforehand.
-  Future<void> warmSave() {
+  /// The first save encodes every entry (seconds with a big history), so that's done beforehand:
+  /// encoded from the file on another isolate (in slices on this one it took 36 s on a mid-range
+  /// phone, slowing everything meanwhile), then given to the entries that didn't change since.
+  Future<void> warmSave() async {
+    final epoch = _epoch, versions = Map.of(_versions);
+    final encoded = await file.readAs(_encodeAll);
+    if (encoded == null || epoch != _epoch) return;
+    await inSlices(encoded, (x) {
+      final (key, full, json) = x;
+      final e = entries[key];
+      if (e == null || _versions[e.gallery.seriesKey] != versions[e.gallery.seriesKey]) return;
+      if (full) {
+        e._full ??= json;
+      } else {
+        e._slim ??= json;
+      }
+    });
+  }
+
+  static List<(String, bool, String)> _encodeAll(Object? j) {
     final carried = <String>{};
-    return inSlices(entries.values.toList(), (e) => _json(e, carried));
+    return [
+      for (final e in _parse(j).values)
+        (e.gallery.key, e.gallery.chapter.isEmpty || !carried.contains(e.gallery.seriesKey), _json(e, carried)),
+    ];
   }
 
   RawJson _encoded() {
@@ -140,7 +162,7 @@ class History extends ChangeNotifier with Generation {
   }
 
   /// The first entry of each series carries its details; [carried] lists those seen.
-  String _json(HistoryEntry e, Set<String> carried) {
+  static String _json(HistoryEntry e, Set<String> carried) {
     final g = e.gallery;
     return g.chapter.isEmpty || carried.add(g.seriesKey)
           ? e._full ??= _entryJson(e, encodedGallery(g))
@@ -580,8 +602,8 @@ class App {
     await downloads.load();
     if (history.file.persist) {
       unawaited(() async {
-        await shelf.warmSave();
-        await history.warmSave();
+        await Telemetry.span('warmShelf', shelf.warmSave);
+        await Telemetry.span('warmHistory', history.warmSave);
       }());
     }
     unawaited(images.trim());

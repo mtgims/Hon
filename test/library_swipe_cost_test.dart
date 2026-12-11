@@ -177,6 +177,29 @@ void main() {
     expect(grids(), findsNWidgets(ready));
   });
 
+  // On the A53 each key typed in search built for 12–15 ms, most of it cards still listed.
+  testWidgets('typing in search builds no card that stays listed', (t) async {
+    await l.start(t);
+    for (var i = 0; i < 40; i++) {
+      app.shelf.add(l.series('s$i', 'Some title $i'));
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Search the library').first);
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 's');
+    await t.pumpAndSettle();
+    var cards = 0;
+    debugOnRebuildDirtyWidget = (e, _) => e.widget is GalleryCard ? cards++ : null;
+    await t.enterText(find.byType(TextField), 'so');
+    await t.pump();
+    debugOnRebuildDirtyWidget = null;
+    expect(cards, 0);
+    await t.enterText(find.byType(TextField), 'title 39');
+    await t.pumpAndSettle();
+    expect(find.byType(GalleryCard), findsOneWidget, reason: 'the kept cards were shown for other results');
+  });
+
   // On the A53 each tap while selecting built for 13–15 ms: the whole grid was built again.
   testWidgets('picking a title while selecting rebuilds only its card', (t) async {
     await l.start(t);

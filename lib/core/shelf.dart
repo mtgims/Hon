@@ -174,8 +174,16 @@ class Shelf extends ChangeNotifier with Generation {
   bool _stop = false;
 
   Future<void> load() async {
-    if (await file?.readAs(_parse) case (final j, final e)) _read(j, e);
+    if (await file?.readAs(_parse) case (final j, final e)) {
+      _read(j, e);
+      for (final x in e) {
+        _fromFile[x.gallery] = true;
+      }
+    }
   }
+
+  // Galleries as the file has them: a changed title gets a new Gallery.
+  final _fromFile = Expando<bool>();
 
   // The titles are made on another isolate for a big library.
   static (Object?, List<ShelfEntry>) _parse(Object? j) =>
@@ -216,8 +224,19 @@ class Shelf extends ChangeNotifier with Generation {
     return RawJson.parts(parts..add(']}'));
   }
 
-  /// The first save encodes every title (657 ms on a phone with 1000); done beforehand.
-  Future<void> warmSave() => inSlices(entries.values.toList(), _entryJson);
+  /// The first save encodes every title (657 ms on a phone with 1000), so that's done beforehand:
+  /// the galleries on another isolate from the file (in slices on this one it took 11 s on a
+  /// mid-range phone), given to those still as the file has them.
+  Future<void> warmSave() async {
+    final encoded = await file?.readAs(_encodeGalleries) ?? const [];
+    await inSlices(encoded, (x) {
+      final g = entries[x.$1]?.gallery;
+      if (g != null && _fromFile[g] == true) keepEncodedGallery(g, x.$2);
+    });
+    await inSlices(entries.values.toList(), _entryJson);
+  }
+
+  static List<(String, String)> _encodeGalleries(Object? j) => [for (final e in _parse(j).$2) (e.key, encodedGallery(e.gallery))];
 
   // Kept between saves while the entry's gallery and categories stay the same.
   final _json = Expando<(Gallery, String, String)>();

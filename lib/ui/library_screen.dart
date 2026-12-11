@@ -187,6 +187,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     super.dispose();
   }
 
+  // The same card widget while nothing it shows changed, so Flutter skips it: each key typed in
+  // search rebuilt every card still listed (12–15 ms on a mid-range phone).
+  final _cards = Expando<(Object, GalleryCard)>();
+  GalleryCard _card(LibraryRow r, bool saved) {
+    final t = r.title, stamp = (app.settings.generation, app.library.generation, r.unread, saved, t.item);
+    if (_cards[t] case (final at, final card) when at == stamp) return card;
+    final card = GalleryCard(t.gallery,
+        key: ValueKey(t.key), where: 'library', markKept: saved, item: t.item, unread: r.unread, selection: selection);
+    _cards[t] = (stamp, card);
+    return card;
+  }
+
   List<LibraryRow> _rowsFor(ShelfCategory c) {
     final key = (c, app.shelf.generation, app.library.generation, app.history.generation, app.settings.generation);
     final List<LibraryRow> all;
@@ -337,13 +349,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           final search = BarAction(Icons.search, label, _openSearch, iconOnly: true);
           final grid = GalleryGrid(
                 rows.length,
-                (i) => GalleryCard(rows[i].title.gallery,
-                    key: ValueKey(rows[i].title.key),
-                    where: 'library',
-                    markKept: saved,
-                    item: rows[i].title.item,
-                    unread: rows[i].unread,
-                    selection: selection),
+                (i) => _card(rows[i], saved),
                 controller: _scroll,
                 // The swipe clips; the list's own clip would cut off the tabs held in place.
                 clip: swipes ? Clip.none : Clip.hardEdge,

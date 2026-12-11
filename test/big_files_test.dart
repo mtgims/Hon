@@ -47,6 +47,56 @@ void main() {
     expect(again.finished(s.chapterOf(s.chapters.last)), isTrue);
   });
 
+  // Warmed in 2 ms slices it took 36 s on a mid-range phone, slowing everything meanwhile.
+  test('history warmed for saving from its file saves the same, with what changed meanwhile', () async {
+    final h = history(), a = series('1', chapters: 4), b = series('2');
+    for (final c in [...a.chapters, ...b.chapters]) {
+      h.record((c.id.endsWith('1') ? b : a).chapterOf(c), 5);
+    }
+    h.record(a.chapterOf(a.chapters[2]), 7, quiet: true); // marks nothing, but moves it
+    await h.file.flush();
+    await h.file.file.copy(p.join(dir.path, 'cold.json'));
+
+    Future<String> afterChange(History x, {required bool warm}) async {
+      await x.load();
+      final w = warm ? x.warmSave() : null;
+      x.record(a.chapterOf(a.chapters[1]), 9); // read while it warms
+      await w;
+      x.record(b.chapterOf(b.chapters[2]), 3);
+      await x.file.flush();
+      return (await x.file.file.readAsString()).replaceAll(RegExp(r'"at":"[^"]*"'), '"at":""');
+    }
+
+    final warm = await afterChange(history(), warm: true);
+    final cold = await afterChange(History(JsonFile(p.join(dir.path, 'cold.json')), Settings()), warm: false);
+    expect(warm, cold);
+    expect(warm, contains('"page":9'));
+  });
+
+  // Warmed in slices it took 11 s on a mid-range phone with 1000 titles.
+  test('the library warmed for saving from its file saves the same, with titles changed meanwhile', () async {
+    final s = Shelf(JsonFile(p.join(dir.path, 'library.json')));
+    for (var i = 0; i < 5; i++) {
+      s.add(series('$i'));
+    }
+    await s.file!.flush();
+    await s.file!.file.copy(p.join(dir.path, 'cold.json'));
+
+    Future<String> afterChange(Shelf x, {required bool warm}) async {
+      await x.load();
+      x.refresh(series('2')..title = 'Renamed'); // before the warm-up reads the file
+      if (warm) await x.warmSave();
+      x.add(series('9'));
+      await x.file!.flush();
+      return x.file!.file.readAsString();
+    }
+
+    final warm = await afterChange(Shelf(JsonFile(p.join(dir.path, 'library.json'))), warm: true);
+    final cold = await afterChange(Shelf(JsonFile(p.join(dir.path, 'cold.json'))), warm: false);
+    expect(warm.replaceAll(RegExp(r'"added":"[^"]*"'), ''), cold.replaceAll(RegExp(r'"added":"[^"]*"'), ''));
+    expect(warm, contains('Renamed'));
+  });
+
   test('history from before, with every chapter in full, still loads', () async {
     final s = series('1');
     await File(p.join(dir.path, 'history.json')).writeAsString(jsonEncode([
