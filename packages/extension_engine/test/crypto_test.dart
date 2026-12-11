@@ -6,6 +6,12 @@ const _code = r'''
 var extension = {
   manifest: { id: 'crypto.test', name: 'Crypto', version: '1.0.0' },
   async run(name, args) { try { return await host.crypto[name].apply(null, args); } catch (e) { return 'error ' + e.code + ': ' + e.message; } },
+  async typed() {
+    var b = await host.crypto.encode('hé', 'uint8array');
+    var hex = await host.crypto.encode(b, 'hex');
+    var sub = await host.crypto.digest('md5', new Uint8Array([0, 97, 98, 99, 0]).subarray(1, 4));
+    return [b instanceof Uint8Array, Array.from(b), hex, sub];
+  },
   async cryptojs() {
     // What sites built on CryptoJS send: AES.encrypt(text, passphrase).toString(), and back.
     var mine = await host.crypto.encrypt({ passphrase: 'pw', data: 'round trip ✓' });
@@ -78,5 +84,6 @@ void main() {
     expect(await run('encrypt', [{'algorithm': 'aes-cbc', 'key': 'short', 'iv': 'x', 'data': 'x'}]), contains('16, 24 or 32 bytes'));
     expect(await run('decrypt', [{'passphrase': 'p', 'data': 'not salted at all'}]), contains('Salted__'));
     expect(await run('encode', [{'hex': 'zz'}, 'utf8']), contains('not hex'));
+    expect(await e.call('typed'), [true, [104, 195, 169], '68c3a9', '900150983cd24fb0d6963f7d28e17f72']);
   });
 }

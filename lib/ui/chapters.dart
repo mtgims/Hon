@@ -279,15 +279,25 @@ final _fetching = <String, Future<Gallery>>{};
 
 /// A series' page from its site, remembered. Asked while the same is on its way (the series page
 /// and its Read button), both get the one answer.
-Future<Gallery> fetchSeries(Source src, Gallery g) => _fetching[g.key] ??= () async {
-      try {
-        final d = await src.detail(g);
-        rememberSeries(d);
-        return d;
-      } finally {
-        _fetching.remove(g.key);
-      }
-    }();
+Future<Gallery> fetchSeries(Source src, Gallery g, {void Function(Gallery first)? onPart}) {
+  if (onPart != null) (_parts[g.key] ??= []).add(onPart);
+  return _fetching[g.key] ??= () async {
+    try {
+      final d = await src.detailInParts(g, (first) {
+        for (final f in [...?_parts[g.key]]) {
+          f(first);
+        }
+      });
+      rememberSeries(d);
+      return d;
+    } finally {
+      _fetching.remove(g.key);
+      _parts.remove(g.key);
+    }
+  }();
+}
+
+final _parts = <String, List<void Function(Gallery)>>{};
 
 typedef ChapterLink = ({String label, Future<void> Function(BuildContext) open});
 

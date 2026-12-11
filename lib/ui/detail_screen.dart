@@ -93,7 +93,9 @@ class _DetailScreenState extends State<DetailScreen> {
     });
     try {
       // Shared with Read pressed meanwhile: the site is asked once.
-      final d = await fetchSeries(src!, g);
+      final d = await fetchSeries(src!, g, onPart: (first) {
+        if (mounted) setState(() => g = first);
+      });
       if (!mounted) return;
       setState(() {
         g = d;

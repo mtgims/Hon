@@ -173,6 +173,57 @@ void main() {
     expect(repo.extensions.firstWhere((e) => e.id == 'es.site').entry['languages'], ['es']);
   });
 
+  test('themes: build writes each site as a file for older apps, and lists the theme and configs', () async {
+    final dir = await Directory.systemTemp.createTemp('repo');
+    addTearDown(() => dir.delete(recursive: true));
+    Directory('${dir.path}/themes').createSync();
+    File('${dir.path}/themes/wp.js').writeAsStringSync('''
+var theme = {
+  manifest: { id: 'wp', name: 'WP', version: '1.2.0', fields: [{ key: 'path', type: 'text', label: 'Folder' }] },
+  extension(c) {
+    return { manifest: { id: c.id, name: c.name, version: c.version, icon: c.icon, hosts: [c.site.replace('https://', '')] },
+      where() { return c.site + '/' + (c.path || 'manga'); } };
+  },
+};
+''');
+    File('${dir.path}/themes/wp.sites.json').writeAsStringSync(jsonEncode([
+      {'file': 'alpha', 'id': 'com.alpha', 'name': 'Alpha', 'version': '1.2.3', 'site': 'https://alpha.com', 'languages': ['en'], 'icon': 'data:image/png;base64,AAAA'},
+      {'id': 'com.beta', 'name': 'Beta', 'version': '1.2.0', 'site': 'https://beta.com', 'languages': ['es'], 'path': 'series'},
+    ]));
+    File('${dir.path}/plain.js').writeAsStringSync(ext('plain.site', '1.0.0'));
+    expect(await tool.build(dir, seed, 'Test'), 0);
+    expect(File('${dir.path}/alpha.js').existsSync(), isTrue);
+    expect(File('${dir.path}/com.beta.js').existsSync(), isTrue);
+
+    final repo = await client.fetch(dir.uri.toString(), pinned: [pub(seed)]);
+    expect([for (final t in repo.themes) '${t.id} ${t.version}'], ['wp 1.2.0']);
+    expect(repo.themes.single.fields.single['key'], 'path');
+    final beta = repo.extensions.firstWhere((e) => e.id == 'com.beta');
+    expect(beta.theme, 'wp');
+    expect(beta.config, containsPair('path', 'series'));
+    expect(beta.config!.containsKey('file'), isFalse);
+    expect(repo.extensions.firstWhere((e) => e.id == 'plain.site').theme, isNull);
+    final index = jsonDecode(File('${dir.path}/index.json').readAsStringSync()) as Map;
+    final alphaEntry = (index['extensions'] as List).cast<Map>().firstWhere((e) => e['id'] == 'com.alpha');
+    expect((alphaEntry['config'] as Map).containsKey('icon'), isFalse, reason: 'the entry has it once');
+    expect(repo.extensions.firstWhere((e) => e.id == 'com.alpha').config!['icon'], 'data:image/png;base64,AAAA');
+    expect(repo.extensions, hasLength(3), reason: 'the theme itself is not an extension');
+
+    final t = await client.downloadTheme(repo.themes.single);
+    final m = await Extension.readThemedManifest(t.code, beta.config!);
+    expect(m['hosts'], ['beta.com']);
+    final e = Extension(code: Extension.themedCode(t.code, beta.config!), manifest: m, cache: ExtensionCache());
+    addTearDown(e.dispose);
+    expect(await e.call('where'), 'https://beta.com/series');
+    // The file for older apps is the same site.
+    expect((await client.download(beta)).manifest['id'], 'com.beta');
+
+    await expectLater(Extension.readThemedManifest(t.code, {...beta.config!, 'version': '9.9.9', 'id': 'x.y'}), completes,
+        reason: 'the theme passes the config through');
+    await expectLater(Extension.readThemeManifest('var theme = { manifest: { id: "x", name: "X", version: "1" } };'),
+        throwsA(isA<ExtensionException>()));
+  });
+
   test('versions and fingerprints', () {
     expect(compareVersions('1.2.10', '1.2.9'), 1);
     expect(compareVersions('1.0.0', '1.0.0'), 0);

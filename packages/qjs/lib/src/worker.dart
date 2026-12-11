@@ -50,9 +50,30 @@ class JsJsonText {
   const JsJsonText(this.text, {this.code = 'badJson', this.message = 'Not JSON'});
 }
 
+/// Bytes a script gets as a Uint8Array; a plain [Uint8List] arrives as an array of numbers.
+class JsUint8Array {
+  final Uint8List bytes;
+  const JsUint8Array(this.bytes);
+}
+
 // Strings and bytes go in as they are, which for a big page is several times faster than
 // escaping to JSON and parsing back.
-const _asJson = 0, _asString = 1, _asBytes = 2, _asJsonText = 3;
+const _asJson = 0, _asString = 1, _asBytes = 2, _asJsonText = 3, _asUint8Array = 4;
+
+// A typed array a script passes to the host travels as {"\u0000b": "<latin1>"}: far smaller and
+// quicker to read than JSON numbers. It arrives as a Uint8List.
+const _bytesKey = '\u0000b';
+const _bytesMark = r'"\u0000b"';
+
+Object? _unpack(Object? v) => switch (v) {
+      Map m when m.length == 1 && m[_bytesKey] is String => Uint8List.fromList((m[_bytesKey] as String).codeUnits),
+      Map m => {for (final e in m.entries) e.key: _unpack(e.value)},
+      List l => [for (final x in l) _unpack(x)],
+      _ => v,
+    };
+
+List<Object?> _opArgs(Object? args, String raw) =>
+    ((raw.contains(_bytesMark) ? _unpack(args) : args) as List? ?? const []).cast();
 
 /// [ok, kind, data, extra], sendable to the worker isolate.
 List<Object?> _answer(String op, Object? v) {
@@ -60,6 +81,7 @@ List<Object?> _answer(String op, Object? v) {
     return switch (v) {
       String s => [true, _asString, s, null],
       Uint8List b => [true, _asBytes, b, null],
+      JsUint8Array b => [true, _asUint8Array, b.bytes, null],
       JsJsonText j => [true, _asJsonText, j.text, [j.code, j.message]],
       final v => [true, _asJson, jsonEncode(v), null],
     };
@@ -83,8 +105,39 @@ Map<String, Object?> _hostFailure(Object e) => {
 /// `__qjs.op(name, args)` asks the host and returns a promise; `__qjs.log(...)` logs.
 const _prelude = r'''
 (function () {
-  var waiting = {}, next = 0;
+  var waiting = {}, next = 0, BYTES = '\u0000b';
   function send(m) { __qjs_send(JSON.stringify(m)); }
+  function latin1(u) {
+    var s = '';
+    for (var i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
+    return s;
+  }
+  // Copies only what holds a typed array; the script's own objects stay as they are.
+  function pack(v, depth) {
+    if (v === null || typeof v !== 'object') return v;
+    var o;
+    if (ArrayBuffer.isView(v)) { o = {}; o[BYTES] = latin1(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)); return o; }
+    if (v instanceof ArrayBuffer) { o = {}; o[BYTES] = latin1(new Uint8Array(v)); return o; }
+    if (depth > 8) return v;
+    var out = null, k, x, p;
+    if (Array.isArray(v)) {
+      for (k = 0; k < v.length; k++) {
+        x = v[k];
+        if (x === null || typeof x !== 'object') continue;
+        p = pack(x, depth + 1);
+        if (p !== x) { if (!out) out = v.slice(); out[k] = p; }
+      }
+      return out || v;
+    }
+    for (k in v) {
+      if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+      x = v[k];
+      if (x === null || typeof x !== 'object') continue;
+      p = pack(x, depth + 1);
+      if (p !== x) { if (!out) out = Object.assign({}, v); out[k] = p; }
+    }
+    return out || v;
+  }
   function fail(e) {
     return {
       message: String(e && e.message !== undefined ? e.name + ': ' + e.message : e),
@@ -97,7 +150,7 @@ const _prelude = r'''
       return new Promise(function (resolve, reject) {
         var id = next++;
         waiting[id] = [resolve, reject];
-        send({ t: 'op', id: id, op: String(name), args: args === undefined ? [] : args });
+        send({ t: 'op', id: id, op: String(name), args: args === undefined ? [] : pack(args, 0) });
       });
     },
     log: function () { send({ t: 'log', args: Array.prototype.map.call(arguments, String) }); },
@@ -331,7 +384,7 @@ class JsWorker {
         c.completeError(JsException(JsStatus.error, stack.isEmpty ? '${err['message']}' : '${err['message']}\n$stack',
             code: err['code'] as String?));
       case 'op':
-        _op(gen, j['id'] as int, '${j['op']}', (j['args'] as List? ?? const []).cast());
+        _op(gen, j['id'] as int, '${j['op']}', _opArgs(j['args'], raw));
       case 'log':
         _log?.call((j['args'] as List).join(' '));
     }
@@ -380,7 +433,7 @@ void _main(_Boot boot) {
         final j = jsonDecode(m) as Map;
         final op = '${j['op']}';
         if (local.handles(op)) {
-          runLocal(gen, j['id'] as int, op, (j['args'] as List? ?? const []).cast());
+          runLocal(gen, j['id'] as int, op, _opArgs(j['args'], m));
           continue;
         }
       }
@@ -437,6 +490,8 @@ void _main(_Boot boot) {
           js.callWithString('__qjs_settle', '[$id,true]', data as String);
         case _asBytes:
           js.callWithBytes('__qjs_settle', '[$id,true]', data as Uint8List);
+        case _asUint8Array:
+          js.callWithUint8Array('__qjs_settle', '[$id,true]', data as Uint8List);
         case _asJsonText:
           js.callWithString('__qjs_settle_json', jsonEncode([id, ...extra as List]), data as String);
         default:

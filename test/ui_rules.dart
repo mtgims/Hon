@@ -29,7 +29,8 @@ List<String> wordingProblems(String s) {
   if (s.contains('  ')) out.add('double space');
   if (s.contains('...')) out.add('three dots; use …');
   if (RegExp(r'[.:]$').hasMatch(s) && !s.contains(' ') ) out.add('ends in punctuation');
-  if (s.isNotEmpty && RegExp(r'^[a-z]').hasMatch(s) && !properNouns.any(s.startsWith)) out.add('starts lowercase');
+  final host = RegExp(r'^[a-z0-9-]+(\.[a-z0-9-]+)+$').hasMatch(s);
+  if (s.isNotEmpty && RegExp(r'^[a-z]').hasMatch(s) && !host && !properNouns.any(s.startsWith)) out.add('starts lowercase');
   // Sentence case: "Open in browser", not "Open In Browser".
   // Shortcuts in brackets and quoted names are as they are.
   final words = s.replaceAll(RegExp(r'\([^)]*\)|“[^”]*”|"[^"]*"'), '').split(RegExp(r'[\s/]+'));

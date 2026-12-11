@@ -154,6 +154,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         MenuAct(tr('Add a repo…'), _addRepo, icon: Icons.add_link),
         MenuAct(tr('Install from a file…'), _installFile, icon: Icons.file_open_outlined),
         MenuAct(tr('Load for development…'), _loadDev, icon: Icons.code),
+        MenuAct(tr('Add a site…'), () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AddSiteScreen())),
+            icon: Icons.add_box_outlined),
       ];
 
   /// Uninstall them all, or all in one language.
@@ -183,6 +185,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
           final pal = Palette(context), text = Theme.of(context).textTheme;
           final list = ext.installed.values.toList()..sort((a, b) => _name(a).toLowerCase().compareTo(_name(b).toLowerCase()));
           final pending = {for (final u in ext.pending) u.installed.id: u};
+          final themeUps = ext.pendingThemes;
+          final count = pending.length + themeUps.length;
           final problems = [
             for (final e in ext.checkFailed.entries) '${e.key}: ${e.value}',
             for (final e in ext.updateFailed.entries) tr("Couldn't update {name}: {error}", {'name': e.key, 'error': e.value}),
@@ -194,8 +198,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
               FieldRow(
                 title: ext.checking
                     ? tr('Checking the repos…')
-                    : pending.isNotEmpty
-                        ? plural(pending.length, '1 update', '{n} updates')
+                    : count > 0
+                        ? plural(count, '1 update', '{n} updates')
                         : last == null
                             ? tr('Not checked yet')
                             : tr('Up to date'),
@@ -204,10 +208,17 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                 small: MediaQuery.sizeOf(context).width >= 360,
                 control: ext.checking
                     ? const Spinner(size: 22)
-                    : pending.isNotEmpty
+                    : count > 0
                         ? FilledButton(onPressed: updating.isEmpty ? _updateAll : null, child: Text(tr('Update all')))
                         : OutlinedButton(onPressed: ext.repos.isEmpty ? null : () => ext.checkUpdates(manual: true), child: Text(tr('Check now'))),
               ),
+              for (final t in themeUps)
+                FieldRow(
+                  title: tr('{name} theme {version}', {'name': t.installed.name, 'version': t.theme.version}),
+                  help: plural(ext.sitesOn(t.installed.id), 'For 1 site', 'For {n} sites'),
+                  control: FilledButton.tonal(
+                      onPressed: updating.isEmpty ? () => _guard(() => ext.updateTheme(t)) : null, child: Text(tr('Update'))),
+                ),
               if (problems.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
@@ -330,7 +341,9 @@ String _from(Installed i) => i.dev != null
     ? tr('Development: {path}', {'path': i.dev})
     : i.repo != null
         ? 'From ${app.extensions.repos.where((r) => r.url == i.repo).firstOrNull?.name ?? i.repo}'
-        : tr('Installed from a file');
+        : i.theme != null
+            ? tr('Added by you')
+            : tr('Installed from a file');
 
 /// The site, the version, and anything wrong.
 String _summary(Installed i) {
@@ -827,6 +840,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
               _Header(i, running, inLibrary: inLibrary),
               if (running != null && (running.ext.loginCookies.isNotEmpty || running.ext.loginSecrets.isNotEmpty)) _account(i, running),
               if (running != null && (i.manifest['browserCheck'] == true || running.ext.agents.isNotEmpty)) _browserCheck(running),
+              if (i.theme != null) _site(i),
               if (_settings(i).isNotEmpty) Section(title: tr('Settings'), children: [for (final s in _settings(i)) _setting(i, s)]),
               Section(title: tr('Search'), children: [
                 FieldRow(
@@ -869,6 +883,38 @@ class _ExtensionPageState extends State<ExtensionPage> {
           );
         },
       );
+
+  /// A site on a theme: its address and the theme's fields, which the user may change.
+  Widget _site(Installed i) {
+    final theme = ext.themes[i.theme];
+    final config = i.siteConfig;
+    return Section(
+      title: tr('Site'),
+      trailing: i.overrides.isEmpty ? null : TextButton(onPressed: () => _override(i, {}), child: Text(tr('Reset'))),
+      children: [
+        _field(i, {'key': 'site', 'type': 'text', 'label': tr('Address')}, config['site'], (v) => _override(i, {...i.overrides, 'site': v}), prefix: 'site'),
+        for (final f in theme?.fields ?? const <Map<String, Object?>>[])
+          _field(i, f, config.containsKey(f['key']) ? config[f['key']] : f['default'], (v) => _override(i, {...i.overrides, '${f['key']}': v}), prefix: 'site'),
+        FieldRow(
+          title: tr('Theme'),
+          help: theme == null ? tr('Missing; install it again') : '${theme.name} ${theme.version}',
+          control: const SizedBox(),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _override(Installed i, Map<String, Object?> overrides) async {
+    final site = overrides['site'];
+    if (site is String && !RegExp(r'^https://[^/\s]+').hasMatch(site.trim())) {
+      return toast(context, tr('The address must start with https://'));
+    }
+    try {
+      await ext.setSiteOverrides(i.id, {for (final e in overrides.entries) e.key: e.value is String ? (e.value as String).trim() : e.value});
+    } on ExtensionException catch (e) {
+      if (mounted) toast(context, e.message);
+    }
+  }
 
   Widget _reach(Installed i) {
     final reach = Extension.reachOf(i.manifest), secret = Extension.hostsOf(i.manifest).toSet();
@@ -1157,6 +1203,197 @@ class _ExtensionPageState extends State<ExtensionPage> {
               child: Text(tr('Check'))),
         ),
       ]);
+}
+
+/// An id for a site the user adds, from its address: `https://www.example.com` → `com.example`.
+String siteIdFor(Uri u) {
+  final labels = u.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '').split('.').reversed;
+  return labels.map((l) => l.replaceAll(RegExp(r'[^a-z0-9-]'), '')).where((l) => l.isNotEmpty).join('.');
+}
+
+/// A site of the user's own on a theme: installed themes and those the repos list.
+class AddSiteScreen extends StatefulWidget {
+  const AddSiteScreen({super.key});
+  @override
+  State<AddSiteScreen> createState() => _AddSiteScreenState();
+}
+
+typedef _ThemeChoice = ({String id, String name, String version, List<Map<String, Object?>> fields, RepoTheme? listed, Repo? repo});
+
+class _AddSiteScreenState extends State<AddSiteScreen> {
+  Extensions get ext => app.extensions;
+  List<_ThemeChoice>? choices;
+  String? theme;
+  final address = TextEditingController(), name = TextEditingController(), language = TextEditingController(text: 'en');
+  final values = <String, Object?>{};
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    name.addListener(() => setState(() {}));
+    _load();
+  }
+
+  @override
+  void dispose() {
+    address.dispose();
+    name.dispose();
+    language.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final out = <String, _ThemeChoice>{
+      for (final t in ext.themes.values) t.id: (id: t.id, name: t.name, version: t.version, fields: t.fields, listed: null, repo: null),
+    };
+    final repos = await Future.wait([
+      for (final r in ext.repos) ext.preview(r.url).then<Repo?>((x) => x, onError: (Object _) => null),
+    ]);
+    for (final r in repos.nonNulls) {
+      for (final t in r.themes) {
+        out.putIfAbsent(t.id, () => (id: t.id, name: t.name, version: t.version, fields: t.fields, listed: t, repo: r));
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      choices = out.values.toList()..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      if (choices!.length == 1) theme = choices!.single.id;
+    });
+  }
+
+  Future<void> _add() async {
+    final t = choices?.where((c) => c.id == theme).firstOrNull;
+    if (t == null) return toast(context, tr('Pick a theme'));
+    var raw = address.text.trim();
+    if (!raw.contains('://')) raw = 'https://$raw';
+    final u = Uri.tryParse(raw.replaceFirst(RegExp(r'/+$'), ''));
+    if (u == null || !u.isScheme('https') || u.host.isEmpty || !u.host.contains('.')) {
+      return toast(context, tr('The address must start with https://'));
+    }
+    final id = siteIdFor(u);
+    final lang = language.text.trim().toLowerCase();
+    setState(() => busy = true);
+    try {
+      if (t.listed != null && !ext.themes.containsKey(t.id)) await ext.installTheme(t.listed!, t.repo!);
+      await ext.addSite(t.id, {
+        'id': id,
+        'name': name.text.trim().isEmpty ? u.host.replaceFirst(RegExp(r'^www\.'), '') : name.text.trim(),
+        'site': u.toString(),
+        'languages': [if (lang.isNotEmpty) lang],
+        for (final f in t.fields) '${f['key']}': values.containsKey(f['key']) ? values[f['key']] : f['default'],
+      });
+      final src = app.sources[id];
+      String? problem;
+      try {
+        if (src != null && (await src.search(SearchQuery())).items.isEmpty) problem = tr('Its list is empty');
+      } catch (e) {
+        problem = '$e';
+      }
+      if (!mounted) return;
+      if (problem != null &&
+          !await confirm(context, tr('Keep {name}?', {'name': ext.installed[id]?.manifest['name'] ?? id}),
+              tr('It did not answer as a {theme} site: {error}', {'theme': t.name, 'error': problem}),
+              ok: tr('Keep'))) {
+        await ext.uninstall(id);
+        return;
+      }
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => ExtensionPage(id)));
+    } on StateError catch (e) {
+      if (mounted) toast(context, e.message);
+    } on RepoException catch (e) {
+      if (mounted) toast(context, e.message);
+    } on ExtensionException catch (e) {
+      if (mounted) toast(context, e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = choices;
+    final t = list?.where((c) => c.id == theme).firstOrNull;
+    Widget field(TextEditingController c, {String? hint, TextInputType? type}) => TextField(
+          controller: c,
+          keyboardType: type,
+          decoration: InputDecoration(isDense: true, hintText: hint),
+        );
+    return Pane(
+      title: tr('Add a site'),
+      onBack: () => Navigator.of(context).maybePop(),
+      body: list == null
+          ? const Center(child: Spinner())
+          : list.isEmpty
+              ? EmptyState(Icons.web_asset_off_outlined, tr('No themes in your repos'))
+              : _Readable(desk: isDesktop(context), children: [
+                  Section(title: tr('Theme'), children: [
+                    for (final c in list)
+                      FieldRow(
+                        title: c.name,
+                        help: [tr('Version {version}', {'version': c.version}), if (ext.themes.containsKey(c.id)) plural(ext.sitesOn(c.id), '1 site', '{n} sites')].join(' · '),
+                        selected: c.id == theme,
+                        small: true,
+                        onTap: () => setState(() => theme = c.id),
+                        control: SizedBox(width: 40, child: c.id == theme ? Icon(Icons.check, color: Palette(context).s.primary) : null),
+                      ),
+                  ]),
+                  Section(title: tr('Site'), children: [
+                    FieldRow(title: tr('Address'), wide: true, control: field(address, hint: 'https://example.com', type: TextInputType.url)),
+                    FieldRow(title: tr('Name'), wide: true, control: field(name)),
+                    FieldRow(title: tr('Language'), help: tr('A code like en or es'), wide: true, control: field(language)),
+                    for (final f in t?.fields ?? const <Map<String, Object?>>[]) _themeField(f),
+                  ]),
+                  Section(children: [
+                    FieldRow(
+                      title: tr('Add {name}', {'name': name.text.trim().isEmpty ? tr('the site') : name.text.trim()}),
+                      control: busy ? const Spinner(size: 22) : FilledButton(onPressed: _add, child: Text(tr('Add'))),
+                    ),
+                  ]),
+                ]),
+    );
+  }
+
+  Widget _themeField(Map<String, Object?> f) {
+    final key = '${f['key']}', label = '${f['label'] ?? key}', help = '${f['help'] ?? ''}';
+    final value = values.containsKey(key) ? values[key] : f['default'];
+    switch (f['type']) {
+      case 'toggle':
+        return FieldRow(title: label, help: help, small: true, control: AppSwitch(value: value == true, onChanged: (v) => setState(() => values[key] = v)));
+      case 'select':
+        final opts = [for (final o in (f['options'] as List?) ?? const []) if (o is Map) o];
+        final current = opts.where((o) => o['value'] == value).firstOrNull;
+        return FieldRow(
+          title: label,
+          help: help,
+          control: Builder(
+            builder: (c) => OutlinedButton.icon(
+              onPressed: () => showActions(c, [
+                for (final o in opts) MenuAct('${o['label'] ?? o['value']}', () => setState(() => values[key] = o['value']), checked: o['value'] == value),
+              ]),
+              icon: const Icon(Icons.arrow_drop_down),
+              iconAlignment: IconAlignment.end,
+              label: Text('${current?['label'] ?? value ?? tr('Choose')}'),
+            ),
+          ),
+        );
+      default:
+        final number = f['type'] == 'number';
+        return FieldRow(
+          title: label,
+          help: help,
+          wide: true,
+          control: TextFormField(
+            key: ValueKey('field.$key'),
+            initialValue: value == null ? '' : '$value',
+            keyboardType: number ? TextInputType.number : TextInputType.text,
+            decoration: const InputDecoration(isDense: true),
+            onChanged: (v) => values[key] = number ? num.tryParse(v.trim()) : v.trim(),
+          ),
+        );
+    }
+  }
 }
 
 /// `a=1; b=2` or one pair per line, as copied from a browser.

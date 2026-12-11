@@ -42,6 +42,11 @@ Requests go through Dart's `HttpClient` unless `NetConfig.platform` gives anothe
 it to make its own. It carries HTTPS only, and only without `proxy` or `trustedCertificates`;
 redirects, cookies and secrets stay with the engine, which checks every hop.
 
+With many extensions, `SharedTransport.start(make)` runs one transport on an isolate of its own
+and its `factory` goes in `NetConfig.platform`: every extension then shares one engine, its
+threads and its connection pool. It closes the transport when no extension has used it for a
+while and makes it again on the next request.
+
 Browser checks, from the app's side: `onBrowserCheck(url, cookies)` shows the check page in a
 real browser (a web view) and returns `(cookies: [...], userAgent: '...')` once it is passed
 (any of `cookies` is set; Cloudflare's or DDoS-Guard's when it is empty), or null. Throwing a `StateError` fails the request with its message, for example when the user
@@ -115,7 +120,7 @@ manifest: {
 - `cookies: false` to leave the cookie jar out.
 - `redirect: 'manual'` to get 3xx responses back instead of following them.
 - `browserCheck: false` to get a browser check page back as it is; see **Browser checks**.
-- One body: `body` (string), `json`, `form` (object) or `multipart` (object of strings).
+- One body: `body` (a string, or a `Uint8Array` sent as it is), `json`, `form` (object) or `multipart` (object of strings).
 
 HTTP errors are responses, not exceptions. Failures throw with a `code`:
 - `network`, `timeout` or `tooLarge` (bodies are capped at 16 MB);
@@ -138,8 +143,10 @@ encoding `output` names; see **Crypto**), unless a secret had to be hidden from 
 Without fields, each match comes back as `{ text, html, attrs }`.
 
 **Crypto**, for sites that sign requests or encrypt what they send. Bytes go in as a string
-(UTF-8), `{ hex }`, `{ base64 }` (URL-safe too), `{ latin1 }` or an array of numbers, and come
-out as `'hex'`, `'base64'`, `'base64url'`, `'utf8'`, `'latin1'` or `'bytes'`:
+(UTF-8), `{ hex }`, `{ base64 }` (URL-safe too), `{ latin1 }`, an array of numbers, a
+`Uint8Array` or an `ArrayBuffer`, and come out as `'hex'`, `'base64'`, `'base64url'`, `'utf8'`,
+`'latin1'`, `'bytes'` (an array of numbers) or `'uint8array'`. Typed arrays cross between the
+script and the host as they are, so prefer them for images and other big data:
 - `host.crypto.digest('sha256', data, output?)`: md5, sha1, sha224, sha256, sha384, sha512.
 - `host.crypto.hmac('sha256', key, data, output?)`.
 - `host.crypto.pbkdf2({ password, salt, iterations, length?, algorithm?, output? })`.
@@ -335,4 +342,29 @@ update. Unsigned repos work too, and the app says what that means.
 From the app's side: `RepoClient().fetch(url, pinned: savedKeys)` gives the `Repo`, then
 `download(entry)` gives the checked code and manifest. `compareVersions` finds updates, and
 `keyFingerprint` shows a key.
+
+#### Themes
+
+Many sites run the same software, and one script can serve them all. A **theme** is that
+script, kept once; each site is a small config. Put the theme in `themes/<id>.js` beside the
+repo's files, defining
+
+```js
+var theme = {
+  manifest: { id: 'madara', name: 'Madara', version: '1.4.0',
+    // what a user's own site may set besides id, name, version, site and languages:
+    fields: [{ key: 'path', type: 'text', label: 'Series folder', default: 'manga' }] },  // text, select, toggle or number
+  extension(config) { return { manifest: { id: config.id, name: config.name, version: config.version, … }, … }; },
+};
+```
+
+and its sites in `themes/<id>.sites.json`, a list of configs, each with `file`, `id`, `name`,
+`version`, `site` and `languages`. `build` writes a whole `.js` for each site (for apps that
+don't know themes), lists the theme in the index's `themes`, and marks each site's entry with
+`theme` and its `config`. An app that knows themes downloads the theme once and runs a site as
+the theme's code followed by `var extension = theme.extension(<config>);`, which must give the
+config's `id` and `version`. Users can add sites of their own on a theme the same way.
+
+`RepoEntry.theme` and `.config`, `Repo.themes`, `RepoClient.downloadTheme` and
+`Extension.readThemedManifest(themeCode, config)` cover it from the app's side.
 

@@ -626,19 +626,67 @@ class Extension {
   }
 
   /// Loads [code] in a throwaway engine and returns its checked manifest.
-  static Future<Map<String, Object?>> readManifest(String code) async {
+  static Future<Map<String, Object?>> readManifest(String code) async =>
+      checkManifest(await _evalIn(code, 'typeof extension === "object" && extension !== null ? extension.manifest : null', 'extension'));
+
+  /// A theme's checked `theme.manifest`.
+  static Future<Map<String, Object?>> readThemeManifest(String code) async =>
+      checkThemeManifest(await _evalIn(code, 'typeof theme === "object" && theme !== null ? theme.manifest : null', 'theme'));
+
+  static Future<Object?> _evalIn(String code, String expression, String what) async {
     JsWorker? w;
     try {
       w = await _spawn(code, const {}, const {}, NetSetup(const NetConfig(), const [], Credentials(nonce: '')),
           const JsLimits(slice: Duration(seconds: 2)), null, null);
-      final m = await w.eval('typeof extension === "object" && extension !== null ? extension.manifest : null');
-      return checkManifest(m);
+      return await w.eval(expression);
     } on JsException catch (e) {
-      throw ExtensionException(ExtensionException.load, 'The extension failed to load: ${e.message.split('\n').first}',
-          details: e.message);
+      throw ExtensionException(ExtensionException.load, 'The $what failed to load: ${e.message.split('\n').first}', details: e.message);
     } finally {
       await w?.dispose();
     }
+  }
+
+  /// The code of a site on a theme: [themeCode], then `theme.extension(config)` as the extension.
+  static String themedCode(String themeCode, Map<String, Object?> config) =>
+      '$themeCode\n;var extension = theme.extension(${jsonEncode(config)});\n';
+
+  /// The checked manifest of the site [config] describes on a theme. Its id and version must be
+  /// the config's.
+  static Future<Map<String, Object?>> readThemedManifest(String themeCode, Map<String, Object?> config) async {
+    final m = await readManifest(themedCode(themeCode, config));
+    if (m['id'] != config['id'] || m['version'] != config['version']) {
+      throw ExtensionException(ExtensionException.load,
+          'Not a valid site: the theme made ${m['id']} ${m['version']} of ${config['id']} ${config['version']}');
+    }
+    return m;
+  }
+
+  static const themeFieldTypes = {'text', 'select', 'toggle', 'number'};
+
+  /// Config keys every site has; a theme's own `fields` come on top.
+  static const siteKeys = {'id', 'name', 'version', 'site', 'languages'};
+
+  static Map<String, Object?> checkThemeManifest(Object? m) {
+    void bad(String why) => throw ExtensionException(ExtensionException.load, 'Not a valid theme: $why');
+    if (m is! Map) bad('it sets no theme.manifest');
+    final man = (m as Map).cast<String, Object?>();
+    if (man['id'] is! String || !_idPattern.hasMatch(man['id'] as String)) bad('manifest.id must be lowercase letters, digits, dots, dashes');
+    if (man['name'] is! String || (man['name'] as String).trim().isEmpty) bad('manifest.name is missing');
+    if (man['version'] is! String || !isSemVer(man['version'] as String)) bad('manifest.version must be a semantic version like 1.2.3');
+    final fields = man['fields'];
+    if (fields != null) {
+      if (fields is! List) bad('manifest.fields must be a list');
+      final keys = <String>{};
+      for (final f in fields as List) {
+        if (f is! Map || f['key'] is! String || !themeFieldTypes.contains(f['type'])) {
+          bad('manifest.fields entries need a key and a type (${themeFieldTypes.join(', ')})');
+        }
+        final key = (f as Map)['key'] as String;
+        if (siteKeys.contains(key) || !keys.add(key)) bad('manifest.fields has $key twice or as a key every site has');
+        if (f['type'] == 'select' && (f['options'] is! List || (f['options'] as List).isEmpty)) bad('manifest.fields: $key needs options');
+      }
+    }
+    return man;
   }
 
   static Map<String, Object?> checkManifest(Object? m) {

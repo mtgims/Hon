@@ -22,6 +22,9 @@ Builds, signs and checks extension repos.
       Writes <folder>/index.json for every .js and .honx extension under <folder>, and signs
       it into index.json.sig when given a key. Upload the folder as it is. Keep the folders
       you pack from outside it, or their extension.js is listed too.
+      Themes: <folder>/themes/<id>.js sets `theme`, and <folder>/themes/<id>.sites.json lists
+      its sites' configs (id, name, version, site, languages, the theme's fields; "file" names
+      the file written for apps without themes, the id otherwise).
 
   dart run extension_engine:repo check <repo link or folder> [--pin <public key>]
       Downloads and checks a repo the way the app does.
@@ -121,10 +124,50 @@ Future<int> pack(Directory dir, String? out) async {
 
 Future<int> build(Directory dir, List<int>? seed, String? name) async {
   final root = dir.absolute.uri;
+  final themeDir = Directory.fromUri(root.resolve('themes/'));
+  final themes = <Map<String, Object?>>[];
+  final configs = <String, (String, Map<String, Object?>)>{};
+  final themeFiles = themeDir.existsSync()
+      ? (themeDir.listSync().whereType<File>().where((f) => f.path.endsWith('.js')).toList()..sort((a, b) => a.path.compareTo(b.path)))
+      : <File>[];
+  for (final f in themeFiles) {
+    final code = f.readAsStringSync();
+    final Map<String, Object?> t;
+    try {
+      t = await Extension.readThemeManifest(code);
+    } on ExtensionException catch (e) {
+      throw FormatException('${f.path}: ${e.message}');
+    }
+    final bytes = utf8.encode(code);
+    themes.add({
+      'id': t['id'],
+      'name': t['name'],
+      'version': t['version'],
+      if (t['description'] != null) 'description': t['description'],
+      if (t['fields'] != null) 'fields': t['fields'],
+      'url': f.absolute.uri.path.substring(root.path.length),
+      'sha256': sha256.convert(bytes).toString(),
+    });
+    stdout.writeln('theme ${t['id']} ${t['version']}');
+    final list = File(f.path.replaceFirst(RegExp(r'\.js$'), '.sites.json'));
+    if (!list.existsSync()) continue;
+    for (final raw in jsonDecode(list.readAsStringSync()) as List) {
+      final c = (raw as Map).cast<String, Object?>();
+      final file = '${c.remove('file') ?? c['id']}';
+      if (!RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(file)) throw FormatException('${list.path}: bad file name $file');
+      try {
+        await Extension.readThemedManifest(code, c);
+      } on ExtensionException catch (e) {
+        throw FormatException('${list.path}: ${c['id']}: ${e.message}');
+      }
+      File.fromUri(root.resolve('$file.js')).writeAsStringSync(Extension.themedCode(code, c));
+      configs['${c['id']}'] = ('${t['id']}', c);
+    }
+  }
   final files = dir
       .listSync(recursive: true)
       .whereType<File>()
-      .where((f) => f.path.endsWith('.js') || f.path.endsWith('.honx'))
+      .where((f) => (f.path.endsWith('.js') || f.path.endsWith('.honx')) && !f.absolute.uri.path.startsWith(themeDir.uri.path))
       .toList()
     ..sort((a, b) => a.path.compareTo(b.path));
   if (files.isEmpty) throw FormatException('No .js or .honx files in ${dir.path}');
@@ -150,6 +193,9 @@ Future<int> build(Directory dir, List<int>? seed, String? name) async {
       if (m['icon'] is String) 'icon': m['icon'],
       'url': f.absolute.uri.path.substring(root.path.length),
       'sha256': sha256.convert(bytes).toString(),
+      // The entry carries the icon already; apps give it back to the config.
+      if (configs[m['id']] case (final theme, final config))
+        ...{'theme': theme, 'config': {...config}..removeWhere((k, v) => k == 'icon' && v == m['icon'])},
     });
     stdout.writeln('${m['id']} ${m['version']}');
   }
@@ -157,6 +203,7 @@ Future<int> build(Directory dir, List<int>? seed, String? name) async {
   final index = utf8.encode('${const JsonEncoder.withIndent('  ').convert({
         'name': name ?? 'Extensions',
         if (pub != null) 'keys': [pub],
+        if (themes.isNotEmpty) 'themes': themes,
         'extensions': entries,
       })}\n');
   File.fromUri(root.resolve('index.json')).writeAsBytesSync(index);
@@ -179,6 +226,15 @@ Future<int> check(String where, String? pin) async {
   stdout.writeln('${repo.name}: ${repo.extensions.length} extensions, '
       '${repo.signed ? 'signed by ${repo.keys.map(keyFingerprint).join(', ')}' : 'not signed'}');
   var bad = 0;
+  for (final t in repo.themes) {
+    try {
+      await client.downloadTheme(t);
+      stdout.writeln('  ok  theme ${t.id} ${t.version}');
+    } on RepoException catch (x) {
+      bad++;
+      stdout.writeln('  bad theme ${t.id}: ${x.message}');
+    }
+  }
   for (final e in repo.extensions) {
     try {
       await client.download(e);

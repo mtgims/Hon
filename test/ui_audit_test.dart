@@ -26,6 +26,7 @@ import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/library_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
@@ -552,6 +553,35 @@ Future<void> tour(Audit a) async {
   app.settings.set('versions.quality', null);
   await settle(t);
 
+  // A theme from a repo, a site of the user's own on it, and adding another.
+  if (!app.extensions.installed.containsKey('com.mine')) {
+    await t.runAsync(() async {
+      final d = await Directory.systemTemp.createTemp('hon-theme');
+      File('${d.path}/wp.js').writeAsStringSync(auditTheme);
+      File('${d.path}/index.json').writeAsStringSync('{"name":"Themes","themes":[{"id":"wp","name":"Madara","version":"1.0.0","url":"wp.js"}],"extensions":[]}');
+      final repo = await app.extensions.preview(d.uri.toString());
+      app.extensions.addRepo(repo);
+      await app.extensions.installTheme(repo.themes.single, repo);
+      await app.extensions.addSite('wp', {'id': 'com.mine', 'name': 'Mine', 'site': 'https://mine.com', 'languages': ['en']});
+    });
+  }
+  nav.go('home');
+  await settle(t);
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const AddSiteScreen()));
+  for (var i = 0; i < 20 && find.byType(TextField).evaluate().isEmpty; i++) {
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await t.pump();
+  }
+  await settle(t, 2);
+  await a.check('Extensions › add a site');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ExtensionPage('com.mine')));
+  await settle(t, 2);
+  await a.check('Extensions › a site on a theme');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+
   nav.go('library');
   await settle(t);
   // Over everything, as openReader does.
@@ -579,6 +609,19 @@ Future<void> tour(Audit a) async {
   root.pop();
   await settle(t);
 }
+
+const auditTheme = '''
+var theme = {
+  manifest: { id: 'wp', name: 'Madara', version: '1.0.0', fields: [
+    { key: 'path', type: 'text', label: 'Series folder', default: 'manga' },
+    { key: 'paged', type: 'toggle', label: 'Chapters in pages' },
+  ] },
+  extension(c) {
+    return { manifest: { id: c.id, name: c.name, version: c.version, api: 1, site: c.site + '/', languages: c.languages, hosts: [c.site.replace('https://', '')] },
+      async search() { return { items: [] }; }, async item(id) { return { id: id, title: id }; }, async page() { return ''; } };
+  },
+};
+''';
 
 /// Pages for the reader: plain coloured pictures with a number.
 late List<LocalPage> pages;

@@ -19,7 +19,8 @@ declare namespace ExtensionHost {
     /** false returns a browser check page (Cloudflare) as it is, instead of asking the app to pass it. */
     browserCheck?: boolean;
     /** One body at most. */
-    body?: string;
+    /** Text, or raw bytes as a Uint8Array (Hon 1.4). */
+    body?: string | Uint8Array;
     json?: Json;
     form?: Record<string, string | number | boolean | null | Array<string | number | boolean>>;
     multipart?: Record<string, string>;
@@ -74,8 +75,9 @@ declare namespace ExtensionHost {
     | 'browser' | 'hostNotListed' | 'noFile';
 
   /** Bytes in: a string (UTF-8), an encoding object, or an array of numbers 0–255. */
-  type Bytes = string | { hex: string } | { base64: string } | { latin1: string } | { utf8: string } | number[];
-  type Output = 'hex' | 'base64' | 'base64url' | 'utf8' | 'latin1' | 'bytes';
+  type Bytes = string | { hex: string } | { base64: string } | { latin1: string } | { utf8: string } | number[] | Uint8Array | ArrayBuffer;
+  /** 'uint8array' (Hon 1.4) hands bytes over without copying them through numbers. */
+  type Output = 'hex' | 'base64' | 'base64url' | 'utf8' | 'latin1' | 'bytes' | 'uint8array';
   type Hash = 'md5' | 'sha1' | 'sha224' | 'sha256' | 'sha384' | 'sha512';
 
   interface CipherOptions {

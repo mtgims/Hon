@@ -525,6 +525,7 @@ class NetHost extends JsLocalHost {
       return (utf8.encode(b.toString()), 'multipart/form-data; boundary=$boundary');
     }
     if (o['body'] case final String s) return (utf8.encode(fill(s)), null);
+    if (o['body'] case final Uint8List b) return (b, null);
     return (null, null);
   }
 

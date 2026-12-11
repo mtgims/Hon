@@ -32,6 +32,15 @@ var extension = {
   local: async function (x) { return [await __qjs.op('double', [x]), await __qjs.op('echo', ['main'])]; },
   localFails: async function () { try { await __qjs.op('localBoom', []); } catch (e) { return [e.code, e.message]; } },
   setupRan: function () { return typeof fromSetup; },
+  typed: async function (local) {
+    var u = new Uint8Array([0, 1, 127, 128, 255]);
+    var big = new Uint8Array(20000);
+    for (var i = 0; i < big.length; i++) big[i] = i & 255;
+    var plain = { nested: [u.subarray(1, 3)], n: [1, 2] };
+    var kinds = await __qjs.op(local ? 'localKinds' : 'kinds', [u, plain, big.buffer, 'text']);
+    var back = await __qjs.op(local ? 'localTyped' : 'typed', [[9, 8, 7]]);
+    return [kinds, back instanceof Uint8Array, Array.from(back), plain.nested[0] instanceof Uint8Array];
+  },
   raw: async function (op, arg) {
     try {
       var v = await __qjs.op(op, [arg]);
@@ -54,6 +63,10 @@ Future<Object?> host(String op, List<Object?> args) async {
       return answer(op, args.first);
     case 'locked':
       throw JsHostError('login', 'needs an account');
+    case 'kinds':
+      return describe(args);
+    case 'typed':
+      return JsUint8Array(Uint8List.fromList((args.first as List).cast()));
     default:
       throw StateError('no such op: $op');
   }
@@ -63,6 +76,13 @@ Object? answer(String op, Object? arg) => switch (op.replaceFirst('local', '').t
       'text' => arg,
       'bytes' => Uint8List.fromList((arg as List).cast()),
       _ => JsJsonText('$arg'),
+    };
+
+Object? describe(Object? v) => switch (v) {
+      Uint8List b => b.length > 10 ? ['bytes', b.length, b[300]] : ['bytes', ...b],
+      Map m => {for (final e in m.entries) e.key: describe(e.value)},
+      List l => [for (final x in l) describe(x)],
+      _ => v,
     };
 
 class DoubleHost extends JsLocalHost {
@@ -75,6 +95,8 @@ class DoubleHost extends JsLocalHost {
 
   @override
   Future<Object?> run(String op, List<Object?> args) async {
+    if (op == 'localKinds') return describe(args);
+    if (op == 'localTyped') return JsUint8Array(Uint8List.fromList((args.first as List).cast()));
     if (op != 'localBoom' && op.startsWith('local')) return answer(op, args.first);
     if (op == 'localBoom') throw JsHostError('nope', 'local failure');
     await Future.delayed(const Duration(milliseconds: 5));
@@ -256,6 +278,24 @@ void main() {
       final bad = await l.call('extension.raw', [op('json'), '<html>']) as List;
       expect(bad.take(2), ['error', 'badJson']);
       expect(bad[2], startsWith('Not JSON: '));
+    }
+  });
+
+  test('typed arrays reach the host as bytes, and come back as typed arrays when asked', () async {
+    final l = await JsWorker.spawn(ext, host: host, local: DoubleHost.create, localConfig: 1);
+    addTearDown(l.dispose);
+    for (final local in [false, true]) {
+      expect(await l.call('extension.typed', [local]), [
+        [
+          ['bytes', 0, 1, 127, 128, 255],
+          {'nested': [['bytes', 1, 127]], 'n': [1, 2]},
+          ['bytes', 20000, 300 & 255],
+          'text',
+        ],
+        true,
+        [9, 8, 7],
+        true,
+      ]);
     }
   });
 

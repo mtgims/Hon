@@ -4,6 +4,7 @@ export 'src/extension.dart' show BrowserCheckPass, BrowserRun, Extension, Extens
 export 'src/package.dart' show ExtensionPackage;
 export 'src/net.dart' show CookieJar, NetConfig, RateLimit, RoutedTransport, StoredCookie, netTransport;
 export 'src/transport.dart' show DartTransport, Transport, TransportException, TransportResponse;
+export 'src/shared_transport.dart' show SharedTransport;
 export 'src/storage.dart' show ExtensionStorage, FileStorage, MemoryStorage;
-export 'src/repo.dart' show DownloadedExtension, Repo, RepoClient, RepoEntry, RepoException, compareVersions, isSemVer, keyFingerprint;
+export 'src/repo.dart' show DownloadedExtension, DownloadedTheme, Repo, RepoClient, RepoEntry, RepoException, RepoTheme, compareVersions, isSemVer, keyFingerprint;
 export 'src/dev.dart' show devUri, isLocalHost, watchExtension;

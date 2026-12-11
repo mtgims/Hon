@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
@@ -95,7 +96,10 @@ class ShelfEntry {
   Gallery gallery;
   final DateTime added;
   List<String> categories;
-  ShelfEntry(this.gallery, this.added, {List<String>? categories}) : categories = categories ?? [];
+
+  /// When its source was last asked for news of it and answered (ms since epoch).
+  int? checked;
+  ShelfEntry(this.gallery, this.added, {List<String>? categories, this.checked}) : categories = categories ?? [];
 
   String get key => gallery.seriesKey;
 
@@ -103,6 +107,7 @@ class ShelfEntry {
         'gallery': gallery.toJson(),
         'added': added.toIso8601String(),
         if (categories.isNotEmpty) 'categories': categories,
+        'checked': ?checked,
       };
 
   static ShelfEntry? fromJson(Object? j) {
@@ -110,7 +115,8 @@ class ShelfEntry {
     final g = Gallery.fromJson((j['gallery'] as Map).cast<String, dynamic>());
     if (g.id.isEmpty) return null;
     return ShelfEntry(g, DateTime.tryParse('${j['added']}') ?? DateTime(2000),
-        categories: [for (final c in j['categories'] is List ? j['categories'] as List : const []) if (c is String) c]);
+        categories: [for (final c in j['categories'] is List ? j['categories'] as List : const []) if (c is String) c],
+        checked: (j['checked'] as num?)?.toInt());
   }
 }
 
@@ -243,14 +249,14 @@ class Shelf extends ChangeNotifier with Generation {
 
   static List<(String, String)> _encodeGalleries(Object? j) => [for (final e in _parse(j).$2) (e.key, encodedGallery(e.gallery))];
 
-  // Kept between saves while the entry's gallery and categories stay the same.
+  // Kept between saves while the entry's gallery, categories and check time stay the same.
   final _json = Expando<(Gallery, String, String)>();
 
   String _entryJson(ShelfEntry e) {
-    final cats = e.categories.isEmpty ? '' : ',"categories":${jsonEncode(e.categories)}';
-    if (_json[e] case (final g, final c, final text) when identical(g, e.gallery) && c == cats) return text;
-    final text = '{"gallery":${encodedGallery(e.gallery)},"added":"${e.added.toIso8601String()}"$cats}';
-    _json[e] = (e.gallery, cats, text);
+    final tail = '${e.categories.isEmpty ? '' : ',"categories":${jsonEncode(e.categories)}'}${e.checked == null ? '' : ',"checked":${e.checked}'}';
+    if (_json[e] case (final g, final c, final text) when identical(g, e.gallery) && c == tail) return text;
+    final text = '{"gallery":${encodedGallery(e.gallery)},"added":"${e.added.toIso8601String()}"$tail}';
+    _json[e] = (e.gallery, tail, text);
     return text;
   }
 
@@ -406,17 +412,29 @@ class Shelf extends ChangeNotifier with Generation {
     _stop = false;
     checkProgress.value = (done: 0, total: total);
     Future<void> run(Source s, List<ShelfEntry> l) async {
+      final quiet = await _unchanged(s, l);
+      if (_stop) return;
+      if (quiet.ids.isNotEmpty) {
+        for (final e in l) {
+          if (quiet.ids.contains(e.key)) e.checked = quiet.at;
+        }
+        done += quiet.ids.length;
+        checkProgress.value = (done: done, total: total);
+        file?.schedule(_encoded);
+      }
       for (final e in l) {
         if (_stop) return;
+        if (quiet.ids.contains(e.key)) continue;
+        final asked = DateTime.now().millisecondsSinceEpoch;
         try {
-          final d = await s.detail(e.gallery);
+          final d = await s.latest(e.gallery);
           // Removed from the library or stopped while the site answered.
           if (!_stop && identical(entries[e.key], e)) {
             final before = updates.length;
-            if (_absorb(e, d)) {
-              file?.schedule(toJson);
-              notifyListeners();
-            }
+            final changed = _absorb(e, d);
+            e.checked = asked;
+            // Nothing a page shows changed with the check time alone.
+            changed ? _save() : file?.schedule(_encoded);
             found += updates.length - before;
           }
         } on Exception {
@@ -438,6 +456,61 @@ class Shelf extends ChangeNotifier with Generation {
   }
 
   void stopCheck() => _stop = true;
+
+  /// Most a check reads of a site's list of updated titles before it asks title by title.
+  static const updatePages = 10;
+  static const tailSize = 5;
+
+  /// Entries of [l] (by key) its source says haven't changed since they were last checked, from
+  /// its list of updated titles, and when that list was read. Empty when it can't tell.
+  Future<({Set<String> ids, int at})> _unchanged(Source s, List<ShelfEntry> l) async {
+    final at = DateTime.now().millisecondsSinceEpoch;
+    const none = <String>{};
+    final times = [for (final e in l) ?e.checked];
+    if (times.isEmpty || !await s.listsUpdates) return (ids: none, at: at);
+    final since = DateTime.fromMillisecondsSinceEpoch(times.reduce(min));
+    // Sites often date updates by the day only.
+    const slack = Duration(days: 1);
+    final listed = <String>{};
+    // How far back the list got: the newest of the last few dates read, since a title edited
+    // lately can be listed early with an old chapter's date.
+    final tail = <DateTime>[];
+    DateTime? reached;
+    var complete = false;
+    String? cursor;
+    try {
+      for (var page = 0; page < updatePages; page++) {
+        final r = await s.updated(since, cursor: cursor);
+        if (_stop) return (ids: none, at: at);
+        var dated = false;
+        for (final u in r.items) {
+          listed.add('${s.id}:${u.id}');
+          if (u.updated case final day?) {
+            dated = true;
+            tail.add(day);
+            if (tail.length > tailSize) tail.removeAt(0);
+          }
+        }
+        if (tail.length == tailSize || r.next == null) reached = tail.isEmpty ? null : tail.reduce((a, b) => a.isAfter(b) ? a : b);
+        cursor = r.next;
+        if (cursor == null || !dated || (reached != null && reached.isBefore(since.subtract(slack)))) {
+          complete = cursor == null;
+          break;
+        }
+      }
+    } on Exception {
+      return (ids: none, at: at);
+    }
+    return (
+      ids: {
+        for (final e in l)
+          if (e.checked != null && !listed.contains(e.key) &&
+              (complete || (reached != null && reached.isBefore(DateTime.fromMillisecondsSinceEpoch(e.checked!).subtract(slack)))))
+            e.key,
+      },
+      at: at,
+    );
+  }
 
   void _adopt(Map<String, Source> sources, Iterable<LibraryItem> downloaded) {
     if (!all.check) return;

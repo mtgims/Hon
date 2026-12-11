@@ -98,6 +98,9 @@ class JsEngine {
   /// As [callWithString], with [bytes] as an array of numbers.
   Object? callWithBytes(String name, String headJson, Uint8List bytes) => _callRaw(name, headJson, 2, bytes);
 
+  /// As [callWithString], with [bytes] as a Uint8Array.
+  Object? callWithUint8Array(String name, String headJson, Uint8List bytes) => _callRaw(name, headJson, 3, bytes);
+
   Object? _callRaw(String name, String headJson, int kind, Uint8List data) {
     final n = name.toNativeUtf8(), h = _cString(headJson);
     final d = calloc<Uint8>(data.isEmpty ? 1 : data.length);

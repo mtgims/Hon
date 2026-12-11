@@ -63,7 +63,9 @@ declare namespace Hon {
     description?: string;
     favorite?: boolean;
     blacklisted?: boolean;
+    /** The newest chapters only: set to a cursor and Hon asks `chapters()` for the rest (Hon 1.4). */
     chapters?: Chapter[];
+    moreChapters?: ExtensionHost.Json;
   }
 
   interface Query {
@@ -125,7 +127,10 @@ declare namespace Hon {
     /** Other extensions that know the same items by the same ids, such as a site's mirror. */
     alsoOn?: string[];
     images?: Array<{ host: string; headers: Record<string, string> }>;
+    /** Hon ignores capabilities it doesn't know, so an extension can name newer ones and still run. */
     capabilities?: Capability[];
+    /** Features it can't run without; an older Hon refuses it with "needs a newer Hon". */
+    requires?: Array<'updates' | 'chapterPages' | 'uint8array' | 'themes'>;
     /** The site always checks browsers first (Cloudflare): show that section on the extension's page. */
     browserCheck?: boolean;
   }
@@ -142,6 +147,13 @@ declare namespace Hon {
     favoriteFolders?(): Promise<Array<{ id: string; name: string; count?: number }>>;
     setFavorite?(request: { id: string; on: boolean; folder: string }): Promise<void>;
     suggest?(text: string): Promise<Array<{ tag: Tag; count?: number }>>;
+    /**
+     * Titles updated lately, newest first, for checks for new chapters (Hon 1.4): Hon reads pages
+     * until it reaches `since` and asks `item` only for titles listed, or older than the list.
+     */
+    updates?(request: { since: number }, cursor: C | null): Promise<{ items: Array<{ id: string; updated?: number | string }>; next?: C | null }>;
+    /** Chapters older than those already given, in the order `item` lists them; `next` for the page after. */
+    chapters?(request: { id: string; cursor: ExtensionHost.Json }): Promise<{ chapters: Chapter[]; next?: ExtensionHost.Json | null }>;
     blacklist?(): Promise<Tag[]>;
     tests?: ExtensionHost.Tests;
   }

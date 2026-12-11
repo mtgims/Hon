@@ -81,7 +81,7 @@ var extension = {
   async notJson(url) { try { await (await host.fetch(url)).json(); } catch (e) { return [e.code, e.message]; } },
   async post(base, kind) {
     var o = kind === 'json' ? { json: { a: 1 } } : kind === 'form' ? { form: { q: 'a b', t: ['x', 'y'] } }
-      : kind === 'multipart' ? { multipart: { f: 'v' } } : { body: 'raw', method: 'PUT' };
+      : kind === 'multipart' ? { multipart: { f: 'v' } } : kind === 'bytes' ? { body: new Uint8Array([104, 105, 33]) } : { body: 'raw', method: 'PUT' };
     return (await host.fetch(base + '/echo', o)).json();
   },
   async moved(base, code) { return (await host.fetch(base + '/moved', { query: { code: code }, form: { a: 1 } })).json(); },
@@ -192,6 +192,7 @@ void main() {
     expect(m['type'], 'multipart/form-data');
     expect(m['body'], contains('name="f"\r\n\r\nv\r\n'));
     expect(await e.call('post', [base, 'raw']), allOf(containsPair('method', 'PUT'), containsPair('body', 'raw')));
+    expect(await e.call('post', [base, 'bytes']), containsPair('body', 'hi!'));
   });
 
   test('cookies survive redirects and later requests, and can be turned off', () async {

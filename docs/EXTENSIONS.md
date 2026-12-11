@@ -135,6 +135,23 @@ or blurs it only if the user chose that (Settings › Blacklist behavior).
 - Hon keeps reading progress per chapter, offers the next chapter at the end of each one, and
   downloads a series as a folder with one folder or CBZ per chapter. Downloading a series again
   fetches only the chapters that aren't saved yet.
+- **Long chapter lists** (Hon 1.4): when a site lists chapters in pages, `item(id)` can give
+  only the newest ones with `moreChapters` set to a cursor. Hon shows the series at once, then
+  asks `chapters({ id, cursor })` → `{ chapters, next }` for older ones until `next` is missing,
+  and a check for new chapters asks only `item`. Older Hon ignores `moreChapters`, so give
+  everything there unless the extension `requires: ['chapterPages']`.
+
+## Updated titles
+
+Checking a library for new chapters asks `item` for every followed series of the site. With
+`updates({ since }, cursor)` → `{ items: [{ id, updated }], next }` (Hon 1.4), Hon first reads
+the site's list of titles updated lately, newest first, and asks `item` only for the ones it
+lists, or for every one checked before the list's end. `updated` is the newest chapter's date (ms
+or ISO 8601). `since` is the oldest check Hon needs to cover; Hon stops reading by itself once
+the dates pass it, after at most 10 pages. A list without dates still helps when it ends.
+
+A site's "latest updates" listing is usually exactly this. A title edited lately can appear early
+with an old date; Hon allows for a few.
 
 ## Search
 
@@ -230,6 +247,19 @@ List them in `manifest.capabilities`. Each one asks for methods:
 
 Planned, not in api 1 yet: ratings, comments, archive downloads and reading-progress sync.
 
+Hon ignores capability names it doesn't know (older Hon refused them), so an extension can name
+newer ones and still run on older Hon. What it can't run without goes in `manifest.requires`:
+`updates`, `chapterPages`, `uint8array` or `themes`. A Hon without one of them won't install it
+and says to update Hon. Most extensions need none: Hon finds `updates` by the method, and older
+Hon just doesn't call it.
+
+## Themes
+
+Sites that run the same software can share one script: see **Themes** in the engine README. A
+theme's `extension(config)` builds a site from its config. Users add sites of their own on a
+theme (Extensions › Add › Add a site…) and can change a site's address and the theme's
+fields on its page, so read everything site-specific from `config`, never from constants.
+
 ## Signing in
 
 Declare `hosts` and `login` (see the engine README). Hon opens `login.url` in the system's
@@ -294,8 +324,9 @@ Anything else is shown as is.
 Hon checks every extension the same way (Settings › Extensions › ⋯ › Check all, or Check on an
 extension's page): the first two pages of the plain listing, each feed, covers, a search for a
 listed title, its title page with chapters in reading order, its link read back, the first and
-last page of its first chapter decoded on this device, a search with each filter set, tag
-suggestions, then the extension's own `tests`. Each step is timed. A browser check that wasn't
+last page of its first chapter decoded on this device, tag suggestions, the first page of
+`updates` (dated, newest first), a search with each filter set, then the extension's own
+`tests`. Each step is timed. A browser check that wasn't
 passed counts as blocked, not failed. With `support` set, a failed checkup offers to report it
 there with the results attached; no cookies or keys go into a report.
 

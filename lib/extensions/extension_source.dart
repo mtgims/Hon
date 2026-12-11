@@ -166,9 +166,43 @@ class ExtensionSource extends Source {
   }
 
   @override
-  Future<Gallery> detail(Gallery g) async {
-    final d = _gallery(await _call('item', [g.id]));
-    // A chapter stays that chapter, with the series' newest details.
+  Future<Gallery> detail(Gallery g) => detailInParts(g, null);
+
+  /// Most pages of a chapter list read for one title.
+  static const maxChapterPages = 500;
+
+  @override
+  Future<Gallery> detailInParts(Gallery g, void Function(Gallery first)? onPart) async {
+    final raw = await _call('item', [g.id]);
+    var d = _gallery(raw);
+    var more = raw is Map ? raw['moreChapters'] : null;
+    if (more != null && onPart != null) onPart(_asAsked(g, d));
+    final seen = {for (final c in d.chapters) c.id};
+    for (var n = 0; more != null && n < maxChapterPages; n++) {
+      final r = await _call('chapters', [
+        {'id': g.id, 'cursor': more},
+      ]);
+      if (r is! Map || r['chapters'] is! List) throw SourceException(tr('{site} returned a broken chapter list', {'site': name}));
+      final older = _gallery({'id': g.id, 'title': '', 'chapters': r['chapters']}).chapters.where((c) => seen.add(c.id)).toList();
+      d.chapters = [...older, ...d.chapters];
+      more = older.isEmpty ? null : r['next'];
+    }
+    return _asAsked(g, d);
+  }
+
+  @override
+  Future<Gallery> latest(Gallery known) async {
+    final raw = await _call('item', [known.id]);
+    final d = _gallery(raw);
+    if (raw is Map && raw['moreChapters'] != null) {
+      final ids = {for (final c in d.chapters) c.id};
+      d.chapters = [for (final c in known.chapters) if (!ids.contains(c.id)) c, ...d.chapters];
+    }
+    return _asAsked(known, d);
+  }
+
+  /// A chapter stays that chapter, with the series' newest details.
+  static Gallery _asAsked(Gallery g, Gallery d) {
     if (g.chapter.isEmpty) return d;
     final c = d.chapters.where((c) => c.id == g.chapter).firstOrNull ?? g.asChapter;
     return d.chapterOf(c.pages > 0 ? c : c.withPages(g.pages));
@@ -260,6 +294,38 @@ class ExtensionSource extends Source {
 
   @override
   Uri webUrl(Gallery g) => Uri.tryParse(g.url) ?? Uri();
+
+  @override
+  Future<bool> get listsUpdates async {
+    try {
+      return (await _methodSet).contains('updates');
+    } on SourceException {
+      return false;
+    }
+  }
+
+  @override
+  Future<UpdatedPage> updated(DateTime since, {String? cursor}) async {
+    final r = await _call('updates', [
+      {'since': since.millisecondsSinceEpoch},
+      _cursor(cursor),
+    ]);
+    if (r is! Map || r['items'] is! List) throw SourceException(tr('{site} returned a broken result page', {'site': name}));
+    final next = r['next'];
+    return (
+      items: [
+        for (final i in r['items'] as List)
+          if (i is Map && i['id'] is String && (i['id'] as String).isNotEmpty) (id: i['id'] as String, updated: _date(i['updated'])),
+      ],
+      next: next == null ? null : jsonEncode(next),
+    );
+  }
+
+  static DateTime? _date(Object? v) => switch (v) {
+        num ms => DateTime.fromMillisecondsSinceEpoch(ms.toInt()),
+        String s => DateTime.tryParse(s),
+        _ => null,
+      };
 
   @override
   Future<List<({Tag tag, int count})>> suggest(String q) async {

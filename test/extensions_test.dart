@@ -149,7 +149,10 @@ void main() {
       expect(() => checkHonManifest(m({'api': 2})), bad('needs a newer Hon'));
       expect(() => checkHonManifest(m({'links': [{'match': '(', 'id': '1'}]})), bad('bad pattern'));
       expect(() => checkHonManifest(m({'sorts': [{'key': 'x'}]})), bad('key and label'));
-      expect(() => checkHonManifest(m({'capabilities': ['teleport']})), bad('unknown capability'));
+      expect(checkHonManifest(m({'capabilities': ['teleport', 'suggest']})), isNotNull);
+      expect(() => checkHonManifest(m({'capabilities': 'suggest'})), bad('capabilities'));
+      expect(checkHonManifest(m({'requires': ['updates']})), isNotNull);
+      expect(() => checkHonManifest(m({'requires': ['teleport', 'updates']})), bad('needs a newer Hon (it uses teleport)'));
       expect(() => checkHonManifest(m({'filters': [{'key': 'x', 'type': 'slider'}]})), bad('key and a type'));
       expect(() => checkHonManifest(m({'alsoOn': 'b.c'})), bad('alsoOn'));
       expect(checkHonManifest(m({'alsoOn': ['b.c']})), isNotNull);
@@ -269,6 +272,61 @@ void main() {
       expect(s.webUrl(d).toString(), 'https://example.com/w/42');
       await expectLater(s.detail(Gallery(source: s.id, id: '404', title: '')),
           throwsA(isA<SourceException>().having((e) => e.code, 'code', 'notFound').having((e) => e.message, 'message', 'That work is gone')));
+    });
+
+    test('a long chapter list in parts: the first part shown at once, the rest read before it returns', () async {
+      final s = await source('''
+var extension = {
+  manifest: { id: 'long.site', name: 'Long', version: '1.0.0', api: 1 },
+  async search() { return { items: [] }; },
+  async item(id) {
+    return { id: id, title: 'Long', kind: 'series', moreChapters: 2,
+      chapters: [{ id: 'c5', number: 5 }, { id: 'c6', number: 6 }] };
+  },
+  async chapters(req) {
+    // Older parts each time, in reading order; the last one repeats c1 and ends.
+    if (req.cursor === 2) return { chapters: [{ id: 'c3', number: 3 }, { id: 'c4', number: 4 }], next: 1 };
+    return { chapters: [{ id: 'c1', number: 1 }, { id: 'c2', number: 2 }], next: null };
+  },
+  async page() { return 'https://img.example.com/1.jpg'; },
+};
+''');
+      final g = Gallery(source: s.id, id: 'x', title: 'Long', kind: 'series');
+      final parts = <List<String>>[];
+      final d = await s.detailInParts(g, (first) => parts.add([for (final c in first.chapters) c.id]));
+      expect(parts, [['c5', 'c6']]);
+      expect([for (final c in d.chapters) c.id], ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
+      expect([for (final c in (await s.detail(g)).chapters) c.id], hasLength(6));
+
+      final known = Gallery(source: s.id, id: 'x', title: 'Long', kind: 'series',
+          chapters: [for (var i = 1; i <= 5; i++) Chapter(id: 'c$i', title: '', number: i.toDouble())]);
+      final l = await s.latest(known);
+      expect([for (final c in l.chapters) c.id], ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'], reason: 'only the newest part asked, the rest kept');
+    });
+
+    test('lists updated titles when it can', () async {
+      expect(await (await source()).listsUpdates, isFalse);
+      final s = await source('''
+var extension = {
+  manifest: { id: 'upd.site', name: 'Upd', version: '1.0.0', api: 1 },
+  async search() { return { items: [] }; },
+  async item(id) { return { id: id, title: id }; },
+  async page() { return 'https://img.example.com/1.jpg'; },
+  async updates(req, cursor) {
+    if (cursor) return { items: [{ id: 'c', updated: '2026-12-01' }] };
+    return { items: [{ id: 'a', updated: req.since + 5 }, { id: 'b' }, { title: 'no id' }], next: { page: 2 } };
+  },
+};
+''');
+      expect(await s.listsUpdates, isTrue);
+      final since = DateTime(2026, 12, 10);
+      final first = await s.updated(since);
+      expect([for (final i in first.items) i.id], ['a', 'b']);
+      expect(first.items.first.updated, since.add(const Duration(milliseconds: 5)));
+      expect(first.items[1].updated, isNull);
+      final second = await s.updated(since, cursor: first.next);
+      expect(second.items.single.updated, DateTime(2026, 12, 1));
+      expect(second.next, isNull);
     });
 
     test('pages one at a time, with headers for the app to send', () async {
@@ -623,6 +681,113 @@ var extension = {
       expect(ups.single.entry.version, '1.1.0');
       await m.update(ups.single);
       expect(m.installed['example.site']!.version, '1.1.0');
+    });
+
+    group('themes', () {
+      String themeCode(String version) => '''
+var theme = {
+  manifest: { id: 'wp', name: 'WP', version: '$version', fields: [{ key: 'path', type: 'text', label: 'Folder' }] },
+  extension(c) {
+    return {
+      manifest: { id: c.id, name: c.name, version: c.version, api: 1, site: c.site + '/', languages: c.languages },
+      async search() { return { items: [{ id: [c.site, c.path || 'manga', '$version'].join('|'), title: c.name }] }; },
+      async item(id) { return { id: id, title: id }; },
+      async page() { return 'https://img.example.com/1.jpg'; },
+    };
+  },
+};
+''';
+      Map<String, Object?> site(String version) =>
+          {'id': 'com.alpha', 'name': 'Alpha', 'version': version, 'site': 'https://alpha.com', 'languages': ['en']};
+
+      /// A repo with the theme at [theme] and Alpha at [version]; [themed] off lists Alpha only as a file.
+      Directory publish({String theme = '1.0.0', String version = '1.0.0', bool themed = true}) {
+        final d = Directory('${dir.path}/themed')..createSync(recursive: true);
+        final t = themeCode(theme), c = site(version), file = Extension.themedCode(t, c);
+        File('${d.path}/wp.js').writeAsStringSync(t);
+        File('${d.path}/alpha.js').writeAsStringSync(file);
+        String hash(String x) => sha256.convert(utf8.encode(x)).toString();
+        File('${d.path}/index.json').writeAsStringSync(jsonEncode({
+          'name': 'Themed',
+          if (themed) 'themes': [{'id': 'wp', 'name': 'WP', 'version': theme, 'url': 'wp.js', 'sha256': hash(t)}],
+          'extensions': [
+            {'id': 'com.alpha', 'name': 'Alpha', 'version': version, 'url': 'alpha.js', 'sha256': hash(file), if (themed) 'theme': 'wp', if (themed) 'config': c},
+          ],
+        }));
+        return d;
+      }
+
+      Future<String> listed(Extensions m, String id) async => (await m.sources[id]!.search(SearchQuery())).items.single.id;
+
+      test('a site on a theme installs as its config, follows theme updates, and survives a restart', () async {
+        final m = manager();
+        final repo = await m.preview(publish().uri.toString());
+        m.addRepo(repo);
+        await m.install(repo.extensions.single, repo);
+        expect(m.installed['com.alpha']!.theme, 'wp');
+        expect(File('${dir.path}/extensions/themes/wp.js').existsSync(), isTrue);
+        expect(File('${dir.path}/extensions/com.alpha.js').existsSync(), isFalse);
+        expect(await listed(m, 'com.alpha'), 'https://alpha.com|manga|1.0.0');
+
+        publish(theme: '1.1.0');
+        expect(await m.updates(), isEmpty, reason: 'the site itself did not change');
+        expect(m.pendingThemes.single.theme.version, '1.1.0');
+        await m.updateAll();
+        expect(m.themes['wp']!.version, '1.1.0');
+        expect(await listed(m, 'com.alpha'), 'https://alpha.com|manga|1.1.0');
+
+        publish(theme: '1.1.0', version: '1.0.1');
+        final ups = await m.updates();
+        await m.update(ups.single);
+        expect(m.installed['com.alpha']!.version, '1.0.1');
+        await m.flush();
+
+        final again = Extensions(Directory('${dir.path}/extensions'), secrets, settings, sources = {},
+            file: JsonFile('${dir.path}/extensions.json'), storage: MemoryStorage());
+        addTearDown(again.dispose);
+        await again.load();
+        expect(await listed(again, 'com.alpha'), 'https://alpha.com|manga|1.1.0');
+      });
+
+      test('the same site installed as a file becomes a site on its theme on the next check', () async {
+        final m = manager();
+        final repo = await m.preview(publish(themed: false).uri.toString());
+        m.addRepo(repo);
+        await m.install(repo.extensions.single, repo);
+        expect(m.installed['com.alpha']!.theme, isNull);
+        publish();
+        await m.checkUpdates(manual: true);
+        expect(m.installed['com.alpha']!.theme, 'wp');
+        expect(File('${dir.path}/extensions/com.alpha.js').existsSync(), isFalse);
+        expect(m.pending, isEmpty);
+      });
+
+      test('the user adds a site on a theme, moves an address, and the last site takes the theme along', () async {
+        final m = manager();
+        final repo = await m.preview(publish().uri.toString());
+        m.addRepo(repo);
+        await m.installTheme(repo.themes.single, repo);
+        final id = await m.addSite('wp', {'id': 'com.mine', 'name': 'Mine', 'site': 'https://mine.com', 'languages': ['es'], 'path': 'series'});
+        expect(await listed(m, id), 'https://mine.com|series|1.0.0');
+        expect(m.installed[id]!.version, '1.0.0');
+        expect(() => m.addSite('wp', {'id': 'com.mine', 'name': 'Again', 'site': 'https://mine.com', 'languages': ['es']}), throwsStateError);
+
+        await m.install(repo.extensions.single, repo);
+        await m.setSiteOverrides('com.alpha', {'site': 'https://alpha.net', 'id': 'x.y'});
+        expect(await listed(m, 'com.alpha'), 'https://alpha.net|manga|1.0.0');
+        expect(m.installed['com.alpha']!.overrides, {'site': 'https://alpha.net'});
+        publish(version: '1.0.1');
+        await m.update((await m.updates()).single);
+        expect(await listed(m, 'com.alpha'), 'https://alpha.net|manga|1.0.0', reason: 'the user\'s address stays over the repo\'s');
+        await m.setSiteOverrides('com.alpha', {});
+        expect(await listed(m, 'com.alpha'), 'https://alpha.com|manga|1.0.0');
+
+        await m.uninstall('com.alpha');
+        expect(m.themes, contains('wp'));
+        await m.uninstall(id);
+        expect(m.themes, isEmpty);
+        expect(File('${dir.path}/extensions/themes/wp.js').existsSync(), isFalse);
+      });
     });
 
     Directory repoAt(String version) {

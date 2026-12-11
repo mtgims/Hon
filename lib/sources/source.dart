@@ -13,6 +13,9 @@ class ResultPage {
 
 typedef FavoriteFolder = ({String id, String name, int count});
 
+/// Titles a site updated, newest first; [updated] may be by the day only, or unknown.
+typedef UpdatedPage = ({List<({String id, DateTime? updated})> items, String? next});
+
 /// Per-search option beyond tags, sort and pages (minimum rating, categories…). Saved with the
 /// search, so tabs can differ.
 class SearchFilter {
@@ -147,6 +150,13 @@ abstract class Source {
   Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''});
   Future<Gallery> detail(Gallery g);
 
+  /// As [detail], showing [onPart] the first part when a long chapter list comes in parts.
+  Future<Gallery> detailInParts(Gallery g, void Function(Gallery first)? onPart) => detail(g);
+
+  /// For checking for new chapters: asks only for the newest chapters when the site sends its
+  /// list in parts, and keeps the older ones [known] has.
+  Future<Gallery> latest(Gallery known) => detail(known);
+
   /// With its page count, ready to read or download.
   Future<Gallery> chapter(Gallery series, String chapterId) async {
     final c = series.chapters.where((c) => c.id == chapterId).firstOrNull ??
@@ -169,6 +179,12 @@ abstract class Source {
 
   /// A stub if [text] is a link or code for this source.
   Gallery? parseLink(String text);
+
+  /// Whether [updated] works, so checking for new chapters can skip titles that didn't change.
+  Future<bool> get listsUpdates async => false;
+
+  /// The site's titles updated since about [since], newest first, a page at a time.
+  Future<UpdatedPage> updated(DateTime since, {String? cursor}) async => (items: const <({String id, DateTime? updated})>[], next: null);
 }
 
 /// Installed sources that list [g] under the same id ([Source.alsoOn]).

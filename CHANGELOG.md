@@ -42,6 +42,27 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+### Added
+
+- Extensions › Add › Add a site…: add a site of your own on a theme a repo offers (Madara, MangaThemesia, Keyoapp and others): its address, name, language and the theme's options, checked with a listing before it's kept.
+- A site on a theme shows its address and the theme's options on its page, to change them (for example when the site moves), with Reset to go back to the repo's.
+- Sites on the same theme share one copy of its code, updated once for all of them; Extensions › Updates lists theme updates and how many sites each covers.
+
+### Changed
+
+- Checking for new chapters asks a site that offers it for its list of updated titles first, and then only for the series it lists, instead of every series: much faster with big libraries, and kinder to the sites.
+- A series with a very long chapter list opens with its newest chapters right away, and the rest arrive while you look.
+- Extensions › Check shows whether a site's list of updated titles works.
+
+### Fixed
+
+- Closing an extension's checkup while a step still waits on the site no longer leaves an error behind.
+
+### Internal
+
+- Extension protocol additions, all optional: `updates({ since }, cursor)`, `moreChapters` with `chapters({ id, cursor })`, `manifest.requires`, typed arrays (`Uint8Array`, `ArrayBuffer`) between scripts and the host with the `'uint8array'` output, and themes (`themes/<id>.js` with `<id>.sites.json` in a repo; `repo build` writes both forms). Unknown capability names are now ignored instead of refused. See docs/EXTENSIONS.md.
+- All extensions share one network engine (Cronet on Android) on its own isolate instead of starting one each.
+
 ## [1.3.0] - 2026-12-11
 
 ### Changed

@@ -68,6 +68,23 @@ class SeriesSource extends Source {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// Also lists updated titles: [listed] newest first, [perPage] a page.
+class UpdatesSource extends SeriesSource {
+  List<({String id, DateTime? updated})> listed = [];
+  int perPage = 2;
+  bool broken = false;
+  final pagesRead = <String?>[];
+  @override
+  Future<bool> get listsUpdates async => true;
+  @override
+  Future<UpdatedPage> updated(DateTime since, {String? cursor}) async {
+    pagesRead.add(cursor);
+    if (broken) throw SourceException('down');
+    final at = int.parse(cursor ?? '0');
+    return (items: listed.skip(at).take(perPage).toList(), next: at + perPage < listed.length ? '${at + perPage}' : null);
+  }
+}
+
 void main() {
   late Directory dir;
   setUp(() async => dir = await Directory.systemTemp.createTemp('shelf'));
@@ -327,6 +344,90 @@ void main() {
       expect(s.contains(series('1')), isFalse);
       expect(s['site:2']!.gallery.chapters, hasLength(1));
       expect(s.lastCheck, isNull, reason: 'a stopped check does not count');
+    });
+
+    group('with a list of updated titles', () {
+      late Shelf s;
+      late UpdatesSource src;
+      final now = DateTime.now();
+      setUp(() async {
+        s = Shelf();
+        src = UpdatesSource();
+        for (var i = 1; i <= 6; i++) {
+          s.add(series('$i', chapters: ['a']));
+          src.chapters['$i'] = ['a'];
+        }
+        await s.checkUpdates({'site': src});
+        src.asked.clear();
+      });
+
+      test('the first check asks every title, later ones only those the site lists as updated', () async {
+        expect(src.pagesRead, isEmpty, reason: 'nothing was checked before');
+        src.chapters['2'] = ['a', 'b'];
+        src.listed = [(id: '2', updated: now), (id: '99', updated: now), (id: 'x', updated: now.subtract(const Duration(days: 5)))];
+        expect(await s.checkUpdates({'site': src}), 1);
+        expect(src.asked, ['2']);
+        expect(src.pagesRead, [null, '2'], reason: 'it stops once the list is older than the last check');
+        expect(s['site:3']!.checked, isNotNull);
+      });
+
+      test('titles checked before the oldest one listed are asked anyway', () async {
+        s['site:5']!.checked = now.subtract(const Duration(days: 30)).millisecondsSinceEpoch;
+        src.perPage = 1;
+        src.listed = [for (var d = 0; d < 20; d++) (id: 'n$d', updated: now.subtract(Duration(days: d)))];
+        await s.checkUpdates({'site': src});
+        expect(src.pagesRead, hasLength(Shelf.updatePages));
+        expect(src.asked, ['5']);
+      });
+
+      test('a title edited lately, listed early with an old date, does not end the list', () async {
+        s['site:3']!.checked = now.subtract(const Duration(days: 3)).millisecondsSinceEpoch;
+        src.chapters['3'] = ['a', 'b'];
+        src.perPage = 1;
+        src.listed = [
+          (id: 'n0', updated: now),
+          (id: 'edited', updated: now.subtract(const Duration(days: 60))),
+          (id: '3', updated: now.subtract(const Duration(days: 2))),
+          for (var d = 4; d < 12; d++) (id: 'n$d', updated: now.subtract(Duration(days: d))),
+        ];
+        expect(await s.checkUpdates({'site': src}), 1);
+        expect(src.asked, ['3']);
+      });
+
+      test('a list without dates helps only when it ends', () async {
+        src.listed = [(id: '1', updated: null), (id: '2', updated: null)];
+        await s.checkUpdates({'site': src});
+        expect(src.asked, ['1', '2']);
+        src.asked.clear();
+        src.perPage = 1;
+        src.listed = [for (var i = 0; i < 20; i++) (id: 'n$i', updated: null)];
+        await s.checkUpdates({'site': src});
+        expect(src.asked, hasLength(6));
+      });
+
+      test('a list that fails, or a title never checked, is asked as before', () async {
+        src.broken = true;
+        await s.checkUpdates({'site': src});
+        expect(src.asked, hasLength(6));
+        src.broken = false;
+        src.asked.clear();
+        s.add(series('7', chapters: ['a']));
+        src.chapters['7'] = ['a', 'b'];
+        expect(await s.checkUpdates({'site': src}), 1);
+        expect(src.asked, ['7']);
+      });
+
+      test('check times survive a restart', () async {
+        final path = p.join(dir.path, 'library.json');
+        final t = Shelf(JsonFile(path));
+        t.add(series('1', chapters: ['a']));
+        await t.checkUpdates({'site': src});
+        final at = t['site:1']!.checked;
+        await t.file!.flush();
+        final again = Shelf(JsonFile(path));
+        await again.load();
+        expect(again['site:1']!.checked, at);
+      });
     });
 
     test('a site that fails leaves its series as they were', () async {

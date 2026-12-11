@@ -11,7 +11,7 @@ import 'package:http/http.dart' as http;
 /// Dart's own client more often and let Chrome's through. Built
 /// embedded (`--dart-define=cronetHttpNoPlay=true`), so it doesn't need Google Play services.
 ///
-/// A top-level function, so each extension's isolate makes its own.
+/// A top-level function, so the isolate that runs it (see [SharedTransport]) can make it.
 Transport cronetTransport() => CronetTransport();
 
 class CronetTransport implements Transport {
@@ -21,6 +21,7 @@ class CronetTransport implements Transport {
   bool _closed = false;
 
   // One engine per isolate: it holds the connection pool. Cookies stay with the callers.
+  // Extensions share one isolate for it, so there is one engine for all of them.
   CronetTransport()
       : _client = CronetClient.fromCronetEngine(
             _engine ??= CronetEngine.build(cacheMode: CacheMode.disabled, enableBrotli: true, enableHttp2: true, enableQuic: true)) {

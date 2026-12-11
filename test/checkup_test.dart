@@ -78,6 +78,7 @@ var extension = {
     return '$base/img?p=' + req.id + '-' + req.chapter + '-' + req.index${referer ? " + '&ref=1'" : ''} + (req.id !== '1' && '$lost' === 'gone' ? '&gone=1' : '');
   },
   async suggest(text) { return [{ tag: 'genre:' + text + 'ma' }]; },
+  async updates(req) { return { items: [{ id: '2', updated: Date.now() }, { id: '1', updated: Date.now() - 86400000 }] }; },
   tests: {
     async 'lists something'() { if (!(await this.search({ text: '', include: [], exclude: [], sort: '', feed: '', filters: {} })).items.length) throw new Error('empty'); },
   },
@@ -121,6 +122,7 @@ void main() {
       'Pages': 'pass',
       'Chapters': 'pass',
       'Suggestions': 'pass',
+      'Updated titles': 'pass',
       'Filters': 'pass',
       'Self-tests': 'pass',
     });
@@ -240,7 +242,8 @@ var extension = {
 ''');
       });
       await t.pumpWidget(MaterialApp(home: CheckupScreen(only: const ['test.down'])));
-      for (var i = 0; i < 20 && find.textContaining('The site is down').evaluate().isEmpty; i++) {
+      bool done() => find.byTooltip('Check again').evaluate().isNotEmpty;
+      for (var i = 0; i < 100 && !done(); i++) {
         await t.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
         await t.pump();
       }
@@ -250,6 +253,27 @@ var extension = {
       await t.pump(const Duration(minutes: 3));
     });
   }
+
+  testWidgets('closing the screen while a step waits on the site is fine', (t) async {
+    final d = Directory.systemTemp.createTempSync('hon-checkup');
+    addTearDown(() => d.deleteSync(recursive: true));
+    await t.runAsync(() async {
+      app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+      await app.extensions.installCode('''
+var extension = {
+  manifest: { id: 'test.slow', name: 'Slow', version: '1.0.0', api: 1 },
+  async search() { await host.sleep(300); return { items: [] }; },
+  async item(id) { return { id: id, title: '' }; },
+  async page() { return ''; },
+};
+''');
+    });
+    await t.pumpWidget(MaterialApp(home: CheckupScreen(only: const ['test.slow'])));
+    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
+    await t.pumpWidget(const SizedBox());
+    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 600)));
+    await t.pump(const Duration(minutes: 3));
+  });
 
   test('stops between steps when asked', () async {
     var n = 0;

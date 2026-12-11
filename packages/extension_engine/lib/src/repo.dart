@@ -36,7 +36,24 @@ class RepoEntry {
   /// Hex SHA-256 of the file; always set in a signed repo.
   final String? sha256;
   final Map<String, Object?> entry;
-  RepoEntry(this.id, this.name, this.version, this.description, this.url, this.sha256, this.entry);
+
+  /// The theme it is a site of, and its config, when the index gives both and lists the theme.
+  /// [url] is then the same site as one file, for apps without themes.
+  final String? theme;
+  final Map<String, Object?>? config;
+  RepoEntry(this.id, this.name, this.version, this.description, this.url, this.sha256, this.entry, {this.theme, this.config});
+}
+
+/// Code many sites share; each site is a config (see [Extension.themedCode]).
+class RepoTheme {
+  final String id, name, version;
+  final Uri url;
+  final String? sha256;
+  final Map<String, Object?> entry;
+  RepoTheme(this.id, this.name, this.version, this.url, this.sha256, this.entry);
+
+  /// The theme's own fields for a new site, from the index.
+  List<Map<String, Object?>> get fields => [for (final f in (entry['fields'] as List?) ?? const []) if (f is Map) f.cast()];
 }
 
 class Repo {
@@ -47,9 +64,19 @@ class Repo {
   /// unsigned repo. Pin them when the user adds the repo.
   final List<String> keys;
   final List<RepoEntry> extensions;
-  Repo(this.url, this.name, this.keys, this.extensions);
+  final List<RepoTheme> themes;
+  Repo(this.url, this.name, this.keys, this.extensions, {this.themes = const []});
 
   bool get signed => keys.isNotEmpty;
+}
+
+class DownloadedTheme {
+  final Uint8List bytes;
+  final Map<String, Object?> manifest;
+  final String sha256;
+  DownloadedTheme(this.bytes, this.manifest, this.sha256);
+
+  String get code => utf8.decode(bytes);
 }
 
 /// The checked file (`.js` or `.honx`), what it holds, and its manifest.
@@ -111,23 +138,43 @@ class RepoClient {
       }
     }
 
+    final hash = RegExp(r'^[0-9a-fA-F]{64}$');
+    final themes = <RepoTheme>[];
+    for (final t in (j['themes'] as List?) ?? const []) {
+      if (t is! Map) continue;
+      final m = t.cast<String, Object?>();
+      final id = m['id'], version = m['version'], file = m['url'], h = m['sha256'];
+      if (id is! String || version is! String || file is! String) {
+        throw RepoException(RepoException.badIndex, 'Every theme in the index needs id, version and url');
+      }
+      if (sig != null && (h is! String || !hash.hasMatch(h))) throw RepoException(RepoException.badIndex, 'A signed repo must give the sha256 of theme $id');
+      final themeUrl = indexUrl.resolve(file);
+      _checkUrl(themeUrl, from: indexUrl);
+      themes.add(RepoTheme(id, '${m['name'] ?? id}', version, themeUrl, (h as String?)?.toLowerCase(), m));
+    }
+    final themeIds = {for (final t in themes) t.id};
     final entries = <RepoEntry>[];
     for (final e in (j['extensions'] as List?) ?? const []) {
       if (e is! Map) continue;
       final m = e.cast<String, Object?>();
-      final id = m['id'], version = m['version'], file = m['url'], hash = m['sha256'];
+      final id = m['id'], version = m['version'], file = m['url'], h0 = m['sha256'];
       if (id is! String || version is! String || file is! String) {
         throw RepoException(RepoException.badIndex, 'Every extension in the index needs id, version and url');
       }
-      if (sig != null && (hash is! String || !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(hash))) {
+      if (sig != null && (h0 is! String || !hash.hasMatch(h0))) {
         throw RepoException(RepoException.badIndex, 'A signed repo must give the sha256 of $id');
       }
       final fileUrl = indexUrl.resolve(file);
       _checkUrl(fileUrl, from: indexUrl);
+      // A site whose theme isn't listed, or whose config disagrees with the entry, is used as a file.
+      final theme = m['theme'], config = m['config'];
+      final themed = theme is String && themeIds.contains(theme) && config is Map && config['id'] == id && config['version'] == version;
       entries.add(RepoEntry(id, '${m['name'] ?? id}', version, m['description'] as String?, fileUrl,
-          (hash as String?)?.toLowerCase(), m));
+          (h0 as String?)?.toLowerCase(), m,
+          theme: themed ? theme : null,
+          config: themed ? {...config.cast<String, Object?>(), if (!config.containsKey('icon') && m['icon'] is String) 'icon': m['icon']} : null));
     }
-    return Repo(indexUrl, '${j['name'] ?? indexUrl.host}', sig == null ? const [] : keys, entries);
+    return Repo(indexUrl, '${j['name'] ?? indexUrl.host}', sig == null ? const [] : keys, entries, themes: themes);
   }
 
   /// Checks the hash, and that the manifest has the id and version the index promised.
@@ -150,6 +197,28 @@ class RepoClient {
           '${entry.name} is ${manifest['id']} ${manifest['version']}, but the index says ${entry.id} ${entry.version}');
     }
     return DownloadedExtension(bytes, package, manifest, hash);
+  }
+
+  /// Checks the hash, and that the theme has the id and version the index promised.
+  Future<DownloadedTheme> downloadTheme(RepoTheme theme) async {
+    final bytes = await _get(theme.url, maxFile);
+    final hash = sha256.convert(bytes).toString();
+    if (theme.sha256 != null && hash != theme.sha256) {
+      throw RepoException(RepoException.hashMismatch, '${theme.name} does not match the repo index, so it was not installed');
+    }
+    final Map<String, Object?> manifest;
+    try {
+      manifest = await Extension.readThemeManifest(utf8.decode(bytes));
+    } on FormatException {
+      throw RepoException(RepoException.badExtension, '${theme.name} is not text');
+    } on ExtensionException catch (e) {
+      throw RepoException(RepoException.badExtension, e.message);
+    }
+    if (manifest['id'] != theme.id || manifest['version'] != theme.version) {
+      throw RepoException(RepoException.badExtension,
+          '${theme.name} is ${manifest['id']} ${manifest['version']}, but the index says ${theme.id} ${theme.version}');
+    }
+    return DownloadedTheme(bytes, manifest, hash);
   }
 
   static Uri indexUri(String url) {

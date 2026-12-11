@@ -89,6 +89,7 @@ Uint8List _bytes(Object? v, String what) {
   try {
     return switch (v) {
       String s => Uint8List.fromList(utf8.encode(s)),
+      Uint8List b => b,
       List l => Uint8List.fromList([for (final b in l) (b as num).toInt() & 0xff]),
       Map m when m.length == 1 => switch ('${m.keys.single}') {
           'utf8' => Uint8List.fromList(utf8.encode('${m.values.single}')),
@@ -98,7 +99,7 @@ Uint8List _bytes(Object? v, String what) {
           final k => throw JsHostError('badCrypto', '$what: unknown encoding "$k"'),
         },
       null => throw JsHostError('badCrypto', '$what is missing'),
-      _ => throw JsHostError('badCrypto', '$what must be a string, {hex}, {base64}, {latin1} or an array of bytes'),
+      _ => throw JsHostError('badCrypto', '$what must be a string, {hex}, {base64}, {latin1}, a Uint8Array or an array of bytes'),
     };
   } on FormatException catch (e) {
     throw JsHostError('badCrypto', '$what: ${e.message}');
@@ -127,7 +128,8 @@ Object _out(Uint8List b, Object? output) => switch ('$output') {
       'utf8' => utf8.decode(b, allowMalformed: true),
       'latin1' => latin1.decode(b),
       'bytes' => b,
-      final o => throw JsHostError('badCrypto', 'Unknown output "$o": use hex, base64, base64url, utf8, latin1 or bytes'),
+      'uint8array' => JsUint8Array(b),
+      final o => throw JsHostError('badCrypto', 'Unknown output "$o": use hex, base64, base64url, utf8, latin1, bytes or uint8array'),
     };
 
 /// CBC, ECB, CTR or GCM. A `passphrase` instead of a key uses OpenSSL's "Salted__" format, like

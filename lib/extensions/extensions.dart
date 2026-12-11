@@ -49,11 +49,29 @@ class Installed {
   /// Browser checks by host: when the last one passed, and how long the previous pass lasted
   /// (epoch ms, ms).
   Map<String, ({int? passed, int? lasted})> checks;
+
+  /// A site on a theme: the theme's id, the config its repo (or the user) gave, and the user's
+  /// own changes to it (a new address, say), which win over the repo's.
+  String? theme;
+  Map<String, Object?>? config;
+  Map<String, Object?> overrides;
   Installed(this.id, this.version, this.sha256, this.manifest,
-      {this.repo, this.dev, Map<String, Object?>? settings, this.append = '', Map<String, Object?>? filters, Map<String, ({int? passed, int? lasted})>? checks})
+      {this.repo,
+      this.dev,
+      Map<String, Object?>? settings,
+      this.append = '',
+      Map<String, Object?>? filters,
+      Map<String, ({int? passed, int? lasted})>? checks,
+      this.theme,
+      this.config,
+      Map<String, Object?>? overrides})
       : settings = settings ?? {},
         filters = filters ?? {},
-        checks = checks ?? {};
+        checks = checks ?? {},
+        overrides = overrides ?? {};
+
+  /// What the theme is given: the config with the user's changes.
+  Map<String, Object?> get siteConfig => {...?config, ...overrides};
 
   Map<String, Object?> toJson() => {
         'id': id,
@@ -66,6 +84,9 @@ class Installed {
         if (append.isNotEmpty) 'append': append,
         if (filters.isNotEmpty) 'filters': filters,
         if (checks.isNotEmpty) 'checks': {for (final e in checks.entries) e.key: {'passed': ?e.value.passed, 'lasted': ?e.value.lasted}},
+        'theme': ?theme,
+        'config': ?config,
+        if (overrides.isNotEmpty) 'overrides': overrides,
       };
 
   static Installed? fromJson(Object? j) {
@@ -79,9 +100,38 @@ class Installed {
         checks: {
           for (final e in ((j['checks'] as Map?) ?? const {}).entries)
             if (e.value is Map) '${e.key}': (passed: (e.value as Map)['passed'] as int?, lasted: (e.value as Map)['lasted'] as int?),
-        });
+        },
+        theme: j['theme'] as String?,
+        config: (j['config'] as Map?)?.cast(),
+        overrides: (j['overrides'] as Map?)?.cast());
   }
 }
+
+/// Code shared by sites, stored once as `<dir>/themes/<id>.js`.
+class InstalledTheme {
+  final String id;
+  String version, sha256;
+  Map<String, Object?> manifest;
+
+  /// The repo it came from, for updates.
+  String? repo;
+  InstalledTheme(this.id, this.version, this.sha256, this.manifest, {this.repo});
+
+  String get name => '${manifest['name'] ?? id}';
+
+  /// The theme's own fields for a site, beyond address, name and languages.
+  List<Map<String, Object?>> get fields => [for (final f in (manifest['fields'] as List?) ?? const []) if (f is Map) f.cast()];
+
+  Map<String, Object?> toJson() => {'id': id, 'version': version, 'sha256': sha256, 'manifest': manifest, 'repo': ?repo};
+
+  static InstalledTheme? fromJson(Object? j) {
+    if (j is! Map || j['id'] is! String || j['manifest'] is! Map) return null;
+    return InstalledTheme(j['id'] as String, '${j['version']}', '${j['sha256']}', (j['manifest'] as Map).cast(), repo: j['repo'] as String?);
+  }
+}
+
+/// A newer theme in a repo than the one installed.
+typedef ThemeUpdate = ({InstalledTheme installed, RepoTheme theme, String repo});
 
 /// [repo]: the repo it comes from, which it counts as from once updated.
 typedef ExtensionUpdate = ({Installed installed, RepoEntry entry, String repo});
@@ -100,6 +150,7 @@ class Extensions extends ChangeNotifier {
   final cache = ExtensionCache();
   final repos = <TrustedRepo>[];
   final installed = <String, Installed>{};
+  final themes = <String, InstalledTheme>{};
 
   /// Why an installed extension isn't running, by id.
   final errors = <String, String>{};
@@ -154,15 +205,38 @@ class Extensions extends ChangeNotifier {
 
   NetConfig get net {
     final proxy = settings.s('net.proxy').trim();
+    final platform = platformTransport(settings.b('net.cronet'));
     return NetConfig(
         userAgent: settings.agentFor('ext.ua'),
         proxy: proxyOverride ?? (proxy.isEmpty ? null : proxy),
         trustedCertificates: trustedCertificates,
         rateLimited: rateLimited,
-        platform: platformTransport(settings.b('net.cronet')));
+        platform: platform == null ? null : (_shared?.factory ?? platform));
+  }
+
+  /// The platform's client (Cronet, URLSession) once for every extension, not once per isolate.
+  SharedTransport? _shared;
+
+  Future<void> _share() async {
+    final make = platformTransport(true);
+    if (make == null || _shared != null) return;
+    try {
+      _shared = await SharedTransport.start(make);
+    } catch (e) {
+      // Each extension makes its own then.
+      debugPrint('Shared network client failed to start: $e');
+    }
   }
 
   File _file(String id, {required bool packed}) => File(p.join(dir.path, '$id.${packed ? 'honx' : 'js'}'));
+
+  File _themeFile(String id) => File(p.join(dir.path, 'themes', '$id.js'));
+
+  final _themeCode = <String, String>{};
+
+  Future<String> _readTheme(String id) async => _themeCode[id] ??= await _themeFile(id).readAsString();
+
+  Future<String> _sitePackageCode(Installed i) async => Extension.themedCode(await _readTheme(i.theme!), i.siteConfig);
 
   Future<Uint8List> _read(String id) async {
     final honx = _file(id, packed: true);
@@ -179,8 +253,13 @@ class Extensions extends ChangeNotifier {
         final i = Installed.fromJson(e);
         if (i != null) installed[i.id] = i;
       }
+      for (final t in (j['themes'] as List?) ?? const []) {
+        final x = InstalledTheme.fromJson(t);
+        if (x != null) themes[x.id] = x;
+      }
       lastChecked = DateTime.tryParse('${j['checked'] ?? ''}');
     }
+    await _share();
     for (final i in installed.values) {
       await _activate(i);
       if (i.dev != null) _watch(i.id, i.dev!);
@@ -191,6 +270,7 @@ class Extensions extends ChangeNotifier {
   void _save() => file.schedule(() => {
         'repos': [for (final r in repos) r.toJson()],
         'installed': [for (final i in installed.values) i.toJson()],
+        if (themes.isNotEmpty) 'themes': [for (final t in themes.values) t.toJson()],
         'checked': ?lastChecked?.toIso8601String(),
       });
 
@@ -199,7 +279,7 @@ class Extensions extends ChangeNotifier {
     if (old is ExtensionSource) await old.ext.dispose();
     errors.remove(i.id);
     try {
-      package ??= ExtensionPackage.fromBytes(await _read(i.id));
+      package ??= i.theme == null ? ExtensionPackage.fromBytes(await _read(i.id)) : ExtensionPackage(await _sitePackageCode(i));
     } on FileSystemException {
       errors[i.id] = tr('Its file is missing; install it again');
       return;
@@ -365,9 +445,101 @@ class Extensions extends ChangeNotifier {
 
   Future<void> install(RepoEntry entry, Repo repo) async {
     await Telemetry.span('install', () async {
+      final theme = repo.themes.where((t) => t.id == entry.theme).firstOrNull;
+      if (theme != null && entry.config != null) {
+        await _ensureTheme(theme, repo.url.toString());
+        await _installSite(theme.id, entry.config!, repo: repo.url.toString());
+        return;
+      }
       final d = await repoClient(net).download(entry);
       await _install(d.bytes, repo: repo.url.toString());
     }, {'src': entry.id});
+  }
+
+  /// [t] at least at the repo's version: downloaded when missing or older, and its sites
+  /// started again with the new code.
+  Future<void> _ensureTheme(RepoTheme t, String repo) async {
+    final have = themes[t.id];
+    if (have != null && compareVersions(t.version, have.version) <= 0) return;
+    final d = await repoClient(net).downloadTheme(t);
+    await dir.create(recursive: true);
+    final f = _themeFile(t.id);
+    await f.parent.create(recursive: true);
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsBytes(d.bytes, flush: true);
+    await tmp.rename(f.path);
+    _themeCode[t.id] = d.code;
+    themes[t.id] = InstalledTheme(t.id, d.manifest['version'] as String, d.sha256, d.manifest, repo: repo);
+    _save();
+    for (final i in [...installed.values.where((i) => i.theme == t.id)]) {
+      try {
+        i.manifest = await _siteManifest(i.theme!, i.siteConfig);
+        await _activate(i);
+      } on ExtensionException catch (e) {
+        errors[i.id] = e.message;
+      }
+    }
+    notifyListeners();
+  }
+
+  /// For a user's own site on a theme a repo lists but nothing installed uses yet.
+  Future<void> installTheme(RepoTheme t, Repo repo) => _ensureTheme(t, repo.url.toString());
+
+  Future<Map<String, Object?>> _siteManifest(String theme, Map<String, Object?> config) async =>
+      checkHonManifest(await Extension.readThemedManifest(await _readTheme(theme), config));
+
+  /// Config keys a user may not change: they name the site and its version.
+  static const _fixed = {'id', 'version'};
+
+  Future<String> _installSite(String theme, Map<String, Object?> config, {String? repo}) async {
+    final id = config['id'] as String;
+    final old = installed[id];
+    final overrides = {...?old?.overrides}..removeWhere((k, _) => _fixed.contains(k));
+    final manifest = await _siteManifest(theme, {...config, ...overrides});
+    await dir.create(recursive: true);
+    // The same site as one file, from before.
+    for (final f in [_file(id, packed: true), _file(id, packed: false)]) {
+      if (await f.exists()) await f.delete();
+    }
+    final i = installed[id] = Installed(id, config['version'] as String, sha256.convert(utf8.encode(jsonEncode(config))).toString(), manifest,
+        repo: repo,
+        settings: old?.settings,
+        append: old?.append ?? '',
+        filters: old?.filters,
+        checks: old?.checks,
+        theme: theme,
+        config: config,
+        overrides: overrides);
+    _save();
+    await _activate(i);
+    notifyListeners();
+    return id;
+  }
+
+  /// A site the user adds on an installed theme. [config] has at least id, name, site and
+  /// languages; it starts at version 1.0.0 and only follows the theme's updates.
+  Future<String> addSite(String theme, Map<String, Object?> config) async {
+    if (!themes.containsKey(theme)) throw StateError(tr('That theme is not installed'));
+    final id = config['id'];
+    if (id is! String || installed.containsKey(id)) {
+      throw StateError(tr('{name} is already installed', {'name': installed[id]?.manifest['name'] ?? id}));
+    }
+    return _installSite(theme, {...config, 'version': '1.0.0'});
+  }
+
+  /// The user's changes to a themed site's config (an address that moved, say); empty undoes
+  /// them. Throws [ExtensionException] when the theme can't make a site of them.
+  Future<void> setSiteOverrides(String id, Map<String, Object?> overrides) async {
+    final i = installed[id];
+    if (i == null || i.theme == null) return;
+    final next = {...overrides}..removeWhere((k, v) => _fixed.contains(k) || v == null || i.config?[k] == v);
+    final manifest = await _siteManifest(i.theme!, {...?i.config, ...next});
+    i
+      ..overrides = next
+      ..manifest = manifest;
+    _save();
+    await _activate(i);
+    notifyListeners();
   }
 
   /// `.js` or `.honx`.
@@ -408,7 +580,13 @@ class Extensions extends ChangeNotifier {
       await secrets.set('ext.$id.secret.$k', '');
     }
     await storage.write(id, const {});
-    for (final f in [_file(id, packed: true), _file(id, packed: false)]) {
+    final theme = i?.theme;
+    final unused = theme != null && !installed.values.any((x) => x.theme == theme);
+    if (unused) {
+      themes.remove(theme);
+      _themeCode.remove(theme);
+    }
+    for (final f in [_file(id, packed: true), _file(id, packed: false), if (unused) _themeFile(theme)]) {
       try {
         await f.delete();
       } on FileSystemException {
@@ -424,6 +602,8 @@ class Extensions extends ChangeNotifier {
   /// while it's added, else from another that has it.
   Future<List<ExtensionUpdate>> updates({Map<String, String>? failed}) async {
     final best = <String, ExtensionUpdate>{};
+    final newThemes = <String, ThemeUpdate>{};
+    _conversions.clear();
     for (final r in [...repos]) {
       final Repo repo;
       try {
@@ -437,24 +617,64 @@ class Extensions extends ChangeNotifier {
         r.keys = repo.keys;
         _save();
       }
+      _fetched[r.url] = repo;
+      for (final t in repo.themes) {
+        final have = themes[t.id];
+        if (have == null || compareVersions(t.version, have.version) <= 0) continue;
+        final own = have.repo != null && repos.any((x) => x.url == have.repo);
+        if (own && have.repo != r.url) continue;
+        final had = newThemes[t.id];
+        if (had == null || compareVersions(t.version, had.theme.version) > 0) newThemes[t.id] = (installed: have, theme: t, repo: r.url);
+      }
       for (final e in repo.extensions) {
         final i = installed[e.id];
-        if (i == null || i.dev != null || compareVersions(e.version, i.version) <= 0) continue;
+        if (i == null || i.dev != null) continue;
+        // A user's own site on a theme only follows the theme.
+        if (i.theme != null && i.repo == null) continue;
+        final c = compareVersions(e.version, i.version);
+        // The same version as one file: it becomes a site on the theme, quietly.
+        if (c == 0 && i.theme == null && e.theme != null && i.repo == r.url) _conversions.add((installed: i, entry: e, repo: r.url));
+        if (c <= 0) continue;
         final own = i.repo != null && repos.any((x) => x.url == i.repo);
         if (own && i.repo != r.url) continue;
         final had = best[e.id];
         if (had == null || compareVersions(e.version, had.entry.version) > 0) best[e.id] = (installed: i, entry: e, repo: r.url);
       }
     }
+    themeUpdates = newThemes.values.toList();
     return best.values.toList();
   }
 
+  /// Repos as the last check read them, by link.
+  final _fetched = <String, Repo>{};
+  final _conversions = <ExtensionUpdate>[];
+
   Future<void> update(ExtensionUpdate u) async {
-    final d = await repoClient(net).download(u.entry);
-    await _install(d.bytes, repo: u.repo);
+    final repo = _fetched[u.repo];
+    if (repo != null && u.entry.theme != null) {
+      await install(u.entry, repo);
+    } else {
+      final d = await repoClient(net).download(u.entry);
+      await _install(d.bytes, repo: u.repo);
+    }
     available.removeWhere((x) => x.installed.id == u.installed.id);
     notifyListeners();
   }
+
+  /// Newer themes from the last check.
+  List<ThemeUpdate> themeUpdates = [];
+  List<ThemeUpdate> get pendingThemes => [
+        for (final u in themeUpdates)
+          if (themes[u.installed.id] case final t? when compareVersions(u.theme.version, t.version) > 0) u,
+      ];
+
+  Future<void> updateTheme(ThemeUpdate u) async {
+    await _ensureTheme(u.theme, u.repo);
+    notifyListeners();
+  }
+
+  /// How many sites use [theme].
+  int sitesOn(String theme) => installed.values.where((i) => i.theme == theme).length;
 
   /// From the last check, still newer than what's installed.
   List<ExtensionUpdate> available = [];
@@ -496,6 +716,13 @@ class Extensions extends ChangeNotifier {
       checkFailed = failed;
       lastChecked = DateTime.now();
       _save();
+      for (final c in [..._conversions]) {
+        try {
+          await update(c);
+        } on Exception {
+          // Stays one file; the next check tries again.
+        }
+      }
     } finally {
       checking = false;
       notifyListeners();
@@ -505,6 +732,14 @@ class Extensions extends ChangeNotifier {
 
   Future<void> updateAll({bool auto = false}) async {
     final done = <String>[], failed = <String, String>{};
+    for (final t in pendingThemes) {
+      try {
+        await updateTheme(t);
+        done.add(t.installed.name);
+      } on RepoException catch (e) {
+        failed[t.installed.name] = e.message;
+      }
+    }
     for (final u in pending) {
       final name = '${u.entry.name.isEmpty ? u.installed.manifest['name'] ?? u.installed.id : u.entry.name}';
       try {
@@ -637,6 +872,7 @@ class Extensions extends ChangeNotifier {
     for (final s in running) {
       unawaited(s.ext.dispose());
     }
+    unawaited(_shared?.close());
     super.dispose();
   }
 }

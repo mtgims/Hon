@@ -11,6 +11,9 @@ const honApi = 1;
 
 const honCapabilities = {'favorites', 'favoriteFolders', 'editFavorites', 'suggest', 'blacklist'};
 
+/// What an extension may list in `requires`: parts of the protocol added after api 1 shipped.
+const honFeatures = {'updates', 'chapterPages', 'uint8array', 'themes'};
+
 /// The engine's checks plus Hon's. Throws [ExtensionException] (`load`).
 Map<String, Object?> checkHonManifest(Map<String, Object?> m) {
   Never bad(String why) => throw ExtensionException(ExtensionException.load, 'Not a Hon extension: $why');
@@ -52,8 +55,18 @@ Map<String, Object?> checkHonManifest(Map<String, Object?> m) {
   for (final i in _list(m['images'])) {
     if (i is! Map || i['host'] is! String || i['headers'] is! Map) bad('manifest.images entries need host and headers');
   }
-  for (final c in _list(m['capabilities'])) {
-    if (!honCapabilities.contains(c)) bad('unknown capability $c');
+  // Capabilities this Hon doesn't know are left unused, so an extension can offer something new
+  // and still run on older Hon. What it can't run without goes in `requires`.
+  if (m['capabilities'] != null && (m['capabilities'] is! List || _list(m['capabilities']).any((c) => c is! String))) {
+    bad('manifest.capabilities must be a list of names');
+  }
+  if (m['requires'] != null && (m['requires'] is! List || _list(m['requires']).any((c) => c is! String))) {
+    bad('manifest.requires must be a list of names');
+  }
+  final missing = [for (final f in _list(m['requires'])) if (!honFeatures.contains(f)) f];
+  if (missing.isNotEmpty) {
+    throw ExtensionException(ExtensionException.load,
+        '${m['name']} needs a newer Hon (it uses ${missing.join(', ')}). Update Hon to use it.');
   }
   if (m['icon'] != null && iconBytes(m['icon']) == null) {
     bad('manifest.icon must be a data: link to a PNG, JPEG or WebP image of at most ${maxIconBytes ~/ 1024} KB');

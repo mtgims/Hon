@@ -346,6 +346,21 @@ Future<Checkup> checkSource(ExtensionSource s,
     st.detail = r.isEmpty ? 'none offered' : '${r.length} for "${tag.name.substring(0, 3)}"';
   });
 
+  await step('Updated titles', (st) async {
+    if (!await s.listsUpdates) throw _Skip('none');
+    final r = await s.updated(DateTime.now().subtract(const Duration(days: 7)));
+    if (r.items.isEmpty) throw Exception('the list is empty');
+    st.detail = '${r.items.length} on the first page';
+    final dates = [for (final i in r.items) ?i.updated];
+    if (dates.isEmpty) return st.warn('${st.detail}, none dated: Hon can only use the list when it ends');
+    // A title edited lately can come early with an old date; Hon allows for a few.
+    var newer = 0;
+    for (var i = 1; i < dates.length; i++) {
+      if (dates[i].isAfter(dates[i - 1].add(const Duration(days: 1)))) newer++;
+    }
+    if (newer * 4 > dates.length) return st.warn('${st.detail}, not newest first');
+  });
+
   await step('Filters', (st) async {
     final fs = s.filters.take(12).toList();
     if (fs.isEmpty) throw _Skip('none');

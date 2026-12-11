@@ -39,7 +39,7 @@ String platformName() {
 class CheckupRun extends ChangeNotifier {
   final List<ExtensionSource> sources;
   final results = <String, Checkup>{};
-  bool running = false, _stop = false;
+  bool running = false, _stop = false, _disposed = false;
   /// Images another way than [appFetch], and something to do before each source's checkup
   /// (told the seed that picks its sampled chapters).
   final Future<Uint8List> Function(ExtensionSource s, Uri u)? fetch;
@@ -54,7 +54,7 @@ class CheckupRun extends ChangeNotifier {
     for (final s in list) {
       results.remove(s.id);
     }
-    notifyListeners();
+    _changed();
     for (final s in list) {
       if (_stop) break;
       final seed = Random().nextInt(1 << 31);
@@ -62,11 +62,23 @@ class CheckupRun extends ChangeNotifier {
       final f = fetch;
       await checkSource(s, fetch: (u) => f == null ? appFetch(s, u) : f(s, u), seed: seed, cancelled: () => _stop, onChange: (c) {
         results[s.id] = c;
-        notifyListeners();
+        _changed();
       });
     }
     running = false;
-    notifyListeners();
+    _changed();
+  }
+
+  /// The screen may close while a step still waits on the site.
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _stop = true;
+    super.dispose();
   }
 
   void stop() => _stop = true;
