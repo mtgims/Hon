@@ -42,6 +42,8 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
 ### Changed
 
 - Android: swiping back no longer shrinks the page under your finger; the page goes back as it does with the back button. Settings › Appearance › Shrink the page when swiping back brings it back.
@@ -136,7 +138,8 @@ and the files it exports and imports (settings, rules, backups).
 - Every filter and blacklist is yours to write, import, export and turn off, and nearly everything else is a setting.
 - In English and Spanish (Latin America and Spain).
 
-[Unreleased]: https://github.com/mtgims/Hon/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/mtgims/Hon/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/mtgims/Hon/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/mtgims/Hon/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/mtgims/Hon/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/mtgims/Hon/compare/v1.0.0...v1.0.1
