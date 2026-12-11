@@ -1,0 +1,112 @@
+# What every change must pass before it reaches main: the analyzer, the app's whole test suite
+# (the UI audit included), the packages' tests, and the credential scan. Linux only; the
+# Windows and iOS builds and their platform tests stay in build.yml (test-builds, tags).
+#
+# main requires these four checks for pull requests. Private words (~/.config/hon/private-words)
+# are never checked here: that list doesn't leave the owner's PC, so pull requests are merged
+# locally, where the pre-push hook sees them.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its run; every push to main is checked.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FLUTTER_VERSION: 3.50.2
+
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/flutter
+            ~/.pub-cache
+          key: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-
+      - name: Flutter
+        run: |
+          [ -d "$RUNNER_TEMP/flutter" ] || git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      # flutter analyze reads packages/* too, so each needs its own dependencies first.
+      - name: Dependencies
+        run: |
+          flutter --disable-analytics && flutter pub get
+          for p in qjs extension_engine avif; do (cd "packages/$p" && dart pub get); done
+      - run: flutter analyze
+      - name: Packages
+        run: |
+          for p in qjs extension_engine avif; do (cd "packages/$p" && dart analyze --fatal-infos); done
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/flutter
+            ~/.pub-cache
+          key: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-
+      - name: Flutter
+        run: |
+          [ -d "$RUNNER_TEMP/flutter" ] || git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter --disable-analytics && flutter pub get
+      # Nothing here may reach a keyring or a desktop session.
+      - run: flutter test
+        env:
+          HON_NO_KEYRING: '1'
+          DBUS_SESSION_BUS_ADDRESS: unix:path=/nonexistent
+
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/flutter
+            ~/.pub-cache
+          key: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-
+      - name: Flutter
+        run: |
+          [ -d "$RUNNER_TEMP/flutter" ] || git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter --disable-analytics
+      - name: Script engine (QuickJS-ng)
+        working-directory: packages/qjs
+        run: dart pub get && dart test
+      - name: Extension engine
+        working-directory: packages/extension_engine
+        run: dart pub get && dart test
+      - name: AVIF decoder
+        working-directory: packages/avif
+        run: dart pub get && dart test
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Tracked files and the whole history; it never prints what it finds, only where.
+      - run: tool/check_secrets.sh

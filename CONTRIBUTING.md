@@ -31,6 +31,8 @@ Changes that go against these aren't accepted.
 
 ## Before a pull request
 
+- CI (`.github/workflows/checks.yml`) runs the analyzer, the whole test suite, the packages'
+  tests and a credential scan on every pull request; all four must pass before it is merged.
 - `flutter analyze` and `flutter test` pass, and `dart test` in `packages/extension_engine`
   and `packages/qjs` if you changed them. A fix comes with a test that fails without it.
   Tests make no live network calls, and a flaky test gets fixed at its cause, never by

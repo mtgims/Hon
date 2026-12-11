@@ -71,6 +71,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- CI checks every push to `main` and every pull request on Linux: the analyzer, the whole test suite with the UI audit, the packages' tests and a credential scan. Workflow actions are pinned by commit, and Dependabot proposes their updates.
 - Extension protocol additions, all optional: `updates({ since }, cursor)`, `moreChapters` with `chapters({ id, cursor })`, `manifest.requires`, typed arrays (`Uint8Array`, `ArrayBuffer`) between scripts and the host with the `'uint8array'` output, and themes (`themes/<id>.js` with `<id>.sites.json` in a repo; `repo build` writes both forms). Unknown capability names are now ignored instead of refused. See docs/EXTENSIONS.md.
 - All extensions share one network engine (Cronet on Android) on its own isolate instead of starting one each.
 - `extensions.json` records each extension's and theme's repo keys (`keys`); older Hon ignores them. Extensions installed before take their repo's pinned keys on start while that repo is still added. `RepoClient.fetch` reports which key signed the index (`Repo.signer`).

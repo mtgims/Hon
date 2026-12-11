@@ -1,0 +1,11 @@
+# Proposes updates to the actions the workflows pin by commit. App packages are updated by hand
+# (CLAUDE.md, CONTRIBUTING: each new version gets a look at what it pulls in).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ['*']
