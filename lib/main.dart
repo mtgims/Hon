@@ -348,10 +348,17 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
       onHide: () => app.flush(),
       onExitRequested: () async {
         await app.flush();
+        // Once: the banner says what couldn't be saved, and quitting again quits.
+        if (app.unsaved && !_quitHeld) {
+          _quitHeld = true;
+          return AppExitResponse.cancel;
+        }
         return AppExitResponse.exit;
       },
     );
   }
+
+  bool _quitHeld = false;
 
   void _openLink(String link) {
     final c = _navigator.currentContext;

@@ -181,6 +181,6 @@ void main() {
     final s = Shelf(JsonFile(path));
     await s.load();
     expect(s.entries, isEmpty);
-    expect(File('$path.corrupt').existsSync(), isTrue);
+    expect(File(s.file!.recovered!.keptAs).lengthSync(), greaterThan(1 << 20));
   });
 }

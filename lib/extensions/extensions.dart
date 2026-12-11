@@ -283,9 +283,11 @@ class Extensions extends ChangeNotifier {
     return (await honx.exists() ? honx : _file(id, packed: false)).readAsBytes();
   }
 
+  static Map _object(Object? j) => j is Map ? j : throw const FormatException('Not an object');
+
   Future<void> load() async {
-    final j = await file.read();
-    if (j is Map) {
+    final j = await file.readAs(_object);
+    if (j != null) {
       for (final r in (j['repos'] as List?) ?? const []) {
         if (r is Map) repos.add(TrustedRepo.fromJson(r));
       }

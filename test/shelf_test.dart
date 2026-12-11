@@ -115,13 +115,15 @@ void main() {
     expect(t['site:1']!.gallery.chapters.map((c) => c.id), ['a', 'b']);
   });
 
-  test('an unreadable file is kept aside and the library starts empty', () async {
+  test('an unreadable file is kept aside and, with no copy, the library starts empty and says so', () async {
     final path = p.join(dir.path, 'library.json');
     await File(path).writeAsString('{not json');
     final s = Shelf(JsonFile(path));
     await s.load();
     expect(s.entries, isEmpty);
-    expect(File('$path.corrupt').existsSync(), isTrue);
+    final kept = s.file!.recovered!.keptAs;
+    expect(File(kept).readAsStringSync(), '{not json');
+    expect(s.file!.recovered!.copyFrom, isNull);
   });
 
   test('a chapter adds its series, once', () {

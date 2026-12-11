@@ -57,6 +57,9 @@ and the files it exports and imports (settings, rules, backups).
 ### Fixed
 
 - Closing an extension's checkup while a step still waits on the site no longer leaves an error behind.
+- When Hon can't save your library, history, settings, download list or extensions (a full disk, a read-only folder), it says so above every page with Retry, keeps what you did, and tries again by itself. On Linux and Windows, quitting with something unsaved asks once more.
+- A damaged file no longer means starting over: Hon keeps it as `<name>.damaged-<date>`, opens the copy it took at the last start, and tells you. A history or download list Hon couldn't make sense of no longer keeps it from starting, and settings it couldn't read are no longer replaced by the defaults.
+- A file Hon isn't allowed to open is left as it is instead of being saved over.
 - iOS style: the red button of a confirmation that deletes something (Clear history, Delete every rule and others) is a deeper red, so its white label is easier to read.
 
 ### Security

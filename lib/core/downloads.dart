@@ -50,17 +50,17 @@ class Downloads extends ChangeNotifier with Generation {
   Directory _work(String key) => Directory(p.join(workRoot!, sha1.convert(utf8.encode(key)).toString()));
   bool paused = false;
 
+  static List<(Gallery, Object?)> _parse(Object? j) => j is List
+      ? [for (final t in j) (Gallery.fromJson((t['gallery'] as Map).cast<String, dynamic>()), t['status'])]
+      : throw const FormatException('Not a list');
+
   Future<void> load() async {
-    final j = await file?.read();
-    if (j is! List) return;
-    for (final t in j) {
-      final g = Gallery.fromJson((t['gallery'] as Map).cast<String, dynamic>());
-      final failed = t['status'] == 'failed';
+    for (final (g, status) in await file?.readAs(_parse) ?? const <(Gallery, Object?)>[]) {
       tasks.add(DlTask(
           g,
-          failed
+          status == 'failed'
               ? DlStatus.failed
-              : settings.b('dl.autoResume') && t['status'] != 'paused'
+              : settings.b('dl.autoResume') && status != 'paused'
                   ? DlStatus.queued
                   : DlStatus.paused));
     }

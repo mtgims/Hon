@@ -19,6 +19,7 @@ import 'net.dart';
 import 'secrets.dart';
 import 'settings.dart';
 import 'shelf.dart';
+import 'l10n.dart' show tr;
 import 'store.dart';
 import 'telemetry.dart';
 import 'updates.dart';
@@ -68,7 +69,7 @@ class History extends ChangeNotifier with Generation {
 
   static Map<String, HistoryEntry> _parse(Object? j) {
     final entries = <String, HistoryEntry>{};
-    if (j is! List) return entries;
+    if (j is! List) throw const FormatException('Not a list');
     // Chapters are saved without their series' details, which one entry of the series carries.
     final series = <String, Gallery>{};
     for (final e in j) {
@@ -631,11 +632,32 @@ class App {
   Future<int?> checkUpdates({ShelfCategory? only}) =>
       shelf.checkUpdates(sources, downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only);
 
+  /// The files Hon keeps its state in, each with what it holds in the user's words.
+  List<(String, JsonFile)> get stores => [
+        if (settings.store case final f?) (tr('your settings'), f),
+        if (shelf.file case final f?) (tr('your library'), f),
+        (tr('your history'), history.file),
+        if (downloads.file case final f?) (tr('your download list'), f),
+        (tr('your extensions'), extensions.file),
+      ];
+
+  /// Each file on its own, so one that fails doesn't keep the rest from being saved. What failed
+  /// stays in its [JsonFile.error] and is tried again.
   Future<void> flush() async {
-    await settings.flush();
-    await history.file.flush();
-    await shelf.file?.flush();
-    await downloads.file?.flush();
-    await extensions.flush();
+    try {
+      await extensions.flush();
+    } on FileSystemException {
+      // In extensions.file.error.
+    }
+    for (final (_, f) in stores) {
+      try {
+        await f.flush();
+      } on FileSystemException {
+        // In f.error.
+      }
+    }
   }
+
+  /// Something the user changed that no file holds yet.
+  bool get unsaved => stores.any((s) => s.$2.unsaved);
 }

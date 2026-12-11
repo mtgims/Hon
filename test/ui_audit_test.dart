@@ -599,6 +599,17 @@ Future<void> tour(Audit a) async {
   await a.check('A confirmation that deletes');
   await a.close();
 
+  // Hon's own files: one that can't be saved, one opened from its copy, one that can't be read.
+  app.shelf.file!.show(error: tr('the disk is full'));
+  app.history.file.show(recovered: (copyFrom: DateTime.now().subtract(const Duration(hours: 2)), keptAs: 'history.json.damaged'));
+  app.settings.store!.show(unreadable: tr("Hon isn't allowed to read it"));
+  await settle(t, 2);
+  await a.check('Files that could not be saved or read');
+  for (final (_, f) in app.stores) {
+    f.show();
+  }
+  await settle(t);
+
   nav.go('library');
   await settle(t);
   // Over everything, as openReader does.

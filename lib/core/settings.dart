@@ -321,15 +321,19 @@ class Settings extends ChangeNotifier with Generation {
   /// Where settings.json lives; null in memory.
   File? get file => _file?.file;
 
+  JsonFile? get store => _file;
+
   Future<void> load() async {
-    final j = await _file?.read();
-    if (j is Map<String, dynamic>) _v = j;
+    final j = await _file?.readAs(_object);
+    if (j != null) _v = j;
     // Older versions stored values even when they were the default.
     _v.removeWhere((k, v) => _byKey[k] != null && v == _byKey[k]!.def);
     _cacheRules = null;
   }
 
   Future<void> flush() async => _file?.flush();
+
+  static Map<String, dynamic> _object(Object? j) => j is Map<String, dynamic> ? j : throw const FormatException('Not an object');
 
   dynamic raw(String k) => _v[k];
   // The browser drawn for this install is its default: no reset arrow, and a reset goes back to it.

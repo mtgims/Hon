@@ -22,6 +22,7 @@ import 'history_screen.dart';
 import 'lists.dart';
 import 'new_chapters_screen.dart';
 import 'search_screen.dart';
+import 'save_banner.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
@@ -249,7 +250,9 @@ class _ShellState extends State<Shell> {
         _ => MediaQuery.sizeOf(c).width < 900,
       };
 
-  Widget _body() => IndexedStack(
+  Widget _body() => SaveBanner(child: _sectionsStack());
+
+  Widget _sectionsStack() => IndexedStack(
         index: sections.keys.toList().indexOf(nav.current),
         children: [
           for (final e in sections.entries)

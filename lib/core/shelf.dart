@@ -192,8 +192,9 @@ class Shelf extends ChangeNotifier with Generation {
   final _fromFile = Expando<bool>();
 
   // The titles are made on another isolate for a big library.
-  static (Object?, List<ShelfEntry>) _parse(Object? j) =>
-      (j, [for (final e in j is Map && j['entries'] is List ? j['entries'] as List : const []) ?ShelfEntry.fromJson(e)]);
+  static (Object?, List<ShelfEntry>) _parse(Object? j) => j is Map
+      ? (j, [for (final e in j['entries'] is List ? j['entries'] as List : const []) ?ShelfEntry.fromJson(e)])
+      : throw const FormatException('Not an object');
 
   void _read(Object? j, [List<ShelfEntry>? parsed]) {
     if (j is! Map) return;
