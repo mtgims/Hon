@@ -42,6 +42,16 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+### Changed
+
+- Android: swiping back no longer shrinks the page under your finger; the page goes back as it does with the back button. Settings › Appearance › Shrink the page when swiping back brings it back.
+- Hon asks before downloading a new version too, not only before installing it; "Install automatically" is still a choice in Settings › Hon updates, and "Only tell me" is now the same as asking.
+- Settings › Hon updates: the download button and its progress bar sit beside the version, above what's new, instead of under the changes.
+- Extensions: the repos come first, above the installed extensions.
+- What's new after an update: its buttons (Don't show again, View more, Close) stay in one row on phones.
+- Search on phones: the site, Filters, List and Sort pills keep the same space under the search field at any text size (with larger text they nearly touched it), and are easier to tap.
+- Chips, tags and choices are spaced like the other buttons, a little further apart.
+
 ### Fixed
 
 - Swiping between library categories no longer stutters: the next category is ready before your finger moves, and it takes over only once it has slid in. With 1000 titles, a swipe used to freeze for up to a fifth of a second.

@@ -142,7 +142,7 @@ class _TabbedState extends State<_Tabbed> {
               ? null
               : Align(
                   alignment: Alignment.centerLeft,
-                  child: Wrap(spacing: 6, runSpacing: 6, children: [
+                  child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
                     for (final i in order)
                       ChoiceChip(
                           label: Text(i == sourcesTab ? tr('Sources') : tabs[i].name), selected: i == shown, onSelected: (_) => at.value = i),
@@ -418,7 +418,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 for (final f in folders)
                   MenuAct(f.name, () => setState(() => folder = f.id), checked: f.id == folder, hint: f.count > 0 ? '${f.count}' : ''),
               ];
-          final tools = Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          final tools = Wrap(spacing: Gaps.wide, runSpacing: Gaps.min, crossAxisAlignment: WrapCrossAlignment.center, children: [
             if (!one) SizedBox(
               width: isDesktop(context) ? null : double.infinity,
               child: AppSegments(

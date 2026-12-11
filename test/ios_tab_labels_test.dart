@@ -1,5 +1,4 @@
-// The owner's phone (375 dp wide, text at 1.25×) cut "Downloads" off in the iOS tab bar: opened
-// from More, it took More's slot, sized for "More", and every slot got an equal share.
+// A page opened from More takes More's slot in the iOS tab bar, which was sized for "More".
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';

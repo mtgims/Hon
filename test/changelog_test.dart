@@ -234,9 +234,9 @@ Some paragraph.
       await t.pumpWidget(const SizedBox());
     });
 
-    testWidgets('Full changelog opens Settings › About with every release', (t) async {
+    testWidgets('View more opens Settings › About with every release', (t) async {
       await start(t, seen: '1.0.0');
-      await t.tap(find.text('Full changelog'));
+      await t.tap(find.text('View more'));
       await t.pump();
       await t.pump();
       expect(settingsCategory.value, 'About');

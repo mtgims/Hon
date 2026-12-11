@@ -1339,7 +1339,7 @@ class _PageImageState extends State<_PageImage> {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Text(tr('Page {page}: {error}', {'page': widget.label, 'error': e}), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
               const SizedBox(height: 8),
-              Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, children: [
+              Wrap(alignment: WrapAlignment.center, spacing: Gaps.min, runSpacing: Gaps.min, children: [
                 if (e is SourceException && e.code == 'notFound')
                   for (final s in widget.elsewhere)
                     FilledButton(onPressed: () => widget.onElsewhere(s), child: Text(tr('Open in {site}', {'site': s.name}))),

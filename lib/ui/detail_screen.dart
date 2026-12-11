@@ -226,7 +226,7 @@ class _DetailScreenState extends State<DetailScreen> {
           if (ios)
             Text(facts.join('  ·  '), style: text.bodyMedium?.copyWith(color: p.muted))
           else
-            Wrap(spacing: 6, runSpacing: 6, children: [
+            Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
               for (final f in facts)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -605,7 +605,7 @@ class _DetailScreenState extends State<DetailScreen> {
         WidthBuilder(builder: (context, width) {
           final spare = width.isFinite ? max(0.0, width - padding.horizontal - maxWidth) : 0.0;
           // Room to scroll the end out from under the floating buttons and the bar. Fixed rather than
-          // following the fold: a 12k-chapter list relaid out every frame lagged.
+          // following the fold, which would lay a long list out again every frame.
           final room = max(BarRoom.of(context), MediaQueryData.fromView(View.of(context)).viewPadding.bottom / uiScale);
           final under = floating ? _barHeight + room : BarRoom.of(context);
           return CustomScrollView(controller: controller, physics: physics, slivers: [
@@ -661,7 +661,7 @@ class _DetailScreenState extends State<DetailScreen> {
               : _selecting(info([
                   Center(child: ConstrainedBox(constraints: const BoxConstraints(maxHeight: 340), child: coverImg)),
                   const SizedBox(height: 16),
-                  Wrap(spacing: 8, runSpacing: 8, children: buttons),
+                  Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: buttons),
                   const SizedBox(height: 16),
                 ], padding: const EdgeInsets.all(16))),
         ),

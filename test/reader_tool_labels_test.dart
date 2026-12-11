@@ -1,5 +1,3 @@
-// Android style reader on the owner's phone (text at 1.25×): the tools' labels ran into each
-// other ("Left to right" / "Whole page").
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

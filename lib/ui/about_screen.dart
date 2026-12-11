@@ -231,21 +231,27 @@ class WhatsNewDialog extends StatelessWidget {
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () {
-            app.settings.set('about.whatsNew', false);
-            Navigator.pop(context);
-          },
-          child: Text(tr("Don't show again")),
-        ),
-        TextButton(
-          onPressed: () {
-            Navigator.pop(context);
-            openSettings('About');
-          },
-          child: Text(tr('Full changelog')),
-        ),
-        FilledButton(onPressed: () => Navigator.pop(context), child: const Text('OK')),
+        // One row even when narrow; a long label wraps instead of stacking the buttons.
+        Row(spacing: 8, children: [
+          for (final (label, filled, onPressed) in [
+            (tr("Don't show again"), false, () {
+              app.settings.set('about.whatsNew', false);
+              Navigator.pop(context);
+            }),
+            (tr('View more'), false, () {
+              Navigator.pop(context);
+              openSettings('About');
+            }),
+            (tr('Close'), true, () => Navigator.pop(context)),
+          ])
+            Expanded(
+              child: (filled ? FilledButton.new : TextButton.new)(
+                onPressed: onPressed,
+                style: ButtonStyle(padding: WidgetStatePropertyAll(const EdgeInsets.symmetric(horizontal: 8, vertical: 8))),
+                child: Text(label, textAlign: TextAlign.center),
+              ),
+            ),
+        ]),
       ],
     );
   }

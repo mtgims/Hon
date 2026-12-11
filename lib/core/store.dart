@@ -40,7 +40,7 @@ class JsonFile {
   }
 
   /// A write waits for this first: the work that makes encoding the file cheap (a warm-up after
-  /// start). Saving before it was done froze a PC for 895 ms with a big library.
+  /// start), or a big file would be encoded on the UI thread.
   Future<void>? waitFor;
 
   void schedule(Object? Function() data) {
@@ -97,7 +97,7 @@ class RawJson {
   const RawJson(this.text) : parts = null;
 
   /// Joined and encoded on an isolate. Strings reach it without a copy, so the UI thread only
-  /// lists them: joining a big library there cost 40 ms per save on a phone.
+  /// lists them.
   const RawJson.parts(List<String> this.parts) : text = '';
 }
 

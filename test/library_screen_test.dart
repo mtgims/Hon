@@ -96,8 +96,7 @@ void main() {
     });
   }
 
-  // Seen on the phones: scrolled while selecting, the cards were drawn over the selection bar
-  // (the list draws past its top so the category tabs can stay put during a swipe).
+  // The list draws past its top so the category tabs can stay put during a swipe.
   for (final style in ['ios', 'material']) {
     testWidgets('scrolled while selecting, the selection bar stays on top of the cards ($style)', (t) async {
       await start(t, style: style);

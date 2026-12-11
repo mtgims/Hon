@@ -90,6 +90,10 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> {
+  /// The search field's row, measured: the bar grows with the text size so the room under the
+  /// field stays the same.
+  double _fieldRow = 48;
+  static const _aboveField = 10.0, _belowField = 4.0;
   late FeedTab tab = widget.initial ?? newSearch('');
   late final text = TextEditingController(text: tab.query.text);
   final focus = FocusNode();
@@ -262,7 +266,7 @@ class _SearchScreenState extends State<SearchScreen> {
           BarAction(Icons.tune, tr('Filters'), every ? null : panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
         ],
         toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Wrap(spacing: Gaps.wide, runSpacing: Gaps.min, crossAxisAlignment: WrapCrossAlignment.center, children: [
             SearchBox(tr('Keywords, gallery code or link'),
                 controller: text, focus: focus, width: 460, onSubmitted: (_) => _go(),
                 suffix: IconButton(tooltip: tr('Clear search'), icon: const Icon(Icons.close, size: 16), onPressed: _clear)),
@@ -278,7 +282,7 @@ class _SearchScreenState extends State<SearchScreen> {
           if (q.include.isNotEmpty || q.exclude.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 10),
-              child: Wrap(spacing: 6, runSpacing: 6, children: [
+              child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
                 for (final (list, sign) in [(q.include, '+'), (q.exclude, '−')])
                   for (final t in [...list])
                     InputChip(
@@ -336,12 +340,18 @@ class _SearchScreenState extends State<SearchScreen> {
 
     final sorts = src?.sorts ?? const {}, feeds = src?.feeds ?? const {};
     final n = _filterCount;
+    // The pills' touch reaches past them, so the visible gaps come out at Gaps.min.
+    final reach = PillButton.reach(context), pillsAbove = Gaps.min - _belowField - reach, pillsBelow = Gaps.min - reach;
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
         titleSpacing: 0,
-        toolbarHeight: 62,
-        title: Row(children: [
+        toolbarHeight: _fieldRow + _aboveField + _belowField,
+        title: Padding(
+          padding: const EdgeInsets.only(top: _aboveField, bottom: _belowField),
+          child: Measured((h) {
+            if (h != _fieldRow) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _fieldRow = h) : null);
+          }, Row(children: [
           if (!hasPageBelow(context))
             const SizedBox(width: 16)
           else if (iosStyle(context))
@@ -390,12 +400,16 @@ class _SearchScreenState extends State<SearchScreen> {
                 ]),
           ]),
           SizedBox(width: iosStyle(context) ? Glass.margin : 4),
-        ]),
+        ])),
+        ),
       ),
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SizedBox(
-          height: 48,
-          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), children: [
+          height: pillsAbove + 40 + 2 * reach + pillsBelow,
+          child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.fromLTRB(16, pillsAbove, 16, pillsBelow),
+              children: [
             for (final w in [
               MenuButton(Icons.public, tr('Site'), label: _siteName, pill: true, () => _sites((id) => pick(() => tab.source = lastSource = id))),
               if (tab.source != allSources) PillButton(Icons.tune, n == 0 ? tr('Filters') : '${tr('Filters')}  $n', _filters, on: n > 0, menu: false),
@@ -690,7 +704,7 @@ class _QueryFormState extends State<QueryForm> {
   @override
   Widget build(BuildContext context) {
     final feeds = src?.feeds ?? const {}, sorts = src?.sorts ?? const {};
-    Widget choices(Map<String, String> m, String v, void Function(String) set) => Wrap(spacing: 6, runSpacing: 6, children: [
+    Widget choices(Map<String, String> m, String v, void Function(String) set) => Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
           for (final (i, e) in m.entries.indexed)
             ChoiceChip(label: Text(e.value), selected: e.key == v || (i == 0 && !m.containsKey(v)), onSelected: (_) => _set(() => set(e.key))),
         ]);
@@ -759,7 +773,7 @@ class _QueryFormState extends State<QueryForm> {
         return [
           _label(f.label),
           ...help,
-          Wrap(spacing: 6, runSpacing: 6, children: [
+          Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
             for (final o in f.options) ChoiceChip(label: Text(o.label), selected: o.value == v, onSelected: (_) => set(o.value)),
           ]),
         ];
@@ -774,7 +788,7 @@ class _QueryFormState extends State<QueryForm> {
             ],
           ]),
           ...help,
-          Wrap(spacing: 6, runSpacing: 6, children: [
+          Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
             for (final o in f.options)
               FilterChip(
                 label: Text(o.label),
@@ -868,7 +882,7 @@ class _TagListFieldState extends State<TagListField> {
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: TextFieldTapRegion(
-                child: Wrap(spacing: 6, runSpacing: 6, children: [
+                child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
                   for (final f in found)
                     ActionChip(label: Text(f.count > 0 ? '${f.tag.key}  ${f.count}' : f.tag.key), onPressed: () => _add(f.tag.key)),
                 ]),
@@ -876,7 +890,7 @@ class _TagListFieldState extends State<TagListField> {
             ),
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Wrap(spacing: 6, runSpacing: 6, children: [
+            child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
               for (final t in [...widget.tags])
                 InputChip(label: Text(t), onDeleted: () {
                 setState(() => widget.tags.remove(t));

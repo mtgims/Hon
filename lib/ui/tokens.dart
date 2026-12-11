@@ -67,6 +67,16 @@ abstract final class Glass {
 
 /// How long things move. Every animation goes through [of], so turning animations off
 /// (Settings › Appearance) stops all of them.
+/// Space between things.
+abstract final class Gaps {
+  /// The least between filled controls side by side or stacked (fields, pills, buttons) that
+  /// don't touch as one group.
+  static const min = 8.0;
+
+  /// Between different tools in one toolbar (a segmented choice, a search box, a menu).
+  static const wide = 12.0;
+}
+
 abstract final class Motion {
   /// Small things: a press, a chip, a badge.
   static const fast = Duration(milliseconds: 150);

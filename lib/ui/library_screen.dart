@@ -55,7 +55,7 @@ List<LibraryTitle> titlesFor(ShelfCategory c) =>
     c.id == Shelf.savedId ? savedTitles(app.shelf, app.library) : libraryTitles(app.shelf, app.library);
 
 /// The unread count is worked out when a card shows it, unless the category filters or sorts by
-/// it: counting a big library's every title froze its first open.
+/// it.
 extension type const LibraryRow(LibraryTitle title) {
   int? get unread => _unreadOf(title);
 }
@@ -187,8 +187,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     super.dispose();
   }
 
-  // The same card widget while nothing it shows changed, so Flutter skips it: each key typed in
-  // search rebuilt every card still listed (12–15 ms on a mid-range phone).
+  // The same card widget while nothing it shows changed, so Flutter skips it when typing in search.
   final _cards = Expando<(Object, GalleryCard)>();
   GalleryCard _card(LibraryRow r, bool saved) {
     final t = r.title, stamp = (app.settings.generation, app.library.generation, r.unread, saved, t.item);
@@ -318,7 +317,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           if (swipes) _warmNeighbours();
           final chips = !desk || !showTabs
               ? null
-              : Wrap(spacing: 6, runSpacing: 6, children: [
+              : Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
                   for (final t in tabs)
                     Builder(
                       builder: (b) => MergeSemantics(

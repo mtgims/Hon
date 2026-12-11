@@ -8,7 +8,7 @@ import 'urlsession.dart';
 import 'package:http/http.dart' as http;
 
 /// Android's Cronet, Chrome's network code, for HTTPS. Sites behind Cloudflare turn away
-/// Dart's own client more often (BaeToon's images, 2026-12) and let Chrome's through. Built
+/// Dart's own client more often and let Chrome's through. Built
 /// embedded (`--dart-define=cronetHttpNoPlay=true`), so it doesn't need Google Play services.
 ///
 /// A top-level function, so each extension's isolate makes its own.
@@ -51,8 +51,8 @@ class CronetTransport implements Transport {
     return RegExp(r'net::(ERR_[A-Z_]+)').firstMatch(s)?.group(1) ?? s;
   }
 
-  /// The last one shuts the engine down. Its threads outlive the isolate otherwise: each
-  /// extension that went idle and started again left one, 339 on the owner's phone (2026-12-10).
+  /// The last one shuts the engine down: its threads outlive the isolate otherwise, one more
+  /// each time an extension goes idle and starts again.
   @override
   void close() {
     if (_closed) return;

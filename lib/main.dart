@@ -163,9 +163,13 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
     dividerTheme: DividerThemeData(color: c.outlineVariant, thickness: 1, space: 1),
     pageTransitionsTheme: PageTransitionsTheme(builders: {
       for (final p in TargetPlatform.values)
-        p: PopupAwareTransitions(s.b('theme.animations') && !desktop
-            ? const PageTransitionsTheme().builders[p] ?? const ZoomPageTransitionsBuilder()
-            : const _NoTransition()),
+        p: PopupAwareTransitions(!s.b('theme.animations') || desktop
+            ? const _NoTransition()
+            // Android's predictive back shrinks the page under the finger; without it, the same
+            // transition it falls back to when not swiping.
+            : p == TargetPlatform.android && !s.b('theme.predictiveBack')
+                ? const FadeForwardsPageTransitionsBuilder()
+                : const PageTransitionsTheme().builders[p] ?? const ZoomPageTransitionsBuilder()),
     }),
     appBarTheme: desktop
         ? null

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds "Hon Test" (io.reader.hon.test) for arm64 and installs it on a phone beside the
-# owner's Hon. Its own data, never updates itself, so the owner's Hon and library are never
+# installed Hon. Its own data, never updates itself, so Hon and its library are never
 # touched. Signed like releases when ~/.config/hon/key.properties is there.
 #   tool/test_apk.sh [-s SERIAL] [--no-install] [--dart-define=…]   e.g. --dart-define=HON_FRAMES=true
 # Output: dist/test/hon-test-<commit>.apk
@@ -30,7 +30,7 @@ HON_TEST_APP=true flutter build apk --release --split-per-abi --target-platform 
 apk=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
 pkg=$("$aapt2" dump packagename "$apk")
-# Never install anything else: the real package over the owner's could wipe their Hon.
+# Never install anything else: the real package over an installed Hon could wipe its data.
 [ "$pkg" = io.reader.hon.test ] || { echo "Built $pkg, not io.reader.hon.test; not installing" >&2; exit 1; }
 mkdir -p dist/test
 out=dist/test/hon-test-$(git rev-parse --short HEAD).apk

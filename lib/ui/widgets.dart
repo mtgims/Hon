@@ -297,7 +297,7 @@ Future<int?> pickColor(BuildContext context, int initial) {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               Container(height: 48, decoration: BoxDecoration(color: hsv.toColor(), borderRadius: BorderRadius.circular(Radii.sm))),
               const SizedBox(height: 12),
-              Wrap(spacing: 6, runSpacing: 6, children: [
+              Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
                 for (final s in _swatches)
                   InkWell(
                     onTap: () => set(() {

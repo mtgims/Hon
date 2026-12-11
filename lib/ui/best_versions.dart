@@ -258,8 +258,8 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
     if (l != null && l.apart.length == apart.length && l.apart.containsAll(apart) && l.results.length == results.length && results.entries.every((e) => same(l.results[e.key], e.value))) {
       return l.groups;
     }
-    // A hundred sources answer within seconds, and grouping them took 50 ms a time on a phone:
-    // once it's slow, it waits ten times as long as it took, the last answers included.
+    // Many sources answer within seconds and grouping is slow with many: once it's slow, it
+    // waits ten times as long as it took, the last answers included.
     final wait = _took < const Duration(milliseconds: 8) ? Duration.zero : _took * 10;
     final since = DateTime.now().difference(_grouped);
     if (l != null && since < wait) {

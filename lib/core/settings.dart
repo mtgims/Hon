@@ -76,6 +76,7 @@ const options = <Opt>[
   Opt('side.categories', 'Appearance', 'Show library categories in the sidebar', SType.toggle, true, ui: 'desktop'),
   Opt('side.badges', 'Appearance', 'Show counts in the sidebar', SType.toggle, true),
   Opt('theme.animations', 'Appearance', 'Animations', SType.toggle, true),
+  Opt('theme.predictiveBack', 'Appearance', 'Shrink the page when swiping back', SType.toggle, false, ui: 'touch'),
   Opt('ui.haptics', 'Appearance', 'Vibrate on long-press', SType.toggle, true, ui: 'touch'),
   Opt('ui.hideBars', 'Appearance', 'Hide bars while scrolling', SType.toggle, true, ui: 'touch'),
   Opt('ui.fabFold', 'Appearance', 'Fold button labels while scrolling', SType.toggle, true, ui: 'touch'),
@@ -257,10 +258,9 @@ const options = <Opt>[
   Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, min: 0, max: 4000, divisions: 40,
       help: '0: off'),
   Opt('priv.history', 'Privacy', 'Keep reading history', SType.toggle, true),
-  Opt('update.mode', 'Hon updates', 'New versions', SType.choice, 'auto', choices: {
+  Opt('update.mode', 'Hon updates', 'New versions', SType.choice, 'ask', choices: {
+    'ask': 'Ask before downloading and installing',
     'auto': 'Install automatically',
-    'ask': 'Ask before installing',
-    'notify': 'Only tell me',
     'off': "Don't check",
   }),
   Opt('update.every', 'Hon updates', 'Look for new versions', SType.choice, '24',

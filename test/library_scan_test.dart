@@ -29,8 +29,6 @@ Future<void> saveChapter(String home, Gallery g, Chapter c) async {
 }
 
 void main() {
-  // On the owner's phone a library of 300 downloaded series took 68 s to scan, and every
-  // finished download scans again.
   test('a scan keeps what did not change and reads again only what did', () async {
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.delete(recursive: true));

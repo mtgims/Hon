@@ -73,7 +73,7 @@ class SeriesSource extends Source {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
-/// Answers like the real sites gave (2026-12-10): search results with only a main title, series
+/// Answers like the real sites give: search results with only a main title, series
 /// pages with an alternative one. A search finds a title by either, as the sites do.
 class SiteLike extends Source {
   final String _id, _name;

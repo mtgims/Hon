@@ -67,9 +67,39 @@ void main() {
 
   // Swiping back from a series opened in Search showed a back arrow in Search's bar behind it,
   // as if Search itself could go back.
+  testWidgets('a back swipe leaves the page in place unless the shrinking page is turned on', (t) async {
+    await start(t, size: const Size(412, 915));
+    app.settings.set('theme.animations', true);
+    app.sources['ch'] = ChapterSource();
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    app.settings.nav = [...app.settings.nav, 'search'];
+    await t.pump();
+    nav.go('search');
+    await t.pumpAndSettle();
+    nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(ChapterSource.series)));
+    await t.pumpAndSettle();
+    final page = t.getRect(find.byType(DetailScreen));
+    Future<void> gesture(String method, [Object? args]) => t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/backgesture', const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)), (_) {});
+    await gesture('startBackGesture', {'touchOffset': [10.0, 400.0], 'progress': 0.0, 'swipeEdge': 0});
+    await t.pump();
+    for (var i = 1; i <= 5; i++) {
+      await gesture('updateBackGestureProgress', {'touchOffset': [10.0 + i * 40, 400.0], 'progress': i / 10, 'swipeEdge': 0});
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    expect(t.getRect(find.byType(DetailScreen)), page, reason: 'the page shrank under the swipe');
+    expect(find.byType(SearchScreen), findsNothing);
+    await gesture('commitBackGesture');
+    await t.pumpAndSettle();
+    expect(find.byType(DetailScreen), findsNothing, reason: 'the swipe still goes back');
+    expect(find.byType(SearchScreen), findsOneWidget);
+  });
+
   testWidgets("back from a series leaves no back arrow in Search's bar", (t) async {
     await start(t, size: const Size(412, 915));
     app.settings.set('theme.animations', true);
+    app.settings.set('theme.predictiveBack', true);
     app.sources['ch'] = ChapterSource();
     await t.pumpWidget(const ReaderApp());
     await t.pump();

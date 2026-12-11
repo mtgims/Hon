@@ -59,7 +59,7 @@ class _RuleEditorState extends State<RuleEditor> {
               // Side by side when both fit, else as wide as the fields below.
               final w = box.maxWidth < 412 ? box.maxWidth : 200.0;
               // Not DropdownMenu: this one's list is a route, so Back closes the list rather than the editor.
-              return Wrap(spacing: 12, runSpacing: 12, children: [
+              return Wrap(spacing: Gaps.wide, runSpacing: Gaps.wide, children: [
                 SizedBox(
                   width: w,
                   child: DropdownButtonFormField<BlField>(
@@ -100,7 +100,7 @@ class _RuleEditorState extends State<RuleEditor> {
               onChanged: (v) => setState(() => r.pattern = v),
             ),
             const SizedBox(height: 12),
-            Wrap(spacing: 6, runSpacing: 6, children: [
+            Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
               for (final a in BlAction.values)
                 ChoiceChip(
                   avatar: Icon(_actionIcons[a], size: 16),
@@ -113,7 +113,7 @@ class _RuleEditorState extends State<RuleEditor> {
               const SizedBox(height: 12),
               Text(tr('Only on (none selected = everywhere)')),
               const SizedBox(height: 6),
-              Wrap(spacing: 6, children: [
+              Wrap(spacing: Gaps.min, children: [
                 for (final id in {...app.sources.keys, ...r.sources})
                   FilterChip(
                     label: Text(app.sources[id]?.name ?? id),
@@ -340,7 +340,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                     if (rules.length > 8)
                       Padding(padding: const EdgeInsets.only(top: 8), child: SearchBox(tr('Filter rules'), onChanged: (v) => setState(() => filter = v))),
                   ])
-                : Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                : Wrap(spacing: Gaps.min, runSpacing: Gaps.min, crossAxisAlignment: WrapCrossAlignment.center, children: [
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 360),
                 child: TextField(

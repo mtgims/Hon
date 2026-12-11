@@ -32,9 +32,6 @@ Future<({int builds, Map<String, int> layouts})> measure(WidgetTester t, Future<
 }
 
 void main() {
-  // Measured on the owner's phone: a swipe's frames took 7–13 ms (budget 8.3 at 120 Hz) while the
-  // tabs following the finger relaid the whole page, and the settle after it rebuilt every widget
-  // for 200 ms as the theme animated (saving the category changed a setting).
   testWidgets('a category swipe moves the lists without laying out or rebuilding the page', (t) async {
     await l.start(t);
     app.settings.set('theme.animations', true);
@@ -74,9 +71,6 @@ void main() {
     expect(app.settings.libraryTab, fmc.id);
   });
 
-  // 300 series of 150 chapters: each swipe sorted and counted the unread chapters of the
-  // category coming in twice and of the one going out once, in the frames the swipe began and
-  // ended, and saving the category rebuilt the app.
   testWidgets('a swipe finds both categories ready, and reading counts only its own series again', (t) async {
     await l.start(t);
     app.settings.set('theme.animations', true);
@@ -108,8 +102,6 @@ void main() {
     await t.pumpAndSettle();
   });
 
-  // On the A53 the library's first open counted every title twice (96 ms each): What's new noted
-  // the version just after the first frame, and any setting made every count stale.
   testWidgets('only chapter filter settings count unread chapters again', (t) async {
     await l.start(t);
     for (var i = 0; i < 20; i++) {
@@ -126,8 +118,6 @@ void main() {
     expect(unreadCounted, greaterThan(unread));
   });
 
-  // On the A53 the first open of a 1000-title library froze for 112 ms counting every title's
-  // unread chapters, when a screenful of cards shows them.
   testWidgets('the library counts unread chapters only for the titles it shows, unless it sorts or filters by them', (t) async {
     await l.start(t);
     for (var i = 0; i < 200; i++) {
@@ -144,8 +134,6 @@ void main() {
     expect(unreadCounted, greaterThanOrEqualTo(200));
   });
 
-  // On the phone each key typed in the library's search took 11–15 ms to build: the two
-  // categories kept ready beside it were built again with it.
   testWidgets('typing in search builds only the shown category; the others wait until it is still', (t) async {
     await l.start(t);
     final fmc = app.shelf.addCategory('FMC'), manhwa = app.shelf.addCategory('Manhwa');
@@ -177,7 +165,6 @@ void main() {
     expect(grids(), findsNWidgets(ready));
   });
 
-  // On the A53 each key typed in search built for 12–15 ms, most of it cards still listed.
   testWidgets('typing in search builds no card that stays listed', (t) async {
     await l.start(t);
     for (var i = 0; i < 40; i++) {
@@ -200,7 +187,6 @@ void main() {
     expect(find.byType(GalleryCard), findsOneWidget, reason: 'the kept cards were shown for other results');
   });
 
-  // On the A53 each tap while selecting built for 13–15 ms: the whole grid was built again.
   testWidgets('picking a title while selecting rebuilds only its card', (t) async {
     await l.start(t);
     for (var i = 0; i < 30; i++) {

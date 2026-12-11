@@ -295,8 +295,8 @@ class _GalleryCardState extends State<GalleryCard> {
 
   Gallery get g => widget.gallery;
 
-  // Each card follows the selection itself and redraws only when it flips: rebuilding the
-  // whole grid per tap took 13–15 ms on a mid-range phone.
+  // Each card follows the selection itself and redraws only when it flips, so a tap doesn't
+  // rebuild the whole grid.
   bool get _selected => widget.selection?.keys.contains(g.key) ?? false;
   late bool _wasSelected = _selected;
   void _selectionChanged() {

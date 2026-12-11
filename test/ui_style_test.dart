@@ -43,6 +43,10 @@ void main() {
     expect(lines(RegExp(r'circular\(\d')), isEmpty, reason: 'use Radii.xs … Radii.xl');
   });
 
+  test('controls in a group are spaced by Gaps', () {
+    expect(lines(RegExp(r'Wrap\([^)]*\b(spacing|runSpacing): \d')), isEmpty, reason: 'use Gaps.min');
+  });
+
   test('animations go through Motion, so turning them off stops them all', () {
     expect(
         lines(RegExp(r'(\bduration|transitionDuration|reverseTransitionDuration):\s*(const\s+)?Duration\(milliseconds')),
@@ -111,8 +115,8 @@ void main() {
     expect(lines(RegExp(r"Text\('(Yes|No)'\)")), isEmpty, reason: 'name the action instead of Yes or No');
   });
 
-  // The owner: "way too many subtexts… unnecessary explanations". A row is its title and its
-  // control; help only for a format, a state or a real warning, in a few words.
+  // A row is its title and its control; help only for a format, a state or a real warning, in a
+  // few words.
   test('help text is rare and short', () {
     final helped = options.where((o) => o.help.isNotEmpty).toList();
     expect(helped.length, lessThanOrEqualTo(12), reason: 'settings with help: ${helped.map((o) => o.key)}');

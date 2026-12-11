@@ -993,7 +993,7 @@ class KeysPage extends StatelessWidget {
             FieldRow(
               title: a.value,
               wide: true,
-              control: Wrap(alignment: WrapAlignment.end, spacing: 6, runSpacing: 6, children: [
+              control: Wrap(alignment: WrapAlignment.end, spacing: Gaps.min, runSpacing: Gaps.min, children: [
                 for (final k in app.settings.keysFor(a.key))
                   InputChip(
                       label: Text(k),

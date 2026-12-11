@@ -22,8 +22,6 @@ class _Series extends ChapterSource {
 final _rows = find.byWidgetPredicate((w) => w is RowIconButton);
 
 void main() {
-  // On the owner's phone the frame that opened a 270-chapter series took 10–13 ms (budget 8.3
-  // at 120 Hz): the header, both bars and the first chapter rows all in one.
   testWidgets('a series page builds its chapters a frame after it opens, and is long from the start', (t) async {
     await start(t, layout: 'touch', size: const Size(400, 900));
     app.sources['ch'] = _Series();

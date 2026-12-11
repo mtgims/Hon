@@ -108,9 +108,8 @@ class Library extends ChangeNotifier with Generation {
   List<LibraryItem> items = [];
   Map<String, LibraryItem> byKey = {};
 
-  /// The saved series that holds the chapter [key], if any. Indexed once per change: asked for
-  /// every card and every selected title, a search through all chapters cost 100 ms per tap
-  /// with 1000 titles selected.
+  /// The saved series that holds the chapter [key], if any. Indexed once per change: it's asked
+  /// for every card and every selected title.
   LibraryItem? seriesHolding(String key) {
     final at = (items, items.length, generation);
     if (_holdingAt != at) {
@@ -293,7 +292,7 @@ class Library extends ChangeNotifier with Generation {
 }
 
 /// The library under [root], found on an isolate with plain file calls (tens of thousands of
-/// small async ones on the UI isolate took a minute on a phone). Items whose [known] stamp is
+/// small async ones on the UI isolate are slow). Items whose [known] stamp is
 /// unchanged come back as [LibraryItem.unchanged] stubs and aren't read again; a series always
 /// comes back whole, its chapters unsorted.
 List<LibraryItem> scanTree(String root, Map<String, String> known) {

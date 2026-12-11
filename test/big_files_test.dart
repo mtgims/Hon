@@ -48,7 +48,6 @@ void main() {
     expect(again.finished(s.chapterOf(s.chapters.last)), isTrue);
   });
 
-  // Warmed in 2 ms slices it took 36 s on a mid-range phone, slowing everything meanwhile.
   test('history warmed for saving from its file saves the same, with what changed meanwhile', () async {
     final h = history(), a = series('1', chapters: 4), b = series('2');
     for (final c in [...a.chapters, ...b.chapters]) {
@@ -74,7 +73,6 @@ void main() {
     expect(warm, contains('"page":9'));
   });
 
-  // Warmed in slices it took 11 s on a mid-range phone with 1000 titles.
   test('the library warmed for saving from its file saves the same, with titles changed meanwhile', () async {
     final s = Shelf(JsonFile(p.join(dir.path, 'library.json')));
     for (var i = 0; i < 5; i++) {
@@ -98,8 +96,6 @@ void main() {
     expect(warm, contains('Renamed'));
   });
 
-  // On the PC an update check saved the library 2 s after start, before the warm-up was done,
-  // and encoding every title froze it for 895 ms.
   test('a save during the warm-up waits for it, and keeps what changed', () async {
     final f = JsonFile(p.join(dir.path, 'x.json')), ready = Completer<void>();
     f.waitFor = ready.future;

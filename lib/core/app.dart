@@ -124,9 +124,8 @@ class History extends ChangeNotifier with Generation {
   static String _entryJson(HistoryEntry e, String gallery) =>
       '{"gallery":$gallery,"page":${e.page},"at":"${e.at.toIso8601String()}"${e.marked ? ',"marked":true' : ''}${e.hidden ? ',"hidden":true' : ''}}';
 
-  /// The first save encodes every entry (seconds with a big history), so that's done beforehand:
-  /// encoded from the file on another isolate (in slices on this one it took 36 s on a mid-range
-  /// phone, slowing everything meanwhile), then given to the entries that didn't change since.
+  /// The first save would encode every entry, so that's done beforehand: from the file on
+  /// another isolate, then given to the entries that didn't change since.
   Future<void> warmSave() {
     final w = _warm();
     file.waitFor = w.catchError((Object _) {});

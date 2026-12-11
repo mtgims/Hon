@@ -200,7 +200,7 @@ class _SourcesViewState extends State<SourcesView> {
             children: [
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
-                child: Wrap(spacing: 8, runSpacing: 4, children: [
+                child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
                   if (langs.length > 1)
                     TextButton.icon(
                       icon: const Icon(Icons.translate, size: 18),
@@ -340,7 +340,7 @@ class NoSources extends StatelessWidget {
   Widget build(BuildContext context) => EmptyState(
         Icons.extension_outlined,
         tr('No sources yet'),
-        action: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+        action: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, alignment: WrapAlignment.center, children: [
           FilledButton.tonal(onPressed: () => nav.go('extensions'), child: Text(tr('Add extensions'))),
           OutlinedButton(onPressed: () => nav.go('library'), child: Text(tr('Open the library'))),
         ]),
@@ -450,7 +450,7 @@ class _SourceScreenState extends State<SourceScreen> {
                   padding: const EdgeInsets.only(top: 10),
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: Wrap(spacing: 6, runSpacing: 6, children: [
+                    child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
                       for (final (i, x) in tabs.indexed) ChoiceChip(label: Text(x.name), selected: i == at, onSelected: (_) => _pick(i)),
                     ]),
                   ),

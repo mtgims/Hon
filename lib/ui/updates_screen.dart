@@ -41,7 +41,8 @@ class UpdatesPage extends StatelessWidget {
           final status = switch (u.phase) {
             UpdatePhase.checking => tr('Looking for a new version…'),
             UpdatePhase.upToDate => checked == null ? tr('Up to date') : tr('Up to date · checked {when}', {'when': timeAgo(checked)}),
-            UpdatePhase.available || UpdatePhase.downloading => tr('Version {version} is out', {'version': u.offer!.version}),
+            UpdatePhase.downloading => _downloading(u),
+            UpdatePhase.available => tr('Version {version} is out', {'version': u.offer!.version}),
             UpdatePhase.ready || UpdatePhase.installing => tr('Version {version} is ready', {'version': u.offer!.version}),
             UpdatePhase.idle => checked == null ? tr('Not checked yet') : tr('Checked {when}', {'when': timeAgo(checked)}),
           };
@@ -51,11 +52,18 @@ class UpdatesPage extends StatelessWidget {
               FieldRow(
                 title: tr('Version {version}', {'version': version}),
                 help: status,
-                small: _readyAction(u) == null,
-                control: u.phase == UpdatePhase.checking
-                    ? const Spinner(size: 22)
-                    : _readyAction(u) ??
-                        OutlinedButton(onPressed: busy ? null : () => u.check(manual: true), child: Text(tr('Check now'))),
+                small: _mainAction(u) == null,
+                control: switch (u.phase) {
+                  UpdatePhase.checking => const Spinner(size: 22),
+                  UpdatePhase.downloading => SizedBox(
+                      width: 120,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(Radii.xs),
+                        child: LinearProgressIndicator(value: u.total == 0 ? null : u.done / u.total, minHeight: 6),
+                      ),
+                    ),
+                  _ => _mainAction(u) ?? OutlinedButton(onPressed: busy ? null : () => u.check(manual: true), child: Text(tr('Check now'))),
+                },
               ),
               if (u.error.isNotEmpty && !showOffer)
                 Padding(
@@ -96,9 +104,22 @@ class UpdatesPage extends StatelessWidget {
       );
 }
 
+String _downloading(Updater u) {
+  final f = u.total == 0 ? null : u.done / u.total;
+  return '${tr('Downloading · {done} of {total} MB', {'done': _mb(u.done), 'total': _mb(u.total)})}${f == null ? '' : ' · ${(f * 100).floor()}%'}';
+}
+
 /// Takes the place of "Check now".
-Widget? _readyAction(Updater u) {
-  if (u.phase != UpdatePhase.ready || u.offer == null) return null;
+Widget? _mainAction(Updater u) {
+  final m = u.offer;
+  if (m == null) return null;
+  if (u.phase == UpdatePhase.available) {
+    if (u.blockedReason != null || (m.files.isNotEmpty && m.files[u.target?.asset] == null)) return null;
+    return FilledButton(
+        onPressed: () => u.download(manual: true),
+        child: Text(u.waitingForWifi ? tr('Download now') : (u.error.isEmpty ? tr('Download and install') : tr('Try again'))));
+  }
+  if (u.phase != UpdatePhase.ready) return null;
   if (u.target?.onClose ?? false) {
     return FilledButton(
         onPressed: () => u.install(restart: true), child: Text(u.scheduled ? tr('Restart now') : tr('Install and restart')));
@@ -129,28 +150,14 @@ class _Offer extends StatelessWidget {
         if (m.files.isNotEmpty && file == null) {
           notes.add(note(tr('This version has no download for this device.')));
           actions.add(OutlinedButton(onPressed: _openReleases, child: Text(tr('Releases page'))));
-        } else if (canInstall) {
-          if (u.waitingForWifi) notes.add(note(tr('Waiting for Wi-Fi to download it.')));
-          actions.add(FilledButton(
-              onPressed: () => u.download(manual: true),
-              child: Text(u.waitingForWifi ? tr('Download now') : (u.error.isEmpty ? tr('Download and install') : tr('Try again')))));
+        } else if (canInstall && u.waitingForWifi) {
+          notes.add(note(tr('Waiting for Wi-Fi to download it.')));
         }
         if (app.settings.raw('update.skip') == m.version) {
           notes.add(note(tr('Skipped: it will not be offered by itself.')));
         } else {
           actions.add(TextButton(onPressed: u.skip, child: Text(tr('Skip this version'))));
         }
-      case UpdatePhase.downloading:
-        final f = u.total == 0 ? null : u.done / u.total;
-        notes.add(Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            ClipRRect(borderRadius: BorderRadius.circular(Radii.xs), child: LinearProgressIndicator(value: f, minHeight: 6)),
-            const SizedBox(height: 6),
-            Text('${tr('Downloading · {done} of {total} MB', {'done': _mb(u.done), 'total': _mb(u.total)})}${f == null ? '' : ' · ${(f * 100).floor()}%'}',
-                style: text.bodySmall?.copyWith(color: pal.muted)),
-          ]),
-        ));
       case UpdatePhase.ready:
         if (onClose) {
           if (u.scheduled) {
@@ -182,7 +189,7 @@ class _Offer extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             ...notes,
-            if (actions.isNotEmpty) Wrap(spacing: 8, runSpacing: 8, children: actions),
+            if (actions.isNotEmpty) Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: actions),
           ]),
         ),
       ]),

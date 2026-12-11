@@ -217,6 +217,28 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
             ],
           );
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Section(
+              title: tr('Repos'),
+              trailing: TextButton.icon(onPressed: _addRepo, icon: const Icon(Icons.add_link, size: 18), label: Text(tr('Add'))),
+              children: [
+                if (ext.repos.isEmpty) FieldRow(title: tr('No repos'), control: SizedBox()),
+                for (final r in ext.repos)
+                  if ([for (final i in list) if (i.repo == r.url) i] case final from)
+                    FieldRow(
+                      leading: RepoIcons([for (final i in from) i.manifest]),
+                      leadingWidth: 40,
+                      title: r.name,
+                      help: [repoPlace(r.url), from.isEmpty ? tr('Nothing installed') : '${from.length} installed'].join(' · '),
+                      small: true,
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))),
+                      control: Row(mainAxisSize: MainAxisSize.min, children: [
+                        _Trust(signed: r.keys.isNotEmpty),
+                        const SizedBox(width: 8),
+                        const Icon(Icons.chevron_right),
+                      ]),
+                    ),
+              ],
+            ),
             if (pending.isNotEmpty) updatesSection,
             Section(
               title: tr('Installed'),
@@ -255,28 +277,6 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
               ],
             ),
             if (pending.isEmpty) updatesSection,
-            Section(
-              title: tr('Repos'),
-              trailing: TextButton.icon(onPressed: _addRepo, icon: const Icon(Icons.add_link, size: 18), label: Text(tr('Add'))),
-              children: [
-                if (ext.repos.isEmpty) FieldRow(title: tr('No repos'), control: SizedBox()),
-                for (final r in ext.repos)
-                  if ([for (final i in list) if (i.repo == r.url) i] case final from)
-                    FieldRow(
-                      leading: RepoIcons([for (final i in from) i.manifest]),
-                      leadingWidth: 40,
-                      title: r.name,
-                      help: [repoPlace(r.url), from.isEmpty ? tr('Nothing installed') : '${from.length} installed'].join(' · '),
-                      small: true,
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))),
-                      control: Row(mainAxisSize: MainAxisSize.min, children: [
-                        _Trust(signed: r.keys.isNotEmpty),
-                        const SizedBox(width: 8),
-                        const Icon(Icons.chevron_right),
-                      ]),
-                    ),
-              ],
-            ),
           ]);
         },
       );
@@ -384,7 +384,7 @@ class _Header extends StatelessWidget {
             Text(tr('Not working: {error}', {'error': err}), style: text.bodyMedium?.copyWith(color: p.s.error)),
           ],
           const SizedBox(height: 16),
-          Wrap(spacing: 8, runSpacing: 8, children: [
+          Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
             for (final u in app.extensions.pending)
               if (u.installed.id == i.id)
                 FilledButton.icon(
@@ -511,7 +511,7 @@ class _RepoHeader extends StatelessWidget {
             ),
           ]),
           const SizedBox(height: 16),
-          Wrap(spacing: 8, runSpacing: 8, children: [
+          Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
             OutlinedButton.icon(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: url));
@@ -652,7 +652,7 @@ class _RepoPageState extends State<RepoPage> {
                     listenable: app.extensions,
                     builder: (context, _) {
                       final shown = r.extensions.where(_shown).toList();
-                      // Rows one by one: a repo can list hundreds, and one card holding them all lagged.
+                      // Rows one by one: a repo can list hundreds.
                       return _Readable(
                         desk: desk,
                         rows: shown.length,
@@ -690,7 +690,7 @@ class _RepoPageState extends State<RepoPage> {
       ..sort((a, b) => mine.contains(a) != mine.contains(b) ? (mine.contains(a) ? -1 : 1) : languageName(a).compareTo(languageName(b)));
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
-      child: Wrap(spacing: 8, runSpacing: 4, children: [
+      child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
         if (langs.isNotEmpty)
           Builder(
             builder: (b) => TextButton.icon(
@@ -737,7 +737,7 @@ class _RepoPageState extends State<RepoPage> {
               Expanded(child: Text(stop ? tr('Stopping after this one…') : tr('Installing {at} of {n}…', {'at': b.done + 1, 'n': b.of}))),
               TextButton(onPressed: stop ? null : () => setState(() => stop = true), child: Text(tr('Stop'))),
             ])
-          : Wrap(spacing: 8, runSpacing: 8, children: [
+          : Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
               if (missing.isNotEmpty)
                 FilledButton.icon(
                   onPressed: busy.isEmpty ? () => _installAll(r, missing) : null,
@@ -913,7 +913,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
       if (src.signedIn)
         FieldRow(
           title: tr('Sign in again'),
-          control: Wrap(spacing: 8, runSpacing: 8, children: [if (inApp) signIn(), paste]),
+          control: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [if (inApp) signIn(), paste]),
         )
       else if (inApp)
         FieldRow(title: tr('Paste cookies instead'), control: paste),
@@ -971,7 +971,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
             for (final e in (app.extensions.installed[src.id]?.checks ?? const <String, ({int? passed, int? lasted})>{}).entries)
               if (checkTimes(e.value) case final t?) '${e.key}: $t',
           ].join('\n'),
-          control: Wrap(spacing: 8, runSpacing: 8, children: [
+          control: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
             if (host != null && webLoginAvailable)
               OutlinedButton(onPressed: () => _passCheck(src, host), child: Text(agents.isEmpty ? tr('Pass it…') : tr('Pass it again…')))
             else if (host != null)
@@ -1120,7 +1120,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
           title: label,
           help: help,
           wide: true,
-          control: Wrap(spacing: 6, runSpacing: 6, children: [
+          control: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
             for (final o in opts)
               FilterChip(
                 label: Text('${o['label'] ?? o['value']}'),

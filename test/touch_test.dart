@@ -776,6 +776,7 @@ void main() {
   testWidgets('leaving the reader brings the system bars back before the page under it shows', (t) async {
     await start(t);
     app.settings.set('theme.animations', true); // predictive back and the closing slide
+    app.settings.set('theme.predictiveBack', true);
     // A gesture-navigation phone.
     t.view.padding = const FakeViewPadding(top: 40, bottom: 48);
     t.view.viewPadding = const FakeViewPadding(top: 40, bottom: 48);
@@ -843,7 +844,6 @@ void main() {
         home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 30),
             pages: [for (var i = 0; i < 30; i++) FilePage(File('/nonexistent/$i.png'))])));
     await t.pump(const Duration(milliseconds: 500));
-    // As recorded on the owner's phone: a tap every 170 ms, the finger down for 50.
     for (var i = 0; i < 15; i++) {
       final f = await t.startGesture(const Offset(350, 500));
       await t.pump(const Duration(milliseconds: 50));

@@ -173,7 +173,7 @@ void main() {
 
   test('update options exist, and builds made in tests do not update themselves', () {
     final s = Settings();
-    expect(s.s('update.mode'), 'auto');
+    expect(s.s('update.mode'), 'ask');
     expect(s.s('update.url'), defaultUpdateUrl);
     expect(s.s('update.every'), '24');
     expect(updatesBuilt, isFalse);
@@ -237,7 +237,9 @@ void main() {
       tmp = await Directory.systemTemp.createTemp('upd');
       key = await _Key.create(tmp);
       server = await _Server.start();
-      settings = Settings()..set('update.url', server.base);
+      settings = Settings()
+        ..set('update.url', server.base)
+        ..set('update.mode', 'auto');
       target = _FakeTarget(tmp);
       u = Updater(Net(), settings, target, keys: [key.public]);
       u.current = '1.0.0';
@@ -291,10 +293,14 @@ void main() {
       expect(u.wantsAttention, isFalse);
     });
 
-    test('ask: downloads, then waits for the user', () async {
+    test('ask: tells, downloads only when the user does, then waits for them to install', () async {
       settings.set('update.mode', 'ask');
       await publish('1.1.0');
       await u.check();
+      expect(u.phase, UpdatePhase.available);
+      expect(server.requests, isNot(contains('hon-test.bin')));
+      expect(u.wantsAttention, isTrue);
+      await u.download(manual: true);
       expect(u.phase, UpdatePhase.ready);
       expect(target.installs, isEmpty);
       expect(u.wantsAttention, isTrue);
@@ -302,13 +308,9 @@ void main() {
       expect(target.installs, [false]);
     });
 
-    test('notify: only tells', () async {
+    test('a stored mode that is gone falls back to asking', () async {
       settings.set('update.mode', 'notify');
-      await publish('1.1.0');
-      await u.check();
-      expect(u.phase, UpdatePhase.available);
-      expect(server.requests, isNot(contains('hon-test.bin')));
-      expect(u.wantsAttention, isTrue);
+      expect(settings.s('update.mode'), 'ask');
     });
 
     test('a file that does not match the signed hash is refused and removed', () async {

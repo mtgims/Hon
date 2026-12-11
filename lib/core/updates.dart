@@ -79,7 +79,7 @@ class Updater extends ChangeNotifier {
         beforeExit = beforeExit ?? (() async {});
 
   /// A test install beside the real Hon (tool/test_apk.sh) never updates: an update would
-  /// install the real Hon over the owner's.
+  /// install the real Hon over it.
   static const testApp = bool.fromEnvironment('HON_TEST_APP');
 
   bool get supported => target != null && !testApp;
@@ -135,7 +135,7 @@ class Updater extends ChangeNotifier {
       supported &&
       offer != null &&
       settings.raw('update.skip') != offer!.version &&
-      ((phase == UpdatePhase.available && (mode == 'notify' || blockedReason != null)) || (phase == UpdatePhase.ready && !scheduled && (needsUser || mode == 'ask')));
+      ((phase == UpdatePhase.available && (mode == 'ask' || blockedReason != null)) || (phase == UpdatePhase.ready && !scheduled && (needsUser || mode == 'ask')));
 
   void _set(void Function() f) {
     f();
@@ -228,7 +228,7 @@ class Updater extends ChangeNotifier {
         phase = UpdatePhase.available;
       });
       final skipped = settings.raw('update.skip') == m.version;
-      if ((mode == 'auto' || mode == 'ask') && !skipped) await download();
+      if (mode == 'auto' && !skipped) await download();
     } on Exception catch (e) {
       _set(() {
         phase = before == UpdatePhase.ready ? before : UpdatePhase.idle;

@@ -22,6 +22,7 @@ import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
+import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
@@ -173,6 +174,7 @@ class Audit {
     await shot(name);
     _texts();
     _buttons();
+    _gaps();
     for (final g in [labeledTapTargetGuideline, if (touch && targets) c.style == 'ios' ? iOSTapTargetGuideline : androidTapTargetGuideline]) {
       final r = await g.evaluate(t);
       if (!r.passed) {
@@ -199,7 +201,7 @@ class Audit {
           final screen = Offset.zero & t.view.physicalSize / t.view.devicePixelRatio;
           final r = box.localToGlobal(Offset.zero) & box.size;
           if (screen.intersect(r) != r) continue; // cut by the screen's edge
-          // It measured somewhere the text isn't (a dated release title on About, 2026-12).
+          // The measurement can be somewhere the text isn't.
           final at = RegExp(r'Rect\.fromLTRB\(([^)]*)\)').firstMatch(lines[i - 1])?.group(1)?.split(',').map((v) => double.parse(v.trim())).toList();
           if (at != null && at.length == 4 && !Rect.fromLTRB(at[0], at[1], at[2], at[3]).overlaps(r)) continue;
         }
@@ -214,6 +216,74 @@ class Audit {
     final size = RegExp(r'but found (Size\([^)]*\))').firstMatch(l)?.group(1);
     final flags = l.contains('hasToggledState') ? ' switch' : l.contains('isButton') ? ' button' : '';
     return '${label == null ? 'unnamed' : '"$label"'}$flags at ($rect)${size == null ? '' : ' $size'}';
+  }
+
+  /// Filled controls next to each other (a search field and its pills, two buttons) either
+  /// touch, as one group, or keep [Gaps.min] apart; less reads as a mistake.
+  void _gaps() {
+    final screen = Offset.zero & t.view.physicalSize / t.view.devicePixelRatio;
+    final boxes = <(Rect, String)>[];
+    void visit(RenderObject r) {
+      if (r is RenderBox && r.attached && r.hasSize && _filled(r)) {
+        final box = r.localToGlobal(Offset.zero) & r.size;
+        if (box.height >= 32 && box.height <= 72 && screen.intersect(box) == box && box.width < screen.width - 1 && _onTop(r, box.center)) {
+          boxes.add((box, _label(r)));
+        }
+      }
+      r.visitChildren(visit);
+    }
+    for (final v in t.binding.renderViews) {
+      visit(v);
+    }
+    // A text field paints its fill itself.
+    for (final e in find.byWidgetPredicate((w) => w is InputDecorator && w.decoration.filled == true && (w.decoration.fillColor?.a ?? 1) > .05).evaluate()) {
+      final r = e.renderObject;
+      if (r is! RenderBox || !r.attached || !r.hasSize) continue;
+      final box = r.localToGlobal(Offset.zero) & r.size;
+      if (box.height >= 32 && box.height <= 72 && screen.intersect(box) == box && _onTop(r, box.center)) boxes.add((box, '"field"'));
+    }
+    for (final (a, an) in boxes) {
+      for (final (b, bn) in boxes) {
+        if (identical(a, b) || a.overlaps(b)) continue;
+        final across = a.left < b.right && b.left < a.right, along = a.top < b.bottom && b.top < a.bottom;
+        final gap = across && b.top >= a.bottom ? b.top - a.bottom : along && b.left >= a.right ? b.left - a.right : null;
+        if (gap != null && gap > .5 && gap < Gaps.min - .5) add('too close (${gap.toStringAsFixed(1)} apart): $an and $bn');
+      }
+    }
+  }
+
+  /// Not on a page kept offstage or covered by another.
+  bool _onTop(RenderObject r, Offset at) {
+    final hit = HitTestResult();
+    t.binding.hitTestInView(hit, at, t.view.viewId);
+    return hit.path.any((e) => identical(e.target, r));
+  }
+
+  static bool _filled(RenderObject r) => switch (r) {
+        RenderPhysicalShape(:final color) || RenderPhysicalModel(:final color) => color.a > .05,
+        RenderDecoratedBox(:final decoration) => switch (decoration) {
+            BoxDecoration(:final color?) || ShapeDecoration(:final color?) => color.a > .05,
+            _ => false,
+          },
+        _ => false,
+      };
+
+  static String _label(RenderObject r) {
+    String? s;
+    void find(RenderObject o) {
+      if (s != null) return;
+      if (o is RenderParagraph) {
+        s = o.text.toPlainText();
+        return;
+      }
+      if (o is RenderEditable) {
+        s = 'field';
+        return;
+      }
+      o.visitChildren(find);
+    }
+    find(r);
+    return '"${s ?? 'box'}"';
   }
 
   void _texts() {

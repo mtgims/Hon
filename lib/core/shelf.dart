@@ -224,9 +224,8 @@ class Shelf extends ChangeNotifier with Generation {
     return RawJson.parts(parts..add(']}'));
   }
 
-  /// The first save encodes every title (657 ms on a phone with 1000), so that's done beforehand:
-  /// the galleries on another isolate from the file (in slices on this one it took 11 s on a
-  /// mid-range phone), given to those still as the file has them.
+  /// The first save would encode every title, so that's done beforehand: the galleries on
+  /// another isolate from the file, given to those still as the file has them.
   Future<void> warmSave() {
     final w = _warm();
     file?.waitFor = w.catchError((Object _) {});

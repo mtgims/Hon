@@ -104,9 +104,8 @@ void main() {
     expect(t.getRect(fab).bottom, lessThanOrEqualTo(844 - 34), reason: 'clear of the home indicator');
   });
 
-  // ONE PIECE (12k chapters) lagged at its end: the room left under the list followed the
-  // floating buttons, which rise and fall with the bar, so the whole list was laid out again
-  // on every frame of the fold.
+  // The room under the list is fixed: following the floating buttons as the bar folds would lay
+  // the whole list out again every frame.
   testWidgets("iPhone: a long series keeps its length while the bar folds, and its end clears the buttons", (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
     t.view.padding = const FakeViewPadding(top: 47, bottom: 34);
@@ -176,8 +175,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  // Scrolling through a long series' tags lagged (25-36 ms frames on a phone): the whole block
-  // was repainted every frame. Chips keep their own layer, like list rows.
+  // Chips keep their own layer, like list rows, or the whole block repaints every frame.
   testWidgets('tag chips keep their painting while a series page scrolls', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
     app.sources['ch'] = _LongSeries();

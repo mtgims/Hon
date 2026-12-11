@@ -376,7 +376,7 @@ class _LargeTitleState extends State<_LargeTitle> {
               ),
             ),
           if (widget.toolbar != null)
-            Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 10), child: SizedBox(width: double.infinity, child: widget.toolbar)),
+            Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: SizedBox(width: double.infinity, child: widget.toolbar)),
           Expanded(
             child: EdgeFade(
             child: link != null
@@ -452,9 +452,9 @@ class PaneHeader extends StatelessWidget {
     return switch (scope?.mode) {
       'ios' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
           largeTitle(context, scope!.title, scope.subtitle),
-          Padding(padding: const EdgeInsets.fromLTRB(16, 2, 16, 10), child: tools),
+          Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: tools),
         ]),
-      'tablet' => Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 10), child: tools),
+      'tablet' => Padding(padding: const EdgeInsets.fromLTRB(24, 6, 24, 10), child: tools),
       _ => Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: tools),
     };
   }
@@ -1388,8 +1388,27 @@ class PillButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final bool on, menu;
   const PillButton(this.icon, this.label, this.onPressed, {super.key, this.tooltip, this.on = false, this.menu = true});
+
+  /// How far a touch reaches past the drawn pill, above and below, so it can be hit like any
+  /// other touch control though it's drawn smaller.
+  static double reach(BuildContext context) => isDesktop(context) ? 0 : 4;
+
   @override
   Widget build(BuildContext context) {
+    final r = reach(context);
+    final pill = _pill(context);
+    if (r == 0) return pill;
+    return MergeSemantics(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPressed,
+        excludeFromSemantics: true,
+        child: Padding(padding: EdgeInsets.symmetric(vertical: r), child: pill),
+      ),
+    );
+  }
+
+  Widget _pill(BuildContext context) {
     final p = Palette(context), fg = on ? p.s.onPrimaryContainer : p.s.onSurface;
     return Tooltip(
       message: tooltip ?? label,
@@ -1742,7 +1761,7 @@ class ChipRow extends StatelessWidget {
   const ChipRow(this.children, {super.key});
   @override
   Widget build(BuildContext context) => isDesktop(context)
-      ? Wrap(spacing: 6, runSpacing: 6, children: children)
+      ? Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: children)
       : SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           clipBehavior: Clip.none,
