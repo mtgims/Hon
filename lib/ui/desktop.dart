@@ -2042,7 +2042,10 @@ class _SelectionScopeState extends State<SelectionScope> {
           // Back leaves selection mode first.
           canPop: desk || !sel.active,
           onPopInvokedWithResult: (didPop, _) => didPop || desk ? null : sel.clear(),
-          child: Column(children: [
+          // Laid out bottom up so the bar is painted after the page: lists that draw past their
+          // top (the library's, so its tabs stay put in a swipe) went over it.
+          child: Column(verticalDirection: VerticalDirection.up, children: [
+            Expanded(child: child!),
             if (sel.active)
               Material(
                 color: p.s.primaryContainer,
@@ -2067,7 +2070,6 @@ class _SelectionScopeState extends State<SelectionScope> {
                   ),
                 ),
               ),
-            Expanded(child: child!),
           ]),
         );
       },

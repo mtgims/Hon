@@ -352,6 +352,10 @@ class Settings extends ChangeNotifier with Generation {
     return o.type == SType.choice && !o.open && !o.choices.containsKey(v) ? o.def as String : v;
   }
 
+  /// Moves only when chapter filters may have changed, so what's worked out from them (every
+  /// title's unread count) survives other settings changing, like What's new noting a version.
+  int chapterGeneration = 0;
+
   /// Setting the default removes the key, so it follows the default if a later version changes it.
   void set(String k, Object? v) {
     final def = _byKey[k]?.def;
@@ -360,6 +364,7 @@ class Settings extends ChangeNotifier with Generation {
     } else {
       _v[k] = v;
     }
+    if (k == 'chapterFilters' || k.startsWith('chapters.')) chapterGeneration++;
     _changed();
   }
 
@@ -368,11 +373,13 @@ class Settings extends ChangeNotifier with Generation {
       _v.remove(o.key);
     }
     if (g == 'Search') _v.remove('versions.apart');
+    chapterGeneration++;
     _changed();
   }
 
   void resetAll() {
     _v = {};
+    chapterGeneration++;
     _changed();
   }
 
@@ -389,6 +396,7 @@ class Settings extends ChangeNotifier with Generation {
       };
   void import(Map<String, dynamic> m) {
     _v = Map.of(m);
+    chapterGeneration++;
     _changed();
   }
 

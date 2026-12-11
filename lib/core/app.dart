@@ -37,6 +37,9 @@ class HistoryEntry {
   /// Removed from History's list; its progress still counts. Reading it again lists it again.
   bool hidden;
   HistoryEntry(this.gallery, this.page, this.at, {this.marked = false, this.hidden = false});
+
+  // Its JSON as last saved, with the series' details or without (see [History._encoded]).
+  String? _full, _slim;
 }
 
 class History extends ChangeNotifier with Generation {
@@ -45,7 +48,22 @@ class History extends ChangeNotifier with Generation {
   History(this.file, this.settings);
   Map<String, HistoryEntry> entries = {};
 
-  Future<void> load() async => entries = await file.readAs(_parse) ?? {};
+  Future<void> load() async {
+    entries = await file.readAs(_parse) ?? {};
+    _bySeries = null;
+  }
+
+  /// Whether anything of the series was read: most of a big library wasn't, and its unread
+  /// counts then need no lookup per chapter.
+  bool anyIn(String seriesKey) => (_bySeries ??= _countBySeries()).containsKey(seriesKey);
+  Map<String, int>? _bySeries;
+  Map<String, int> _countBySeries() {
+    final m = <String, int>{};
+    for (final e in entries.values) {
+      m.update(e.gallery.seriesKey, (n) => n + 1, ifAbsent: () => 1);
+    }
+    return m;
+  }
 
   static Map<String, HistoryEntry> _parse(Object? j) {
     final entries = <String, HistoryEntry>{};
@@ -94,35 +112,47 @@ class History extends ChangeNotifier with Generation {
   void _touch(HistoryEntry? e) {
     if (e == null) return;
     _versions.update(e.gallery.seriesKey, (v) => v + 1, ifAbsent: () => 1);
-    _full[e] = null;
-    _slim[e] = null;
+    e
+      .._full = null
+      .._slim = null;
   }
 
-  // Each entry's JSON, kept between saves: a big history is tens of thousands of entries, saved
-  // after every page turn.
-  final _full = Expando<String>(), _slim = Expando<String>();
+  // Each entry's JSON is kept between saves (on the entry): a big history is tens of thousands
+  // of entries, saved after every page turn.
 
   String _entryJson(HistoryEntry e, String gallery) =>
       '{"gallery":$gallery,"page":${e.page},"at":"${e.at.toIso8601String()}"${e.marked ? ',"marked":true' : ''}${e.hidden ? ',"hidden":true' : ''}}';
 
+  /// The first save encodes every entry (seconds with a big history); done beforehand.
+  Future<void> warmSave() {
+    final carried = <String>{};
+    return inSlices(entries.values.toList(), (e) => _json(e, carried));
+  }
+
   RawJson _encoded() {
     final carried = <String>{};
-    final list = [
-      for (final e in entries.values)
-        if (e.gallery.chapter.isEmpty || carried.add(e.gallery.seriesKey))
-          _full[e] ??= _entryJson(e, encodedGallery(e.gallery))
-        else
-          _slim[e] ??= _entryJson(e, jsonEncode({
-            'source': e.gallery.source,
-            'id': e.gallery.id,
-            'chapter': e.gallery.chapter,
-            'chapterTitle': e.gallery.chapterTitle,
-            if (e.gallery.chapterNumber != null) 'chapterNumber': e.gallery.chapterNumber,
-            if (e.gallery.pages > 0) 'pages': e.gallery.pages,
-            if (e.gallery.posted != null) 'posted': e.gallery.posted!.toIso8601String(),
-          }))
-    ];
-    return RawJson('[${list.join(',')}]');
+    final parts = <String>['['];
+    for (final e in entries.values) {
+      if (parts.length > 1) parts.add(',');
+      parts.add(_json(e, carried));
+    }
+    return RawJson.parts(parts..add(']'));
+  }
+
+  /// The first entry of each series carries its details; [carried] lists those seen.
+  String _json(HistoryEntry e, Set<String> carried) {
+    final g = e.gallery;
+    return g.chapter.isEmpty || carried.add(g.seriesKey)
+          ? e._full ??= _entryJson(e, encodedGallery(g))
+          : e._slim ??= _entryJson(e, jsonEncode({
+              'source': g.source,
+              'id': g.id,
+              'chapter': g.chapter,
+              'chapterTitle': g.chapterTitle,
+              if (g.chapterNumber != null) 'chapterNumber': g.chapterNumber,
+              if (g.pages > 0) 'pages': g.pages,
+              if (g.posted != null) 'posted': g.posted!.toIso8601String(),
+            }));
   }
 
   void _save({bool notify = true}) {
@@ -146,11 +176,16 @@ class History extends ChangeNotifier with Generation {
 
   bool _quiet = false;
 
-  void _put(HistoryEntry e) => _touch(entries[e.gallery.key] = e);
+  void _put(HistoryEntry e) {
+    final had = entries.containsKey(e.gallery.key);
+    _touch(entries[e.gallery.key] = e);
+    if (!had) _bySeries?.update(e.gallery.seriesKey, (n) => n + 1, ifAbsent: () => 1);
+  }
 
   HistoryEntry? _remove(String key) {
     final e = entries.remove(key);
     _touch(e);
+    if (e != null && _bySeries?.update(e.gallery.seriesKey, (n) => n - 1) == 0) _bySeries!.remove(e.gallery.seriesKey);
     return e;
   }
 
@@ -239,6 +274,7 @@ class History extends ChangeNotifier with Generation {
 
   void clear() {
     entries.clear();
+    _bySeries = null;
     _epoch++;
     _save();
   }
@@ -542,6 +578,12 @@ class App {
       shelf.movedDownloads = notInLibrary(shelf, library).length;
     }
     await downloads.load();
+    if (history.file.persist) {
+      unawaited(() async {
+        await shelf.warmSave();
+        await history.warmSave();
+      }());
+    }
     unawaited(images.trim());
     unawaited(shelf.pullImports(sources));
     void checkIfDue({bool starting = false}) {

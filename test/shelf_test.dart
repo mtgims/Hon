@@ -298,6 +298,22 @@ void main() {
       expect(src.asked, ['1']);
     });
 
+    // Every card listens to the shelf: a check of a big library notified it once per title.
+    test('a check tells the shelf only what changed, and its progress apart', () async {
+      final s = Shelf(), src = SeriesSource();
+      for (var i = 0; i < 50; i++) {
+        s.add(series('$i', chapters: ['a']));
+        src.chapters['$i'] = i == 7 ? ['a', 'b'] : ['a'];
+      }
+      var told = 0, moved = 0;
+      s.addListener(() => told++);
+      s.checkProgress.addListener(() => moved++);
+      expect(await s.checkUpdates({'site': src}), 1);
+      expect(told, lessThanOrEqualTo(2), reason: 'one new chapter, then the end of the check');
+      expect(moved, 52);
+      expect(s.checking, isNull);
+    });
+
     test('a series removed while its site answers is left alone; a stop ends the check', () async {
       final s = Shelf(), src = SeriesSource();
       s.add(series('1', chapters: ['a']));

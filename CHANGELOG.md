@@ -46,10 +46,16 @@ and the files it exports and imports (settings, rules, backups).
 
 - Swiping between library categories no longer stutters: the next category is ready before your finger moves, and it takes over only once it has slid in. With 1000 titles, a swipe used to freeze for up to a fifth of a second.
 - Big libraries and long reading histories: reading no longer pauses the app while History saves (it is about four times smaller on disk), reading a chapter no longer recounts every series' unread chapters, and History opens at once.
+- Many downloads: finding them on disk at start took over a minute with 300 downloaded series and now takes about two seconds, without holding up the app. A finished download no longer reads every downloaded chapter again or recounts unread chapters for the whole library.
+- Selecting many titles in the library: “Select all” and each tap after it no longer freeze for a tenth of a second, and each tap redraws only the title tapped. Scrolled while selecting, the titles no longer cover the selection bar and its buttons.
+- Opening the library right after starting no longer freezes with a big library: unread chapters are counted for the titles on screen (all of them only when a category sorts or filters by unread), once instead of twice.
+- Typing in the library's search, and changing a category's sort or filters, no longer stutter with a big library. The first change after starting no longer freezes for over half a second.
+- Checking for new chapters no longer redraws the library for every title it checks, only when one has news.
 
 ### Internal
 
 - `history.json` keeps a series' details once, on its first entry; older versions of Hon show the other chapters of a series without a title in History. Big `library.json` and `history.json` files are read and written on another isolate.
+- The library scan runs on another isolate and reuses what didn't change (folders and `info.json` compared by date and size); big saves are joined and encoded on another isolate.
 - Hon Test takes a `library.json`/`history.json` pushed to `files/seed/` at its next start (an empty `files/seed/restore` puts its own back), and `HON_FRAMES` logs each frame's vsync time.
 
 ## [1.2.0] - 2026-12-10

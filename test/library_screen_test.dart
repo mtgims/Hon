@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/library.dart';
@@ -92,6 +93,45 @@ void main() {
       for (final tip in ['Search the library', 'Filter, sort and display']) {
         expect(find.byTooltip(tip).hitTestable(), findsOneWidget, reason: tip);
       }
+    });
+  }
+
+  // Seen on the phones: scrolled while selecting, the cards were drawn over the selection bar
+  // (the list draws past its top so the category tabs can stay put during a swipe).
+  for (final style in ['ios', 'material']) {
+    testWidgets('scrolled while selecting, the selection bar stays on top of the cards ($style)', (t) async {
+      await start(t, style: style);
+      app.shelf.addCategory('Reading');
+      for (var i = 0; i < 30; i++) {
+        app.shelf.add(single('x$i', 'Title $i'));
+      }
+      final shot = GlobalKey();
+      await t.pumpWidget(RepaintBoundary(key: shot, child: const ReaderApp()));
+      await t.pumpAndSettle();
+      await t.longPress(find.text('Title 29'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Select').last);
+      await t.pumpAndSettle();
+      // An empty spot on the bar, between "1 selected" and its buttons.
+      final text = t.getRect(find.text('1 selected')), icons = t.getRect(find.byTooltip('Select all'));
+      final spot = Offset(text.right + 8, text.center.dy);
+      expect(spot.dx, lessThan(icons.left - 100));
+      Future<int> pixel() async => (await t.runAsync(() async {
+            final img = await (shot.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+            final b = (await img.toByteData())!;
+            return b.getUint32((spot.dy.round() * img.width + spot.dx.round()) * 4);
+          }))!;
+      final bar = await pixel();
+      for (var i = 0; i < 6; i++) {
+        await t.drag(find.byType(GalleryGrid), const Offset(0, -120));
+        await t.pump(const Duration(milliseconds: 50));
+      }
+      await t.pumpAndSettle();
+      expect(t.getRect(find.text('1 selected')).center, text.center, reason: 'the bar moved');
+      expect((await pixel()).toRadixString(16), bar.toRadixString(16), reason: 'a card is drawn over the bar');
+      await t.tap(find.byTooltip('Select all'));
+      await t.pumpAndSettle();
+      expect(find.text('30 selected'), findsOneWidget);
     });
   }
 

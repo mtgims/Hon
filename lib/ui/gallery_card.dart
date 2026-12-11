@@ -295,6 +295,35 @@ class _GalleryCardState extends State<GalleryCard> {
 
   Gallery get g => widget.gallery;
 
+  // Each card follows the selection itself and redraws only when it flips: rebuilding the
+  // whole grid per tap took 13–15 ms on a mid-range phone.
+  bool get _selected => widget.selection?.keys.contains(g.key) ?? false;
+  late bool _wasSelected = _selected;
+  void _selectionChanged() {
+    if (_selected != _wasSelected) setState(() => _wasSelected = _selected);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.selection?.addListener(_selectionChanged);
+  }
+
+  @override
+  void didUpdateWidget(GalleryCard old) {
+    super.didUpdateWidget(old);
+    if (old.selection != widget.selection) {
+      old.selection?.removeListener(_selectionChanged);
+      widget.selection?.addListener(_selectionChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.selection?.removeListener(_selectionChanged);
+    super.dispose();
+  }
+
   Widget _cover(BuildContext context) {
     final s = app.settings;
     return GalleryCover(g, item: widget.item, width: s.d('grid.width'), fit: s.s('grid.fit') == 'contain' ? BoxFit.contain : BoxFit.cover);
@@ -362,7 +391,7 @@ class _GalleryCardState extends State<GalleryCard> {
     final lines = s.i('grid.titleLines');
     final text = Theme.of(context).textTheme;
     final saved = app.library.byKey.containsKey(g.key);
-    final selected = widget.selection?.keys.contains(g.key) ?? false;
+    final selected = _wasSelected = _selected;
     final blurred = v == BlAction.blur;
 
     Widget cover = _cover(context);

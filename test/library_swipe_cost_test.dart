@@ -104,8 +104,117 @@ void main() {
     final s = app.shelf.entries.values.first.gallery;
     app.history.record(s.chapterOf(s.chapters.first.withPages(4)), 3);
     await t.pump();
-    expect(unreadCounted, unread + 1, reason: 'reading one chapter counted other series again');
+    expect(unreadCounted, lessThanOrEqualTo(unread + 1), reason: 'reading one chapter counted other series again');
     await t.pumpAndSettle();
+  });
+
+  // On the A53 the library's first open counted every title twice (96 ms each): What's new noted
+  // the version just after the first frame, and any setting made every count stale.
+  testWidgets('only chapter filter settings count unread chapters again', (t) async {
+    await l.start(t);
+    for (var i = 0; i < 20; i++) {
+      app.shelf.add(l.series('s$i', 'Title $i', chapters: 30));
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    final unread = unreadCounted;
+    app.settings.set('about.seen', '9.9.9');
+    await t.pumpAndSettle();
+    expect(unreadCounted, unread, reason: 'an unrelated setting counted every title again');
+    app.settings.set('chapters.onePerNumber', false);
+    await t.pumpAndSettle();
+    expect(unreadCounted, greaterThan(unread));
+  });
+
+  // On the A53 the first open of a 1000-title library froze for 112 ms counting every title's
+  // unread chapters, when a screenful of cards shows them.
+  testWidgets('the library counts unread chapters only for the titles it shows, unless it sorts or filters by them', (t) async {
+    await l.start(t);
+    for (var i = 0; i < 200; i++) {
+      app.shelf.add(l.series('s$i', 'Title $i', chapters: 10));
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    expect(unreadCounted, lessThan(100), reason: 'every title was counted');
+    await t.pumpAndSettle();
+    final c = app.shelf.all;
+    c.sort = 'unread';
+    app.shelf.changed(c);
+    await t.pumpAndSettle();
+    expect(unreadCounted, greaterThanOrEqualTo(200));
+  });
+
+  // On the phone each key typed in the library's search took 11–15 ms to build: the two
+  // categories kept ready beside it were built again with it.
+  testWidgets('typing in search builds only the shown category; the others wait until it is still', (t) async {
+    await l.start(t);
+    final fmc = app.shelf.addCategory('FMC'), manhwa = app.shelf.addCategory('Manhwa');
+    for (var i = 0; i < 40; i++) {
+      app.shelf.add(l.series('s$i', 'Title $i'), categories: [i.isEven ? fmc.id : manhwa.id]);
+    }
+    libraryTab.value = fmc.id;
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    Future<void> still() async {
+      for (var i = 0; i < 20; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    await still();
+    Finder grids() => find.byType(GalleryGrid, skipOffstage: false);
+    final ready = grids().evaluate().length;
+    expect(ready, greaterThan(1), reason: 'the neighbours are ready');
+
+    await t.tap(find.byTooltip('Search the library').first);
+    await t.pumpAndSettle();
+    for (final q in ['t', 'ti', 'tit']) {
+      await t.enterText(find.byType(TextField), q);
+      await t.pump();
+      expect(grids(), findsOneWidget, reason: 'the neighbours were built again with "$q"');
+    }
+    await still();
+    expect(grids(), findsNWidgets(ready));
+  });
+
+  // On the A53 each tap while selecting built for 13–15 ms: the whole grid was built again.
+  testWidgets('picking a title while selecting rebuilds only its card', (t) async {
+    await l.start(t);
+    for (var i = 0; i < 30; i++) {
+      app.shelf.add(l.single('x$i', 'Title $i'));
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    await t.longPress(find.text('Title 29'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Select').last);
+    await t.pumpAndSettle();
+    final tap = await measure(t, () async {
+      await t.tap(find.text('Title 28'));
+      await t.pump();
+    });
+    expect(tap.builds, lessThan(300), reason: 'the grid was built again (440 widgets before)');
+    expect(find.text('2 selected'), findsOneWidget);
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('History knows which series have anything read, through reading, removing and clearing', (t) async {
+    await l.start(t);
+    final a = l.series('a', 'A', chapters: 3), b = l.series('b', 'B', chapters: 3);
+    final h = app.history;
+    expect(h.anyIn(a.seriesKey), isFalse);
+    h.record(a.chapterOf(a.chapters[0].withPages(4)), 1);
+    h.record(a.chapterOf(a.chapters[1].withPages(4)), 1);
+    h.record(a.chapterOf(a.chapters[1].withPages(4)), 2); // same chapter again
+    expect((h.anyIn(a.seriesKey), h.anyIn(b.seriesKey)), (true, false));
+    h.remove(a.chapterOf(a.chapters[0]).key);
+    expect(h.anyIn(a.seriesKey), isTrue);
+    h.remove(a.chapterOf(a.chapters[1]).key);
+    expect(h.anyIn(a.seriesKey), isFalse);
+    h.record(b.chapterOf(b.chapters[0].withPages(4)), 1);
+    expect(h.anyIn(b.seriesKey), isTrue);
+    h.clear();
+    expect(h.anyIn(b.seriesKey), isFalse);
   });
 
   testWidgets('the theme is the same object while its settings stay the same', (t) async {

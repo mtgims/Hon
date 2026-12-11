@@ -106,6 +106,9 @@ List<T> pickChapters<T>(List<T> all, ChapterFilter f, Chapter Function(T) chapte
         e
   ];
   if (!f.onePerNumber) return out;
+  // Most series have one upload per number: nothing to choose between.
+  final numbers = <double>{};
+  if (out.every((e) => switch (chapter(e).number) { null => true, final n => numbers.add(n) })) return out;
   final count = <String, int>{};
   for (final e in out) {
     count.update(groupKey(chapter(e)), (n) => n + 1, ifAbsent: () => 1);

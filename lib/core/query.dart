@@ -63,7 +63,7 @@ List<String> splitTerms(String s) => [
 
 /// Same syntax, run locally against the library.
 bool matchesLocal(Gallery g, String query) {
-  for (var term in splitTerms(query.toLowerCase())) {
+  for (var term in _terms(query)) {
     final neg = term.startsWith('-') && term.length > 1;
     if (neg) term = term.substring(1);
     if (term.isEmpty) continue;
@@ -84,15 +84,37 @@ bool matchesLocal(Gallery g, String query) {
       };
     } else {
       hit = _title(g, term) ||
-          g.tags.any((t) => t.name.toLowerCase().contains(term));
+          _tagNames(g).any((t) => t.contains(term));
     }
     if (hit == neg) return false;
   }
   return true;
 }
 
-bool _title(Gallery g, String v) =>
-    g.title.toLowerCase().contains(v) || g.titleAlt.toLowerCase().contains(v);
+// The library filters every title per keystroke: the query is split once, and each title's
+// text lowered once while it stays the same.
+var _lastQuery = ('', const <String>[]);
+List<String> _terms(String query) =>
+    (_lastQuery.$1 == query ? _lastQuery : _lastQuery = (query, splitTerms(query.toLowerCase()))).$2;
+
+final _lowTitles = Expando<(String, String, String, String)>();
+final _lowTags = Expando<(List<Tag>, int, List<String>)>();
+
+bool _title(Gallery g, String v) {
+  var low = _lowTitles[g];
+  if (low == null || !identical(low.$1, g.title) || !identical(low.$2, g.titleAlt)) {
+    low = _lowTitles[g] = (g.title, g.titleAlt, g.title.toLowerCase(), g.titleAlt.toLowerCase());
+  }
+  return low.$3.contains(v) || low.$4.contains(v);
+}
+
+List<String> _tagNames(Gallery g) {
+  var low = _lowTags[g];
+  if (low == null || !identical(low.$1, g.tags) || low.$2 != g.tags.length) {
+    low = _lowTags[g] = (g.tags, g.tags.length, [for (final t in g.tags) t.name.toLowerCase()]);
+  }
+  return low.$3;
+}
 
 bool _num(num a, String expr) => compareNum(a, expr) ?? false;
 

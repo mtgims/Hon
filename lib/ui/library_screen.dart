@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../core/query.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
+import '../core/telemetry.dart';
 import 'best_versions.dart' show BetterSourcesScreen;
 import 'desktop.dart';
 import 'gallery_card.dart';
@@ -53,7 +54,11 @@ Map<String, String> get librarySorts => {'added': tr('Recently added'), 'read': 
 List<LibraryTitle> titlesFor(ShelfCategory c) =>
     c.id == Shelf.savedId ? savedTitles(app.shelf, app.library) : libraryTitles(app.shelf, app.library);
 
-typedef LibraryRow = ({LibraryTitle title, int? unread});
+/// The unread count is worked out when a card shows it, unless the category filters or sorts by
+/// it: counting a big library's every title froze its first open.
+extension type const LibraryRow(LibraryTitle title) {
+  int? get unread => _unreadOf(title);
+}
 
 Set<String> _languages(Gallery g) => {
       for (final l in g.language.split(', ')) if (l.isNotEmpty) l.toLowerCase(),
@@ -69,10 +74,10 @@ int rowsWorkedOut = 0, unreadCounted = 0;
 
 /// Kept until that series' reading, the downloads or the settings change.
 int? _unreadOf(LibraryTitle t) {
-  final g = t.gallery, stamp = (app.history.versionOf(g.seriesKey), app.library.generation, app.settings.generation, t.item);
+  final g = t.gallery, stamp = (app.history.versionOf(g.seriesKey), app.settings.chapterGeneration, t.item);
   if (_unread[g] case (final at, final n) when at == stamp) return n;
   unreadCounted++;
-  final n = unreadIn(t, finished: app.history.finishedKey, filter: app.settings.chapterFilterFor(t.key));
+  final n = unreadIn(t, finished: app.history.finishedKey, filter: app.settings.chapterFilterFor(t.key), anyRead: app.history.anyIn);
   _unread[g] = (stamp, n);
   return n;
 }
@@ -91,9 +96,8 @@ List<LibraryRow> libraryRows(ShelfCategory c, String query) {
     if (saved && (f['library'] == 'yes' && t.entry == null || f['library'] == 'no' && t.entry != null)) continue;
     if (f['source'] case final String src when g.source != src) continue;
     if (f['language'] case final String l when !_languages(g).contains(l)) continue;
-    final unread = _unreadOf(t);
-    if (f['unread'] == true && unread == 0) continue;
-    rows.add((title: t, unread: unread));
+    if (f['unread'] == true && _unreadOf(t) == 0) continue;
+    rows.add(LibraryRow(t));
   }
   final last = <String, DateTime>{};
   if (c.sort == 'read') {
@@ -168,6 +172,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   // Each category's, kept until anything they come from changes, so a build per scroll frame
   // or a swipe doesn't merge and sort the whole library again.
   final _cached = <String, (Object, List<LibraryRow>)>{};
+  final _found = <String, (List<LibraryRow>, String, List<LibraryRow>)>{};
   List<LibraryRow> _rows = const [];
   Timer? _warm;
 
@@ -183,10 +188,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   List<LibraryRow> _rowsFor(ShelfCategory c) {
-    final key = (c, query, app.shelf.generation, app.library.generation, app.history.generation, app.settings.generation);
-    if (_cached[c.id] case (final at, final rows) when at == key) return rows;
-    final rows = libraryRows(c, query);
-    _cached[c.id] = (key, rows);
+    final key = (c, app.shelf.generation, app.library.generation, app.history.generation, app.settings.generation);
+    final List<LibraryRow> all;
+    if (_cached[c.id] case (final at, final rows) when at == key) {
+      all = rows;
+    } else {
+      all = Telemetry.time('rows', () => libraryRows(c, ''), () => {'unread': unreadCounted});
+      _cached[c.id] = (key, all);
+    }
+    if (query.isEmpty) return all;
+    // Typing only narrows the sorted rows down.
+    if (_found[c.id] case (final at, final q, final rows) when identical(at, all) && q == query) return rows;
+    final rows = [for (final r in all) if (matchesLocal(r.title.gallery, query)) r];
+    _found[c.id] = (all, query, rows);
     return rows;
   }
 
@@ -321,9 +335,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               () => showLibraryOptions(context, c), iconOnly: filters == 0);
           final label = saved ? tr('Search downloads') : tr('Search the library');
           final search = BarAction(Icons.search, label, _openSearch, iconOnly: true);
-          final grid = ListenableBuilder(
-            listenable: selection,
-            builder: (_, _) => GalleryGrid(
+          final grid = GalleryGrid(
                 rows.length,
                 (i) => GalleryCard(rows[i].title.gallery,
                     key: ValueKey(rows[i].title.key),
@@ -335,8 +347,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 controller: _scroll,
                 // The swipe clips; the list's own clip would cut off the tabs held in place.
                 clip: swipes ? Clip.none : Clip.hardEdge,
-                header: header),
-          );
+                header: header);
           return Pane(
             title: saved ? tr('Downloads') : desk && c.id != Shelf.allId ? c.name : tr('Library'),
             subtitle: total == 0 || !app.settings.b('lib.count')
@@ -728,8 +739,13 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
   @override
   void didUpdateWidget(_SwipeCategories old) {
     super.didUpdateWidget(old);
-    // Titles changed: rebuild the neighbours next time.
-    if (widget.swipe.value == 0) _peeks.clear();
+    // Titles changed: the neighbours are built again once it's still (each is a whole grid, and
+    // rebuilding both with every key typed in search cost each keystroke a dropped frame).
+    if (widget.swipe.value == 0) {
+      _peeks.clear();
+      _ready = 0;
+      _prepareSoon();
+    }
   }
 
   void _update(DragUpdateDetails d) {

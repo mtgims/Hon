@@ -60,7 +60,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.shelf, app.history, app.downloads, app.library]),
+        listenable: Listenable.merge([app.shelf, app.shelf.checkProgress, app.history, app.downloads, app.library]),
         builder: (context, _) {
           final shelf = app.shelf, run = shelf.checking;
           final rows = <Object>[];

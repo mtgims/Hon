@@ -11,6 +11,7 @@ import 'models.dart';
 import 'naming.dart';
 import 'generation.dart';
 import 'l10n.dart';
+import 'telemetry.dart';
 
 const imageExts = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'};
 bool isImage(String path) => imageExts.contains(p.extension(path).toLowerCase());
@@ -41,7 +42,21 @@ class LibraryItem {
 
   /// A series' saved chapters in reading order; empty otherwise.
   final List<LibraryItem> chapters;
-  LibraryItem(this.gallery, this.path, this.added, {this.first, this.art, this.chapters = const []});
+
+  /// What the files looked like when read, so a scan can tell they're the same; empty for
+  /// items that are always read again.
+  final String stamp;
+
+  /// From a scan: the same as the item already known at [path].
+  final bool unchanged;
+  LibraryItem(this.gallery, this.path, this.added, {this.first, this.art, this.chapters = const [], this.stamp = ''})
+      : unchanged = false;
+  LibraryItem.unchanged(this.path, this.added, this.stamp)
+      : gallery = Gallery(source: '', id: '', title: ''),
+        first = null,
+        art = null,
+        chapters = const [],
+        unchanged = true;
   bool get isArchive => FileSystemEntity.isFileSync(path);
   bool get isSeries => gallery.isSeries;
   bool get managed => gallery.source != 'local';
@@ -92,6 +107,25 @@ class Library extends ChangeNotifier with Generation {
 
   List<LibraryItem> items = [];
   Map<String, LibraryItem> byKey = {};
+
+  /// The saved series that holds the chapter [key], if any. Indexed once per change: asked for
+  /// every card and every selected title, a search through all chapters cost 100 ms per tap
+  /// with 1000 titles selected.
+  LibraryItem? seriesHolding(String key) {
+    final at = (items, items.length, generation);
+    if (_holdingAt != at) {
+      _holdingAt = at;
+      _holding = {
+        for (final s in items)
+          if (s.isSeries)
+            for (final c in s.chapters) c.gallery.key: s,
+      };
+    }
+    return _holding[key];
+  }
+
+  Object? _holdingAt;
+  var _holding = <String, LibraryItem>{};
   bool scanning = false;
 
   Future<void>? _running;
@@ -107,7 +141,7 @@ class Library extends ChangeNotifier with Generation {
     return _running = () async {
       do {
         _again = false;
-        await _scanOnce();
+        await Telemetry.span('scan', _scanOnce);
       } while (_again);
     }()
         .whenComplete(() => _running = null);
@@ -116,14 +150,38 @@ class Library extends ChangeNotifier with Generation {
   Future<void> _scanOnce() async {
     scanning = true;
     notifyListeners();
-    final found = <LibraryItem>[];
+    final dir = root();
+    final old = <String, LibraryItem>{
+      for (final i in items) ...{
+        for (final c in i.chapters) c.path: c,
+        i.path: i,
+      },
+    };
+    final known = {for (final MapEntry(:key, :value) in old.entries) if (value.stamp.isNotEmpty) key: value.stamp};
+    List<LibraryItem> found;
     try {
-      final dir = Directory(root());
-      if (await dir.exists()) await _scan(dir, found, 0);
-    } on FileSystemException {
-      // Unreadable folder: show what could be read.
+      found = await Isolate.run(() => scanTree(dir, known));
+    } on Object {
+      found = const []; // unreadable root
     }
-    found.sort((a, b) => b.added.compareTo(a.added));
+    // What didn't change stays the same object, so work cached per item (unread counts, covers)
+    // survives a scan after every download.
+    LibraryItem keep(LibraryItem it) {
+      if (it.unchanged) return old[it.path]!;
+      if (!it.isSeries) return it;
+      final chapters = [for (final c in it.chapters) keep(c)];
+      sortChapters(chapters, it.gallery);
+      var added = it.added;
+      for (final c in chapters) {
+        if (c.added.isAfter(added)) added = c.added;
+      }
+      if (old[it.path] case final was? when was.stamp == it.stamp && was.added == added && listEquals(was.chapters, chapters)) {
+        return was;
+      }
+      return LibraryItem(it.gallery, it.path, added, art: it.art, chapters: chapters, stamp: it.stamp);
+    }
+
+    found = [for (final i in found) keep(i)]..sort((a, b) => b.added.compareTo(a.added));
     items = found;
     byKey = {
       for (final i in found) ...{
@@ -132,146 +190,8 @@ class Library extends ChangeNotifier with Generation {
       },
     };
     scanning = false;
-    notifyListeners();
+    Telemetry.time('scan.notify', notifyListeners, () => {'items': found.length});
   }
-
-  Future<void> _scan(Directory d, List<LibraryItem> out, int depth) async {
-    final List<FileSystemEntity> entries;
-    try {
-      entries = await d.list(followLinks: false).toList();
-    } on FileSystemException {
-      return;
-    }
-    if (entries.any((e) => p.basename(e.path) == '.incomplete')) return;
-    final series = depth > 0 ? await _seriesInfo(entries) : null;
-    if (series != null) {
-      final it = await _series(d, series, entries);
-      if (it.chapters.isNotEmpty) out.add(it);
-      return;
-    }
-    var images = 0;
-    for (final e in entries) {
-      if (e is Directory && depth < 8) {
-        await _scan(e, out, depth + 1);
-      } else if (e is File) {
-        final ext = p.extension(e.path).toLowerCase();
-        if (isImage(e.path)) images++;
-        if (ext == '.cbz' || ext == '.zip') out.add(await _archive(e));
-      }
-    }
-    if (images > 0 && depth > 0) {
-      out.add(await _item(d.path, File(p.join(d.path, 'info.json')), p.basename(d.path), images, d));
-    }
-  }
-
-  Future<Gallery?> _seriesInfo(List<FileSystemEntity> entries) async {
-    final info = entries.whereType<File>().where((e) => p.basename(e.path) == 'info.json').firstOrNull;
-    if (info == null || entries.any((e) => e is File && isImage(e.path) && !isSeriesArt(e.path))) return null;
-    try {
-      final g = Gallery.fromJson(jsonDecode(await info.readAsString()) as Map<String, dynamic>);
-      return g.isSeries ? g : null;
-    } on Exception {
-      return null;
-    }
-  }
-
-  /// Each image folder or archive inside is a chapter.
-  Future<LibraryItem> _series(Directory d, Gallery g, List<FileSystemEntity> entries) async {
-    final chapters = <LibraryItem>[];
-    for (final e in entries) {
-      if (e is Directory) {
-        // Chapters are one level down. Anything deeper is ignored, as are chapters still downloading.
-        final inside = await e.list(followLinks: false).toList().catchError((Object _) => <FileSystemEntity>[]);
-        if (inside.any((x) => p.basename(x.path) == '.incomplete')) continue;
-        final images = inside.where((x) => x is File && isImage(x.path)).length;
-        if (images > 0) chapters.add(await _item(e.path, File(p.join(e.path, 'info.json')), p.basename(e.path), images, e));
-      } else if (e is File && const {'.cbz', '.zip'}.contains(p.extension(e.path).toLowerCase())) {
-        chapters.add(await _archive(e));
-      }
-    }
-    sortChapters(chapters, g);
-    // Dated by its chapters, so saving the cover later doesn't make it look newly added.
-    var added = chapters.isEmpty ? (await d.stat()).modified : chapters.first.added;
-    for (final c in chapters) {
-      if (c.added.isAfter(added)) added = c.added;
-    }
-    final art = entries.whereType<File>().where((e) => isSeriesArt(e.path)).firstOrNull;
-    return LibraryItem(g, d.path, added, art: art, chapters: chapters);
-  }
-
-  Future<LibraryItem> _item(String path, File info, String name, int pages, FileSystemEntity e, {ZipPage? first}) async {
-    Gallery? g;
-    try {
-      g = Gallery.fromJson(jsonDecode(await info.readAsString()) as Map<String, dynamic>);
-    } on Exception {
-      g = null;
-    }
-    g ??= Gallery(source: 'local', id: p.relative(path, from: root()), title: name, pages: pages);
-    // It holds pages, whatever its info.json says.
-    if (g.isSeries) g.kind = 'gallery';
-    return LibraryItem(g, path, (await e.stat()).modified, first: first);
-  }
-
-  // What each archive held when last read, so a scan (one after every download) only opens
-  // archives that changed.
-  final _summaries = <String, ({int size, DateTime modified, ArchiveSummary? sum})>{};
-
-  Future<LibraryItem> _archive(File f) async {
-    final src = f.path;
-    final stat = await f.stat();
-    final known = _summaries[src];
-    if (known != null && known.size == stat.size && known.modified == stat.modified) {
-      return _fromSummary(f, known.sum, stat.modified, tidy: false);
-    }
-    ArchiveSummary? sum;
-    try {
-      sum = await _inIsolate(archiveSummary, src);
-    } on Object {
-      sum = null; // unreadable: still listed, by name
-    }
-    _summaries[src] = (size: stat.size, modified: stat.modified, sum: sum);
-    return _fromSummary(f, sum, stat.modified);
-  }
-
-  Future<LibraryItem> _fromSummary(File f, ArchiveSummary? sum, DateTime modified, {bool tidy = true}) async {
-    final src = f.path;
-    Gallery? g;
-    if (sum?.info case final inside?) {
-      try {
-        g = Gallery.fromJson(jsonDecode(inside) as Map<String, dynamic>);
-      } on Exception {
-        g = null;
-      }
-    }
-    if (g != null) {
-      if (tidy) await _tidy(src, g, sum!.first);
-      if (g.isSeries) g.kind = 'gallery';
-      return LibraryItem(g, src, modified, first: sum!.first);
-    }
-    // Older downloads kept the details beside the archive.
-    return _item(src, File('$src.json'), p.basenameWithoutExtension(src), 0, f, first: sum?.first);
-  }
-
-  /// Older versions wrote name.cbz.json and name.cbz.cover beside each CBZ. Only removed when
-  /// they match the archive exactly.
-  Future<void> _tidy(String src, Gallery inside, ZipPage? first) async {
-    try {
-      final json = File('$src.json');
-      if (await json.exists()) {
-        final beside = Gallery.fromJson(jsonDecode(await json.readAsString()) as Map<String, dynamic>);
-        if (beside.key == inside.key) await json.delete();
-      }
-      final cover = File('$src.cover');
-      if (first != null && await cover.exists() && await cover.length() == first.size) {
-        final page1 = await first.read();
-        final bytes = await cover.readAsBytes();
-        if (listEquals(page1, bytes)) await cover.delete();
-      }
-    } on Object {
-      // Leave anything that can't be checked.
-    }
-  }
-
   /// In reading order, read in place.
   Future<List<LocalPage>> pages(LibraryItem it) async {
     if (it.isSeries) return const [];
@@ -320,7 +240,14 @@ class Library extends ChangeNotifier with Generation {
     // Deleting the last chapter deletes the series.
     if (parent != null && parent.chapters.length == 1) return delete(parent);
     await _deleteFiles(it);
-    parent?.chapters.remove(it);
+    // A new series item, not the old one changed: work cached per item must see the difference.
+    if (parent != null) {
+      final left = [for (final c in parent.chapters) if (c != it) c];
+      final added = left.map((c) => c.added).reduce((a, b) => a.isAfter(b) ? a : b);
+      final now = LibraryItem(parent.gallery, parent.path, added, art: parent.art, chapters: left, stamp: parent.stamp);
+      items[items.indexOf(parent)] = now;
+      byKey[parent.gallery.key] = now;
+    }
     items.remove(it);
     byKey.remove(it.gallery.key);
     for (final c in it.chapters) {
@@ -361,6 +288,162 @@ class Library extends ChangeNotifier with Generation {
       } on FileSystemException {
         // Missing or busy; nothing reads it any more.
       }
+    }
+  }
+}
+
+/// The library under [root], found on an isolate with plain file calls (tens of thousands of
+/// small async ones on the UI isolate took a minute on a phone). Items whose [known] stamp is
+/// unchanged come back as [LibraryItem.unchanged] stubs and aren't read again; a series always
+/// comes back whole, its chapters unsorted.
+List<LibraryItem> scanTree(String root, Map<String, String> known) {
+  final out = <LibraryItem>[];
+  final dir = Directory(root);
+  if (dir.existsSync()) _Scan(root, known).dir(dir, out, 0);
+  return out;
+}
+
+class _Scan {
+  final String root;
+  final Map<String, String> known;
+  _Scan(this.root, this.known);
+
+  List<FileSystemEntity> _list(Directory d) {
+    try {
+      return d.listSync(followLinks: false);
+    } on FileSystemException {
+      return const [];
+    }
+  }
+
+  String _stampOf(FileStat s) => s.type == FileSystemEntityType.notFound ? '-' : '${s.modified.microsecondsSinceEpoch}:${s.size}';
+
+  void dir(Directory d, List<LibraryItem> out, int depth) {
+    final entries = _list(d);
+    if (entries.any((e) => p.basename(e.path) == '.incomplete')) return;
+    final series = depth > 0 ? _seriesInfo(entries) : null;
+    if (series != null) {
+      final it = _series(d, series.$1, series.$2, entries);
+      if (it.chapters.isNotEmpty) out.add(it);
+      return;
+    }
+    var images = 0;
+    for (final e in entries) {
+      if (e is Directory && depth < 8) {
+        dir(e, out, depth + 1);
+      } else if (e is File) {
+        final ext = p.extension(e.path).toLowerCase();
+        if (isImage(e.path)) images++;
+        if (ext == '.cbz' || ext == '.zip') out.add(_archive(e));
+      }
+    }
+    if (images > 0 && depth > 0) out.add(_folder(d, images));
+  }
+
+  (Gallery, String)? _seriesInfo(List<FileSystemEntity> entries) {
+    final info = entries.whereType<File>().where((e) => p.basename(e.path) == 'info.json').firstOrNull;
+    if (info == null || entries.any((e) => e is File && isImage(e.path) && !isSeriesArt(e.path))) return null;
+    try {
+      final stamp = _stampOf(info.statSync());
+      final g = Gallery.fromJson(jsonDecode(info.readAsStringSync()) as Map<String, dynamic>);
+      return g.isSeries ? (g, stamp) : null;
+    } on Exception {
+      return null;
+    }
+  }
+
+  /// Each image folder or archive inside is a chapter.
+  LibraryItem _series(Directory d, Gallery g, String infoStamp, List<FileSystemEntity> entries) {
+    final chapters = <LibraryItem>[];
+    for (final e in entries) {
+      if (e is Directory) {
+        // Chapters are one level down. Anything deeper is ignored, as are chapters still downloading.
+        if (_chapter(e) case final c?) chapters.add(c);
+      } else if (e is File && const {'.cbz', '.zip'}.contains(p.extension(e.path).toLowerCase())) {
+        chapters.add(_archive(e));
+      }
+    }
+    // Dated by its chapters, so saving the cover later doesn't make it look newly added.
+    var added = chapters.isEmpty ? d.statSync().modified : chapters.first.added;
+    for (final c in chapters) {
+      if (c.added.isAfter(added)) added = c.added;
+    }
+    final art = entries.whereType<File>().where((e) => isSeriesArt(e.path)).firstOrNull;
+    return LibraryItem(g, d.path, added, art: art, chapters: chapters, stamp: '$infoStamp ${art?.path}');
+  }
+
+  /// Listed again only when the folder or its info.json changed (a page or the .incomplete
+  /// mark coming or going changes the folder).
+  LibraryItem? _chapter(Directory e) {
+    final ds = e.statSync(), info = File(p.join(e.path, 'info.json'));
+    final stamp = '${_stampOf(ds)} ${_stampOf(info.statSync())}';
+    if (known[e.path] == stamp) return LibraryItem.unchanged(e.path, ds.modified, stamp);
+    final inside = _list(e);
+    if (inside.any((x) => p.basename(x.path) == '.incomplete')) return null;
+    final images = inside.where((x) => x is File && isImage(x.path)).length;
+    return images > 0 ? _item(e.path, info, p.basename(e.path), images, ds.modified, stamp) : null;
+  }
+
+  LibraryItem _folder(Directory d, int images) {
+    final info = File(p.join(d.path, 'info.json'));
+    return _item(d.path, info, p.basename(d.path), images, d.statSync().modified, '');
+  }
+
+  LibraryItem _item(String path, File info, String name, int pages, DateTime modified, String stamp, {ZipPage? first}) {
+    Gallery? g;
+    try {
+      g = Gallery.fromJson(jsonDecode(info.readAsStringSync()) as Map<String, dynamic>);
+    } on Exception {
+      g = null;
+    }
+    g ??= Gallery(source: 'local', id: p.relative(path, from: root), title: name, pages: pages);
+    // It holds pages, whatever its info.json says.
+    if (g.isSeries) g.kind = 'gallery';
+    return LibraryItem(g, path, modified, first: first, stamp: stamp);
+  }
+
+  // Opened only when the archive changed.
+  LibraryItem _archive(File f) {
+    final src = f.path, stat = f.statSync(), stamp = _stampOf(stat);
+    if (known[src] == stamp) return LibraryItem.unchanged(src, stat.modified, stamp);
+    ArchiveSummary? sum;
+    try {
+      sum = archiveSummary(src);
+    } on Object {
+      sum = null; // unreadable: still listed, by name
+    }
+    Gallery? g;
+    if (sum?.info case final inside?) {
+      try {
+        g = Gallery.fromJson(jsonDecode(inside) as Map<String, dynamic>);
+      } on Exception {
+        g = null;
+      }
+    }
+    if (g != null) {
+      _tidy(src, g, sum!.first);
+      if (g.isSeries) g.kind = 'gallery';
+      return LibraryItem(g, src, stat.modified, first: sum.first, stamp: stamp);
+    }
+    // Older downloads kept the details beside the archive.
+    return _item(src, File('$src.json'), p.basenameWithoutExtension(src), 0, stat.modified, stamp, first: sum?.first);
+  }
+
+  /// Older versions wrote name.cbz.json and name.cbz.cover beside each CBZ. Only removed when
+  /// they match the archive exactly.
+  void _tidy(String src, Gallery inside, ZipPage? first) {
+    try {
+      final json = File('$src.json');
+      if (json.existsSync()) {
+        final beside = Gallery.fromJson(jsonDecode(json.readAsStringSync()) as Map<String, dynamic>);
+        if (beside.key == inside.key) json.deleteSync();
+      }
+      final cover = File('$src.cover');
+      if (first != null && cover.existsSync() && cover.lengthSync() == first.size) {
+        if (listEquals(readZipPage(first), cover.readAsBytesSync())) cover.deleteSync();
+      }
+    } on Object {
+      // Leave anything that can't be checked.
     }
   }
 }

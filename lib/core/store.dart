@@ -56,25 +56,50 @@ class JsonFile {
       final tmp = File('${file.path}.tmp');
       final data = p();
       final name = file.uri.pathSegments.last;
-      final bytes = data is RawJson
-          ? data.text.length > 1 << 20
-              ? await Telemetry.span('encode', () => _utf8Away(data.text), {'src': name})
-              : Telemetry.time('encode', () => utf8.encode(data.text), () => {'src': name})
-          : away ? await Telemetry.span('encode', () => _encodeAway(data), {'src': name}) : Telemetry.time('encode', () => utf8.encode(jsonEncode(data)), () => {'src': name});
+      final Uint8List bytes;
+      if (data is RawJson && data.parts != null) {
+        bytes = await Telemetry.span('encode', () => _joinAway(data.parts!), {'src': name});
+      } else if (data is RawJson) {
+        bytes = data.text.length > 1 << 20
+            ? await Telemetry.span('encode', () => _utf8Away(data.text), {'src': name})
+            : Telemetry.time('encode', () => utf8.encode(data.text), () => {'src': name});
+      } else {
+        bytes = away ? await Telemetry.span('encode', () => _encodeAway(data), {'src': name}) : Telemetry.time('encode', () => utf8.encode(jsonEncode(data)), () => {'src': name});
+      }
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(file.path);
     });
   }
 }
 
+/// Runs [f] over [items] a couple of milliseconds at a time with a frame between, for work that
+/// may wait but shouldn't hold the UI thread.
+Future<void> inSlices<T>(List<T> items, void Function(T) f) async {
+  final sw = Stopwatch()..start();
+  for (final it in items) {
+    f(it);
+    if (sw.elapsedMicroseconds > 2000) {
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+      sw.reset();
+    }
+  }
+}
+
 /// Already encoded, for files that keep each part's JSON between saves.
 class RawJson {
   final String text;
-  const RawJson(this.text);
+  final List<String>? parts;
+  const RawJson(this.text) : parts = null;
+
+  /// Joined and encoded on an isolate. Strings reach it without a copy, so the UI thread only
+  /// lists them: joining a big library there cost 40 ms per save on a phone.
+  const RawJson.parts(List<String> this.parts) : text = '';
 }
 
 Object? _same(Object? j) => j;
 
 Future<Uint8List> _utf8Away(String text) => Isolate.run(() => utf8.encode(text));
+
+Future<Uint8List> _joinAway(List<String> parts) => Isolate.run(() => utf8.encode(parts.join()));
 
 Future<Uint8List> _encodeAway(Object? data) => Isolate.run(() => utf8.encode(jsonEncode(data)));

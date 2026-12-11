@@ -39,7 +39,7 @@ void rememberSeries(Gallery series) {
 LibraryItem? savedSeries(String key) {
   final it = app.library.byKey[key];
   if (it != null && it.isSeries) return it;
-  return app.library.items.where((s) => s.isSeries && s.chapters.any((c) => c.gallery.key == key)).firstOrNull;
+  return app.library.seriesHolding(key);
 }
 
 // Per series and per list, not only the last one: the library behind a series page asks about

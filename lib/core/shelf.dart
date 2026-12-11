@@ -167,8 +167,10 @@ class Shelf extends ChangeNotifier with Generation {
 
   int _moved = 0;
 
-  /// Progress of a running check.
-  ({int done, int total})? checking;
+  /// Progress of a running check, apart from the shelf: every card listens to the shelf, and
+  /// a check of a big library moves on hundreds of times.
+  final checkProgress = ValueNotifier<({int done, int total})?>(null);
+  ({int done, int total})? get checking => checkProgress.value;
   bool _stop = false;
 
   Future<void> load() async {
@@ -204,11 +206,28 @@ class Shelf extends ChangeNotifier with Generation {
   /// What [toJson] gives, with each title's JSON kept from the last save.
   RawJson _encoded() {
     final head = jsonEncode(_head());
-    final list = [
-      for (final e in entries.values)
-        '{"gallery":${encodedGallery(e.gallery)},"added":"${e.added.toIso8601String()}"${e.categories.isEmpty ? '' : ',"categories":${jsonEncode(e.categories)}'}}'
-    ];
-    return RawJson('${head.substring(0, head.length - 1)},"entries":[${list.join(',')}]}');
+    final parts = ['${head.substring(0, head.length - 1)},"entries":['];
+    var first = true;
+    for (final e in entries.values) {
+      if (!first) parts.add(',');
+      first = false;
+      parts.add(_entryJson(e));
+    }
+    return RawJson.parts(parts..add(']}'));
+  }
+
+  /// The first save encodes every title (657 ms on a phone with 1000); done beforehand.
+  Future<void> warmSave() => inSlices(entries.values.toList(), _entryJson);
+
+  // Kept between saves while the entry's gallery and categories stay the same.
+  final _json = Expando<(Gallery, String, String)>();
+
+  String _entryJson(ShelfEntry e) {
+    final cats = e.categories.isEmpty ? '' : ',"categories":${jsonEncode(e.categories)}';
+    if (_json[e] case (final g, final c, final text) when identical(g, e.gallery) && c == cats) return text;
+    final text = '{"gallery":${encodedGallery(e.gallery)},"added":"${e.added.toIso8601String()}"$cats}';
+    _json[e] = (e.gallery, cats, text);
+    return text;
   }
 
   Map<String, dynamic> _head() => {
@@ -361,8 +380,7 @@ class Shelf extends ChangeNotifier with Generation {
     final total = bySource.values.fold(0, (a, l) => a + l.length);
     var done = 0, found = 0;
     _stop = false;
-    checking = (done: 0, total: total);
-    notifyListeners();
+    checkProgress.value = (done: 0, total: total);
     Future<void> run(Source s, List<ShelfEntry> l) async {
       for (final e in l) {
         if (_stop) return;
@@ -371,15 +389,17 @@ class Shelf extends ChangeNotifier with Generation {
           // Removed from the library or stopped while the site answered.
           if (!_stop && identical(entries[e.key], e)) {
             final before = updates.length;
-            if (_absorb(e, d)) file?.schedule(toJson);
+            if (_absorb(e, d)) {
+              file?.schedule(toJson);
+              notifyListeners();
+            }
             found += updates.length - before;
           }
         } on Exception {
           // Leave it; the next check tries again.
         }
         done++;
-        checking = (done: done, total: total);
-        notifyListeners();
+        checkProgress.value = (done: done, total: total);
       }
     }
 
@@ -387,7 +407,7 @@ class Shelf extends ChangeNotifier with Generation {
       await Future.wait([for (final MapEntry(:key, :value) in bySource.entries) run(key, value)]);
     } finally {
       if (!_stop) lastCheck = DateTime.now();
-      checking = null;
+      checkProgress.value = null;
       _save();
     }
     return found;
@@ -560,12 +580,15 @@ int libraryCount(Shelf shelf) => shelf.entries.length;
 /// Unread chapters among those [filter] shows; null when the chapters aren't known. A title
 /// without chapters counts as one. [finished] takes a key and the page count (see
 /// [History.finishedKey]).
-int? unreadIn(LibraryTitle t, {required bool Function(String key, int pages) finished, required ChapterFilter filter}) {
+/// [anyRead] says whether a series has anything read at all, to skip looking up each chapter.
+int? unreadIn(LibraryTitle t,
+    {required bool Function(String key, int pages) finished, required ChapterFilter filter, bool Function(String seriesKey)? anyRead}) {
   final g = t.gallery;
   if (!g.isSeries) return finished(g.key, g.pages) ? 0 : 1;
   final listed = g.chapters.isNotEmpty ? g.chapters : [for (final c in t.item?.chapters ?? const <LibraryItem>[]) c.gallery.asChapter];
   if (listed.isEmpty) return null;
   final saved = {for (final c in t.item?.chapters ?? const <LibraryItem>[]) c.gallery.chapter};
-  bool read(Chapter c) => finished('${g.seriesKey}#${c.id}', c.pages);
+  final none = anyRead != null && !anyRead(g.seriesKey);
+  bool read(Chapter c) => !none && finished('${g.seriesKey}#${c.id}', c.pages);
   return pickChapters(listed, filter, (c) => c, isRead: read, isSaved: (c) => saved.contains(c.id)).where((c) => !read(c)).length;
 }

@@ -1,0 +1,133 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/core/library.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/main.dart';
+import 'package:hon/ui/library_screen.dart';
+import 'package:path/path.dart' as p;
+
+import 'library_screen_test.dart' as l;
+
+/// [g] saved as Downloads lays it out: the series' info.json, one folder per chapter.
+Future<String> saveSeries(String root, Gallery g, {int chapters = 3}) async {
+  final home = Directory(p.join(root, g.id));
+  await home.create(recursive: true);
+  await File(p.join(home.path, 'info.json')).writeAsString(g.encode());
+  for (final c in g.chapters.take(chapters)) {
+    await saveChapter(home.path, g, c);
+  }
+  return home.path;
+}
+
+Future<void> saveChapter(String home, Gallery g, Chapter c) async {
+  final d = Directory(p.join(home, c.id.padLeft(3, '0')));
+  await d.create();
+  await File(p.join(d.path, 'info.json')).writeAsString(g.chapterOf(c).encode());
+  await File(p.join(d.path, '001.png')).writeAsBytes([0x89, 0x50, 0x4E, 0x47]);
+}
+
+void main() {
+  // On the owner's phone a library of 300 downloaded series took 68 s to scan, and every
+  // finished download scans again.
+  test('a scan keeps what did not change and reads again only what did', () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    final a = l.series('a', 'Alpha', chapters: 5), b = l.series('b', 'Beta', chapters: 5);
+    final home = await saveSeries(d.path, a);
+    await saveSeries(d.path, b);
+    final lib = Library(() => d.path);
+    await lib.scan();
+    final alpha = lib.items.firstWhere((i) => i.gallery.id == 'a'), beta = lib.items.firstWhere((i) => i.gallery.id == 'b');
+    expect(alpha.chapters.map((c) => c.gallery.chapter), ['1', '2', '3']);
+
+    await lib.scan();
+    expect(lib.items.firstWhere((i) => i.gallery.id == 'a'), same(alpha));
+    expect(lib.items.firstWhere((i) => i.gallery.id == 'b'), same(beta));
+
+    // A download finishing: a new chapter folder.
+    await saveChapter(home, a, a.chapters[3]);
+    await lib.scan();
+    final grown = lib.items.firstWhere((i) => i.gallery.id == 'a');
+    expect(grown, isNot(same(alpha)));
+    expect(grown.chapters.map((c) => c.gallery.chapter), ['1', '2', '3', '4']);
+    for (var i = 0; i < 3; i++) {
+      expect(grown.chapters[i], same(alpha.chapters[i]));
+    }
+    expect(lib.items.firstWhere((i) => i.gallery.id == 'b'), same(beta));
+    expect(lib.byKey[a.chapterOf(a.chapters[3]).key], same(grown.chapters[3]));
+
+    // Details changed by hand are read again.
+    final first = File(p.join(home, '001', 'info.json'));
+    await first.writeAsString((a.chapterOf(a.chapters.first)..title = 'Alpha, renamed by hand').encode());
+    await lib.scan();
+    expect(lib.items.firstWhere((i) => i.gallery.id == 'a').chapters.first.gallery.title, 'Alpha, renamed by hand');
+
+    // One still downloading is left out until it's done.
+    final part = Directory(p.join(home, '005'));
+    await part.create();
+    await File(p.join(part.path, '.incomplete')).writeAsString('x');
+    await File(p.join(part.path, '001.png')).writeAsBytes([1]);
+    await File(p.join(part.path, 'info.json')).writeAsString(a.chapterOf(a.chapters[4]).encode());
+    await lib.scan();
+    expect(lib.items.firstWhere((i) => i.gallery.id == 'a').chapters, hasLength(4));
+    await File(p.join(part.path, '.incomplete')).delete();
+    await lib.scan();
+    expect(lib.items.firstWhere((i) => i.gallery.id == 'a').chapters, hasLength(5));
+
+    // Deleting a chapter makes a new series item rather than changing the one others hold.
+    final before = lib.items.firstWhere((i) => i.gallery.id == 'a');
+    await lib.delete(before.chapters.last);
+    expect(before.chapters, hasLength(5));
+    final after = lib.items.firstWhere((i) => i.gallery.id == 'a');
+    expect(after.chapters, hasLength(4));
+    await lib.scan();
+    expect(lib.items.firstWhere((i) => i.gallery.id == 'a'), same(after));
+  });
+
+  test('the series holding a chapter is found, and follows scans and deletes', () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    final a = l.series('a', 'Alpha', chapters: 4);
+    final home = await saveSeries(d.path, a, chapters: 2);
+    final lib = Library(() => d.path);
+    await lib.scan();
+    final key3 = a.chapterOf(a.chapters[2]).key;
+    expect(lib.seriesHolding(a.chapterOf(a.chapters[1]).key)?.gallery.id, 'a');
+    expect(lib.seriesHolding(key3), isNull);
+    expect(lib.seriesHolding(a.key), isNull);
+
+    await saveChapter(home, a, a.chapters[2]);
+    await lib.scan();
+    expect(lib.seriesHolding(key3), same(lib.items.single));
+    await lib.delete(lib.byKey[key3]!);
+    expect(lib.seriesHolding(key3), isNull);
+    expect(lib.seriesHolding(a.chapterOf(a.chapters[1]).key), same(lib.items.single));
+  });
+
+  testWidgets('a download finishing counts unread again only for its own series', (t) async {
+    await l.start(t);
+    final all = [for (var i = 0; i < 30; i++) l.series('s$i', 'Title $i', chapters: 100)];
+    for (final g in all) {
+      app.shelf.add(g);
+    }
+    app.shelf.all.sort = 'title'; // both downloaded series on screen, where they're counted
+    late String home;
+    await t.runAsync(() async {
+      home = await saveSeries('${l.dir.path}/lib', all[0]);
+      await saveSeries('${l.dir.path}/lib', all[1]);
+      await app.library.scan();
+    });
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+
+    final unread = unreadCounted;
+    await t.runAsync(() async {
+      await saveChapter(home, all[0], all[0].chapters[3]);
+      await app.library.scan();
+    });
+    await t.pumpAndSettle();
+    expect(unreadCounted, lessThanOrEqualTo(unread + 1), reason: 'a scan counted unchanged series again');
+  });
+}
