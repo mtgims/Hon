@@ -261,7 +261,11 @@ class Extensions extends ChangeNotifier {
     final make = platformTransport(true);
     if (make == null || _shared != null) return;
     try {
-      _shared = await SharedTransport.start(make);
+      _shared = await SharedTransport.start(make, onDied: () {
+        // Each extension makes its own from here on; running ones restart to drop the dead one.
+        _shared = null;
+        unawaited(reconfigure());
+      });
     } catch (e) {
       // Each extension makes its own then.
       debugPrint('Shared network client failed to start: $e');
@@ -433,9 +437,10 @@ class Extensions extends ChangeNotifier {
       errors[i.id] = e.message;
       return;
     }
-    sources[i.id] = ExtensionSource(_build(i.id, i.manifest, package, i.settings))
+    final src = sources[i.id] = ExtensionSource(_build(i.id, i.manifest, package, i.settings))
       ..append = i.append
       ..defaultFilters = i.filters;
+    _signedIn[i.id] = src.signedIn;
   }
 
   /// [package] as a source wired like an installed one (network, cookies, checks, the user's
@@ -536,24 +541,15 @@ class Extensions extends ChangeNotifier {
       _saveCookies.remove(id);
       unawaited(secrets.set('ext.$id.cookies', jar.isEmpty ? '' : jsonEncode(jar)));
     });
-    // A sign-in or out shows at once; other cookie changes at most twice a second: with a
-    // hundred sources searching, rebuilding every page that shows extensions on each response
-    // took most of the UI thread.
+    // Pages show only whether you're signed in. Notifying on other cookie changes rebuilt every
+    // page that shows extensions, covered ones too, all through a search of many sources.
     final signedIn = sources[id]?.signedIn ?? false;
     if (_signedIn[id] != signedIn) {
       _signedIn[id] = signedIn;
-      _cookiesChanged?.cancel();
-      _cookiesChanged = null;
       notifyListeners();
-      return;
     }
-    _cookiesChanged ??= Timer(const Duration(milliseconds: 500), () {
-      _cookiesChanged = null;
-      notifyListeners();
-    });
   }
 
-  Timer? _cookiesChanged;
   final _signedIn = <String, bool>{};
 
   Future<void> flush() async {
@@ -608,7 +604,7 @@ class Extensions extends ChangeNotifier {
       final d = await repoClient(net).download(entry);
       if (same) _checkReach(entry.id, entry.name, [(have.manifest, checkHonManifest(d.manifest))], approved);
       if (have != null && !same) await _forget(entry.id, have.manifest);
-      await _install(d.bytes, repo: url, keys: _keysOf(repo));
+      await _install(d.bytes, repo: url, keys: _keysOf(repo), checked: true);
     }, {'src': entry.id});
   }
 
@@ -723,18 +719,23 @@ class Extensions extends ChangeNotifier {
 
   /// `.js` or `.honx`. Over an installed extension it throws [OtherSource], unless [replace]:
   /// nothing says a file comes from whoever wrote the installed one, so its sign-in is dropped.
-  Future<String> installFile(Uint8List bytes, {bool replace = false}) => _install(bytes, own: true, replace: replace);
+  Future<String> installFile(Uint8List bytes, {bool replace = false}) => _install(bytes, replace: replace);
 
-  Future<String> installCode(String code, {bool replace = false}) => _install(utf8.encode(code), own: true, replace: replace);
+  Future<String> installCode(String code, {bool replace = false}) => _install(utf8.encode(code), replace: replace);
 
-  /// [own]: brought by the user (a file, code, a development source), see [installFile].
+  /// Over an installed extension it throws [OtherSource] unless [replace], which drops that one's
+  /// sign-in first, or it's the same: [install] [checked] the repo's keys, or the same development
+  /// source. A reload must stay the extension it was ([reload]).
   Future<String> _install(Uint8List bytes,
-      {String? repo, List<String> keys = const [], String? dev, bool own = false, bool replace = false}) async {
+      {String? repo, List<String> keys = const [], String? dev, bool checked = false, bool replace = false, String? reload}) async {
     final package = ExtensionPackage.fromBytes(bytes);
     final manifest = checkHonManifest(await package.readManifest());
     final id = manifest['id'] as String;
+    if (reload != null && id != reload) {
+      throw ExtensionException(ExtensionException.load, tr('The reloaded code is another extension ({id}); load it on its own', {'id': id}));
+    }
     final have = installed[id];
-    if (own && have != null && (have.dev == null || have.dev != dev)) {
+    if (have != null && !checked && !(dev != null && have.dev == dev)) {
       if (!replace) throw OtherSource(id, '${have.manifest['name'] ?? id}');
       await _forget(id, have.manifest);
     }
@@ -1012,7 +1013,7 @@ class Extensions extends ChangeNotifier {
   /// until [stopDev]. Over an installed extension from elsewhere, as [installFile].
   Future<String> loadDev(String source, {bool replace = false}) async {
     final code = await watchExtension(source).first;
-    final id = await _install(code, dev: source, own: true, replace: replace);
+    final id = await _install(code, dev: source, replace: replace);
     _watch(id, source);
     return id;
   }
@@ -1026,9 +1027,9 @@ class Extensions extends ChangeNotifier {
         if (sha256.convert(code).toString() == installed[id]?.sha256) return;
       }
       try {
-        await _install(code, dev: source);
-      } on ExtensionException catch (e) {
-        errors[id] = e.message;
+        await _install(code, dev: source, reload: id);
+      } on Exception catch (e) {
+        errors[id] = '$e';
         notifyListeners();
       }
     }, onError: (Object e) {
@@ -1066,7 +1067,6 @@ class Extensions extends ChangeNotifier {
 
   @override
   void dispose() {
-    _cookiesChanged?.cancel();
     for (final w in _watches.values) {
       unawaited(w.cancel());
     }

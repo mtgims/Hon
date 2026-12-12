@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'core/app.dart';
+import 'core/background.dart';
 import 'core/images.dart';
 import 'core/l10n.dart';
 import 'core/locale.dart';
@@ -41,6 +42,11 @@ Future<void> main(List<String> args) async {
   if (Telemetry.on) {
     Telemetry.section = () => nav.current;
     await Telemetry.start(Platform.isAndroid ? (await getExternalStorageDirectory())! : await getApplicationSupportDirectory());
+  }
+  if (Platform.isAndroid) {
+    const channel = MethodChannel('hon/background');
+    KeepRunning(app.downloads, app.settings,
+        (text) => unawaited(channel.invokeMethod('show', {'text': text, 'channel': tr('Downloads')})));
   }
   runApp(const ReaderApp());
   unawaited(app.start());

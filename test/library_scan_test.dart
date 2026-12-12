@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:archive/archive.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -102,6 +105,31 @@ void main() {
     await lib.delete(lib.byKey[key3]!);
     expect(lib.seriesHolding(key3), isNull);
     expect(lib.seriesHolding(a.chapterOf(a.chapters[1]).key), same(lib.items.single));
+  });
+
+  test('details of the wrong shape list the item by its name and hide nothing else', () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    void folder(String name, String info) {
+      final dir = Directory(p.join(d.path, name))..createSync();
+      File(p.join(dir.path, 'info.json')).writeAsStringSync(info);
+      File(p.join(dir.path, '001.png')).writeAsBytesSync([0x89, 0x50, 0x4E, 0x47]);
+    }
+
+    folder('Good', Gallery(source: 'fake', id: 'g', title: 'Good one', pages: 1).encode());
+    folder('Pages as text', '{"title": "x", "pages": "1"}');
+    folder('A list', '[1, 2]');
+    final cbz = Archive()
+      ..addFile(ArchiveFile.bytes('001.png', [0x89, 0x50, 0x4E, 0x47]))
+      ..addFile(ArchiveFile.bytes('info.json', utf8.encode('{"title": "x", "tags": {"artist": ["y"]}}')));
+    File(p.join(d.path, 'Tags as an object.cbz')).writeAsBytesSync(ZipEncoder().encode(cbz));
+    final series = Directory(p.join(d.path, 'Series'))..createSync();
+    File(p.join(series.path, 'info.json')).writeAsStringSync('{"kind": "series", "chapters": "all"}');
+    folder(p.join('Series', 'Chapter 1'), Gallery(source: 'fake', id: 'c', title: 'Chapter 1', pages: 1).encode());
+
+    final lib = Library(() => d.path);
+    await lib.scan();
+    expect(lib.items.map((i) => i.gallery.title).toSet(), {'Good one', 'Pages as text', 'A list', 'Tags as an object', 'Chapter 1'});
   });
 
   testWidgets('a download finishing counts unread again only for its own series', (t) async {

@@ -111,12 +111,19 @@ class JsonFile extends ChangeNotifier {
   /// start), or a big file would be encoded on the UI thread.
   Future<void>? waitFor;
 
-  void schedule(Object? Function() data) {
+  /// Written [after] this, or sooner if a write is already due sooner. Leaving the app saves
+  /// at once ([App.flush]), so a long wait only risks what a crash takes.
+  void schedule(Object? Function() data, {Duration after = const Duration(milliseconds: 400)}) {
     if (!persist) return;
     _pending = data;
     if (unreadable != null) return;
-    _timer ??= Timer(const Duration(milliseconds: 400), _auto);
+    if (_timer != null && after >= _after) return;
+    _timer?.cancel();
+    _after = after;
+    _timer = Timer(after, _auto);
   }
+
+  Duration _after = Duration.zero;
 
   // Its failure is in [error] and tried again; nobody waits on a timer.
   void _auto() => unawaited(flush().then((_) {}, onError: (Object _) {}));
@@ -178,7 +185,9 @@ class JsonFile extends ChangeNotifier {
       }
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(file.path);
-    } on FileSystemException catch (e) {
+    } catch (e) {
+      // The disk, or data that can't be encoded (or the memory to encode it): either way it's
+      // kept, shown and tried again.
       try {
         if (await tmp.exists()) await tmp.delete();
       } on FileSystemException {
@@ -186,7 +195,7 @@ class JsonFile extends ChangeNotifier {
       }
       // Newer data scheduled meanwhile wins; this one is only kept when there's none.
       _pending ??= p;
-      error = describeFileError(e);
+      error = e is FileSystemException ? describeFileError(e) : '$e';
       _retry?.cancel();
       _retry = Timer(retryAfter[_failures.clamp(0, retryAfter.length - 1)], _auto);
       _failures++;

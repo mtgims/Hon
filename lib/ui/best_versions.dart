@@ -233,7 +233,7 @@ class BestVersions extends StatefulWidget {
   State<BestVersions> createState() => _BestVersionsState();
 }
 
-class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClientMixin {
+class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClientMixin, RebuildWhenShown {
   // In a lazy list: scrolled away, it would forget the series pages it loaded.
   @override
   bool get wantKeepAlive => true;
@@ -247,7 +247,7 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
     loader.addListener(_update);
   }
 
-  void _update() => setState(() {});
+  void _update() => whenShown(() {});
 
   /// The last grouping, kept while the same copies come back: this rebuilds on every answer.
   ({Map<String, List<Gallery>> results, Set<String> apart, List<VersionGroup> groups})? _last;
@@ -265,7 +265,7 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
     if (l != null && since < wait) {
       _later ??= Timer(wait - since, () {
         _later = null;
-        if (mounted) setState(() {});
+        if (mounted) whenShown(() {});
       });
       return l.groups;
     }

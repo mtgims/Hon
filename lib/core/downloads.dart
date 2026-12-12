@@ -32,6 +32,20 @@ class DlTask {
 /// Paused, removed or cancelled while waiting.
 class _Stopped implements Exception {}
 
+/// Awaits, then throws [_Stopped] if the task isn't wanted any more.
+typedef _Step = Future<T> Function<T>(Future<T> f);
+
+/// One self-contained file: the details go inside as info.json.
+void _pack(String src, String to) {
+  final files = Directory(src).listSync().whereType<File>().where((f) => isImage(f.path) || p.basename(f.path) == 'info.json').toList()
+    ..sort((a, b) => naturalCompare(a.path, b.path));
+  final enc = ZipFileEncoder()..create(to);
+  for (final f in files) {
+    enc.addFileSync(f, p.basename(f.path), ZipFileEncoder.store);
+  }
+  enc.closeSync();
+}
+
 class Downloads extends ChangeNotifier with Generation {
   final Net net;
   final Settings settings;
@@ -209,59 +223,55 @@ class Downloads extends ChangeNotifier with Generation {
       paused || t.run != run || t.status != DlStatus.running;
 
   Future<void> _run(DlTask t, Object run) async {
-    // Asking the site can wait out a rate limit for a while. If the task was stopped meanwhile it
-    // must not touch the disk: the user may have deleted the folder.
-    void check() {
+    // The site can make any call wait (rate limits, retries) while the user pauses, removes or
+    // cancels; then nothing may touch the disk, since they may have deleted the folder. Every
+    // wait here goes through [step], which ends the task once it isn't wanted any more.
+    Future<T> step<T>(Future<T> f) async {
+      final v = await f;
       if (_stopped(t, run)) throw _Stopped();
+      return v;
     }
 
     String? claimed;
     try {
       final src = sources[t.gallery.source] ?? (throw SourceException(tr('Unknown source')));
-      if (t.gallery.isSeries) return await _expand(src, t);
+      if (t.gallery.isSeries) return await _expand(src, t, step);
       Gallery? series;
       if (t.gallery.chapter.isNotEmpty) {
-        series = await src.detail(t.gallery.series);
+        series = await step<Gallery>(src.detail(t.gallery.series));
         final listed = series.chapters.any((c) => c.id == t.gallery.chapter);
         // A chapter the site dropped can still finish with what we already had.
-        check();
-        if (listed || t.gallery.pages == 0) t.gallery = await src.chapter(series, t.gallery.chapter);
+        if (listed || t.gallery.pages == 0) t.gallery = await step(src.chapter(series, t.gallery.chapter));
       } else {
-        t.gallery = await src.detail(t.gallery);
+        t.gallery = await step(src.detail(t.gallery));
       }
-      check();
       final g = t.gallery;
       final Directory dir;
       if (series != null) {
         final home = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), series)]));
-        await _claimSeries(home, series);
+        await step(_claimSeries(home, series));
         final seg = expandChapter(settings.s('dl.chapter'), g, series.chapters.indexWhere((c) => c.id == g.chapter).clamp(0, 1 << 20));
         // Same number and title (another group's release): add the id too.
         final plain = Directory(p.join(home.path, seg));
-        dir = await _held(plain, g.key) ? Directory(p.join(home.path, safeSegment('$seg [${g.chapter}]'))) : plain;
+        dir = await step(_held(plain, g.key)) ? Directory(p.join(home.path, safeSegment('$seg [${g.chapter}]'))) : plain;
       } else {
         dir = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), g)]));
       }
       // A template without {id} can map two galleries to one folder.
       final marker = File(p.join(dir.path, '.incomplete'));
-      if (await _held(dir, g.key)) throw _taken();
-      check();
+      if (await step(_held(dir, g.key))) throw _taken();
       if (_targets[dir.path] case final other? when other != g.key) throw _taken();
       _targets[dir.path] = g.key;
       claimed = dir.path;
       final cbz = settings.s('dl.format') == 'cbz';
       // CBZs fill a folder in the cache; one an older version started in the library finishes there.
-      final work = cbz && workRoot != null && settings.b('dl.inCache') && !await _startedIn(dir, g.key) ? _work(g.key) : dir;
+      final work = cbz && workRoot != null && settings.b('dl.inCache') && !await step(_startedIn(dir, g.key)) ? _work(g.key) : dir;
       final info = File(p.join(work.path, 'info.json'));
-      check();
-      await beforeWrite?.call();
-      check();
-      await work.create(recursive: true);
-      if (work == dir) await marker.writeAsString(g.key);
+      if (beforeWrite case final before?) await step(before());
+      await step(work.create(recursive: true));
+      if (work == dir) await step(marker.writeAsString(g.key));
 
-      final have = <String>{
-        await for (final e in work.list()) if (e is File && isImage(e.path)) p.basenameWithoutExtension(e.path)
-      };
+      final have = await step(work.list().where((e) => e is File && isImage(e.path)).map((e) => p.basenameWithoutExtension(e.path)).toSet());
       final todo = [
         for (var i = 0; i < g.pages; i++)
           if (!have.contains(expandFile(settings.s('dl.file'), g, i))) i
@@ -284,19 +294,18 @@ class Downloads extends ChangeNotifier with Generation {
         }
       }
 
-      await Future.wait([for (var k = 0; k < settings.i('dl.pages'); k++) worker()]);
+      await step(Future.wait([for (var k = 0; k < settings.i('dl.pages'); k++) worker()]));
       if (failure != null) throw failure!;
-      check();
-      await info.writeAsString(g.encode());
+      await step(info.writeAsString(g.encode()));
       if (series != null) {
-        await dir.parent.create(recursive: true);
-        await File(p.join(dir.parent.path, 'info.json')).writeAsString(series.encode());
-        await _seriesArt(series, dir.parent.path, check);
+        await step(dir.parent.create(recursive: true));
+        await step(File(p.join(dir.parent.path, 'info.json')).writeAsString(series.encode()));
+        await step(_seriesArt(series, dir.parent.path, step));
       }
-      if (work == dir) await marker.delete();
-      if (cbz) await _toCbz(work, dir.path);
+      if (work == dir) await step(marker.delete());
+      if (cbz) await _toCbz(work, dir.path, step);
       // Scan before marking it done: add() and the UI expect done tasks to be in the library.
-      await library.scan();
+      await library.scan(only: series != null ? [dir.parent.path] : [dir.path, '${dir.path}.cbz']);
       t.status = DlStatus.done;
     } on _Stopped {
       // Paused ones wait their turn again; removed ones are gone.
@@ -320,13 +329,12 @@ class Downloads extends ChangeNotifier with Generation {
   }
 
   /// Never fails the chapter.
-  Future<void> _seriesArt(Gallery series, String folder, void Function() check) async {
-    if (series.thumb.isEmpty || !settings.b('dl.seriesCover')) return;
+  Future<void> _seriesArt(Gallery series, String folder, _Step step) async {
+    if (series.thumb.isEmpty || !settings.b('dl.seriesCover') || await step(library.hasArt(folder))) return;
     try {
-      final r = await net.get(Uri.parse(series.thumb));
+      final r = await step(net.get(Uri.parse(series.thumb)));
       if (r.status >= 400 || r.bytes.isEmpty) return;
-      check();
-      await library.saveArt(folder, r.bytes, series.thumb);
+      await step(library.saveArt(folder, r.bytes, series.thumb));
     } on _Stopped {
       rethrow;
     } on Exception {
@@ -346,17 +354,9 @@ class Downloads extends ChangeNotifier with Generation {
   /// A series folder may only hold that series.
   Future<void> _claimSeries(Directory home, Gallery series) async {
     final info = File(p.join(home.path, 'info.json'));
-    Gallery? there;
-    if (await info.exists()) {
-      try {
-        there = Gallery.fromJson(jsonDecode(await info.readAsString()) as Map<String, dynamic>);
-      } on Exception {
-        there = null;
-      }
-      if (there == null || !there.isSeries || there.key != series.key) {
-        throw _taken();
-      }
-    }
+    if (!await info.exists()) return;
+    final there = Gallery.decode(await info.readAsString());
+    if (there == null || !there.isSeries || there.key != series.key) throw _taken();
   }
 
   /// Only what the series' chapter filter shows.
@@ -366,8 +366,8 @@ class Downloads extends ChangeNotifier with Generation {
   Future<void> Function()? beforeWrite;
 
   /// Replaces a queued series with its chapters not saved or queued yet.
-  Future<void> _expand(Source src, DlTask t) async {
-    final series = await src.detail(t.gallery);
+  Future<void> _expand(Source src, DlTask t, _Step step) async {
+    final series = await step(src.detail(t.gallery));
     if (series.chapters.isEmpty) throw SourceException(tr('{site} lists no chapters for this series', {'site': src.name}));
     tasks.remove(t);
     for (final c in chaptersToGet(series)) {
@@ -406,21 +406,20 @@ class Downloads extends ChangeNotifier with Generation {
     }
   }
 
-  Future<void> _toCbz(Directory dir, String to) async {
-    final cbz = '$to.cbz';
-    final src = dir.path;
-    await Directory(p.dirname(cbz)).create(recursive: true);
-    // One self-contained file: the details go inside as info.json.
-    await Isolate.run(() {
-      final files = Directory(src).listSync().whereType<File>().where((f) => isImage(f.path) || p.basename(f.path) == 'info.json').toList()
-        ..sort((a, b) => naturalCompare(a.path, b.path));
-      final enc = ZipFileEncoder()..create('$cbz.part');
-      for (final f in files) {
-        enc.addFileSync(f, p.basename(f.path), ZipFileEncoder.store);
+  Future<void> _toCbz(Directory dir, String to, _Step step) async {
+    final cbz = '$to.cbz', part = '$cbz.part', src = dir.path;
+    await step(Directory(p.dirname(cbz)).create(recursive: true));
+    try {
+      await step(Isolate.run(() => _pack(src, part)));
+    } on _Stopped {
+      try {
+        await File(part).delete();
+      } on FileSystemException {
+        // Never made, or already gone.
       }
-      enc.closeSync();
-    });
-    await File('$cbz.part').rename(cbz);
+      rethrow;
+    }
+    await File(part).rename(cbz);
     await dir.delete(recursive: true);
   }
 

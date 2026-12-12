@@ -44,12 +44,15 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Added
 
+- Android: downloads go on with the screen off or another app in front, with a notice saying how many are left. Settings › Downloads › Keep downloading in the background turns it off.
 - Extensions › Add › Add a site…: add a site of your own on a theme a repo offers (Madara, MangaThemesia, Keyoapp and others): its address, name, language and the theme's options, checked with a listing before it's kept.
 - A site on a theme shows its address and the theme's options on its page, to change them (for example when the site moves), with Reset to go back to the repo's.
 - Sites on the same theme share one copy of its code, updated once for all of them; Extensions › Updates lists theme updates and how many sites each covers.
 
 ### Changed
 
+- The reader keeps pages bigger than the screen in memory at the screen's size, and in full only while you zoom in or use Original size: high-resolution pages and spreads take a fraction of the memory.
+- Finishing a download reads only that title's folder instead of the whole library again, which keeps big libraries quick while many chapters download.
 - Checking for new chapters asks a site that offers it for its list of updated titles first, and then only for the series it lists, instead of every series: much faster with big libraries, and kinder to the sites.
 - A series with a very long chapter list opens with its newest chapters right away, and the rest arrive while you look.
 - Extensions › Check shows whether a site's list of updated titles works.
@@ -57,9 +60,21 @@ and the files it exports and imports (settings, rules, backups).
 ### Fixed
 
 - Closing an extension's checkup while a step still waits on the site no longer leaves an error behind.
+- One download with details Hon can't read (an `info.json` from another program, say) no longer makes the whole library look empty: it's listed by its name, and everything else shows as before.
+- Cancelling a series download while the site makes it wait no longer queues its chapters anyway.
+- A chapter cancelled while its series' cover is fetched or its CBZ is packed no longer lands in the library, nor brings back a folder you deleted.
+- Downloading a series fetches its cover once, not again for every chapter.
+- Closing the reader or moving to another chapter stops fetching the pages it was loading ahead, so the next chapter isn't kept waiting behind them.
+- Opening a chapter soon after starting Hon no longer freezes for a moment with a long history: the first save waits until Hon has finished reading its files.
+- Reading a chapter opened from an all-sources search is smooth while the search is still going: results and Best versions that arrive meanwhile show when you come back, and a site refreshing its cookies no longer redraws the pages behind the reader.
+- Reading no longer rewrites the whole history file on every page turn: the page you're on is saved every 20 seconds, when you leave the reader, and when Hon goes to the background. With a big history this was megabytes written per page.
+- A save that fails for a reason other than the disk is now shown and kept too, instead of being lost without a word.
 - When Hon can't save your library, history, settings, download list or extensions (a full disk, a read-only folder), it says so above every page with Retry, keeps what you did, and tries again by itself. On Linux and Windows, quitting with something unsaved asks once more.
 - A damaged file no longer means starting over: Hon keeps it as `<name>.damaged-<date>`, opens the copy it took at the last start, and tells you. A history or download list Hon couldn't make sense of no longer keeps it from starting, and settings it couldn't read are no longer replaced by the defaults.
 - A file Hon isn't allowed to open is left as it is instead of being saved over.
+- When the keyring can't be read (locked, broken, or none running), Hon says so above every page and keeps sign-ins only until it closes, instead of saving empty ones over those it couldn't read.
+- Extensions are no longer all started at once when Hon checks the library for new chapters; it asks a few sources at a time (Settings › Library › Sources checked at once).
+- When the network client all extensions share stops, extensions switch to their own instead of waiting until Hon restarts, and it no longer stays open after extensions stop using it.
 - iOS style: the red button of a confirmation that deletes something (Clear history, Delete every rule and others) is a deeper red, so its white label is easier to read.
 
 ### Security
@@ -68,6 +83,8 @@ and the files it exports and imports (settings, rules, backups).
 - An update that would let an extension connect to new sites, or read its sign-in cookies, waits in Extensions › Updates (“Needs your OK”) and names those sites before it installs, also with “Install automatically”. Updates that reach no further still install by themselves.
 - A repo's page shows another source's copy of an installed extension as **Replace**, not Update; replacing it, or installing a file or development code over it, asks first and removes its sign-in, cookies and saved data. Its settings, filters and search text are kept.
 - A site from one repo can no longer replace a theme installed from another repo, which would have changed the code of every site on it.
+- Development code that reloads as another installed extension is refused, instead of taking over that extension and its sign-in.
+- An image or page bigger than 64 MB is refused instead of being read into memory whole, so a broken or hostile server can't make Hon run out of memory.
 
 ### Internal
 

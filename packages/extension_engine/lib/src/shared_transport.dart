@@ -10,13 +10,15 @@ import 'transport.dart';
 class SharedTransport {
   final Isolate _isolate;
   final SendPort _port;
-  final ReceivePort _exit;
+  final Future<void> _exited;
   bool _closed = false;
-  SharedTransport._(this._isolate, this._port, this._exit);
+  SharedTransport._(this._isolate, this._port, this._exited);
 
   /// [make] runs on the shared isolate, so it must be sendable (top-level or static). The
-  /// transport is closed after [idle] without a client and made again for the next.
-  static Future<SharedTransport> start(Transport Function() make, {Duration idle = const Duration(seconds: 30)}) async {
+  /// transport is closed after [idle] with no request and made again for the next. [onDied] is
+  /// called if the isolate ends without [close]: its clients get no answers any more.
+  static Future<SharedTransport> start(Transport Function() make,
+      {Duration idle = const Duration(seconds: 30), void Function()? onDied}) async {
     final ready = ReceivePort(), exit = ReceivePort();
     final Isolate iso;
     try {
@@ -27,7 +29,12 @@ class SharedTransport {
       rethrow;
     }
     final port = await ready.first as SendPort;
-    return SharedTransport._(iso, port, exit);
+    final exited = exit.first.whenComplete(exit.close);
+    final shared = SharedTransport._(iso, port, exited);
+    unawaited(exited.then((_) {
+      if (!shared._closed) onDied?.call();
+    }));
+    return shared;
   }
 
   /// For [NetConfig.platform]: each call is a client of this transport, from any isolate.
@@ -40,8 +47,7 @@ class SharedTransport {
     if (_closed) return;
     _closed = true;
     _port.send(const ['quit']);
-    await _exit.first.timeout(const Duration(seconds: 5), onTimeout: () => _isolate.kill(priority: Isolate.immediate));
-    _exit.close();
+    await _exited.timeout(const Duration(seconds: 5), onTimeout: () => _isolate.kill(priority: Isolate.immediate));
   }
 }
 
@@ -49,9 +55,7 @@ class _Client implements Transport {
   final SendPort _server;
   bool _closed = false;
 
-  _Client(this._server) {
-    _server.send(const ['open']);
-  }
+  _Client(this._server);
 
   @override
   Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) {
@@ -102,38 +106,47 @@ class _Client implements Transport {
   }
 
   @override
-  void close() {
-    if (_closed) return;
-    _closed = true;
-    _server.send(const ['close']);
-  }
+  void close() => _closed = true;
 }
 
+// Clients can't be counted: an extension's isolate may be killed without closing its client.
+// So the transport closes once no request has been running for a while.
 void _serve((SendPort, Transport Function(), int) boot) {
   final (ready, make, idleMs) = boot;
   final inbox = ReceivePort();
   Transport? transport;
-  var clients = 0;
   Timer? idle;
   final running = <SendPort, StreamSubscription<List<int>>>{};
   // Asked and not answered yet, and of those the ones the client gave up on meanwhile.
   final waiting = <SendPort>{}, cancelled = <SendPort>{};
 
+  void settled() {
+    idle?.cancel();
+    if (running.isNotEmpty || waiting.isNotEmpty) return;
+    idle = Timer(Duration(milliseconds: idleMs), () {
+      transport?.close();
+      transport = null;
+    });
+  }
+
+  void fail(SendPort reply, Object e) => reply.send(['error', e is TransportException ? e.code : 'network', '$e']);
+
   void send(List<Object?> m) {
     final [_, reply as SendPort, method as String, url as String, headers as Map, body as TransferableTypedData?, ms as int] = m;
+    idle?.cancel();
     final Future<TransportResponse> answer;
-    waiting.add(reply);
     try {
       answer = (transport ??= make()).send(method, Uri.parse(url), headers.cast(), body?.materialize().asUint8List(), Duration(milliseconds: ms));
     } catch (e) {
-      waiting.remove(reply);
-      reply.send(['error', e is TransportException ? e.code : 'network', '$e']);
+      fail(reply, e);
+      settled();
       return;
     }
+    waiting.add(reply);
     answer.then((res) {
       waiting.remove(reply);
       if (cancelled.remove(reply)) {
-        unawaited(res.drain());
+        unawaited(res.drain().whenComplete(settled));
         return;
       }
       reply.send(['head', res.status, res.headers]);
@@ -141,42 +154,34 @@ void _serve((SendPort, Transport Function(), int) boot) {
         (chunk) => reply.send(['data', TransferableTypedData.fromList([chunk is Uint8List ? chunk : Uint8List.fromList(chunk)])]),
         onError: (Object e) {
           running.remove(reply);
-          reply.send(['error', e is TransportException ? e.code : 'network', '$e']);
+          fail(reply, e);
+          settled();
         },
         onDone: () {
           running.remove(reply);
           reply.send(const ['end']);
+          settled();
         },
         cancelOnError: true,
       );
     }, onError: (Object e) {
       waiting.remove(reply);
       cancelled.remove(reply);
-      reply.send(['error', e is TransportException ? e.code : 'network', '$e']);
+      fail(reply, e);
+      settled();
     });
   }
 
   inbox.listen((m) {
     final l = m as List;
     switch (l[0]) {
-      case 'open':
-        clients++;
-        idle?.cancel();
-      case 'close':
-        if (--clients > 0) return;
-        clients = 0;
-        idle?.cancel();
-        idle = Timer(Duration(milliseconds: idleMs), () {
-          if (running.isNotEmpty) return;
-          transport?.close();
-          transport = null;
-        });
       case 'send':
         send(l);
       case 'cancel':
         final sub = running.remove(l[1]);
         if (sub != null) {
           unawaited(sub.cancel());
+          settled();
         } else if (waiting.contains(l[1])) {
           cancelled.add(l[1] as SendPort);
         }

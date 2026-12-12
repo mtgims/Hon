@@ -123,6 +123,30 @@ class PageSource extends SeriesSource {
   }
 }
 
+/// Series pages wait for [gate].
+class GatedSeries extends Source {
+  GatedSeries(this.id, this.gate);
+  @override
+  final String id;
+  final Completer<void> gate;
+  @override
+  String get name => id;
+  @override
+  bool get signedIn => false;
+  @override
+  bool get hasFavorites => false;
+  @override
+  Future<Gallery> detail(Gallery g) async {
+    await gate.future;
+    return Gallery(source: id, id: g.id, title: g.title, kind: 'series', chapters: [
+      for (var i = 1; i <= 3; i++) Chapter(id: '$i', title: '', number: i.toDouble(), pages: 4),
+    ]);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
 void main() {
   test('titles match across punctuation, accents, brackets and alternative titles', () {
     expect(titleKey('Solo Leveling (Official)'), titleKey('solo-leveling'));
@@ -501,6 +525,40 @@ void main() {
     await t.pumpAndSettle();
     expect(lc.searched, ["So I'm a Spider, So What", 'Kumo Desu ga, Nani ka?']);
     expect(find.text('Move here'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  // Under the reader, every series page that came in rebuilt the whole list: the reader's
+  // first seconds lagged until the last source answered.
+  testWidgets('series pages that come in while the search is covered rebuild it only once it shows', (t) async {
+    final gate = Completer<void>();
+    await t.runAsync(() async {
+      final d = await Directory.systemTemp.createTemp();
+      addTearDown(() => d.deleteSync(recursive: true));
+      app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+    });
+    app.settings.set('theme.animations', false);
+    for (final id in ['a', 'b']) {
+      app.sources[id] = GatedSeries(id, gate);
+    }
+    final results = {
+      for (final id in ['a', 'b']) id: [Gallery(source: id, id: '1', title: 'Kumo desu ga', kind: 'series')],
+    };
+    final nav = GlobalKey<NavigatorState>();
+    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: ListView(children: [BestVersions(results)]))));
+    await t.pump();
+    expect(find.text('Comparing sources…'), findsWidgets);
+
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ColoredBox(color: Colors.black))));
+    await t.pumpAndSettle();
+    gate.complete();
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await t.pump();
+    expect(find.text('Comparing sources…', skipOffstage: false), findsWidgets, reason: 'not rebuilt while covered');
+
+    nav.currentState!.pop();
+    await t.pumpAndSettle();
+    expect(find.text('Comparing sources…'), findsNothing, reason: 'brought up to date once it shows');
     await t.pumpWidget(const SizedBox());
   });
 }

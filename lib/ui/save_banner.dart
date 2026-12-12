@@ -7,8 +7,8 @@ import 'desktop.dart' show Palette;
 import 'tokens.dart';
 import 'widgets.dart';
 
-/// Above every page while one of Hon's files can't be saved or opened, or once after a damaged
-/// one was replaced. Always the same shape, so the pages under it keep their state.
+/// Above every page while one of Hon's files can't be saved or opened, once after a damaged
+/// one was replaced, and when sign-ins can't be kept in the keyring. Always the same shape, so the pages under it keep their state.
 class SaveBanner extends StatelessWidget {
   final Widget child;
   const SaveBanner({super.key, required this.child});
@@ -17,16 +17,25 @@ class SaveBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final stores = app.stores;
     return ListenableBuilder(
-      listenable: Listenable.merge([for (final (_, f) in stores) f]),
+      listenable: Listenable.merge([for (final (_, f) in stores) f, app.secrets]),
       builder: (context, _) {
-        final rows = [for (final (what, f) in stores) ?_row(context, what, f)];
+        final rows = [
+          for (final (what, f) in stores) ?_row(context, what, f),
+          if (app.secrets.problem case final why?)
+            _card(context, tr("Sign-ins won't be kept after Hon closes: {reason}.", {'reason': why}),
+                TextButton(onPressed: app.secrets.dismissProblem, child: Text(tr('OK')))),
+        ];
         return Column(children: [
           if (rows.isNotEmpty)
             SafeArea(
               bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(Gaps.min, Gaps.min, Gaps.min, 0),
-                child: Column(children: rows),
+              // Several at once on a small screen scroll, so the page keeps most of it.
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height / 3),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(Gaps.min, Gaps.min, Gaps.min, 0),
+                  child: Column(children: rows),
+                ),
               ),
             ),
           Expanded(child: MediaQuery.removePadding(context: context, removeTop: rows.isNotEmpty, child: child)),
@@ -52,7 +61,10 @@ class SaveBanner extends StatelessWidget {
         ),
       _ => (null, null),
     };
-    if (text == null) return null;
+    return text == null ? null : _card(context, text, action);
+  }
+
+  Widget _card(BuildContext context, String text, Widget? action) {
     final p = Palette(context), theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: Gaps.min),

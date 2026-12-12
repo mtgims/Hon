@@ -202,6 +202,16 @@ class Gallery {
         },
       };
 
+  /// An info.json from disk, which may come from another tool: null when it isn't JSON or any of
+  /// its fields has the wrong type.
+  static Gallery? decode(String json) {
+    try {
+      return Gallery.fromJson((jsonDecode(json) as Map).cast<String, dynamic>());
+    } catch (_) {
+      return null;
+    }
+  }
+
   factory Gallery.fromJson(Map<String, dynamic> j) => Gallery(
         source: j['source'] as String? ?? 'local',
         id: '${j['id'] ?? ''}',

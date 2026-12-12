@@ -398,7 +398,10 @@ class Shelf extends ChangeNotifier with Generation {
   /// go one at a time (site limits), sources in parallel. Series in [downloaded] the library
   /// doesn't have yet join All first, unless removed with their files kept.
   /// Returns how many chapters were new, or null if a check was already running.
-  Future<int?> checkUpdates(Map<String, Source> sources, {Iterable<LibraryItem> downloaded = const [], ShelfCategory? only}) async {
+  /// [parallel] sources at a time: each runs an extension, and all at once is what made search
+  /// lag with many installed.
+  Future<int?> checkUpdates(Map<String, Source> sources,
+      {Iterable<LibraryItem> downloaded = const [], ShelfCategory? only, int parallel = 12}) async {
     if (checking != null) return null;
     _adopt(sources, downloaded);
     final bySource = <Source, List<ShelfEntry>>{};
@@ -447,7 +450,16 @@ class Shelf extends ChangeNotifier with Generation {
     }
 
     try {
-      await Future.wait([for (final MapEntry(:key, :value) in bySource.entries) run(key, value)]);
+      final queue = bySource.entries.toList();
+      Future<void> worker() async {
+        while (queue.isNotEmpty) {
+          final MapEntry(:key, :value) = queue.removeAt(0);
+          await run(key, value);
+        }
+      }
+
+      final workers = min(max(parallel, 1), queue.length);
+      await Future.wait([for (var i = 0; i < workers; i++) worker()]);
     } finally {
       if (!_stop) lastCheck = DateTime.now();
       checkProgress.value = null;

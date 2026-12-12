@@ -10,6 +10,44 @@ import '../core/l10n.dart';
 import 'desktop.dart';
 import 'tokens.dart';
 
+/// For pages that keep taking in answers while another covers them (the reader over a search):
+/// [whenShown] changes the state at once, but rebuilds only while the page shows, and once when
+/// it shows again.
+mixin RebuildWhenShown<T extends StatefulWidget> on State<T> {
+  ValueListenable<TickerModeData>? _shown;
+  bool _missed = false;
+
+  bool get _showing => _shown?.value.enabled ?? true;
+
+  void whenShown(VoidCallback change) {
+    change();
+    if (_showing) {
+      setState(() {});
+    } else {
+      _missed = true;
+    }
+  }
+
+  void _caughtUp() {
+    if (!_showing || !_missed) return;
+    _missed = false;
+    setState(() {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _shown?.removeListener(_caughtUp);
+    _shown = TickerMode.getValuesNotifier(context)..addListener(_caughtUp);
+  }
+
+  @override
+  void dispose() {
+    _shown?.removeListener(_caughtUp);
+    super.dispose();
+  }
+}
+
 String timeAgo(DateTime t) {
   final d = DateTime.now().difference(t);
   if (d.inMinutes < 1) return tr('just now');
@@ -23,7 +61,10 @@ class AppImage extends ImageProvider<AppImage> {
   final String key;
   final Future<Uri> Function(int attempt) url;
   final Future<Uint8List> Function(Uri, Uint8List)? fix;
-  const AppImage(this.key, this.url, {this.fix});
+
+  /// False once whoever asked doesn't need it any more: what isn't fetched yet isn't.
+  final bool Function()? wanted;
+  const AppImage(this.key, this.url, {this.fix, this.wanted});
 
   factory AppImage.url(String u) => AppImage(u, (_) async => Uri.parse(u));
 
@@ -36,7 +77,7 @@ class AppImage extends ImageProvider<AppImage> {
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     try {
-      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix)));
+      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, wanted: wanted)));
     } catch (_) {
       // Don't keep failures in memory, so retry works.
       Future.microtask(() => PaintingBinding.instance.imageCache.evict(this));
@@ -49,6 +90,10 @@ class AppImage extends ImageProvider<AppImage> {
   @override
   int get hashCode => key.hashCode;
 }
+
+/// Files' own sizes in pixels, seen by [BoxImage] before it decodes them smaller: the reader joins
+/// strips and draws "Original size" by them. The oldest go past a few thousand.
+final fileSizes = <ImageProvider, Size>{};
 
 /// Decodes at the size [fit] draws it in a [width]×[height] box (physical pixels), never larger
 /// than the file. Sizing by width alone left wide covers a few pixels tall, then blown up.
@@ -80,6 +125,8 @@ class BoxImage extends ImageProvider<BoxImageKey> {
   ImageStreamCompleter loadImage(BoxImageKey key, ImageDecoderCallback decode) {
     Future<ui.Codec> sized(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) =>
         decode(buffer, getTargetSize: (w, h) {
+          fileSizes[image] = Size(w.toDouble(), h.toDouble());
+          if (fileSizes.length > 4000) fileSizes.remove(fileSizes.keys.first);
           final sx = width / w, sy = height / h;
           final s = fit == BoxFit.cover ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
           if (s >= 1) return ui.TargetImageSize();
@@ -102,6 +149,11 @@ class ZipPageImage extends ImageProvider<ZipPage> {
 
   @override
   Future<ZipPage> obtainKey(ImageConfiguration c) => SynchronousFuture(page);
+
+  @override
+  bool operator ==(Object other) => other is ZipPageImage && other.page == page;
+  @override
+  int get hashCode => page.hashCode;
 
   @override
   ImageStreamCompleter loadImage(ZipPage key, ImageDecoderCallback decode) =>

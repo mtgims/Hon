@@ -6,6 +6,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/settings.dart';
+import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/browse.dart';
@@ -220,6 +221,65 @@ void main() {
     }
     expect(held.length, 9, reason: 'each source searched once');
     expect(HeldSource.most, 2);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  // Under the reader, every answer rebuilt the rows of results: swipes were slow until the last
+  // source answered.
+  testWidgets('answers that come in while the search is covered show once it does, not before', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final held = <Completer<void>>[];
+    app.sources
+      ..clear()
+      ..['s0'] = HeldSource('s0', held);
+    app.settings.set('versions.show', false);
+    final nav = GlobalKey<NavigatorState>();
+    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'x')))));
+    await t.pump();
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ColoredBox(color: Colors.black))));
+    await t.pumpAndSettle();
+    held.single.complete();
+    await t.pump();
+    await t.pump();
+    expect(find.text('Held s0 result', skipOffstage: false), findsNothing, reason: 'not rebuilt while covered');
+    nav.currentState!.pop();
+    await t.pumpAndSettle();
+    expect(find.text('Held s0 result'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  // Sites set cookies on most answers; each one rebuilt the whole search and its Best versions
+  // under the reader, so swipes stuttered while the search went on.
+  testWidgets("a site's cookies don't rebuild the search under the reader", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.sources
+      ..clear()
+      ..['a'] = FeedSource('a', 'Alpha')
+      ..['b'] = FeedSource('b', 'Beta');
+    final id = (await t.runAsync(() => app.extensions.installCode(r'''
+var extension = {
+  manifest: { id: 'cookie.site', name: 'Cookies', version: '1.0.0', api: 1, hosts: ['example.com'], login: { cookies: ['sid'] } },
+  search(q, cursor) { return { items: [] }; },
+  item(id) { return { id: id, title: id }; },
+};
+''')))!;
+    app.settings.nav = ['home', 'library'];
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    openBrowseSearch(FeedTab('', allSources, SearchQuery(text: 'x')));
+    // Its search runs on an isolate, so the search page never settles.
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    final search = t.element(find.byType(SearchScreen));
+    unawaited(Navigator.of(search, rootNavigator: true).push(MaterialPageRoute<void>(builder: (_) => const ColoredBox(color: Colors.black))));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+
+    Widget results() => find.byType(AllSourcesResults, skipOffstage: false).evaluate().single.widget;
+    final before = results();
+    (app.sources[id] as ExtensionSource).ext.addCookies('https://example.com/', [{'name': 'session', 'value': '1'}]);
+    await t.pump(const Duration(seconds: 3));
+    expect(identical(results(), before), isTrue, reason: 'not rebuilt by a cookie nobody sees');
     await t.pumpWidget(const SizedBox());
   });
 

@@ -213,7 +213,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
 
   void _measureShape() {
     final key = widget.gallery.seriesKey;
-    final stream = image(page).resolve(createLocalImageConfiguration(context));
+    final i = page, stream = _decoded(i).resolve(createLocalImageConfiguration(context));
     late final ImageStreamListener l;
     void decided(bool tall) {
       stream.removeListener(l);
@@ -222,9 +222,9 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     }
 
     l = ImageStreamListener((info, _) {
-      final w = info.image.width, h = info.image.height;
+      final size = _fileSize(i, info);
       info.dispose();
-      decided(w > 0 && h / w >= tallPage);
+      decided(size.width > 0 && size.height / size.width >= tallPage);
     }, onError: (_, _) => decided(false));
     stream.addListener(l);
   }
@@ -239,10 +239,32 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
   }
   bool get webtoon => mode == 'webtoon';
 
-  ImageProvider image(int i) => widget.pages != null
-      ? pageImage(widget.pages![i])
-      : AppImage('${widget.gallery.key}#$i', (attempt) => _source.pageUrl(widget.gallery, i, attempt: attempt),
-          fix: (u, b) => _source.fixPage(u, b));
+  ImageProvider image(int i) {
+    if (widget.pages != null) return pageImage(widget.pages![i]);
+    final g = widget.gallery;
+    return AppImage('${g.key}#$i', (attempt) => _source.pageUrl(g, i, attempt: attempt),
+        fix: (u, b) => _source.fixPage(u, b),
+        // Preloaded pages of a chapter left behind aren't fetched.
+        wanted: () => mounted && widget.gallery.key == g.key);
+  }
+
+  /// What a page is drawn, preloaded and measured from, all one decode: no bigger than the
+  /// reader's box for the mode, as the page is never drawn bigger than that. In full when zoomed
+  /// in and at Original size.
+  ImageProvider _decoded(int i, {bool full = false}) {
+    final fit = app.settings.s('reader.fit');
+    if (full || viewW == 0 || (!webtoon && fit == 'none')) return image(i);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    // In steps, so resizing a window doesn't decode again for every pixel.
+    int px(double v) => (v * dpr / 128).ceil() * 128;
+    const any = 1 << 20;
+    final w = webtoon ? viewW * app.settings.d('reader.maxWidth') / 100 : viewW;
+    return BoxImage(image(i),
+        width: !webtoon && fit == 'height' ? any : px(w), height: webtoon || fit == 'width' ? any : px(viewH), fit: BoxFit.contain);
+  }
+
+  /// A page's size in the file, whatever it was decoded at.
+  Size _fileSize(int i, ImageInfo info) => fileSizes[image(i)] ?? Size(info.image.width.toDouble(), info.image.height.toDouble());
 
   Source get _source => app.sources[widget.gallery.source] ?? (throw SourceException(tr('Source not installed')));
 
@@ -365,7 +387,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
   void _preload() {
     final n = app.settings.i('reader.preload');
     for (var i = page + 1; i <= page + n && i < count; i++) {
-      precacheImage(image(i), context, onError: (_, _) {});
+      precacheImage(_decoded(i), context, onError: (_, _) {});
     }
     _measureAhead();
   }
@@ -378,10 +400,10 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     final ahead = math.max(6, 2 * app.settings.i('reader.preload'));
     for (var i = page - 1; i <= page + ahead; i++) {
       if (i < 0 || i >= count || sizes.containsKey(i) || !_measuring.add(i)) continue;
-      final stream = image(i).resolve(createLocalImageConfiguration(context));
+      final stream = _decoded(i).resolve(createLocalImageConfiguration(context));
       late final ImageStreamListener l;
       l = ImageStreamListener((info, _) {
-        final size = Size(info.image.width.toDouble(), info.image.height.toDouble());
+        final size = _fileSize(i, info);
         info.dispose();
         stream.removeListener(l);
         _measuring.remove(i);
@@ -686,14 +708,14 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     _tapWait = Timer(doubleTapWindow, () => mounted ? _tap(d) : null);
   }
 
-  Widget _img(int i, BoxFit fit, {double? w, double? h}) => _PageImage(
+  Widget _img(int i, BoxFit fit, {double? w, double? h, bool full = false}) => _PageImage(
         key: ValueKey('$i-${retryTick[i] ?? 0}'),
-        provider: image(i),
+        provider: _decoded(i, full: full),
         fit: fit,
         width: w,
         height: h,
         label: '${i + 1}',
-        onSize: (size) => _measured(i, size),
+        onSize: (info) => _measured(i, _fileSize(i, info)),
         onRetry: () => setState(() => retryTick[i] = (retryTick[i] ?? 0) + 1),
         elsewhere: widget.pages == null ? elsewhere(widget.gallery, app.sources) : const [],
         onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
@@ -701,18 +723,18 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
       );
 
   /// A page and its strips, one under the other, as one picture.
-  Widget _stacked(List<int> g) {
+  Widget _stacked(List<int> g, {bool full = false}) {
     final ratios = [for (final i in g) heights[i] ?? .1];
     return AspectRatio(
       aspectRatio: 1 / ratios.fold(0.0, (a, b) => a + b),
       child: Column(children: [
-        for (final (k, i) in g.indexed) Expanded(flex: math.max(1, (ratios[k] * 10000).round()), child: _img(i, BoxFit.fill)),
+        for (final (k, i) in g.indexed) Expanded(flex: math.max(1, (ratios[k] * 10000).round()), child: _img(i, BoxFit.fill, full: full)),
       ]),
     );
   }
 
   Widget _spread(List<int> s, {bool active = false}) {
-    final fit = app.settings.s('reader.fit');
+    final fit = app.settings.s('reader.fit'), full = active && zoomed;
     final groups = <List<int>>[];
     for (final i in s) {
       if (groups.isNotEmpty && _joined.contains(i)) {
@@ -731,7 +753,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
       page = SizedBox(
         width: math.max(c.width, viewW),
         height: math.max(c.height, viewH),
-        child: Center(child: SizedBox.fromSize(size: c, child: g.length > 1 ? _stacked(g) : _img(g[0], BoxFit.contain))),
+        child: Center(child: SizedBox.fromSize(size: c, child: g.length > 1 ? _stacked(g, full: full) : _img(g[0], BoxFit.contain, full: full))),
       );
     } else {
       page = Row(children: [
@@ -741,7 +763,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
               alignment: order.length == 1
                   ? Alignment.center
                   : g == order.first ? Alignment.centerRight : Alignment.centerLeft,
-              child: g.length == 1 ? SizedBox.expand(child: _img(g[0], BoxFit.contain)) : _stacked(g),
+              child: g.length == 1 ? SizedBox.expand(child: _img(g[0], BoxFit.contain, full: full)) : _stacked(g, full: full),
             ),
           ),
       ]);
@@ -824,7 +846,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
           itemExtentBuilder: (i, _) => i < count ? _extent(i) : null,
           itemBuilder: (_, i) => Align(
             alignment: Alignment.topCenter,
-            child: SizedBox(width: w, height: _extent(i) - s.d('reader.gap') * wz, child: _img(i, BoxFit.fill)),
+            child: SizedBox(width: w, height: _extent(i) - s.d('reader.gap') * wz, child: _img(i, BoxFit.fill, full: zoomed)),
           ),
         );
       return GestureDetector(
@@ -1271,7 +1293,7 @@ class _PageImage extends StatefulWidget {
   final BoxFit fit;
   final double? width, height;
   final String label;
-  final void Function(Size size) onSize;
+  final void Function(ImageInfo info) onSize;
   final VoidCallback onRetry;
 
   /// Sources with the same gallery, offered when this one doesn't have it.
@@ -1294,10 +1316,12 @@ class _PageImage extends StatefulWidget {
 
 class _PageImageState extends State<_PageImage> {
   ImageStream? _stream;
+  bool _drawn = false;
   late final _listener = ImageStreamListener((i, _) {
-    final size = Size(i.image.width.toDouble(), i.image.height.toDouble());
-    i.dispose();
-    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? widget.onSize(size) : null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onSize(i);
+      i.dispose();
+    });
   }, onError: (_, _) {});
 
   @override
@@ -1321,7 +1345,9 @@ class _PageImageState extends State<_PageImage> {
         height: widget.height,
         gaplessPlayback: true,
         filterQuality: FilterQuality.medium,
-        frameBuilder: (_, child, frame, sync) => frame != null || sync
+        // Switching to the sharp copy when zooming starts over at no frame, while the old
+        // picture stays: only the first load shows the spinner.
+        frameBuilder: (_, child, frame, sync) => (_drawn |= frame != null || sync)
             ? child
             : Center(
                 child: Padding(

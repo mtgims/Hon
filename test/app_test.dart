@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/background.dart';
 import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
@@ -97,6 +98,19 @@ class HeldSeriesSource extends SeriesSource {
   Future<Gallery> detail(Gallery g) async {
     await gate.future;
     return super.detail(g);
+  }
+}
+
+/// Page addresses wait for [gate]; [asked] lists the pages asked for.
+class GatedPages extends FakeSource {
+  GatedPages(super.port);
+  final gate = Completer<void>();
+  final asked = <int>[];
+  @override
+  Future<Uri> pageUrl(Gallery g, int i, {int attempt = 0, bool original = false}) async {
+    asked.add(i);
+    await gate.future;
+    return super.pageUrl(g, i, attempt: attempt, original: original);
   }
 }
 
@@ -231,12 +245,24 @@ void main() {
 
   group('downloads', () {
     late HttpServer server;
-    var hits = 0;
+    var hits = 0, covers = 0;
+    // Set: series covers wait for it, then fail.
+    Completer<void>? coverGate;
     setUp(() async {
       HttpOverrides.global = null;
-      hits = 0;
+      hits = covers = 0;
+      coverGate = null;
       server = await HttpServer.bind('127.0.0.1', 0);
       server.listen((r) async {
+        if (r.uri.path.endsWith('/cover.png')) {
+          covers++;
+          if (coverGate case final g?) {
+            await g.future;
+            r.response.statusCode = 404;
+            await r.response.close();
+            return;
+          }
+        }
         hits++;
         await Future.delayed(const Duration(milliseconds: 40));
         r.response.add([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]);
@@ -522,6 +548,133 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 300));
       expect(Directory('${a.library.root()}/Series').existsSync(), isFalse);
       expect(hits, 0);
+    });
+
+    test('a series cancelled while the site makes it wait queues none of its chapters', () async {
+      final a = await fresh();
+      final src = HeldSeriesSource(server.port);
+      a.sources['fake'] = src;
+      a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series'));
+      await Future.delayed(const Duration(milliseconds: 50));
+      expect(a.downloads.tasks.single.status, DlStatus.running);
+      expect(a.downloads.cancelUnfinished(), 1);
+      src.gate.complete();
+      await Future.delayed(const Duration(milliseconds: 300));
+      expect(a.downloads.tasks, isEmpty);
+      expect(hits, 0);
+    });
+
+    test('a chapter cancelled while its series cover is fetched never reaches the library', () async {
+      final a = await fresh();
+      a.sources['fake'] = CoveredSeriesSource(server.port);
+      a.settings
+        ..set('dl.folder', '{title}')
+        ..set('dl.format', 'cbz');
+      final gate = coverGate = Completer<void>();
+      final series = await a.sources['fake']!.detail(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series'));
+      a.downloads.add(series.chapterOf(series.chapters.first));
+      for (var i = 0; i < 200 && covers == 0; i++) {
+        await Future.delayed(const Duration(milliseconds: 10));
+      }
+      expect(covers, 1, reason: 'the pages are in and the cover is on its way');
+      a.downloads.cancelUnfinished();
+      final home = Directory('${a.library.root()}/Series');
+      if (home.existsSync()) home.deleteSync(recursive: true);
+      gate.complete();
+      await Future.delayed(const Duration(milliseconds: 300));
+      expect(home.existsSync(), isFalse);
+      expect(a.library.items, isEmpty);
+    });
+
+    test('a series cover is fetched once, not again for each chapter', () async {
+      final a = await fresh();
+      a.sources['fake'] = CoveredSeriesSource(server.port);
+      a.settings
+        ..set('dl.folder', '{title}')
+        ..set('dl.galleries', 1.0);
+      a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series'));
+      await settle(a);
+      expect(a.downloads.tasks.map((t) => t.status).toSet(), {DlStatus.done});
+      expect(covers, 1);
+    });
+
+    test('a finished download reads only its own folder, not the whole library', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.settings.set('dl.folder', '{title}');
+      final other = Directory('${a.library.root()}/Other')..createSync(recursive: true);
+      File('${other.path}/001.png').writeAsBytesSync([0x89, 0x50, 0x4E, 0x47]);
+      a.downloads.add(Gallery(source: 'fake', id: '1', title: 'New', pages: 2));
+      await settle(a);
+      expect(a.library.items.map((i) => i.gallery.title), ['New']);
+      await a.library.scan();
+      expect(a.library.items.map((i) => i.gallery.title).toSet(), {'New', 'Other'});
+    });
+
+    test('Hon asks to keep running while downloads are left, and stops asking when they end', () async {
+      final a = await fresh();
+      final src = HeldSeriesSource(server.port);
+      a.sources['fake'] = src;
+      final shown = <String?>[];
+      final keep = KeepRunning(a.downloads, a.settings, shown.add);
+      addTearDown(keep.dispose);
+      expect(shown, isEmpty, reason: 'nothing to download, nothing asked');
+      final series = Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series', chapters: [...src.chapters]);
+      for (final c in src.chapters) {
+        a.downloads.add(series.chapterOf(c));
+      }
+      expect(shown.last, '2 downloads left');
+      a.downloads.setPaused(true);
+      expect(shown.last, isNull);
+      a.downloads.setPaused(false);
+      a.settings.set('dl.background', false);
+      expect(shown.last, isNull);
+      a.settings.set('dl.background', true);
+      expect(shown.last, '2 downloads left');
+      src.gate.complete();
+      await settle(a);
+      expect(a.downloads.tasks.map((t) => t.status).toSet(), {DlStatus.done});
+      expect(shown.last, isNull);
+    });
+
+    testWidgets('pages the reader asked for are not fetched once it closes', (t) async {
+      await t.runAsync(() async => app = await fresh(persist: false));
+      final src = GatedPages(server.port);
+      app.sources['fake'] = src;
+      app.settings.set('theme.animations', false);
+      await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'fake', id: '1', title: 'G', pages: 5))));
+      for (var i = 0; i < 20 && src.asked.isEmpty; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump();
+      }
+      expect(src.asked, isNotEmpty, reason: 'the page and those after it are on their way');
+      await t.pumpWidget(const SizedBox());
+      src.gate.complete();
+      for (var i = 0; i < 15; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump();
+      }
+      expect(hits, 0);
+    });
+
+    test('an image nobody wants any more is not fetched, unless another caller still wants it', () async {
+      final a = await fresh(persist: false);
+      final gate = Completer<void>();
+      Future<Uri> url(int _) async {
+        await gate.future;
+        return Uri.parse('http://127.0.0.1:${server.port}/p.png');
+      }
+
+      var left = false;
+      final alone = a.images.get('alone', url, wanted: () => !left);
+      final closed = a.images.get('shared', url, wanted: () => !left);
+      final reopened = a.images.get('shared', url, wanted: () => true);
+      left = true;
+      gate.complete();
+      await expectLater(alone, throwsA(isA<NotWanted>()));
+      expect(await reopened, isNotEmpty);
+      expect(await closed, isNotEmpty);
+      expect(hits, 1);
     });
 
     test('a page that arrives after cancel all is not written', () async {

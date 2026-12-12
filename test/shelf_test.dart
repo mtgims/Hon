@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/chapter_filter.dart';
@@ -66,6 +67,21 @@ class SeriesSource extends Source {
 
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+/// A source of its own name whose details take a while; [busy] counts calls in flight.
+class SlowSource extends SeriesSource {
+  @override
+  final String id;
+  final void Function(int delta) busy;
+  SlowSource(this.id, this.busy);
+  @override
+  Future<Gallery> detail(Gallery g) async {
+    busy(1);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    busy(-1);
+    return Gallery(source: id, id: g.id, title: g.title, kind: 'series');
+  }
 }
 
 /// Also lists updated titles: [listed] newest first, [perPage] a page.
@@ -331,6 +347,19 @@ void main() {
       expect(told, lessThanOrEqualTo(2), reason: 'one new chapter, then the end of the check');
       expect(moved, 52);
       expect(s.checking, isNull);
+    });
+
+    test('a check asks a few sources at a time, not all of them at once', () async {
+      final s = Shelf();
+      var now = 0, most = 0;
+      final sources = <String, Source>{
+        for (var i = 0; i < 6; i++) 's$i': SlowSource('s$i', (d) => most = max(most, now += d)),
+      };
+      for (var i = 0; i < 6; i++) {
+        s.add(Gallery(source: 's$i', id: '1', title: 'Series', kind: 'series'));
+      }
+      await s.checkUpdates(sources, parallel: 2);
+      expect(most, 2);
     });
 
     test('a series removed while its site answers is left alone; a stop ends the check', () async {

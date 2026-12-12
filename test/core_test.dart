@@ -7,6 +7,7 @@ import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/naming.dart';
+import 'package:hon/core/net.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/store.dart';
@@ -16,6 +17,24 @@ Gallery g({String source = 'site', String title = 'A Title', List<String> tags =
     Gallery(source: source, id: '123/abcdefabcd', title: title, pages: pages, tags: tags.map(Tag.parse).toList());
 
 void main() {
+  test('an answer larger than the cap fails instead of filling memory', () async {
+    HttpOverrides.global = null;
+    final server = await HttpServer.bind('127.0.0.1', 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((r) async {
+      for (var i = 0; i < (r.uri.path == '/big' ? 48 : 1); i++) {
+        r.response.add(List.filled(64 << 10, 7));
+        await r.response.flush();
+      }
+      await r.response.close();
+    });
+    final net = Net()..maxBytes = 1 << 20;
+    addTearDown(net.reset);
+    expect((await net.get(Uri.parse('http://127.0.0.1:${server.port}/small'))).bytes, hasLength(64 << 10));
+    await expectLater(net.get(Uri.parse('http://127.0.0.1:${server.port}/big')),
+        throwsA(isA<NetException>().having((e) => e.message, 'message', contains('too large'))));
+  });
+
   group('blacklist', () {
     test('ships empty and hides nothing', () {
       final s = Settings();

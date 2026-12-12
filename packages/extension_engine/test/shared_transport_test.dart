@@ -16,6 +16,35 @@ Future<void> postFrom((Transport Function(), String, SendPort) a) async {
   c.close();
 }
 
+/// Tells [closed] when the shared isolate closes it.
+class Watched implements Transport {
+  final SendPort closed;
+  final _inner = DartTransport();
+  Watched(this.closed);
+  @override
+  Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) =>
+      _inner.send(method, uri, headers, body, timeout);
+  @override
+  void close() {
+    _inner.close();
+    closed.send('closed');
+  }
+}
+
+Transport Function() watching(SendPort closed) => () => Watched(closed);
+
+/// Throws on the shared isolate, outside any request.
+class Exploding implements Transport {
+  @override
+  Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) {
+    Timer.run(() => throw StateError('boom'));
+    return Completer<TransportResponse>().future;
+  }
+
+  @override
+  void close() {}
+}
+
 void main() {
   late HttpServer server;
   late String base;
@@ -82,5 +111,22 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     final third = await t.send('GET', Uri.parse('$base/echo'), const {}, null, const Duration(seconds: 5));
     expect(await utf8.decodeStream(third.body), 'GET ');
+  });
+
+  test('the transport closes once idle, also when its clients went away without saying so', () async {
+    final closed = ReceivePort();
+    final shared = await SharedTransport.start(watching(closed.sendPort), idle: const Duration(milliseconds: 50));
+    addTearDown(shared.close);
+    final r = await shared.factory().send('GET', Uri.parse('$base/echo'), const {}, null, const Duration(seconds: 5));
+    await r.body.drain<void>();
+    expect(await closed.first.timeout(const Duration(seconds: 2)), 'closed');
+  });
+
+  test('Hon is told when the shared isolate dies', () async {
+    final died = Completer<void>();
+    final shared = await SharedTransport.start(Exploding.new, onDied: died.complete);
+    addTearDown(shared.close);
+    unawaited(shared.factory().send('GET', Uri.parse('$base/echo'), const {}, null, const Duration(seconds: 5)).then((_) {}, onError: (_) {}));
+    await died.future.timeout(const Duration(seconds: 2));
   });
 }

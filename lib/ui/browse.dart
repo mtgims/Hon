@@ -511,7 +511,7 @@ class AllSourcesResults extends StatefulWidget {
   State<AllSourcesResults> createState() => _AllSourcesResultsState();
 }
 
-class _AllSourcesResultsState extends State<AllSourcesResults> {
+class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenShown {
   /// First page, an error, or null while loading.
   final results = <String, ({List<Gallery> items, Object? error})?>{};
   late final List<Source> sources = sortedSources();
@@ -542,7 +542,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
     super.dispose();
   }
 
-  void _refilter() => setState(_shown.clear);
+  void _refilter() => whenShown(_shown.clear);
 
   List<Gallery> _shownOf(String id, List<Gallery> items) =>
       _shown[id] ??= Telemetry.time('filter', () => [for (final g in items) if (!_hidden(g)) g], () => {'src': id, 'n': items.length});
@@ -551,9 +551,9 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
     results[s.id] = null;
     _shown.remove(s.id);
     s.search(_forEach()).then((r) {
-      if (mounted) setState(() => results[s.id] = (items: r.items, error: null));
+      if (mounted) whenShown(() => results[s.id] = (items: r.items, error: null));
     }, onError: (Object e) {
-      if (mounted) setState(() => results[s.id] = (items: const <Gallery>[], error: e));
+      if (mounted) whenShown(() => results[s.id] = (items: const <Gallery>[], error: e));
     }).whenComplete(() {
       if (mounted && _queue.isNotEmpty) _run(_queue.removeFirst());
     });

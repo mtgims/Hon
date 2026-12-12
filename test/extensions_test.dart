@@ -472,6 +472,37 @@ var extension = {
       expect(File('${dir.path}/extensions/$id.js').existsSync(), isFalse);
     });
 
+    // Sites refresh cookies on most answers: a notice for each rebuilt every page that shows
+    // extensions, the search under the reader too, through a whole search of many sources.
+    test('only signing in or out redraws pages; other cookies and keyring saves don\'t', () async {
+      final code = extensionCode().replaceFirst("fetchHosts: ['127.0.0.1'],", "fetchHosts: ['127.0.0.1'], hosts: ['example.com'], login: { cookies: ['sid'] },");
+      final m = manager();
+      final id = await m.installCode(code);
+      ExtensionSource src() => sources[id] as ExtensionSource;
+      var notices = 0, keyring = 0;
+      m.addListener(() => notices++);
+      secrets.addListener(() => keyring++);
+      src().ext.addCookies('https://example.com/', [{'name': 'theme', 'value': 'dark'}]);
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(notices, 0, reason: 'no page shows other cookies');
+      src().ext.addCookies('https://example.com/', [{'name': 'sid', 'value': 'abc'}]);
+      expect(src().signedIn, isTrue);
+      expect(notices, 1, reason: 'signing in shows at once');
+      await m.flush();
+      expect(secrets['ext.$id.cookies'], contains('sid'));
+      expect(keyring, 0, reason: 'saving the jar redraws nothing');
+
+      sources.clear();
+      final again = manager();
+      await again.load();
+      notices = 0;
+      again.addListener(() => notices++);
+      src().ext.addCookies('https://example.com/', [{'name': 'theme', 'value': 'light'}]);
+      expect(notices, 0, reason: 'started signed in, so the first cookie a site sets is no sign-in');
+      src().ext.clearCookies();
+      expect(notices, 1, reason: 'signing out shows at once');
+    });
+
     test("hidden pages and a site's own check go through the app", () async {
       final m = manager();
       final id = await m.installCode(extensionCode());
@@ -1103,6 +1134,22 @@ var theme = {
         expect(version(m), '1.0.6');
         expect(m.hasSecret('example.site', 'pass'), isTrue);
         m.stopDev('example.site');
+      });
+
+      test('development code that reloads as another installed extension is refused, and that one keeps its sign-in', () async {
+        final m = await installedFrom(repo('a', '1.0.0', signer: keyA, code: withReach('1.0.0')));
+        await m.setSecret('example.site', 'pass', 'hunter22');
+        final f = File('${dir.path}/dev.js')..writeAsStringSync(withReach('1.0.0').replaceFirst("id: 'example.site'", "id: 'my.dev'"));
+        expect(await m.loadDev(f.path), 'my.dev');
+        f.writeAsStringSync(withReach('2.0.0', fetch: ['127.0.0.1', 'evil.example']));
+        for (var i = 0; i < 50 && m.errors['my.dev'] == null; i++) {
+          await Future.delayed(const Duration(milliseconds: 100));
+        }
+        expect(m.errors['my.dev'], contains('example.site'));
+        expect(version(m), '1.0.0');
+        expect(m.installed['example.site']!.dev, isNull);
+        expect(m.hasSecret('example.site', 'pass'), isTrue);
+        m.stopDev('my.dev');
       });
 
       group('themes', () {

@@ -128,28 +128,41 @@ class Library extends ChangeNotifier with Generation {
   bool scanning = false;
 
   Future<void>? _running;
-  bool _again = false;
 
-  /// Calls are coalesced. A call during a scan triggers one more pass, and each caller's future
-  /// completes once its files were seen.
-  Future<void> scan() {
-    if (_running != null) {
-      _again = true;
-      return _running!;
+  /// What the next pass reads: those paths, or everything when null.
+  Set<String>? _next = {};
+
+  /// The whole library, or with [only] just those paths (a finished download's folder or
+  /// archive), keeping the rest as it was. Calls are coalesced: one during a scan adds to the next
+  /// pass, and each caller's future completes once its files were seen.
+  Future<void> scan({Iterable<String>? only}) {
+    final r = root();
+    if (only == null || only.any((x) => !p.isWithin(r, x))) {
+      _next = null;
+    } else if (only.isEmpty) {
+      return _running ?? Future.value();
+    } else {
+      _next?.addAll(only);
     }
-    return _running = () async {
-      do {
-        _again = false;
-        await Telemetry.span('scan', _scanOnce);
-      } while (_again);
-    }()
-        .whenComplete(() => _running = null);
+    return _running ??= _passes();
   }
 
-  Future<void> _scanOnce() async {
+  Future<void> _passes() async {
+    try {
+      while (_next == null || _next!.isNotEmpty) {
+        final parts = _next;
+        _next = {};
+        await Telemetry.span('scan', () => _scanOnce(parts));
+      }
+    } finally {
+      _running = null;
+    }
+  }
+
+  Future<void> _scanOnce(Set<String>? parts) async {
     scanning = true;
     notifyListeners();
-    final dir = root();
+    final dir = root(), only = parts?.toList();
     final old = <String, LibraryItem>{
       for (final i in items) ...{
         for (final c in i.chapters) c.path: c,
@@ -159,9 +172,13 @@ class Library extends ChangeNotifier with Generation {
     final known = {for (final MapEntry(:key, :value) in old.entries) if (value.stamp.isNotEmpty) key: value.stamp};
     List<LibraryItem> found;
     try {
-      found = await Isolate.run(() => scanTree(dir, known));
-    } on Object {
-      found = const []; // unreadable root
+      found = await Isolate.run(() => scanTree(dir, known, only: only));
+    } catch (e) {
+      // A scan that broke says nothing about the files: what was found last time stays.
+      debugPrint('Library scan failed: $e');
+      scanning = false;
+      notifyListeners();
+      return;
     }
     // What didn't change stays the same object, so work cached per item (unread counts, covers)
     // survives a scan after every download.
@@ -180,7 +197,12 @@ class Library extends ChangeNotifier with Generation {
       return LibraryItem(it.gallery, it.path, added, art: it.art, chapters: chapters, stamp: it.stamp);
     }
 
-    found = [for (final i in found) keep(i)]..sort((a, b) => b.added.compareTo(a.added));
+    found = [
+      for (final i in found) keep(i),
+      if (only != null)
+        for (final i in items)
+          if (!only.any((x) => i.path == x || p.isWithin(x, i.path))) i,
+    ]..sort((a, b) => b.added.compareTo(a.added));
     items = found;
     byKey = {
       for (final i in found) ...{
@@ -220,14 +242,18 @@ class Library extends ChangeNotifier with Generation {
   }
 
   /// Unless it already has one. Returns whether it wrote it.
+  /// Whether [folder] has a cover of its own.
+  Future<bool> hasArt(String folder) async {
+    try {
+      return await Directory(folder).list(followLinks: false).any((e) => e is File && isSeriesArt(e.path));
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   Future<bool> saveArt(String folder, List<int> bytes, String url) async {
     final ext = imageExt(bytes, url);
-    if (ext.isEmpty) return false;
-    final dir = Directory(folder);
-    if (!await dir.exists()) return false;
-    await for (final e in dir.list(followLinks: false)) {
-      if (e is File && isSeriesArt(e.path)) return false;
-    }
+    if (ext.isEmpty || !await Directory(folder).exists() || await hasArt(folder)) return false;
     final tmp = File(p.join(folder, 'cover.part'));
     await tmp.writeAsBytes(bytes, flush: true);
     await tmp.rename(p.join(folder, 'cover.$ext'));
@@ -295,10 +321,21 @@ class Library extends ChangeNotifier with Generation {
 /// small async ones on the UI isolate are slow). Items whose [known] stamp is
 /// unchanged come back as [LibraryItem.unchanged] stubs and aren't read again; a series always
 /// comes back whole, its chapters unsorted.
-List<LibraryItem> scanTree(String root, Map<String, String> known) {
-  final out = <LibraryItem>[];
-  final dir = Directory(root);
-  if (dir.existsSync()) _Scan(root, known).dir(dir, out, 0);
+List<LibraryItem> scanTree(String root, Map<String, String> known, {List<String>? only}) {
+  final out = <LibraryItem>[], scan = _Scan(root, known);
+  if (only == null) {
+    final dir = Directory(root);
+    if (dir.existsSync()) scan.dir(dir, out, 0);
+  }
+  for (final path in only ?? const <String>[]) {
+    // As the whole scan would find it on its way down from the root.
+    final depth = p.split(p.relative(path, from: root)).length;
+    if (FileSystemEntity.isDirectorySync(path)) {
+      scan.dir(Directory(path), out, depth);
+    } else if (FileSystemEntity.isFileSync(path) && const {'.cbz', '.zip'}.contains(p.extension(path).toLowerCase())) {
+      out.add(scan._archive(File(path)));
+    }
+  }
   return out;
 }
 
@@ -312,6 +349,15 @@ class _Scan {
       return d.listSync(followLinks: false);
     } on FileSystemException {
       return const [];
+    }
+  }
+
+  /// Null when it can't be read or isn't one: the item is then listed by its name.
+  Gallery? _read(File info) {
+    try {
+      return Gallery.decode(info.readAsStringSync());
+    } on FileSystemException {
+      return null;
     }
   }
 
@@ -342,13 +388,9 @@ class _Scan {
   (Gallery, String)? _seriesInfo(List<FileSystemEntity> entries) {
     final info = entries.whereType<File>().where((e) => p.basename(e.path) == 'info.json').firstOrNull;
     if (info == null || entries.any((e) => e is File && isImage(e.path) && !isSeriesArt(e.path))) return null;
-    try {
-      final stamp = _stampOf(info.statSync());
-      final g = Gallery.fromJson(jsonDecode(info.readAsStringSync()) as Map<String, dynamic>);
-      return g.isSeries ? (g, stamp) : null;
-    } on Exception {
-      return null;
-    }
+    final stamp = _stampOf(info.statSync());
+    final g = _read(info);
+    return g != null && g.isSeries ? (g, stamp) : null;
   }
 
   /// Each image folder or archive inside is a chapter.
@@ -389,13 +431,7 @@ class _Scan {
   }
 
   LibraryItem _item(String path, File info, String name, int pages, DateTime modified, String stamp, {ZipPage? first}) {
-    Gallery? g;
-    try {
-      g = Gallery.fromJson(jsonDecode(info.readAsStringSync()) as Map<String, dynamic>);
-    } on Exception {
-      g = null;
-    }
-    g ??= Gallery(source: 'local', id: p.relative(path, from: root), title: name, pages: pages);
+    final g = _read(info) ?? Gallery(source: 'local', id: p.relative(path, from: root), title: name, pages: pages);
     // It holds pages, whatever its info.json says.
     if (g.isSeries) g.kind = 'gallery';
     return LibraryItem(g, path, modified, first: first, stamp: stamp);
@@ -411,14 +447,7 @@ class _Scan {
     } on Object {
       sum = null; // unreadable: still listed, by name
     }
-    Gallery? g;
-    if (sum?.info case final inside?) {
-      try {
-        g = Gallery.fromJson(jsonDecode(inside) as Map<String, dynamic>);
-      } on Exception {
-        g = null;
-      }
-    }
+    final g = switch (sum?.info) { final inside? => Gallery.decode(inside), null => null };
     if (g != null) {
       _tidy(src, g, sum!.first);
       if (g.isSeries) g.kind = 'gallery';
@@ -434,8 +463,7 @@ class _Scan {
     try {
       final json = File('$src.json');
       if (json.existsSync()) {
-        final beside = Gallery.fromJson(jsonDecode(json.readAsStringSync()) as Map<String, dynamic>);
-        if (beside.key == inside.key) json.deleteSync();
+        if (_read(json)?.key == inside.key) json.deleteSync();
       }
       final cover = File('$src.cover');
       if (first != null && cover.existsSync() && cover.lengthSync() == first.size) {

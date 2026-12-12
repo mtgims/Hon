@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/core/store.dart';
@@ -26,6 +27,27 @@ void main() {
   tearDown(() async => dir.delete(recursive: true));
 
   History history() => History(JsonFile(p.join(dir.path, 'history.json')), Settings());
+
+  test('page turns while reading don\'t each rewrite history; closing the reader saves soon', () async {
+    final h = history(), s = series('1'), c = s.chapterOf(s.chapters.first);
+    Future<int> saved() async {
+      final again = history();
+      await again.load();
+      return again.entries[c.key]!.page;
+    }
+
+    h.record(c, 0);
+    await h.file.flush();
+    for (var page = 1; page <= 4; page++) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      h.record(c, page, quiet: true);
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(await saved(), 0, reason: 'nothing written while pages turn');
+    h.settle();
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(await saved(), 4);
+  });
 
   test('history saves a series\' details once and loads every chapter with them', () async {
     final h = history(), s = series('1');
@@ -94,6 +116,16 @@ void main() {
     final cold = await afterChange(Shelf(JsonFile(p.join(dir.path, 'cold.json'))), warm: false);
     expect(warm.replaceAll(RegExp(r'"added":"[^"]*"'), ''), cold.replaceAll(RegExp(r'"added":"[^"]*"'), ''));
     expect(warm, contains('Renamed'));
+  });
+
+  // A chapter opened while the library was scanned saved history before the warm-up was even
+  // asked for: every entry encoded at once on the UI thread.
+  test('history saved while Hon is still starting waits for the warm-up', () async {
+    final a = await App.create(dataDir: dir.path, libraryDir: p.join(dir.path, 'lib'), secrets: Secrets(null));
+    final starting = a.start();
+    expect(a.history.file.waitFor, isNotNull, reason: 'saves during the scan wait too');
+    await starting;
+    await a.history.file.waitFor;
   });
 
   test('a save during the warm-up waits for it, and keeps what changed', () async {

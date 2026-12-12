@@ -603,11 +603,13 @@ Future<void> tour(Audit a) async {
   app.shelf.file!.show(error: tr('the disk is full'));
   app.history.file.show(recovered: (copyFrom: DateTime.now().subtract(const Duration(hours: 2)), keptAs: 'history.json.damaged'));
   app.settings.store!.show(unreadable: tr("Hon isn't allowed to read it"));
+  app.secrets.problem = tr('no keyring is running');
   await settle(t, 2);
   await a.check('Files that could not be saved or read');
   for (final (_, f) in app.stores) {
     f.show();
   }
+  app.secrets.dismissProblem();
   await settle(t);
 
   nav.go('library');

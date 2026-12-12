@@ -192,6 +192,19 @@ void main() {
     expect(jsonDecode(File(path).readAsStringSync()), {'v': 1});
   }, skip: Platform.isWindows ? 'chmod' : null);
 
+  test('a save that fails for another reason than the disk keeps its data and says why', () async {
+    final f = JsonFile(path);
+    var v = double.nan;
+    f.schedule(() => {'v': v});
+    await expectLater(f.flush(), throwsA(isA<JsonUnsupportedObjectError>()));
+    expect(f.error, isNotNull);
+    expect(f.unsaved, isTrue);
+    v = 1;
+    await f.retry();
+    expect((f.error, f.unsaved), (null, false));
+    expect(jsonDecode(File(path).readAsStringSync()), {'v': 1});
+  });
+
   test('errors in words', () {
     FileSystemException e(int code) => FileSystemException('x', 'p', OSError('raw $code', code));
     expect(describeFileError(e(28)), 'the disk is full');

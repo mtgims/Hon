@@ -69,6 +69,9 @@ class Net {
   Duration timeout = const Duration(seconds: 30);
   int retries = 3;
 
+  /// The most [send] reads of one answer: past it the request fails instead of filling memory.
+  int maxBytes = 64 << 20;
+
   /// Recomputed on every redirect hop, so credentials never reach a third-party host.
   Map<String, String> Function(Uri) authHeaders = (_) => {};
 
@@ -177,12 +180,7 @@ class Net {
         await res.drain();
         throw NetException('${uri.host}: HTTP ${res.status}', res.status);
       }
-      final b = BytesBuilder(copy: false);
-      await for (final chunk in res.body.timeout(timeout)) {
-        b.add(chunk);
-        if (b.length > maxBytes) throw NetException(tr('{host}: reply too large', {'host': uri.host}));
-      }
-      return b.takeBytes();
+      return await _read(res, uri, maxBytes);
     } on Exception catch (e) {
       if (e is NetException) rethrow;
       throw NetException('${uri.host}: ${_short(e)}');
@@ -202,6 +200,15 @@ class Net {
       u = next;
     }
     throw NetException(tr('{host}: too many redirects', {'host': uri.host}));
+  }
+
+  Future<Uint8List> _read(TransportResponse res, Uri uri, int max) async {
+    final b = BytesBuilder(copy: false);
+    await for (final chunk in res.body.timeout(timeout)) {
+      b.add(chunk);
+      if (b.length > max) throw NetException(tr('{host}: reply too large', {'host': uri.host}));
+    }
+    return b.takeBytes();
   }
 
   static String _short(Object e) => switch (e) {
@@ -235,11 +242,7 @@ class Net {
         u = u.resolve(loc);
         continue;
       }
-      final b = BytesBuilder(copy: false);
-      await for (final chunk in res.body.timeout(timeout)) {
-        b.add(chunk);
-      }
-      return Resp(res.status, b.takeBytes(), res.contentType?.mimeType ?? '', u);
+      return Resp(res.status, await _read(res, u, maxBytes), res.contentType?.mimeType ?? '', u);
     }
     throw NetException(tr('{host}: too many redirects', {'host': uri.host}));
   }

@@ -41,6 +41,15 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(messenger, "hon/background")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "show") {
+                    KeepRunning.show(this, call.argument<String>("text"), call.argument<String>("channel") ?: "")
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
         // `adb shell am start -n io.reader.hon/.MainActivity --ez checkup true`: run the checkup
         // asked for in Android/data/io.reader.hon/files (lib/ui/checkup_screen.dart).
         checkup = MethodChannel(messenger, "hon/checkup")

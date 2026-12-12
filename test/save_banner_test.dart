@@ -9,13 +9,15 @@ import 'package:hon/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'secrets_test.dart' show Keyring;
+
 // Hon's own files on a real disk, so the app here writes for real: every file operation runs
 // in runAsync, outside the test's fake clock.
 
 void main() {
   late Directory dir;
 
-  Future<void> start(WidgetTester t, {void Function()? before}) async {
+  Future<void> start(WidgetTester t, {void Function()? before, Secrets? secrets}) async {
     t.view.physicalSize = const Size(1400, 900);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -26,7 +28,7 @@ void main() {
         await dir.delete(recursive: true);
       });
       before?.call();
-      app = await App.create(dataDir: dir.path, libraryDir: p.join(dir.path, 'lib'), secrets: Secrets(null));
+      app = await App.create(dataDir: dir.path, libraryDir: p.join(dir.path, 'lib'), secrets: secrets ?? Secrets(null));
       app.settings
         ..set('theme.animations', false)
         ..languageAsked = true;
@@ -82,6 +84,15 @@ void main() {
       app = await App.create(dataDir: dir.path, libraryDir: p.join(dir.path, 'lib'), secrets: Secrets(null));
     });
     expect(app.shelf.file!.recovered, isNull, reason: 'the copy put in place reads fine next time');
+    await t.pump(const Duration(seconds: 1)); // a save the shell scheduled
+  });
+
+  testWidgets('sign-ins the keyring can\'t keep are told once', (t) async {
+    await start(t, secrets: Secrets(Keyring({}, readFails: true), () async => true));
+    expect(find.textContaining("Sign-ins won't be kept after Hon closes"), findsOneWidget);
+    await t.tap(find.widgetWithText(TextButton, 'OK'));
+    await t.pump();
+    expect(find.textContaining('Sign-ins'), findsNothing);
     await t.pump(const Duration(seconds: 1)); // a save the shell scheduled
   });
 

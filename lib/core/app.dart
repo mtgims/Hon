@@ -188,6 +188,9 @@ class History extends ChangeNotifier with Generation {
     if (notify) notifyListeners();
   }
 
+  // A big history is megabytes, rewritten whole: not once per page turned.
+  static const _whileReading = Duration(seconds: 20);
+
   /// [quiet] is for page turns: saved, but listeners only hear at [settle], so turning a page
   /// doesn't rebuild everything showing progress.
   void record(Gallery g, int page, {bool quiet = false}) {
@@ -196,7 +199,7 @@ class History extends ChangeNotifier with Generation {
     _put(HistoryEntry(g, page, DateTime.now()));
     if (quiet && known) {
       _quiet = true;
-      _save(notify: false);
+      file.schedule(_encoded, after: _whileReading);
     } else {
       _save();
     }
@@ -231,7 +234,7 @@ class History extends ChangeNotifier with Generation {
   void settle() {
     if (!_quiet) return;
     _quiet = false;
-    notifyListeners();
+    _save();
   }
 
   /// Ones being read move to their last page; the rest get a mark. Nothing is kept while
@@ -348,29 +351,48 @@ class History extends ChangeNotifier with Generation {
   }
 }
 
+/// An image nobody waits for any more.
+class NotWanted implements Exception {
+  const NotWanted();
+}
+
 /// For thumbnails and streamed pages.
 class ImageCacheDisk {
   final Directory dir;
   final Net net;
   final Settings settings;
   ImageCacheDisk(this.dir, this.net, this.settings);
-  final _inflight = <String, Future<Uint8List>>{};
+  // Each with whether any of its callers still wants it.
+  final _inflight = <String, ({Future<Uint8List> bytes, List<bool Function()> wanted})>{};
 
   File _f(String key) => File(p.join(dir.path, sha1.convert(key.codeUnits).toString()));
 
   /// [key] stays stable when the URL doesn't (some sites sign image URLs that expire). [fix]
-  /// turns the download into the picture to keep (see [Source.fixPage]).
-  Future<Uint8List> get(String key, Future<Uri> Function(int attempt) url, {Future<Uint8List> Function(Uri, Uint8List)? fix}) =>
-      _inflight[key] ??= _get(key, url, fix).whenComplete(() {
-        _inflight.remove(key);
-      });
+  /// turns the download into the picture to keep (see [Source.fixPage]). Once no caller is
+  /// [wanted] any more (the reader closed), nothing more is asked of the site: it fails with
+  /// [NotWanted].
+  Future<Uint8List> get(String key, Future<Uri> Function(int attempt) url,
+      {Future<Uint8List> Function(Uri, Uint8List)? fix, bool Function()? wanted}) {
+    final w = wanted ?? () => true;
+    if (_inflight[key] case final going?) {
+      going.wanted.add(w);
+      return going.bytes;
+    }
+    final all = [w];
+    final bytes = _get(key, url, fix, () => all.any((w) => w())).whenComplete(() => _inflight.remove(key));
+    _inflight[key] = (bytes: bytes, wanted: all);
+    return bytes;
+  }
 
-  Future<Uint8List> _get(String key, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix) async {
+  Future<Uint8List> _get(String key, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix,
+      bool Function() wanted) async {
     final f = _f(key), disk = settings.i('net.cacheMb') > 0;
     if (disk && await f.exists()) return f.readAsBytes();
     for (var attempt = 0;; attempt++) {
       try {
+        if (!wanted()) throw const NotWanted();
         final u = await url(attempt);
+        if (!wanted()) throw const NotWanted();
         final r = await net.get(u);
         if (r.status >= 400 || r.bytes.isEmpty) throw NetException('Image error ${r.status}');
         final bytes = fix == null ? r.bytes : await fix(u, r.bytes);
@@ -590,13 +612,7 @@ class App {
     return getApplicationDocumentsDirectory();
   }
 
-  /// Downloads nobody was asked about (favorites sync) only join the library when the user
-  /// chose Always.
-  void keepDownload(Gallery g) {
-    if (settings.s('dl.addToLibrary') == 'always' && !shelf.contains(g)) shelf.add(g);
-  }
-
-  Future<void> start() async {
+  Future<void> _load() async {
     if (Platform.isAndroid && settings.b('dl.nomedia') && await Directory(root).exists()) {
       await markNoMedia(root, true);
     }
@@ -606,13 +622,27 @@ class App {
       shelf.movedDownloads = notInLibrary(shelf, library).length;
     }
     await downloads.load();
+  }
+
+  /// Downloads nobody was asked about (favorites sync) only join the library when the user
+  /// chose Always.
+  void keepDownload(Gallery g) {
+    if (settings.s('dl.addToLibrary') == 'always' && !shelf.contains(g)) shelf.add(g);
+  }
+
+  Future<void> start() async {
+    final loaded = _load();
     if (history.file.persist) {
-      // One after the other, and History's saves wait for both.
-      final warm = Telemetry.span('warmShelf', shelf.warmSave)
+      // After the scan, one after the other. History's saves wait for both from the start: one
+      // made meanwhile (a chapter opened while the library is scanned) would encode every entry
+      // on the UI thread.
+      history.file.waitFor = loaded
+          .then((_) => Telemetry.span('warmShelf', shelf.warmSave))
           .catchError((Object _) {})
-          .then((_) => Telemetry.span('warmHistory', history.warmSave));
-      history.file.waitFor = warm.catchError((Object _) {});
+          .then((_) => Telemetry.span('warmHistory', history.warmSave))
+          .catchError((Object _) {});
     }
+    await loaded;
     unawaited(images.trim());
     unawaited(shelf.pullImports(sources));
     void checkIfDue({bool starting = false}) {
@@ -630,7 +660,8 @@ class App {
 
   /// The library or only [only], plus downloaded series when the user wants those.
   Future<int?> checkUpdates({ShelfCategory? only}) =>
-      shelf.checkUpdates(sources, downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only);
+      shelf.checkUpdates(sources,
+          downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only, parallel: settings.d('upd.parallel').round());
 
   /// The files Hon keeps its state in, each with what it holds in the user's words.
   List<(String, JsonFile)> get stores => [
@@ -646,13 +677,13 @@ class App {
   Future<void> flush() async {
     try {
       await extensions.flush();
-    } on FileSystemException {
+    } catch (_) {
       // In extensions.file.error.
     }
     for (final (_, f) in stores) {
       try {
         await f.flush();
-      } on FileSystemException {
+      } catch (_) {
         // In f.error.
       }
     }

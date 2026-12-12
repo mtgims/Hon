@@ -101,4 +101,14 @@ void main() {
     expect(a.unsaved, isFalse);
     expect(jsonDecode(data('settings.json').readAsStringSync()), containsPair('ui.layout', 'touch'));
   });
+
+  test('a file that fails for another reason than the disk doesn\'t keep the others from being saved', () async {
+    final a = await start();
+    a.settings.store!.schedule(() => {'zoom': double.nan});
+    a.shelf.add(Gallery(source: 'site', id: '1', title: 'Work 1'));
+    await a.flush();
+    expect(a.settings.store!.error, isNotNull);
+    expect(a.unsaved, isTrue);
+    expect(data('library.json').readAsStringSync(), contains('site'));
+  });
 }
