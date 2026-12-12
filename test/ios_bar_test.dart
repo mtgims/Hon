@@ -58,7 +58,7 @@ void main() {
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
 
-    final bar = find.byWidgetPredicate((w) => w is HidingBar && !w.top);
+    final bar = find.byWidgetPredicate((w) => w is HidingBar);
     final hidden = <String>[];
     for (final page in pages) {
       await open(page);

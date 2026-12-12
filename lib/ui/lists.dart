@@ -295,12 +295,9 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
         bottom: false,
         child: Column(children: [
           if (searchBar)
-            HidingBar(
-              top: true,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 2),
-                child: Row(children: [const Expanded(child: SearchLauncher()), more()]),
-              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 2),
+              child: Row(children: [const Expanded(child: SearchLauncher()), more()]),
             ),
           Row(children: [Expanded(child: bar), if (!searchBar) more()]),
           Expanded(

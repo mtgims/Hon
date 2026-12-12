@@ -1501,7 +1501,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Gallery 0'));
       await t.pumpAndSettle();
-      await t.drag(find.text('t5'), const Offset(0, -600));
+      await t.drag(find.text('t5'), const Offset(0, -400));
       await t.pumpAndSettle();
       expect(barsShown.hidden, 1);
       await t.pumpWidget(const SizedBox());
@@ -1525,7 +1525,7 @@ void main() {
       final buttons = find.descendant(of: find.byType(UncoveredBottom), matching: find.byType(FilledButton));
       final bar = find.byType(HidingBar);
       expect(t.getBottomLeft(buttons).dy, lessThanOrEqualTo(t.getTopLeft(bar).dy), reason: 'above the shown bar');
-      await t.drag(find.text('t5'), const Offset(0, -600));
+      await t.drag(find.text('t5'), const Offset(0, -400));
       await t.pumpAndSettle();
       expect(barsShown.hidden, 1);
       expect(t.getBottomLeft(buttons).dy, lessThanOrEqualTo(834 - 48), reason: 'above the gesture pill');

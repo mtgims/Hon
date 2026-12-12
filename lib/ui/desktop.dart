@@ -384,11 +384,9 @@ class _LargeTitleState extends State<_LargeTitle> {
                 : NotificationListener<ScrollUpdateNotification>(
                     onNotification: (n) {
                       if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
-                        // Only if the list still overflows once the title and bars give back their room,
-                        // otherwise it flips between the two states.
-                        final over = n.metrics.maxScrollExtent + _barsGiven - _barsGained;
-                        // In the bar the title takes no room of its own, so nothing flips.
-                        final small = n.metrics.pixels > 12 && (_small || widget.inline || over > _titleHeight + 24);
+                        // Only if the list still overflows once the title gives back its room, otherwise
+                        // it flips between the two states. In the bar the title takes no room of its own.
+                        final small = n.metrics.pixels > 12 && (_small || widget.inline || n.metrics.maxScrollExtent > _titleHeight + 24);
                         if (small != _small) setState(() => _small = small);
                       }
                       return false;
@@ -2248,154 +2246,114 @@ class ShowBarsOnNavigation extends NavigatorObserver {
 /// bringing the bars back.
 bool onScreen(BuildContext? c) => c != null && c.mounted && TickerMode.valuesOf(c).enabled;
 
-/// Full heights of the hiding bars on screen.
-final _barHeights = <_HidingBarState, double>{};
-
-/// Room the hiding bars give the page once gone, and right now. Floating bars give none.
-double get _barsGained => _barHeights.entries.where((e) => !e.key.widget.overlay).fold(0.0, (a, e) => a + e.value);
-double get _barsGiven => _barHeights.entries
-    .where((e) => !e.key.widget.overlay)
-    .fold(0.0, (a, e) => a + e.value * (e.key.widget.top ? (barsShown.hidden > 0 ? 1 : 0) : barsShown.hidden));
-
 var _userScrolling = false;
 
-/// Folds the bottom bars with the finger on touch; a scroll that stops halfway settles them.
-/// Only where the page still scrolls once they're gone (see [_canFold]).
-bool barsFollowScroll(ScrollNotification n) {
-  if (!onScreen(n.context) || n.metrics.axis != Axis.vertical || !app.settings.b('ui.hideBars')) return false;
+/// Folds the bottom bar with the finger on touch; a scroll that stops halfway settles it. The bar
+/// floats over the page and lists leave [BarRoom] free at their end, so the bar is never folded
+/// further than that room is still below the screen: it comes back as the end comes in, and
+/// stays on a page with no more to scroll than its own height.
+bool barsFollowScroll(Notification n, double room) {
+  final (c, m) = switch (n) {
+    ScrollNotification(:final context, :final metrics) => (context, metrics),
+    ScrollMetricsNotification(:final context, :final metrics) => (context, metrics),
+    _ => (null, null),
+  };
+  if (m == null || room <= 0 || !onScreen(c) || m.axis != Axis.vertical || _inVerticalPage(c!) || !app.settings.b('ui.hideBars')) {
+    return false;
+  }
+  final most = ((m.maxScrollExtent - m.pixels) / room).clamp(0.0, 1.0);
   switch (n) {
     case UserScrollNotification():
       // Includes the fling; scrolls started by the app stay idle.
       _userScrolling = n.direction != ScrollDirection.idle;
     case ScrollEndNotification():
       final h = barsShown.hidden;
-      if (h > 0 && h < 1) barsShown.value = h < .5;
-    case ScrollUpdateNotification(:final scrollDelta?) when _userScrolling || n.dragDetails != null:
-      final bottom = _barHeights.entries.where((e) => !e.key.widget.top).fold(0.0, (a, e) => a + e.value);
-      if (bottom <= 0) return false;
-      final m = n.metrics;
-      if (m.pixels <= m.minScrollExtent) {
-        barsShown.follow(0);
-      } else if (m.pixels > m.maxScrollExtent && scrollDelta < 0) {
-        // Bouncing back from overscroll isn't scrolling up.
-      } else if (scrollDelta < 0 || _canFold(m, scrollDelta, bottom)) {
-        barsShown.follow(barsShown.hidden + scrollDelta / bottom);
+      if (h > 0 && h < 1) barsShown.value = h < .5 || most < 1;
+    case ScrollUpdateNotification(:final scrollDelta?):
+      var h = barsShown.hidden;
+      if ((_userScrolling || n.dragDetails != null) && m.maxScrollExtent > room) {
+        if (m.pixels <= m.minScrollExtent) {
+          h = 0;
+        } else if (!(m.pixels > m.maxScrollExtent && scrollDelta < 0)) {
+          // Bouncing back from overscroll isn't scrolling up.
+          h += scrollDelta / room;
+        }
       }
+      barsShown.follow(math.min(h, most));
+    case ScrollMetricsNotification() when barsShown.hidden > most:
+      // The page got shorter under a folded bar.
+      showBars();
     default:
   }
   return false;
 }
 
-/// Each pixel folded also lengthens the view by one, so the page needs room for both or it
-/// runs out with the bar half folded.
-bool _canFold(ScrollMetrics m, double delta, double bottom) =>
-    m.maxScrollExtent + _barsGiven - _barsGained - (m.pixels - delta) >= (1 - barsShown.hidden) * bottom - .5;
-
-/// Slides [child] out of the layout while the bars are hidden.
-class HidingBar extends StatefulWidget {
-  final Widget child;
-  final bool top;
-
-  /// Floats over the page instead of taking room from it (the iOS tab bar).
-  final bool overlay;
-  const HidingBar({super.key, required this.child, this.top = false, this.overlay = false});
-  @override
-  State<HidingBar> createState() => _HidingBarState();
+// A scrollable inside a page that scrolls the same way (a SelectableText's) isn't the page:
+// one built mid-scroll brought the bars back.
+bool _inVerticalPage(BuildContext c) {
+  final own = Scrollable.maybeOf(c);
+  final outer = own == null ? null : Scrollable.maybeOf(own.context);
+  return outer != null && outer.position.axis == Axis.vertical;
 }
 
-class _HidingBarState extends State<HidingBar> {
-  /// The screen's bottom inset, which a bottom bar covers while it is shown.
-  double inset = 0;
-
-  /// Last laid-out height. Back on screen (after the reader) it rebuilds without a relayout,
-  /// so start from this.
-  double? _height;
+/// The bottom bar, folding away while the bars are hidden. It floats over the page, so the page
+/// keeps its size.
+class HidingBar extends StatelessWidget {
+  final Widget child;
+  const HidingBar({super.key, required this.child});
 
   @override
-  void dispose() {
-    _barHeights.remove(this);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // Background sections don't count.
-    if (!TickerMode.valuesOf(context).enabled) {
-      _barHeights.remove(this);
-    } else if (_height != null) {
-      _barHeights[this] = _height!;
-    }
-    inset = widget.top ? 0 : MediaQuery.viewPaddingOf(context).bottom;
-    return ListenableBuilder(
-      listenable: Listenable.merge([barsShown, app.settings]),
-      builder: (context, child) {
-        final s = app.settings, h = barsShown.hidden;
-        // A top bar can't follow the finger: the list under it would move twice as fast.
-        final factor = !s.b('ui.hideBars') ? 1.0 : (widget.top ? (h == 0 ? 1.0 : 0.0) : 1 - h);
-        return ClipRect(
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([barsShown, app.settings]),
+        builder: (context, child) => ClipRect(
           child: AnimatedAlign(
-            duration: widget.top || barsShown.animated ? Motion.of(Motion.medium) : Duration.zero,
+            duration: barsShown.animated ? Motion.of(Motion.medium) : Duration.zero,
             curve: Curves.easeOut,
-            alignment: widget.top ? Alignment.bottomCenter : Alignment.topCenter,
-            heightFactor: factor,
+            alignment: Alignment.topCenter,
+            heightFactor: app.settings.b('ui.hideBars') ? 1 - barsShown.hidden : 1,
             child: child,
           ),
-        );
-      },
-      child: Measured((h) {
-        _height = h;
-        if (mounted && TickerMode.valuesOf(context).enabled) _barHeights[this] = h;
-      }, widget.child),
-    );
-  }
+        ),
+        child: child,
+      );
 }
 
-/// How far above the bottom floating things must sit: the inset the folding bar leaves
-/// uncovered, or the whole of a floating bar. Pages under the bar get no bottom inset of
-/// their own.
-double get uncoveredBottom {
-  final hide = app.settings.b('ui.hideBars') ? barsShown.hidden : 0.0;
-  var inset = 0.0, shown = 0.0, over = 0.0;
-  for (final MapEntry(key: bar, value: height) in _barHeights.entries) {
-    if (bar.widget.top) continue;
-    inset = math.max(inset, bar.inset);
-    if (bar.widget.overlay) {
-      over += height * (1 - hide);
-    } else {
-      shown += height * (1 - hide);
-    }
-  }
-  return math.max(0.0, inset - shown - over) + over;
-}
-
-/// Height of a bar floating over the page (iOS tab bar), left free at the end of lists so their
-/// last rows can scroll out from under it. Constant while the bar folds, so lists keep their length.
+/// Height of the bottom bar floating over the page, left free at the end of lists so their last
+/// rows can scroll out from under it. Constant while the bar folds, so lists keep their length.
+/// [inset] is the screen's bottom inset, which the bar covers while shown.
 class BarRoom extends InheritedWidget {
-  final double height;
-  const BarRoom({super.key, required this.height, required super.child});
+  final double height, inset;
+  const BarRoom({super.key, required this.height, required this.inset, required super.child});
   static double of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<BarRoom>()?.height ?? 0;
   @override
-  bool updateShouldNotify(BarRoom old) => old.height != height;
+  bool updateShouldNotify(BarRoom old) => old.height != height || old.inset != inset;
 }
 
 EdgeInsets withBarRoom(BuildContext c, EdgeInsets e) => e.copyWith(bottom: e.bottom + BarRoom.of(c));
 
-/// Pads [child] by [uncoveredBottom], following the bar as it folds.
+/// Pads [child] clear of the bar, following it as it folds, and of the inset it leaves uncovered.
+/// Pages under the bar get no bottom inset of their own.
 class UncoveredBottom extends StatelessWidget {
   final Widget child;
   const UncoveredBottom({super.key, required this.child});
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: barsShown,
-        builder: (context, child) => AnimatedPadding(
+  Widget build(BuildContext context) {
+    final room = context.dependOnInheritedWidgetOfExactType<BarRoom>();
+    return ListenableBuilder(
+      listenable: barsShown,
+      builder: (context, child) {
+        final shown = app.settings.b('ui.hideBars') ? 1 - barsShown.hidden : 1.0;
+        return AnimatedPadding(
           duration: barsShown.animated ? Motion.of(Motion.medium) : Duration.zero,
           curve: Curves.easeOut,
-          padding: EdgeInsets.only(bottom: uncoveredBottom),
+          padding: EdgeInsets.only(bottom: room == null ? 0 : math.max(room.inset, room.height * shown)),
           child: child,
-        ),
-        child: child,
-      );
+        );
+      },
+      child: child,
+    );
+  }
 }
 
 /// Reports its child's height, which stays full while the bar is folded.

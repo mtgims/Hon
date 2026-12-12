@@ -15,7 +15,8 @@ import 'package:path/path.dart' as p;
 import 'favorites_test.dart' show start;
 import 'scroll_header_test.dart' show openFavorites;
 
-// On touch screens the bars hide while scrolling down, which gives the page their height.
+// On touch screens the bar folds while scrolling down; a page only a little taller than the screen
+// must still reach its end.
 
 const pages = [
   'library', 'updates', 'downloads', 'history', 'blacklist', 'extensions', 'settings',

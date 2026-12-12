@@ -397,32 +397,17 @@ class _ShellState extends State<Shell> {
       );
     }
     if (iosStyle(context)) {
-      // Pages run under the floating bar, like iOS.
-      final body = BarRoom(
-        height: _IosTabBar.heightOf(context),
-        child: NotificationListener<ScrollNotification>(
-          onNotification: barsFollowScroll,
-          child: _shortPagesShowBars(_body()),
-        ),
-      );
       // One blur pass for the tab bar and any glass a page floats over its content.
       return BackdropGroup(
-          child: Scaffold(
-        extendBody: true,
-        // extendBody would pad the page by the bar's height, which changes every frame as it folds.
-        // Lists leave BarRoom at their end instead.
-        body: Builder(builder: (c) {
-          final mq = MediaQuery.of(c);
-          return MediaQuery(data: mq.copyWith(padding: mq.padding.copyWith(bottom: 0)), child: body);
-        }),
-        bottomNavigationBar: HidingBar(
-          overlay: true,
-          child: ListenableBuilder(
+        child: _underBar(
+          context,
+          _IosTabBar.heightOf(context),
+          ListenableBuilder(
             listenable: Listenable.merge([app.downloads, app.library, app.updates, app.shelf, app.extensions]),
             builder: (context, _) => _IosTabBar(order: order),
           ),
         ),
-      ));
+      );
     }
     // Five fit on a phone bar; the rest go under More. Fewer below 64 px a slot (small phones,
     // large App size), where labels like "Downloads" broke over two lines.
@@ -430,13 +415,12 @@ class _ShellState extends State<Shell> {
     final bar = order.length <= slots ? order : order.take(slots - 1).toList();
     final rest = order.skip(bar.length).toList();
     final idx = bar.indexOf(nav.current);
-    return Scaffold(
-      body: NotificationListener<ScrollNotification>(
-        onNotification: barsFollowScroll,
-        child: _shortPagesShowBars(_body()),
-      ),
-      bottomNavigationBar: HidingBar(
-        child: ListenableBuilder(
+    // NavigationBar adds the bottom inset to its height.
+    final room = (NavigationBarTheme.of(context).height ?? 80) + MediaQuery.paddingOf(context).bottom;
+    return _underBar(
+        context,
+        room,
+        ListenableBuilder(
           listenable: Listenable.merge([app.downloads, app.shelf, app.extensions]),
           builder: (context, _) {
             final open = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
@@ -485,26 +469,27 @@ class _ShellState extends State<Shell> {
               ],
             );
           },
-        ),
-      ),
-    );
+        ));
   }
-}
 
-Widget _shortPagesShowBars(Widget child) => NotificationListener<ScrollMetricsNotification>(
-      onNotification: (n) {
-        if (onScreen(n.context) && n.metrics.axis == Axis.vertical && n.metrics.maxScrollExtent <= 0 && !_inVerticalPage(n.context)) showBars();
-        return false;
-      },
-      child: child,
-    );
-
-// A scrollable inside a page that scrolls the same way (a SelectableText's) isn't the page:
-// one built mid-scroll brought the bars back.
-bool _inVerticalPage(BuildContext c) {
-  final own = Scrollable.maybeOf(c);
-  final outer = own == null ? null : Scrollable.maybeOf(own.context);
-  return outer != null && outer.position.axis == Axis.vertical;
+  /// Pages run under the bar, which floats over them and folds while scrolling, so they keep
+  /// their size. Lists leave [BarRoom] at their end instead.
+  Widget _underBar(BuildContext context, double room, Widget bar) => Scaffold(
+        extendBody: true,
+        // extendBody would pad the page by the bar's height, which changes every frame as it folds.
+        body: Builder(builder: (c) {
+          final mq = MediaQuery.of(c);
+          return MediaQuery(
+            data: mq.copyWith(padding: mq.padding.copyWith(bottom: 0)),
+            child: BarRoom(
+              height: room,
+              inset: MediaQuery.viewPaddingOf(context).bottom,
+              child: NotificationListener<Notification>(onNotification: (n) => barsFollowScroll(n, room), child: _body()),
+            ),
+          );
+        }),
+        bottomNavigationBar: HidingBar(child: bar),
+      );
 }
 
 /// Long-press or right-click on a section.

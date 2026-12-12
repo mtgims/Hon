@@ -50,6 +50,7 @@ and the files it exports and imports (settings, rules, backups).
 - Sites on the same theme share one copy of its code, updated once for all of them; Extensions › Updates lists theme updates and how many sites each covers.
 
 ### Changed
+- On touch, the bottom bar floats over the page in the Android style as it already did in the iOS style: it folds with the finger without resizing the page, and comes back as you reach the end of a list. Browse's search bar no longer hides while scrolling.
 
 - The reader keeps pages bigger than the screen in memory at the screen's size, and in full only while you zoom in or use Original size: high-resolution pages and spreads take a fraction of the memory.
 - Finishing a download reads only that title's folder instead of the whole library again, which keeps big libraries quick while many chapters download.
