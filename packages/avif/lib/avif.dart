@@ -57,27 +57,30 @@ AvifImage decodeAvif(Uint8List bytes, {int maxPixels = 0, int threads = 0}) {
   });
 }
 
-/// Decoded pixels (as [AvifImage.pixels]) in an in-memory file that [path] opens until [close].
+/// Decoded pixels (as [AvifImage.pixels]) in a file that lives in memory, which [path] opens
+/// until [close]; on Windows it's deleted then.
 class AvifFile {
-  final int width, height, _fd;
-  const AvifFile._(this.width, this.height, this._fd);
+  final int width, height, _file;
+  final String path;
+  const AvifFile._(this.width, this.height, this._file, this.path);
 
-  String get path => '/proc/self/fd/$_fd';
-  void close() => honAvifClose(_fd);
+  void close() => honAvifClose(_file);
 }
 
 /// Like [decodeAvif], into an [AvifFile]: Flutter copies a buffer made from a file on a worker
-/// thread, and one made from bytes on its UI thread. Null where there are no in-memory files
-/// (Windows, kernels before 3.17).
-AvifFile? decodeAvifToFile(Uint8List bytes, {int maxPixels = 0, int threads = 0}) {
+/// thread, and one made from bytes on its UI thread. On Windows the file is made in [dir]
+/// (default: the system's temporary folder). Null when no such file can be made.
+AvifFile? decodeAvifToFile(Uint8List bytes, {int maxPixels = 0, int threads = 0, String? dir}) {
   final t = threads > 0 ? threads : min(4, Platform.numberOfProcessors);
   return using((arena) {
     final data = arena<Uint8>(bytes.length);
     data.asTypedList(bytes.length).setAll(0, bytes);
-    final w = arena<Uint32>(), h = arena<Uint32>(), fd = arena<Int32>();
-    final r = honAvifDecodeFile(data, bytes.length, maxPixels, t, w, h, fd);
+    const pathSize = 1024;
+    final w = arena<Uint32>(), h = arena<Uint32>(), file = arena<IntPtr>(), path = arena<Uint8>(pathSize).cast<Utf8>();
+    final folder = (dir ?? Directory.systemTemp.path).toNativeUtf8(allocator: arena);
+    final r = honAvifDecodeFile(data, bytes.length, maxPixels, t, folder, w, h, file, path, pathSize);
     if (r == -1) return null;
     if (r != 0) throw AvifException(honAvifError(r).toDartString());
-    return AvifFile._(w.value, h.value, fd.value);
+    return AvifFile._(w.value, h.value, file.value, path.toDartString());
   });
 }

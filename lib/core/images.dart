@@ -26,10 +26,10 @@ Future<ui.Codec> decodeImageBuffer(ui.ImmutableBuffer buffer, {ui.TargetImageSiz
   return avifCodec(avif, getTargetSize: getTargetSize);
 }
 
-// The pixels go to Flutter through an in-memory file, which it copies on a worker thread; from
-// bytes it copies them on the UI thread, long enough with a tall page to stall it. Windows has no
-// such file and still copies on the UI thread. Off for the rest of the run once a file can't be
-// made or opened (old kernels, SELinux).
+// The pixels go to Flutter through a file that lives in memory, which it copies on a worker
+// thread; from bytes it copies them on the UI thread, long enough with a tall page to stall it.
+// Off for the rest of the run once a file can't be made or opened (old kernels, SELinux, a
+// temporary folder Hon can't write to).
 @visibleForTesting
 var avifViaFile = true;
 @visibleForTesting

@@ -57,7 +57,7 @@ void main() {
     });
 
     testWidgets('go through an in-memory file, which Flutter copies off the UI thread', (t) async {
-      if (!avifBuilt || Platform.isWindows) return;
+      if (!avifBuilt) return;
       avifFilePath = (f) {
         opened++;
         return f.path;
@@ -72,7 +72,7 @@ void main() {
     });
 
     testWidgets('come the old way when that file can\'t be opened, and from then on', (t) async {
-      if (!avifBuilt || Platform.isWindows) return;
+      if (!avifBuilt) return;
       avifFilePath = (f) {
         opened++;
         return '/nonexistent/hon_avif';

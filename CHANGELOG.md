@@ -63,6 +63,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- On Windows, a tall AVIF page that finishes loading no longer holds up scrolling for a moment, as on Android and Linux.
 - On Android, tall AVIF pages (long webtoon strips, as Eris Scans and Genz Toons serve) show instead of staying blank, and AVIF images show on Android 7 to 11, which can't open them on their own. On Android and Linux, an AVIF page that finishes loading no longer holds up scrolling for a moment.
 - Closing an extension's checkup while a step still waits on the site no longer leaves an error behind.
 - One download with details Hon can't read (an `info.json` from another program, say) no longer makes the whole library look empty: it's listed by its name, and everything else shows as before.
