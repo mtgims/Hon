@@ -781,6 +781,39 @@ var theme = {
         expect(await listed(again, 'com.alpha'), 'https://alpha.com|manga|1.1.0');
       });
 
+      test('a site that moves to another theme updates onto it and keeps its settings', () async {
+        final m = manager();
+        final repo = await m.preview(publish().uri.toString());
+        m.addRepo(repo);
+        await m.install(repo.extensions.single, repo);
+        m.setSettings('com.alpha', {'quality': 'high'});
+
+        final d = Directory('${dir.path}/themed');
+        final t = themeCode('1.0.0').replaceAll("id: 'wp', name: 'WP'", "id: 'next', name: 'Next'").replaceAll("'manga'", "'comics'");
+        final c = site('1.0.1'), file = Extension.themedCode(t, c);
+        File('${d.path}/next.js').writeAsStringSync(t);
+        File('${d.path}/alpha.js').writeAsStringSync(file);
+        String hash(String x) => sha256.convert(utf8.encode(x)).toString();
+        final wp = themeCode('1.0.0');
+        File('${d.path}/index.json').writeAsStringSync(jsonEncode({
+          'name': 'Themed',
+          'themes': [
+            {'id': 'wp', 'name': 'WP', 'version': '1.0.0', 'url': 'wp.js', 'sha256': hash(wp)},
+            {'id': 'next', 'name': 'Next', 'version': '1.0.0', 'url': 'next.js', 'sha256': hash(t)},
+          ],
+          'extensions': [
+            {'id': 'com.alpha', 'name': 'Alpha', 'version': '1.0.1', 'url': 'alpha.js', 'sha256': hash(file), 'theme': 'next', 'config': c},
+          ],
+        }));
+
+        final ups = await m.updates();
+        await m.update(ups.single);
+        expect(m.installed['com.alpha']!.theme, 'next');
+        expect(m.installed['com.alpha']!.version, '1.0.1');
+        expect(m.installed['com.alpha']!.settings['quality'], 'high');
+        expect(await listed(m, 'com.alpha'), 'https://alpha.com|comics|1.0.0');
+      });
+
       test('the same site installed as a file becomes a site on its theme on the next check', () async {
         final m = manager();
         final repo = await m.preview(publish(themed: false).uri.toString());
