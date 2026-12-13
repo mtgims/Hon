@@ -362,8 +362,7 @@ Future<void> _runFiles(Directory dir, List<String> files, List<String> problems,
   Future<void> write(String name) async {
     final json = await run.json()..['problems'] = problems;
     if (rec != null) json['recordedThrough'] = rec.proxy;
-    await File('${dir.path}/$name.json').writeAsString(const JsonEncoder.withIndent(' ').convert(json));
-    await File('${dir.path}/$name.txt').writeAsString([await run.text(), ...problems].join('\n'));
+    await writeReport(dir, name, const JsonEncoder.withIndent(' ').convert(json), [await run.text(), ...problems].join('\n'));
   }
 
   run = CheckupRun(files.isEmpty ? [for (final s in app.sources.values) if (s is ExtensionSource) s] : trials,
@@ -382,6 +381,17 @@ Future<void> _runFiles(Directory dir, List<String> files, List<String> problems,
     for (final t in trials) {
       await app.extensions.endTrial(t);
     }
+  }
+}
+
+/// [name].txt, then [name].json, each renamed into place once written: scripts that wait for the
+/// `.json` find it whole, with its `.txt` already there.
+@visibleForTesting
+Future<void> writeReport(Directory dir, String name, String json, String text) async {
+  for (final (ext, content) in [('txt', text), ('json', json)]) {
+    final tmp = File('${dir.path}/$name.$ext.part');
+    await tmp.writeAsString(content, flush: true);
+    await tmp.rename('${dir.path}/$name.$ext');
   }
 }
 

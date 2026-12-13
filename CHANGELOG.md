@@ -95,6 +95,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- An automated checkup writes each report under a temporary name and renames it into place, text before JSON, so scripts waiting for it never read one half-written.
 - One way to follow redirects (each hop checked, a limit on hops, no step down from `https` unless the caller allows it) and one capped body read, in the extension engine's `Transport`, used by Hon's network, extension repos, development loading and the checkup's recordings, which before had no time limit or size cap.
 - CI checks every push to `main` and every pull request on Linux: the analyzer, the whole test suite with the UI audit, the packages' tests and a credential scan. Workflow actions are pinned by commit, and Dependabot proposes their updates.
 - Extension protocol additions, all optional: `updates({ since }, cursor)`, `moreChapters` with `chapters({ id, cursor })`, `manifest.requires`, typed arrays (`Uint8Array`, `ArrayBuffer`) between scripts and the host with the `'uint8array'` output, and themes (`themes/<id>.js` with `<id>.sites.json` in a repo; `repo build` writes both forms). Unknown capability names are now ignored instead of refused. See docs/EXTENSIONS.md.

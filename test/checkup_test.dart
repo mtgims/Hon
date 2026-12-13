@@ -103,6 +103,16 @@ Future<ExtensionSource> source(String c) async {
 Map<String, String> statuses(Checkup c) => {for (final s in c.steps) s.name: s.status.name};
 
 void main() {
+  test('a report is written whole, over the last one, with nothing left beside it', () async {
+    final dir = await Directory.systemTemp.createTemp('report');
+    addTearDown(() => dir.delete(recursive: true));
+    await writeReport(dir, 'checkup-partial', '{"checkups": [1]}', 'one');
+    await writeReport(dir, 'checkup-partial', '{"checkups": [1, 2]}', 'two');
+    expect(jsonDecode(await File('${dir.path}/checkup-partial.json').readAsString()), {'checkups': [1, 2]});
+    expect(await File('${dir.path}/checkup-partial.txt').readAsString(), 'two');
+    expect([for (final f in dir.listSync()) f.uri.pathSegments.last]..sort(), ['checkup-partial.json', 'checkup-partial.txt']);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   // The binding answers every HttpClient request with 400; this test talks to a real server.
   HttpOverrides.global = null;
