@@ -15,3 +15,11 @@ external void honAvifFree(Pointer<Uint8> pixels);
 
 @Native<Pointer<Utf8> Function(Int32)>(symbol: 'hon_avif_error')
 external Pointer<Utf8> honAvifError(int result);
+
+@Native<Int32 Function(Pointer<Uint8>, Size, Uint32, Int32, Pointer<Uint32>, Pointer<Uint32>, Pointer<Int32>)>(
+    symbol: 'hon_avif_decode_file')
+external int honAvifDecodeFile(Pointer<Uint8> data, int size, int maxPixels, int threads, Pointer<Uint32> width,
+    Pointer<Uint32> height, Pointer<Int32> file);
+
+@Native<Void Function(Int32)>(symbol: 'hon_avif_close')
+external void honAvifClose(int file);

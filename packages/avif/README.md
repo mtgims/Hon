@@ -1,8 +1,13 @@
 # avif
 
-AVIF decoding for Hon on Linux and Windows, whose Flutter image decoder has none (Android and
-Apple platforms decode AVIF themselves, so nothing is built there). `decodeAvif` gives the first
+AVIF decoding for Hon on Linux and Windows, whose Flutter image decoder has none, and on Android,
+whose decoder hands AVIF to the phone's AV1 video decoders: those refuse anything bigger than a
+video frame (tall webtoon pages), and Android before 12 has none.
+Apple platforms decode AVIF themselves, so nothing is built there. `decodeAvif` gives the first
 frame as premultiplied RGBA; Hon's `HonBinding` (`lib/core/images.dart`) uses it for every image.
+`decodeAvifToFile` puts the same pixels in an in-memory file (memfd; Android and Linux, null on
+Windows), which Flutter's `ImmutableBuffer.fromFilePath` copies on a worker thread instead of the
+UI thread.
 
 Built from source by `hook/build.dart`, C only (no assembly), 8- and 10/12-bit.
 

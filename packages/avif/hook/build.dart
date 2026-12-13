@@ -28,8 +28,8 @@ void main(List<String> args) async {
   await build(args, (input, output) async {
     if (!input.config.buildCodeAssets) return;
     final os = input.config.code.targetOS;
-    // Android and Apple decode AVIF themselves.
-    if (os != OS.linux && os != OS.windows) return;
+    // Apple decodes AVIF itself. Android's decoder stops at a video frame's size, and before 12 has none.
+    if (os != OS.linux && os != OS.windows && os != OS.android) return;
     final win = os == OS.windows;
     const d = 'third_party/dav1d', a = 'third_party/libavif';
     await CBuilder.library(
@@ -60,7 +60,7 @@ void main(List<String> args) async {
         if (win) ...['/std:c11', '/O2'] else ...['-w', '-O2', '-fvisibility=hidden'],
         if (win) '/w',
       ],
-      libraries: [if (!win) ...['m', 'pthread']],
+      libraries: [if (os == OS.linux) ...['m', 'pthread'] else if (os == OS.android) 'm'],
     ).run(
       input: input,
       output: output,

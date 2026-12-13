@@ -14,7 +14,7 @@ void main() {
 
   Future<ui.Image> first(ui.Codec c) async => (await c.getNextFrame()).image;
 
-  testWidgets('AVIF pages decode on Linux and Windows, at the size asked for', (t) async {
+  testWidgets('AVIF pages decode with libavif, at the size asked for', (t) async {
     if (!avifBuilt) return;
     await t.runAsync(() async {
       // What Flutter alone does with them there.
@@ -46,6 +46,46 @@ void main() {
       return done.future;
     });
     expect((image!.width, image.height), (90, 60)); // cover: fills 60×60, keeps 3:2
+  });
+
+  group('pixels handed to Flutter', () {
+    var opened = 0;
+    setUp(() => opened = 0);
+    tearDown(() {
+      avifViaFile = true;
+      avifFilePath = (f) => f.path;
+    });
+
+    testWidgets('go through an in-memory file, which Flutter copies off the UI thread', (t) async {
+      if (!avifBuilt || Platform.isWindows) return;
+      avifFilePath = (f) {
+        opened++;
+        return f.path;
+      };
+      await t.runAsync(() async {
+        final image = await first(await decodeImageBuffer(await imageBuffer(avif)));
+        expect((image.width, image.height), (120, 80));
+        expect((await image.toByteData())!.getUint8(0), greaterThan(230));
+      });
+      expect(opened, 1);
+      expect(avifViaFile, isTrue);
+    });
+
+    testWidgets('come the old way when that file can\'t be opened, and from then on', (t) async {
+      if (!avifBuilt || Platform.isWindows) return;
+      avifFilePath = (f) {
+        opened++;
+        return '/nonexistent/hon_avif';
+      };
+      await t.runAsync(() async {
+        for (var i = 0; i < 2; i++) {
+          final image = await first(await decodeImageBuffer(await imageBuffer(avif)));
+          expect((image.width, image.height), (120, 80));
+        }
+      });
+      expect(opened, 1);
+      expect(avifViaFile, isFalse);
+    });
   });
 
   testWidgets('other images still go to Flutter', (t) async {

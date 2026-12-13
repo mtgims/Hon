@@ -7,8 +7,9 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'telemetry.dart';
 
-// Flutter on Linux and Windows has no AVIF decoder (some sites serve nothing else). Buffers
-// made by [imageBuffer] remember AVIF bytes, and [HonBinding] decodes those with libavif.
+// Flutter on Linux and Windows has no AVIF decoder (some sites serve nothing else), and Android's
+// refuses pages taller than a video frame. Buffers made by [imageBuffer] remember AVIF bytes, and
+// [HonBinding] decodes those with libavif.
 final _avif = Expando<Uint8List>('avif');
 
 Future<ui.ImmutableBuffer> imageBuffer(Uint8List bytes) async {
@@ -25,13 +26,40 @@ Future<ui.Codec> decodeImageBuffer(ui.ImmutableBuffer buffer, {ui.TargetImageSiz
   return avifCodec(avif, getTargetSize: getTargetSize);
 }
 
+// The pixels go to Flutter through an in-memory file, which it copies on a worker thread; from
+// bytes it copies them on the UI thread, long enough with a tall page to stall it. Windows has no
+// such file and still copies on the UI thread. Off for the rest of the run once a file can't be
+// made or opened (old kernels, SELinux).
+@visibleForTesting
+var avifViaFile = true;
+@visibleForTesting
+String Function(AvifFile) avifFilePath = (f) => f.path;
+
 Future<ui.Codec> avifCodec(Uint8List bytes, {ui.TargetImageSizeCallback? getTargetSize}) async {
-  final image = await Telemetry.span('avif', () => Isolate.run(() => _decode(bytes)), {'kb': bytes.length >> 10});
-  final pixels = await ui.ImmutableBuffer.fromUint8List(image.pixels);
-  final descriptor =
-      ui.ImageDescriptor.raw(pixels, width: image.width, height: image.height, pixelFormat: ui.PixelFormat.rgba8888);
+  final kb = {'kb': bytes.length >> 10};
+  if (avifViaFile) {
+    final file = await Telemetry.span('avif', () => Isolate.run(() => _decodeToFile(bytes)), kb);
+    if (file != null) {
+      ui.ImmutableBuffer? pixels;
+      try {
+        pixels = await ui.ImmutableBuffer.fromFilePath(avifFilePath(file));
+      } on Exception {
+        // Not allowed to open it here: decoded again below, the old way.
+      } finally {
+        file.close();
+      }
+      if (pixels != null) return _codec(pixels, file.width, file.height, getTargetSize);
+    }
+    avifViaFile = false;
+  }
+  final image = await Telemetry.span('avif', () => Isolate.run(() => _decode(bytes)), kb);
+  return _codec(await ui.ImmutableBuffer.fromUint8List(image.pixels), image.width, image.height, getTargetSize);
+}
+
+Future<ui.Codec> _codec(ui.ImmutableBuffer pixels, int width, int height, ui.TargetImageSizeCallback? getTargetSize) async {
+  final descriptor = ui.ImageDescriptor.raw(pixels, width: width, height: height, pixelFormat: ui.PixelFormat.rgba8888);
   try {
-    final size = getTargetSize?.call(image.width, image.height) ?? const ui.TargetImageSize();
+    final size = getTargetSize?.call(width, height) ?? const ui.TargetImageSize();
     return await descriptor.instantiateCodec(targetWidth: size.width, targetHeight: size.height);
   } finally {
     pixels.dispose();
@@ -39,6 +67,7 @@ Future<ui.Codec> avifCodec(Uint8List bytes, {ui.TargetImageSizeCallback? getTarg
 }
 
 AvifImage _decode(Uint8List bytes) => decodeAvif(bytes);
+AvifFile? _decodeToFile(Uint8List bytes) => decodeAvifToFile(bytes);
 
 /// Every [ImageProvider] decodes through here, so AVIF works in all of them.
 class HonBinding extends WidgetsFlutterBinding {

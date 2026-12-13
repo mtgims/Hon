@@ -1,5 +1,5 @@
 name: avif
-description: AVIF images decoded with libavif and dav1d, built from source, for platforms whose image decoder lacks AVIF.
+description: AVIF images decoded with libavif and dav1d, built from source, for platforms whose image decoder lacks AVIF or limits its size.
 version: 0.1.0
 publish_to: none
 

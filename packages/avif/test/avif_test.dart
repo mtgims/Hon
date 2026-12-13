@@ -6,6 +6,15 @@ import 'package:test/test.dart';
 
 Uint8List image(String name) => File('test/images/$name').readAsBytesSync();
 
+// Only ours: other test files run in this process at the same time and open their own.
+int openFiles() => Directory('/proc/self/fd').listSync().where((f) {
+      try {
+        return Link(f.path).targetSync().contains('hon_avif');
+      } on FileSystemException {
+        return false; // closed while listed
+      }
+    }).length;
+
 void main() {
   test('recognises AVIF by its brands', () {
     expect(isAvif(image('red_lossless.avif')), isTrue);
@@ -42,10 +51,40 @@ void main() {
     expect(grey(79), lessThan(25));
   });
 
+  test('decodes a webtoon page taller than any video decoder takes', () {
+    final i = decodeAvif(image('tall_page.avif'));
+    expect((i.width, i.height), (800, 15000));
+    int grey(int y) => i.pixels[(y * 800 + 400) * 4];
+    expect(grey(0), greaterThan(230));
+    expect(grey(14999), lessThan(25));
+  });
+
   test('refuses images over the pixel limit and broken files', () {
     expect(() => decodeAvif(image('grad_10bit.avif'), maxPixels: 100), throwsA(isA<AvifException>()));
     final cut = image('grad_10bit.avif');
     expect(() => decodeAvif(Uint8List.sublistView(cut, 0, cut.length ~/ 2)), throwsA(isA<AvifException>()));
     expect(() => decodeAvif(Uint8List(0)), throwsA(isA<AvifException>()));
+  });
+
+  test('decodes into an in-memory file that holds the same pixels', () {
+    if (Platform.isWindows) {
+      expect(decodeAvifToFile(image('tall_page.avif')), isNull);
+      return;
+    }
+    final before = openFiles();
+    final file = decodeAvifToFile(image('tall_page.avif'))!;
+    expect((file.width, file.height), (800, 15000));
+    expect(File(file.path).readAsBytesSync(), decodeAvif(image('tall_page.avif')).pixels);
+    file.close();
+    expect(openFiles(), before);
+  });
+
+  test('an in-memory decode that fails leaves no file open', () {
+    if (Platform.isWindows) return;
+    final before = openFiles();
+    final cut = image('grad_10bit.avif');
+    expect(() => decodeAvifToFile(Uint8List.sublistView(cut, 0, cut.length ~/ 2)), throwsA(isA<AvifException>()));
+    expect(() => decodeAvifToFile(image('grad_10bit.avif'), maxPixels: 100), throwsA(isA<AvifException>()));
+    expect(openFiles(), before);
   });
 }

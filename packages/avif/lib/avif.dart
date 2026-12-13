@@ -1,4 +1,4 @@
-/// AVIF decoding for Linux and Windows, whose Flutter image decoder has none.
+/// AVIF decoding for Linux, Windows and Android, where Flutter's image decoder can't be relied on.
 library;
 
 import 'dart:ffi';
@@ -11,7 +11,7 @@ import 'package:ffi/ffi.dart';
 import 'src/bindings.dart';
 
 /// Built only where Flutter can't decode AVIF itself.
-bool get avifBuilt => Platform.isLinux || Platform.isWindows;
+bool get avifBuilt => Platform.isLinux || Platform.isWindows || Platform.isAndroid;
 
 /// An AVIF or AVIF sequence, by its `ftyp` box's brands.
 bool isAvif(Uint8List b) {
@@ -54,5 +54,30 @@ AvifImage decodeAvif(Uint8List bytes, {int maxPixels = 0, int threads = 0}) {
     } finally {
       honAvifFree(px.value);
     }
+  });
+}
+
+/// Decoded pixels (as [AvifImage.pixels]) in an in-memory file that [path] opens until [close].
+class AvifFile {
+  final int width, height, _fd;
+  const AvifFile._(this.width, this.height, this._fd);
+
+  String get path => '/proc/self/fd/$_fd';
+  void close() => honAvifClose(_fd);
+}
+
+/// Like [decodeAvif], into an [AvifFile]: Flutter copies a buffer made from a file on a worker
+/// thread, and one made from bytes on its UI thread. Null where there are no in-memory files
+/// (Windows, kernels before 3.17).
+AvifFile? decodeAvifToFile(Uint8List bytes, {int maxPixels = 0, int threads = 0}) {
+  final t = threads > 0 ? threads : min(4, Platform.numberOfProcessors);
+  return using((arena) {
+    final data = arena<Uint8>(bytes.length);
+    data.asTypedList(bytes.length).setAll(0, bytes);
+    final w = arena<Uint32>(), h = arena<Uint32>(), fd = arena<Int32>();
+    final r = honAvifDecodeFile(data, bytes.length, maxPixels, t, w, h, fd);
+    if (r == -1) return null;
+    if (r != 0) throw AvifException(honAvifError(r).toDartString());
+    return AvifFile._(w.value, h.value, fd.value);
   });
 }
