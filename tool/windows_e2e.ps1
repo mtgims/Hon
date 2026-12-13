@@ -29,7 +29,7 @@ function Version([string]$Folder) {
 # No BOM: the app's JSON reader would refuse it.
 function WriteSettings([string]$Dir) {
   New-Item -ItemType Directory -Force $Dir | Out-Null
-  $json = @{ 'update.url' = $Mirror; 'update.every' = '0'; 'about.whatsNew' = $false } | ConvertTo-Json
+  $json = @{ 'update.url' = $Mirror; 'update.mode' = 'auto'; 'update.every' = '0'; 'about.whatsNew' = $false } | ConvertTo-Json
   [IO.File]::WriteAllText((Join-Path $Dir 'settings.json'), $json)
 }
 
