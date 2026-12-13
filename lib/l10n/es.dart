@@ -484,7 +484,10 @@ const es419 = <String, Object>{
   '{name} is installed from another source': '{name} está instalada desde otra fuente',
   '{name} could read its sign-in cookies': '{name} podría leer sus cookies de sesión',
   '{name} would also connect to {hosts}': '{name} también se conectaría a {hosts}',
-  'Uses the theme {name} from another repo, so it was not installed': 'Usa el tema {name} de otro repositorio, así que no se instaló',
+  'Uses the theme {name} from another repo. Uninstall its {n} sites first, then install it here.': [
+    'Usa el tema {name} de otro repositorio. Desinstala primero su sitio y luego instálalo desde aquí.',
+    'Usa el tema {name} de otro repositorio. Desinstala primero sus {n} sitios y luego instálalo desde aquí.',
+  ],
   'Check for updates again first': 'Primero vuelve a buscar actualizaciones',
   'Update {name}?': '¿Actualizar {name}?',
   'It would also connect to {hosts}.': 'También se conectaría a {hosts}.',

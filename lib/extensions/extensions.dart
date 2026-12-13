@@ -613,7 +613,10 @@ class Extensions extends ChangeNotifier {
   void _checkTheme(RepoTheme t, Repo repo) {
     final have = themes[t.id];
     if (have == null || _vouches(have.keys, have.repo, repo, repo.url.toString())) return;
-    throw RepoException('otherTheme', tr('Uses the theme {name} from another repo, so it was not installed', {'name': have.name}));
+    throw RepoException(
+        'otherTheme',
+        plural(sitesOn(t.id), 'Uses the theme {name} from another repo. Uninstall its site first, then install it here.',
+            'Uses the theme {name} from another repo. Uninstall its {n} sites first, then install it here.', {'name': have.name}));
   }
 
   /// [t] at least at the repo's version: downloaded when missing or older, and its sites

@@ -58,6 +58,7 @@ and the files it exports and imports (settings, rules, backups).
 - A series with a very long chapter list opens with its newest chapters right away, and the rest arrive while you look.
 - Extensions › Check shows whether a site's list of updated titles works.
 - Extensions › Check checks four extensions at a time (never two that share a site's servers), stops checking a site once it doesn't answer or asks for a browser check, and on Android goes on with the screen off.
+- Installing a site whose theme came from another repo now says to uninstall that theme's sites first, and how many there are.
 - Extensions › Check no longer fails an extension over one title the site lists without chapters, or one random title the site has broken: it tries another, and warns.
 
 ### Fixed

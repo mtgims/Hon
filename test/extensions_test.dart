@@ -1229,7 +1229,11 @@ var theme = {
           final a = await add(m, themed('a', '1.0.0', [site('com.alpha', 'alpha.com')], signer: keyA));
           await m.install(a.extensions.single, a);
           final b = await add(m, themed('b', '9.0.0', [site('com.beta', 'beta.com')], signer: keyB));
-          await expectLater(m.install(b.extensions.single, b), throwsA(isA<RepoException>().having((e) => e.code, 'code', 'otherTheme')));
+          await expectLater(
+              m.install(b.extensions.single, b),
+              throwsA(isA<RepoException>()
+                  .having((e) => e.code, 'code', 'otherTheme')
+                  .having((e) => e.message, 'message', 'Uses the theme WP from another repo. Uninstall its site first, then install it here.')));
           expect(m.themes['wp']!.version, '1.0.0');
           expect(m.installed.keys, ['com.alpha']);
           expect(await m.updates(), isEmpty);
