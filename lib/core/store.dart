@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
 import 'l10n.dart';
@@ -173,17 +175,18 @@ class JsonFile extends ChangeNotifier {
       }
       final data = p();
       final name = file.uri.pathSegments.last;
-      final Uint8List bytes;
-      if (data is RawJson && data.parts != null) {
-        bytes = await Telemetry.span('encode', () => _joinAway(data.parts!), {'src': name});
-      } else if (data is RawJson) {
-        bytes = data.text.length > 1 << 20
-            ? await Telemetry.span('encode', () => _utf8Away(data.text), {'src': name})
-            : Telemetry.time('encode', () => utf8.encode(data.text), () => {'src': name});
+      final Object? payload = switch (data) {
+        RawJson(:final parts?) => parts,
+        RawJson(:final text) => text,
+        _ => data,
+      };
+      if (data is RawJson && (data.parts != null || data.text.length > 1 << 20) || data is! RawJson && away) {
+        final path = tmp.path;
+        await Telemetry.span('encode', () => Isolate.run(() => _writeInChunks(path, payload)), {'src': name});
       } else {
-        bytes = away ? await Telemetry.span('encode', () => _encodeAway(data), {'src': name}) : Telemetry.time('encode', () => utf8.encode(jsonEncode(data)), () => {'src': name});
+        final bytes = Telemetry.time('encode', () => utf8.encode(payload is String ? payload : jsonEncode(payload)), () => {'src': name});
+        await tmp.writeAsBytes(bytes, flush: true);
       }
-      await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(file.path);
     } catch (e) {
       // The disk, or data that can't be encoded (or the memory to encode it): either way it's
@@ -303,8 +306,48 @@ class RawJson {
 
 Object? _same(Object? j) => j;
 
-Future<Uint8List> _utf8Away(String text) => Isolate.run(() => utf8.encode(text));
+// Big files are written a piece at a time, never as one string or one byte array: allocating
+// tens of megabytes at once makes the collector stop every isolate, the UI one included.
+void _writeInChunks(String path, Object? data) {
+  final f = File(path).openSync(mode: FileMode.write);
+  try {
+    final out = _ChunkSink(f);
+    switch (data) {
+      case List<String> parts:
+        final utf = utf8.encoder.startChunkedConversion(out);
+        for (final p in parts) {
+          utf.add(p);
+        }
+        utf.close();
+      case String text:
+        final utf = utf8.encoder.startChunkedConversion(out);
+        for (var i = 0; i < text.length; i += _ChunkSink.size) {
+          utf.addSlice(text, i, min(i + _ChunkSink.size, text.length), false);
+        }
+        utf.close();
+      default:
+        JsonUtf8Encoder(null, null, _ChunkSink.size).startChunkedConversion(out)
+          ..add(data)
+          ..close();
+    }
+    f.flushSync();
+  } finally {
+    f.closeSync();
+  }
+}
 
-Future<Uint8List> _joinAway(List<String> parts) => Isolate.run(() => utf8.encode(parts.join()));
+class _ChunkSink implements Sink<List<int>> {
+  static const size = 1 << 16;
+  final RandomAccessFile f;
+  final _buf = BytesBuilder(copy: false);
+  _ChunkSink(this.f);
 
-Future<Uint8List> _encodeAway(Object? data) => Isolate.run(() => utf8.encode(jsonEncode(data)));
+  @override
+  void add(List<int> bytes) {
+    _buf.add(bytes);
+    if (_buf.length >= size) f.writeFromSync(_buf.takeBytes());
+  }
+
+  @override
+  void close() => f.writeFromSync(_buf.takeBytes());
+}

@@ -82,10 +82,17 @@ int? _unreadOf(LibraryTitle t) {
   return n;
 }
 
+/// What [c]'s rows depend on: they're worked out again when it changes. Reading counts only
+/// for a category that sorts or filters by it.
+Object rowsKey(ShelfCategory c) {
+  final byReading = c.sort == 'read' || c.sort == 'unread' || c.filter['unread'] == true;
+  return (c, app.shelf.generation, app.library.generation, byReading ? app.history.generation : null, app.settings.generation);
+}
+
 /// [c]'s rows for the text filter [query], in its order.
 List<LibraryRow> libraryRows(ShelfCategory c, String query) {
   rowsWorkedOut++;
-  final s = app.settings, h = app.history, f = c.filter;
+  final s = app.settings, f = c.filter;
   final rows = <LibraryRow>[];
   final saved = c.id == Shelf.savedId;
   for (final t in titlesFor(c)) {
@@ -99,26 +106,30 @@ List<LibraryRow> libraryRows(ShelfCategory c, String query) {
     if (f['unread'] == true && _unreadOf(t) == 0) continue;
     rows.add(LibraryRow(t));
   }
-  final last = <String, DateTime>{};
-  if (c.sort == 'read') {
-    for (final e in h.entries.values) {
-      final k = e.gallery.seriesKey, was = last[k];
-      if (was == null || e.at.isAfter(was)) last[k] = e.at;
-    }
-  }
-  String title(LibraryRow r) => r.title.gallery.title.toLowerCase();
-  String artist(LibraryRow r) => r.title.gallery.tagsIn('artist').join().toLowerCase();
-  String source(LibraryRow r) => (app.sources[r.title.gallery.source]?.name ?? r.title.gallery.source).toLowerCase();
+  return Telemetry.time('rows.sort', () => _sorted(c, rows), () => {'sort': c.sort, 'n': rows.length});
+}
+
+List<LibraryRow> _sorted(ShelfCategory c, List<LibraryRow> rows) {
   final never = DateTime(0);
-  rows.sort((a, b) => switch (c.sort) {
-        'title' => title(a).compareTo(title(b)),
-        'artist' => artist(a).compareTo(artist(b)),
-        'source' => switch (source(a).compareTo(source(b))) { 0 => title(a).compareTo(title(b)), final x => x },
-        'read' => (last[b.title.key] ?? never).compareTo(last[a.title.key] ?? never),
-        'unread' => (b.unread ?? 0).compareTo(a.unread ?? 0),
-        _ => b.title.added.compareTo(a.title.added),
-      });
-  return rows;
+  Comparable<Object> key(LibraryRow r) {
+    final g = r.title.gallery;
+    return switch (c.sort) {
+      'title' => lowTitle(g),
+      'artist' => g.tagsIn('artist').join().toLowerCase(),
+      // By source, then by title.
+      'source' => '${(app.sources[g.source]?.name ?? g.source).toLowerCase()}\u0000${lowTitle(g)}',
+      'read' => app.history.lastReadIn(r.title.key) ?? never,
+      'unread' => r.unread ?? 0,
+      _ => r.title.added,
+    };
+  }
+
+  // Each row's key worked out once, not in every comparison; ties keep the rows' order.
+  final keys = [for (final r in rows) key(r)];
+  final az = const {'title', 'artist', 'source'}.contains(c.sort);
+  final order = List.generate(rows.length, (i) => i)
+    ..sort((a, b) => switch (az ? keys[a].compareTo(keys[b]) : keys[b].compareTo(keys[a])) { 0 => a - b, final x => x });
+  return [for (final i in order) rows[i]];
 }
 
 List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
@@ -199,7 +210,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   List<LibraryRow> _rowsFor(ShelfCategory c) {
-    final key = (c, app.shelf.generation, app.library.generation, app.history.generation, app.settings.generation);
+    final key = rowsKey(c);
     final List<LibraryRow> all;
     if (_cached[c.id] case (final at, final rows) when at == key) {
       all = rows;

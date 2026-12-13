@@ -9,6 +9,7 @@ import '../core/blacklist.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
@@ -448,7 +449,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: Listenable.merge([app.settings, app.library, app.history]), builder: (context, _) => _build(context));
+      listenable: Listenable.merge([app.settings, app.library, app.history]), builder: (context, _) => Telemetry.time('detail.build', () => _build(context), () => {'n': g.chapters.length}));
 
   Widget _build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;

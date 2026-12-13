@@ -6,6 +6,7 @@ import '../core/chapter_filter.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'chapter_filter_sheet.dart';
@@ -58,20 +59,27 @@ List<ChapterEntry> chaptersOf(Gallery series) {
       last.generation == lib.generation) {
     return last.list;
   }
-  final list = List<ChapterEntry>.unmodifiable(_chaptersOf(series));
+  final list = Telemetry.time('chapters.all', () => List<ChapterEntry>.unmodifiable(_chaptersOf(series)), () => {'n': series.chapters.length});
   _chapters[series] = (chapters: series.chapters, count: series.chapters.length, library: lib, generation: lib.generation, list: list);
   return list;
 }
 
-final _shown = Expando<({int settings, int history, List<ChapterEntry> list})>();
+final _shown = Expando<({int settings, Object? read, List<ChapterEntry> list})>();
+
+/// How often a series' shown chapters and its reading progress were worked out.
+@visibleForTesting
+int shownWorkedOut = 0, progressWorkedOut = 0;
 
 /// [chaptersOf] through the chapter filter. The page, downloads and reading all use this.
 List<ChapterEntry> shownChapters(Gallery series) {
-  final all = chaptersOf(series), s = app.settings, h = app.history, last = _shown[all];
-  if (last != null && last.settings == s.generation && last.history == h.generation) return last.list;
-  final list = pickChapters(all, s.chapterFilterFor(series.key), (e) => e.chapter, isRead: finished, isSaved: (e) => e.item != null);
+  final all = chaptersOf(series), s = app.settings, f = s.chapterFilterFor(series.key), last = _shown[all];
+  // Only the read filter looks at the reading, and only at this series'.
+  final read = f.read == 'all' ? null : app.history.versionOf(series.seriesKey);
+  if (last != null && last.settings == s.generation && last.read == read) return last.list;
+  shownWorkedOut++;
+  final list = Telemetry.time('chapters.shown', () => pickChapters(all, f, (e) => e.chapter, isRead: finished, isSaved: (e) => e.item != null), () => {'n': all.length});
   final shown = identical(list, all) ? all : List<ChapterEntry>.unmodifiable(list);
-  _shown[all] = (settings: s.generation, history: h.generation, list: shown);
+  _shown[all] = (settings: s.generation, read: read, list: shown);
   return shown;
 }
 
@@ -157,16 +165,17 @@ final _missing = Expando<({Downloads downloads, int generation, int n})>();
 /// [continueAt] for the whole series, and whether anything was opened. Cached until chapters,
 /// history or sources change, since the series page asks on every rebuild.
 ({({ChapterEntry entry, int page})? at, bool started}) seriesProgress(Gallery series) {
-  final list = shownChapters(series), h = app.history, src = app.sources[series.source], last = _progress[list];
-  if (last != null && identical(last.history, h) && last.generation == h.generation && identical(last.source, src)) {
+  final list = shownChapters(series), h = app.history, read = h.versionOf(series.seriesKey), src = app.sources[series.source], last = _progress[list];
+  if (last != null && identical(last.history, h) && last.read == read && identical(last.source, src)) {
     return last.progress;
   }
-  final progress = (at: continueAt(list), started: list.any((e) => h.entries.containsKey(e.gallery.key)));
-  _progress[list] = (history: h, generation: h.generation, source: src, progress: progress);
+  progressWorkedOut++;
+  final progress = Telemetry.time('chapters.progress', () => (at: continueAt(list), started: list.any((e) => h.entries.containsKey(e.gallery.key))), () => {'n': list.length});
+  _progress[list] = (history: h, read: read, source: src, progress: progress);
   return progress;
 }
 
-final _progress = Expando<({History history, int generation, Object? source, ({({ChapterEntry entry, int page})? at, bool started}) progress})>();
+final _progress = Expando<({History history, Object read, Object? source, ({({ChapterEntry entry, int page})? at, bool started}) progress})>();
 
 bool _notQueued(ChapterEntry e) {
   final t = app.downloads.taskFor(e.gallery);
@@ -350,7 +359,10 @@ class ChapterList extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.library, app.history, app.settings, ?selection]),
-        builder: (context, _) {
+        builder: (context, _) => Telemetry.time('chapters.build', () => _build(context), () => {'n': series.chapters.length}),
+      );
+
+  Widget _build(BuildContext context) {
           final list = _inOrder(series), total = chaptersOf(series).length;
           final f = app.settings.chapterFilterFor(series.key);
           // One copy of each chapter is on by default: it only counts once it hides some.
@@ -439,8 +451,7 @@ class ChapterList extends StatelessWidget {
               );
             },
           );
-        },
-      );
+  }
 }
 
 /// Listens to downloads itself, so a finished page only rebuilds rows on screen.

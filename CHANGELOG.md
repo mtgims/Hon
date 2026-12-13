@@ -60,9 +60,11 @@ and the files it exports and imports (settings, rules, backups).
 - Extensions › Check checks four extensions at a time (never two that share a site's servers), stops checking a site once it doesn't answer or asks for a browser check, and on Android goes on with the screen off.
 - Installing a site whose theme came from another repo now says to uninstall that theme's sites first, and how many there are.
 - Extensions › Check no longer fails an extension over one title the site lists without chapters, or one random title the site has broken: it tries another, and warns.
+- Sorting the library by Last read goes by the chapters you read: marking chapters read or hiding a series from History no longer moves it up.
 
 ### Fixed
 
+- With a big library or history, saving no longer holds Hon up for a moment: changing the library's sort, or leaving the reader, paused it on a phone. Coming back from the reader, History and the library's Last read order no longer go through every chapter ever read, and a series page works out again only what reading that series changed.
 - On Windows, a tall AVIF page that finishes loading no longer holds up scrolling for a moment, as on Android and Linux.
 - On Android, tall AVIF pages (long webtoon strips, as Eris Scans and Genz Toons serve) show instead of staying blank, and AVIF images show on Android 7 to 11, which can't open them on their own. On Android and Linux, an AVIF page that finishes loading no longer holds up scrolling for a moment.
 - Closing an extension's checkup while a step still waits on the site no longer leaves an error behind.

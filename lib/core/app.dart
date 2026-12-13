@@ -40,8 +40,31 @@ class HistoryEntry {
   bool hidden;
   HistoryEntry(this.gallery, this.page, this.at, {this.marked = false, this.hidden = false});
 
+  /// Read, not only marked, and on History's list: what "last read" goes by.
+  bool get shown => !marked && !hidden;
+
   // Its JSON as last saved, with the series' details or without (see [History._encoded]).
   String? _full, _slim;
+}
+
+/// A series' reading: how many of its chapters History has, and the one read last.
+class _Reading {
+  int count = 0;
+  HistoryEntry? last;
+
+  void add(HistoryEntry e) {
+    count++;
+    if (e.shown && (last == null || e.at.isAfter(last!.at))) last = e;
+  }
+
+  /// [old] became [e]. False when that can't be told without counting again.
+  bool replace(HistoryEntry old, HistoryEntry e) {
+    if (e.shown && (last == null || !e.at.isBefore(last!.at))) {
+      last = e;
+      return true;
+    }
+    return !identical(last, old);
+  }
 }
 
 class History extends ChangeNotifier with Generation {
@@ -57,15 +80,21 @@ class History extends ChangeNotifier with Generation {
 
   /// Whether anything of the series was read: most of a big library wasn't, and its unread
   /// counts then need no lookup per chapter.
-  bool anyIn(String seriesKey) => (_bySeries ??= _countBySeries()).containsKey(seriesKey);
-  Map<String, int>? _bySeries;
-  Map<String, int> _countBySeries() {
-    final m = <String, int>{};
-    for (final e in entries.values) {
-      m.update(e.gallery.seriesKey, (n) => n + 1, ifAbsent: () => 1);
-    }
-    return m;
-  }
+  bool anyIn(String seriesKey) => _series.containsKey(seriesKey);
+
+  /// When something of the series was last read (not marked or hidden); null if never.
+  DateTime? lastReadIn(String seriesKey) => _series[seriesKey]?.last?.at;
+
+  // Per series, kept up to date as pages are read; anything rarer (marking, hiding, removing the
+  // last one read) drops it, and the next question counts again.
+  Map<String, _Reading>? _bySeries;
+  Map<String, _Reading> get _series => _bySeries ??= Telemetry.time<Map<String, _Reading>>('history.bySeries', () {
+        final m = <String, _Reading>{};
+        for (final e in entries.values) {
+          (m[e.gallery.seriesKey] ??= _Reading()).add(e);
+        }
+        return m;
+      }, () => {'entries': entries.length});
 
   static Map<String, HistoryEntry> _parse(Object? j) {
     final entries = <String, HistoryEntry>{};
@@ -136,6 +165,7 @@ class History extends ChangeNotifier with Generation {
   Future<void> _warm() async {
     final epoch = _epoch, versions = Map.of(_versions);
     final encoded = await file.readAs(_encodeAll);
+    Telemetry.log('mark', {'name': 'warmHistory.arrived', 'n': encoded?.length});
     if (encoded == null || epoch != _epoch) return;
     await inSlices(encoded, (x) {
       final (key, full, json) = x;
@@ -208,16 +238,34 @@ class History extends ChangeNotifier with Generation {
   bool _quiet = false;
 
   void _put(HistoryEntry e) {
-    final had = entries.containsKey(e.gallery.key);
+    final old = entries[e.gallery.key];
     _touch(entries[e.gallery.key] = e);
-    if (!had) _bySeries?.update(e.gallery.seriesKey, (n) => n + 1, ifAbsent: () => 1);
+    final r = _bySeries?[e.gallery.seriesKey];
+    if (old == null) {
+      if (_bySeries case final m?) (m[e.gallery.seriesKey] ??= _Reading()).add(e);
+    } else if (r != null && !r.replace(old, e)) {
+      _bySeries = null;
+    }
   }
 
   HistoryEntry? _remove(String key) {
     final e = entries.remove(key);
+    if (e == null) return null;
     _touch(e);
-    if (e != null && _bySeries?.update(e.gallery.seriesKey, (n) => n - 1) == 0) _bySeries!.remove(e.gallery.seriesKey);
+    if (_bySeries?[e.gallery.seriesKey] case final r?) {
+      if (--r.count == 0) {
+        _bySeries!.remove(e.gallery.seriesKey);
+      } else if (identical(r.last, e)) {
+        _bySeries = null;
+      }
+    }
     return e;
+  }
+
+  /// For changes made to an entry where it is.
+  void _changed(HistoryEntry? e) {
+    _touch(e);
+    _bySeries = null;
   }
 
   /// Read to the last page, or marked read.
@@ -254,7 +302,7 @@ class History extends ChangeNotifier with Generation {
       } else {
         e.marked = true;
       }
-      _touch(e);
+      _changed(e);
     }
     _save();
   }
@@ -317,13 +365,7 @@ class History extends ChangeNotifier with Generation {
   /// changes; only those are sorted, not every chapter ever read.
   List<HistoryEntry> get latest {
     if (_latest case (final at, final l) when at == generation) return l;
-    final last = <String, HistoryEntry>{};
-    for (final e in entries.values) {
-      if (e.marked || e.hidden) continue;
-      final k = e.gallery.seriesKey, was = last[k];
-      if (was == null || e.at.isAfter(was.at)) last[k] = e;
-    }
-    final l = List<HistoryEntry>.unmodifiable(last.values.toList()..sort((a, b) => b.at.compareTo(a.at)));
+    final l = List<HistoryEntry>.unmodifiable([for (final r in _series.values) ?r.last]..sort((a, b) => b.at.compareTo(a.at)));
     _latest = (generation, l);
     return l;
   }
@@ -337,7 +379,7 @@ class History extends ChangeNotifier with Generation {
         if (e.gallery.seriesKey == seriesKey && !e.hidden && !e.marked) e.gallery.key
     ];
     for (final k in keys) {
-      _touch(entries[k]!..hidden = true);
+      _changed(entries[k]!..hidden = true);
     }
     if (keys.isNotEmpty) _save();
     return keys;
@@ -345,7 +387,7 @@ class History extends ChangeNotifier with Generation {
 
   void unhide(List<String> keys) {
     for (final k in keys) {
-      _touch(entries[k]?..hidden = false);
+      _changed(entries[k]?..hidden = false);
     }
     _save();
   }
