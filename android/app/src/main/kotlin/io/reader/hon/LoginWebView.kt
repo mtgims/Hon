@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -13,18 +15,18 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
 
-// The sign-in page's web view (lib/ui/web_login.dart, _AndroidWeb) and its cookies. Only
-// android.webkit, so the build needs nothing from Google's Maven.
+// The sign-in page's web view (lib/ui/web_login.dart, _AndroidWeb) and its cookies.
 object LoginWeb {
-    fun register(engine: FlutterEngine) {
+    fun register(engine: FlutterEngine, context: Context) {
         val messenger = engine.dartExecutor.binaryMessenger
         engine.platformViewsController.registry.registerViewFactory("hon/login-web", Factory(messenger))
-        MethodChannel(messenger, "hon/login-cookies").setMethodCallHandler { call, result ->
+        MethodChannel(messenger, "hon/login-cookies").setMethodCallHandler { call, result -> WebStartup.then(context) {
             val jar = CookieManager.getInstance()
             when (call.method) {
                 // "a=1; b=2" for that URL, HttpOnly ones included.
@@ -38,7 +40,7 @@ object LoginWeb {
                 }
                 else -> result.notImplemented()
             }
-        }
+        } }
     }
 }
 
@@ -53,11 +55,26 @@ private class Factory(val messenger: BinaryMessenger) : PlatformViewFactory(Stan
     }
 }
 
+// The view is there at once; the WebView goes in it once WebView has started (WebStartup).
 @SuppressLint("SetJavaScriptEnabled")
 private class LoginWebView(context: Context, val channel: MethodChannel, url: String) : PlatformView {
-    private val web = WebView(context)
+    private val box = FrameLayout(context)
+    private var web: WebView? = null
+    private var disposed = false
 
     init {
+        channel.setMethodCallHandler { c, result -> call(context, c, result) }
+        WebStartup.then(context) {
+            if (!disposed) {
+                web = WebView(context).also {
+                    box.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                    open(it, url)
+                }
+            }
+        }
+    }
+
+    private fun open(web: WebView, url: String) {
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -89,31 +106,37 @@ private class LoginWebView(context: Context, val channel: MethodChannel, url: St
                 channel.invokeMethod("progress", newProgress)
             }
         }
-        channel.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "reload" -> {
-                    web.reload()
-                    result.success(null)
-                }
-                // A passed browser check is tied to this.
-                "userAgent" -> result.success(web.settings.userAgentString)
-                // The JSON Android gives for the expression's value.
-                "eval" -> web.evaluateJavascript(call.arguments as String) { result.success(it) }
-                else -> result.notImplemented()
-            }
-        }
         web.loadUrl(url)
+    }
+
+    // After the WebView is made: the calls wait their turn behind it.
+    private fun call(context: Context, call: MethodCall, result: MethodChannel.Result) = WebStartup.then(context) {
+        val web = web ?: return@then result.success(null)
+        when (call.method) {
+            "reload" -> {
+                web.reload()
+                result.success(null)
+            }
+            // A passed browser check is tied to this.
+            "userAgent" -> result.success(web.settings.userAgentString)
+            // The JSON Android gives for the expression's value.
+            "eval" -> web.evaluateJavascript(call.arguments as String) { result.success(it) }
+            else -> result.notImplemented()
+        }
     }
 
     private fun page(url: String, finished: Boolean) =
         channel.invokeMethod("page", mapOf("url" to url, "finished" to finished))
 
-    override fun getView(): View = web
+    override fun getView(): View = box
 
     override fun dispose() {
+        disposed = true
         channel.setMethodCallHandler(null)
-        web.stopLoading()
-        web.clearCache(true)
-        web.destroy()
+        web?.apply {
+            stopLoading()
+            clearCache(true)
+            destroy()
+        }
     }
 }

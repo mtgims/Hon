@@ -64,6 +64,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- On Android, the first web page Hon needs after it starts (a site's hidden page, a browser check, signing in) no longer freezes it for a moment: the system's web view now starts in the background.
 - With a big library or history, saving no longer holds Hon up for a moment: changing the library's sort, or leaving the reader, paused it on a phone. Coming back from the reader, History and the library's Last read order no longer go through every chapter ever read, and a series page works out again only what reading that series changed.
 - On Windows, a tall AVIF page that finishes loading no longer holds up scrolling for a moment, as on Android and Linux.
 - On Android, tall AVIF pages (long webtoon strips, as Eris Scans and Genz Toons serve) show instead of staying blank, and AVIF images show on Android 7 to 11, which can't open them on their own. On Android and Linux, an AVIF page that finishes loading no longer holds up scrolling for a moment.

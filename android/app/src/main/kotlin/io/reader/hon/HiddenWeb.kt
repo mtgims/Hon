@@ -26,7 +26,7 @@ object HiddenWeb {
         MethodChannel(engine.dartExecutor.binaryMessenger, "hon/hidden-web").setMethodCallHandler { call, result ->
             val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
             when (call.method) {
-                "open" -> {
+                "open" -> WebStartup.then(context) {
                     val url = args["url"] as String
                     val html = args["html"] as String?
                     val check = args["check"] == true

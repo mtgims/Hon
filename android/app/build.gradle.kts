@@ -79,4 +79,6 @@ configurations.all {
 
 dependencies {
     implementation("org.chromium.net:cronet-embedded:143.7445.0")
+    // WebView started off the UI thread (WebStartup.kt).
+    implementation("androidx.webkit:webkit:1.18.0")
 }
