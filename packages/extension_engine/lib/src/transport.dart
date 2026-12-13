@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// One HTTP request, redirects not followed: callers check each hop themselves. The default
 /// is Dart's own client; an app can give its platform's (Cronet on Android), which sites tell
@@ -33,10 +34,61 @@ class TransportResponse {
   }
 
   Future<void> drain() => body.drain<void>().catchError((_) {});
+
+  /// The whole body. Throws [TransportException] `tooLarge` past [max] bytes, `timeout` when
+  /// nothing arrives for [stall].
+  Future<Uint8List> readAll(int max, {required Duration stall}) async {
+    final out = BytesBuilder(copy: false);
+    try {
+      await for (final chunk in body.timeout(stall)) {
+        out.add(chunk);
+        if (out.length > max) throw TransportException('tooLarge', 'The response is larger than ${_size(max)}');
+      }
+    } on TimeoutException {
+      throw TransportException('timeout', 'The response stopped arriving');
+    }
+    return out.takeBytes();
+  }
+
+  static String _size(int n) => n >= 1 << 20 ? '${n >> 20} MB' : '${n >> 10} KB';
+}
+
+const _redirects = {301, 302, 303, 307, 308};
+
+/// [method] on [uri] through [t], following redirects here instead of in a client, so every
+/// hop gets its own [headers] and the same checks: at most [maxRedirects] (0 returns the
+/// redirect itself), never from https to http unless [allowInsecure], and a POST turned into a
+/// GET where browsers do. Returns where it ended and the answer there.
+///
+/// Throws [TransportException]: `tooManyRedirects`, `noLocation`, `insecureRedirect`, or the
+/// transport's own.
+Future<(Uri, TransportResponse)> sendFollowing(Transport t, String method, Uri uri, Map<String, String> Function(Uri) headers,
+    {List<int>? body, required Duration timeout, int maxRedirects = 5, bool allowInsecure = false}) async {
+  var u = uri;
+  for (var hop = 0;; hop++) {
+    final sent = headers(u);
+    if (body == null) sent.remove('content-type');
+    final res = await t.send(method, u, sent, body, timeout);
+    if (maxRedirects == 0 || !_redirects.contains(res.status)) return (u, res);
+    await res.drain();
+    if (hop == maxRedirects) throw TransportException('tooManyRedirects', '${uri.host}: too many redirects');
+    final loc = res.header('location');
+    if (loc == null) throw TransportException('noLocation', '${u.host}: redirect without a location');
+    final next = u.resolve(loc);
+    if (u.isScheme('https') && !next.isScheme('https') && !allowInsecure) {
+      throw TransportException('insecureRedirect', '${u.host}: redirected to an insecure address');
+    }
+    if ((res.status == 303 && method != 'HEAD') || ((res.status == 301 || res.status == 302) && method == 'POST')) {
+      method = 'GET';
+      body = null;
+    }
+    u = next;
+  }
 }
 
 class TransportException implements Exception {
-  /// `timeout` or `network`.
+  /// `timeout` or `network` from a transport; [TransportResponse.readAll] and [sendFollowing]
+  /// add their own.
   final String code;
   final String message;
   TransportException(this.code, this.message);

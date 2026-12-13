@@ -129,19 +129,6 @@ class RoutedTransport implements Transport {
   }
 }
 
-/// The caller sets the User-Agent.
-HttpClient netClient(NetConfig c) {
-  final pem = c.trustedCertificates;
-  final client = HttpClient(
-      context: pem == null || pem.isEmpty ? null : (SecurityContext(withTrustedRoots: true)..setTrustedCertificatesBytes(pem)))
-    ..userAgent = null
-    ..autoUncompress = true
-    ..connectionTimeout = const Duration(seconds: 20);
-  final proxy = c.proxy;
-  if (proxy != null && proxy.isNotEmpty) client.findProxy = (_) => 'PROXY $proxy';
-  return client;
-}
-
 class NetSetup {
   final NetConfig config;
   final List<Map<String, Object?>> cookies;
@@ -496,22 +483,12 @@ class NetHost extends JsLocalHost {
   }
 
   Future<Uint8List> _readBody(TransportResponse res, Duration timeout) async {
-    final out = BytesBuilder(copy: false);
     try {
-      await for (final chunk in res.body.timeout(timeout)) {
-        out.add(chunk);
-        if (out.length > config.maxBody) {
-          throw JsHostError('tooLarge', 'The response is larger than ${config.maxBody >> 20} MB');
-        }
-      }
-    } on TimeoutException {
-      _trouble('timeouts');
-      throw JsHostError('timeout', 'The response stopped arriving');
+      return await res.readAll(config.maxBody, stall: timeout);
     } on TransportException catch (e) {
-      _trouble('unreachable');
-      throw JsHostError('network', e.message);
+      if (e.code != 'tooLarge') _trouble(e.code == 'timeout' ? 'timeouts' : 'unreachable');
+      throw JsHostError(e.code, e.message);
     }
-    return out.takeBytes();
   }
 
   static String _decode(List<int> bytes, ContentType? type) {

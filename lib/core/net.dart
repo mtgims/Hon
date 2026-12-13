@@ -187,32 +187,23 @@ class Net {
     }
   }
 
-  Future<TransportResponse> _plainGet(Uri uri) async {
-    var u = uri;
-    for (var hop = 0; hop < 8; hop++) {
-      final res = await _http.send('GET', u, {if (userAgent.isNotEmpty) 'user-agent': userAgent}, null, timeout);
-      if (!const {301, 302, 303, 307, 308}.contains(res.status)) return res;
-      final loc = res.header('location');
-      await res.drain();
-      if (loc == null) throw NetException(tr('{host}: redirect without location', {'host': u.host}));
-      final next = u.resolve(loc);
-      if (u.scheme == 'https' && next.scheme != 'https') throw NetException(tr('{host}: redirected to an insecure address', {'host': u.host}));
-      u = next;
-    }
-    throw NetException(tr('{host}: too many redirects', {'host': uri.host}));
-  }
+  Future<TransportResponse> _plainGet(Uri uri) async =>
+      (await sendFollowing(_http, 'GET', uri, (_) => {if (userAgent.isNotEmpty) 'user-agent': userAgent}, timeout: timeout, maxRedirects: 8)).$2;
 
   Future<Uint8List> _read(TransportResponse res, Uri uri, int max) async {
-    final b = BytesBuilder(copy: false);
-    await for (final chunk in res.body.timeout(timeout)) {
-      b.add(chunk);
-      if (b.length > max) throw NetException(tr('{host}: reply too large', {'host': uri.host}));
+    try {
+      return await res.readAll(max, stall: timeout);
+    } on TransportException catch (e) {
+      if (e.code == 'tooLarge') throw NetException(tr('{host}: reply too large', {'host': uri.host}));
+      rethrow;
     }
-    return b.takeBytes();
   }
 
   static String _short(Object e) => switch (e) {
         TimeoutException() => tr('timed out'),
+        TransportException(code: 'tooManyRedirects') => tr('too many redirects'),
+        TransportException(code: 'noLocation') => tr('redirect without location'),
+        TransportException(code: 'insecureRedirect') => tr('redirected to an insecure address'),
         TransportException() => e.message,
         SocketException() => e.osError?.message ?? e.message,
         HandshakeException() => tr('TLS handshake failed'),
@@ -221,29 +212,26 @@ class Net {
 
   Future<Resp> _once(String method, Uri uri, Object? body, bool follow,
       RateLimiter? limit) async {
-    var u = uri;
-    for (var hop = 0; hop < 6; hop++) {
-      final headers = _headers(u);
-      List<int>? data;
-      if (body != null) {
-        headers['content-type'] = 'application/json; charset=utf-8';
-        data = utf8.encode(jsonEncode(body)); // some APIs ignore chunked bodies
-      }
-      final res = await _http.send(method, u, headers, data, timeout);
+    try {
+      final (u, res) = await sendFollowing(
+          _http,
+          method,
+          uri,
+          (u) => {..._headers(u), if (body != null) 'content-type': 'application/json; charset=utf-8'},
+          body: body == null ? null : utf8.encode(jsonEncode(body)), // some APIs ignore chunked bodies
+          timeout: timeout,
+          maxRedirects: follow ? 5 : 0,
+          // Sites move images to plain http; credentials only go to https (Extensions.headersFor).
+          allowInsecure: true);
       if (res.status == 429) {
         final s = int.tryParse(res.header('retry-after') ?? '') ?? 15;
         limit?.block(Duration(seconds: s.clamp(1, 300)));
         if (limit == null) await Future.delayed(Duration(seconds: s.clamp(1, 60)));
       }
-      if (follow && const {301, 302, 303, 307, 308}.contains(res.status)) {
-        final loc = res.header('location');
-        await res.drain();
-        if (loc == null) throw NetException(tr('{host}: redirect without location', {'host': u.host}));
-        u = u.resolve(loc);
-        continue;
-      }
       return Resp(res.status, await _read(res, u, maxBytes), res.contentType?.mimeType ?? '', u);
+    } on TransportException catch (e) {
+      if (e.code case 'tooManyRedirects' || 'noLocation') throw NetException('${uri.host}: ${_short(e)}');
+      rethrow;
     }
-    throw NetException(tr('{host}: too many redirects', {'host': uri.host}));
   }
 }

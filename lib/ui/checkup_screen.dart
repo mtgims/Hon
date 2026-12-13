@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
+import 'package:extension_engine/extension_engine.dart' show DartTransport, Transport, sendFollowing;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -392,10 +392,8 @@ Future<void> _runFiles(Directory dir, List<String> files, List<String> problems,
 class _Recording {
   final String proxy;
   final List<int> ca;
-  final HttpClient _http;
-  _Recording(this.proxy, this.ca)
-      : _http = HttpClient(context: SecurityContext(withTrustedRoots: true)..setTrustedCertificatesBytes(ca))
-          ..findProxy = ((_) => 'PROXY $proxy');
+  final Transport _http;
+  _Recording(this.proxy, this.ca) : _http = DartTransport(proxy: proxy, trustedCertificates: ca);
 
   /// Only a proxy on this device: the CA lets it read everything the extensions send.
   static _Recording? from(Object? r, List<String> problems) {
@@ -415,24 +413,23 @@ class _Recording {
 
   Future<void> tell(String what, Map<String, Object?> data) async {
     try {
-      final req = await _http.postUrl(Uri.parse('http://hon-tape.invalid/$what'));
-      req.headers.contentType = ContentType.json;
-      req.write(jsonEncode(data));
-      await (await req.close()).drain<void>();
+      final res = await _http.send('POST', Uri.parse('http://hon-tape.invalid/$what'), {'content-type': 'application/json'},
+          utf8.encode(jsonEncode(data)), app.net.timeout);
+      await res.drain();
     } catch (_) {
       // A recording that misses something only replays worse; the checkup itself goes on.
     }
   }
 
   Future<Uint8List> fetch(ExtensionSource s, Uri u) async {
-    final req = await _http.getUrl(u);
-    if (app.net.userAgent.isNotEmpty) req.headers.set(HttpHeaders.userAgentHeader, app.net.userAgent);
-    app.net.authHeaders(u).forEach(req.headers.set);
-    final res = await req.close();
-    final bytes = await res.fold<BytesBuilder>(BytesBuilder(copy: false), (b, x) => b..add(x)).then((b) => b.takeBytes());
-    if (res.statusCode >= 400 || bytes.isEmpty) throw Exception('HTTP ${res.statusCode} for $u');
+    final net = app.net;
+    final (_, res) = await sendFollowing(
+        _http, 'GET', u, (u) => {if (net.userAgent.isNotEmpty) 'user-agent': net.userAgent, ...net.authHeaders(u)},
+        timeout: net.timeout, allowInsecure: true);
+    final bytes = await res.readAll(net.maxBytes, stall: net.timeout);
+    if (res.status >= 400 || bytes.isEmpty) throw Exception('HTTP ${res.status} for $u');
     return s.fixPage(u, bytes);
   }
 
-  void close() => _http.close(force: true);
+  void close() => _http.close();
 }

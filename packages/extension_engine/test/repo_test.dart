@@ -7,6 +7,7 @@ import 'package:extension_engine/src/ed25519.dart';
 import 'package:test/test.dart';
 
 import '../bin/repo.dart' as tool;
+import 'tls.dart';
 
 List<int> hex(String h) => [for (var i = 0; i < h.length; i += 2) int.parse(h.substring(i, i + 2), radix: 16)];
 
@@ -74,6 +75,25 @@ void main() {
     expect(sig2, hex('92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00'));
     expect(ed25519Verify(ed25519PublicKey(s2), [0x72], sig2), isTrue);
     expect(ed25519Verify(ed25519PublicKey(s2), [0x73], sig2), isFalse);
+  });
+
+  test('an https repo whose server redirects to plain http is refused', () async {
+    final dir = await Directory.systemTemp.createTemp('repo-tls');
+    addTearDown(() => dir.delete(recursive: true));
+    if (!await makeCert(dir)) return markTestSkipped('needs openssl to make a certificate');
+    final secure = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4, 0, SecurityContext()..useCertificateChain('${dir.path}/cert.pem')..usePrivateKey('${dir.path}/key.pem'));
+    addTearDown(() => secure.close(force: true));
+    secure.listen((r) async {
+      await r.response.redirect(Uri.parse('$base${r.uri.path}'));
+    });
+    publish('a', {'one.site': ext('one.site', '1.0.0')});
+    final tls = RepoClient(net: NetConfig(trustedCertificates: await File('${dir.path}/ca.pem').readAsBytes()));
+    await expectLater(
+        tls.fetch('https://127.0.0.1:${secure.port}/a/index.json'),
+        throwsA(isA<RepoException>()
+            .having((e) => e.code, 'code', RepoException.network)
+            .having((e) => e.message, 'message', contains('insecure'))));
   });
 
   test('a signed repo: the index, its keys and a checked download', () async {

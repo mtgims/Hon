@@ -8,6 +8,7 @@ import 'ed25519.dart';
 import 'extension.dart';
 import 'net.dart';
 import 'package.dart';
+import 'transport.dart';
 
 class RepoException implements Exception {
   final String code;
@@ -249,31 +250,23 @@ class RepoClient {
       if (await f.length() > max) throw RepoException(RepoException.badIndex, '$u is too large');
       return f.readAsBytes();
     }
-    final client = netClient(net);
+    final t = DartTransport(proxy: net.proxy, trustedCertificates: net.trustedCertificates);
     try {
-      final req = await client.getUrl(u).timeout(const Duration(seconds: 30));
-      req.headers.set(HttpHeaders.userAgentHeader, net.userAgent);
-      final res = await req.close().timeout(const Duration(seconds: 30));
-      if (res.statusCode == 404) {
-        await res.drain<void>().catchError((_) {});
+      final (_, res) = await sendFollowing(t, 'GET', u, (_) => {'user-agent': net.userAgent}, timeout: const Duration(seconds: 30));
+      if (res.status == 404) {
+        await res.drain();
         throw RepoException('missing', 'Not found: $u');
       }
-      if (res.statusCode != 200) {
-        await res.drain<void>().catchError((_) {});
-        throw RepoException(RepoException.network, '${u.host} answered ${res.statusCode} for $u');
+      if (res.status != 200) {
+        await res.drain();
+        throw RepoException(RepoException.network, '${u.host} answered ${res.status} for $u');
       }
-      final out = BytesBuilder(copy: false);
-      await for (final chunk in res.timeout(const Duration(seconds: 30))) {
-        out.add(chunk);
-        if (out.length > max) throw RepoException(RepoException.badIndex, '$u is too large');
-      }
-      return out.takeBytes();
-    } on RepoException {
-      rethrow;
-    } on Exception catch (e) {
-      throw RepoException(RepoException.network, 'Could not download $u: $e');
+      return await res.readAll(max, stall: const Duration(seconds: 30));
+    } on TransportException catch (e) {
+      if (e.code == 'tooLarge') throw RepoException(RepoException.badIndex, '$u is too large');
+      throw RepoException(RepoException.network, 'Could not download $u: ${e.message}');
     } finally {
-      client.close(force: true);
+      t.close();
     }
   }
 

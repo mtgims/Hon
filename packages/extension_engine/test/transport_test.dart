@@ -1,0 +1,88 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:extension_engine/extension_engine.dart';
+import 'package:test/test.dart';
+
+/// Answers from [routes] by URL; records what was sent.
+class FakeTransport implements Transport {
+  final Map<String, TransportResponse Function()> routes;
+  final sent = <({String method, Uri uri, Map<String, String> headers, List<int>? body})>[];
+  FakeTransport(this.routes);
+
+  @override
+  Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async {
+    sent.add((method: method, uri: uri, headers: headers, body: body));
+    final r = routes['$uri'];
+    if (r == null) return TransportResponse(404, const {}, const Stream.empty());
+    return r();
+  }
+
+  @override
+  void close() {}
+}
+
+TransportResponse moved(String to, [int status = 302]) => TransportResponse(status, {'location': [to]}, const Stream.empty());
+TransportResponse ok(String body) => TransportResponse(200, const {}, Stream.value(utf8.encode(body)));
+
+Matcher fails(String code) => throwsA(isA<TransportException>().having((e) => e.code, 'code', code));
+
+void main() {
+  const wait = Duration(seconds: 5);
+  Map<String, String> none(Uri _) => {};
+
+  group('following redirects', () {
+    test('a redirect from https to http is refused, unless allowed', () async {
+      final t = FakeTransport({'https://a.test/x': () => moved('http://a.test/x'), 'http://a.test/x': () => ok('hi')});
+      await expectLater(sendFollowing(t, 'GET', Uri.parse('https://a.test/x'), none, timeout: wait), fails('insecureRedirect'));
+      expect(t.sent, hasLength(1), reason: 'nothing is asked of the http address');
+      final (at, res) = await sendFollowing(t, 'GET', Uri.parse('https://a.test/x'), none, timeout: wait, allowInsecure: true);
+      expect(at, Uri.parse('http://a.test/x'));
+      expect(res.status, 200);
+    });
+
+    test('a redirect from http to https, or relative, is followed', () async {
+      final t = FakeTransport({'http://a.test/x': () => moved('https://a.test/x'), 'https://a.test/x': () => moved('/y'), 'https://a.test/y': () => ok('hi')});
+      final (at, res) = await sendFollowing(t, 'GET', Uri.parse('http://a.test/x'), none, timeout: wait);
+      expect(at, Uri.parse('https://a.test/y'));
+      expect(utf8.decode(await res.readAll(100, stall: wait)), 'hi');
+    });
+
+    test('stops after the most redirects allowed, and a redirect without a location fails', () async {
+      final loop = FakeTransport({'https://a.test/x': () => moved('/x')});
+      await expectLater(sendFollowing(loop, 'GET', Uri.parse('https://a.test/x'), none, timeout: wait, maxRedirects: 3), fails('tooManyRedirects'));
+      expect(loop.sent, hasLength(4));
+      final bare = FakeTransport({'https://a.test/x': () => TransportResponse(301, const {}, const Stream.empty())});
+      await expectLater(sendFollowing(bare, 'GET', Uri.parse('https://a.test/x'), none, timeout: wait), fails('noLocation'));
+    });
+
+    test('with no redirects allowed, the redirect itself is the answer', () async {
+      final t = FakeTransport({'https://a.test/x': () => moved('http://elsewhere.test/')});
+      final (at, res) = await sendFollowing(t, 'GET', Uri.parse('https://a.test/x'), none, timeout: wait, maxRedirects: 0);
+      expect((at, res.status), (Uri.parse('https://a.test/x'), 302));
+    });
+
+    test("each hop gets its own headers, and a 303 after a POST is a GET without the body", () async {
+      final t = FakeTransport({'https://a.test/post': () => moved('https://b.test/done', 303), 'https://b.test/done': () => ok('done')});
+      await sendFollowing(t, 'POST', Uri.parse('https://a.test/post'), (u) => {'host-was': u.host, 'content-type': 'application/json'},
+          body: utf8.encode('{}'), timeout: wait);
+      expect([for (final s in t.sent) (s.method, s.headers['host-was'], s.body != null, s.headers.containsKey('content-type'))],
+          [('POST', 'a.test', true, true), ('GET', 'b.test', false, false)]);
+    });
+  });
+
+  group('reading a body', () {
+    test('past the limit fails', () async {
+      final res = TransportResponse(200, const {}, Stream.fromIterable([Uint8List(600), Uint8List(600)]));
+      await expectLater(res.readAll(1000, stall: wait), fails('tooLarge'));
+    });
+
+    test('a body that stops arriving fails', () async {
+      final never = StreamController<List<int>>();
+      final res = TransportResponse(200, const {}, never.stream);
+      await expectLater(res.readAll(1000, stall: const Duration(milliseconds: 50)), fails('timeout'));
+      await never.close();
+    });
+  });
+}

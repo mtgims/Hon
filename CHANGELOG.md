@@ -90,9 +90,11 @@ and the files it exports and imports (settings, rules, backups).
 - A site from one repo can no longer replace a theme installed from another repo, which would have changed the code of every site on it.
 - Development code that reloads as another installed extension is refused, instead of taking over that extension and its sign-in.
 - An image or page bigger than 64 MB is refused instead of being read into memory whole, so a broken or hostile server can't make Hon run out of memory.
+- A repo at an `https` address whose server redirects to plain `http` is refused, so an unsigned repo's list of extensions can't be swapped on the way.
 
 ### Internal
 
+- One way to follow redirects (each hop checked, a limit on hops, no step down from `https` unless the caller allows it) and one capped body read, in the extension engine's `Transport`, used by Hon's network, extension repos, development loading and the checkup's recordings, which before had no time limit or size cap.
 - CI checks every push to `main` and every pull request on Linux: the analyzer, the whole test suite with the UI audit, the packages' tests and a credential scan. Workflow actions are pinned by commit, and Dependabot proposes their updates.
 - Extension protocol additions, all optional: `updates({ since }, cursor)`, `moreChapters` with `chapters({ id, cursor })`, `manifest.requires`, typed arrays (`Uint8Array`, `ArrayBuffer`) between scripts and the host with the `'uint8array'` output, and themes (`themes/<id>.js` with `<id>.sites.json` in a repo; `repo build` writes both forms). Unknown capability names are now ignored instead of refused. See docs/EXTENSIONS.md.
 - All extensions share one network engine (Cronet on Android) on its own isolate instead of starting one each.

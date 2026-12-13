@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 
 import 'net.dart';
 import 'package.dart';
+import 'transport.dart';
 
 /// For authors: the extension at [source] now and on every change, as `.js` or `.honx` bytes.
 /// [source] is a file, a folder laid out like a package (packed on each change), a `file:` URL,
@@ -18,7 +19,7 @@ Stream<Uint8List> watchExtension(String source, {Duration interval = const Durat
   String? lastHash;
   var lastStat = '';
   var busy = false;
-  final client = uri.isScheme('file') ? null : netClient(net);
+  final client = uri.isScheme('file') ? null : DartTransport(proxy: net.proxy, trustedCertificates: net.trustedCertificates);
 
   Future<void> poll() async {
     if (busy) return;
@@ -44,19 +45,13 @@ Stream<Uint8List> watchExtension(String source, {Duration interval = const Durat
           code = await File(path).readAsBytes();
         }
       } else {
-        final req = await client.getUrl(uri).timeout(const Duration(seconds: 10));
-        req.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
-        final res = await req.close().timeout(const Duration(seconds: 10));
-        if (res.statusCode != 200) {
-          await res.drain<void>().catchError((_) {});
-          throw HttpException('${uri.host} answered ${res.statusCode}', uri: uri);
+        const wait = Duration(seconds: 10);
+        final (_, res) = await sendFollowing(client, 'GET', uri, (_) => {'cache-control': 'no-cache'}, timeout: wait);
+        if (res.status != 200) {
+          await res.drain();
+          throw HttpException('${uri.host} answered ${res.status}', uri: uri);
         }
-        final b = BytesBuilder(copy: false);
-        await for (final chunk in res.timeout(const Duration(seconds: 10))) {
-          b.add(chunk);
-          if (b.length > ExtensionPackage.maxSize) throw HttpException('${uri.path} is too large', uri: uri);
-        }
-        code = b.takeBytes();
+        code = await res.readAll(ExtensionPackage.maxSize, stall: wait);
       }
       final hash = sha256.convert(code).toString();
       if (hash == lastHash) return;
@@ -79,7 +74,7 @@ Stream<Uint8List> watchExtension(String source, {Duration interval = const Durat
     },
     onCancel: () {
       timer?.cancel();
-      client?.close(force: true);
+      client?.close();
     },
   );
   return out.stream;
