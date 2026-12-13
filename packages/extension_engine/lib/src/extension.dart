@@ -200,6 +200,11 @@ class Extension {
 
   /// Gets [agents] whenever a passed check adds one.
   final void Function(Map<String, String> agents)? onAgents;
+
+  /// Unusual answers this extension's requests met, by kind: `refused` (401, 403, 451),
+  /// `limited` (429), `challenged` (a browser check), `unavailable` (5xx), `timeouts`,
+  /// `unreachable`, and `elsewhere` (redirected off its hosts). Counted, never notified.
+  final netTrouble = <String, int>{};
   Map<String, String> _agents;
   final _checks = <String, Future<BrowserCheckPass>>{};
 
@@ -476,6 +481,9 @@ class Extension {
         case 'agents':
           _agents = (m[1] as Map).cast<String, String>();
           onAgents?.call({..._agents});
+        case 'net':
+          final kind = '${m[1]}';
+          netTrouble[kind] = (netTrouble[kind] ?? 0) + 1;
         case 'waiting':
           final t = DateTime.fromMillisecondsSinceEpoch(m[1] as int);
           if (_waitUntil == null || t.isAfter(_waitUntil!)) _waitUntil = t;

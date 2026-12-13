@@ -364,7 +364,12 @@ class NetHost extends JsLocalHost {
       if (follow && const {301, 302, 303, 307, 308}.contains(res.status) && location != null && hops < 10) {
         await res.drain();
         uri = uri.resolve(location);
-        _checkReach(uri);
+        try {
+          _checkReach(uri);
+        } on JsHostError {
+          _trouble('elsewhere');
+          rethrow;
+        }
         if (_checkAgent(uri.host) case final a?) {
           headers['user-agent'] = a;
         } else if (!scriptAgent) {
@@ -389,6 +394,15 @@ class NetHost extends JsLocalHost {
       final masked = creds.mask(text, secrets);
       final id = _keep(_Page(masked, masked == text ? bytes : null));
       final check = isBrowserCheck(res.status, res.header, text);
+      if (check) {
+        _trouble('challenged');
+      } else if (const {401, 403, 451}.contains(res.status)) {
+        _trouble('refused');
+      } else if (res.status == 429) {
+        _trouble('limited');
+      } else if (res.status >= 500) {
+        _trouble('unavailable');
+      }
       return {
         'status': res.status,
         if (check) 'check': true,
@@ -402,6 +416,10 @@ class NetHost extends JsLocalHost {
       };
     }
   }
+
+  /// What a site did to this network, for whoever judges a failure (the checkup): only the
+  /// unusual answers cross to the main isolate, so a healthy run sends nothing.
+  void _trouble(String kind) => post(['net', kind]);
 
   void _checkReach(Uri uri) {
     if (Credentials.listed(_reach, uri.host)) return;
@@ -472,6 +490,7 @@ class NetHost extends JsLocalHost {
       if (useJar) _changed(_jar.save(uri, res.headers['set-cookie'] ?? const []));
       return res;
     } on TransportException catch (e) {
+      _trouble(e.code == 'timeout' ? 'timeouts' : 'unreachable');
       throw JsHostError(e.code, e.message);
     }
   }
@@ -486,8 +505,10 @@ class NetHost extends JsLocalHost {
         }
       }
     } on TimeoutException {
+      _trouble('timeouts');
       throw JsHostError('timeout', 'The response stopped arriving');
     } on TransportException catch (e) {
+      _trouble('unreachable');
       throw JsHostError('network', e.message);
     }
     return out.takeBytes();

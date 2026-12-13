@@ -58,6 +58,7 @@ and the files it exports and imports (settings, rules, backups).
 - A series with a very long chapter list opens with its newest chapters right away, and the rest arrive while you look.
 - Extensions › Check shows whether a site's list of updated titles works.
 - Extensions › Check checks four extensions at a time (never two that share a site's servers), stops checking a site once it doesn't answer or asks for a browser check, and on Android goes on with the screen off.
+- Extensions › Check no longer fails an extension over one title the site lists without chapters, or one random title the site has broken: it tries another, and warns.
 
 ### Fixed
 
@@ -95,6 +96,7 @@ and the files it exports and imports (settings, rules, backups).
 - Extension protocol additions, all optional: `updates({ since }, cursor)`, `moreChapters` with `chapters({ id, cursor })`, `manifest.requires`, typed arrays (`Uint8Array`, `ArrayBuffer`) between scripts and the host with the `'uint8array'` output, and themes (`themes/<id>.js` with `<id>.sites.json` in a repo; `repo build` writes both forms). Unknown capability names are now ignored instead of refused. See docs/EXTENSIONS.md.
 - All extensions share one network engine (Cronet on Android) on its own isolate instead of starting one each.
 - Automated checkups (`checkup-request.json`): optional `jobs` and `quick`, and `checkup-partial.json`/`.txt` written after each extension so a run cut off keeps what it checked.
+- Checkup reports say what the site's answers were when any were unusual (`net`: refused, limited, browser checks, server errors, timeouts, unreachable, redirected off the extension's hosts), from the extension engine's new `Extension.netTrouble` counts.
 - `extensions.json` records each extension's and theme's repo keys (`keys`); older Hon ignores them. Extensions installed before take their repo's pinned keys on start while that repo is still added. `RepoClient.fetch` reports which key signed the index (`Repo.signer`).
 
 ## [1.3.0] - 2026-12-11

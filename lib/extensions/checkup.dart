@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:extension_engine/extension_engine.dart';
 
 import '../core/images.dart';
+import '../core/models.dart';
 import '../core/query.dart';
 import '../sources/source.dart';
 import 'extension_source.dart';
@@ -41,6 +42,10 @@ class Checkup {
   Duration took = Duration.zero;
   bool done = false;
 
+  /// What the site did to this network during the run ([Extension.netTrouble]): a failure next
+  /// to refusals, browser checks or timeouts may be the network's, not the extension's.
+  Map<String, int> net = const {};
+
   /// Picks the sampled titles and chapters; the same seed picks the same ones again (replays).
   final int seed;
   Checkup(this.source, this.name, this.version, {required this.seed});
@@ -67,6 +72,7 @@ class Checkup {
         'started': started.toUtc().toIso8601String(),
         'ms': took.inMilliseconds,
         'seed': seed,
+        if (net.isNotEmpty) 'net': net,
         'steps': [for (final s in steps) s.toJson()],
       };
 }
@@ -146,6 +152,7 @@ Future<Checkup> checkSource(ExtensionSource s,
   if (quick) samples = 0;
   final c = Checkup(s.id, s.name, '${s.ext.manifest['version'] ?? ''}', seed: seed ?? Random().nextInt(1 << 31));
   final clock = Stopwatch()..start();
+  final trouble = {...s.ext.netTrouble};
   String? ended;
 
   Future<T?> step<T>(String name, Future<T> Function(CheckStep) run) async {
@@ -258,10 +265,25 @@ Future<Checkup> checkSource(ExtensionSource s,
 
   final series = await step('Title page', (st) async {
     if (first == null) throw _Skip('no listing');
-    final g = await s.detail(first.first);
-    if (g.title.isEmpty) throw Exception('no title');
+    // A title the site lists before it has chapters is the site's doing: the next of the first
+    // three, and a failure only when none has any.
+    final empty = <String>[];
+    Gallery? listed;
+    late Gallery g;
+    for (final item in first.take(3)) {
+      if (empty.isNotEmpty && (cancelled?.call() ?? false)) break;
+      g = await s.detail(item);
+      if (g.title.isEmpty) throw Exception('no title');
+      if (g.isSeries && g.chapters.isEmpty) {
+        empty.add('${g.title}: no chapters');
+        continue;
+      }
+      listed = item;
+      break;
+    }
+    if (listed == null) throw Exception(empty.join('; '));
+    if (empty.isNotEmpty) st.warn('${g.title}: ${g.isSeries ? '${g.chapters.length} chapters' : '${g.pages} pages'}; ${empty.join('; ')}');
     if (g.isSeries) {
-      if (g.chapters.isEmpty) throw Exception('${g.title}: no chapters');
       st.detail = '${g.title}: ${g.chapters.length} chapters';
       final n = [for (final ch in g.chapters) if (ch.number != null) ch.number!];
       for (var i = 1; i < n.length; i++) {
@@ -275,8 +297,8 @@ Future<Checkup> checkSource(ExtensionSource s,
     }
     // The title page shows its own cover, not the list's.
     if (g.thumb.isEmpty) {
-      if (first.first.thumb.isNotEmpty) st.warn('${st.detail}, but no cover (the list has one)');
-    } else if (g.thumb != first.first.thumb) {
+      if (listed.thumb.isNotEmpty) st.warn('${st.detail}, but no cover (the list has one)');
+    } else if (g.thumb != listed.thumb) {
       try {
         await _decodes(await fetch(Uri.parse(g.thumb)), 'cover');
       } catch (e) {
@@ -321,7 +343,9 @@ Future<Checkup> checkSource(ExtensionSource s,
   });
 
   // One title's first chapter says little about the rest: a site's image hosts drop chapters
-  // here and there. A few random ones, each from another title.
+  // here and there. A few random ones, each from another title. A title that breaks is the
+  // site's as often as the extension's, so another takes its place: two broken, or none that
+  // opens, is a failure.
   await step('Chapters', (st) async {
     if (first == null) throw _Skip('no listing');
     if (samples <= 0) throw _Skip('not asked for');
@@ -330,8 +354,9 @@ Future<Checkup> checkSource(ExtensionSource s,
     if (titles.isEmpty) throw _Skip('only one title listed');
     final broken = <String>[], explained = <String>[];
     var opened = 0;
-    for (final item in titles.take(samples)) {
+    for (var i = 0; i < titles.length && i < samples + broken.length && broken.length < 2; i++) {
       if (cancelled?.call() ?? false) break;
+      final item = titles[i];
       var what = item.title;
       try {
         final g = await s.detail(item);
@@ -353,9 +378,9 @@ Future<Checkup> checkSource(ExtensionSource s,
         broken.add('$what: ${'$e'.replaceFirst('Exception: ', '')}');
       }
     }
-    if (broken.isNotEmpty) throw Exception([...broken, ...explained].join('; '));
-    st.detail = '$opened of ${opened + explained.length} opened, first page decoded';
-    if (explained.isNotEmpty) st.warn('${st.detail}; ${explained.join('; ')}');
+    if (broken.length > 1 || (broken.isNotEmpty && opened == 0)) throw Exception([...broken, ...explained].join('; '));
+    st.detail = '$opened of ${opened + explained.length + broken.length} opened, first page decoded';
+    if (broken.isNotEmpty || explained.isNotEmpty) st.warn('${st.detail}; ${[...broken, ...explained].join('; ')}');
   });
 
   await step('Suggestions', (st) async {
@@ -417,6 +442,10 @@ Future<Checkup> checkSource(ExtensionSource s,
 
   c
     ..took = clock.elapsed
+    ..net = {
+      for (final MapEntry(:key, :value) in s.ext.netTrouble.entries)
+        if (value > (trouble[key] ?? 0)) key: value - (trouble[key] ?? 0),
+    }
     ..done = true;
   onChange?.call(c);
   return c;
@@ -431,6 +460,7 @@ String checkupText(List<Checkup> runs, {required String hon, required String pla
       b.writeln('  ${s.status.name.padRight(7)} ${s.name}${s.detail.isEmpty ? '' : ': ${s.detail}'}'
           '${s.status == CheckStatus.skipped ? '' : ' (${s.took.inMilliseconds} ms)'}');
     }
+    if (c.net.isNotEmpty) b.writeln('  The site\'s answers: ${[for (final MapEntry(:key, :value) in c.net.entries) '$value $key'].join(', ')}');
   }
   return b.toString();
 }
