@@ -1,7 +1,9 @@
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:avif/avif.dart';
+import 'package:ffi/ffi.dart';
 import 'package:test/test.dart';
 
 Uint8List image(String name) => File('test/images/$name').readAsBytesSync();
@@ -17,6 +19,33 @@ int openFiles([String? dir]) => Platform.isWindows
           return false; // closed while listed
         }
       }).length;
+
+/// The file as Flutter reads it. On Windows a file deleted on close opens only for those who
+/// share delete, as Flutter's engine does and Dart's [File] doesn't.
+Uint8List readFile(String path) {
+  if (!Platform.isWindows) return File(path).readAsBytesSync();
+  final k = DynamicLibrary.open('kernel32.dll');
+  final create = k.lookupFunction<IntPtr Function(Pointer<Utf16>, Uint32, Uint32, Pointer<Void>, Uint32, Uint32, IntPtr),
+      int Function(Pointer<Utf16>, int, int, Pointer<Void>, int, int, int)>('CreateFileW');
+  final read = k.lookupFunction<Int32 Function(IntPtr, Pointer<Uint8>, Uint32, Pointer<Uint32>, Pointer<Void>),
+      int Function(int, Pointer<Uint8>, int, Pointer<Uint32>, Pointer<Void>)>('ReadFile');
+  final close = k.lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
+  return using((arena) {
+    // GENERIC_READ, share read + write + delete, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL.
+    final h = create(path.toNativeUtf16(allocator: arena), 0x80000000, 7, nullptr, 3, 0x80, 0);
+    if (h == -1) throw FileSystemException('CreateFileW failed', path);
+    try {
+      final out = BytesBuilder(copy: false);
+      final buf = arena<Uint8>(1 << 20), got = arena<Uint32>();
+      while (read(h, buf, 1 << 20, got, nullptr) != 0 && got.value > 0) {
+        out.add(Uint8List.fromList(buf.asTypedList(got.value)));
+      }
+      return out.takeBytes();
+    } finally {
+      close(h);
+    }
+  });
+}
 
 void main() {
   test('recognises AVIF by its brands', () {
@@ -73,7 +102,7 @@ void main() {
     final before = openFiles();
     final file = decodeAvifToFile(image('tall_page.avif'))!;
     expect((file.width, file.height), (800, 15000));
-    expect(File(file.path).readAsBytesSync(), decodeAvif(image('tall_page.avif')).pixels);
+    expect(readFile(file.path), decodeAvif(image('tall_page.avif')).pixels);
     file.close();
     expect(openFiles(), before);
   });
@@ -84,7 +113,7 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = decodeAvifToFile(image('red_lossless.avif'), dir: dir.path)!;
     expect(file.path, startsWith(dir.path));
-    expect(File(file.path).readAsBytesSync(), decodeAvif(image('red_lossless.avif')).pixels);
+    expect(readFile(file.path), decodeAvif(image('red_lossless.avif')).pixels);
     expect(openFiles(dir.path), 1);
     file.close();
     expect(openFiles(dir.path), 0);
