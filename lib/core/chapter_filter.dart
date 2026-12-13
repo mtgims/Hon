@@ -107,8 +107,7 @@ List<T> pickChapters<T>(List<T> all, ChapterFilter f, Chapter Function(T) chapte
   ];
   if (!f.onePerNumber) return out;
   // Most series have one upload per number: nothing to choose between.
-  final numbers = <double>{};
-  if (out.every((e) => switch (chapter(e).number) { null => true, final n => numbers.add(n) })) return out;
+  if (_eachNumberOnce(out, chapter)) return out;
   final count = <String, int>{};
   for (final e in out) {
     count.update(groupKey(chapter(e)), (n) => n + 1, ifAbsent: () => 1);
@@ -138,8 +137,30 @@ List<T> pickChapters<T>(List<T> all, ChapterFilter f, Chapter Function(T) chapte
   return out;
 }
 
+// Sites list chapters in order, and numbers that only go one way can't repeat: no set needed.
+bool _eachNumberOnce<T>(List<T> l, Chapter Function(T) chapter) {
+  double? last;
+  var way = 0;
+  for (final e in l) {
+    final n = chapter(e).number;
+    if (n == null) continue;
+    if (last != null) {
+      final d = n.compareTo(last);
+      if (d == 0) return false;
+      if (way == 0) {
+        way = d;
+      } else if (d != way) {
+        final seen = <double>{};
+        return l.every((e) => switch (chapter(e).number) { null => true, final n => seen.add(n) });
+      }
+    }
+    last = n;
+  }
+  return true;
+}
+
 bool _shown(Chapter c, ChapterFilter f) =>
-    (f.languages.isEmpty || c.language.isEmpty || f.languages.contains(c.language)) && !f.hiddenGroups.contains(groupKey(c));
+    (f.languages.isEmpty || c.language.isEmpty || f.languages.contains(c.language)) && (f.hiddenGroups.isEmpty || !f.hiddenGroups.contains(groupKey(c)));
 
 /// Whole chapter numbers absent between the first and last, as ranges: 1, 2, 5, 5.5, 9 →
 /// (3, 4), (6, 8). Half chapters fill nothing and need nothing.

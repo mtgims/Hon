@@ -8,6 +8,7 @@ import '../core/chapter_filter.dart';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/shelf.dart';
+import '../core/store.dart' show inSlices;
 import '../core/l10n.dart';
 import '../core/telemetry.dart';
 import 'best_versions.dart' show BetterSourcesScreen;
@@ -65,6 +66,23 @@ Set<String> _languages(Gallery g) => {
       for (final c in g.chapters) if (c.language.isNotEmpty) c.language.toLowerCase(),
     };
 
+// The options sheet is built again on every pick, and listing languages goes through every chapter
+// of every title: kept until the titles or the downloads change.
+(Object, List<String>)? _languageList;
+
+/// How often the options sheet's languages were listed.
+@visibleForTesting
+int languagesWorkedOut = 0;
+
+List<String> _languagesIn(ShelfCategory c, List<LibraryTitle> titles) {
+  final key = (app.shelf, app.shelf.generation, app.library, app.library.generation, c.id == Shelf.savedId);
+  if (_languageList case (final at, final list) when at == key) return list;
+  languagesWorkedOut++;
+  final list = {for (final t in titles) ..._languages(t.gallery)}.toList()..sort();
+  _languageList = (key, list);
+  return list;
+}
+
 // Counting a long series' unread chapters walks all of them, for every title of every category.
 final _unread = Expando<(Object, int?)>();
 
@@ -77,7 +95,7 @@ int? _unreadOf(LibraryTitle t) {
   final g = t.gallery, stamp = (app.history.versionOf(g.seriesKey), app.settings.chapterGeneration, t.item);
   if (_unread[g] case (final at, final n) when at == stamp) return n;
   unreadCounted++;
-  final n = unreadIn(t, finished: app.history.finishedKey, filter: app.settings.chapterFilterFor(t.key), anyRead: app.history.anyIn);
+  final n = unreadIn(t, finished: app.history.finishedIn(g.seriesKey), filter: app.settings.chapterFilterFor(t.key));
   _unread[g] = (stamp, n);
   return n;
 }
@@ -86,7 +104,7 @@ int? _unreadOf(LibraryTitle t) {
 /// for a category that sorts or filters by it.
 Object rowsKey(ShelfCategory c) {
   final byReading = c.sort == 'read' || c.sort == 'unread' || c.filter['unread'] == true;
-  return (c, app.shelf.generation, app.library.generation, byReading ? app.history.generation : null, app.settings.generation);
+  return (c, c.version, app.shelf.generation, app.library.generation, byReading ? app.history.generation : null, app.settings.generation);
 }
 
 /// [c]'s rows for the text filter [query], in its order.
@@ -199,13 +217,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   // The same card widget while nothing it shows changed, so Flutter skips it when typing in search.
+  // Kept by gallery: the rows' titles are made again whenever the rows are.
   final _cards = Expando<(Object, GalleryCard)>();
   GalleryCard _card(LibraryRow r, bool saved) {
-    final t = r.title, stamp = (app.settings.generation, app.library.generation, r.unread, saved, t.item);
-    if (_cards[t] case (final at, final card) when at == stamp) return card;
+    final t = r.title, stamp = (app.settings.generation, app.library.generation, r.unread, saved, t.item, t.key);
+    if (_cards[t.gallery] case (final at, final card) when at == stamp) return card;
     final card = GalleryCard(t.gallery,
         key: ValueKey(t.key), where: 'library', markKept: saved, item: t.item, unread: r.unread, selection: selection);
-    _cards[t] = (stamp, card);
+    _cards[t.gallery] = (stamp, card);
     return card;
   }
 
@@ -302,7 +321,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.library, app.shelf, app.settings, app.history, libraryTab]),
+        listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, libraryTab]),
         builder: (context, _) {
           final desk = isDesktop(context), saved = widget.saved;
           final tabs = libraryTabs(), c = saved ? app.shelf.saved : shownCategory();
@@ -416,11 +435,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
               peek: (step) => _peek(tabs[tabs.indexOf(c) + step]),
               child: GridLayout(
               layout: c.display,
-              child: app.library.scanning && rows.isEmpty
-                  ? withHeader(const Center(child: Spinner()))
-                  : rows.isEmpty
-                      ? withHeader(EmptyState(Icons.collections_bookmark_outlined, empty,
-                          action: filters > 0 ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters'))) : null))
+              child: rows.isEmpty
+                  ? ValueListenableBuilder(
+                      valueListenable: app.library.scanning,
+                      builder: (_, scanning, _) => scanning
+                          ? withHeader(const Center(child: Spinner()))
+                          : withHeader(EmptyState(Icons.collections_bookmark_outlined, empty,
+                              action: filters > 0 ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters'))) : null)))
                       : SelectionScope(
                           selection: selection,
                           actions: (b) {
@@ -465,6 +486,13 @@ void setAll(ShelfCategory c) {
 
 /// Filter, sort and display in one sheet, like Mihon. Changes apply right away.
 Future<void> showLibraryOptions(BuildContext context, ShelfCategory c) {
+  // Most unread and the Unread filter need every title's count, and Title and Source its title in
+  // lower case: worked out a little at a time while the sheet opens, not all in the frame that sorts
+  // (nor in the one that shows the sheet).
+  WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(inSlices(titlesFor(c), (t) {
+        _unreadOf(t);
+        lowTitle(t.gallery);
+      })));
   final w = _LibraryOptions(c);
   return isDesktop(context)
       ? showDialog<void>(
@@ -511,7 +539,7 @@ class _LibraryOptions extends StatelessWidget {
   Widget build(BuildContext context) => DefaultTabController(
         length: 3,
         child: ListenableBuilder(
-          listenable: Listenable.merge([app.shelf, app.settings]),
+          listenable: Listenable.merge([app.shelf, app.shelf.categorySettings, app.settings]),
           builder: (context, _) {
             final p = Palette(context);
             Widget mark(bool on) => SizedBox(width: 40, child: on ? Icon(Icons.check, color: p.s.primary) : null);
@@ -521,7 +549,7 @@ class _LibraryOptions extends StatelessWidget {
             final f = c.filter, saved = c.id == Shelf.savedId;
             final all = titlesFor(c);
             final sources = {for (final t in all) t.gallery.source}.toList()..sort();
-            final langs = {for (final t in all) ..._languages(t.gallery)}.toList()..sort();
+            final langs = _languagesIn(c, all);
             String sourceName(String s) => app.sources[s]?.name ?? (s == 'local' ? tr('Local') : s);
             final (key, yes, no) = saved ? ('library', tr('In the library'), tr('Not in the library')) : ('downloaded', tr('Downloaded'), tr('Not downloaded'));
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

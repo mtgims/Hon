@@ -757,7 +757,7 @@ class LibraryPage extends StatelessWidget {
   const LibraryPage({super.key});
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.shelf, app.settings]),
+        listenable: Listenable.merge([app.shelf, app.shelf.categorySettings, app.settings]),
         builder: (context, _) {
           final cats = app.shelf.categories;
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -806,7 +806,7 @@ class CategoryEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: app.shelf,
+        listenable: Listenable.merge([app.shelf, app.shelf.categorySettings]),
         builder: (context, _) {
           final cats = app.shelf.categories;
           String help(ShelfCategory c) {

@@ -125,7 +125,14 @@ class Library extends ChangeNotifier with Generation {
 
   Object? _holdingAt;
   var _holding = <String, LibraryItem>{};
-  bool scanning = false;
+  /// Apart from the items: a scan starting or ending changes nothing worked out from them.
+  final scanning = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    scanning.dispose();
+    super.dispose();
+  }
 
   Future<void>? _running;
 
@@ -160,8 +167,7 @@ class Library extends ChangeNotifier with Generation {
   }
 
   Future<void> _scanOnce(Set<String>? parts) async {
-    scanning = true;
-    notifyListeners();
+    scanning.value = true;
     final dir = root(), only = parts?.toList();
     final old = <String, LibraryItem>{
       for (final i in items) ...{
@@ -172,12 +178,11 @@ class Library extends ChangeNotifier with Generation {
     final known = {for (final MapEntry(:key, :value) in old.entries) if (value.stamp.isNotEmpty) key: value.stamp};
     List<LibraryItem> found;
     try {
-      found = await Isolate.run(() => scanTree(dir, known, only: only));
+      found = await _scanAway(dir, known, only);
     } catch (e) {
       // A scan that broke says nothing about the files: what was found last time stays.
       debugPrint('Library scan failed: $e');
-      scanning = false;
-      notifyListeners();
+      scanning.value = false;
       return;
     }
     // What didn't change stays the same object, so work cached per item (unread counts, covers)
@@ -185,6 +190,8 @@ class Library extends ChangeNotifier with Generation {
     LibraryItem keep(LibraryItem it) {
       if (it.unchanged) return old[it.path]!;
       if (!it.isSeries) return it;
+      // All new, so none can be kept, and they came sorted.
+      if (!it.chapters.any((c) => c.unchanged)) return it;
       final chapters = [for (final c in it.chapters) keep(c)];
       sortChapters(chapters, it.gallery);
       var added = it.added;
@@ -197,22 +204,25 @@ class Library extends ChangeNotifier with Generation {
       return LibraryItem(it.gallery, it.path, added, art: it.art, chapters: chapters, stamp: it.stamp);
     }
 
-    found = [
-      for (final i in found) keep(i),
-      if (only != null)
-        for (final i in items)
-          if (!only.any((x) => i.path == x || p.isWithin(x, i.path))) i,
-    ]..sort((a, b) => b.added.compareTo(a.added));
-    items = found;
+    final merged = Telemetry.time('scan.merge', () => [
+          for (final i in found) keep(i),
+          if (only != null)
+            for (final i in items)
+              if (!only.any((x) => i.path == x || p.isWithin(x, i.path))) i,
+        ]..sort((a, b) => b.added.compareTo(a.added)), () => {'items': found.length});
+    scanning.value = false;
+    // Nothing new: what's worked out from the items stays.
+    if (listEquals(merged, items)) return;
+    items = merged;
     byKey = {
-      for (final i in found) ...{
+      for (final i in merged) ...{
         for (final c in i.chapters) c.gallery.key: c,
         i.gallery.key: i,
       },
     };
-    scanning = false;
-    Telemetry.time('scan.notify', notifyListeners, () => {'items': found.length});
+    Telemetry.time('scan.notify', notifyListeners, () => {'items': merged.length});
   }
+
   /// In reading order, read in place.
   Future<List<LocalPage>> pages(LibraryItem it) async {
     if (it.isSeries) return const [];
@@ -409,6 +419,9 @@ class _Scan {
     for (final c in chapters) {
       if (c.added.isAfter(added)) added = c.added;
     }
+    // Here rather than on the UI isolate, unless some chapters are only stubs: those have no details
+    // to sort by yet.
+    if (!chapters.any((c) => c.unchanged)) sortChapters(chapters, g);
     final art = entries.whereType<File>().where((e) => isSeriesArt(e.path)).firstOrNull;
     return LibraryItem(g, d.path, added, art: art, chapters: chapters, stamp: '$infoStamp ${art?.path}');
   }
@@ -489,7 +502,10 @@ void sortChapters(List<LibraryItem> chapters, Gallery series) {
   });
 }
 
-// Top level, so the closure sent to the isolate can't capture the Library.
+// Top level, so the closures sent to the isolate can't capture the Library.
+Future<List<LibraryItem>> _scanAway(String root, Map<String, String> known, List<String>? only) =>
+    Isolate.run(() => scanTree(root, known, only: only));
+
 Future<T> _inIsolate<T>(T Function(String) f, String arg) => Isolate.run(() => f(arg));
 
 typedef ArchiveSummary = ({String? info, ZipPage? first});

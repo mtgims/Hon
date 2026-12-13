@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/shelf.dart';
 import 'package:hon/ui/chapters.dart';
 import 'package:hon/ui/library_screen.dart';
 
@@ -107,6 +110,13 @@ void main() {
         expect(h.lastReadIn(k), want.last[k], reason: 'last read in $k after $what');
         expect(h.anyIn(k), want.any.contains(k), reason: 'anything read in $k after $what');
       }
+      for (final g in s) {
+        final inSeries = h.finishedIn(g.seriesKey);
+        for (final c in g.chapters) {
+          expect(inSeries?.call(c.id, c.pages) ?? false, h.finishedKey(g.chapterOf(c).key, c.pages),
+              reason: 'chapter ${c.id} of ${g.id} finished after $what');
+        }
+      }
       step++;
     }
 
@@ -143,5 +153,43 @@ void main() {
     h.clear();
     await check('clearing History');
     expect(step, 16);
+  });
+
+  testWidgets('unread counts looked up within each series match looking up every chapter\'s key', (t) async {
+    await l.start(t);
+    final h = app.history;
+    Gallery series(String id, List<(String, double?, String)> chapters) => Gallery(
+        source: 'plain', id: id, title: id, kind: 'series',
+        chapters: [for (final (cid, n, lang) in chapters) Chapter(id: cid, title: '', number: n, pages: 4, language: lang)]);
+    final plain = series('plain', [for (var i = 1; i <= 6; i++) ('$i', i.toDouble(), '')]);
+    // Two uploads of chapter 2, listed out of order.
+    final twice = series('twice', [('a', 3, ''), ('b', 2, ''), ('c', 1, ''), ('d', 2, ''), ('e', null, '')]);
+    final langs = series('langs', [('1', 1, 'en'), ('2', 1, 'es'), ('3', 2, 'en'), ('4', 2, 'es')]);
+    // The reading recorded no page count: the chapter's own says when it's finished.
+    final counted = series('counted', [('1', 1, ''), ('2', 2, '')]);
+    final one = l.single('one', 'One'), other = l.single('other', 'Other');
+    for (final g in [plain, twice, langs, counted, one, other]) {
+      app.shelf.add(g);
+    }
+    h.record(plain.chapterOf(plain.chapters[0]), 3);
+    h.record(plain.chapterOf(plain.chapters[1]), 1);
+    h.markRead([plain.chapterOf(plain.chapters[4])]);
+    h.record(twice.chapterOf(twice.chapters[1]), 3);
+    h.record(twice.chapterOf(twice.chapters[4]), 3);
+    h.record(langs.chapterOf(langs.chapters[1]), 3);
+    h.record(langs.chapterOf(langs.chapters[2]), 3);
+    h.record(one, 3);
+    h.hide(twice.seriesKey);
+    app.settings.setChapterFilter(langs.key, app.settings.chapterFilterFor(langs.key).copyWith(languages: {'es'}));
+    final counted2 = Gallery.fromJson(jsonDecode(counted.chapterOf(counted.chapters[0]).encode()) as Map<String, dynamic>)..pages = 0;
+    h.record(counted2, 3);
+
+    for (final t in libraryTitles(app.shelf, app.library)) {
+      final g = t.gallery, f = app.settings.chapterFilterFor(t.key);
+      final byKey = unreadIn(t, filter: f, finished: (id, pages) => h.finishedKey(id.isEmpty ? g.key : '${g.seriesKey}#$id', pages));
+      expect(unreadIn(t, filter: f, finished: h.finishedIn(g.seriesKey)), byKey, reason: g.id);
+    }
+    expect([for (final t in libraryTitles(app.shelf, app.library)) unreadIn(t, filter: app.settings.chapterFilterFor(t.key), finished: h.finishedIn(t.gallery.seriesKey))],
+        [4, 3, 1, 1, 0, 1]);
   });
 }

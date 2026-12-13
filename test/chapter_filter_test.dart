@@ -22,6 +22,18 @@ class _Mixed extends ChapterSource {
 }
 
 void main() {
+  test('one copy of each chapter finds a repeat wherever it is in the list', () {
+    List<double?> shown(List<double?> numbers) => [
+          for (final c in pickChapters([for (final (i, n) in numbers.indexed) Chapter(id: '$i', title: '', number: n)],
+              const ChapterFilter(onePerNumber: true), (c) => c, isRead: (_) => false, isSaved: (_) => false))
+            c.number
+        ];
+    expect(shown([3, 2, null, 1]), [3, 2, null, 1]);
+    expect(shown([1, 2, 3, 2]), [1, 3, 2]);
+    expect(shown([5, 4, 4, 3]), [5, 4, 3]);
+    expect(shown([2, 1, 3, 1]), [2, 3, 1]);
+  });
+
   testWidgets('a series shows one copy of each chapter by default, and all of them once turned off', (t) async {
     await start(t);
     List<Chapter> shown() => pickChapters(_Mixed.series.chapters, app.settings.chapterFilterFor(_Mixed.series.key), (c) => c,

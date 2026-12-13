@@ -233,12 +233,12 @@ void main() {
       s.add(x);
       s.add(series('2'));
       s.add(single('3'));
-      final read = {'site:1#a', 'site:3'};
-      bool finished(String key, int pages) => read.contains(key);
+      final read = {'site:1': {'a'}, 'site:3': {''}};
+      bool Function(String, int)? finished(String series) => switch (read[series]) { final ids? => (id, _) => ids.contains(id), null => null };
       final l = {for (final t in libraryTitles(s, Library(() => dir.path))) t.key: t};
-      expect(unreadIn(l['site:1']!, finished: finished, filter: const ChapterFilter()), 2);
-      expect(unreadIn(l['site:2']!, finished: finished, filter: const ChapterFilter()), isNull);
-      expect(unreadIn(l['site:3']!, finished: finished, filter: const ChapterFilter()), 0);
+      expect(unreadIn(l['site:1']!, finished: finished('site:1'), filter: const ChapterFilter()), 2);
+      expect(unreadIn(l['site:2']!, finished: finished('site:2'), filter: const ChapterFilter()), isNull);
+      expect(unreadIn(l['site:3']!, finished: finished('site:3'), filter: const ChapterFilter()), 0);
     });
   });
 

@@ -46,6 +46,9 @@ class ShelfCategory {
   /// Check its series for new chapters, and download them with [autoDownload].
   bool check, autoDownload;
 
+  /// Moves when [Shelf.changed] is told this category's own settings changed.
+  int version = 0;
+
   ShelfCategory(this.id, String name,
       {this.sort = 'added', this.display = '', Map<String, Object?>? filter, List<ShelfImport>? imports, this.check = true, this.autoDownload = false})
       : _name = name,
@@ -603,7 +606,21 @@ class Shelf extends ChangeNotifier with Generation {
   }
 
   /// Saves sort, display and filter after they were changed in place.
-  void changed(ShelfCategory c) => _save();
+  /// For a category's own settings (sort, filter, layout, checks, imports). Tells [categorySettings]
+  /// only: nothing worked out from the titles, nor the other categories' rows, changes.
+  void changed(ShelfCategory c) {
+    c.version++;
+    file?.schedule(_encoded);
+    categorySettings.notify();
+  }
+
+  final categorySettings = _Notice();
+
+  @override
+  void dispose() {
+    categorySettings.dispose();
+    super.dispose();
+  }
 
   /// Adds [s]'s favorites (one [folder], or all) to category [into], page by page. Titles already
   /// in the library join the category; nothing is removed. With [untilKnown] it stops at the first
@@ -688,17 +705,18 @@ List<LibraryItem> notInLibrary(Shelf shelf, Library disk) =>
 int libraryCount(Shelf shelf) => shelf.entries.length;
 
 /// Unread chapters among those [filter] shows; null when the chapters aren't known. A title
-/// without chapters counts as one. [finished] takes a key and the page count (see
-/// [History.finishedKey]).
-/// [anyRead] says whether a series has anything read at all, to skip looking up each chapter.
-int? unreadIn(LibraryTitle t,
-    {required bool Function(String key, int pages) finished, required ChapterFilter filter, bool Function(String seriesKey)? anyRead}) {
+/// without chapters counts as one. [finished] takes a chapter id ('' for a title without chapters)
+/// and its page count, and is null when nothing of the series was read (see [History.finishedIn]).
+int? unreadIn(LibraryTitle t, {required bool Function(String chapter, int pages)? finished, required ChapterFilter filter}) {
   final g = t.gallery;
-  if (!g.isSeries) return finished(g.key, g.pages) ? 0 : 1;
+  if (!g.isSeries) return finished != null && finished('', g.pages) ? 0 : 1;
   final listed = g.chapters.isNotEmpty ? g.chapters : [for (final c in t.item?.chapters ?? const <LibraryItem>[]) c.gallery.asChapter];
   if (listed.isEmpty) return null;
   final saved = {for (final c in t.item?.chapters ?? const <LibraryItem>[]) c.gallery.chapter};
-  final none = anyRead != null && !anyRead(g.seriesKey);
-  bool read(Chapter c) => !none && finished('${g.seriesKey}#${c.id}', c.pages);
+  bool read(Chapter c) => finished != null && finished(c.id, c.pages);
   return pickChapters(listed, filter, (c) => c, isRead: read, isSaved: (c) => saved.contains(c.id)).where((c) => !read(c)).length;
+}
+
+class _Notice extends ChangeNotifier {
+  void notify() => notifyListeners();
 }

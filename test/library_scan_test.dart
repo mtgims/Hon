@@ -87,6 +87,44 @@ void main() {
     expect(lib.items.firstWhere((i) => i.gallery.id == 'a'), same(after));
   });
 
+  test('chapters come in reading order, from a first scan and after a download adds one', () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    // Folder names (the ids) sort the other way from the chapter numbers.
+    final g = Gallery(source: 'plain', id: 's', title: 'Series', kind: 'series', chapters: [
+      for (final (id, n) in [('d', 1.0), ('c', 2.0), ('b', 3.0), ('a', 4.0)]) Chapter(id: id, title: '', number: n, pages: 1),
+    ]);
+    final home = await saveSeries(d.path, g);
+    final lib = Library(() => d.path);
+    await lib.scan();
+    expect(lib.items.single.chapters.map((c) => c.gallery.chapter), ['d', 'c', 'b']);
+
+    await saveChapter(home, g, g.chapters[3]);
+    await lib.scan();
+    expect(lib.items.single.chapters.map((c) => c.gallery.chapter), ['d', 'c', 'b', 'a']);
+  });
+
+  test('a scan that finds nothing new tells no one', () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    final a = l.series('a', 'Alpha', chapters: 3);
+    final home = await saveSeries(d.path, a, chapters: 2);
+    final lib = Library(() => d.path);
+    var told = 0;
+    lib.addListener(() => told++);
+    await lib.scan();
+    expect(told, 1);
+    final at = lib.generation;
+
+    await lib.scan();
+    expect((told, lib.generation), (1, at), reason: 'nothing changed on disk');
+    expect(lib.scanning.value, isFalse);
+
+    await saveChapter(home, a, a.chapters[2]);
+    await lib.scan();
+    expect(told, 2);
+  });
+
   test('the series holding a chapter is found, and follows scans and deletes', () async {
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.delete(recursive: true));

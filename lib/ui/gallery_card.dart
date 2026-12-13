@@ -404,9 +404,7 @@ class _GalleryCardState extends State<GalleryCard> {
     final badges = <Widget>[
       if (unread) _badge('${widget.unread}', color: p.s.primary, ink: p.s.onPrimary),
       if (s.b('grid.badgeLibrary') && (widget.markKept ?? widget.where != 'library'))
-        ListenableBuilder(
-            listenable: app.shelf,
-            builder: (_, _) => app.shelf.contains(g) ? _badge('', icon: Icons.bookmark) : const SizedBox.shrink()),
+        _InLibrary(g, child: _badge('', icon: Icons.bookmark)),
       if (s.b('grid.badgeSaved') && saved) _badge('', icon: Icons.download_done),
       // One chapter count: what's left to read, else the total.
       if (s.b('grid.badgePages') && g.isSeries && !unread && !done) _badge(_chapterCount(g))
@@ -532,6 +530,46 @@ class _GalleryCardState extends State<GalleryCard> {
 }
 
 double captionHeight(BuildContext c) => app.settings.i('grid.titleLines') * MediaQuery.textScalerOf(c).scale(12) / 12 * 16.5 + 14;
+
+/// [child] while [g] is in the library. Rebuilt only when that flips: the shelf changes for
+/// many other reasons, and every card on screen has one of these.
+class _InLibrary extends StatefulWidget {
+  final Gallery g;
+  final Widget child;
+  const _InLibrary(this.g, {required this.child});
+  @override
+  State<_InLibrary> createState() => _InLibraryState();
+}
+
+class _InLibraryState extends State<_InLibrary> {
+  final _shelf = app.shelf;
+  late bool _in = _shelf.contains(widget.g);
+
+  @override
+  void initState() {
+    super.initState();
+    _shelf.addListener(_check);
+  }
+
+  @override
+  void didUpdateWidget(_InLibrary old) {
+    super.didUpdateWidget(old);
+    _in = _shelf.contains(widget.g);
+  }
+
+  @override
+  void dispose() {
+    _shelf.removeListener(_check);
+    super.dispose();
+  }
+
+  void _check() {
+    if (_shelf.contains(widget.g) != _in) setState(() => _in = !_in);
+  }
+
+  @override
+  Widget build(BuildContext context) => _in ? widget.child : const SizedBox.shrink();
+}
 
 /// Shared by every listing; follows the grid settings.
 class GalleryGrid extends StatefulWidget {

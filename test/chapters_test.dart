@@ -36,6 +36,9 @@ void main() {
     }
     expect(w.elapsedMilliseconds, lessThan(1500), reason: 'a hundred rebuilds of a 12,000-chapter page');
 
+    // A download of something else showing up.
+    final other = Directory('${app.library.root()}/Other')..createSync(recursive: true);
+    File('${other.path}/001.png').writeAsBytesSync([0x89, 0x50, 0x4E, 0x47]);
     await app.library.scan();
     final again = chaptersOf(s);
     expect(again, isNot(same(first)), reason: 'the library changed');

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/query.dart' show titlesLowered;
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/sources/source.dart';
@@ -80,6 +81,89 @@ class _Grown extends Source {
 }
 
 void main() {
+  testWidgets('a category\'s new sort works out only its own rows again, shows at once and keeps the cards', (t) async {
+    await start(t);
+    fill();
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    List<GalleryCard> cards() => t.widgetList<GalleryCard>(find.byType(GalleryCard)).toList();
+    final before = {for (final c in cards()) c.gallery.title: c};
+    expect(before.keys, ['Gamma', 'Beta', 'Alpha']);
+    final others = [rowsKey(reading), rowsKey(done)];
+
+    final all = app.shelf.all..sort = 'title';
+    app.shelf.changed(all);
+    await t.pump();
+    expect([for (final c in cards()) c.gallery.title], ['Alpha', 'Beta', 'Gamma']);
+    expect([rowsKey(reading), rowsKey(done)], others, reason: 'other categories\' rows would be worked out again');
+    for (final c in cards()) {
+      expect(c, same(before[c.gallery.title]), reason: '${c.gallery.title}\'s card was made again');
+    }
+  });
+
+  testWidgets('Most unread picked from the options sheet counts nothing in the frame that sorts', (t) async {
+    await start(t);
+    for (var i = 0; i < 60; i++) {
+      app.shelf.add(series('s$i', 'Title $i', chapters: 30));
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Filter, sort and display'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Sort'));
+    await t.pumpAndSettle();
+    final counted = unreadCounted, lowered = titlesLowered, languages = languagesWorkedOut;
+    await t.tap(find.text('Most unread'));
+    await t.pump();
+    expect(unreadCounted, counted, reason: 'every title counted when the sort changed');
+    expect(app.shelf.all.sort, 'unread');
+    await t.tap(find.text('Title'));
+    await t.pump();
+    expect(titlesLowered, lowered, reason: 'every title lowered when sorting by title');
+    expect(app.shelf.all.sort, 'title');
+    expect(languagesWorkedOut, languages, reason: 'the sheet went through every chapter\'s language again');
+  });
+
+  testWidgets('the Language filter lists a language as soon as a title\'s chapters bring it', (t) async {
+    await start(t);
+    Gallery inLanguage(String id, String lang) => Gallery(source: 'plain', id: id, title: id, kind: 'series',
+        chapters: [Chapter(id: '1', title: '', number: 1, pages: 4, language: lang)]);
+    final a = inLanguage('a', 'en');
+    app.shelf.add(a);
+    app.shelf.add(inLanguage('b', 'en'));
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Filter, sort and display'));
+    await t.pumpAndSettle();
+    expect(find.text('es'), findsNothing);
+    app.shelf[a.seriesKey]!.gallery.chapters.add(const Chapter(id: '2', title: '', number: 2, pages: 4, language: 'es'));
+    app.shelf.markSeen();
+    await t.pumpAndSettle();
+    expect(find.text('es'), findsOneWidget);
+    expect(find.text('en'), findsOneWidget);
+  });
+
+  testWidgets('the "in your library" mark redraws only when the title comes or goes', (t) async {
+    await start(t);
+    final g = single('9', 'Nine');
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Center(child: SizedBox(width: 160, height: 260, child: GalleryCard(g))))));
+    await t.pumpAndSettle();
+    expect(find.byIcon(Icons.bookmark), findsNothing);
+    var built = 0;
+    debugOnRebuildDirtyWidget = (_, _) => built++;
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    app.shelf.markSeen();
+    app.shelf.changed(app.shelf.all);
+    await t.pump();
+    expect(built, 0, reason: 'shelf changes that aren\'t this title redrew the card');
+    app.shelf.add(g);
+    await t.pump();
+    expect(find.byIcon(Icons.bookmark), findsOneWidget);
+    app.shelf.remove(g.seriesKey);
+    await t.pump();
+    expect(find.byIcon(Icons.bookmark), findsNothing);
+  });
+
   for (final style in ['ios', 'material']) {
     testWidgets('scrolled down, the library shows its search and filter once ($style)', (t) async {
       await start(t, style: style);

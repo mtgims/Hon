@@ -47,23 +47,32 @@ class HistoryEntry {
   String? _full, _slim;
 }
 
-/// A series' reading: how many of its chapters History has, and the one read last.
+/// A series' reading: its chapters History has, by chapter id, and the one read last.
 class _Reading {
-  int count = 0;
+  final chapters = <String, HistoryEntry>{};
   HistoryEntry? last;
 
   void add(HistoryEntry e) {
-    count++;
+    chapters[e.gallery.chapter] = e;
     if (e.shown && (last == null || e.at.isAfter(last!.at))) last = e;
   }
 
   /// [old] became [e]. False when that can't be told without counting again.
   bool replace(HistoryEntry old, HistoryEntry e) {
+    chapters[e.gallery.chapter] = e;
     if (e.shown && (last == null || !e.at.isBefore(last!.at))) {
       last = e;
       return true;
     }
     return !identical(last, old);
+  }
+
+  /// [last] again from the chapters, after one of them changed where it is or went.
+  void recount() {
+    last = null;
+    for (final e in chapters.values) {
+      if (e.shown && (last == null || e.at.isAfter(last!.at))) last = e;
+    }
   }
 }
 
@@ -74,8 +83,10 @@ class History extends ChangeNotifier with Generation {
   Map<String, HistoryEntry> entries = {};
 
   Future<void> load() async {
-    entries = await file.readAs(_parse) ?? {};
-    _bySeries = null;
+    final read = await file.readAs(_parseWithSeries);
+    entries = read?.$1 ?? {};
+    _bySeries = read?.$2;
+    _edited.clear();
   }
 
   /// Whether anything of the series was read: most of a big library wasn't, and its unread
@@ -85,16 +96,34 @@ class History extends ChangeNotifier with Generation {
   /// When something of the series was last read (not marked or hidden); null if never.
   DateTime? lastReadIn(String seriesKey) => _series[seriesKey]?.last?.at;
 
-  // Per series, kept up to date as pages are read; anything rarer (marking, hiding, removing the
-  // last one read) drops it, and the next question counts again.
+  // Per series, kept up to date by every change; a change to one series counts only that one again.
   Map<String, _Reading>? _bySeries;
-  Map<String, _Reading> get _series => _bySeries ??= Telemetry.time<Map<String, _Reading>>('history.bySeries', () {
-        final m = <String, _Reading>{};
-        for (final e in entries.values) {
-          (m[e.gallery.seriesKey] ??= _Reading()).add(e);
-        }
-        return m;
-      }, () => {'entries': entries.length});
+  Map<String, _Reading> get _series {
+    final m = _bySeries ??= Telemetry.time<Map<String, _Reading>>('history.bySeries', () => _summary(entries), () => {'entries': entries.length});
+    for (final k in _edited) {
+      m[k]?.recount();
+    }
+    _edited.clear();
+    return m;
+  }
+
+  // Series with entries changed where they are (marked, hidden), counted again once when next asked:
+  // marking a long series read changes every chapter.
+  final _edited = <String>{};
+
+  static Map<String, _Reading> _summary(Map<String, HistoryEntry> entries) {
+    final m = <String, _Reading>{};
+    for (final e in entries.values) {
+      (m[e.gallery.seriesKey] ??= _Reading()).add(e);
+    }
+    return m;
+  }
+
+  // The summary is made where the file is read: for a long history it takes tens of ms.
+  static (Map<String, HistoryEntry>, Map<String, _Reading>) _parseWithSeries(Object? j) {
+    final entries = _parse(j);
+    return (entries, _summary(entries));
+  }
 
   static Map<String, HistoryEntry> _parse(Object? j) {
     final entries = <String, HistoryEntry>{};
@@ -244,7 +273,7 @@ class History extends ChangeNotifier with Generation {
     if (old == null) {
       if (_bySeries case final m?) (m[e.gallery.seriesKey] ??= _Reading()).add(e);
     } else if (r != null && !r.replace(old, e)) {
-      _bySeries = null;
+      r.recount();
     }
   }
 
@@ -253,10 +282,11 @@ class History extends ChangeNotifier with Generation {
     if (e == null) return null;
     _touch(e);
     if (_bySeries?[e.gallery.seriesKey] case final r?) {
-      if (--r.count == 0) {
+      r.chapters.remove(e.gallery.chapter);
+      if (r.chapters.isEmpty) {
         _bySeries!.remove(e.gallery.seriesKey);
       } else if (identical(r.last, e)) {
-        _bySeries = null;
+        r.recount();
       }
     }
     return e;
@@ -265,15 +295,23 @@ class History extends ChangeNotifier with Generation {
   /// For changes made to an entry where it is.
   void _changed(HistoryEntry? e) {
     _touch(e);
-    _bySeries = null;
+    if (e != null && _bySeries != null) _edited.add(e.gallery.seriesKey);
   }
 
   /// Read to the last page, or marked read.
   bool finished(Gallery g) => finishedKey(g.key, g.pages);
 
   /// [pages] is used when the reading didn't record a page count.
-  bool finishedKey(String key, int pages) {
-    final h = entries[key];
+  bool finishedKey(String key, int pages) => _finished(entries[key], pages);
+
+  /// [finishedKey] for the series' chapters by id ('' for a title without chapters); null when
+  /// nothing of it was read. Looking chapters up within their series spares a key per chapter.
+  bool Function(String chapter, int pages)? finishedIn(String seriesKey) {
+    final r = _series[seriesKey];
+    return r == null ? null : (chapter, pages) => _finished(r.chapters[chapter], pages);
+  }
+
+  static bool _finished(HistoryEntry? h, int pages) {
     if (h == null) return false;
     final n = h.gallery.pages > 0 ? h.gallery.pages : pages;
     return h.marked || (n > 0 && h.page >= n - 1);
@@ -354,6 +392,7 @@ class History extends ChangeNotifier with Generation {
   void clear() {
     entries.clear();
     _bySeries = null;
+    _edited.clear();
     _epoch++;
     _save();
   }

@@ -100,9 +100,13 @@ List<String> _terms(String query) =>
 final _lowTitles = Expando<(String, String, String, String)>();
 final _lowTags = Expando<(List<Tag>, int, List<String>)>();
 
+/// How often a title was lowered, for tests.
+int titlesLowered = 0;
+
 (String, String, String, String) _low(Gallery g) {
   final low = _lowTitles[g];
   if (low != null && identical(low.$1, g.title) && identical(low.$2, g.titleAlt)) return low;
+  titlesLowered++;
   return _lowTitles[g] = (g.title, g.titleAlt, g.title.toLowerCase(), g.titleAlt.toLowerCase());
 }
 
