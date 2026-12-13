@@ -635,6 +635,11 @@ void main() {
       await settle(a);
       expect(a.downloads.tasks.map((t) => t.status).toSet(), {DlStatus.done});
       expect(shown.last, isNull);
+      otherWork.value = 'Checking 1 of 2';
+      addTearDown(() => otherWork.value = null);
+      expect(shown.last, 'Checking 1 of 2', reason: 'a checkup keeps Hon running too');
+      otherWork.value = null;
+      expect(shown.last, isNull);
     });
 
     testWidgets('pages the reader asked for are not fetched once it closes', (t) async {

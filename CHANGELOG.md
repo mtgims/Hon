@@ -57,6 +57,7 @@ and the files it exports and imports (settings, rules, backups).
 - Checking for new chapters asks a site that offers it for its list of updated titles first, and then only for the series it lists, instead of every series: much faster with big libraries, and kinder to the sites.
 - A series with a very long chapter list opens with its newest chapters right away, and the rest arrive while you look.
 - Extensions › Check shows whether a site's list of updated titles works.
+- Extensions › Check checks four extensions at a time (never two that share a site's servers), stops checking a site once it doesn't answer or asks for a browser check, and on Android goes on with the screen off.
 
 ### Fixed
 
@@ -92,6 +93,7 @@ and the files it exports and imports (settings, rules, backups).
 - CI checks every push to `main` and every pull request on Linux: the analyzer, the whole test suite with the UI audit, the packages' tests and a credential scan. Workflow actions are pinned by commit, and Dependabot proposes their updates.
 - Extension protocol additions, all optional: `updates({ since }, cursor)`, `moreChapters` with `chapters({ id, cursor })`, `manifest.requires`, typed arrays (`Uint8Array`, `ArrayBuffer`) between scripts and the host with the `'uint8array'` output, and themes (`themes/<id>.js` with `<id>.sites.json` in a repo; `repo build` writes both forms). Unknown capability names are now ignored instead of refused. See docs/EXTENSIONS.md.
 - All extensions share one network engine (Cronet on Android) on its own isolate instead of starting one each.
+- Automated checkups (`checkup-request.json`): optional `jobs` and `quick`, and `checkup-partial.json`/`.txt` written after each extension so a run cut off keeps what it checked.
 - `extensions.json` records each extension's and theme's repo keys (`keys`); older Hon ignores them. Extensions installed before take their repo's pinned keys on start while that repo is still added. `RepoClient.fetch` reports which key signed the index (`Repo.signer`).
 
 ## [1.3.0] - 2026-12-11

@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app.dart';
+import '../core/background.dart';
 import '../core/l10n.dart';
 import '../extensions/checkup.dart';
 import '../extensions/extension_source.dart';
@@ -34,8 +35,9 @@ String platformName() {
   return '${Platform.operatingSystem} ${v.length > 60 ? v.substring(0, 60) : v}';
 }
 
-/// Checks [sources] one after another. Kept apart from the screen so a run asked for from a
-/// file (see [runCheckupRequest]) works the same.
+/// Checks [sources], [jobs] side by side, keeping Hon running with the screen off meanwhile
+/// ([otherWork]). Kept apart from the screen so a run asked for from a file (see
+/// [runCheckupRequest]) works the same.
 class CheckupRun extends ChangeNotifier {
   final List<ExtensionSource> sources;
   final results = <String, Checkup>{};
@@ -44,7 +46,13 @@ class CheckupRun extends ChangeNotifier {
   /// (told the seed that picks its sampled chapters).
   final Future<Uint8List> Function(ExtensionSource s, Uri u)? fetch;
   final Future<void> Function(ExtensionSource s, int seed)? before;
-  CheckupRun(this.sources, {this.fetch, this.before});
+  /// After each source's checkup, as a run can be stopped or cut off before the end.
+  final Future<void> Function()? after;
+  /// One for times that compare with another run's: checkups side by side slow each other.
+  final int jobs;
+  /// [checkSource]'s quick checkup.
+  final bool quick;
+  CheckupRun(this.sources, {this.fetch, this.before, this.after, this.jobs = 4, this.quick = false});
 
   Future<void> start({Iterable<String>? only}) async {
     if (running) return;
@@ -55,19 +63,64 @@ class CheckupRun extends ChangeNotifier {
       results.remove(s.id);
     }
     _changed();
-    for (final s in list) {
-      if (_stop) break;
-      final seed = Random().nextInt(1 << 31);
-      await before?.call(s, seed);
-      final f = fetch;
-      await checkSource(s, fetch: (u) => f == null ? appFetch(s, u) : f(s, u), seed: seed, cancelled: () => _stop, onChange: (c) {
-        results[s.id] = c;
-        _changed();
-      });
+    try {
+      await _check(list);
+    } finally {
+      running = false;
+      if (otherWork.value == _notice) otherWork.value = null;
+      _changed();
     }
-    running = false;
-    _changed();
   }
+
+  String? _notice;
+
+  /// Each worker takes the next source that shares no host with one being checked: sites on the
+  /// same servers (a shared image host) never get two checkups at once.
+  Future<void> _check(List<ExtensionSource> list) async {
+    final left = [...list], busy = <Set<String>>[];
+    final hosts = {for (final s in list) s: _hostsOf(s)};
+    var freed = Completer<void>(), started = 0;
+    Future<void> afterAll = Future.value();
+    Future<void> worker() async {
+      while (!_stop && left.isNotEmpty) {
+        final i = left.indexWhere((s) => !busy.any((b) => _share(b, hosts[s]!)));
+        if (i < 0) {
+          await freed.future;
+          continue;
+        }
+        final s = left.removeAt(i), mine = hosts[s]!;
+        busy.add(mine);
+        otherWork.value = _notice = tr('Checking {at} of {n}', {'at': ++started, 'n': list.length});
+        try {
+          final seed = Random().nextInt(1 << 31);
+          await before?.call(s, seed);
+          final f = fetch;
+          await checkSource(s, fetch: (u) => f == null ? appFetch(s, u) : f(s, u), seed: seed, quick: quick, cancelled: () => _stop, onChange: (c) {
+            results[s.id] = c;
+            _changed();
+          });
+          // One at a time: they write the same report.
+          await (afterAll = afterAll.then((_) => after?.call()));
+        } finally {
+          busy.remove(mine);
+          final f = freed;
+          freed = Completer();
+          f.complete();
+        }
+      }
+    }
+
+    await Future.wait([for (var w = 0; w < jobs.clamp(1, max(1, list.length)); w++) worker()]);
+  }
+
+  static Set<String> _hostsOf(ExtensionSource s) => {
+        for (final key in const ['hosts', 'fetchHosts'])
+          if (s.ext.manifest[key] case final List l)
+            for (final h in l)
+              if ('$h'.replaceFirst('*.', '') case final x when x.contains('.') && !x.endsWith('.')) x,
+      };
+
+  static bool _share(Set<String> a, Set<String> b) => a.any((x) => b.any((y) => x == y || x.endsWith('.$y') || y.endsWith('.$x')));
 
   /// The screen may close while a step still waits on the site.
   void _changed() {
@@ -280,7 +333,9 @@ Future<void> _runRequest(Directory dir, File req) async {
     }
   }
   try {
-    await _runFiles(dir, files, problems, rec);
+    // A recording proxy tells one extension's answers from another's by when they came: one at a time.
+    final jobs = rec != null ? 1 : (body is Map && body['jobs'] is int ? body['jobs'] as int : 4);
+    await _runFiles(dir, files, problems, rec, jobs: jobs, quick: body is Map && body['quick'] == true);
   } finally {
     ext
       ..trustedCertificates = null
@@ -291,7 +346,8 @@ Future<void> _runRequest(Directory dir, File req) async {
   }
 }
 
-Future<void> _runFiles(Directory dir, List<String> files, List<String> problems, _Recording? rec) async {
+Future<void> _runFiles(Directory dir, List<String> files, List<String> problems, _Recording? rec,
+    {required int jobs, required bool quick}) async {
   final trials = <ExtensionSource>[];
   for (final f in files) {
     try {
@@ -300,14 +356,28 @@ Future<void> _runFiles(Directory dir, List<String> files, List<String> problems,
       problems.add('$f: $e');
     }
   }
-  final run = CheckupRun(files.isEmpty ? [for (final s in app.sources.values) if (s is ExtensionSource) s] : trials,
-      fetch: rec?.fetch, before: rec == null ? null : (s, seed) => rec.tell('start', {'id': s.id, 'version': '${s.ext.manifest['version'] ?? ''}', 'seed': seed}));
-  try {
-    await run.start();
+  late final CheckupRun run;
+  // The report so far goes beside the request after each extension, under another name: a run
+  // cut off still leaves what it checked, and the finished report's name says it is done.
+  Future<void> write(String name) async {
     final json = await run.json()..['problems'] = problems;
     if (rec != null) json['recordedThrough'] = rec.proxy;
-    await File('${dir.path}/checkup-report.json').writeAsString(const JsonEncoder.withIndent(' ').convert(json));
-    await File('${dir.path}/checkup-report.txt').writeAsString([await run.text(), ...problems].join('\n'));
+    await File('${dir.path}/$name.json').writeAsString(const JsonEncoder.withIndent(' ').convert(json));
+    await File('${dir.path}/$name.txt').writeAsString([await run.text(), ...problems].join('\n'));
+  }
+
+  run = CheckupRun(files.isEmpty ? [for (final s in app.sources.values) if (s is ExtensionSource) s] : trials,
+      jobs: jobs,
+      quick: quick,
+      fetch: rec?.fetch,
+      before: rec == null ? null : (s, seed) => rec.tell('start', {'id': s.id, 'version': '${s.ext.manifest['version'] ?? ''}', 'seed': seed}),
+      after: () => write('checkup-partial'));
+  try {
+    await run.start();
+    await write('checkup-report');
+    for (final f in [File('${dir.path}/checkup-partial.json'), File('${dir.path}/checkup-partial.txt')]) {
+      if (await f.exists()) await f.delete();
+    }
   } finally {
     for (final t in trials) {
       await app.extensions.endTrial(t);

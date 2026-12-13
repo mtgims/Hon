@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:extension_engine/extension_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/background.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/extensions/checkup.dart';
 import 'package:hon/extensions/extension_source.dart';
@@ -49,10 +50,10 @@ Future<void> serve(HttpRequest r) async {
 // [lost]: other titles' chapters point at images that are gone ('gone'), or the extension says
 // so itself ('explained'). [firstLost]: the first title's first chapter is lost, and the extension
 // says so ('one') or every chapter of it is ('all').
-String code({String firstLost = '', bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false, String lost = '', bool noCover = false}) => '''
+String code({String? at, String hosts = "'127.0.0.1'", String firstLost = '', bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false, String lost = '', bool noCover = false}) => '''
 var extension = {
   manifest: {
-    id: 'test.series', name: 'Series', version: '2.1.0', api: 1, fetchHosts: ['127.0.0.1'],
+    id: 'test.series', name: 'Series', version: '2.1.0', api: 1, fetchHosts: [$hosts],
     links: [{ match: '^https://series\\\\.test/t/(\\\\d+)', id: '\$1' }],
     feeds: [{ key: 'hot', label: 'Hot' }],
     capabilities: ['suggest'],
@@ -61,7 +62,7 @@ var extension = {
   },
   async search(query, cursor) {
     if ($login) throw host.error('login', 'Sign in first');
-    var j = await (await host.fetch('$base$path', { query: { page: cursor || 1, q: query.text } })).json();
+    var j = await (await host.fetch('${at ?? base}$path', { query: { page: cursor || 1, q: query.text } })).json();
     return { items: j.items.map(function (i) {
       return { id: i.id, title: i.title, kind: 'series', thumb: '$base/img?c=' + i.id };
     }), next: j.more ? (cursor || 1) + 1 : null };
@@ -193,6 +194,27 @@ void main() {
     expect(c.status, CheckStatus.blocked);
   });
 
+  test("a site that doesn't answer is tried once, not again at every step", () async {
+    final gone = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final at = 'http://127.0.0.1:${gone.port}';
+    await gone.close(force: true);
+    final c = await checkSource(await source(code(at: at)), fetch: pictures);
+    expect(statuses(c), {
+      'Listing': 'fail', 'Feeds': 'skipped', 'Covers': 'skipped', 'Search': 'skipped', 'Title page': 'skipped', 'Link': 'skipped',
+      'Pages': 'skipped', 'Chapters': 'skipped', 'Suggestions': 'skipped', 'Updated titles': 'skipped', 'Filters': 'skipped',
+      'Self-tests': 'skipped',
+    });
+    expect(c.steps.firstWhere((x) => x.name == 'Filters').detail, 'the site did not answer');
+    expect(c.status, CheckStatus.fail);
+  });
+
+  test('a browser check stops the checkup there: every later step would only meet it again', () async {
+    final c = await checkSource(await source(code(path: '/blocked')), fetch: pictures);
+    expect(statuses(c)['Feeds'], 'skipped');
+    expect(statuses(c)['Self-tests'], 'skipped');
+    expect(c.steps.firstWhere((x) => x.name == 'Filters').detail, 'blocked by the browser check');
+  });
+
   test('a site that needs an account is blocked too, and says so', () async {
     final c = await checkSource(await source(code(login: true)), fetch: pictures);
     expect(c.status, CheckStatus.blocked);
@@ -275,6 +297,43 @@ var extension = {
     await t.pump(const Duration(minutes: 3));
   });
 
+  test('a run keeps Hon running while it checks and hears after each extension, so a cut-off run keeps its report', () async {
+    final a = await source(code()), b = await source(code().replaceFirst("id: 'test.series'", "id: 'test.other'"));
+    final seen = <String?>[];
+    late final CheckupRun run;
+    run = CheckupRun([a, b], fetch: (s, u) => pictures(u), after: () async => seen.add('${run.results.length} ${otherWork.value}'));
+    await run.start();
+    expect(seen, ['1 Checking 1 of 2', '2 Checking 2 of 2']);
+    expect(otherWork.value, isNull);
+  });
+
+  test('checks side by side, but never two extensions that share a host', () async {
+    Future<ExtensionSource> on(String id, String hosts) async => source(code(hosts: hosts).replaceFirst("id: 'test.series'", "id: '$id'"));
+    Future<List<String>> order(List<ExtensionSource> list) async {
+      final seen = <String>[], ended = <String>{};
+      final run = CheckupRun(list, jobs: 2, fetch: (s, u) => pictures(u), before: (s, _) async => seen.add('+${s.id}'));
+      run.addListener(() {
+        for (final c in run.results.values) {
+          if (c.done && ended.add(c.source)) seen.add('-${c.source}');
+        }
+      });
+      await run.start();
+      return seen;
+    }
+
+    final apart = await order([await on('test.a', "'a.test'"), await on('test.b', "'b.test'")]);
+    expect(apart.indexOf('+test.b'), lessThan(apart.indexOf('-test.a')), reason: '$apart');
+    final shared = await order([await on('test.a', "'a.test', 'cdn.shared.test'"), await on('test.b', "'b.test', 'shared.test'")]);
+    expect(shared, ['+test.a', '-test.a', '+test.b', '-test.b']);
+  });
+
+  test('a quick checkup skips the sampled chapters and tries one feed and one filter', () async {
+    final c = await checkSource(await source(code()), fetch: pictures, quick: true);
+    expect(statuses(c)['Chapters'], 'skipped');
+    expect(statuses(c)['Pages'], 'pass');
+    expect(c.steps.firstWhere((x) => x.name == 'Filters').detail, '1 tried');
+  });
+
   test('stops between steps when asked', () async {
     var n = 0;
     final c = await checkSource(await source(code()), fetch: pictures, cancelled: () => ++n > 2);
@@ -292,6 +351,8 @@ var extension = {
     expect(File('${d.path}/checkup-request.json').existsSync(), isFalse);
     final report = jsonDecode(File('${d.path}/checkup-report.json').readAsStringSync()) as Map;
     expect(report['checkups'], [containsPair('status', 'pass')]);
+    expect(File('${d.path}/checkup-partial.json').existsSync(), isFalse, reason: 'the finished report replaces it');
+    expect(otherWork.value, isNull, reason: 'Hon no longer held running');
     expect(File('${d.path}/checkup-report.txt').readAsStringSync(), contains('Series 2.1.0: pass'));
 
     // A newer build of it, tried without replacing the installed one.

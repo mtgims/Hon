@@ -116,7 +116,17 @@ String searchWords(String title) {
   return words.take(3).join(' ');
 }
 
-void _blockedOr(CheckStep st, String? code, String message) {
+/// Why later steps can't learn anything from the site, or null: once it asks for a browser check
+/// or an account, or doesn't answer at all, every later request would only wait to meet it again.
+String? _ends(String? code) => switch (code) {
+      'browserCheck' => 'blocked by the browser check',
+      'login' => 'blocked: needs an account',
+      'network' => 'the site did not answer',
+      'timeout' => 'an earlier step timed out',
+      _ => null,
+    };
+
+void _failed(CheckStep st, String? code, String message) {
   final blocked = code == 'browserCheck' || code == 'login';
   st
     ..status = blocked ? CheckStatus.blocked : CheckStatus.fail
@@ -124,19 +134,25 @@ void _blockedOr(CheckStep st, String? code, String message) {
     ..detail = message;
 }
 
+/// Inside a step that tries several things, an error the whole checkup stops on.
+bool _ending(SourceException e) => _ends(e.code) != null;
+
 /// Runs every check on [s]. [onChange] hears after each step; [cancelled] stops between steps.
 /// [samples] titles from the listing get one chapter each opened, picked by [seed] (random
-/// when not given).
+/// when not given). [quick]: whether the site answers and its pages show, for comparing
+/// networks or builds: no sampled chapters, and one feed and one filter.
 Future<Checkup> checkSource(ExtensionSource s,
-    {required ImageFetch fetch, void Function(Checkup)? onChange, bool Function()? cancelled, int? seed, int samples = 4}) async {
+    {required ImageFetch fetch, void Function(Checkup)? onChange, bool Function()? cancelled, int? seed, int samples = 4, bool quick = false}) async {
+  if (quick) samples = 0;
   final c = Checkup(s.id, s.name, '${s.ext.manifest['version'] ?? ''}', seed: seed ?? Random().nextInt(1 << 31));
   final clock = Stopwatch()..start();
+  String? ended;
 
   Future<T?> step<T>(String name, Future<T> Function(CheckStep) run) async {
     final st = CheckStep(name);
     c.steps.add(st);
-    if (cancelled?.call() ?? false) {
-      st.detail = 'stopped';
+    if (ended != null || (cancelled?.call() ?? false)) {
+      st.detail = ended ?? 'stopped';
       return null;
     }
     final sw = Stopwatch()..start();
@@ -148,9 +164,11 @@ Future<Checkup> checkSource(ExtensionSource s,
     } on _Skip catch (e) {
       st.detail = e.message;
     } on SourceException catch (e) {
-      _blockedOr(st, e.code, e.message);
+      _failed(st, e.code, e.message);
+      ended = _ends(e.code);
     } on ExtensionException catch (e) {
-      _blockedOr(st, e.code, e.message);
+      _failed(st, e.code, e.message);
+      ended = _ends(e.code);
     } catch (e) {
       st
         ..status = CheckStatus.fail
@@ -181,7 +199,8 @@ Future<Checkup> checkSource(ExtensionSource s,
   await step('Feeds', (st) async {
     if (s.feeds.isEmpty) throw _Skip('none');
     final bad = <String>[], mine = <String>[];
-    for (final MapEntry(:key, :value) in s.feeds.entries) {
+    final feeds = s.feeds.entries.take(quick ? 1 : s.feeds.length).toList();
+    for (final MapEntry(:key, :value) in feeds) {
       if (cancelled?.call() ?? false) break;
       try {
         if ((await s.search(SearchQuery(feed: key))).items.isEmpty) {
@@ -189,12 +208,12 @@ Future<Checkup> checkSource(ExtensionSource s,
           (s.accountFeeds.contains(key) ? mine : bad).add('$value: empty');
         }
       } on SourceException catch (e) {
-        if (e.needsCheck || e.code == 'login') rethrow;
+        if (_ending(e)) rethrow;
         bad.add('$value: ${e.message}');
       }
     }
     if (bad.isNotEmpty) throw Exception(bad.join('; '));
-    st.detail = '${s.feeds.length} lists';
+    st.detail = feeds.length == s.feeds.length ? '${feeds.length} lists' : '${feeds.length} of ${s.feeds.length} lists';
     if (mine.isNotEmpty) st.warn('${st.detail}; ${mine.join('; ')}');
   });
 
@@ -294,7 +313,7 @@ Future<Checkup> checkSource(ExtensionSource s,
         if (explained.isNotEmpty) st.warn('${st.detail}; ${explained.join('; ')}');
         return;
       } on SourceException catch (e) {
-        if (e.needsCheck || e.code == 'login') rethrow;
+        if (_ending(e)) rethrow;
         explained.add('${ch?.label ?? series.title}: ${e.message}');
       }
     }
@@ -327,7 +346,7 @@ Future<Checkup> checkSource(ExtensionSource s,
         await _decodes(await fetch(await s.pageUrl(chapter, 0)), 'page 1');
         opened++;
       } on SourceException catch (e) {
-        if (e.needsCheck || e.code == 'login') rethrow;
+        if (_ending(e)) rethrow;
         // The extension knew and said why (a site's lost upload): the reader shows that.
         explained.add('$what: ${e.message}');
       } catch (e) {
@@ -362,7 +381,7 @@ Future<Checkup> checkSource(ExtensionSource s,
   });
 
   await step('Filters', (st) async {
-    final fs = s.filters.take(12).toList();
+    final fs = s.filters.take(quick ? 1 : 12).toList();
     if (fs.isEmpty) throw _Skip('none');
     final bad = <String>[];
     for (final f in fs) {
@@ -377,7 +396,7 @@ Future<Checkup> checkSource(ExtensionSource s,
       try {
         await s.search(SearchQuery(filters: {f.key: v}));
       } on SourceException catch (e) {
-        if (e.needsCheck || e.code == 'login') rethrow;
+        if (_ending(e)) rethrow;
         bad.add('${f.label}: ${e.message}');
       }
     }
