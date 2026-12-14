@@ -96,6 +96,7 @@ and the files it exports and imports (settings, rules, backups).
 - Development code that reloads as another installed extension is refused, instead of taking over that extension and its sign-in.
 - An image or page bigger than 64 MB is refused instead of being read into memory whole, so a broken or hostile server can't make Hon run out of memory.
 - A repo at an `https` address whose server redirects to plain `http` is refused, so an unsigned repo's list of extensions can't be swapped on the way.
+- On Android, Hon's network stack is Chromium 155's (was 143), with its security fixes, and drops sign-in headers and cookies when a site redirects to another host.
 
 ### Internal
 
