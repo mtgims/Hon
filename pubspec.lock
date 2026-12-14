@@ -442,6 +442,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "3.0.2"
+  lexbor:
+    dependency: "direct main"
+    description:
+      path: "packages/lexbor"
+      relative: true
+    source: path
+    version: "0.0.1"
   lints:
     dependency: transitive
     description:
