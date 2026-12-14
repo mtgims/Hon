@@ -43,13 +43,33 @@ Future<void> main(List<String> args) async {
     Telemetry.section = () => nav.current;
     await Telemetry.start(Platform.isAndroid ? (await getExternalStorageDirectory())! : await getApplicationSupportDirectory());
   }
+  const channel = MethodChannel('hon/background');
   if (Platform.isAndroid) {
-    const channel = MethodChannel('hon/background');
     KeepRunning(app.downloads, app.settings,
         (text) => unawaited(channel.invokeMethod('show', {'text': text, 'channel': tr('Downloads')})));
+    final checks = ScheduledChecks(app.shelf, app.settings,
+        check: app.checkUpdates,
+        flush: app.flush,
+        schedule: (hours) => unawaited(channel.invokeMethod('schedule', hours)),
+        allow: () async => await const MethodChannel('hon/window').invokeMethod<bool>('allowNotices') ?? false);
+    channel.setMethodCallHandler((c) async {
+      switch (c.method) {
+        case 'check':
+          final n = await checks.run();
+          return n == null ? null : {'title': n.title, 'lines': n.lines, 'channel': tr('New chapters')};
+        case 'stopCheck':
+          app.shelf.stopCheck();
+        case 'open':
+          nav.go('${c.arguments}');
+      }
+      return null;
+    });
   }
   runApp(const ReaderApp());
-  unawaited(app.start());
+  // Android's scheduled check waits for this: before it, the library isn't read yet.
+  unawaited(app.start().then((_) {
+    if (Platform.isAndroid) unawaited(channel.invokeMethod('ready'));
+  }));
 }
 
 ColorScheme _neutral(ColorScheme s, Brightness b) => b == Brightness.dark

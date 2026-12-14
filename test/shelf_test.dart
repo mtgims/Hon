@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/background.dart';
 import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/core/store.dart';
 import 'package:hon/sources/source.dart';
@@ -45,6 +48,16 @@ class FavSource extends Source {
 }
 
 /// Answers detail() with [chapters] for each series id; [onDetail] runs while it "waits".
+/// Answers only once [gate] opens.
+class GatedSource extends SeriesSource {
+  final gate = Completer<void>();
+  @override
+  Future<Gallery> detail(Gallery g) async {
+    await gate.future;
+    return super.detail(g);
+  }
+}
+
 class SeriesSource extends Source {
   final chapters = <String, List<String>>{};
   final asked = <String>[];
@@ -529,6 +542,105 @@ void main() {
       expect(t.unseen, 0);
       expect((t.categories.single.check, t.categories.single.autoDownload), (false, true));
       expect(t.leftOut, {'site:9'});
+    });
+  });
+
+  group('scheduled checks', () {
+    ({ScheduledChecks checks, List<int> scheduled, SeriesSource src, List<String> events}) setUp(Shelf s,
+        {Settings? settings, bool allowed = true, SeriesSource? source}) {
+      final src = source ?? SeriesSource(), scheduled = <int>[], events = <String>[];
+      final checks = ScheduledChecks(s, settings ?? Settings(),
+          check: () => s.checkUpdates({'site': src}),
+          flush: () async => events.add('saved'),
+          schedule: scheduled.add,
+          allow: () async => allowed);
+      return (checks: checks, scheduled: scheduled, src: src, events: events);
+    }
+
+    test('a scheduled check says how many chapters it found and names each series once', () async {
+      final s = Shelf();
+      s.add(series('1', chapters: ['a']));
+      s.add(series('2', chapters: ['a']));
+      s.add(series('3', chapters: ['a']));
+      final t = setUp(s);
+      t.src.chapters.addAll({'1': ['a', 'b', 'c'], '2': ['a', 'b'], '3': ['a']});
+      final n = (await t.checks.run())!;
+      expect(t.events, ['saved'], reason: 'saved before it answers: Android may stop Hon right after');
+      expect(n.title, '3 new chapters');
+      expect(n.lines.toSet(), {'Series 1', 'Series 2'});
+      expect(n.lines, hasLength(2));
+    });
+
+    test('chapters an earlier check found, or Updates already showed, are not noticed again', () async {
+      final s = Shelf();
+      s.add(series('1', chapters: ['a']));
+      final t = setUp(s);
+      t.src.chapters['1'] = ['a', 'b'];
+      expect(await t.checks.run(), isNotNull);
+      s.lastCheck = DateTime.now().subtract(const Duration(hours: 2));
+      expect(await t.checks.run(), isNull);
+
+      t.src.chapters['1'] = ['a', 'b', 'c'];
+      s.lastCheck = DateTime.now().subtract(const Duration(hours: 2));
+      expect(await t.checks.run(), isNotNull);
+      s.markSeen();
+      expect(t.checks.notice(), isNull);
+    });
+
+    test('a notice names five series and how many more there are', () async {
+      final s = Shelf();
+      final t = setUp(s);
+      for (var i = 0; i < 7; i++) {
+        s.add(series('$i', chapters: ['a']));
+        t.src.chapters['$i'] = ['a', 'b'];
+      }
+      final n = (await t.checks.run())!;
+      expect(n.title, '7 new chapters');
+      expect(n.lines, hasLength(6));
+      expect(n.lines.last, 'and 2 more');
+    });
+
+    test('a check that ended within the hour is not run again, and a running one is waited for', () async {
+      final s = Shelf();
+      s.add(series('1', chapters: ['a']));
+      final gated = GatedSource();
+      final t = setUp(s, source: gated);
+      t.src.chapters['1'] = ['a', 'b'];
+      final running = s.checkUpdates({'site': t.src});
+      final answer = t.checks.run();
+      await pumpEventQueue();
+      gated.gate.complete();
+      final n = await answer;
+      await running;
+      expect(n?.title, '1 new chapter');
+      expect(t.src.asked, ['1'], reason: 'the running check was waited for, not repeated');
+
+      t.src.chapters['1'] = ['a', 'b', 'c'];
+      expect(await t.checks.run(), isNull);
+      expect(t.src.asked, ['1']);
+    });
+
+    test('with notices on, the check is scheduled every few hours as chosen, and never for the other choices', () async {
+      final settings = Settings();
+      final t = setUp(Shelf(), settings: settings);
+      expect(t.scheduled, [0]);
+      settings.set('upd.notify', true);
+      settings.set('upd.every', '6');
+      settings.set('upd.every', 'start');
+      settings.set('upd.every', '168');
+      settings.set('upd.notify', false);
+      await pumpEventQueue();
+      expect(t.scheduled, [0, 24, 6, 0, 168, 0]);
+      expect(settings.b('upd.notify'), isFalse);
+    });
+
+    test('turning notices on asks for permission, and a refusal turns them off again', () async {
+      final settings = Settings();
+      final t = setUp(Shelf(), settings: settings, allowed: false);
+      settings.set('upd.notify', true);
+      await pumpEventQueue();
+      expect(settings.b('upd.notify'), isFalse);
+      expect(t.scheduled.last, 0);
     });
   });
 }

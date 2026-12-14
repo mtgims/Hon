@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.PackageInstaller
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -23,7 +24,17 @@ class MainActivity : FlutterActivity() {
     private var links: MethodChannel? = null
     /** The hon:// link Hon was started with, until Dart asks for it. */
     private var firstLink: String? = null
-    private var inFront = false
+    private var allowing: MethodChannel.Result? = null
+
+    // One engine for the process, so a check started without the window shares it (HonEngine).
+    override fun provideFlutterEngine(context: Context): FlutterEngine = HonEngine.get(context)
+
+    override fun shouldDestroyEngineWithHost() = false
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        HonEngine.withoutWindow(flutterEngine)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -38,28 +49,22 @@ class MainActivity : FlutterActivity() {
                         if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
                         result.success(null)
                     }
+                    "allowNotices" -> allowNotices(result)
                     else -> result.notImplemented()
-                }
-            }
-        MethodChannel(messenger, "hon/background")
-            .setMethodCallHandler { call, result ->
-                if (call.method == "show") {
-                    KeepRunning.show(this, call.argument<String>("text"), call.argument<String>("channel") ?: "")
-                    result.success(null)
-                } else {
-                    result.notImplemented()
                 }
             }
         // `adb shell am start -n io.reader.hon/.MainActivity --ez checkup true`: run the checkup
         // asked for in Android/data/io.reader.hon/files (lib/ui/checkup_screen.dart).
         checkup = MethodChannel(messenger, "hon/checkup")
         // hon:// links (lib/core/links.dart).
-        firstLink = honLink(intent)
         links = MethodChannel(messenger, "hon/links").apply {
+            // Dart asks once per run; a window opened again later passes its link on.
+            if (linksAsked) honLink(intent)?.let { invokeMethod("open", it) } else firstLink = honLink(intent)
             setMethodCallHandler { call, result ->
                 if (call.method == "initial") {
                     result.success(firstLink)
                     firstLink = null
+                    linksAsked = true
                 } else {
                     result.notImplemented()
                 }
@@ -102,6 +107,30 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        openAsked(intent)
+    }
+
+    /** A notice's tap: the section it names. */
+    private fun openAsked(intent: Intent?) {
+        intent?.getStringExtra("open")?.let { HonEngine.open(this, it) }
+    }
+
+    /** Whether Hon may post notices, asking on Android 13 and later. */
+    private fun allowNotices(result: MethodChannel.Result) {
+        val permission = "android.permission.POST_NOTIFICATIONS"
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) {
+            return result.success(getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+        }
+        allowing?.success(false)
+        allowing = result
+        requestPermissions(arrayOf(permission), ALLOW_NOTICES)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != ALLOW_NOTICES) return
+        allowing?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        allowing = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -118,6 +147,7 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra("checkup", false)) checkup?.invokeMethod("run", null)
         honLink(intent)?.let { links?.invokeMethod("open", it) }
+        openAsked(intent)
     }
 
     override fun onDestroy() {
@@ -210,5 +240,13 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val INSTALL_STATUS = "io.reader.hon.INSTALL_STATUS"
+        private const val ALLOW_NOTICES = 1
+
+        /** On screen: no notice for what the user can see. */
+        var inFront = false
+            private set
+
+        /** Dart has asked for the link Hon started with; later ones go to "open". */
+        private var linksAsked = false
     }
 }

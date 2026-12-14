@@ -9,6 +9,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <!-- Notices: downloads left, and new chapters from the scheduled check (ChapterCheck.kt),
+         which also comes back after a restart. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <application
         android:label="${appLabel}"
         android:allowBackup="false"
@@ -52,6 +56,10 @@
             android:name=".KeepRunning"
             android:exported="false"
             android:foregroundServiceType="dataSync"/>
+        <service
+            android:name=".ChapterCheck"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

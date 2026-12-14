@@ -184,6 +184,7 @@ const options = <Opt>[
     '24': 'Once a day',
     '168': 'Once a week',
   }),
+  Opt('upd.notify', 'Library', 'Notify about new chapters', SType.toggle, false),
   Opt('upd.downloaded', 'Library', 'Check downloaded series too', SType.toggle, false),
   Opt('upd.parallel', 'Library', 'Sources checked at once', SType.slider, 12.0, min: 1, max: 60, divisions: 59),
   Opt('lib.count', 'Library', 'Show how many titles there are', SType.toggle, false),

@@ -48,6 +48,7 @@ and the files it exports and imports (settings, rules, backups).
 - Extensions › Add › Add a site…: add a site of your own on a theme a repo offers (Madara, MangaThemesia, Keyoapp and others): its address, name, language and the theme's options, checked with a listing before it's kept.
 - A site on a theme shows its address and the theme's options on its page, to change them (for example when the site moves), with Reset to go back to the repo's.
 - Sites on the same theme share one copy of its code, updated once for all of them; Extensions › Updates lists theme updates and how many sites each covers.
+- Android: Settings › Library › Notify about new chapters checks your library in the background at the interval in Check for new chapters, with Hon closed too, and posts a notice naming the series that have new chapters; tapping it opens Updates. Off until you turn it on, which asks for Android's permission to post notifications.
 - On desktop, the reader's toolbar has zoom out and zoom in buttons, as Ctrl+- and Ctrl+=. Settings › Reader › Zoom buttons in the toolbar hides them.
 
 ### Changed
@@ -65,6 +66,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- Android 13 and later: the “downloads left” notice shows in the notification shade once Hon may post notifications (it asks when you turn on new chapter notices).
 - On Android, the first web page Hon needs after it starts (a site's hidden page, a browser check, signing in) no longer freezes it for a moment: the system's web view now starts in the background.
 - With a big library, sorting it by Most unread, the end of the start-up scan and Hon's start no longer hold it up for a moment, and changing a category's sort, filter or layout works out only that category again and redraws only the library. The filter and sort sheet no longer lists every chapter's language each time it's built, so picking a sort no longer holds it up.
 - With a big library or history, saving no longer holds Hon up for a moment: changing the library's sort, or leaving the reader, paused it on a phone. Coming back from the reader, History and the library's Last read order no longer go through every chapter ever read, and a series page works out again only what reading that series changed.

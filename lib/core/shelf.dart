@@ -160,6 +160,9 @@ class Shelf extends ChangeNotifier with Generation {
   /// Last check, and last time Updates was opened.
   DateTime? lastCheck, lastSeen;
 
+  /// When the running or last check started.
+  DateTime? checkStarted;
+
   /// Downloaded series removed from the library with their files kept, so checks don't re-add them.
   Set<String> leftOut = {};
 
@@ -417,6 +420,7 @@ class Shelf extends ChangeNotifier with Generation {
     final total = bySource.values.fold(0, (a, l) => a + l.length);
     var done = 0, found = 0;
     _stop = false;
+    checkStarted = DateTime.now();
     checkProgress.value = (done: 0, total: total);
     Future<void> run(Source s, List<ShelfEntry> l) async {
       final quiet = await _unchanged(s, l);

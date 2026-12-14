@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 
+import 'dart:async';
+
 import 'downloads.dart';
 import 'l10n.dart';
 import 'settings.dart';
+import 'shelf.dart';
 
 /// What else should go on with the screen off, as its notice says it: a checkup of extensions.
 final otherWork = ValueNotifier<String?>(null);
@@ -40,4 +43,81 @@ class KeepRunning {
     settings.removeListener(_update);
     otherWork.removeListener(_update);
   }
+}
+
+/// What a notice about new chapters says.
+typedef ChapterNotice = ({String title, List<String> lines});
+
+/// Checks for new chapters when Android's job scheduler asks (ChapterCheck.kt), while Hon may not
+/// be on screen. Scheduled only with notices on and a check every few hours: [schedule] gets the
+/// hours, 0 for none. Turning notices on asks [allow] for the system's permission, and a refusal
+/// turns them off again.
+class ScheduledChecks {
+  final Shelf shelf;
+  final Settings settings;
+  final Future<int?> Function() check;
+  final Future<void> Function() flush;
+  final void Function(int hours) schedule;
+  final Future<bool> Function() allow;
+  int? _hours;
+  bool? _on;
+
+  /// Most series a notice names.
+  static const shown = 5;
+
+  ScheduledChecks(this.shelf, this.settings, {required this.check, required this.flush, required this.schedule, required this.allow}) {
+    settings.addListener(_update);
+    _update();
+  }
+
+  void _update() {
+    final on = settings.b('upd.notify');
+    if (_on == false && on) {
+      unawaited(allow().then((ok) {
+        if (!ok) settings.set('upd.notify', false);
+      }, onError: (Object _) => settings.set('upd.notify', false)));
+    }
+    _on = on;
+    final hours = on ? int.tryParse(settings.s('upd.every')) ?? 0 : 0;
+    if (hours == _hours) return;
+    _hours = hours;
+    schedule(hours);
+  }
+
+  /// Checks, or waits for the check already running, and says what it found that Updates hasn't
+  /// shown yet; null for nothing. Saved before it returns: Android may stop Hon right after.
+  Future<ChapterNotice?> run() async {
+    if (shelf.checking != null) {
+      final done = Completer<void>();
+      void ended() {
+        if (shelf.checking == null && !done.isCompleted) done.complete();
+      }
+      shelf.checkProgress.addListener(ended);
+      await done.future;
+      shelf.checkProgress.removeListener(ended);
+    } else if (shelf.lastCheck case final at? when DateTime.now().difference(at) < const Duration(hours: 1)) {
+      return null;
+    } else {
+      await check();
+    }
+    await flush();
+    return notice();
+  }
+
+  ChapterNotice? notice() {
+    final started = shelf.checkStarted, seen = shelf.lastSeen;
+    if (started == null) return null;
+    final found = shelf.updates.takeWhile((u) => !u.at.isBefore(started) && (seen == null || u.at.isAfter(seen))).toList();
+    if (found.isEmpty) return null;
+    final titles = <String>{for (final u in found) ?shelf.entries[u.key]?.gallery.title};
+    return (
+      title: plural(found.length, '{n} new chapter', '{n} new chapters'),
+      lines: [
+        ...titles.take(shown),
+        if (titles.length > shown) tr('and {n} more', {'n': titles.length - shown}),
+      ],
+    );
+  }
+
+  void dispose() => settings.removeListener(_update);
 }
