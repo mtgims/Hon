@@ -564,19 +564,25 @@ class NetHost extends JsLocalHost {
           if (l.appliesTo(uri)) _windows.putIfAbsent(i, () => _Window(l)),
     ];
     return _hosts.putIfAbsent(site?.host ?? h, () => _HostQueue(config.perHost)).run(() async {
-      final now = DateTime.now();
-      var start = now;
-      for (final w in windows) {
-        final t = w.earliest(now);
-        if (t.isAfter(start)) start = t;
-      }
-      for (final w in windows) {
-        w.take(start);
-      }
-      if (start.isAfter(now)) {
+      // A start is taken when the request really goes, not when it was planned: a timer that
+      // fired late would otherwise let the next request follow too closely. Nothing awaits
+      // between the check and the take, so two waiters can't both pass.
+      for (;;) {
+        final now = DateTime.now();
+        var start = now;
+        for (final w in windows) {
+          final t = w.earliest(now);
+          if (t.isAfter(start)) start = t;
+        }
+        if (!start.isAfter(now)) break;
         // So the app can say why nothing's happening.
         post(['waiting', start.millisecondsSinceEpoch]);
-        await Future<void>.delayed(start.difference(now));
+        // Dart's timers drop what's under a millisecond: rounded up, a request never starts early.
+        await Future<void>.delayed(Duration(milliseconds: (start.difference(now).inMicroseconds / 1000).ceil()));
+      }
+      final now = DateTime.now();
+      for (final w in windows) {
+        w.take(now);
       }
       return f();
     });
@@ -698,8 +704,7 @@ class _HostQueue {
   }
 }
 
-/// At most [RateLimit.requests] starts per [RateLimit.per]. Starts stay in order, so a request
-/// held back by another limit holds back later ones here too.
+/// At most [RateLimit.requests] starts per [RateLimit.per].
 class _Window {
   final RateLimit limit;
   final _starts = Queue<DateTime>();

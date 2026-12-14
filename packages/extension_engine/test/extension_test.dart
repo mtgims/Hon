@@ -112,6 +112,11 @@ var extension = {
     for (var i = 0; i < n; i++) all.push(host.fetch(url).then(function (r) { return r.status; }, function (e) { return e.code; }));
     return Promise.all(all);
   },
+  async sent(n, path) {
+    var all = [];
+    for (var i = 0; i < n; i++) all.push(host.fetch('https://limited.test' + (path || '/limited')).then(function (r) { return r.text(); }));
+    return (await Promise.all(all)).map(Number);
+  },
   async sleepy(ms) { await host.sleep(ms); return 'awake'; },
   async talk() { host.log('hello', 1); return true; },
   tests: {
@@ -280,22 +285,10 @@ void main() {
   });
 
   test('rate limits from the manifest are enforced', () async {
-    final limited = Extension(
-        code: ext,
-        manifest: e.manifest,
-        cache: cache,
-        // limited.test resolves to the local server through the proxy setting.
-        net: NetConfig(proxy: '127.0.0.1:${server.port}'));
+    final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
     addTearDown(limited.dispose);
-    final sw = Stopwatch()..start();
-    expect(await limited.call('limited', ['http://127.0.0.1', 4]), [200, 200, 200, 200]);
-    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(580));
-    final times = hits['/limited']!;
-    // Measured where they arrive: the first also opens the connection, so it can land late
-    // and make the next gap look short.
-    for (var i = 1; i < times.length; i++) {
-      expect(times[i].difference(times[i - 1]).inMilliseconds, greaterThanOrEqualTo(i == 1 ? 120 : 180));
-    }
+    final gaps = await sentGaps(limited, 4);
+    expect(gaps, everyElement(greaterThanOrEqualTo(199)));
   });
 
   test('a replay that reaches no site can skip the rate limits', () async {
@@ -307,16 +300,13 @@ void main() {
   });
 
   test('a rate limit can cover only some paths', () async {
-    final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}'));
+    final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
     addTearDown(limited.dispose);
-    expect(await limited.call('limited', ['http://127.0.0.1', 3, '/burst']), [200, 200, 200]);
-    final t = hits['/burst']!;
+    final burst = await sentGaps(limited, 3, '/burst');
     // Two may go in any 1.2 s, each still 0.2 s apart (the host's limit).
-    expect(t[1].difference(t[0]).inMilliseconds, inInclusiveRange(180, 600));
-    expect(t[2].difference(t[0]).inMilliseconds, greaterThanOrEqualTo(1180));
-    hits.clear();
-    expect(await limited.call('limited', ['http://127.0.0.1', 2]), [200, 200]);
-    expect(hits['/limited']![1].difference(hits['/limited']![0]).inMilliseconds, inInclusiveRange(180, 600));
+    expect(burst[0], inInclusiveRange(199, 600));
+    expect(burst[0] + burst[1], greaterThanOrEqualTo(1199));
+    expect((await sentGaps(limited, 2)).single, inInclusiveRange(199, 600));
   });
 
   test('a rate limit can hold only while signed in, or only while not', () async {
@@ -335,15 +325,13 @@ void main() {
           },
           cache: cache,
           secrets: secrets,
-          net: NetConfig(proxy: '127.0.0.1:${server.port}'));
+          net: const NetConfig(platform: _SendTimes.new));
       addTearDown(ext2.dispose);
-      hits.clear();
-      expect(await ext2.call('limited', ['http://127.0.0.1', 2]), [200, 200]);
-      return hits['/limited']![1].difference(hits['/limited']![0]).inMilliseconds;
+      return (await sentGaps(ext2, 2)).single;
     }
 
-    expect(await gap(const {}), greaterThanOrEqualTo(700));
-    expect(await gap(const {'key': 'k3y-value'}), inInclusiveRange(150, 600));
+    expect(await gap(const {}), greaterThanOrEqualTo(799));
+    expect(await gap(const {'key': 'k3y-value'}), inInclusiveRange(199, 600));
     expect(RateLimit.fromJson({'host': 'a.com', 'requests': 1, 'seconds': 1, 'signedIn': 'yes'}), isNull);
   });
 
@@ -495,6 +483,24 @@ void main() {
 }
 
 /// Stands in for Cronet: answers every HTTPS request itself.
+/// Milliseconds between the requests' sends, as [_SendTimes] saw them.
+Future<List<int>> sentGaps(Extension x, int n, [String path = '/limited']) async {
+  final t = [for (final v in await x.call('sent', [n, path]) as List) (v as num).toInt()]..sort();
+  // The first request's own way from the limiter to the transport, which the later ones also
+  // take, can count up to a millisecond against the first gap.
+  return [for (var i = 1; i < t.length; i++) (t[i] - t[i - 1]) ~/ 1000];
+}
+
+/// Answers each request with the time it reached the transport, in microseconds: when the rate
+/// limiter let it go, without a connection or a server in between.
+class _SendTimes implements Transport {
+  @override
+  Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async =>
+      TransportResponse(200, {'content-type': ['text/plain']}, Stream.value(utf8.encode('${DateTime.now().microsecondsSinceEpoch}')));
+  @override
+  void close() {}
+}
+
 class _FakePlatform implements Transport {
   @override
   Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async =>

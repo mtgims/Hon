@@ -66,6 +66,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- Sites' rate limits are kept exactly: a request no longer follows the one before it a little too closely when the device is busy and a timer fires late, and never starts up to a millisecond early.
 - Searching all sources no longer runs phones with little memory out of it, which made Android close Hon and other apps (1.3.0 reached 2.4 GB on a 6 GB phone): at most 8 sources wait ready for their next use, and the rest stop at once instead of after 2 minutes; the pages a source reads are kept parsed only for a few seconds after it last looked at them.
 - Android 13 and later: the “downloads left” notice shows in the notification shade once Hon may post notifications (it asks when you turn on new chapter notices).
 - On Android, the first web page Hon needs after it starts (a site's hidden page, a browser check, signing in) no longer freezes it for a moment: the system's web view now starts in the background.
