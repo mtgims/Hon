@@ -171,8 +171,32 @@ final _idPattern = RegExp(r'^[a-z0-9][a-z0-9._-]{1,99}$');
 final _hostPattern = RegExp(r'^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$');
 final _methodPattern = RegExp(r'^[A-Za-z_$][\w$]*$');
 
+/// Engines with no call running, oldest first. Past [max], the one idle the longest stops at once
+/// instead of after its idle timeout: a search of every source would otherwise keep every
+/// engine up together, which phones with little memory can't hold.
+class IdleEngines {
+  final int max;
+  final _idle = <Extension>{};
+  IdleEngines({this.max = 8});
+
+  /// Shared by every extension made without its own.
+  static final shared = IdleEngines();
+
+  void _rest(Extension e) {
+    _idle.add(e);
+    while (_idle.length > max) {
+      final oldest = _idle.first;
+      _idle.remove(oldest);
+      unawaited(oldest.shutdown());
+    }
+  }
+
+  void _busy(Extension e) => _idle.remove(e);
+}
+
 /// A JavaScript file that sets a global `extension`. The engine starts on the first call and
-/// stops after [idleTimeout] without one, so unused extensions cost nothing.
+/// stops after [idleTimeout] without one, or sooner when [idleEngines] has too many waiting, so
+/// unused extensions cost nothing.
 class Extension {
   final String code;
 
@@ -184,6 +208,7 @@ class Extension {
   final JsLimits limits;
   final Duration callTimeout;
   final Duration idleTimeout;
+  final IdleEngines idleEngines;
   final void Function(String line)? onLog;
 
   /// Gets the whole jar on every change. It holds sign-ins, so store it with credentials.
@@ -247,13 +272,15 @@ class Extension {
     this.limits = const JsLimits(),
     this.callTimeout = const Duration(seconds: 60),
     this.idleTimeout = const Duration(minutes: 2),
+    IdleEngines? idleEngines,
     this.onLog,
     this.onCookies,
     this.onBrowserCheck,
     this.onBrowserRun,
     this.onAgents,
     Map<String, String> agents = const {},
-  })  : _agents = {...agents},
+  })  : idleEngines = idleEngines ?? IdleEngines.shared,
+        _agents = {...agents},
         _settings = settings,
         _secrets = secrets,
         _jar = CookieJar.fromJson(cookies),
@@ -373,6 +400,7 @@ class Extension {
 
   Future<Object?> _run(String path, List<Object?> args) async {
     _idle?.cancel();
+    idleEngines._busy(this);
     _inFlight++;
     try {
       final w = await _start();
@@ -442,6 +470,7 @@ class Extension {
   /// The next call starts a fresh engine.
   Future<void> shutdown() async {
     _idle?.cancel();
+    idleEngines._busy(this);
     JsWorker? w = _worker;
     if (w == null && _starting != null) {
       try {
@@ -612,6 +641,7 @@ class Extension {
     _idle?.cancel();
     if (_inFlight > 0 || _worker == null) return;
     _idle = Timer(idleTimeout, () => unawaited(shutdown()));
+    idleEngines._rest(this);
   }
 
   static Future<JsWorker> _spawn(String code, Map<String, Object?> manifest, Map<String, Object?> settings, NetSetup net,

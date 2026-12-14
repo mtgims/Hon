@@ -441,6 +441,45 @@ void main() {
     expect(await quick.call('settings'), isA<Map>());
   });
 
+  group('idle engines', () {
+    List<Extension> make(int n, IdleEngines idle) {
+      final l = [for (var i = 0; i < n; i++) Extension(code: ext, manifest: e.manifest, cache: cache, idleEngines: idle)];
+      for (final x in l) {
+        addTearDown(x.dispose);
+      }
+      return l;
+    }
+
+    test('past the limit, the engine idle the longest stops at once and starts again when called', () async {
+      final l = make(3, IdleEngines(max: 2));
+      for (final x in l) {
+        await x.call('settings');
+      }
+      expect([for (final x in l) x.running], [false, true, true]);
+      expect(await l[0].call('settings'), isA<Map>());
+      expect([for (final x in l) x.running], [true, false, true]);
+    });
+
+    test('a call makes its engine the newest', () async {
+      final l = make(3, IdleEngines(max: 2));
+      await l[0].call('settings');
+      await l[1].call('settings');
+      await l[0].call('settings');
+      await l[2].call('settings');
+      expect([for (final x in l) x.running], [true, false, true]);
+    });
+
+    test('an engine with a call running is never stopped for the limit', () async {
+      final l = make(3, IdleEngines(max: 1));
+      await l[0].call('settings');
+      final slow = l[0].call('sleepy', [300]);
+      await l[1].call('settings');
+      await l[2].call('settings');
+      expect(await slow, 'awake');
+      expect(l[0].running, isTrue);
+    });
+  });
+
   test('concurrent first calls share one engine', () async {
     final r = await Future.wait([for (var i = 0; i < 5; i++) e.call('sleepy', [20])]);
     expect(r, List.filled(5, 'awake'));
