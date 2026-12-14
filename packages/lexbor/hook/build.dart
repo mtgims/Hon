@@ -13,14 +13,33 @@ void main(List<String> args) async {
     final win = input.config.code.targetOS == OS.windows;
     final root = input.packageRoot.resolve('third_party/lexbor/source/');
     final port = win ? 'windows_nt' : 'posix';
-    String rel(FileSystemEntity f) => f.uri.toFilePath().substring(input.packageRoot.toFilePath().length);
-    final sources = [
-      'src/hon_html.c',
+    final rootPath = Directory.fromUri(root).absolute.path;
+    final lexbor = [
       for (final m in [..._modules.map((m) => 'lexbor/$m'), 'lexbor/ports/$port'])
         for (final f in Directory.fromUri(root.resolve(m)).listSync(recursive: true))
-          if (f is File && f.path.endsWith('.c')) rel(f),
+          if (f is File && f.path.endsWith('.c')) f.absolute.path.substring(rootPath.length).replaceAll(r'\\', '/'),
     ]..sort();
-    await CBuilder.library(
+    // MSVC writes one object per file name, and several lexbor files share one (state.c,
+    // parser.c…): those are built through src/renamed/, named after their path.
+    final renamed = Directory.fromUri(input.packageRoot.resolve('src/renamed/'));
+    final wrapped = {for (final f in renamed.listSync()) f.uri.pathSegments.last};
+    final names = <String, int>{};
+    for (final f in lexbor) {
+      names.update(f.split('/').last, (n) => n + 1, ifAbsent: () => 1);
+    }
+    final sources = ['src/hon_html.c'];
+    for (final f in lexbor) {
+      if (names[f.split('/').last]! == 1) {
+        sources.add('third_party/lexbor/source/$f');
+      } else if (wrapped.contains(f.replaceAll('/', '_'))) {
+        sources.add('src/renamed/${f.replaceAll('/', '_')}');
+      } else {
+        throw StateError('$f shares its name with another lexbor file: add src/renamed/${f.replaceAll('/', '_')}');
+      }
+    }
+    final log = <String>[];
+    try {
+      await CBuilder.library(
       name: 'hon_html',
       assetName: 'src/bindings.dart',
       sources: sources,
@@ -33,8 +52,13 @@ void main(List<String> args) async {
       input: input,
       output: output,
       logger: Logger('')
-        ..level = Level.WARNING
-        ..onRecord.listen((r) => stderr.writeln(r.message)),
+        ..level = Level.ALL
+        ..onRecord.listen((r) => log.add(r.message)),
     );
+    } catch (_) {
+      // The compiler's own messages, which MSVC prints as plain output.
+      stderr.writeln(log.join('\n'));
+      rethrow;
+    }
   });
 }
