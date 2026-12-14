@@ -76,10 +76,10 @@ jobs:
         working-directory: packages/extension_engine
         timeout-minutes: 10
         run: dart pub get && dart test --reporter expanded
-      - name: lexbor trial tests (built with MSVC)
+      - name: Rust trial tests (html5ever, MSVC target)
         working-directory: packages/lexbor
         timeout-minutes: 15
-        run: dart pub get && dart test --reporter expanded
+        run: rustc --version && dart pub get && dart test --reporter expanded
       - name: AVIF decoder tests (dav1d and libavif built with MSVC)
         working-directory: packages/avif
         timeout-minutes: 15
@@ -161,10 +161,12 @@ jobs:
         working-directory: packages/extension_engine
         timeout-minutes: 10
         run: dart pub get && dart test --reporter expanded
-      - name: lexbor trial tests (built with Apple clang)
+      - name: Rust trial tests (html5ever, macOS)
         working-directory: packages/lexbor
         timeout-minutes: 15
-        run: dart pub get && dart test --reporter expanded
+        run: rustc --version && dart pub get && dart test --reporter expanded
+      - name: Rust target for iOS devices
+        run: rustup target add aarch64-apple-ios
       - run: flutter build ios --release --no-codesign --dart-define=HON_UPDATES=true
       - name: Package
         run: |

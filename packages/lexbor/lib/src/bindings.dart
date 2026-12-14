@@ -9,8 +9,17 @@ external Pointer<Void> honHtmlParse(Pointer<Uint8> data, int len);
 @Native<Void Function(Pointer<Void>)>(symbol: 'hon_html_free')
 external void honHtmlFree(Pointer<Void> doc);
 
-@Native<Int32 Function(Pointer<Void>, Pointer<Uint8>, Size, Pointer<Pointer<Uint8>>, Pointer<Size>)>(symbol: 'hon_html_select')
-external int honHtmlSelect(Pointer<Void> doc, Pointer<Uint8> sel, int len, Pointer<Pointer<Uint8>> out, Pointer<Size> outLen);
+@Native<Pointer<Void> Function()>(symbol: 'hon_html_selectors_new')
+external Pointer<Void> honHtmlSelectorsNew();
+
+@Native<Void Function(Pointer<Void>)>(symbol: 'hon_html_selectors_free')
+external void honHtmlSelectorsFree(Pointer<Void> selectors);
+
+@Native<
+    Int32 Function(Pointer<Void>, Pointer<Void>, Pointer<Uint8>, Size, Pointer<Uint8>, Size, Size, Pointer<Pointer<Uint8>>,
+        Pointer<Size>)>(symbol: 'hon_html_select')
+external int honHtmlSelect(Pointer<Void> selectors, Pointer<Void> doc, Pointer<Uint8> selector, int selectorLen,
+    Pointer<Uint8> fields, int fieldsLen, int max, Pointer<Pointer<Uint8>> out, Pointer<Size> outLen);
 
 @Native<Void Function(Pointer<Uint8>)>(symbol: 'hon_html_free_buf')
 external void honHtmlFreeBuf(Pointer<Uint8> buf);
