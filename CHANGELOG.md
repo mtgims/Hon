@@ -48,6 +48,7 @@ and the files it exports and imports (settings, rules, backups).
 - Extensions › Add › Add a site…: add a site of your own on a theme a repo offers (Madara, MangaThemesia, Keyoapp and others): its address, name, language and the theme's options, checked with a listing before it's kept.
 - A site on a theme shows its address and the theme's options on its page, to change them (for example when the site moves), with Reset to go back to the repo's.
 - Sites on the same theme share one copy of its code, updated once for all of them; Extensions › Updates lists theme updates and how many sites each covers.
+- On desktop, the reader's toolbar has zoom out and zoom in buttons, as Ctrl+- and Ctrl+=. Settings › Reader › Zoom buttons in the toolbar hides them.
 
 ### Changed
 - On touch, the bottom bar floats over the page in the Android style as it already did in the iOS style: it folds with the finger without resizing the page, and comes back as you reach the end of a list. Browse's search bar no longer hides while scrolling.

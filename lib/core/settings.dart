@@ -159,6 +159,7 @@ const options = <Opt>[
   Opt('reader.wheel', 'Reader', 'Mouse wheel', SType.choice, 'page', ui: 'desktop',
       choices: {'page': 'Turn pages', 'zoom': 'Zoom'}),
   Opt('reader.hoverMenu', 'Reader', 'Show bars when the mouse nears an edge', SType.toggle, true, ui: 'desktop'),
+  Opt('reader.zoomButtons', 'Reader', 'Zoom buttons in the toolbar', SType.toggle, true, ui: 'desktop'),
   Opt('reader.fastTaps', 'Reader', 'Turn pages at once', SType.toggle, true, ui: 'touch'),
   Opt('reader.volumeKeys', 'Reader', 'Volume buttons', SType.choice, 'off', ui: 'touch',
       choices: {'off': 'Change the volume', 'down': 'Turn pages, down = next', 'up': 'Turn pages, up = next'}),

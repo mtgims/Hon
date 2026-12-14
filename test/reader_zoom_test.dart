@@ -12,8 +12,8 @@ import 'package:material_ui/material_ui.dart';
 
 late List<FilePage> pages;
 
-Future<void> boot(WidgetTester t) async {
-  t.view.physicalSize = const Size(375, 834);
+Future<void> boot(WidgetTester t, {Size size = const Size(375, 834), String? layout}) async {
+  t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
@@ -32,7 +32,8 @@ Future<void> boot(WidgetTester t) async {
   app.settings
     ..set('reader.pageNumber', true)
     ..set('reader.fit', 'width')
-    ..set('reader.modeStrip', 'ltr'); // so a tall first page doesn't count as manhwa
+    ..set('reader.modeStrip', 'ltr') // so a tall first page doesn't count as manhwa
+    ..set('ui.layout', layout ?? app.settings.s('ui.layout'));
   await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Tall', pages: 3), pages: pages)));
   for (var i = 0; i < 6; i++) {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
@@ -105,6 +106,34 @@ void main() {
     await t.pump(const Duration(milliseconds: 400));
     expect(c.value.getMaxScaleOnAxis(), closeTo(1, .01));
     expect((c.toScene(const Offset(187, 400)) - p).dy.abs(), lessThan(2));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('on desktop the bar has zoom buttons that zoom the page in and out', (t) async {
+    await boot(t, size: const Size(1280, 800), layout: 'desktop');
+    if (find.byTooltip('Zoom in').evaluate().isEmpty) {
+      await t.tapAt(const Offset(640, 400));
+      await calm(t);
+    }
+    await t.tap(find.byTooltip('Zoom in'));
+    await calm(t);
+    expect(zoom(t).value.getMaxScaleOnAxis(), closeTo(1.25, .01));
+    await t.tap(find.byTooltip('Zoom out'));
+    await calm(t);
+    expect(zoom(t).value.getMaxScaleOnAxis(), closeTo(1, .01));
+
+    app.settings.set('reader.zoomButtons', false);
+    await calm(t);
+    expect(find.byTooltip('Zoom in'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the touch layout has no zoom buttons: fingers pinch', (t) async {
+    await boot(t, layout: 'touch');
+    await t.tapAt(const Offset(187, 417));
+    await calm(t);
+    expect(find.byTooltip('Reader settings'), findsOneWidget, reason: 'the bars are shown');
+    expect(find.byTooltip('Zoom in'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 }

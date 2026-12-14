@@ -1241,6 +1241,10 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
                               for (final e in opt('reader.double').choiceLabels.entries)
                                 MenuAct(e.value, () => app.settings.set('reader.double', e.key), checked: app.settings.s('reader.double') == e.key),
                             ]),
+                        if (app.settings.b('reader.zoomButtons')) ...[
+                          IconButton(tooltip: tr('Zoom out'), icon: const Icon(Icons.zoom_out), onPressed: () => act('zoomOut')),
+                          IconButton(tooltip: tr('Zoom in'), icon: const Icon(Icons.zoom_in), onPressed: () => act('zoomIn')),
+                        ],
                         IconButton(
                             tooltip: auto == null ? tr('Start auto-advance') : tr('Stop auto-advance'),
                             icon: Icon(auto == null ? Icons.play_arrow : Icons.pause),

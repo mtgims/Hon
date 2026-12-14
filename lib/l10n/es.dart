@@ -1153,6 +1153,7 @@ const es419 = <String, Object>{
   'Always show page number': 'Mostrar siempre el número de página',
   'Resume where you left off': 'Seguir donde te quedaste',
   'Mouse wheel': 'Rueda del mouse',
+  'Zoom buttons in the toolbar': 'Botones de zoom en la barra',
   'Turn pages': 'Pasar páginas',
   'Zoom': 'Zoom',
   'Show bars when the mouse nears an edge': 'Mostrar las barras cuando el mouse se acerca a un borde',
