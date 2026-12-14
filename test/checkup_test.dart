@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
@@ -373,6 +374,27 @@ var extension = {
     expect(apart.indexOf('+test.b'), lessThan(apart.indexOf('-test.a')), reason: '$apart');
     final shared = await order([await on('test.a', "'a.test', 'cdn.shared.test'"), await on('test.b', "'b.test', 'shared.test'")]);
     expect(shared, ['+test.a', '-test.a', '+test.b', '-test.b']);
+  });
+
+  test('checkups side by side each have a worker of their own, and none shares a host with another running', () async {
+    final hosts = {'a': {'a.test', 'cdn.test'}, 'b': {'img.cdn.test'}, 'c': {'c.test'}, 'd': {'d.test'}, 'e': {'e.test'}};
+    final running = <String, int>{};
+    var most = 0;
+    await checkApart(hosts.keys.toList(), jobs: 3, hosts: (x) => hosts[x]!, check: (x, w) async {
+      expect(running.values, isNot(contains(w)));
+      for (final other in running.keys) {
+        expect(hosts[x]!.any((h) => hosts[other]!.any((o) => h == o || h.endsWith('.$o') || o.endsWith('.$h'))), isFalse, reason: '$x beside $other');
+      }
+      running[x] = w;
+      most = max(most, running.length);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      running.remove(x);
+    });
+    expect(most, 3);
+
+    final done = <String>[];
+    await checkApart(hosts.keys.toList(), jobs: 1, hosts: (x) => hosts[x]!, stopped: () => done.length == 2, check: (x, _) async => done.add(x));
+    expect(done, hasLength(2));
   });
 
   test('a quick checkup skips the sampled chapters and tries one feed and one filter', () async {

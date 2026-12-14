@@ -464,3 +464,49 @@ String checkupText(List<Checkup> runs, {required String hon, required String pla
   }
   return b.toString();
 }
+
+/// What a checkup of the extension with manifest [m] reaches: its `hosts` and `fetchHosts`, a
+/// wildcard as its domain.
+Set<String> checkupHosts(Map<String, Object?> m) => {
+      for (final key in const ['hosts', 'fetchHosts'])
+        if (m[key] case final List l)
+          for (final h in l)
+            if ('$h'.replaceFirst('*.', '') case final x when x.contains('.') && !x.endsWith('.')) x,
+    };
+
+bool _shareHost(Set<String> a, Set<String> b) => a.any((x) => b.any((y) => x == y || x.endsWith('.$y') || y.endsWith('.$x')));
+
+/// Runs [check] over [items], [jobs] at a time. Each worker takes the next item whose [hosts]
+/// share none with one being checked, so sites on the same servers (a shared image host) never
+/// get two checkups at once. [check] is told its worker's number, below [jobs], for what each
+/// worker keeps (an app, a proxy). [stopped] ends the run before the next item.
+Future<void> checkApart<T>(List<T> items,
+    {required Set<String> Function(T item) hosts,
+    required Future<void> Function(T item, int worker) check,
+    int jobs = 4,
+    bool Function()? stopped}) async {
+  final left = [...items], busy = <Set<String>>[];
+  final hostsOf = {for (final i in items) i: hosts(i)};
+  var freed = Completer<void>();
+  Future<void> worker(int w) async {
+    while (!(stopped?.call() ?? false) && left.isNotEmpty) {
+      final i = left.indexWhere((x) => !busy.any((b) => _shareHost(b, hostsOf[x]!)));
+      if (i < 0) {
+        await freed.future;
+        continue;
+      }
+      final item = left.removeAt(i), mine = hostsOf[item]!;
+      busy.add(mine);
+      try {
+        await check(item, w);
+      } finally {
+        busy.remove(mine);
+        final f = freed;
+        freed = Completer();
+        f.complete();
+      }
+    }
+  }
+
+  await Future.wait([for (var w = 0; w < jobs.clamp(1, max(1, items.length)); w++) worker(w)]);
+}

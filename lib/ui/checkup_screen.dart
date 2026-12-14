@@ -74,53 +74,22 @@ class CheckupRun extends ChangeNotifier {
 
   String? _notice;
 
-  /// Each worker takes the next source that shares no host with one being checked: sites on the
-  /// same servers (a shared image host) never get two checkups at once.
   Future<void> _check(List<ExtensionSource> list) async {
-    final left = [...list], busy = <Set<String>>[];
-    final hosts = {for (final s in list) s: _hostsOf(s)};
-    var freed = Completer<void>(), started = 0;
+    var started = 0;
     Future<void> afterAll = Future.value();
-    Future<void> worker() async {
-      while (!_stop && left.isNotEmpty) {
-        final i = left.indexWhere((s) => !busy.any((b) => _share(b, hosts[s]!)));
-        if (i < 0) {
-          await freed.future;
-          continue;
-        }
-        final s = left.removeAt(i), mine = hosts[s]!;
-        busy.add(mine);
-        otherWork.value = _notice = tr('Checking {at} of {n}', {'at': ++started, 'n': list.length});
-        try {
-          final seed = Random().nextInt(1 << 31);
-          await before?.call(s, seed);
-          final f = fetch;
-          await checkSource(s, fetch: (u) => f == null ? appFetch(s, u) : f(s, u), seed: seed, quick: quick, cancelled: () => _stop, onChange: (c) {
-            results[s.id] = c;
-            _changed();
-          });
-          // One at a time: they write the same report.
-          await (afterAll = afterAll.then((_) => after?.call()));
-        } finally {
-          busy.remove(mine);
-          final f = freed;
-          freed = Completer();
-          f.complete();
-        }
-      }
-    }
-
-    await Future.wait([for (var w = 0; w < jobs.clamp(1, max(1, list.length)); w++) worker()]);
+    await checkApart(list, jobs: jobs, stopped: () => _stop, hosts: (s) => checkupHosts(s.ext.manifest), check: (s, _) async {
+      otherWork.value = _notice = tr('Checking {at} of {n}', {'at': ++started, 'n': list.length});
+      final seed = Random().nextInt(1 << 31);
+      await before?.call(s, seed);
+      final f = fetch;
+      await checkSource(s, fetch: (u) => f == null ? appFetch(s, u) : f(s, u), seed: seed, quick: quick, cancelled: () => _stop, onChange: (c) {
+        results[s.id] = c;
+        _changed();
+      });
+      // One at a time: they write the same report.
+      await (afterAll = afterAll.then((_) => after?.call()));
+    });
   }
-
-  static Set<String> _hostsOf(ExtensionSource s) => {
-        for (final key in const ['hosts', 'fetchHosts'])
-          if (s.ext.manifest[key] case final List l)
-            for (final h in l)
-              if ('$h'.replaceFirst('*.', '') case final x when x.contains('.') && !x.endsWith('.')) x,
-      };
-
-  static bool _share(Set<String> a, Set<String> b) => a.any((x) => b.any((y) => x == y || x.endsWith('.$y') || y.endsWith('.$x')));
 
   /// The screen may close while a step still waits on the site.
   void _changed() {
