@@ -74,6 +74,10 @@ class NetConfig {
   /// Pages kept for `select` and `text()`; older ones are dropped.
   final int keepPages;
 
+  /// How long parsed pages are kept after the last `select`. A parsed page takes many times the
+  /// memory of its text, which is kept and parsed again if needed.
+  final Duration keepParsed;
+
   /// Extra CAs (PEM) on top of the system's.
   final List<int>? trustedCertificates;
 
@@ -90,6 +94,7 @@ class NetConfig {
     this.perHost = 4,
     this.maxBody = 16 << 20,
     this.keepPages = 8,
+    this.keepParsed = const Duration(seconds: 5),
     this.trustedCertificates,
     this.platform,
   });
@@ -102,6 +107,7 @@ class NetConfig {
       perHost: perHost,
       maxBody: maxBody,
       keepPages: keepPages,
+      keepParsed: keepParsed,
       trustedCertificates: trustedCertificates,
       platform: platform);
 }
@@ -183,6 +189,7 @@ class NetHost extends JsLocalHost {
   final List<String> _reach;
   final Map<String, Uint8List> _files;
   int _nextPage = 1;
+  Timer? _forget;
 
   NetHost(NetSetup setup)
       : config = setup.config,
@@ -208,7 +215,20 @@ class NetHost extends JsLocalHost {
   static JsLocalHost create(Object? setup) => NetHost(setup as NetSetup);
 
   @override
-  void close() => _client.close();
+  void close() {
+    _forget?.cancel();
+    _client.close();
+  }
+
+  /// Parsed pages held right now.
+  int get parsed => _pages.values.where((p) => p._doc != null).length + _strings.length;
+
+  void _forgetParsed() {
+    for (final p in _pages.values) {
+      p._doc = null;
+    }
+    _strings.clear();
+  }
 
   static const _ops = {
     'fetch', 'body', 'bytes', 'json', 'select', 'sleep', 'release', 'cookieGet', 'cookieSet', 'cookieClear', 'checkPassed', //
@@ -583,6 +603,8 @@ class NetHost extends JsLocalHost {
       String html => _parseString(html),
       _ => throw JsHostError('badTarget', 'select needs a fetched response or an HTML string'),
     };
+    _forget?.cancel();
+    _forget = Timer(config.keepParsed, _forgetParsed);
     final List<dom.Element> matches;
     try {
       matches = doc.querySelectorAll(selector);

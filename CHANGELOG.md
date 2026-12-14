@@ -66,7 +66,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
-- Searching all sources no longer runs phones with little memory out of it, which made Android close Hon and other apps (1.3.0 reached 2.4 GB on a 6 GB phone): at most 8 sources wait ready for their next use, and the rest stop at once instead of after 2 minutes.
+- Searching all sources no longer runs phones with little memory out of it, which made Android close Hon and other apps (1.3.0 reached 2.4 GB on a 6 GB phone): at most 8 sources wait ready for their next use, and the rest stop at once instead of after 2 minutes; the pages a source reads are kept parsed only for a few seconds after it last looked at them.
 - Android 13 and later: the “downloads left” notice shows in the notification shade once Hon may post notifications (it asks when you turn on new chapter notices).
 - On Android, the first web page Hon needs after it starts (a site's hidden page, a browser check, signing in) no longer freezes it for a moment: the system's web view now starts in the background.
 - With a big library, sorting it by Most unread, the end of the start-up scan and Hon's start no longer hold it up for a moment, and changing a category's sort, filter or layout works out only that category again and redraws only the library. The filter and sort sheet no longer lists every chapter's language each time it's built, so picking a sort no longer holds it up.
