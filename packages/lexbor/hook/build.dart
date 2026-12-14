@@ -17,7 +17,7 @@ void main(List<String> args) async {
     final lexbor = [
       for (final m in [..._modules.map((m) => 'lexbor/$m'), 'lexbor/ports/$port'])
         for (final f in Directory.fromUri(root.resolve(m)).listSync(recursive: true))
-          if (f is File && f.path.endsWith('.c')) f.absolute.path.substring(rootPath.length).replaceAll(r'\\', '/'),
+          if (f is File && f.path.endsWith('.c')) f.absolute.path.substring(rootPath.length).replaceAll('\\', '/'),
     ]..sort();
     // MSVC writes one object per file name, and several lexbor files share one (state.c,
     // parser.c…): those are built through src/renamed/, named after their path.
