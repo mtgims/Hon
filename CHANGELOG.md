@@ -68,6 +68,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- Swiping between library categories quickly works: a swipe that starts while the last category is still sliding in now moves on to the next one, instead of being ignored.
 - A page built so oddly that reading it would take minutes or gigabytes (nested thousands of levels deep, say) no longer keeps a source busy: the source is told the page is too odd to read, after about a second.
 - Selectors with `:nth-child()`, and ones like `li:last-child span`, find what they should: MangaFreak chapters get their dates, and MangaThemesia sites read their breadcrumbs.
 - A page field with an attribute after each alternative (`a img@src, b img@src`) reads all of them, not only the first: series on Mangabat and the other MangaBox sites get their cover on either page layout.

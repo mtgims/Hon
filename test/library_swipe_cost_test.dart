@@ -32,6 +32,52 @@ Future<({int builds, Map<String, int> layouts})> measure(WidgetTester t, Future<
 }
 
 void main() {
+  testWidgets('a swipe that starts while the last one is still sliding moves on from the category it slid to', (t) async {
+    await l.start(t);
+    app.settings.set('theme.animations', true);
+    final a = app.shelf.addCategory('A'), b = app.shelf.addCategory('B'), c = app.shelf.addCategory('C');
+    for (var i = 0; i < 9; i++) {
+      app.shelf.add(l.single('x$i', 'Title $i'), categories: [[a, b, c][i % 3].id]);
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 2));
+    Future<void> swipe(double dx) async {
+      final g = await t.startGesture(const Offset(250, 500));
+      for (var i = 0; i < 5; i++) {
+        await g.moveBy(Offset(dx / 5, 0));
+        await t.pump(const Duration(milliseconds: 8));
+      }
+      await g.up();
+      for (var i = 0; i < 3; i++) {
+        await t.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    await swipe(-300);
+    expect(libraryTab.value, app.shelf.all.id, reason: 'still sliding');
+    await swipe(-300);
+    await t.pumpAndSettle();
+    expect(libraryTab.value, b.id, reason: 'two quick swipes moved one category');
+    expect(find.text('Title 1'), findsOneWidget);
+
+    await swipe(300);
+    await swipe(300);
+    await t.pumpAndSettle();
+    expect(libraryTab.value, app.shelf.all.id);
+
+    // Caught on its way back, a short swipe stays where it was.
+    final g = await t.startGesture(const Offset(250, 500));
+    await g.moveBy(const Offset(-60, 0));
+    await t.pump(const Duration(milliseconds: 8));
+    await g.up();
+    await t.pump(const Duration(milliseconds: 16));
+    await swipe(-300);
+    await t.pumpAndSettle();
+    expect(libraryTab.value, a.id);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('a category swipe moves the lists without laying out or rebuilding the page', (t) async {
     await l.start(t);
     app.settings.set('theme.animations', true);
