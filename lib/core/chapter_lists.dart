@@ -164,7 +164,7 @@ class ChapterLists {
       final h = history.entries[e.gallery.key];
       if (h != null && !h.marked && (last == null || h.at.isAfter(history.entries[last.gallery.key]!.at))) last = e;
     }
-    if (last != null && !finished(last)) return (entry: last, page: history.entries[last.gallery.key]!.page);
+    if (last != null && !history.atEnd(last.gallery)) return (entry: last, page: history.entries[last.gallery.key]!.page);
     final from = last == null ? 0 : readable.indexOf(last) + 1;
     final next = readable.skip(from).where((e) => !finished(e)).firstOrNull ?? readable.where((e) => !finished(e)).firstOrNull;
     return (entry: next ?? last ?? readable.first, page: 0);

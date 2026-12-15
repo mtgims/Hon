@@ -19,7 +19,10 @@ class HistoryEntry {
 
   /// Removed from History's list; its progress still counts. Reading it again lists it again.
   bool hidden;
-  HistoryEntry(this.gallery, this.page, this.at, {this.marked = false, this.hidden = false});
+
+  /// Read to its end before and opened again: still read, wherever [page] is now.
+  bool read;
+  HistoryEntry(this.gallery, this.page, this.at, {this.marked = false, this.hidden = false, this.read = false});
 
   /// Read, not only marked, and on History's list: what "last read" goes by.
   bool get shown => !marked && !hidden;
@@ -120,7 +123,7 @@ class History extends ChangeNotifier with Generation, PartVersions {
       final s = m['title'] == null ? series['${m['source'] ?? 'local'}:${m['id'] ?? ''}'] : null;
       final g = s == null ? Gallery.fromJson(m) : _chapterOf(s, m);
       entries[g.key] = HistoryEntry(g, (e['page'] as num).toInt(),
-          DateTime.tryParse('${e['at']}') ?? DateTime(2000), marked: e['marked'] == true, hidden: e['hidden'] == true);
+          DateTime.tryParse('${e['at']}') ?? DateTime(2000), marked: e['marked'] == true, hidden: e['hidden'] == true, read: e['read'] == true);
     }
     return entries;
   }
@@ -159,7 +162,7 @@ class History extends ChangeNotifier with Generation, PartVersions {
   // of entries, saved after every page turn.
 
   static String _entryJson(HistoryEntry e, String gallery) =>
-      '{"gallery":$gallery,"page":${e.page},"at":"${e.at.toIso8601String()}"${e.marked ? ',"marked":true' : ''}${e.hidden ? ',"hidden":true' : ''}}';
+      '{"gallery":$gallery,"page":${e.page},"at":"${e.at.toIso8601String()}"${e.marked ? ',"marked":true' : ''}${e.hidden ? ',"hidden":true' : ''}${e.read ? ',"read":true' : ''}}';
 
   /// The first save would encode every entry, so that's done beforehand: from the file on
   /// another isolate, then given to the entries that didn't change since.
@@ -232,8 +235,11 @@ class History extends ChangeNotifier with Generation, PartVersions {
   /// doesn't rebuild everything showing progress.
   void record(Gallery g, int page, {bool quiet = false}) {
     if (!settings.b('priv.history')) return;
-    final known = entries.containsKey(g.key);
-    _put(HistoryEntry(g, page, DateTime.now()));
+    final old = entries[g.key];
+    final e = HistoryEntry(g, page, DateTime.now());
+    e.read = old != null && _finished(old, g.pages) && !_atEnd(e, g.pages);
+    _put(e);
+    final known = old != null;
     if (quiet && known) {
       _quiet = true;
       file.schedule(_encoded, after: _whileReading);
@@ -276,8 +282,11 @@ class History extends ChangeNotifier with Generation, PartVersions {
     if (e != null && _bySeries != null) _edited.add(e.gallery.seriesKey);
   }
 
-  /// Read to the last page, or marked read.
+  /// Read to the last page once, or marked read.
   bool finished(Gallery g) => finishedKey(g.key, g.pages);
+
+  /// At its last page now, or marked read: a reading [finished] but opened again isn't.
+  bool atEnd(Gallery g) => _atEnd(entries[g.key], g.pages);
 
   /// [pages] is used when the reading didn't record a page count.
   bool finishedKey(String key, int pages) => _finished(entries[key], pages);
@@ -289,7 +298,9 @@ class History extends ChangeNotifier with Generation, PartVersions {
     return r == null ? null : (chapter, pages) => _finished(r.chapters[chapter], pages);
   }
 
-  static bool _finished(HistoryEntry? h, int pages) {
+  static bool _finished(HistoryEntry? h, int pages) => h != null && (h.read || _atEnd(h, pages));
+
+  static bool _atEnd(HistoryEntry? h, int pages) {
     if (h == null) return false;
     final n = h.gallery.pages > 0 ? h.gallery.pages : pages;
     return h.marked || (n > 0 && h.page >= n - 1);
@@ -314,7 +325,9 @@ class History extends ChangeNotifier with Generation, PartVersions {
       }
       final pages = e.gallery.pages > 0 ? e.gallery.pages : g.pages;
       if (pages > 0) {
-        e.page = pages - 1;
+        e
+          ..page = pages - 1
+          ..read = false;
       } else {
         e.marked = true;
       }

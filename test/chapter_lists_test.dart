@@ -63,6 +63,26 @@ void main() {
     expect(chapters.progress(s).at?.page, 0);
   });
 
+  test('a chapter read to its end stays read when opened again, and Continue resumes it there', () {
+    final s = series('a', [ch('c1', 1), ch('c2', 2), ch('c3', 3)]);
+    Gallery c(int i) => s.chapterOf(s.chapters[i]);
+    history
+      ..record(c(0), 9)
+      ..record(c(1), 9);
+    history.record(c(1), 2);
+    expect(chapters.finished(chapters.of(s)[1]), isTrue);
+    expect(chapters.progress(s).at?.entry.chapter.id, 'c2');
+    expect(chapters.progress(s).at?.page, 2);
+    history.record(c(1), 9);
+    expect(chapters.progress(s).at?.entry.chapter.id, 'c3', reason: 'at its end again');
+    history
+      ..record(c(1), 0)
+      ..markUnread([c(1).key]);
+    expect(chapters.finished(chapters.of(s)[1]), isFalse, reason: 'marked unread');
+    history.record(c(1), 3);
+    expect(chapters.finished(chapters.of(s)[1]), isFalse, reason: 'never finished since');
+  });
+
   test('a series whose source is gone and that has nothing saved has nowhere to continue', () {
     final s = Gallery(source: 'gone', id: 'a', title: 'a', kind: 'series', chapters: [ch('c1', 1)]);
     expect(chapters.readable(chapters.of(s).single), isFalse);
@@ -145,6 +165,21 @@ void main() {
       c.filter['unread'] = true;
       shelf.changed(c);
       expect([for (final r in rows.rows(c, '')) r.title.key], ['site:many', 'site:few']);
+    });
+
+    test('opening a chapter read before, from the one before it, leaves the unread count as it was', () {
+      final s = series('s', [ch('c1', 1), ch('c2', 2), ch('c3', 3), ch('c4', 4)]);
+      shelf.add(s);
+      Gallery c(int i) => s.chapterOf(s.chapters[i]);
+      history
+        ..record(c(0), 9)
+        ..record(c(1), 9);
+      final t = rows.titlesFor(shelf.all).single;
+      expect(rows.unreadOf(t), 2);
+      history
+        ..record(c(0), 9)
+        ..record(c(1), 0);
+      expect(rows.unreadOf(t), 2);
     });
 
     test('a title\'s unread count is counted again only when its own reading changes', () {

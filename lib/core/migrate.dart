@@ -40,11 +40,11 @@ Migration migrate(Gallery from, Gallery to, {bool filesKept = false}) {
         unmatched++;
         continue;
       }
-      final done = app.history.finishedKey(g.key, g.pages);
-      moved.add(HistoryEntry(to.chapterOf(c), e.page, e.at, marked: done || e.marked, hidden: e.hidden));
+      final done = app.history.finishedKey(g.key, g.pages) && !e.read;
+      moved.add(HistoryEntry(to.chapterOf(c), e.page, e.at, marked: done || e.marked, hidden: e.hidden, read: e.read));
     }
   } else if (app.history.entries[from.key] case final e?) {
-    moved.add(HistoryEntry(to, e.page, e.at, marked: e.marked || app.history.finishedKey(from.key, from.pages), hidden: e.hidden));
+    moved.add(HistoryEntry(to, e.page, e.at, marked: e.marked || !e.read && app.history.finishedKey(from.key, from.pages), hidden: e.hidden, read: e.read));
   }
   final historyBefore = app.history.put(moved);
 

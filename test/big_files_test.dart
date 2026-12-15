@@ -164,6 +164,23 @@ void main() {
     expect(h.entries['site:1#c1']!.marked, isTrue);
   });
 
+  test('a chapter read before and being read again is saved as read, and only that one says so', () async {
+    final h = history(), s = series('1');
+    Gallery c(int i) => s.chapterOf(s.chapters[i])..pages = 10;
+    h
+      ..record(c(0), 9)
+      ..record(c(1), 9)
+      ..record(c(1), 2)
+      ..record(c(2), 2);
+    await h.file.flush();
+    final saved = jsonDecode(await File(p.join(dir.path, 'history.json')).readAsString()) as List;
+    expect([for (final e in saved) e['read']], [null, true, null]);
+    final again = history();
+    await again.load();
+    expect([for (var i = 0; i < 3; i++) again.finished(c(i))], [true, true, false]);
+    expect(again.entries[c(1).key]!.page, 2);
+  });
+
   test('a series\' version changes only when its own reading does', () {
     final h = history(), a = series('1'), b = series('2');
     final va = h.versionOf(a.seriesKey), vb = h.versionOf(b.seriesKey);

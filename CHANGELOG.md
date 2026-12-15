@@ -68,6 +68,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- A chapter read to its end stays read when it's opened again (to re-read it, from "Next chapter", or by Continue on a series read through), until it's marked unread: it no longer counts as unread again in the library, the chapter list, Updates and the Unread filter. Continue still picks it up where it was left.
 - A chapter read before no longer shows pages in the wrong places when Hon's image cache held the wrong picture for one: for sites that list a chapter's pages together (almost all of them), a cached page is used only if it still comes from the page's address, and is fetched again otherwise. Pages cached by older versions are fetched again once.
 - iPhone and iPad: AVIF pages (Atsumaru and other sites) are decoded by Hon itself, as on the other platforms, so they also show on iOS 15, whose system has no AVIF decoder.
 - Swiping between library categories quickly works: a swipe that starts while the last category is still sliding in now moves on to the next one, instead of being ignored.
