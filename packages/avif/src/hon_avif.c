@@ -10,9 +10,12 @@
 #include <windows.h>
 #else
 #define HON_EXPORT __attribute__((visibility("default")))
+#include <fcntl.h>
 #include <sys/mman.h>
-#include <sys/syscall.h>
 #include <unistd.h>
+#if !defined(__APPLE__)
+#include <sys/syscall.h>
+#endif
 #endif
 
 /* Decodes the first frame and gets the RGBA image ready (straight rows, 8 bits per channel) for
@@ -64,8 +67,9 @@ HON_EXPORT int hon_avif_decode(const uint8_t *data, size_t size, uint32_t max_pi
 /* A file that lives in memory, for Flutter to read by path: Flutter copies a buffer made from
    bytes on its UI thread, but one made from a file on a worker thread, and a tall page is tens
    of MB. Linux and Android: an anonymous memfd, by number because bionic declares memfd_create
-   only from API 30 (1 is MFD_CLOEXEC). Windows: a temporary file in dir (UTF-8), deleted when
-   its last handle closes, crashes included; Flutter opens files sharing delete. */
+   only from API 30 (1 is MFD_CLOEXEC). Apple has no memfd: a file in dir, unlinked at once and
+   opened again through /dev/fd. Windows: a temporary file in dir (UTF-8), deleted when its last
+   handle closes, crashes included; Flutter opens files sharing delete. */
 static int file_open(const char *dir, intptr_t *file, char *path, size_t path_size) {
 #if defined(_WIN32)
   static volatile LONG made = 0;
@@ -83,6 +87,20 @@ static int file_open(const char *dir, intptr_t *file, char *path, size_t path_si
     if (GetLastError() != ERROR_FILE_EXISTS) return -1;
   }
   return -1;
+#elif defined(__APPLE__)
+  int n = snprintf(path, path_size, "%s/hon_avif_pixels_XXXXXX", dir);
+  if (n < 0 || (size_t)n >= path_size) return -1;
+  int fd = mkstemp(path);
+  if (fd < 0) return -1;
+  unlink(path);
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
+  n = snprintf(path, path_size, "/dev/fd/%d", fd);
+  if (n < 0 || (size_t)n >= path_size) {
+    close(fd);
+    return -1;
+  }
+  *file = fd;
+  return 0;
 #else
   (void)dir;
   int fd = (int)syscall(__NR_memfd_create, "hon_avif", 1u);

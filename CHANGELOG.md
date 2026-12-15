@@ -68,6 +68,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- iPhone and iPad: AVIF pages (Atsumaru and other sites) are decoded by Hon itself, as on the other platforms, so they also show on iOS 15, whose system has no AVIF decoder.
 - Swiping between library categories quickly works: a swipe that starts while the last category is still sliding in now moves on to the next one, instead of being ignored.
 - A page built so oddly that reading it would take minutes or gigabytes (nested thousands of levels deep, say) no longer keeps a source busy: the source is told the page is too odd to read, after about a second.
 - Selectors with `:nth-child()`, and ones like `li:last-child span`, find what they should: MangaFreak chapters get their dates, and MangaThemesia sites read their breadcrumbs.

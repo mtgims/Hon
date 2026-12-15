@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:code_assets/code_assets.dart';
 import 'package:test/test.dart';
 
@@ -20,12 +22,19 @@ void main() {
     );
   }, timeout: const Timeout(Duration(minutes: 5)));
 
-  test('builds nothing for Apple platforms, which decode AVIF themselves', () async {
+  // iOS before 16 has no AVIF decoder, so iOS uses ours too. Needs Xcode.
+  test('builds the decoder for iOS', () async {
     await testCodeBuildHook(
       mainMethod: hook.main,
       targetOS: OS.iOS,
       targetArchitecture: Architecture.arm64,
-      check: (input, output) => expect(output.assets.code, isEmpty),
+      targetIOSSdk: IOSSdk.iPhoneOS,
+      iOSDeploymentVersion: AppleVersion(15),
+      check: (input, output) {
+        final assets = output.assets.code;
+        expect(assets, hasLength(1));
+        expect(assets.single.id, 'package:avif/src/bindings.dart');
+      },
     );
-  });
+  }, skip: Platform.isMacOS ? false : 'needs Xcode', timeout: const Timeout(Duration(minutes: 5)));
 }

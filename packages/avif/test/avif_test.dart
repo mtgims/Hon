@@ -9,10 +9,13 @@ import 'package:test/test.dart';
 Uint8List image(String name) => File('test/images/$name').readAsBytesSync();
 
 // Only ours: other test files run in this process at the same time and open their own. Windows
-// has no fd list, but its files are deleted on close.
+// has no fd list, but its files are deleted on close. Apple's are unlinked as they're made, so
+// none should ever be listed (clang's own temporary files there are named after hon_avif.c).
 int openFiles([String? dir]) => Platform.isWindows
     ? Directory(dir ?? Directory.systemTemp.path).listSync().where((f) => f.path.contains('hon_avif')).length
-    : Directory('/proc/self/fd').listSync().where((f) {
+    : Platform.isMacOS || Platform.isIOS
+    ? Directory(dir ?? Directory.systemTemp.path).listSync().where((f) => f.path.contains('hon_avif_pixels_')).length
+    : Directory('/proc/self/fd').listSync(followLinks: false).where((f) {
         try {
           return Link(f.path).targetSync().contains('hon_avif');
         } on FileSystemException {

@@ -7,9 +7,10 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'telemetry.dart';
 
-// Flutter on Linux and Windows has no AVIF decoder (some sites serve nothing else), and Android's
-// refuses pages taller than a video frame. Buffers made by [imageBuffer] remember AVIF bytes, and
-// [HonBinding] decodes those with libavif.
+// AVIF is decoded with libavif everywhere: Flutter on Linux and Windows has none (some sites
+// serve nothing else), Android's refuses pages taller than a video frame, and iOS before 16 and
+// macOS before 13 have none. Buffers made by [imageBuffer] remember AVIF bytes, and [HonBinding]
+// decodes those with libavif.
 final _avif = Expando<Uint8List>('avif');
 
 Future<ui.ImmutableBuffer> imageBuffer(Uint8List bytes) async {

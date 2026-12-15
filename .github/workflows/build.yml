@@ -165,6 +165,13 @@ jobs:
         working-directory: packages/hon_html
         timeout-minutes: 15
         run: dart pub get && dart test --reporter expanded
+      - name: AVIF tests (libavif built with Apple clang, for macOS and iOS)
+        working-directory: packages/avif
+        timeout-minutes: 15
+        run: dart pub get && dart test --reporter expanded
+      - name: AVIF through Hon's image path (macOS)
+        timeout-minutes: 10
+        run: flutter test test/avif_images_test.dart --reporter expanded
       - run: flutter build ios --release --no-codesign --dart-define=HON_UPDATES=true
       - name: Package
         run: |
