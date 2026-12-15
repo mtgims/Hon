@@ -88,7 +88,7 @@ static int file_open(const char *dir, intptr_t *file, char *path, size_t path_si
   }
   return -1;
 #elif defined(__APPLE__)
-  int n = snprintf(path, path_size, "%s/hon_avif_XXXXXX", dir);
+  int n = snprintf(path, path_size, "%s/hon_avif_pixels_XXXXXX", dir);
   if (n < 0 || (size_t)n >= path_size) return -1;
   int fd = mkstemp(path);
   if (fd < 0) return -1;
