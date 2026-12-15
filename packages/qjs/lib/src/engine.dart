@@ -101,6 +101,18 @@ class JsEngine {
   /// As [callWithString], with [bytes] as a Uint8Array.
   Object? callWithUint8Array(String name, String headJson, Uint8List bytes) => _callRaw(name, headJson, 3, bytes);
 
+  /// As [callWithString], with the value of the JSON text at [data]: [length] bytes, then a 0
+  /// byte. Read where it is, without a copy.
+  Object? callWithNativeJson(String name, String headJson, Pointer<Uint8> data, int length) {
+    final n = name.toNativeUtf8(), h = _cString(headJson);
+    try {
+      return _result(qjsCallRaw(_live, n, h.$1, h.$2, 4, data, length, _out, _outLen));
+    } finally {
+      calloc.free(n);
+      calloc.free(h.$1);
+    }
+  }
+
   Object? _callRaw(String name, String headJson, int kind, Uint8List data) {
     final n = name.toNativeUtf8(), h = _cString(headJson);
     final d = calloc<Uint8>(data.isEmpty ? 1 : data.length);

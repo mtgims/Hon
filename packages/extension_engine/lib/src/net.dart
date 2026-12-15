@@ -5,8 +5,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:html/dom.dart' as dom;
-import 'package:html/parser.dart' as html_parser;
+import 'package:hon_html/hon_html.dart';
 import 'package:qjs/qjs.dart';
 
 import 'credentials.dart';
@@ -182,7 +181,8 @@ class NetHost extends JsLocalHost {
   final Transport _client;
   final CookieJar _jar;
   final _pages = <int, _Page>{};
-  final _strings = <({String html, dom.Document doc})>[];
+  final _strings = <({String html, HtmlDoc? doc})>[];
+  HtmlSelectors? _selectors;
   final _hosts = <String, _HostQueue>{};
   final _windows = <int, _Window>{};
   final Map<String, String> _agents;
@@ -217,15 +217,20 @@ class NetHost extends JsLocalHost {
   @override
   void close() {
     _forget?.cancel();
+    _forgetParsed();
+    _selectors?.dispose();
     _client.close();
   }
 
   /// Parsed pages held right now.
-  int get parsed => _pages.values.where((p) => p._doc != null).length + _strings.length;
+  int get parsed => _pages.values.where((p) => p.parsed).length + _strings.where((d) => d.doc != null).length;
 
   void _forgetParsed() {
     for (final p in _pages.values) {
-      p._doc = null;
+      p.forget();
+    }
+    for (final d in _strings) {
+      d.doc?.dispose();
     }
     _strings.clear();
   }
@@ -261,7 +266,7 @@ class NetHost extends JsLocalHost {
       case 'select':
         return select(args[0], '${args[1]}', args.elementAtOrNull(2) as Map?);
       case 'release':
-        _pages.remove(args[0]);
+        _pages.remove(args[0])?.forget();
         return null;
       case 'sleep':
         await Future<void>.delayed(Duration(milliseconds: ((args.firstOrNull as num?) ?? 0).toInt().clamp(0, 60000)));
@@ -397,9 +402,9 @@ class NetHost extends JsLocalHost {
       }
       final bytes = await _readBody(res, timeout);
       final secrets = _secretValues();
-      final text = _decode(bytes, res.contentType);
+      final (text, wasUtf8) = _decode(bytes, res.contentType);
       final masked = creds.mask(text, secrets);
-      final id = _keep(_Page(masked, masked == text ? bytes : null));
+      final id = _keep(_Page(masked, masked == text ? bytes : null, masked == text && wasUtf8));
       final check = isBrowserCheck(res.status, res.header, text);
       if (check) {
         _trouble('challenged');
@@ -511,13 +516,14 @@ class NetHost extends JsLocalHost {
     }
   }
 
-  static String _decode(List<int> bytes, ContentType? type) {
+  /// The text, and whether it was read as UTF-8.
+  static (String, bool) _decode(List<int> bytes, ContentType? type) {
     final enc = Encoding.getByName(type?.charset?.toLowerCase());
-    if (enc == null || enc == utf8) return utf8.decode(bytes, allowMalformed: true);
+    if (enc == null || enc == utf8) return (utf8.decode(bytes, allowMalformed: true), true);
     try {
-      return enc.decode(bytes);
+      return (enc.decode(bytes), false);
     } on FormatException {
-      return utf8.decode(bytes, allowMalformed: true);
+      return (utf8.decode(bytes, allowMalformed: true), true);
     }
   }
 
@@ -592,7 +598,7 @@ class NetHost extends JsLocalHost {
     final id = _nextPage++;
     _pages[id] = p;
     while (_pages.length > config.keepPages) {
-      _pages.remove(_pages.keys.first);
+      _pages.remove(_pages.keys.first)?.forget();
     }
     return id;
   }
@@ -602,67 +608,54 @@ class NetHost extends JsLocalHost {
 
   /// Without [fields], each match as `{text, html, attrs}`. With fields (`{name: 'sub selector'}`,
   /// `'sel@attr'` for an attribute, `['sel']` for all matches, `''` for the match itself), an
-  /// object of just those strings per match.
-  List<Map<String, Object?>> select(Object? target, String selector, Map<Object?, Object?>? fields) {
-    final doc = switch (target) {
-      num id => _page(id).doc,
-      String html => _parseString(html),
-      _ => throw JsHostError('badTarget', 'select needs a fetched response or an HTML string'),
-    };
-    _forget?.cancel();
-    _forget = Timer(config.keepParsed, _forgetParsed);
-    final List<dom.Element> matches;
+  /// object of just those strings per match. The answer is JSON that goes to the script as it is.
+  JsNativeJson select(Object? target, String selector, Map<Object?, Object?>? fields) {
     try {
-      matches = doc.querySelectorAll(selector);
-    } catch (e) {
-      throw JsHostError('badSelector', 'Bad selector "$selector"');
-    }
-    if (fields == null) {
-      return [
-        for (final e in matches)
-          {
-            'text': e.text.trim(),
-            'html': e.outerHtml,
-            'attrs': {for (final a in e.attributes.entries) '${a.key}': a.value},
-          },
-      ];
-    }
-    return [
-      for (final e in matches)
-        {
-          for (final f in fields.entries)
-            '${f.key}': switch (f.value) {
-              List l when l.isNotEmpty => [for (final hit in _query(e, '${l.first}', all: true)) _read(hit, '${l.first}')],
-              final v => _query(e, '$v').map((hit) => _read(hit, '$v')).firstOrNull,
-            },
-        },
-    ];
-  }
-
-  static Iterable<dom.Element> _query(dom.Element root, String field, {bool all = false}) {
-    final at = field.lastIndexOf('@');
-    final sel = (at >= 0 ? field.substring(0, at) : field).trim();
-    if (sel.isEmpty) return [root];
-    try {
-      return all ? root.querySelectorAll(sel) : [?root.querySelector(sel)];
-    } catch (_) {
-      throw JsHostError('badSelector', 'Bad selector "$sel"');
+      final doc = switch (target) {
+        num id => _page(id).doc,
+        String html => _parseString(html),
+        _ => throw JsHostError('badTarget', 'select needs a fetched response or an HTML string'),
+      };
+      _forget?.cancel();
+      _forget = Timer(config.keepParsed, _forgetParsed);
+      final j = (_selectors ??= HtmlSelectors()).select(doc, selector,
+          fields: fields == null ? null : [for (final f in fields.entries) _field('${f.key}', f.value)], max: config.maxBody);
+      return JsNativeJson(j.data, j.length, j.dispose);
+    } on BadSelector catch (e) {
+      throw JsHostError('badSelector', 'Bad selector "${e.selector}"');
+    } on SelectTooBig {
+      throw JsHostError('tooLarge', 'What the selector matched is over ${config.maxBody >> 20} MB; select less');
+    } on PageTooComplex {
+      throw JsHostError('tooLarge', 'The page is built too oddly to read');
+    } on SelectTooSlow {
+      throw JsHostError('tooLarge', 'The selector takes too long on this page; select less');
     }
   }
 
-  static String? _read(dom.Element e, String field) {
-    final at = field.lastIndexOf('@');
-    return at >= 0 ? e.attributes[field.substring(at + 1)] : e.text.trim();
+  static HtmlField _field(String name, Object? v) {
+    final all = v is List && v.isNotEmpty;
+    final spec = all ? '${v.first}' : '$v';
+    final at = spec.lastIndexOf('@');
+    if (at < 0) return HtmlField(name, spec.trim(), all: all);
+    final attr = spec.substring(at + 1);
+    // 'a img@src, b img@src': the same attribute may follow each alternative.
+    final sel = spec.substring(0, at).replaceAll(RegExp('@${RegExp.escape(attr.trim())}\\s*(?=,)'), '');
+    return HtmlField(name, sel.trim(), attr: attr, all: all);
   }
 
-  dom.Document _parseString(String html) {
+  HtmlDoc _parseString(String html) {
     for (final d in _strings) {
-      if (identical(d.html, html) || d.html == html) return d.doc;
+      if (identical(d.html, html) || d.html == html) return d.doc ?? (throw PageTooComplex());
     }
-    final doc = html_parser.parse(html);
+    HtmlDoc? doc;
+    try {
+      doc = HtmlDoc.parse(utf8.encode(html));
+    } on PageTooComplex {
+      doc = null;
+    }
     _strings.insert(0, (html: html, doc: doc));
-    if (_strings.length > 2) _strings.removeLast();
-    return doc;
+    if (_strings.length > 2) _strings.removeLast().doc?.dispose();
+    return doc ?? (throw PageTooComplex());
   }
 }
 
@@ -671,9 +664,31 @@ class _Page {
 
   /// As received, unless a secret had to be masked out.
   final Uint8List? bytes;
-  dom.Document? _doc;
-  _Page(this.text, [this.bytes]);
-  dom.Document get doc => _doc ??= html_parser.parse(text);
+
+  /// [bytes] are [text] in UTF-8, so they can be parsed as they are.
+  final bool utf8Bytes;
+  HtmlDoc? _doc;
+  _Page(this.text, [this.bytes, this.utf8Bytes = false]);
+
+  // A page given up on stays so: parsing it again would only take as long again.
+  bool _tooComplex = false;
+
+  HtmlDoc get doc {
+    if (_tooComplex) throw PageTooComplex();
+    try {
+      return _doc ??= HtmlDoc.parse(utf8Bytes ? bytes! : utf8.encode(text));
+    } on PageTooComplex {
+      _tooComplex = true;
+      rethrow;
+    }
+  }
+
+  bool get parsed => _doc != null;
+
+  void forget() {
+    _doc?.dispose();
+    _doc = null;
+  }
 }
 
 /// At most [slots] at once, started at least [gap] apart.

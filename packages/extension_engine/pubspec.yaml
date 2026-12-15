@@ -8,8 +8,9 @@ environment:
 
 dependencies:
   crypto: ^3.0.6
-  html: ^0.15.7
   pointycastle: ^3.9.1
+  hon_html:
+    path: ../hon_html
   qjs:
     path: ../qjs
 

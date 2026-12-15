@@ -50,6 +50,16 @@ class JsJsonText {
   const JsJsonText(this.text, {this.code = 'badJson', this.message = 'Not JSON'});
 }
 
+/// JSON text in native memory, followed by a 0 byte, that a script gets as its value without the
+/// text passing through Dart. Only from a [JsLocalHost]; [release] is called once it was read or
+/// is no longer needed.
+class JsNativeJson {
+  final Pointer<Uint8> data;
+  final int length;
+  final void Function() release;
+  const JsNativeJson(this.data, this.length, this.release);
+}
+
 /// Bytes a script gets as a Uint8Array; a plain [Uint8List] arrives as an array of numbers.
 class JsUint8Array {
   final Uint8List bytes;
@@ -58,7 +68,7 @@ class JsUint8Array {
 
 // Strings and bytes go in as they are, which for a big page is several times faster than
 // escaping to JSON and parsing back.
-const _asJson = 0, _asString = 1, _asBytes = 2, _asJsonText = 3, _asUint8Array = 4;
+const _asJson = 0, _asString = 1, _asBytes = 2, _asJsonText = 3, _asUint8Array = 4, _asNativeJson = 5;
 
 // A typed array a script passes to the host travels as {"\u0000b": "<latin1>"}: far smaller and
 // quicker to read than JSON numbers. It arrives as a Uint8List.
@@ -83,6 +93,7 @@ List<Object?> _answer(String op, Object? v) {
       Uint8List b => [true, _asBytes, b, null],
       JsUint8Array b => [true, _asUint8Array, b.bytes, null],
       JsJsonText j => [true, _asJsonText, j.text, [j.code, j.message]],
+      JsNativeJson j => [true, _asNativeJson, j, null],
       final v => [true, _asJson, jsonEncode(v), null],
     };
   } on JsonUnsupportedObjectError {
@@ -494,6 +505,13 @@ void _main(_Boot boot) {
           js.callWithUint8Array('__qjs_settle', '[$id,true]', data as Uint8List);
         case _asJsonText:
           js.callWithString('__qjs_settle_json', jsonEncode([id, ...extra as List]), data as String);
+        case _asNativeJson:
+          final j = data as JsNativeJson;
+          try {
+            js.callWithNativeJson('__qjs_settle', '[$id,true]', j.data, j.length);
+          } finally {
+            j.release();
+          }
         default:
           js.callJson('__qjs_settle', '[$id,$ok,$data]');
       }
@@ -511,7 +529,10 @@ void _main(_Boot boot) {
     } catch (e) {
       a = _failed(e);
     }
-    if (closed || g != gen) return;
+    if (closed || g != gen) {
+      if (a[2] case JsNativeJson j) j.release();
+      return;
+    }
     settle(id, a);
   };
 

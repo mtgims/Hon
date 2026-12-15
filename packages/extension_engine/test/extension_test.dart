@@ -52,6 +52,13 @@ Future<void> serve(HttpRequest r) async {
     case '/latin1':
       res.headers.contentType = ContentType('text', 'plain', charset: 'iso-8859-1');
       res.add(latin1.encode('café'));
+    case '/latin1.html':
+      res.headers.contentType = ContentType('text', 'html', charset: 'iso-8859-1');
+      res.add(latin1.encode('<p title="né">café</p>'));
+    case '/tangled':
+      // Formatting elements reopened for every letter: the spec's tree for it grows quadratically.
+      res.headers.contentType = ContentType.html;
+      res.write('<body>${[for (var i = 0; i < 16000; i++) '<b $i>'].join()}${[for (var i = 0; i < 16000; i++) '<i $i>'].join()}${'x</b>' * 16000}');
     case '/away':
       res.statusCode = 302;
       res.headers.set('location', 'http://localhost:${server.port}/echo');
@@ -98,6 +105,17 @@ var extension = {
     var first = await host.fetch(base + '/list');
     for (var i = 0; i < 9; i++) await host.fetch(base + '/json');
     try { await first.text(); } catch (e) { return e.code; }
+  },
+  async selectFrom(url, sel) { return host.select(await host.fetch(url), sel, { t: '', title: '@title' }); },
+  async pick(html, fields) { try { return await host.select(html, 'body', fields); } catch (e) { return e.code; } },
+  async selectTwice(url) {
+    var r = await host.fetch(url), out = [];
+    for (var i = 0; i < 2; i++) {
+      var t = Date.now();
+      try { await host.select(r, 'b'); out.push('read'); } catch (e) { out.push([e.code, e.message]); }
+      out.push(Date.now() - t);
+    }
+    return out;
   },
   async selectString() { return host.select('<ul><li>a</li><li>b</li></ul>', 'li', { t: '' }); },
   async badSelector() { try { await host.select('<p>', 'p[[', {}); } catch (e) { return e.code; } },
@@ -223,6 +241,22 @@ void main() {
   test('HTTP errors are responses, not exceptions; charsets', () async {
     expect(await e.call('text', ['$base/missing']), [404, false, 'nope']);
     expect(await e.call('text', ['$base/latin1']), [200, true, 'café']);
+    expect(await e.call('selectFrom', ['$base/latin1.html', 'p']), [{'t': 'café', 'title': 'né'}]);
+    expect(await e.call('selectFrom', ['$base/list?n=1', 'h1']), [{'t': 'Results', 'title': null}]);
+  });
+
+  test('a field may name its attribute after each alternative', () async {
+    const fields = {'cover': '.pic img@src, .image img@src', 'plain': '.pic img, .image img@src'};
+    expect(await e.call('pick', ['<div class="image"><img src="b.jpg"></div>', fields]), [{'cover': 'b.jpg', 'plain': 'b.jpg'}]);
+    expect(await e.call('pick', ['<div class="pic"><img src="a.jpg"></div>', fields]), [{'cover': 'a.jpg', 'plain': 'a.jpg'}]);
+    expect(await e.call('pick', ['<a href="/x"><img src="c.jpg"></a>', {'mixed': 'a@href, img@src'}]), 'badSelector');
+  });
+
+  test('a page too tangled to parse fails as tooLarge, and is not parsed again', () async {
+    final r = await e.call('selectTwice', ['$base/tangled']) as List;
+    expect(r[0], ['tooLarge', contains('too oddly')]);
+    expect(r[2], r[0]);
+    expect(r[3], lessThan((r[1] as num) / 4), reason: 'the second select took as long as the first');
   });
 
   test('network failures have codes', () async {
