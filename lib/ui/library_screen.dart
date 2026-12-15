@@ -203,11 +203,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _cached = <String, (Object, List<LibraryRow>)>{};
   final _found = <String, (List<LibraryRow>, String, List<LibraryRow>)>{};
   List<LibraryRow> _rows = const [];
-  Timer? _warm;
 
   @override
   void dispose() {
-    _warm?.cancel();
     selection.dispose();
     _swipe.dispose();
     _scroll.dispose();
@@ -243,20 +241,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final rows = [for (final r in all) if (matchesLocal(r.title.gallery, query)) r];
     _found[c.id] = (all, query, rows);
     return rows;
-  }
-
-  /// The categories beside this one, once the list has been still for a moment, so a swipe finds
-  /// them ready. (Not an idle-priority task: those wait out animations by re-queuing themselves
-  /// in a busy loop.)
-  void _warmNeighbours() {
-    _warm?.cancel();
-    _warm = Timer(const Duration(milliseconds: 400), () {
-      if (!mounted) return;
-      final tabs = libraryTabs(), i = tabs.indexOf(shownCategory());
-      for (final j in [i + 1, i - 1]) {
-        if (j >= 0 && j < tabs.length) _rowsFor(tabs[j]);
-      }
-    });
   }
 
   List<Gallery> _picked() => [for (final r in _rows) if (selection.keys.contains(r.title.gallery.key)) r.title.gallery];
@@ -344,7 +328,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     if (showTabs) _CategoryTabs(tabs, c, _swipe, key: ValueKey(tabs.map((t) => '${t.id}:${t.name}').join('\n'))),
                   ])));
           final swipes = showTabs && header != null && app.settings.b('lib.swipe');
-          if (swipes) _warmNeighbours();
           final chips = !desk || !showTabs
               ? null
               : Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
@@ -426,13 +409,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
               enabled: swipes,
               swipe: _swipe,
               selection: selection,
-              canGo: (step) => tabs.indexOf(c) + step >= 0 && tabs.indexOf(c) + step < tabs.length,
-              go: (step) {
-                libraryTab.value = tabs[tabs.indexOf(c) + step].id;
+              index: tabs.indexOf(c),
+              count: tabs.length,
+              go: (i) {
+                libraryTab.value = tabs[i].id;
                 // It comes in from the top, as shown beside the old one.
                 if (_scroll.hasClients) _scroll.jumpTo(0);
               },
-              peek: (step) => _peek(tabs[tabs.indexOf(c) + step]),
+              peek: (i) => _peek(tabs[i]),
+              warm: (i) => _rowsFor(tabs[i]),
               child: GridLayout(
               layout: c.display,
               child: rows.isEmpty
@@ -706,17 +691,24 @@ class _SwipeCategories extends StatefulWidget {
   final bool enabled;
   final _Swipe swipe;
   final Selection selection;
-  final bool Function(int step) canGo;
-  final void Function(int step) go;
-  final Widget Function(int step) peek;
+
+  /// The shown category's place among [count].
+  final int index, count;
+  final void Function(int index) go;
+
+  /// Category [index]'s list as it shows beside the shown one, and its rows worked out ahead.
+  final Widget Function(int index) peek;
+  final void Function(int index) warm;
   final Widget child;
   const _SwipeCategories(
       {required this.enabled,
       required this.swipe,
       required this.selection,
-      required this.canGo,
+      required this.index,
+      required this.count,
       required this.go,
       required this.peek,
+      required this.warm,
       required this.child});
 
   @override
@@ -724,28 +716,48 @@ class _SwipeCategories extends StatefulWidget {
 }
 
 class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerProviderStateMixin {
-  late final _settle = AnimationController(vsync: this, duration: Motion.medium)
+  late final _settle = AnimationController(vsync: this)
     ..addListener(_settling)
     ..addStatusListener(_settled);
-  double _from = 0, _to = 0;
+  double _from = 0;
+
+  /// Where the slide ends: 0 back in place, or ±1, the category beside, which then takes over.
+  int _to = 0;
+
+  /// The shown category: moves on as soon as a swipe takes over, before the page is built for it.
+  late int _at = widget.index;
   double get _width => widget.swipe.width;
+  bool _canGo(int step) => _at + step >= 0 && _at + step < widget.count;
 
   /// Built once per swipe.
   final _peeks = <int, Widget>{};
 
-  /// Neighbours kept built offstage, once the list has been still a moment: building one in the
-  /// first frame of a swipe took longer than a frame.
+  /// How far the neighbours are prepared, once the list has been still a moment, one step per
+  /// moment (each can take a frame): 1 their rows, 2 the next one's list, 3 the one before's,
+  /// kept built offstage so a swipe doesn't build one in its first frame.
   int _ready = 0;
   Timer? _prepare;
 
   void _prepareSoon() {
     _prepare?.cancel();
-    _prepare = Timer(const Duration(milliseconds: 500), () {
-      if (!mounted || _ready >= 2) return;
-      // One per idle moment: each is a whole grid.
-      setState(() => _ready++);
+    _prepare = Timer(Duration(milliseconds: const [400, 100, 500][_ready.clamp(0, 2)]), () {
+      if (!mounted || !widget.enabled || _ready >= 3) return;
+      if (_ready == 0) {
+        for (final step in const [1, -1]) {
+          if (_canGo(step)) widget.warm(_at + step);
+        }
+        _ready = 1;
+      } else {
+        setState(() => _ready++);
+      }
       _prepareSoon();
     });
+  }
+
+  void _forget() {
+    _peeks.clear();
+    _ready = 0;
+    _prepareSoon();
   }
 
   @override
@@ -766,36 +778,40 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
   // The next category slides all the way in before it takes over, so the frame that builds its
   // list (the longest of a swipe) has nothing moving on screen.
   void _settled(AnimationStatus s) {
-    if (s != AnimationStatus.completed || _to == 0) return;
-    final step = _to.sign.toInt();
+    if (s == AnimationStatus.completed) _takeOver(done: true);
+  }
+
+  /// The category slid towards becomes the shown one, where it is now: at the end of its slide,
+  /// or when a new swipe catches it on the way, which then goes on from it.
+  void _takeOver({bool done = false}) {
+    final step = _to;
+    if (step == 0) return;
+    final o = done ? 0.0 : widget.swipe.value - step;
     _to = 0;
-    _peeks.clear(); // its neighbours are different now
-    _ready = 0;
-    _prepareSoon();
-    widget.go(step);
-    widget.swipe.value = 0;
+    _at += step;
+    _forget(); // its neighbours are different now
+    widget.go(_at);
+    widget.swipe.value = o;
   }
 
   void _start(DragStartDetails _) {
     _settle.stop();
+    _takeOver();
   }
 
   @override
   void didUpdateWidget(_SwipeCategories old) {
     super.didUpdateWidget(old);
+    _at = widget.index;
     // Titles changed: the neighbours are built again once it's still (each is a whole grid, and
     // rebuilding both with every key typed in search cost each keystroke a dropped frame).
-    if (widget.swipe.value == 0) {
-      _peeks.clear();
-      _ready = 0;
-      _prepareSoon();
-    }
+    if (widget.swipe.value == 0) _forget();
   }
 
   void _update(DragUpdateDetails d) {
     var o = widget.swipe.value - d.delta.dx / _width;
     // Past the first or last category it only gives a little.
-    if (!widget.canGo(o.sign.toInt())) o = (widget.swipe.value - d.delta.dx / _width / 4).clamp(-0.08, 0.08);
+    if (!_canGo(o.sign.toInt())) o = (widget.swipe.value - d.delta.dx / _width / 4).clamp(-0.08, 0.08);
     widget.swipe.value = o.clamp(-1.0, 1.0);
   }
 
@@ -803,7 +819,7 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
     final o = widget.swipe.value, v = -(d.primaryVelocity ?? 0) / _width;
     final step = o > 0.25 || (v > 1 && o > 0) ? 1 : o < -0.25 || (v < -1 && o < 0) ? -1 : 0;
     _from = o;
-    _to = step != 0 && widget.canGo(step) ? step.toDouble() : 0;
+    _to = step != 0 && _canGo(step) ? step : 0;
     _settle
       ..duration = Motion.of(Motion.medium)
       ..forward(from: 0);
@@ -819,6 +835,8 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
       return ListenableBuilder(
         listenable: widget.selection,
         builder: (context, child) => GestureDetector(
+          // The category sliding in takes no touches of its own, and a swipe may start on it.
+          behavior: HitTestBehavior.opaque,
           onHorizontalDragStart: widget.selection.active ? null : _start,
           onHorizontalDragUpdate: widget.selection.active ? null : _update,
           onHorizontalDragEnd: widget.selection.active ? null : _end,
@@ -830,8 +848,8 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
             builder: (_, o, child) {
               final shown = o > 0 ? 1 : o < 0 ? -1 : 0;
               Widget? side(int step) {
-                final on = step == shown, kept = step == 1 ? _ready >= 1 : _ready >= 2;
-                if (!widget.canGo(step) || !on && !kept) return null;
+                final on = step == shown, kept = _ready >= (step == 1 ? 2 : 3);
+                if (!_canGo(step) || !on && !kept) return null;
                 return Positioned.fill(
                   key: ValueKey(step),
                   // Its list isn't the page's: the bars and title follow only the real one.
@@ -841,7 +859,7 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
                     offstage: !on,
                     child: TickerMode(
                       enabled: on,
-                      child: Transform.translate(offset: Offset((step - o) * _width, 0), child: _peeks[step] ??= widget.peek(step)),
+                      child: Transform.translate(offset: Offset((step - o) * _width, 0), child: _peeks[step] ??= widget.peek(_at + step)),
                     ),
                   ),
                   ),
