@@ -1,4 +1,4 @@
-/// AVIF decoding for Linux, Windows and Android, where Flutter's image decoder can't be relied on.
+/// AVIF decoding for every platform Hon runs on, where Flutter's image decoder can't be relied on.
 library;
 
 import 'dart:ffi';
@@ -10,8 +10,8 @@ import 'package:ffi/ffi.dart';
 
 import 'src/bindings.dart';
 
-/// Built only where Flutter can't decode AVIF itself.
-bool get avifBuilt => Platform.isLinux || Platform.isWindows || Platform.isAndroid;
+/// Built where Hon runs; not on Fuchsia or the web.
+bool get avifBuilt => Platform.isLinux || Platform.isWindows || Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
 
 /// An AVIF or AVIF sequence, by its `ftyp` box's brands.
 bool isAvif(Uint8List b) {
@@ -68,8 +68,8 @@ class AvifFile {
 }
 
 /// Like [decodeAvif], into an [AvifFile]: Flutter copies a buffer made from a file on a worker
-/// thread, and one made from bytes on its UI thread. On Windows the file is made in [dir]
-/// (default: the system's temporary folder). Null when no such file can be made.
+/// thread, and one made from bytes on its UI thread. On Windows and Apple platforms the file is
+/// made in [dir] (default: the system's temporary folder). Null when no such file can be made.
 AvifFile? decodeAvifToFile(Uint8List bytes, {int maxPixels = 0, int threads = 0, String? dir}) {
   final t = threads > 0 ? threads : min(4, Platform.numberOfProcessors);
   return using((arena) {

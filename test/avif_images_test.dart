@@ -17,8 +17,8 @@ void main() {
   testWidgets('AVIF pages decode with libavif, at the size asked for', (t) async {
     if (!avifBuilt) return;
     await t.runAsync(() async {
-      // What Flutter alone does with them there.
-      await expectLater(ui.instantiateImageCodec(avif), throwsA(anything));
+      // What Flutter alone does with them there (Apple's own decoder takes them).
+      if (!Platform.isMacOS) await expectLater(ui.instantiateImageCodec(avif), throwsA(anything));
 
       final full = await first(await decodeImageBuffer(await imageBuffer(avif)));
       expect((full.width, full.height), (120, 80));

@@ -28,8 +28,9 @@ void main(List<String> args) async {
   await build(args, (input, output) async {
     if (!input.config.buildCodeAssets) return;
     final os = input.config.code.targetOS;
-    // Apple decodes AVIF itself. Android's decoder stops at a video frame's size, and before 12 has none.
-    if (os != OS.linux && os != OS.windows && os != OS.android) return;
+    // Every platform, so pages decode the same everywhere: Android's decoder stops at a video
+    // frame's size (before 12 there's none), and Apple's ImageIO gets some sites' pages wrong.
+    if (os != OS.linux && os != OS.windows && os != OS.android && os != OS.iOS && os != OS.macOS) return;
     final win = os == OS.windows;
     const d = 'third_party/dav1d', a = 'third_party/libavif';
     await CBuilder.library(
