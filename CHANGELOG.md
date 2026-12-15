@@ -68,6 +68,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- A chapter read before no longer shows pages in the wrong places when Hon's image cache held the wrong picture for one: for sites that list a chapter's pages together (almost all of them), a cached page is used only if it still comes from the page's address, and is fetched again otherwise. Pages cached by older versions are fetched again once.
 - iPhone and iPad: AVIF pages (Atsumaru and other sites) are decoded by Hon itself, as on the other platforms, so they also show on iOS 15, whose system has no AVIF decoder.
 - Swiping between library categories quickly works: a swipe that starts while the last category is still sliding in now moves on to the next one, instead of being ignored.
 - A page built so oddly that reading it would take minutes or gigabytes (nested thousands of levels deep, say) no longer keeps a source busy: the source is told the page is too odd to read, after about a second.
@@ -112,6 +113,9 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- The reader's page logic (page sizes, thin strips joined to their page, spreads, continuous mode's layout, pages to load and measure ahead, and how a series opens) is a plain-Dart `ReaderSession` in `lib/core`, tested without widgets; the reader screen keeps drawing, gestures and image loading.
+- One way for the library, History and Settings to say which part changed (`PartVersions`: a category, a series, the chapter settings), replacing three counters of their own; a series' shown chapters and gaps are no longer worked out again when a setting that isn't about chapters changes.
+- A series' chapters (order, filter, gaps, missing, where to continue) and each library category's rows (filters, sorting, unread counts) are worked out in two plain-Dart classes in `lib/core` (`ChapterLists`, `LibraryRows`) that take the library, history, settings and downloads they read, instead of in the screens through the global `app`; History and the image cache have their own files.
 - An automated checkup writes each report under a temporary name and renames it into place, text before JSON, so scripts waiting for it never read one half-written.
 - One way to follow redirects (each hop checked, a limit on hops, no step down from `https` unless the caller allows it) and one capped body read, in the extension engine's `Transport`, used by Hon's network, extension repos, development loading and the checkup's recordings, which before had no time limit or size cap.
 - CI checks every push to `main` and every pull request on Linux: the analyzer, the whole test suite with the UI audit, the packages' tests and a credential scan. Workflow actions are pinned by commit, and Dependabot proposes their updates.

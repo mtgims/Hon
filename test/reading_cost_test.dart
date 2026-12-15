@@ -5,8 +5,6 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/shelf.dart';
-import 'package:hon/ui/chapters.dart';
-import 'package:hon/ui/library_screen.dart';
 
 import 'library_screen_test.dart' as l;
 
@@ -29,29 +27,29 @@ void main() {
   testWidgets('reading one series works out no other series\' chapters or progress again', (t) async {
     await l.start(t);
     final a = l.series('a', 'Alpha', chapters: 50), b = l.series('b', 'Beta', chapters: 50);
-    shownChapters(a);
-    seriesProgress(a);
-    final shown = shownWorkedOut, progress = progressWorkedOut;
+    app.chapters.shown(a);
+    app.chapters.progress(a);
+    final shown = app.chapters.shownWorkedOut, progress = app.chapters.progressWorkedOut;
 
     app.history.record(chapter(b, 0), 2);
-    shownChapters(a);
-    seriesProgress(a);
-    expect(shownWorkedOut, shown, reason: 'reading Beta filtered Alpha\'s chapters again');
-    expect(progressWorkedOut, progress, reason: 'reading Beta worked out where Alpha continues again');
+    app.chapters.shown(a);
+    app.chapters.progress(a);
+    expect(app.chapters.shownWorkedOut, shown, reason: 'reading Beta filtered Alpha\'s chapters again');
+    expect(app.chapters.progressWorkedOut, progress, reason: 'reading Beta worked out where Alpha continues again');
 
-    expect(seriesProgress(a).started, isFalse);
+    expect(app.chapters.progress(a).started, isFalse);
     app.history.record(chapter(a, 0), 3);
-    expect(seriesProgress(a).started, isTrue, reason: 'reading Alpha itself must show');
-    expect(shownWorkedOut, shown, reason: 'no read filter, so reading doesn\'t change which chapters show');
+    expect(app.chapters.progress(a).started, isTrue, reason: 'reading Alpha itself must show');
+    expect(app.chapters.shownWorkedOut, shown, reason: 'no read filter, so reading doesn\'t change which chapters show');
   });
 
   testWidgets('with the read filter on, reading the series shows its chapters again', (t) async {
     await l.start(t);
     final a = l.series('a', 'Alpha', chapters: 5);
     app.settings.setChapterFilter(a.key, app.settings.chapterFilterFor(a.key).copyWith(read: 'unread'));
-    expect(shownChapters(a), hasLength(5));
+    expect(app.chapters.shown(a), hasLength(5));
     app.history.record(chapter(a, 0), 3);
-    expect(shownChapters(a), hasLength(4));
+    expect(app.chapters.shown(a), hasLength(4));
   });
 
   testWidgets('reading rebuilds a library category only when it sorts or filters by reading', (t) async {
@@ -61,19 +59,19 @@ void main() {
     final c = app.shelf.all;
     c.sort = 'title';
     app.shelf.changed(c);
-    List<String> titles() => [for (final r in libraryRows(c, '')) r.title.gallery.title];
+    List<String> titles() => [for (final r in app.libraryRows.rows(c, '')) r.title.gallery.title];
     expect(titles(), ['Title 0', 'Title 1', 'Title 2', 'Title 3', 'Title 4']);
 
-    expect(rowsKey(c), rowsKey(c));
-    final before = rowsKey(c);
+    expect(app.libraryRows.keyOf(c), app.libraryRows.keyOf(c));
+    final before = app.libraryRows.keyOf(c);
     app.history.record(chapter(s[3], 0), 1);
-    expect(rowsKey(c), before, reason: 'sorted by title, yet reading would work the rows out again');
+    expect(app.libraryRows.keyOf(c), before, reason: 'sorted by title, yet reading would work the rows out again');
 
     c.sort = 'read';
     app.shelf.changed(c);
-    final read = rowsKey(c);
+    final read = app.libraryRows.keyOf(c);
     app.history.record(chapter(s[1], 0), 1);
-    expect(rowsKey(c), isNot(read));
+    expect(app.libraryRows.keyOf(c), isNot(read));
     expect(titles().take(2), ['Title 1', 'Title 3']);
   });
 
@@ -87,7 +85,7 @@ void main() {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
     app.history.record(chapter(s[1], 0), 1);
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
-    List<String> titles() => [for (final r in libraryRows(c, '')) r.title.gallery.title];
+    List<String> titles() => [for (final r in app.libraryRows.rows(c, '')) r.title.gallery.title];
     expect(titles(), ['Title 1', 'Title 0', 'Title 2']);
 
     app.history.markRead([chapter(s[2], 0), chapter(s[2], 1)]);

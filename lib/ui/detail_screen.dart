@@ -123,7 +123,7 @@ class _DetailScreenState extends State<DetailScreen> {
   /// "Continue: Chapter 4" for a series, the page number otherwise.
   String _readLabel(int progress, {bool short = false}) {
     if (g.isSeries) {
-      final (:at, :started) = seriesProgress(g);
+      final (:at, :started) = app.chapters.progress(g);
       if (at == null) return tr('Read');
       return '${started ? tr('Continue') : tr('Read')}: ${at.entry.chapter.label}';
     }
@@ -133,11 +133,11 @@ class _DetailScreenState extends State<DetailScreen> {
 
   String get _downloadLabel {
     if (!g.isSeries) return tr('Download');
-    final n = missingChapters(g), all = n == chaptersOf(g).length;
+    final n = app.chapters.missing(g), all = n == app.chapters.of(g).length;
     return item == null && all ? tr('Download all chapters') : item == null ? plural(n, 'Download 1 chapter', 'Download {n} chapters') : plural(n, 'Download 1 new chapter', 'Download {n} new chapters');
   }
 
-  bool get _allThere => g.isSeries && missingChapters(g) == 0;
+  bool get _allThere => g.isSeries && app.chapters.missing(g) == 0;
 
   Future<void> _favorite() async {
     try {

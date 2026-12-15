@@ -20,6 +20,7 @@ import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/core/reader_session.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/lists.dart';
@@ -112,6 +113,20 @@ class GatedPages extends FakeSource {
     await gate.future;
     return super.pageUrl(g, i, attempt: attempt, original: original);
   }
+}
+
+/// A site that gives a chapter's pages as one list. The addresses to fetch are only noted.
+class ListedPages extends FakeSource {
+  ListedPages(super.port);
+  final asked = <int>[];
+  @override
+  Future<Uri> pageUrl(Gallery g, int i, {int attempt = 0, bool original = false}) {
+    asked.add(i);
+    return Completer<Uri>().future;
+  }
+
+  @override
+  Future<Uri?> listedPageUrl(Gallery g, int i) => super.pageUrl(g, i);
 }
 
 Future<App> fresh({bool persist = true}) async {
@@ -660,6 +675,22 @@ void main() {
         await t.pump();
       }
       expect(hits, 0);
+    });
+
+    testWidgets('a chapter whose cached first page came from another page fetches it again', (t) async {
+      await t.runAsync(() async => app = await fresh(persist: false));
+      final src = ListedPages(server.port);
+      app.sources['fake'] = src;
+      app.settings.set('theme.animations', false);
+      final g = Gallery(source: 'fake', id: 'recheck', title: 'G', pages: 3);
+      await t.runAsync(() => app.images.get('${g.key}#0', (_) async => Uri.parse('http://127.0.0.1:${server.port}/recheck/2.png')));
+      await t.pumpWidget(MaterialApp(home: ReaderScreen(g)));
+      for (var i = 0; i < 30 && !src.asked.contains(0); i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump();
+      }
+      expect(src.asked, contains(0));
+      await t.pumpWidget(const SizedBox());
     });
 
     test('an image nobody wants any more is not fetched, unless another caller still wants it', () async {

@@ -8,7 +8,6 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/library_screen.dart';
 import 'package:path/path.dart' as p;
 
 import 'library_screen_test.dart' as l;
@@ -186,12 +185,12 @@ void main() {
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
 
-    final unread = unreadCounted;
+    final unread = app.libraryRows.unreadCounted;
     await t.runAsync(() async {
       await saveChapter(home, all[0], all[0].chapters[3]);
       await app.library.scan();
     });
     await t.pumpAndSettle();
-    expect(unreadCounted, lessThanOrEqualTo(unread + 1), reason: 'a scan counted unchanged series again');
+    expect(app.libraryRows.unreadCounted, lessThanOrEqualTo(unread + 1), reason: 'a scan counted unchanged series again');
   });
 }

@@ -64,7 +64,10 @@ class AppImage extends ImageProvider<AppImage> {
 
   /// False once whoever asked doesn't need it any more: what isn't fetched yet isn't.
   final bool Function()? wanted;
-  const AppImage(this.key, this.url, {this.fix, this.wanted});
+
+  /// Where the picture comes from now, to tell whether the cached file is still it.
+  final Future<Uri?> Function()? check;
+  const AppImage(this.key, this.url, {this.fix, this.wanted, this.check});
 
   factory AppImage.url(String u) => AppImage(u, (_) async => Uri.parse(u));
 
@@ -77,7 +80,7 @@ class AppImage extends ImageProvider<AppImage> {
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     try {
-      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, wanted: wanted)));
+      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, wanted: wanted, check: check)));
     } catch (_) {
       // Don't keep failures in memory, so retry works.
       Future.microtask(() => PaintingBinding.instance.imageCache.evict(this));

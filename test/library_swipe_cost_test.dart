@@ -128,7 +128,7 @@ void main() {
     await t.pumpAndSettle();
     await t.pump(const Duration(seconds: 1)); // the neighbours, once the list is still
 
-    final rows = rowsWorkedOut, unread = unreadCounted, settings = app.settings.generation;
+    final rows = app.libraryRows.rowsWorkedOut, unread = app.libraryRows.unreadCounted, settings = app.settings.generation;
     final g = await t.startGesture(t.getCenter(find.byType(GalleryGrid)));
     for (var i = 0; i < 6; i++) {
       await g.moveBy(const Offset(-40, 0));
@@ -137,14 +137,14 @@ void main() {
     await g.up();
     await t.pumpAndSettle();
     expect(app.settings.libraryTab, fmc.id);
-    expect(rowsWorkedOut, rows, reason: 'a category was worked out during the swipe');
-    expect(unreadCounted, unread);
+    expect(app.libraryRows.rowsWorkedOut, rows, reason: 'a category was worked out during the swipe');
+    expect(app.libraryRows.unreadCounted, unread);
     expect(app.settings.generation, settings, reason: 'saving the category told every settings listener');
 
     final s = app.shelf.entries.values.first.gallery;
     app.history.record(s.chapterOf(s.chapters.first.withPages(4)), 3);
     await t.pump();
-    expect(unreadCounted, lessThanOrEqualTo(unread + 1), reason: 'reading one chapter counted other series again');
+    expect(app.libraryRows.unreadCounted, lessThanOrEqualTo(unread + 1), reason: 'reading one chapter counted other series again');
     await t.pumpAndSettle();
   });
 
@@ -155,13 +155,13 @@ void main() {
     }
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
-    final unread = unreadCounted;
+    final unread = app.libraryRows.unreadCounted;
     app.settings.set('about.seen', '9.9.9');
     await t.pumpAndSettle();
-    expect(unreadCounted, unread, reason: 'an unrelated setting counted every title again');
+    expect(app.libraryRows.unreadCounted, unread, reason: 'an unrelated setting counted every title again');
     app.settings.set('chapters.onePerNumber', false);
     await t.pumpAndSettle();
-    expect(unreadCounted, greaterThan(unread));
+    expect(app.libraryRows.unreadCounted, greaterThan(unread));
   });
 
   testWidgets('the library counts unread chapters only for the titles it shows, unless it sorts or filters by them', (t) async {
@@ -171,13 +171,13 @@ void main() {
     }
     await t.pumpWidget(const ReaderApp());
     await t.pump();
-    expect(unreadCounted, lessThan(100), reason: 'every title was counted');
+    expect(app.libraryRows.unreadCounted, lessThan(100), reason: 'every title was counted');
     await t.pumpAndSettle();
     final c = app.shelf.all;
     c.sort = 'unread';
     app.shelf.changed(c);
     await t.pumpAndSettle();
-    expect(unreadCounted, greaterThanOrEqualTo(200));
+    expect(app.libraryRows.unreadCounted, greaterThanOrEqualTo(200));
   });
 
   testWidgets('typing in search builds only the shown category; the others wait until it is still', (t) async {

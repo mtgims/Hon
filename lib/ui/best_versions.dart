@@ -14,7 +14,7 @@ import '../core/unscramble.dart' show imageSize;
 import '../core/versions.dart';
 import '../sources/source.dart';
 import 'browse.dart' show sourceIcon;
-import 'chapters.dart' show fetchSeries, savedSeries;
+import 'chapters.dart' show fetchSeries;
 import 'detail_screen.dart' show DetailScreen;
 import 'desktop.dart';
 import 'gallery_card.dart';
@@ -207,7 +207,7 @@ VersionGroup? groupWith(Gallery g, Map<String, List<Gallery>> others) =>
 /// Moves the library's [from] to [to] (a series page with chapters) after asking. Undo in the toast.
 Future<bool> moveTitle(BuildContext context, Gallery from, Gallery to) async {
   final site = app.sources[to.source]?.name ?? to.source;
-  final saved = savedSeries(from.key) != null;
+  final saved = app.chapters.savedSeries(from.key) != null;
   final ok = await confirm(
       context,
       tr('Move to {site}?', {'site': site}),
@@ -649,7 +649,7 @@ Future<PageProbe> probePages(Source src, Gallery g) async {
     for (final i in samplePages(target.pages)) {
       try {
         final took = Stopwatch()..start();
-        final bytes = await app.images.get('${target.key}#$i', (a) => src.pageUrl(target, i, attempt: a), fix: src.fixPage);
+        final bytes = await app.images.get('${target.key}#$i', (a) => src.pageUrl(target, i, attempt: a), fix: src.fixPage, check: () => src.listedPageUrl(target, i));
         final size = imageSize(bytes);
         return (px: size == null ? 0 : math.min(size.width, size.height), broken: false, slow: took.elapsed > const Duration(seconds: 6));
       } catch (_) {

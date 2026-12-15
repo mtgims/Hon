@@ -89,13 +89,13 @@ void main() {
     List<GalleryCard> cards() => t.widgetList<GalleryCard>(find.byType(GalleryCard)).toList();
     final before = {for (final c in cards()) c.gallery.title: c};
     expect(before.keys, ['Gamma', 'Beta', 'Alpha']);
-    final others = [rowsKey(reading), rowsKey(done)];
+    final others = [app.libraryRows.keyOf(reading), app.libraryRows.keyOf(done)];
 
     final all = app.shelf.all..sort = 'title';
     app.shelf.changed(all);
     await t.pump();
     expect([for (final c in cards()) c.gallery.title], ['Alpha', 'Beta', 'Gamma']);
-    expect([rowsKey(reading), rowsKey(done)], others, reason: 'other categories\' rows would be worked out again');
+    expect([app.libraryRows.keyOf(reading), app.libraryRows.keyOf(done)], others, reason: 'other categories\' rows would be worked out again');
     for (final c in cards()) {
       expect(c, same(before[c.gallery.title]), reason: '${c.gallery.title}\'s card was made again');
     }
@@ -112,16 +112,16 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Sort'));
     await t.pumpAndSettle();
-    final counted = unreadCounted, lowered = titlesLowered, languages = languagesWorkedOut;
+    final counted = app.libraryRows.unreadCounted, lowered = titlesLowered, languages = app.libraryRows.languagesWorkedOut;
     await t.tap(find.text('Most unread'));
     await t.pump();
-    expect(unreadCounted, counted, reason: 'every title counted when the sort changed');
+    expect(app.libraryRows.unreadCounted, counted, reason: 'every title counted when the sort changed');
     expect(app.shelf.all.sort, 'unread');
     await t.tap(find.text('Title'));
     await t.pump();
     expect(titlesLowered, lowered, reason: 'every title lowered when sorting by title');
     expect(app.shelf.all.sort, 'title');
-    expect(languagesWorkedOut, languages, reason: 'the sheet went through every chapter\'s language again');
+    expect(app.libraryRows.languagesWorkedOut, languages, reason: 'the sheet went through every chapter\'s language again');
   });
 
   testWidgets('the Language filter lists a language as soon as a title\'s chapters bring it', (t) async {

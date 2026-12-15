@@ -1,0 +1,221 @@
+import 'dart:math' as math;
+import 'dart:ui' show Size;
+
+import 'reading_mode.dart' show tallPage;
+
+/// [coverAlone] keeps page 1 on its own. Each of [strips] goes with the page before it (see
+/// [stripsOf]); two pages side by side take a page with its strips as one.
+List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone, Set<int> strips = const {}}) {
+  final units = <List<int>>[];
+  for (var i = 0; i < n; i++) {
+    if (strips.contains(i) && units.isNotEmpty) {
+      units.last.add(i);
+    } else {
+      units.add([i]);
+    }
+  }
+  if (!two) return units;
+  final out = <List<int>>[];
+  var u = 0;
+  if (coverAlone && units.isNotEmpty) {
+    out.add(units[0]);
+    u = 1;
+  }
+  for (; u < units.length; u += 2) {
+    out.add([...units[u], if (u + 1 < units.length) ...units[u + 1]]);
+  }
+  return out;
+}
+
+/// Pages that continue the one before: as wide, and under a third of its height. Some
+/// uploads cut each page into a page and a thin strip (1500 + 100 px, or + 420 for a cover).
+Set<int> stripsOf(Map<int, Size> sizes, int n) {
+  final out = <int>{};
+  Size? base;
+  for (var i = 0; i < n; i++) {
+    final s = sizes[i];
+    if (s == null) {
+      base = null;
+    } else if (base != null && (s.width - base.width).abs() <= 2 && s.height * 3 < base.height) {
+      out.add(i);
+    } else {
+      base = s;
+    }
+  }
+  return out;
+}
+
+/// Continuous mode's measures: the view's width, the strip's width in percent of it, the gap
+/// between pages and the zoom.
+typedef StripLayout = ({double viewWidth, double maxWidth, double gap, double zoom});
+
+/// What the reader shows of a chapter, apart from drawing it: which page it's on, the pages'
+/// sizes as they load, which thin strips join the page above, how pages pair into spreads, where
+/// each page sits in continuous mode, and which pages to load or measure ahead.
+class ReaderSession {
+  /// The series, for what's kept per series.
+  String seriesKey;
+  final int count;
+  int page;
+  ReaderSession({required this.seriesKey, required this.count, int start = 0}) : page = start.clamp(0, count > 0 ? count - 1 : 0);
+
+  // Kept per series while Hon runs, so the next chapter opens the same way.
+  static final _tall = <String, bool>{};
+  static final _stripZoom = <String, double>{};
+
+  /// How the first page opened looked: tall (read like manhwa) or not; null until known.
+  bool? get tall => _tall[seriesKey];
+
+  set tall(bool? v) => v == null ? _tall.remove(seriesKey) : _tall[seriesKey] = v;
+
+  /// Decides [tall] from a page's size in the file.
+  void decideShape(Size size) => tall = size.width > 0 && size.height / size.width >= tallPage;
+
+  /// Continuous mode zoomed out below the screen's width; null at the screen's width.
+  double? get keptZoom => _stripZoom[seriesKey];
+
+  /// Zooming out is kept, zooming in isn't: a double-tap goes back out to it.
+  void zoomedTo(double z) {
+    if (z < .99) {
+      _stripZoom[seriesKey] = z;
+    } else if (z <= 1.01) {
+      _stripZoom.remove(seriesKey);
+    }
+  }
+
+  /// False when [p] is the page already, or isn't one.
+  bool turnTo(int p) {
+    if (p == page || p < 0 || p >= count) return false;
+    page = p;
+    return true;
+  }
+
+  /// Aspect (height / width) of the pages measured so far.
+  final heights = <int, double>{};
+
+  /// Size in the file of the pages measured so far.
+  final sizes = <int, Size>{};
+
+  Set<int> strips = {};
+
+  /// Notes a page's size in the file. False when it was known already.
+  bool measured(int i, Size size) {
+    if (sizes[i] == size) return false;
+    heights[i] = size.height / size.width;
+    sizes[i] = size;
+    strips = stripsOf(sizes, count);
+    return true;
+  }
+
+  Set<int> joined(bool joinStrips) => joinStrips ? strips : const {};
+
+  List<List<int>> spreads = [];
+
+  /// Pairs the pages into spreads. True when they changed, so the page's spread may have moved.
+  bool layOut({required bool two, required bool coverAlone, required bool joinStrips}) {
+    final next = buildSpreads(count, two: two, coverAlone: coverAlone, strips: joined(joinStrips));
+    if (_same(next, spreads)) return false;
+    spreads = next;
+    return true;
+  }
+
+  static bool _same(List<List<int>> a, List<List<int>> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].length != b[i].length) return false;
+      for (var k = 0; k < a[i].length; k++) {
+        if (a[i][k] != b[i][k]) return false;
+      }
+    }
+    return true;
+  }
+
+  int spreadOf(int p) {
+    final i = spreads.indexWhere((s) => s.contains(p));
+    return i < 0 ? 0 : i;
+  }
+
+  /// Pages joined with the strips below them, as one picture each.
+  List<List<int>> groupsOf(List<int> spread, {required bool joinStrips}) {
+    final join = joined(joinStrips), groups = <List<int>>[];
+    for (final i in spread) {
+      if (groups.isNotEmpty && join.contains(i)) {
+        groups.last.add(i);
+      } else {
+        groups.add([i]);
+      }
+    }
+    return groups;
+  }
+
+  /// A page (with its strips) on a [view]-sized screen in a fit other than whole page; before it
+  /// loads, the screen's size.
+  Size fitSize(List<int> g, String fit, Size view) {
+    final r = g.every(heights.containsKey) ? g.fold(0.0, (a, i) => a + heights[i]!) : null;
+    final px = sizes[g.first];
+    if (r == null) return view;
+    return switch (fit) {
+      'width' => Size(view.width, view.width * r),
+      'height' => Size(view.height / r, view.height),
+      _ => px == null ? view : Size(px.width, px.width * r),
+    };
+  }
+
+  /// The page on screen is longer than the screen along the way pages turn, so a swipe moves along
+  /// it instead of turning.
+  bool overflows({required String fit, required String mode, required Size view, required bool joinStrips}) {
+    if (fit == 'contain' || mode == 'webtoon' || spreads.isEmpty) return false;
+    final i = spreadOf(page);
+    final join = joined(joinStrips);
+    if (i >= spreads.length || spreads[i].length != 1 && !spreads[i].skip(1).every(join.contains)) return false;
+    final c = fitSize(spreads[i], fit, view);
+    return mode == 'vertical' ? c.height > view.height + 1 : c.width > view.width + 1;
+  }
+
+  /// Continuous mode: page [i]'s height on the strip with its gap. Before it loads, a page is
+  /// taken as A4.
+  double extent(int i, StripLayout l) => (l.viewWidth * (l.maxWidth / 100) * (heights[i] ?? 1.414) + l.gap) * l.zoom;
+
+  /// Continuous mode: where page [p] starts on the strip.
+  double offsetOf(int p, StripLayout l) {
+    var o = 0.0;
+    for (var i = 0; i < p; i++) {
+      o += extent(i, l);
+    }
+    return o;
+  }
+
+  /// Continuous mode: the page at [at] on the strip.
+  int pageAt(double at, StripLayout l) {
+    var o = 0.0;
+    for (var i = 0; i < count; i++) {
+      o += extent(i, l);
+      if (o > at) return i;
+    }
+    return count - 1;
+  }
+
+  /// The [n] pages after this one, to load before they show.
+  Iterable<int> ahead(int n) sync* {
+    for (var i = page + 1; i <= page + n && i < count; i++) {
+      yield i;
+    }
+  }
+
+  final _measuring = <int>{};
+
+  /// Pages around this one to measure before they show, so a strip is joined to its page before
+  /// it could show alone: a page and its strip are two images, so a few spreads ahead. Each is
+  /// counted as being measured until [measureDone].
+  List<int> toMeasure(int preload) {
+    final out = <int>[];
+    final ahead = math.max(6, 2 * preload);
+    for (var i = page - 1; i <= page + ahead; i++) {
+      if (i < 0 || i >= count || sizes.containsKey(i) || !_measuring.add(i)) continue;
+      out.add(i);
+    }
+    return out;
+  }
+
+  void measureDone(int i) => _measuring.remove(i);
+}

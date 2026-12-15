@@ -6,6 +6,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
+import 'package:hon/core/reader_session.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';

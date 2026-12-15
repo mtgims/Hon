@@ -1,0 +1,167 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/chapter_filter.dart';
+import 'package:hon/core/chapter_lists.dart';
+import 'package:hon/core/downloads.dart';
+import 'package:hon/core/history.dart';
+import 'package:hon/core/library.dart';
+import 'package:hon/core/library_rows.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/core/net.dart';
+import 'package:hon/core/settings.dart';
+import 'package:hon/core/shelf.dart';
+import 'package:hon/core/store.dart';
+import 'package:hon/sources/source.dart';
+
+class _Src extends Fake implements Source {}
+
+void main() {
+  late Directory dir;
+  late Settings settings;
+  late History history;
+  late Library library;
+  late Map<String, Source> sources;
+  late ChapterLists chapters;
+
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync('hon_chapters');
+    settings = Settings();
+    history = History(JsonFile('${dir.path}/history.json', persist: false), settings);
+    library = Library(() => dir.path);
+    sources = {'site': _Src()};
+    chapters = ChapterLists(library, history, settings, Downloads(Net(), settings, library, sources), sources);
+  });
+  tearDown(() => dir.deleteSync(recursive: true));
+
+  Gallery series(String id, List<Chapter> list) => Gallery(source: 'site', id: id, title: id, kind: 'series', chapters: list);
+  Chapter ch(String id, double n, {String lang = ''}) => Chapter(id: id, title: '', number: n, pages: 10, language: lang);
+
+  test('chapters come in number order whatever order the site lists them in', () {
+    final s = series('a', [ch('c3', 3), ch('c1', 1), ch('c2', 2)]);
+    expect([for (final e in chapters.of(s)) e.chapter.id], ['c1', 'c2', 'c3']);
+  });
+
+  test('the chapter filter decides what shows, and a filter change shows the rest again', () {
+    final s = series('a', [ch('en1', 1, lang: 'en'), ch('es1', 1, lang: 'es'), ch('en2', 2, lang: 'en')]);
+    settings.setChapterFilter(s.key, ChapterFilter(languages: {'en'}, onePerNumber: false));
+    expect([for (final e in chapters.shown(s)) e.chapter.id], ['en1', 'en2']);
+    settings.setChapterFilter(s.key, null);
+    settings.set('chapters.onePerNumber', false);
+    expect([for (final e in chapters.shown(s)) e.chapter.id], ['en1', 'es1', 'en2']);
+  });
+
+  test('reading continues in the chapter read last, then the next one once it is finished', () {
+    final s = series('a', [ch('c1', 1), ch('c2', 2), ch('c3', 3)]);
+    expect(chapters.progress(s).at?.entry.chapter.id, 'c1', reason: 'nothing read: the first');
+    expect(chapters.progress(s).started, isFalse);
+    history.record(s.chapterOf(s.chapters[1]), 4);
+    expect(chapters.progress(s).at?.entry.chapter.id, 'c2');
+    expect(chapters.progress(s).at?.page, 4);
+    history.record(s.chapterOf(s.chapters[1]), 9);
+    expect(chapters.progress(s).at?.entry.chapter.id, 'c3', reason: 'c2 read to its last page');
+    expect(chapters.progress(s).at?.page, 0);
+  });
+
+  test('a series whose source is gone and that has nothing saved has nowhere to continue', () {
+    final s = Gallery(source: 'gone', id: 'a', title: 'a', kind: 'series', chapters: [ch('c1', 1)]);
+    expect(chapters.readable(chapters.of(s).single), isFalse);
+    expect(chapters.progress(s).at, isNull);
+  });
+
+  test('reading another series doesn\'t make a series work out its progress again', () {
+    final a = series('a', [ch('c1', 1), ch('c2', 2)]), b = series('b', [ch('c1', 1)]);
+    chapters.progress(a);
+    final before = chapters.progressWorkedOut;
+    history.record(b.chapterOf(b.chapters.single), 2);
+    chapters.progress(a);
+    expect(chapters.progressWorkedOut, before);
+    history.record(a.chapterOf(a.chapters.first), 2);
+    chapters.progress(a);
+    expect(chapters.progressWorkedOut, before + 1);
+  });
+
+  test('a setting that isn\'t about chapters leaves a series\' shown chapters and gaps as worked out', () {
+    final s = series('a', [ch('c1', 1), ch('c3', 3)]);
+    final shown = chapters.shown(s), gaps = chapters.gaps(s), before = chapters.shownWorkedOut;
+    settings.set('theme.animations', false);
+    expect(chapters.shown(s), same(shown));
+    expect(chapters.gaps(s), same(gaps));
+    expect(chapters.shownWorkedOut, before);
+    settings.set('chapters.gaps', false);
+    expect(chapters.shown(s), isNot(same(shown)), reason: 'a chapter setting');
+  });
+
+  test('each store moves only the version of the part that changed', () {
+    final shelf = Shelf();
+    final a = shelf.all, before = shelf.versionOf(a.id), other = shelf.versionOf('other');
+    a.sort = 'title';
+    shelf.changed(a);
+    expect(shelf.versionOf(a.id), isNot(before));
+    expect(shelf.versionOf('other'), other);
+
+    final chaptersBefore = settings.versionOf(Settings.chapterPart);
+    settings.set('theme.animations', false);
+    expect(settings.versionOf(Settings.chapterPart), chaptersBefore);
+    settings.set('chapters.languages', 'en');
+    expect(settings.versionOf(Settings.chapterPart), isNot(chaptersBefore));
+    final afterSet = settings.versionOf(Settings.chapterPart);
+    settings.resetAll();
+    expect(settings.versionOf(Settings.chapterPart), isNot(afterSet), reason: 'everything changed');
+
+    final x = series('x', [ch('c1', 1)]), y = series('y', [ch('c1', 1)]);
+    final xv = history.versionOf(x.seriesKey), yv = history.versionOf(y.seriesKey);
+    history.record(x.chapterOf(x.chapters.single), 1);
+    expect(history.versionOf(x.seriesKey), isNot(xv));
+    expect(history.versionOf(y.seriesKey), yv);
+    history.clear();
+    expect(history.versionOf(y.seriesKey), isNot(yv), reason: 'history cleared');
+  });
+
+  test('gaps are the numbers the site skips, in the languages the filter shows', () {
+    final s = series('a', [ch('c1', 1, lang: 'en'), ch('c2', 2, lang: 'es'), ch('c5', 5, lang: 'en')]);
+    expect(chapters.gaps(s), [(3, 4)]);
+    settings.setChapterFilter(s.key, ChapterFilter(languages: {'en'}, onePerNumber: true));
+    expect(chapters.gaps(s), [(2, 4)]);
+  });
+
+  group('library rows', () {
+    late Shelf shelf;
+    late LibraryRows rows;
+    setUp(() {
+      shelf = Shelf();
+      rows = LibraryRows(shelf, library, history, settings, sources);
+    });
+
+    test('Most unread puts the title with the most unread chapters first, and the Unread filter drops the read ones', () {
+      final few = series('few', [ch('c1', 1), ch('c2', 2)]), many = series('many', [ch('c1', 1), ch('c2', 2), ch('c3', 3)]);
+      final done = series('done', [ch('c1', 1)]);
+      for (final g in [few, many, done]) {
+        shelf.add(g);
+      }
+      history.record(done.chapterOf(done.chapters.single), 9);
+      final c = shelf.all..sort = 'unread';
+      expect([for (final r in rows.rows(c, '')) (r.title.key, r.unread)], [('site:many', 3), ('site:few', 2), ('site:done', 0)]);
+      c.filter['unread'] = true;
+      shelf.changed(c);
+      expect([for (final r in rows.rows(c, '')) r.title.key], ['site:many', 'site:few']);
+    });
+
+    test('a title\'s unread count is counted again only when its own reading changes', () {
+      final a = series('a', [ch('c1', 1), ch('c2', 2)]), b = series('b', [ch('c1', 1)]);
+      shelf
+        ..add(a)
+        ..add(b);
+      final titles = rows.titlesFor(shelf.all);
+      final ta = titles.firstWhere((t) => t.key == a.seriesKey);
+      expect(rows.unreadOf(ta), 2);
+      final before = rows.unreadCounted;
+      history.record(b.chapterOf(b.chapters.single), 9);
+      expect(rows.unreadOf(ta), 2);
+      expect(rows.unreadCounted, before);
+      history.record(a.chapterOf(a.chapters.first), 9);
+      expect(rows.unreadOf(ta), 1);
+      expect(rows.unreadCounted, before + 1);
+    });
+  });
+}

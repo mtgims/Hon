@@ -349,6 +349,15 @@ var extension = {
       await expectLater(s.pageUrl(g, 3), throwsA(isA<SourceException>()));
     });
 
+    test('a cached page is checked against the page list, never against a site asked page by page', () async {
+      final listed = await source(extensionCode(pagesAtOnce: true));
+      final g = Gallery(source: listed.id, id: '5', title: '');
+      expect((await listed.listedPageUrl(g, 2)).toString(), 'https://img.example.com/5/2.jpg');
+      expect(await listed.listedPageUrl(g, 3), isNull);
+      final oneByOne = await source();
+      expect(await oneByOne.listedPageUrl(Gallery(source: oneByOne.id, id: '5', title: ''), 1), isNull);
+    });
+
     test('scrambled pages: Hon undoes the XOR and puts the pieces back', () async {
       // A 4×2 page: left half red, right half blue. The site sends it with the halves swapped,
       // its bytes XORed with a key.

@@ -6,7 +6,6 @@ import '../core/models.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
-import 'chapters.dart';
 import 'desktop.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
@@ -105,7 +104,7 @@ Future<void> changeCategories(BuildContext context, List<Gallery> gs) async {
 }
 
 /// For [g]'s series, or [g] itself.
-LibraryItem? savedFor(Gallery g) => app.library.byKey[g.seriesKey] ?? savedSeries(g.key) ?? app.library.byKey[g.key];
+LibraryItem? savedFor(Gallery g) => app.library.byKey[g.seriesKey] ?? app.chapters.savedSeries(g.key) ?? app.library.byKey[g.key];
 
 /// Downloaded ones ask whether their files go too; kept files stay in All as downloads.
 /// [context] is the tapped control's, for the menu.

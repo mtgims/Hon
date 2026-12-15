@@ -4,7 +4,6 @@ import '../core/app.dart';
 import '../core/chapter_filter.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
-import 'chapters.dart';
 import 'desktop.dart';
 import 'tokens.dart';
 
@@ -50,7 +49,7 @@ class ChapterFilterPanel extends StatelessWidget {
         builder: (context, _) {
           final s = app.settings, key = series.key;
           final f = s.chapterFilterFor(key), own = s.hasChapterFilter(key);
-          final all = chaptersOf(series), shown = shownChapters(series).length;
+          final all = app.chapters.of(series), shown = app.chapters.shown(series).length;
           final p = Palette(context), text = Theme.of(context).textTheme;
           final languages = <String, int>{}, groups = <String, int>{};
           for (final e in all) {

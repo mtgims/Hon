@@ -46,9 +46,6 @@ class ShelfCategory {
   /// Check its series for new chapters, and download them with [autoDownload].
   bool check, autoDownload;
 
-  /// Moves when [Shelf.changed] is told this category's own settings changed.
-  int version = 0;
-
   ShelfCategory(this.id, String name,
       {this.sort = 'added', this.display = '', Map<String, Object?>? filter, List<ShelfImport>? imports, this.check = true, this.autoDownload = false})
       : _name = name,
@@ -137,7 +134,7 @@ class LibraryTitle {
 }
 
 /// The user's own list of titles (`library.json`), separate from site accounts and downloads.
-class Shelf extends ChangeNotifier with Generation {
+class Shelf extends ChangeNotifier with Generation, PartVersions {
   static const version = 1;
 
   final JsonFile? file;
@@ -613,7 +610,7 @@ class Shelf extends ChangeNotifier with Generation {
   /// For a category's own settings (sort, filter, layout, checks, imports). Tells [categorySettings]
   /// only: nothing worked out from the titles, nor the other categories' rows, changes.
   void changed(ShelfCategory c) {
-    c.version++;
+    partChanged(c.id);
     file?.schedule(_encoded);
     categorySettings.notify();
   }

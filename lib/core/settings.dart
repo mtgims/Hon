@@ -317,7 +317,7 @@ const defaultKeys = <String, List<String>>{
   'app.zoomOut': ['Ctrl+-'],
 };
 
-class Settings extends ChangeNotifier with Generation {
+class Settings extends ChangeNotifier with Generation, PartVersions {
   final JsonFile? _file;
   Map<String, dynamic> _v = {};
   Settings([this._file]);
@@ -360,9 +360,10 @@ class Settings extends ChangeNotifier with Generation {
     return o.type == SType.choice && !o.open && !o.choices.containsKey(v) ? o.def as String : v;
   }
 
-  /// Moves only when chapter filters may have changed, so what's worked out from them (every
-  /// title's unread count) survives other settings changing, like What's new noting a version.
-  int chapterGeneration = 0;
+  /// The part ([versionOf]) that moves only when chapter filters may have changed, so what's
+  /// worked out from them (every title's unread count) survives other settings changing, like
+  /// What's new noting a version.
+  static const chapterPart = 'chapters';
 
   /// Setting the default removes the key, so it follows the default if a later version changes it.
   void set(String k, Object? v) {
@@ -372,7 +373,7 @@ class Settings extends ChangeNotifier with Generation {
     } else {
       _v[k] = v;
     }
-    if (k == 'chapterFilters' || k.startsWith('chapters.')) chapterGeneration++;
+    if (k == 'chapterFilters' || k.startsWith('chapters.')) partChanged(chapterPart);
     _changed();
   }
 
@@ -381,13 +382,13 @@ class Settings extends ChangeNotifier with Generation {
       _v.remove(o.key);
     }
     if (g == 'Search') _v.remove('versions.apart');
-    chapterGeneration++;
+    allChanged();
     _changed();
   }
 
   void resetAll() {
     _v = {};
-    chapterGeneration++;
+    allChanged();
     _changed();
   }
 
@@ -404,7 +405,7 @@ class Settings extends ChangeNotifier with Generation {
       };
   void import(Map<String, dynamic> m) {
     _v = Map.of(m);
-    chapterGeneration++;
+    allChanged();
     _changed();
   }
 
