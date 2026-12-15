@@ -44,6 +44,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Added
 
+- Extensions can use more page selectors, such as `:has()`, `:is()`, `:where()` and `:nth-of-type()`; one that needs them lists `selectors4` in `manifest.requires`.
 - Android: downloads go on with the screen off or another app in front, with a notice saying how many are left. Settings › Downloads › Keep downloading in the background turns it off.
 - Extensions › Add › Add a site…: add a site of your own on a theme a repo offers (Madara, MangaThemesia, Keyoapp and others): its address, name, language and the theme's options, checked with a listing before it's kept.
 - A site on a theme shows its address and the theme's options on its page, to change them (for example when the site moves), with Reset to go back to the repo's.
@@ -52,6 +53,7 @@ and the files it exports and imports (settings, rules, backups).
 - On desktop, the reader's toolbar has zoom out and zoom in buttons, as Ctrl+- and Ctrl+=. Settings › Reader › Zoom buttons in the toolbar hides them.
 
 ### Changed
+- Sources read their pages faster: pages are parsed in native code (Rust) instead of Dart, and what a source picks out of them goes to it without passing through the app.
 - On touch, the bottom bar floats over the page in the Android style as it already did in the iOS style: it folds with the finger without resizing the page, and comes back as you reach the end of a list. Browse's search bar no longer hides while scrolling.
 
 - The reader keeps pages bigger than the screen in memory at the screen's size, and in full only while you zoom in or use Original size: high-resolution pages and spreads take a fraction of the memory.
@@ -66,6 +68,10 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- A page built so oddly that reading it would take minutes or gigabytes (nested thousands of levels deep, say) no longer keeps a source busy: the source is told the page is too odd to read, after about a second.
+- Selectors with `:nth-child()`, and ones like `li:last-child span`, find what they should: MangaFreak chapters get their dates, and MangaThemesia sites read their breadcrumbs.
+- A page field with an attribute after each alternative (`a img@src, b img@src`) reads all of them, not only the first: series on Mangabat and the other MangaBox sites get their cover on either page layout.
+- Sites' rate limits are kept exactly: a request no longer follows the one before it a little too closely when the device is busy and a timer fires late, and never starts up to a millisecond early.
 - Searching all sources no longer runs phones with little memory out of it, which made Android close Hon and other apps (1.3.0 reached 2.4 GB on a 6 GB phone): at most 8 sources wait ready for their next use, and the rest stop at once instead of after 2 minutes; the pages a source reads are kept parsed only for a few seconds after it last looked at them.
 - Android 13 and later: the “downloads left” notice shows in the notification shade once Hon may post notifications (it asks when you turn on new chapter notices).
 - On Android, the first web page Hon needs after it starts (a site's hidden page, a browser check, signing in) no longer freezes it for a moment: the system's web view now starts in the background.

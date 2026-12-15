@@ -136,11 +136,23 @@ encoding `output` names; see **Crypto**), unless a secret had to be hidden from 
 **`select` fields** pick strings out of each match. For example,
 `{ title: '.caption', link: 'a@href', tags: ['.tag'] }` gives one object per match:
 - a selector returns the trimmed text of the first hit inside the match;
-- `@attr` returns an attribute instead of the text;
+- `@attr` returns an attribute instead of the text (`'a img@src, b img@src'` works too: the same
+  attribute after each alternative);
 - `[…]` returns every hit;
 - `''` returns the match itself.
 
-Without fields, each match comes back as `{ text, html, attrs }`.
+Without fields, each match comes back as `{ text, html, attrs }`. An answer over the body limit
+(16 MB) fails with `tooLarge`: select less, or with fields. So do a page built so oddly that
+parsing it would take far longer or far more memory than any real page, and a selector that
+runs over 2 s on its page.
+
+Selectors are CSS Selectors Level 4: besides the usual ones, `:has()`, `:is()`, `:where()`,
+`:not()` with lists, and `:nth-child(2n+1 of …)`, `:nth-of-type()` and their `last` forms. State
+pseudo-classes such as `:checked` and `:disabled` are not supported: use `[selected]`, `[checked]`
+or `[disabled]`. Hon before 1.4 had fewer, so an extension that needs them lists `selectors4` in
+`manifest.requires`.
+Pages are parsed as a browser running scripts would (`<noscript>` holds text), except that a
+`<template>`'s contents are selected like any children.
 
 **Crypto**, for sites that sign requests or encrypt what they send. Bytes go in as a string
 (UTF-8), `{ hex }`, `{ base64 }` (URL-safe too), `{ latin1 }`, an array of numbers, a

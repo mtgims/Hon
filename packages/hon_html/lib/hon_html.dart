@@ -17,6 +17,12 @@ class BadSelector implements Exception {
 /// The answer would pass the size it was given.
 class SelectTooBig implements Exception {}
 
+/// The page would take far more nodes or time to parse than any real page does.
+class PageTooComplex implements Exception {}
+
+/// The selector took too long on this page.
+class SelectTooSlow implements Exception {}
+
 /// A page parsed for selecting. Its memory is native: [dispose] it when done.
 final class HtmlDoc implements Finalizable {
   static final _finalizer = NativeFinalizer(Native.addressOf<NativeFunction<Void Function(Pointer<Void>)>>(honHtmlFree));
@@ -26,16 +32,21 @@ final class HtmlDoc implements Finalizable {
     _finalizer.attach(this, _doc, detach: this);
   }
 
-  /// [utf8] is the page as UTF-8; bytes that aren't come out as U+FFFD.
+  /// [utf8] is the page as UTF-8; bytes that aren't come out as U+FFFD. Throws
+  /// [PageTooComplex].
   factory HtmlDoc.parse(List<int> utf8) {
     final p = malloc<Uint8>(utf8.isEmpty ? 1 : utf8.length);
+    final out = malloc<Pointer<Void>>();
     try {
       p.asTypedList(utf8.length).setAll(0, utf8);
-      final doc = honHtmlParse(p, utf8.length);
-      if (doc == nullptr) throw StateError('Not enough memory to parse the page');
-      return HtmlDoc._(doc);
+      return switch (honHtmlParse(p, utf8.length, out)) {
+        0 => HtmlDoc._(out.value),
+        5 => throw PageTooComplex(),
+        _ => throw StateError('Not enough memory to parse the page'),
+      };
     } finally {
       malloc.free(p);
+      malloc.free(out);
     }
   }
 
@@ -91,7 +102,7 @@ final class HtmlSelectors implements Finalizable {
   }
 
   /// Without [fields], each match as `{text, html, attrs}`; with them, an object of just those
-  /// per match. Throws [BadSelector], or [SelectTooBig] past [max] bytes of JSON.
+  /// per match. Throws [BadSelector], [SelectTooBig] past [max] bytes of JSON, or [SelectTooSlow].
   HtmlJson select(HtmlDoc doc, String selector, {List<HtmlField>? fields, required int max}) {
     if (_s == nullptr || doc.disposed) throw StateError('Used after dispose');
     final sel = utf8.encode(selector);
@@ -112,6 +123,8 @@ final class HtmlSelectors implements Finalizable {
           throw SelectTooBig();
         case 4:
           throw ArgumentError('fields');
+        case 5:
+          throw SelectTooSlow();
         default:
           throw StateError('Not enough memory to select');
       }

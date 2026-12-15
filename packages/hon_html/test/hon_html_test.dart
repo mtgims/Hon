@@ -1,7 +1,7 @@
 import 'dart:ffi';
 import 'dart:convert';
 
-import 'package:lexbor/lexbor.dart';
+import 'package:hon_html/hon_html.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -116,22 +116,43 @@ void main() {
     }
   });
 
-  test('deeply nested pages parse in linear time', () {
-    // Timed here: a test's timeout can't interrupt a native call. Quadratic, this takes ~15 s.
-    final sw = Stopwatch()..start();
-    final d = page('${'<div>' * 100000}x');
-    expect(sw.elapsed, lessThan(const Duration(seconds: 5)));
+  test('nesting far deeper than any real page parses', () {
+    final d = page('${'<div>' * 5000}x');
     expect((select(d, 'div:not(:has(div))')! as List).single['text'], 'x');
-  }, skip: 'Rust trial: html5ever is quadratic in nesting depth (38 s); fix planned');
+  });
 
-  test('a select with many options parses in linear time, and :checked reads the selected attribute', () {
-    // Quadratic, this takes ~15 s.
-    final sw = Stopwatch()..start();
+  test('a select with many options parses, and [selected] finds the chosen one', () {
     final d = page('<select>${'<option>c' * 64000}<option selected>last</select>');
-    expect(sw.elapsed, lessThan(const Duration(seconds: 5)));
     expect(select(d, 'option', const [HtmlField('t', '')])! as List, hasLength(64001));
-    expect((select(d, 'option:checked')! as List).single['text'], 'last');
-  }, skip: "Rust trial: scraper's selector parser has no :checked");
+    expect((select(d, 'option[selected]')! as List).single['text'], 'last');
+  });
+
+  test('a page that would build far more nodes than its size allows is given up on', () {
+    String reopened(int n) =>
+        '<body>${[for (var i = 0; i < n; i++) '<b $i>'].join()}${[for (var i = 0; i < n; i++) '<i $i>'].join()}${'x</b>' * n}';
+    expect(() => HtmlDoc.parse(utf8.encode(reopened(2000))), throwsA(isA<PageTooComplex>()));
+    expect(() => HtmlDoc.parse(utf8.encode('<body>${'<br>' * 1100000}')), throwsA(isA<PageTooComplex>()));
+    expect(() => HtmlDoc.parse(utf8.encode('<body>${'<br>' * 200000}')), returnsNormally);
+  });
+
+  test('a page that would take minutes to parse is given up on near its time budget', () {
+    // Timed here: a test's timeout can't interrupt a native call. Parsed to the end, this takes
+    // over a minute; the budget for its 346 KB is 1.35 s.
+    final html = '<body>${[for (var i = 0; i < 16000; i++) '<b $i>'].join()}'
+        '${[for (var i = 0; i < 16000; i++) '<i $i>'].join()}${'x</b>' * 16000}';
+    final sw = Stopwatch()..start();
+    expect(() => HtmlDoc.parse(utf8.encode(html)), throwsA(isA<PageTooComplex>()));
+    expect(sw.elapsed, lessThan(const Duration(seconds: 15)));
+  });
+
+  test('a selector too slow for the page is stopped', () {
+    // Each p looks through every later sibling: run to the end, over 20 s.
+    final d = page('<div>${'<p>' * 60000}</div>');
+    final sw = Stopwatch()..start();
+    expect(() => sel.select(d, 'p:has(~ q)', max: 1 << 20), throwsA(isA<SelectTooSlow>()));
+    expect(sw.elapsed, lessThan(const Duration(seconds: 15)));
+    expect(select(d, 'p:not(:has(~ p))'), hasLength(1));
+  });
 
   test('disposing twice is harmless, and using after dispose throws', () {
     final d = HtmlDoc.parse(utf8.encode('<p>'));

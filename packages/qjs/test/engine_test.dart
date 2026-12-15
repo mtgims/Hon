@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:isolate';
 
@@ -34,6 +35,25 @@ void main() {
     js.eval('function add(a, b) { return {sum: a.n + b}; }');
     expect(js.call('add', [{'n': 2}, 3]), {'sum': 5});
     expect(() => js.call('missing', []), fails(JsStatus.error));
+  });
+
+  test('JSON text in native memory is read where it is, and must end in a 0 byte', () {
+    js.eval('function got(tag, v) { return [tag, v]; }');
+    Pointer<Uint8> native(String text, {bool ended = true}) {
+      final b = utf8.encode(text);
+      final p = calloc<Uint8>(b.length + 1);
+      p.asTypedList(b.length).setAll(0, b);
+      p[b.length] = ended ? 0 : 0x20;
+      addTearDown(() => calloc.free(p));
+      return p;
+    }
+
+    const text = '[{"t":"héllo","n":[1,null]}]';
+    final len = utf8.encode(text).length;
+    expect(js.callWithNativeJson('got', '["a"]', native(text), len), ['a', [{'t': 'héllo', 'n': [1, null]}]]);
+    expect(() => js.callWithNativeJson('got', '["a"]', native(text, ended: false), len),
+        throwsA(isA<JsException>().having((e) => e.message, 'message', contains('0 byte'))));
+    expect(() => js.callWithNativeJson('got', '["a"]', native('[1,'), 3), fails(JsStatus.error));
   });
 
   test('no file, process or OS access', () {

@@ -249,7 +249,8 @@ Planned, not in api 1 yet: ratings, comments, archive downloads and reading-prog
 
 Hon ignores capability names it doesn't know (older Hon refused them), so an extension can name
 newer ones and still run on older Hon. What it can't run without goes in `manifest.requires`:
-`updates`, `chapterPages`, `uint8array` or `themes`. A Hon without one of them won't install it
+`updates`, `chapterPages`, `uint8array`, `themes` or `selectors4` (selectors such as `:has()`,
+see the engine README). A Hon without one of them won't install it
 and says to update Hon. Most extensions need none: Hon finds `updates` by the method, and older
 Hon just doesn't call it.
 

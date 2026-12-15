@@ -45,11 +45,11 @@ jobs:
       - name: Dependencies
         run: |
           flutter --disable-analytics && flutter pub get
-          for p in qjs extension_engine avif; do (cd "packages/$p" && dart pub get); done
+          for p in qjs extension_engine avif hon_html; do (cd "packages/$p" && dart pub get); done
       - run: flutter analyze
       - name: Packages
         run: |
-          for p in qjs extension_engine avif; do (cd "packages/$p" && dart analyze --fatal-infos); done
+          for p in qjs extension_engine avif hon_html; do (cd "packages/$p" && dart analyze --fatal-infos); done
 
   test:
     runs-on: ubuntu-24.04
@@ -100,6 +100,10 @@ jobs:
       - name: AVIF decoder
         working-directory: packages/avif
         run: dart pub get && dart test
+      # Rust and the targets come from native/rust-toolchain.toml, installed by rustup on first use.
+      - name: HTML pages (Rust)
+        working-directory: packages/hon_html
+        run: (cd native && cargo test --release) && dart pub get && dart test
 
   secrets:
     runs-on: ubuntu-24.04

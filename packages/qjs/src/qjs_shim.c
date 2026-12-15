@@ -360,10 +360,11 @@ fail:
   return failure(e, result, result_len);
 }
 
-enum { QJS_RAW_STRING = 1, QJS_RAW_BYTES = 2, QJS_RAW_UINT8ARRAY = 3 };
+enum { QJS_RAW_STRING = 1, QJS_RAW_BYTES = 2, QJS_RAW_UINT8ARRAY = 3, QJS_RAW_JSON = 4 };
 
 // globalThis[name](...head, value), with value built straight from data: a string from UTF-8,
-// an array of bytes or a Uint8Array. Saves writing big host answers as JSON and parsing them back.
+// an array of bytes, a Uint8Array, or the value of JSON text (which needs a 0 byte at data[len]).
+// Saves writing big host answers as JSON and parsing them back.
 QJS_API int32_t qjs_call_raw(QjsEngine *e, const char *name, const char *head_json, int64_t head_len,
                              int32_t kind, const uint8_t *data, int64_t len, char **result,
                              int64_t *result_len) {
@@ -400,6 +401,13 @@ QJS_API int32_t qjs_call_raw(QjsEngine *e, const char *name, const char *head_js
     js_free(ctx, vals);
   } else if (kind == QJS_RAW_UINT8ARRAY) {
     value = JS_NewUint8ArrayCopy(ctx, data, (size_t)len);
+  } else if (kind == QJS_RAW_JSON) {
+    // QuickJS reads JSON up to a 0 byte.
+    if (data[len] != 0) {
+      JS_ThrowTypeError(ctx, "JSON text without its 0 byte");
+      goto fail;
+    }
+    value = JS_ParseJSON(ctx, (const char *)data, (size_t)len, "<host>");
   } else {
     JS_ThrowTypeError(ctx, "unknown kind %d", kind);
     goto fail;

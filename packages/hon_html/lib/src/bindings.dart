@@ -1,10 +1,10 @@
-@DefaultAsset('package:lexbor/src/bindings.dart')
+@DefaultAsset('package:hon_html/src/bindings.dart')
 library;
 
 import 'dart:ffi';
 
-@Native<Pointer<Void> Function(Pointer<Uint8>, Size)>(symbol: 'hon_html_parse')
-external Pointer<Void> honHtmlParse(Pointer<Uint8> data, int len);
+@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Pointer<Void>>)>(symbol: 'hon_html_parse')
+external int honHtmlParse(Pointer<Uint8> data, int len, Pointer<Pointer<Void>> doc);
 
 @Native<Void Function(Pointer<Void>)>(symbol: 'hon_html_free')
 external void honHtmlFree(Pointer<Void> doc);

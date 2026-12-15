@@ -1,7 +1,7 @@
-// Compares what Hon's selects answer with lexbor against the Dart html package Hon used before
+// Compares what Hon's selects answer against the Dart html package Hon used before
 // (0.15.7), over a folder of saved pages and a file of selectors (one a line):
 //   dart run tool/compare.dart <pages> <selectors> [report.json]
-// Pages are UTF-8 HTML files. Run it when updating lexbor; differences are counted by kind and
+// Pages are UTF-8 HTML files. Run it when updating the crates; differences are counted by kind and
 // selector, with a few page names for each.
 import 'dart:convert';
 import 'dart:io';
@@ -9,7 +9,7 @@ import 'dart:isolate';
 
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as hp;
-import 'package:lexbor/lexbor.dart';
+import 'package:hon_html/hon_html.dart';
 
 Future<Map<String, Object?>> _run(List<String> files, List<String> sels) async {
   final counts = <String, int>{}, bySel = <String, Map<String, int>>{}, examples = <String, List<String>>{};
@@ -42,7 +42,7 @@ Future<Map<String, Object?>> _run(List<String> files, List<String> sels) async {
       counts['checks'] = (counts['checks'] ?? 0) + 1;
       if (a == null && b == null) continue;
       if (a == null) {
-        note('only lexbor accepts', sel, page);
+        note('only hon_html accepts', sel, page);
         continue;
       }
       if (b == null) {

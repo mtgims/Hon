@@ -1,0 +1,16 @@
+name: hon_html
+description: The pages extensions select from, parsed with html5ever and Servo's selectors (Rust, built from native/), and the host.select answers Hon gives them.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  ffi: ^2.1.0
+  hooks: ^2.2.0
+  native_toolchain_rust: ^1.1.2
+
+dev_dependencies:
+  html: 0.15.7
+  test: ^1.25.0
