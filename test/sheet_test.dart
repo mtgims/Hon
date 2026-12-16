@@ -5,11 +5,11 @@ import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/search_screen.dart';
-import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'touch_test.dart' show start, ChapterSource;
 import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 void main() {
   // A fling on the ⋯ menu's list didn't move the sheet: the list took the drag, so only the

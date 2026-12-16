@@ -7,7 +7,7 @@ import '../core/shelf.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
 import 'widgets.dart';

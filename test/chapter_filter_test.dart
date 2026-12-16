@@ -5,11 +5,11 @@ import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/chapter_filter_sheet.dart';
 import 'package:hon/ui/detail_screen.dart';
-import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'touch_test.dart' show start, ChapterSource;
 import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 class _Mixed extends ChapterSource {
   static final series = Gallery(source: 'ch', id: 'm', title: 'Mixed', kind: 'series', chapters: [

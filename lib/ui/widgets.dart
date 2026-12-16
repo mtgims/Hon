@@ -12,7 +12,7 @@ import '../core/images.dart';
 import '../core/library.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'tokens.dart';
 
 /// For pages that keep taking in answers while another covers them (the reader over a search):

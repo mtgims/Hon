@@ -6,12 +6,11 @@ import '../core/models.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'shelf_ui.dart';
+import 'navigation.dart';
 
-/// Bumped by F5; only the visible feed reacts.
-final refreshSignal = ValueNotifier<int>(0);
 
 /// When [e] is a browser check that failed out of sight and wants a person.
 String? checkSourceOf(Object? e) => e is SourceException && e.needsCheck ? e.source : null;
@@ -59,14 +58,14 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
   void initState() {
     super.initState();
     scroll.addListener(_maybe);
-    refreshSignal.addListener(_onRefresh);
+    nav.refreshSignal.addListener(_onRefresh);
     _load();
   }
 
   @override
   void dispose() {
     _stop.stop();
-    refreshSignal.removeListener(_onRefresh);
+    nav.refreshSignal.removeListener(_onRefresh);
     scroll.dispose();
     selection.dispose();
     super.dispose();

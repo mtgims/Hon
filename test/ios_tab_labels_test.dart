@@ -3,10 +3,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'favorites_test.dart' show start;
+import 'package:hon/ui/navigation.dart';
 
 /// Labels in the tab bar narrower than their text.
 List<String> cut(WidgetTester t) {

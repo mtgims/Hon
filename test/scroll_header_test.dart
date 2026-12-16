@@ -6,14 +6,13 @@ import 'package:hon/core/downloads.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
-import 'package:hon/ui/lists.dart';
-import 'package:hon/ui/desktop.dart';
-import 'package:hon/ui/shell.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'favorites_test.dart' show FolderSource, start;
 import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 // On touch the toolbar is the list's first item: it moves exactly with the finger, the list
 // never resizes by itself, and the small icons fade into the bar as it goes under.
@@ -123,7 +122,7 @@ void main() {
         ('downloads', 'Downloads', 'queue'),
         ('downloads', 'Downloads', 'saved'),
       ]) {
-        if (view.isNotEmpty) downloadsView.value = view;
+        if (view.isNotEmpty) nav.downloadsView.value = view;
         nav.go(page);
         await t.pumpAndSettle();
         final small = find.byWidgetPredicate((w) => w is Text && w.data == title && (w.style?.fontSize ?? 0) > 14 && (w.style?.fontSize ?? 99) < 30);
@@ -162,7 +161,7 @@ void main() {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.downloads.tasks.addAll([for (var i = 0; i < 60; i++) DlTask(Gallery(source: 'none', id: '$i', title: 'Download $i', pages: 3), DlStatus.done)]);
     app.settings.nav = ['downloads', 'home', 'settings'];
-    downloadsView.value = 'queue';
+    nav.downloadsView.value = 'queue';
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
     nav.go('downloads');

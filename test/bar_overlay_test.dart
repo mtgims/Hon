@@ -10,8 +10,7 @@ import 'package:hon/core/query.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/browse.dart' show SearchLauncher;
-import 'package:hon/ui/desktop.dart';
-import 'package:hon/ui/shell.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -19,6 +18,7 @@ import 'browse_test.dart' show FeedSource;
 import 'favorites_test.dart' show start;
 import 'scroll_header_test.dart' show openFavorites;
 import 'short_pages_test.dart' show mainList, open, pages;
+import 'package:hon/ui/navigation.dart';
 
 Finder get shellBar => find.byType(HidingBar).last;
 
@@ -68,7 +68,7 @@ void main() {
     }
     await g.up();
     await t.pumpAndSettle();
-    expect(barsShown.hidden, 1, reason: 'the bar folded');
+    expect(nav.bars.hidden, 1, reason: 'the bar folded');
     expect(sizes, {before});
     await t.pumpWidget(const SizedBox());
   });
@@ -81,7 +81,7 @@ void main() {
       await t.pumpAndSettle();
       await t.dragFrom(const Offset(195, 600), const Offset(0, -300));
       await t.pumpAndSettle();
-      expect(barsShown.hidden, 1);
+      expect(nav.bars.hidden, 1);
       final pos = mainList(t)!;
       final room = BarRoom.of(t.element(find.byType(Scrollable).first));
       expect(room, greaterThan(48));
@@ -94,12 +94,12 @@ void main() {
         await t.pump(const Duration(milliseconds: 16));
       }
       final left = pos.maxScrollExtent - pos.pixels;
-      expect(barsShown.hidden, closeTo((left / room).clamp(0, 1), .02), reason: '$left px from the end');
+      expect(nav.bars.hidden, closeTo((left / room).clamp(0, 1), .02), reason: '$left px from the end');
       await g.up();
       await t.pumpAndSettle();
-      expect(barsShown.hidden, 0, reason: 'never left half folded');
+      expect(nav.bars.hidden, 0, reason: 'never left half folded');
       await toEnd(t, 844);
-      expect(barsShown.hidden, 0);
+      expect(nav.bars.hidden, 0);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });
@@ -133,7 +133,7 @@ void main() {
         if (pos == null || pos.maxScrollExtent < 200) continue;
         await toEnd(t, h);
         final top = t.getRect(shellBar).top, text = lowestText(t, h);
-        if (barsShown.hidden != 0) wrong.add('$page: bar ${barsShown.hidden} folded at the end');
+        if (nav.bars.hidden != 0) wrong.add('$page: bar ${nav.bars.hidden} folded at the end');
         if (text > top + .5) wrong.add('$page: text down to $text under the bar at $top');
         await t.dragFrom(const Offset(195, 300), const Offset(0, 3000));
         await t.pumpAndSettle();
@@ -161,7 +161,7 @@ void main() {
     final before = t.getRect(search);
     await t.dragFrom(const Offset(195, 450), const Offset(0, -200));
     await t.pumpAndSettle();
-    expect(barsShown.hidden, 1);
+    expect(nav.bars.hidden, 1);
     expect(t.getRect(search), before);
     await t.pumpWidget(const SizedBox());
   });

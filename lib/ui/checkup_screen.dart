@@ -12,7 +12,7 @@ import '../extensions/extension_source.dart';
 import '../extensions/protocol.dart';
 import 'about_screen.dart';
 import 'blacklist_screen.dart' show exportText;
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'feed.dart' show openCheckButton;
 import 'tokens.dart';
 import 'widgets.dart';

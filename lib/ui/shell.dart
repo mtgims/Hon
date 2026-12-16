@@ -17,9 +17,8 @@ import '../core/notices.dart';
 import '../extensions/update_notices.dart';
 import 'about_screen.dart';
 import 'blacklist_screen.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'extensions_screen.dart';
-import 'feed.dart';
 import 'library_screen.dart';
 import 'history_screen.dart';
 import 'lists.dart';
@@ -30,6 +29,7 @@ import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'navigation.dart';
 
 Map<String, (String, IconData, Widget)> get sections => {
   'home': (tr('Browse'), Icons.explore_outlined, HomeScreen()),
@@ -51,37 +51,6 @@ Map<String, String> get _groupOf => {
 };
 
 /// Each section has its own Navigator, so switching back returns to the same page.
-class NavState extends ChangeNotifier {
-  String current = '';
-  final visited = <String>{};
-  final keys = {for (final s in sections.keys) s: GlobalKey<NavigatorState>()};
-
-  /// Newest last.
-  final trail = <String>[];
-
-  void go(String n, {bool back = false}) {
-    barsShown.value = true;
-    if (current == n) {
-      final st = keys[n]!.currentState;
-      if (st != null && st.canPop()) {
-        st.popUntil((r) => r.isFirst);
-      } else {
-        topSignal.value++;
-      }
-    } else if (!back) {
-      trail
-        ..remove(n)
-        ..add(current);
-    }
-    current = n;
-    visited.add(n);
-    notifyListeners();
-  }
-
-  void back() => keys[current]?.currentState?.maybePop();
-}
-
-final nav = NavState();
 
 /// Shown as counts on the bar's icons.
 const _counted = {'downloads', 'updates', 'extensions'};
@@ -95,7 +64,7 @@ const _filled = <String, IconData>{
 void searchFor(FeedTab t) {
   if (!app.settings.nav.contains('search')) return openBrowseSearch(t);
   if (nav.current == 'search') nav.keys['search']!.currentState?.popUntil((r) => r.isFirst);
-  searchRequest.value = t;
+  nav.searchRequest.value = t;
   nav.go('search');
 }
 
@@ -120,7 +89,7 @@ void openBrowseSearch([FeedTab? t]) {
 void openSearchAnywhere() {
   if (!app.settings.nav.contains('search')) return openBrowseSearch();
   nav.go('search');
-  searchFocusRequest.value++;
+  nav.searchFocusRequest.value++;
 }
 
 
@@ -146,13 +115,7 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
-    nav.current = app.settings.nav.first;
-    nav.visited
-      ..clear()
-      ..add(nav.current);
-    nav.trail.clear();
-    barsShown.value = true;
-    restoreLibraryTab();
+    nav.restart();
     HardwareKeyboard.instance.addHandler(_key);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (app.persist && !app.settings.languageAsked && mounted) await askLanguage(context);
@@ -237,7 +200,7 @@ class _ShellState extends State<Shell> {
     } else if (on('app.back')) {
       nav.back();
     } else if (on('app.refresh')) {
-      refreshSignal.value++;
+      nav.refreshSignal.value++;
     } else if (on('app.sidebar')) {
       app.settings.set('side.mode', _collapsed(context) ? 'full' : 'icons');
     } else if (on('app.settings')) {
@@ -592,7 +555,7 @@ class Sidebar extends StatelessWidget {
                 for (final n in groups[g]!) ...[
                   _section(context, n),
                   if (n == 'home' && !collapsed && s.b('side.feeds') && feedsInBrowse)
-                    for (final i in browseTabs()) i == sourcesTab ? _sourcesItem(context) : _feed(context, i, s.tabs[i], 'home'),
+                    for (final i in browseTabs()) i == Navigation.sourcesTab ? _sourcesItem(context) : _feed(context, i, s.tabs[i], 'home'),
                   if (n == 'feeds' && !collapsed && s.b('side.feeds'))
                     for (final i in feedTabs()) _feed(context, i, s.tabs[i], 'feeds'),
                   if (n == 'library' && !collapsed && s.b('side.categories')) _categories(context),
@@ -681,7 +644,7 @@ class Sidebar extends StatelessWidget {
   }
 
   Widget _categories(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.shelf, libraryTab, app.settings]),
+        listenable: Listenable.merge([app.shelf, nav.libraryTab, app.settings]),
         builder: (context, _) {
           final at = shownCategory();
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -691,7 +654,7 @@ class Sidebar extends StatelessWidget {
                 indent: true,
                 selected: nav.current == 'library' && c == at,
                 onTap: () {
-                  libraryTab.value = c.id;
+                  nav.libraryTab.value = c.id;
                   nav.go('library');
                 },
                 onMenu: (pos) => showActions(context, at: pos, categoryActions(context, c)),
@@ -702,13 +665,13 @@ class Sidebar extends StatelessWidget {
       );
 
   Widget _sourcesItem(BuildContext context) => ListenableBuilder(
-        listenable: homeTab,
+        listenable: nav.homeTab,
         builder: (context, _) => SideItem(
           label: tr('Sources'),
           indent: true,
-          selected: nav.current == 'home' && shownBrowseTab() == sourcesTab,
+          selected: nav.current == 'home' && shownBrowseTab() == Navigation.sourcesTab,
           onTap: () {
-            homeTab.value = sourcesTab;
+            nav.homeTab.value = Navigation.sourcesTab;
             nav.go('home');
           },
           onMenu: (at) => showActions(context, at: at, [
@@ -719,7 +682,7 @@ class Sidebar extends StatelessWidget {
 
   /// One of the user's feeds, in Browse or Feeds.
   Widget _feed(BuildContext context, int i, FeedTab t, String section) {
-    final sel = section == 'home' ? homeTab : feedsTab;
+    final sel = section == 'home' ? nav.homeTab : nav.feedsTab;
     return ListenableBuilder(
         listenable: sel,
         builder: (context, _) => SideItem(

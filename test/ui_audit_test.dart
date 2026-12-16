@@ -24,12 +24,11 @@ import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/widgets.dart' show confirm;
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/extensions/extensions.dart' show WiderReach;
 import 'package:hon/ui/extensions_screen.dart';
-import 'package:hon/ui/library_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
 import 'package:hon/ui/browse.dart';
@@ -40,6 +39,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
 import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 final shots = Platform.environment['AUDIT_SHOTS'];
 final _flutter = File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path;
@@ -389,7 +389,7 @@ class Audit {
   }
 
   Future<void> close() async {
-    for (var n = 0; n < 3 && rootPopups.count.value > 0; n++) {
+    for (var n = 0; n < 3 && nav.popups.count.value > 0; n++) {
       final root = t.state<NavigatorState>(find.byType(Navigator).first);
       root.pop();
       await settle(t, 2);
@@ -417,7 +417,6 @@ Future<Audit> boot(WidgetTester t, Config c) async {
     }
     await roboto.load();
     await (FontLoader('MaterialIcons')..addFont(f('$fonts/MaterialIcons-Regular.otf'))).load();
-    settingsCategory.value = null;
     d = await Directory.systemTemp.createTemp('hon-audit');
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
     await drawPages(d);
@@ -447,7 +446,7 @@ Future<Audit> boot(WidgetTester t, Config c) async {
   for (final i in items.take(3)) {
     app.history.record(i.gallery, 4);
   }
-  libraryTab.value = Shelf.allId;
+  nav.libraryTab.value = Shelf.allId;
   await t.pumpWidget(RepaintBoundary(key: rootKey, child: const ReaderApp()));
   await settle(t);
   return Audit(t, c);
@@ -473,12 +472,12 @@ Future<void> tour(Audit a) async {
   }
   nav.go('settings');
   for (final cat in settingsPages.where((p) => p.ui != (a.touch ? 'desktop' : 'touch')).map((p) => p.name)) {
-    settingsCategory.value = cat;
+    nav.settingsCategory.value = cat;
     await settle(t);
     await a.check('Settings › $cat');
     await a.menusHere();
   }
-  settingsCategory.value = null;
+  nav.settingsCategory.value = null;
   nav.go('library');
   await settle(t);
   final before = app.settings.s('ui.language');

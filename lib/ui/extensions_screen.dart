@@ -19,12 +19,13 @@ import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'browse.dart' show languageName;
 import 'checkup_screen.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'extension_look.dart';
 import 'settings_screen.dart';
 import 'shell.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'navigation.dart';
 
 /// Asks for a repo's link, or takes [url] from an "Add to Hon" link, shows what it holds and
 /// adds it once confirmed, then opens its page. A repo already added just opens.

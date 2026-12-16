@@ -2,15 +2,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/detail_screen.dart';
-import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'favorites_test.dart' show start;
 import 'short_pages_test.dart' show mainList;
 import 'touch_test.dart' show ChapterSource;
 import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 class _Series extends ChapterSource {
   static final series = Gallery(source: 'ch', id: 'long', title: 'Long', kind: 'series', chapters: [

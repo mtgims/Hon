@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/l10n.dart';
 import '../extensions/web_pages.dart';
 import '../platform/web_views.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'widgets.dart';
 
 /// Web pages on this device: hidden ones from its web engine, sign-in and browser checks shown

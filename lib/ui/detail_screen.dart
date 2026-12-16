@@ -14,13 +14,13 @@ import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
-import 'desktop.dart';
-import 'feed.dart';
+import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'navigation.dart';
 
 class DetailScreen extends StatefulWidget {
   final Gallery gallery;
@@ -54,7 +54,7 @@ class _DetailScreenState extends State<DetailScreen> {
   @override
   void initState() {
     super.initState();
-    refreshSignal.addListener(_onRefresh);
+    nav.refreshSignal.addListener(_onRefresh);
     // Saved galleries open offline from their own metadata.
     if (item != null) {
       g = item!.gallery;
@@ -68,7 +68,7 @@ class _DetailScreenState extends State<DetailScreen> {
   @override
   void dispose() {
     _stop.stop();
-    refreshSignal.removeListener(_onRefresh);
+    nav.refreshSignal.removeListener(_onRefresh);
     _scroll.dispose();
     _sel.dispose();
     super.dispose();

@@ -14,11 +14,12 @@ import '../core/settings.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'gallery_card.dart' show displayTitle;
 import 'settings_screen.dart' show OptTile, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
+import 'navigation.dart';
 
 Map<String, String> get modeNames => {'ltr': tr('Left to right'), 'rtl': tr('Right to left'), 'vertical': tr('Vertical pages'), 'webtoon': tr('Continuous')};
 
@@ -35,9 +36,6 @@ class ReaderProblem implements Exception {
   String toString() => message;
 }
 
-/// True from a tap that opens a reader until its screen is up, so a second tap meanwhile does
-/// nothing.
-final readerOpening = ValueNotifier(false);
 
 /// The reader's screen while what it shows is fetched (a series, a chapter, an archive's pages):
 /// up at once with a spinner, then the reader; what went wrong shows here, with Retry.
@@ -56,7 +54,7 @@ class _ReaderLoadingState extends State<ReaderLoading> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => readerOpening.value = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) => nav.readerOpening.value = false);
     _start();
   }
 

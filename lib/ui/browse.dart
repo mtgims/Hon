@@ -14,7 +14,7 @@ import '../extensions/protocol.dart' show siteOf;
 import '../sources/source.dart';
 import 'best_versions.dart';
 import 'blacklist_screen.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'extension_look.dart';
 import 'extensions_screen.dart';
 import 'feed.dart';
@@ -23,11 +23,11 @@ import 'lists.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
-import 'shell.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 import '../core/search.dart';
 import '../core/telemetry.dart';
+import 'navigation.dart';
 
 /// Pinned first, then by name.
 List<Source> sortedSources() {
@@ -100,7 +100,7 @@ class _SearchLauncherState extends State<SearchLauncher> {
 
   @override
   void dispose() {
-    if (widget.source == null) browseTyped.value = '';
+    if (widget.source == null) nav.browseTyped.value = '';
     text.dispose();
     super.dispose();
   }
@@ -124,7 +124,7 @@ class _SearchLauncherState extends State<SearchLauncher> {
     if (isDesktop(context)) {
       return Row(children: [
         Flexible(
-          child: SearchBox(hint, controller: text, width: 460, onChanged: widget.source == null ? (v) => browseTyped.value = v : null, onSubmitted: (v) {
+          child: SearchBox(hint, controller: text, width: 460, onChanged: widget.source == null ? (v) => nav.browseTyped.value = v : null, onSubmitted: (v) {
             if (v.trim().isNotEmpty) _open(words: v.trim(), go: true);
           }),
         ),
@@ -160,22 +160,19 @@ class SourcesView extends StatefulWidget {
 
 Map<String, String> get _sortChoices => options.firstWhere((o) => o.key == 'browse.sort').choiceLabels;
 
-/// What the desktop search field holds, so the list can narrow to matching sources.
-final browseTyped = ValueNotifier('');
-
 String _code(String l) => l.toLowerCase();
 
 class _SourcesViewState extends State<SourcesView> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.settings, app.extensions, app.secrets, browseTyped]),
+        listenable: Listenable.merge([app.settings, app.extensions, app.secrets, nav.browseTyped]),
         builder: (context, _) {
           if (app.sources.isEmpty) return const NoSources();
           final set = app.settings, pinned = set.pinnedSources, use = set.sourceUse;
           final spelled = {for (final s in app.sources.values) for (final l in s.languages) _code(l): l};
           final langs = spelled.keys.toList()..sort((a, b) => languageName(spelled[a]!).compareTo(languageName(spelled[b]!)));
           final mine = {for (final l in set.browseLanguages) if (langs.contains(l)) l};
-          final typed = browseTyped.value.trim().toLowerCase();
+          final typed = nav.browseTyped.value.trim().toLowerCase();
           bool wanted(Source s) =>
               (mine.isEmpty || s.languages.isEmpty || s.languages.any((l) => mine.contains(_code(l)))) &&
               (typed.isEmpty || s.name.toLowerCase().contains(typed));
@@ -232,7 +229,7 @@ class _SourcesViewState extends State<SourcesView> {
               if (top.isEmpty && recent.isEmpty && rest.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Text(typed.isNotEmpty ? tr('No source is called “{name}”. Press Enter to search all sources for it.', {'name': browseTyped.value.trim()}) : tr('No source in these languages.'),
+                  child: Text(typed.isNotEmpty ? tr('No source is called “{name}”. Press Enter to search all sources for it.', {'name': nav.browseTyped.value.trim()}) : tr('No source in these languages.'),
                       textAlign: TextAlign.center, style: TextStyle(color: Palette(context).muted)),
                 ),
             ],
@@ -427,7 +424,7 @@ class _SourceScreenState extends State<SourceScreen> {
             else
               BarAction(Icons.tune, tr('Extension settings'), () => openExtensionPage(context, s), iconOnly: true),
             MenuButton(moreIcon(context), tr('More'), () => [
-                  MenuAct(tr('Refresh'), () => refreshSignal.value++, icon: Icons.refresh),
+                  MenuAct(tr('Refresh'), () => nav.refreshSignal.value++, icon: Icons.refresh),
                   MenuAct(feedsInBrowse ? tr('Add “{name}” to Browse', {'name': t.name}) : tr('Add “{name}” to Feeds', {'name': t.name}),
                       () => keepAsFeed(context, FeedTab('${s.name} ${t.name}', s.id, t.query)), icon: Icons.dynamic_feed_outlined),
                   MenuAct(pinned ? tr('Unpin') : tr('Pin to the top'), () => togglePin(s), icon: Icons.push_pin_outlined),
@@ -494,7 +491,7 @@ class _TouchTabsState extends State<_TouchTabs> with SingleTickerProviderStateMi
             controller: tab,
             isScrollable: true,
             tabAlignment: TabAlignment.start,
-            onTap: (i) => i == widget.at ? topSignal.value++ : widget.onPick(i),
+            onTap: (i) => i == widget.at ? nav.topSignal.value++ : widget.onPick(i),
             tabs: [for (final n in widget.names) Tab(text: n, height: 42)],
           ),
         ),

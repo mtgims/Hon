@@ -10,7 +10,7 @@ import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/browse.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/shell.dart';
@@ -18,6 +18,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'favorites_test.dart' show start;
 import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 /// Lists one card per search, named after the feed it was asked for.
 class FeedSource extends Source {
@@ -89,8 +90,6 @@ class CheckedSource extends FeedSource {
 }
 
 void main() {
-  setUp(() => homeTab.value = sourcesTab);
-
   for (final (layout, size, style) in const [
     ('desktop', Size(1400, 860), 'auto'),
     ('desktop', Size(640, 700), 'auto'),
@@ -321,20 +320,20 @@ var extension = {
     await t.pumpAndSettle();
     expect(find.textContaining('Press Enter to search all sources'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
-    expect(browseTyped.value, '', reason: 'cleared when Browse goes');
+    expect(nav.browseTyped.value, '', reason: 'cleared when Browse goes');
   });
 
   testWidgets('where the Sources tab goes', (t) async {
     await start(t);
     final s = app.settings;
     s.tabs = [FeedTab('A', 'x', SearchQuery()), FeedTab('B', 'x', SearchQuery())];
-    expect(browseTabs(), [sourcesTab], reason: 'feeds in their own section');
+    expect(browseTabs(), [Navigation.sourcesTab], reason: 'feeds in their own section');
     expect(feedTabs(), [0, 1]);
     s.set('browse.feeds', 'tabs');
-    expect(browseTabs(), [sourcesTab, 0, 1]);
+    expect(browseTabs(), [Navigation.sourcesTab, 0, 1]);
     s.set('browse.sources', 'last');
-    expect(browseTabs(), [0, 1, sourcesTab]);
-    homeTab.value = sourcesTab;
+    expect(browseTabs(), [0, 1, Navigation.sourcesTab]);
+    nav.homeTab.value = Navigation.sourcesTab;
     s.set('browse.sources', 'off');
     expect(browseTabs(), [0, 1]);
     expect(shownBrowseTab(), 0, reason: 'a hidden tab falls back to the first');

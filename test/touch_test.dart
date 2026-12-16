@@ -17,7 +17,7 @@ import 'package:hon/core/settings.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/history_screen.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/chapters.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/feed.dart';
@@ -30,13 +30,13 @@ import 'package:hon/ui/shell.dart';
 import 'package:hon/ui/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 Future<void> start(WidgetTester t, {Size size = const Size(375, 834)}) async {
   t.view.physicalSize = size;
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
-    settingsCategory.value = null;
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
@@ -222,7 +222,7 @@ void main() {
     await t.pump();
     final bar = find.byType(NavigationBar);
     Future<void> tab(String name) async {
-      showBars(); // scrolling the list folded it
+      nav.showBars(); // scrolling the list folded it
       await t.pumpAndSettle();
       await t.tap(find.descendant(of: bar, matching: find.text(name)).hitTestable());
       await t.pumpAndSettle();
@@ -236,10 +236,10 @@ void main() {
     await tab('Settings');
     await t.tap(find.text('Appearance'));
     await t.pumpAndSettle();
-    expect(settingsCategory.value, 'Appearance');
+    expect(nav.settingsCategory.value, 'Appearance');
     await tab('Library');
     await tab('Settings');
-    expect(settingsCategory.value, isNull);
+    expect(nav.settingsCategory.value, isNull);
     expect(find.text('Search settings'), findsOneWidget);
 
     await t.drag(find.byType(SettingsScreen), const Offset(0, -300));
@@ -249,10 +249,10 @@ void main() {
     // Back from a page keeps the list's place.
     await t.tap(find.byIcon(Icons.chevron_right).hitTestable().first);
     await t.pumpAndSettle();
-    expect(settingsCategory.value, isNotNull);
+    expect(nav.settingsCategory.value, isNotNull);
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
-    expect((settingsCategory.value, offset()), (null, scrolled));
+    expect((nav.settingsCategory.value, offset()), (null, scrolled));
 
     await tab('Library');
     await tab('Settings');
@@ -262,7 +262,7 @@ void main() {
     await tab('Library');
     openSettings('Reader');
     await t.pumpAndSettle();
-    expect((nav.current, settingsCategory.value), ('settings', 'Reader'));
+    expect((nav.current, nav.settingsCategory.value), ('settings', 'Reader'));
   });
 
   testWidgets('back: page, section, first section, then out', (t) async {
@@ -282,7 +282,7 @@ void main() {
     openSettings('Reader');
     await t.pumpAndSettle();
     expect(await back(), isTrue);
-    expect((nav.current, settingsCategory.value), ('settings', null));
+    expect((nav.current, nav.settingsCategory.value), ('settings', null));
     expect(await back(), isTrue);
     expect(nav.current, 'library');
     final calls = <String>[];
@@ -1042,7 +1042,7 @@ void main() {
       await t.pumpAndSettle();
       expect(t.takeException(), isNull, reason: c);
     }
-    settingsCategory.value = null;
+    nav.settingsCategory.value = null;
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), 'feeds in the sidebar');
     await t.pumpAndSettle();
@@ -1476,10 +1476,10 @@ void main() {
     await t.pumpAndSettle();
     await t.drag(find.text('row 3'), const Offset(0, -400));
     await t.pumpAndSettle();
-    expect(barsShown.value, isFalse);
+    expect(nav.bars.value, isFalse);
     section.pop();
     await t.pumpAndSettle();
-    expect(barsShown.value, isTrue);
+    expect(nav.bars.value, isTrue);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -1504,7 +1504,7 @@ void main() {
       await t.pumpAndSettle();
       await t.drag(find.text('t5'), const Offset(0, -400));
       await t.pumpAndSettle();
-      expect(barsShown.hidden, 1);
+      expect(nav.bars.hidden, 1);
       await t.pumpWidget(const SizedBox());
     });
 
@@ -1528,11 +1528,11 @@ void main() {
       expect(t.getBottomLeft(buttons).dy, lessThanOrEqualTo(t.getTopLeft(bar).dy), reason: 'above the shown bar');
       await t.drag(find.text('t5'), const Offset(0, -400));
       await t.pumpAndSettle();
-      expect(barsShown.hidden, 1);
+      expect(nav.bars.hidden, 1);
       expect(t.getBottomLeft(buttons).dy, lessThanOrEqualTo(834 - 48), reason: 'above the gesture pill');
       await t.drag(find.text('t40'), const Offset(0, 300));
       await t.pumpAndSettle();
-      expect(barsShown.hidden, 0);
+      expect(nav.bars.hidden, 0);
       expect(t.getBottomLeft(buttons).dy, lessThanOrEqualTo(t.getTopLeft(bar).dy), reason: 'back above the bar');
       await t.pumpWidget(const SizedBox());
     });
@@ -1553,11 +1553,11 @@ void main() {
       await t.pumpAndSettle();
       await t.drag(find.text('t5'), const Offset(0, -500));
       await t.pumpAndSettle();
-      expect(barsShown.value, isFalse, reason: 'the gallery page hides the bar while scrolling down');
+      expect(nav.bars.value, isFalse, reason: 'the gallery page hides the bar while scrolling down');
       await t.tap(find.byType(BackButton));
       await t.pumpAndSettle();
       expect(find.text('Gallery 1'), findsOneWidget);
-      expect(barsShown.value, isTrue);
+      expect(nav.bars.value, isTrue);
       final align = t.widget<AnimatedAlign>(find.descendant(of: find.byType(HidingBar), matching: find.byType(AnimatedAlign)));
       expect(align.heightFactor, 1);
       await t.pumpWidget(const SizedBox());
@@ -1781,7 +1781,7 @@ void main() {
       for (var i = 0; i < 30; i++) {
         app.downloads.add(Gallery(source: 'none', id: '$i', title: 'G$i', pages: 2));
       }
-      downloadsView.value = null; // opens on the queue: something is waiting
+      nav.downloadsView.value = null; // opens on the queue: something is waiting
       await t.pumpWidget(const MaterialApp(home: DownloadsScreen()));
       await t.pumpAndSettle();
       if (style.isEmpty) {

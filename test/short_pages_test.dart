@@ -6,14 +6,14 @@ import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/settings_screen.dart';
-import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'favorites_test.dart' show start;
 import 'scroll_header_test.dart' show openFavorites;
+import 'package:hon/ui/navigation.dart';
 
 // On touch screens the bar folds while scrolling down; a page only a little taller than the screen
 // must still reach its end.
@@ -63,7 +63,7 @@ void main() {
           t.view.physicalSize = const Size(390, base);
           await open(page);
           await t.pumpAndSettle();
-          showBars();
+          nav.showBars();
           await t.pumpAndSettle();
           final over = mainList(t)?.maxScrollExtent ?? 0;
           if (over <= extra || over > 2500) continue; // can't be made that short here, or far too long
@@ -107,7 +107,7 @@ void main() {
       await t.pumpAndSettle();
       await t.dragFrom(const Offset(195, 500), const Offset(0, -300));
       await t.pumpAndSettle();
-      expect(barsShown.value, isFalse);
+      expect(nav.bars.value, isFalse);
       expect([for (final e in find.byType(HidingBar).evaluate()) e.size!.height], everyElement(0));
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());

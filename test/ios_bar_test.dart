@@ -6,9 +6,8 @@ import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/detail_screen.dart';
-import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -16,6 +15,7 @@ import 'favorites_test.dart' show start;
 import 'short_pages_test.dart' show mainList, open, pages;
 import 'touch_test.dart' show ChapterSource;
 import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 class _LongSeries extends ChapterSource {
   static final series = Gallery(source: 'ch', id: 'long', title: 'Long', kind: 'series', tags: [
@@ -64,7 +64,7 @@ void main() {
     for (final page in pages) {
       await open(page);
       await t.pumpAndSettle();
-      showBars();
+      nav.showBars();
       await t.pumpAndSettle();
       expect(bar, findsOneWidget, reason: page);
       final pill = t.getRect(bar).top + 6;
@@ -77,7 +77,7 @@ void main() {
         pos.jumpTo(pos.maxScrollExtent);
         await t.pumpAndSettle();
       }
-      showBars();
+      nav.showBars();
       await t.pumpAndSettle();
       var end = 0.0;
       void visit(Element e) {
@@ -94,7 +94,7 @@ void main() {
     await open('blacklist');
     await t.pumpAndSettle();
     mainList(t)!.jumpTo(0); // left at its end above, where the bar stays
-    showBars();
+    nav.showBars();
     await t.pumpAndSettle();
     final fab = find.widgetWithIcon(FloatingActionButton, Icons.add);
     expect(t.getRect(fab).bottom, lessThanOrEqualTo(t.getRect(bar).top + 6));
@@ -126,7 +126,7 @@ void main() {
       pos.jumpTo(last);
       await t.pumpAndSettle();
     }
-    showBars();
+    nav.showBars();
     await t.pumpAndSettle();
     final length = pos.maxScrollExtent;
     final lengths = <double>{};
@@ -146,7 +146,7 @@ void main() {
     expect(lengths, {length}, reason: 'the list kept its length while the bar folded');
 
     pos.jumpTo(pos.maxScrollExtent);
-    showBars();
+    nav.showBars();
     await t.pumpAndSettle();
     var end = 0.0;
     void visit(Element e) {

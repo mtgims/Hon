@@ -13,7 +13,7 @@ import '../core/copies.dart';
 import '../core/work.dart';
 import 'browse.dart' show sourceIcon;
 import 'detail_screen.dart' show DetailScreen;
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
 import 'widgets.dart';

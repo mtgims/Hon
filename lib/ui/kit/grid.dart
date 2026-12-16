@@ -1,0 +1,183 @@
+part of 'kit.dart';
+
+List<MenuAct> layoutActions() => [
+      const MenuAct.divider(),
+      for (final e in _layouts.entries)
+        MenuAct(e.value.$1, () => app.settings.set('grid.layout', e.key), icon: e.value.$2, checked: app.settings.s('grid.layout') == e.key),
+    ];
+
+/// Cover layout for one list; empty follows `grid.layout`.
+class GridLayout extends InheritedWidget {
+  final String layout;
+  const GridLayout({super.key, required this.layout, required super.child});
+
+  static String of(BuildContext c) {
+    final l = c.dependOnInheritedWidgetOfExactType<GridLayout>()?.layout ?? '';
+    return _layouts.containsKey(l) ? l : app.settings.s('grid.layout');
+  }
+
+  @override
+  bool updateShouldNotify(GridLayout old) => old.layout != layout;
+}
+
+/// Layout picker and cover size slider. With [onLayout] the picker only sets [layout] for
+/// this list.
+class GridTools extends StatelessWidget {
+  final String layout;
+  final void Function(String)? onLayout;
+  const GridTools({super.key, this.layout = '', this.onLayout});
+
+  List<MenuAct> _own() => [
+        MenuAct(tr('Same as everywhere ({layout})', {'layout': _layouts[app.settings.s('grid.layout')]!.$1.toLowerCase()}), () => onLayout!(''),
+            icon: Icons.settings_outlined, checked: layout.isEmpty),
+        const MenuAct.divider(),
+        for (final e in _layouts.entries) MenuAct(e.value.$1, () => onLayout!(e.key), icon: e.value.$2, checked: layout == e.key),
+      ];
+
+  @override
+  Widget build(BuildContext context) {
+    final s = app.settings;
+    return ListenableBuilder(
+      listenable: s,
+      builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
+        MenuButton(_layouts[_layouts.containsKey(layout) ? layout : s.s('grid.layout')]!.$2, tr('Layout'),
+            () => onLayout == null ? layoutActions().sublist(1) : _own()),
+        if (isDesktop(context) && !_Narrow.of(context))
+          Tooltip(
+            message: tr('Cover size (Ctrl + wheel)'),
+            child: SizedBox(
+                width: 120,
+                child: Slider(value: s.d('grid.width').clamp(90, 420), min: 90, max: 420, onChanged: (v) => s.set('grid.width', v))),
+          ),
+      ]),
+    );
+  }
+}
+
+void zoomGrid(int d) =>
+    app.settings.set('grid.width', (app.settings.d('grid.width') + d * 20).clamp(90.0, 420.0));
+
+
+/// Ctrl/Shift multi-selection over an ordered list of keys.
+class Selection extends ChangeNotifier {
+  final keys = <String>{};
+  List<String> order = [];
+  String? _anchor;
+  bool get active => keys.isNotEmpty;
+
+  void toggle(String k) {
+    keys.remove(k) || keys.add(k);
+    _anchor = k;
+    notifyListeners();
+  }
+
+  void extendTo(String k) {
+    final a = order.indexOf(_anchor ?? k), b = order.indexOf(k);
+    if (a < 0 || b < 0) return toggle(k);
+    keys.addAll(order.sublist(math.min(a, b), math.max(a, b) + 1));
+    notifyListeners();
+  }
+
+  void all() {
+    keys
+      ..clear()
+      ..addAll(order);
+    notifyListeners();
+  }
+
+  void clear() {
+    if (keys.isEmpty) return;
+    keys.clear();
+    _anchor = null;
+    notifyListeners();
+  }
+}
+
+/// Shows [bar] while anything is selected; handles Ctrl+A and Escape.
+class SelectionScope extends StatefulWidget {
+  final Selection selection;
+  final List<Widget> Function(BuildContext) actions;
+  final Widget child;
+  const SelectionScope({super.key, required this.selection, required this.actions, required this.child});
+  @override
+  State<SelectionScope> createState() => _SelectionScopeState();
+}
+
+class _SelectionScopeState extends State<SelectionScope> {
+  bool _on = false;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_key);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_key);
+    super.dispose();
+  }
+
+  bool _key(KeyEvent e) {
+    if (e is! KeyDownEvent || !mounted || !_on || typingInField) return false;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true) || !rootIsCurrent) return false;
+    if (app.settings.keysFor('app.selectAll').contains(chordOf(e))) {
+      widget.selection.all();
+      return true;
+    }
+    if (e.logicalKey == LogicalKeyboardKey.escape && widget.selection.active) {
+      widget.selection.clear();
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _on = TickerMode.valuesOf(context).enabled;
+    final p = Palette(context);
+    final sel = widget.selection, desk = isDesktop(context);
+    return ListenableBuilder(
+      listenable: sel,
+      builder: (context, child) {
+        final fg = p.s.onPrimaryContainer;
+        final clear = IconButton(tooltip: desk ? tr('Clear (Esc)') : tr('Clear'), icon: Icon(Icons.close, size: desk ? 18 : 23), onPressed: sel.clear);
+        return PopScope(
+          // Back leaves selection mode first.
+          canPop: desk || !sel.active,
+          onPopInvokedWithResult: (didPop, _) => didPop || desk ? null : sel.clear(),
+          // Laid out bottom up so the bar is painted after the page: lists that draw past their
+          // top (the library's, so its tabs stay put in a swipe) went over it.
+          child: Column(verticalDirection: VerticalDirection.up, children: [
+            Expanded(child: child!),
+            if (sel.active)
+              Material(
+                color: p.s.primaryContainer,
+                child: IconTheme.merge(
+                  data: IconThemeData(color: desk ? null : fg),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: desk ? 16 : 4, vertical: 4),
+                    child: Row(children: [
+                      if (!desk) clear,
+                      Text(tr('{n} selected', {'n': sel.keys.length}), style: TextStyle(fontWeight: FontWeight.w600, color: fg)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal, reverse: !desk, child: Row(children: widget.actions(context))),
+                      ),
+                      if (desk)
+                        TextButton(onPressed: sel.all, child: Text(tr('Select all')))
+                      else
+                        IconButton(tooltip: tr('Select all'), icon: const Icon(Icons.select_all), onPressed: sel.all),
+                      if (desk) clear,
+                    ]),
+                  ),
+                ),
+              ),
+          ]),
+        );
+      },
+      child: widget.child,
+    );
+  }
+}

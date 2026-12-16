@@ -1,0 +1,93 @@
+part of 'kit.dart';
+
+bool isDesktop(BuildContext c) => switch (app.settings.s('ui.layout')) {
+      'desktop' => true,
+      'touch' => false,
+      _ => defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.windows ||
+          defaultTargetPlatform == TargetPlatform.macOS,
+    };
+
+bool iosStyle(BuildContext c) =>
+    !isDesktop(c) &&
+    switch (app.settings.s('ui.style')) {
+      'ios' => true,
+      'material' => false,
+      _ => defaultTargetPlatform == TargetPlatform.iOS,
+    };
+
+/// Where a column narrower than its page sits: beside the sidebar on desktop, centered on touch.
+Alignment columnAlign(BuildContext c) => isDesktop(c) ? Alignment.topLeft : Alignment.topCenter;
+
+bool isTablet(BuildContext c) => !isDesktop(c) && MediaQuery.sizeOf(c).shortestSide >= 600;
+
+/// Two columns on touch when there's room, unless turned off.
+bool touchColumns(BuildContext c, double width, {double min = 700}) =>
+    !isDesktop(c) && app.settings.b('ui.columns') && width >= min;
+
+String keyName(LogicalKeyboardKey k) => k.keyLabel == ' ' ? tr('Space') : k.keyLabel;
+
+final _modifiers = {
+  LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlRight, LogicalKeyboardKey.shiftLeft,
+  LogicalKeyboardKey.shiftRight, LogicalKeyboardKey.altLeft, LogicalKeyboardKey.altRight,
+  LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.metaRight, LogicalKeyboardKey.altGraph,
+};
+
+bool isModifier(LogicalKeyboardKey k) => _modifiers.contains(k);
+
+/// `Ctrl+Shift+B`, `F5`, `D`.
+String chordOf(KeyEvent e) {
+  final h = HardwareKeyboard.instance;
+  return [
+    if (h.isControlPressed) tr('Ctrl'),
+    if (h.isAltPressed) tr('Alt'),
+    if (h.isMetaPressed) tr('Super'),
+    if (h.isShiftPressed) tr('Shift'),
+    keyName(e.logicalKey),
+  ].join('+');
+}
+
+bool get typingInField =>
+    FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
+
+/// Window controls from the runner; no-ops where it has none.
+class AppWindow {
+  static const _c = MethodChannel('hon/window');
+  static Future<bool> isFullscreen() async {
+    try {
+      return await _c.invokeMethod<bool>('isFullscreen') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  static Future<void> setFullscreen(bool on) async {
+    try {
+      await _c.invokeMethod<void>('setFullscreen', on);
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  static Future<void> keepAwake(bool on) async {
+    try {
+      await _c.invokeMethod<void>('keepAwake', on);
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  static Future<void> toggle() async => setFullscreen(!await isFullscreen());
+}
+
+class Palette {
+  final ColorScheme s;
+  Palette(BuildContext c) : s = Theme.of(c).colorScheme;
+  Color get sidebar => s.surfaceContainerLow;
+  Color get page => s.surface;
+  Color get card => s.surfaceContainer;
+  Color get raised => s.surfaceContainerHighest;
+  Color get border => s.outlineVariant;
+  Color get muted => s.onSurfaceVariant;
+  BorderSide get side => app.settings.b('theme.borders') ? BorderSide(color: border) : BorderSide.none;
+}

@@ -7,7 +7,7 @@ import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/sources/source.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/settings_screen.dart';
@@ -62,7 +62,6 @@ Future<void> start(WidgetTester t, {String layout = 'touch', Size size = const S
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
-    settingsCategory.value = null;
     dir = await Directory.systemTemp.createTemp();
     addTearDown(() => dir.existsSync() ? dir.deleteSync(recursive: true) : null);
     app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);

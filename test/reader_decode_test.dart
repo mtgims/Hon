@@ -7,7 +7,7 @@ import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/ui/reader_screen.dart';
-import 'package:hon/ui/desktop.dart' show Spinner;
+import 'package:hon/ui/kit/kit.dart' show Spinner;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 

@@ -18,17 +18,17 @@ import 'package:hon/core/settings.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/core/reader_session.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/search_screen.dart';
-import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:hon/ui/navigation.dart';
 
 class FakeSource extends Source {
   final int port;
@@ -131,7 +131,7 @@ class ListedPages extends FakeSource {
 }
 
 Future<App> fresh({bool persist = true}) async {
-  settingsCategory.value = null;
+  nav = Navigation();
   final d = await Directory.systemTemp.createTemp();
   addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
   return App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: persist);
@@ -984,7 +984,7 @@ void main() {
     app.settings
       ..set('theme.motion', true)
       ..tabs = [FeedTab('A', 'fake', SearchQuery()), FeedTab('B', 'fake', SearchQuery(text: 'b'))];
-    homeTab.value = 0;
+    nav.homeTab.value = 0;
     nav.go('home');
     await t.pumpWidget(const ReaderApp());
     for (var i = 0; i < 60; i++) {

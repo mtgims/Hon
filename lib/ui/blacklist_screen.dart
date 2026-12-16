@@ -9,7 +9,7 @@ import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
