@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:avif/avif.dart' show avifBuilt;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
@@ -433,4 +435,25 @@ Future<int?> pickColor(BuildContext context, int initial) {
       );
     }),
   );
+}
+
+/// A page file read into memory, for AVIF where Flutter can't open it by path.
+@immutable
+class AvifFileImage extends ImageProvider<AvifFileImage> {
+  final String path;
+  const AvifFileImage(this.path);
+
+  static bool wanted(File f) => avifBuilt && f.path.toLowerCase().endsWith('.avif');
+
+  @override
+  Future<AvifFileImage> obtainKey(ImageConfiguration c) => SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(AvifFileImage key, ImageDecoderCallback decode) => MultiFrameImageStreamCompleter(
+      codec: File(path).readAsBytes().then(imageBuffer).then(decode), scale: 1, debugLabel: path);
+
+  @override
+  bool operator ==(Object other) => other is AvifFileImage && other.path == path;
+  @override
+  int get hashCode => path.hashCode;
 }

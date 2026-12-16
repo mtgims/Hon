@@ -1,0 +1,457 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
+
+import '../core/l10n.dart';
+import '../extensions/web_pages.dart';
+
+/// A page nobody sees, in this device's web engine.
+HiddenPage hiddenPage({bool check = false, String cookie = ''}) => Platform.isAndroid
+    ? _AndroidHidden(check: check)
+    : DesktopWeb.here
+        ? _DesktopHidden(cookie)
+        : _AppleHidden();
+
+/// Why this device opens no web pages, or null.
+String? get webPagesMissing => Platform.isAndroid || Platform.isIOS || Platform.isMacOS
+    ? null
+    : DesktopWeb.here
+        ? DesktopWeb.missing
+        : tr('This build of Hon has no web pages');
+
+/// Native web views return the value as JSON, so the wrapped expression's text comes quoted.
+String? unquote(String? raw) {
+  if (raw == null) return null;
+  try {
+    final v = jsonDecode(raw);
+    return v is String ? v : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+class _AndroidHidden implements HiddenPage {
+  static const _ch = MethodChannel('hon/hidden-web');
+  int? _id;
+
+  /// Lay the page out and draw it (unseen, under Hon) with images: check scripts wait for a
+  /// page that renders.
+  final bool check;
+  _AndroidHidden({this.check = false});
+
+  @override
+  Future<void> open(Uri url, String? html) async => _id = await _ch.invokeMethod<int>('open', {'url': '$url', 'html': html, 'check': check});
+
+  @override
+  Future<String?> eval(String js) async => unquote(await _ch.invokeMethod<String>('eval', {'id': _id, 'js': js}));
+
+  @override
+  Future<void> close() async {
+    if (_id != null) await _ch.invokeMethod('close', {'id': _id});
+  }
+
+  @override
+  Future<List<PageCookie>> cookies(Uri url) => _AndroidWeb.cookiesOf(url);
+
+  @override
+  Future<String?> userAgent() => _ch.invokeMethod<String>('userAgent', {'id': _id});
+}
+
+/// Native pages on Linux (linux/runner/web_pages.cc) and Windows over one channel, reporting
+/// by page id.
+class DesktopWeb {
+  static const ch = MethodChannel('hon/web');
+  static bool get here => Platform.isLinux || Platform.isWindows;
+
+  /// WebView2's own files on Windows (in Hon's cache). Pages leave nothing behind.
+  static String? dir;
+
+  /// Why there are no pages: WebKitGTK or WebView2 missing. Null until [look] says so.
+  static String? missing;
+  static bool _looked = false;
+
+  /// Looks for WebKitGTK or WebView2 off the main thread. Until it answers, assume it's there.
+  static Future<void> look() async {
+    if (!here || _looked) return;
+    _looked = true;
+    try {
+      missing = await ch.invokeMethod<String>('available');
+    } on MissingPluginException {
+      missing = tr('This build of Hon has no web pages');
+    }
+  }
+
+  @visibleForTesting
+  static void forget() {
+    _looked = false;
+    missing = null;
+  }
+
+  static final _listeners = <int, void Function(String method, Object? value)>{};
+
+  static Future<int> open(Uri url, {String? html, bool hidden = false, String? title,
+      List<Map<String, String>> cookies = const [], void Function(String method, Object? value)? listen}) async {
+    _handle();
+    try {
+      final id = (await ch.invokeMethod<int>('open', {'url': '$url', 'html': html, 'hidden': hidden, 'title': title, 'cookies': cookies, 'dir': dir}))!;
+      if (listen != null) _listeners[id] = listen;
+      return id;
+    } on PlatformException catch (e) {
+      if (e.code == 'missing') missing = e.message;
+      throw StateError(e.message ?? e.code);
+    }
+  }
+
+  static Future<void> close(int id) async {
+    _listeners.remove(id);
+    await ch.invokeMethod('close', {'id': id});
+  }
+
+  static bool _handling = false;
+  static void _handle() {
+    if (_handling) return;
+    _handling = true;
+    ch.setMethodCallHandler((call) async {
+      final a = call.arguments as Map;
+      _listeners[a['id'] as int]?.call(call.method, a['value']);
+    });
+  }
+}
+
+class _DesktopHidden implements HiddenPage {
+  final String cookie;
+  int? _id;
+  _DesktopHidden(this.cookie);
+
+  @override
+  Future<void> open(Uri url, String? html) async => _id = await DesktopWeb.open(url, html: html, hidden: true, cookies: [
+        for (final part in cookie.split(';'))
+          if (part.contains('='))
+            {'name': part.substring(0, part.indexOf('=')).trim(), 'value': part.substring(part.indexOf('=') + 1).trim(), 'domain': url.host, 'path': '/'},
+      ]);
+
+  @override
+  Future<String?> eval(String js) async {
+    try {
+      return unquote(await DesktopWeb.ch.invokeMethod<String>('eval', {'id': _id, 'js': js}));
+    } on PlatformException catch (e) {
+      if (e.code == 'crashed') throw StateError(tr('The hidden page stopped working'));
+      return null;
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    if (_id != null) await DesktopWeb.close(_id!);
+  }
+
+  @override
+  Future<List<PageCookie>> cookies(Uri url) async => _id == null ? const <PageCookie>[] : await _desktopCookies(_id!, url);
+
+  @override
+  Future<String?> userAgent() async => _id == null ? null : DesktopWeb.ch.invokeMethod<String>('userAgent', {'id': _id});
+}
+
+Future<List<PageCookie>> _desktopCookies(int id, Uri url) async => [
+      for (final c in await DesktopWeb.ch.invokeMethod<List<Object?>>('cookies', {'id': id, 'url': '$url'}) ?? const [])
+        if (c is Map) (name: '${c['name']}', value: '${c['value']}', domain: '${c['domain']}', path: '${c['path']}'),
+    ];
+
+PageCookie _page(WebViewCookie c) => (name: c.name, value: c.value, domain: c.domain, path: c.path);
+
+class _AppleHidden implements HiddenPage {
+  final _web = PlatformWebViewController(const PlatformWebViewControllerCreationParams());
+  final _jar = PlatformWebViewCookieManager(const PlatformWebViewCookieManagerCreationParams());
+
+  @override
+  Future<List<PageCookie>> cookies(Uri url) async => [for (final c in await _jar.getCookies(url)) _page(c)];
+
+  @override
+  Future<String?> userAgent() => _web.getUserAgent();
+
+  @override
+  Future<void> open(Uri url, String? html) async {
+    await _web.setJavaScriptMode(JavaScriptMode.unrestricted);
+    if (html != null) {
+      await _web.loadHtmlString(html, baseUrl: '$url');
+    } else {
+      await _web.loadRequest(LoadRequestParams(uri: url));
+    }
+  }
+
+  @override
+  Future<String?> eval(String js) async {
+    try {
+      final v = await _web.runJavaScriptReturningResult(js);
+      return v is String ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    try {
+      await _web.loadHtmlString('<html></html>');
+    } catch (_) {}
+  }
+}
+
+abstract class WebView {
+  void Function(int percent)? onProgress;
+  void Function(Uri? at, {required bool finished})? onPage;
+  void Function(String error)? onError;
+
+  /// Desktop: the user closed the page's window.
+  void Function()? onClosed;
+
+  factory WebView() => Platform.isAndroid
+      ? _AndroidWeb()
+      : DesktopWeb.here
+          ? _DesktopWeb()
+          : _AppleWeb();
+
+  /// Wipes cookies and storage, then opens [url]. Keeps the engine's own User-Agent: Cloudflare
+  /// loops forever when it doesn't match the engine.
+  Future<void> start(Uri url, String title);
+  /// Null where the page is in a window of its own.
+  Widget? view(BuildContext context);
+
+  /// Brings the page's own window to the front.
+  Future<void> present();
+  Future<void> reload();
+  Future<List<PageCookie>> cookies(Uri url);
+  Future<String?> userAgent();
+
+  Future<void> wipe();
+
+  /// Shows [text] with a reload button; null hides it. Desktop windows show it themselves since
+  /// the page in Hon is behind them.
+  Future<void> notice(String text, {required bool warning});
+
+  /// Desktop: reloaded from the page's window.
+  void Function()? onReloaded;
+
+  /// [pageStateJs]; null where that can't be asked.
+  Future<String?> pageState();
+}
+
+class _AppleWeb implements WebView {
+  @override
+  void Function(int)? onProgress;
+  @override
+  void Function()? onReloaded;
+
+  @override
+  Future<String?> pageState() async => readPageState(await web.runJavaScriptReturningResult(pageStateJs));
+
+  @override
+  Future<void> notice(String text, {required bool warning}) async {}
+
+  @override
+  void Function()? onClosed;
+  @override
+  void Function(Uri?, {required bool finished})? onPage;
+  @override
+  void Function(String)? onError;
+
+  final web = PlatformWebViewController(const PlatformWebViewControllerCreationParams());
+  final jar = PlatformWebViewCookieManager(const PlatformWebViewCookieManagerCreationParams());
+
+  @override
+  Future<void> start(Uri url, String title) async {
+    final nav = PlatformNavigationDelegate(const PlatformNavigationDelegateCreationParams());
+    await nav.setOnProgress((v) => onProgress?.call(v));
+    await nav.setOnPageStarted((u) => onPage?.call(Uri.tryParse(u), finished: false));
+    await nav.setOnPageFinished((u) => onPage?.call(Uri.tryParse(u), finished: true));
+    await nav.setOnWebResourceError((e) => (e.isForMainFrame ?? false) ? onError?.call(e.description) : null);
+    await web.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await web.setPlatformNavigationDelegate(nav);
+    await wipe();
+    await web.loadRequest(LoadRequestParams(uri: url));
+  }
+
+  @override
+  Future<void> present() async {}
+
+  @override
+  Widget view(BuildContext context) => PlatformWebViewWidget(PlatformWebViewWidgetCreationParams(controller: web)).build(context);
+
+  @override
+  Future<void> reload() => web.reload();
+
+  @override
+  Future<List<PageCookie>> cookies(Uri url) async => [for (final c in await jar.getCookies(url)) _page(c)];
+
+  @override
+  Future<String?> userAgent() => web.getUserAgent();
+
+  @override
+  Future<void> wipe() async {
+    try {
+      await jar.clearCookies();
+      await web.clearCache();
+      await web.clearLocalStorage();
+    } catch (_) {}
+  }
+}
+
+/// Android's own WebView (LoginWebView.kt). webview_flutter's Android side needs androidx.webkit,
+/// which is only on Google's Maven.
+class _AndroidWeb implements WebView {
+  @override
+  void Function(int)? onProgress;
+  @override
+  void Function()? onReloaded;
+
+  @override
+  Future<String?> pageState() async => readPageState(await _view?.invokeMethod<String>('eval', pageStateJs));
+
+  @override
+  Future<void> notice(String text, {required bool warning}) async {}
+
+  @override
+  void Function()? onClosed;
+  @override
+  void Function(Uri?, {required bool finished})? onPage;
+  @override
+  void Function(String)? onError;
+
+  static const _jar = MethodChannel('hon/login-cookies');
+  MethodChannel? _view;
+  Uri? _url;
+
+  @override
+  Future<void> start(Uri url, String title) async {
+    _url = url;
+    await wipe();
+  }
+
+  @override
+  Future<void> present() async {}
+
+  @override
+  Widget view(BuildContext context) => AndroidView(
+        viewType: 'hon/login-web',
+        creationParams: {'url': _url.toString()},
+        creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: (id) {
+          _view = MethodChannel('hon/login-web/$id')
+            ..setMethodCallHandler((call) async {
+              final a = call.arguments;
+              switch (call.method) {
+                case 'progress':
+                  onProgress?.call(a as int);
+                case 'page':
+                  final m = a as Map;
+                  onPage?.call(Uri.tryParse('${m['url']}'), finished: m['finished'] == true);
+                case 'error':
+                  onError?.call('$a');
+              }
+            });
+        },
+      );
+
+  @override
+  Future<void> reload() async => _view?.invokeMethod('reload');
+
+  @override
+  Future<String?> userAgent() async => _view?.invokeMethod<String>('userAgent');
+
+  @override
+  Future<List<PageCookie>> cookies(Uri url) => cookiesOf(url);
+
+  /// Shared by every web view in the app.
+  static Future<List<PageCookie>> cookiesOf(Uri url) async {
+    final raw = await _jar.invokeMethod<String>('get', url.toString()) ?? '';
+    return [
+      for (final part in raw.split(';'))
+        if (part.trim().isNotEmpty)
+          (
+            name: part.split('=').first.trim(),
+            value: part.contains('=') ? part.substring(part.indexOf('=') + 1).trim() : '',
+            domain: url.host,
+            path: '/',
+          ),
+    ];
+  }
+
+  @override
+  Future<void> wipe() async {
+    try {
+      await _jar.invokeMethod('clear');
+    } catch (_) {}
+  }
+}
+
+/// Linux and Windows: a separate window, since Flutter can't embed a web view there. Each gets a
+/// fresh profile that's deleted when it closes.
+class _DesktopWeb implements WebView {
+  @override
+  void Function(int)? onProgress;
+  @override
+  void Function(Uri?, {required bool finished})? onPage;
+  @override
+  void Function(String)? onError;
+  @override
+  void Function()? onClosed;
+  @override
+  void Function()? onReloaded;
+
+  int? _id;
+
+  @override
+  Future<void> notice(String text, {required bool warning}) async => _call<void>('notice', {'text': text, 'warning': warning});
+
+  @override
+  Future<String?> pageState() async => readPageState(await _call<String>('eval', {'js': pageStateJs}));
+
+  @override
+  Future<void> start(Uri url, String title) async {
+    _id = await DesktopWeb.open(url, title: title, listen: (method, v) {
+      switch (method) {
+        case 'progress':
+          onProgress?.call(v as int);
+        case 'page':
+          final m = v as Map;
+          onPage?.call(Uri.tryParse('${m['url']}'), finished: m['finished'] == true);
+        case 'error':
+          onError?.call('$v');
+        case 'reloaded':
+          onReloaded?.call();
+        case 'closed':
+          _id = null;
+          onClosed?.call();
+      }
+    });
+  }
+
+  Future<T?> _call<T>(String method, [Map<String, Object?> args = const {}]) async =>
+      _id == null ? null : DesktopWeb.ch.invokeMethod<T>(method, {'id': _id, ...args});
+
+  @override
+  Widget? view(BuildContext context) => null;
+
+  @override
+  Future<void> present() async => _call<void>('present');
+
+  @override
+  Future<void> reload() async => _call<void>('reload');
+
+  @override
+  Future<List<PageCookie>> cookies(Uri url) async => _id == null ? const <PageCookie>[] : await _desktopCookies(_id!, url);
+
+  @override
+  Future<String?> userAgent() => _call<String>('userAgent');
+
+  @override
+  Future<void> wipe() async {
+    final id = _id;
+    _id = null;
+    if (id != null) await DesktopWeb.close(id);
+  }
+}

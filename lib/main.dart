@@ -7,11 +7,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'core/app.dart';
-import 'core/background.dart';
-import 'core/images.dart';
 import 'core/l10n.dart';
 import 'core/locale.dart';
 import 'core/links.dart';
@@ -20,13 +17,20 @@ import 'core/settings.dart' show Settings;
 import 'core/telemetry.dart';
 import 'extensions/checkup_run.dart';
 import 'ui/about_screen.dart' show AppInfo;
-import 'ui/checkup_screen.dart' show checkupDir;
 import 'ui/desktop.dart';
 import 'ui/extensions_screen.dart' show openLink;
 import 'ui/shell.dart';
+import 'platform/binding.dart';
+import 'platform/channels.dart';
+import 'platform/cronet.dart' show platformTransport;
+import 'platform/folders.dart';
+import 'platform/telemetry_hooks.dart';
+import 'platform/web_views.dart' show DesktopWeb;
 import 'ui/web_login.dart';
 import 'ui/tokens.dart';
 import 'ui/widgets.dart' show Watch;
+
+final _navigator = GlobalKey<NavigatorState>();
 
 /// hon:// links Hon was started with (Linux and Windows pass them as arguments).
 var _launchLinks = const <String>[];
@@ -42,38 +46,19 @@ Future<void> main(List<String> args) async {
       }
     });
   }
-  app = await App.create();
+  app = await App.create(platformTransport: platformTransport, folders: systemFolders);
   if (Telemetry.on) {
     Telemetry.section = () => nav.current;
-    await Telemetry.start(Platform.isAndroid ? (await getExternalStorageDirectory())! : await getApplicationSupportDirectory());
+    await Telemetry.start((await adbFolder(app.settings.file!.parent))!);
+    TelemetryHooks.start();
   }
-  const channel = MethodChannel('hon/background');
-  if (Platform.isAndroid) {
-    KeepRunning(app.downloads, app.settings,
-        (text) => unawaited(channel.invokeMethod('show', {'text': text, 'channel': tr('Downloads')})));
-    final checks = ScheduledChecks(app.shelf, app.settings,
-        check: app.checkUpdates,
-        flush: app.flush,
-        schedule: (hours) => unawaited(channel.invokeMethod('schedule', hours)),
-        allow: () async => await const MethodChannel('hon/window').invokeMethod<bool>('allowNotices') ?? false);
-    channel.setMethodCallHandler((c) async {
-      switch (c.method) {
-        case 'check':
-          final n = await checks.run();
-          return n == null ? null : {'title': n.title, 'lines': n.lines, 'channel': tr('New chapters')};
-        case 'stopCheck':
-          app.shelf.stopCheck();
-        case 'open':
-          nav.go('${c.arguments}');
-      }
-      return null;
-    });
-  }
+  AndroidBackground.start(app.downloads, app.settings, app.shelf, check: app.checkUpdates, flush: app.flush, open: nav.go);
+  DesktopWeb.dir = p.join(app.images.dir.parent.path, 'webview');
+  // Checks open on top of wherever the user is.
+  app.useWeb(DeviceWebPages(() => _navigator.currentContext));
   runApp(const ReaderApp());
   // Android's scheduled check waits for this: before it, the library isn't read yet.
-  unawaited(app.start().then((_) {
-    if (Platform.isAndroid) unawaited(channel.invokeMethod('ready'));
-  }));
+  unawaited(app.start().then((_) => AndroidBackground.ready()));
 }
 
 ColorScheme _neutral(ColorScheme s, Brightness b) => b == Brightness.dark
@@ -336,7 +321,6 @@ class ReaderApp extends StatefulWidget {
 
 class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
   late final AppLifecycleListener _life;
-  final _navigator = GlobalKey<NavigatorState>();
   final _languagePart = app.settings.part('ui.language');
 
   @override
@@ -345,38 +329,15 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
     setLanguage(app.settings.s('ui.language'), system: systemLanguage());
     _languagePart.addListener(_language);
     WidgetsBinding.instance.addObserver(this);
-    desktopWebDir = p.join(app.images.dir.parent.path, 'webview');
-    // Checks open on top of wherever the user is. On Linux and Windows the web engine may be
-    // missing, so ask each time.
-    app.extensions.browserCheck = (name, url, cookies, {required show}) => passBrowserCheck(() => _navigator.currentContext, name, url, cookies,
-        show: show, openWhenNeeded: app.settings.s('ext.checkShow') == 'open');
-    app.extensions.browserRun = (run, cookie) async {
-      await checkDesktopWeb();
-      if (!webLoginAvailable) {
-        throw StateError(desktopWebMissing == null ? tr('{host} needs a web page to run in, and Hon has none on this device', {'host': run.url.host}) : '${tr('{host} needs a web page to run in', {'host': run.url.host})}: $desktopWebMissing');
-      }
-      return browserRun(run, cookie: cookie);
-    };
     // Automated checkups (tool/device_checkup.sh in the extensions repo): at start, and when the
     // Android activity is started with `--ez checkup true`. Neither waits for a frame, so it runs
     // with the screen off too.
-    const MethodChannel('hon/checkup').setMethodCallHandler((_) => _checkup());
+    listenForCheckups(_checkup);
     unawaited(_checkup());
-    // hon:// links (lib/core/links.dart): "open" while running; at start, the one the platform
-    // kept ("initial") or the arguments.
-    const links = MethodChannel('hon/links');
-    links.setMethodCallHandler((c) async {
-      if (c.method == 'open') _openLink('${c.arguments}');
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      _launchLinks.forEach(_openLink);
-      try {
-        final first = await links.invokeMethod<String>('initial');
-        if (first != null) _openLink(first);
-      } on MissingPluginException {
-        // Linux and Windows have no such call.
-      }
-    });
+    // hon:// links (lib/core/links.dart): Linux and Windows pass them as arguments, the others
+    // over a channel.
+    _launchLinks.forEach(_openLink);
+    unawaited(listenForLinks(_openLink));
     _life = AppLifecycleListener(
       onHide: () => app.flush(),
       onExitRequested: () async {
@@ -401,7 +362,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
 
   Future<void> _checkup() async {
     if (Platform.environment.containsKey('FLUTTER_TEST')) return;
-    final dir = await checkupDir();
+    final dir = await adbFolder(app.settings.file?.parent);
     if (dir != null) await runCheckupRequest(dir, extensions: app.extensions, net: app.net, hon: (await AppInfo.get()).version);
   }
 
@@ -450,7 +411,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
               child: UiScale(app.settings.d('theme.uiScale'), child: Actions(actions: _tapOutside, child: child!)),
             ),
             navigatorKey: _navigator,
-            navigatorObservers: [rootPopups, if (Telemetry.on) Telemetry.pagesFor('root')],
+            navigatorObservers: [rootPopups, if (Telemetry.on) TelemetryHooks.pagesFor('root')],
             home: const _SystemBars(child: Shell()),
           );
         },

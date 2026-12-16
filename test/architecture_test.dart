@@ -51,6 +51,15 @@ void main() {
         isEmpty);
   });
 
+  test('native glue stays in lib/platform, which only the UI and main wire in', () {
+    expect(
+        broken(lib, (f, i) => (_inside(f, 'lib/core') || _inside(f, 'lib/extensions') || _inside(f, 'lib/sources')) && _inside(i, 'lib/platform'),
+            'core, extensions and sources reach the platform through an interface (WebPages) handed to them'),
+        isEmpty);
+    expect(broken(lib, (f, i) => _inside(f, 'lib/platform') && (_inside(i, 'lib/ui') || i == 'lib/main.dart'), 'the platform knows nothing of screens'),
+        isEmpty);
+  });
+
   test('only the UI reaches the global app', () {
     expect(
         broken(lib, (f, i) => !_inside(f, 'lib/ui') && f != 'lib/main.dart' && f != 'lib/core/app.dart' && i == 'lib/core/app.dart',
@@ -59,9 +68,8 @@ void main() {
   });
 
   test('core, extensions and sources use Flutter only through foundation', () {
-    // Each needs more of Flutter for what it does: the image decoder hook, frame and touch
-    // timing, platform channels for updates.
-    const allowed = {'lib/core/images.dart', 'lib/core/telemetry.dart', 'lib/core/updates.dart'};
+    // Platform channels for updates.
+    const allowed = {'lib/core/updates.dart'};
     expect(
         broken(
             lib,

@@ -1,0 +1,206 @@
+import 'dart:convert';
+
+import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass, BrowserRun;
+import 'package:flutter/foundation.dart';
+
+import '../core/l10n.dart';
+
+typedef PageCookie = ({String name, String value, String domain, String path});
+
+/// Cookies for a jar, by host.
+typedef SignedIn = Map<String, List<Map<String, Object?>>>;
+
+/// Web views don't say when a cookie expires, so keep it a year like pasted ones.
+Map<String, Object?> jarCookie(PageCookie c, String host) {
+  final domain = c.domain.replaceFirst(RegExp(r'^\.'), '').toLowerCase();
+  return {
+    'name': c.name,
+    'value': c.value,
+    'domain': domain.isEmpty || !(host == domain || host.endsWith('.$domain')) ? host : domain,
+    'path': c.path.startsWith('/') ? c.path : '/',
+    'secure': true,
+    'maxAge': 365 * 86400,
+  };
+}
+
+/// Cloudflare's and DDoS-Guard's.
+const checkCookies = ['cf_clearance', '__ddg2_', '__ddg1_'];
+
+/// `check` while a browser check is showing, `blank` when there's nothing to read or press,
+/// otherwise `page`. Cloudflare's "you have been blocked" counts as a page.
+const pageStateJs = '(function(){var d=document,b=d.body,h=d.documentElement?d.documentElement.outerHTML:"";'
+    'if(!/cf-error-details|you have been blocked/i.test(h)&&(typeof window._cf_chl_opt!=="undefined"||'
+    'd.querySelector("script[src*=\'/cdn-cgi/challenge-platform/\']")&&/Just a moment|_cf_chl/.test(h)||'
+    '/<title>(Just a moment|DDoS-Guard)|cf_chl_opt|cf-browser-verification|'
+    'challenge-form|challenge-running|cf-turnstile|ddg-captcha|Performing security verification|Verifying you are human/i.test(h)))return "check";'
+    'if(!b)return "blank";if((b.innerText||"").trim())return "page";'
+    'var e=b.querySelectorAll("iframe,img,canvas,video,svg,input,button,textarea,select");'
+    'for(var i=0;i<e.length;i++){var r=e[i].getBoundingClientRect();if(r.width>4&&r.height>4)return "page"}return "blank"})()';
+
+/// [pageStateJs]'s answer: web views return it as JSON text or as the bare string.
+String? readPageState(Object? v) {
+  if (v is! String) return null;
+  try {
+    final d = jsonDecode(v);
+    if (d is String) return d;
+  } on FormatException {
+    // the bare string
+  }
+  return const {'check', 'blank', 'page'}.contains(v) ? v : null;
+}
+
+/// A page nobody sees.
+abstract class HiddenPage {
+  Future<void> open(Uri url, String? html);
+
+  /// The value as JSON text, or null.
+  Future<String?> eval(String js);
+  Future<void> close();
+  Future<List<PageCookie>> cookies(Uri url);
+  Future<String?> userAgent();
+}
+
+/// What the device can do with web pages.
+abstract class WebPages {
+  /// Why this device can't open web pages, or null when it can (also while [look] hasn't answered).
+  String? get missing;
+
+  /// Finds out [missing] where that takes a while (Linux and Windows look for their web engine).
+  Future<void> look();
+
+  /// [check]: laid out and drawn, with images, as check scripts wait for a page that renders.
+  /// [cookie]: a `Cookie` header to start with where pages don't share the app's cookies.
+  HiddenPage hidden({bool check = false, String cookie = ''});
+
+  /// Opens [start] and returns the cookies then held for each of [hosts], or null if the user
+  /// backed out. Finishes by itself once every cookie in [needed] is set. Cookies and storage
+  /// are wiped before and after.
+  Future<SignedIn?> signIn({required String name, required Uri start, required List<String> hosts, required List<String> needed});
+
+  /// Opens [url] for the user to pass the site's browser check, done once one of [cookies] is
+  /// set (or a page without a challenge loads, when [cookies] is empty). Null if they backed out.
+  Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const []});
+}
+
+/// A device with no web pages.
+class NoWebPages implements WebPages {
+  const NoWebPages();
+  @override
+  String get missing => tr('This build of Hon has no web pages');
+  @override
+  Future<void> look() async {}
+  @override
+  HiddenPage hidden({bool check = false, String cookie = ''}) => throw StateError(missing);
+  @override
+  Future<SignedIn?> signIn({required String name, required Uri start, required List<String> hosts, required List<String> needed}) async => null;
+  @override
+  Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const []}) async => null;
+}
+
+/// Browser checks and `host.browser.run` on [pages].
+class BrowserChecks {
+  final WebPages pages;
+
+  /// 30 s like Mihon, then once more on a fresh page, but only if the first never got to show
+  /// its challenge (slow or VPN connection). One that sat on a challenge wants a person.
+  final List<Duration> tries;
+  final Duration retryPause;
+  final Duration checkEvery, runEvery;
+  BrowserChecks(this.pages,
+      {this.tries = const [Duration(seconds: 30), Duration(seconds: 20)],
+      this.retryPause = const Duration(seconds: 3),
+      this.checkEvery = const Duration(milliseconds: 500),
+      this.runEvery = const Duration(milliseconds: 250)});
+
+  /// Tries the check in a page the user doesn't see, like Mihon: most checks only want a real
+  /// browser to run their script. Done once a check cookie is newly set, or, with [cookies]
+  /// empty (a check Hon ran into itself), once the page loads with no challenge, since sites
+  /// often let browsers straight through. Null after [timeout], when it usually wants a person.
+  Future<BrowserCheckPass?> hidden(Uri url,
+      {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) async {
+    final needed = cookies.isEmpty ? checkCookies : cookies;
+    final page = pages.hidden(check: true);
+    // Android and Apple pages share the app's cookies, so an old one isn't a pass.
+    final before = {for (final c in await page.cookies(url)) c.name: c.value};
+    await page.open(url, null);
+    try {
+      var looks = 0;
+      var sawCheck = false;
+      final until = DateTime.now().add(timeout);
+      while (DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(checkEvery);
+        final now = await page.cookies(url);
+        final state = readPageState(await page.eval(pageStateJs));
+        if (state == 'check' && !sawCheck) {
+          sawCheck = true;
+          sawChallenge?.call();
+        }
+        looks = state == 'page' ? looks + 1 : 0;
+        final fresh = now.any((c) => needed.contains(c.name) && before[c.name] != c.value);
+        if (fresh || cookies.isEmpty && !sawCheck && looks >= 2) {
+          final ua = await page.userAgent();
+          if (ua == null || ua.isEmpty) return null;
+          return (cookies: [for (final c in now) if (c.name.isNotEmpty) jarCookie(c, url.host)], userAgent: ua);
+        }
+      }
+      return null;
+    } finally {
+      await page.close();
+    }
+  }
+
+  /// Out of sight first, then on screen if it wants a person and [openWhenNeeded]. Otherwise it
+  /// fails and the user can open it from the error, which asks with [show].
+  Future<BrowserCheckPass?> pass(String name, Uri url, List<String> cookies, {required bool show, required bool openWhenNeeded}) async {
+    await pages.look();
+    if (pages.missing case final missing?) {
+      throw StateError('${tr("{host} asks to check the browser first, and Hon can't show it here", {'host': url.host})}: $missing. '
+          '${tr("Or open the site in your browser and paste its cookies on the extension's page")}');
+    }
+    if (!show) {
+      var challenged = false;
+      for (final (i, time) in tries.indexed) {
+        if (challenged) break;
+        if (i > 0) await Future<void>.delayed(retryPause);
+        try {
+          final pass = await hidden(url, cookies: cookies, timeout: time, sawChallenge: () => challenged = true);
+          if (pass != null) return pass;
+        } catch (_) {
+          // Same as not passing.
+        }
+      }
+      if (!openWhenNeeded) throw StateError(tr('{host} wants a person to pass its browser check. Open it to answer it', {'host': url.host}));
+    }
+    return pages.showCheck(name: name, url: url, cookies: cookies);
+  }
+
+  /// `host.browser.run`: opens the page out of sight and evaluates the expression until it gives
+  /// a value, returned as JSON text. Desktop pages have their own profile and start with [cookie]
+  /// (a `Cookie` header); elsewhere they share the app's cookies.
+  Future<String?> run(BrowserRun run, [String cookie = '']) async {
+    await pages.look();
+    if (pages.missing case final missing?) throw StateError('${tr('{host} needs a web page to run in', {'host': run.url.host})}: $missing');
+    final js = '(function(){try{var v=(${run.expression});'
+        'return v===undefined||v===null?null:JSON.stringify(v);}catch(e){return null;}})()';
+    final page = pages.hidden(cookie: cookie);
+    await page.open(run.url, run.html);
+    try {
+      final until = DateTime.now().add(run.timeout);
+      while (DateTime.now().isBefore(until)) {
+        await Future<void>.delayed(runEvery);
+        final v = await page.eval(js);
+        if (v == null) continue;
+        // Only JSON goes to the extension: WebKit on iOS can hand back the page's HTML here.
+        try {
+          jsonDecode(v);
+          return v;
+        } on FormatException {
+          debugPrint('browser.run ${run.url.host}: not JSON, still waiting (${v.length > 80 ? '${v.substring(0, 80)}…' : v})');
+        }
+      }
+      return null;
+    } finally {
+      await page.close();
+    }
+  }
+}

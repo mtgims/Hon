@@ -6,10 +6,13 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/extensions/web_pages.dart';
 import 'package:hon/ui/web_login.dart';
 import 'package:integration_test/integration_test.dart';
 
 const ch = MethodChannel('hon/web');
+
+final _checks = BrowserChecks(DeviceWebPages(() => null));
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -60,7 +63,7 @@ void main() {
   });
 
   testWidgets('a hidden page runs given html as if it came from the site', (t) async {
-    final got = await browserRun((
+    final got = await _checks.run((
       url: Uri.parse('https://hon.test/reader/'),
       html: '<script>window.key = {at: location.href, n: 6 * 7}</script>',
       expression: 'window.key',
@@ -71,26 +74,26 @@ void main() {
 
   testWidgets('a hidden page loads the site, skips its images, and gives up in time', (t) async {
     images = 0;
-    final got = await browserRun((url: base, html: null, expression: 'window.answer', timeout: const Duration(seconds: 10)));
+    final got = await _checks.run((url: base, html: null, expression: 'window.answer', timeout: const Duration(seconds: 10)));
     expect(jsonDecode(got!), {'host': '127.0.0.1:${server.port}'});
     expect(images, 0);
     final started = DateTime.now();
-    final none = await browserRun((url: base, html: null, expression: 'window.nothing', timeout: const Duration(seconds: 2)));
+    final none = await _checks.run((url: base, html: null, expression: 'window.nothing', timeout: const Duration(seconds: 2)));
     expect(none, isNull);
     expect(DateTime.now().difference(started), lessThan(const Duration(seconds: 5)));
   });
 
   testWidgets('a browser check passes out of sight, or gives up on one that wants a person', (t) async {
-    final pass = await hiddenBrowserCheck(base.resolve('/check'), timeout: const Duration(seconds: 15));
+    final pass = await _checks.hidden(base.resolve('/check'), timeout: const Duration(seconds: 15));
     expect(pass, isNotNull);
     expect(pass!.cookies.map((c) => '${c['name']}=${c['value']}'), contains('cf_clearance=passed'));
     expect(pass.userAgent, contains('AppleWebKit'));
 
-    final through = await hiddenBrowserCheck(base.resolve('/open'), timeout: const Duration(seconds: 10));
+    final through = await _checks.hidden(base.resolve('/open'), timeout: const Duration(seconds: 10));
     expect(through, isNotNull, reason: 'the site let the browser straight through');
 
     final started = DateTime.now();
-    expect(await hiddenBrowserCheck(base.resolve('/stuck'), timeout: const Duration(seconds: 3)), isNull);
+    expect(await _checks.hidden(base.resolve('/stuck'), timeout: const Duration(seconds: 3)), isNull);
     expect(DateTime.now().difference(started), lessThan(const Duration(seconds: 6)));
   });
 
@@ -115,9 +118,9 @@ void main() {
   });
 
   testWidgets("a hidden page starts with the extension's cookies for the site", (t) async {
-    final got = await browserRun(
+    final got = await _checks.run(
       (url: Uri.parse('https://hon.test/'), html: '<p>', expression: 'document.cookie || null', timeout: const Duration(seconds: 5)),
-      cookie: 'theme=dark; pass=1',
+      'theme=dark; pass=1',
     );
     // Secure cookies only reach https pages, which this one claims to be.
     expect(jsonDecode(got!), 'theme=dark; pass=1');
@@ -173,7 +176,7 @@ void main() {
       await Future<void>.delayed(const Duration(seconds: 1));
     }
     expect(helpers(), isEmpty);
-    final got = await browserRun((url: base, html: null, expression: 'window.answer', timeout: const Duration(seconds: 10)));
+    final got = await _checks.run((url: base, html: null, expression: 'window.answer', timeout: const Duration(seconds: 10)));
     expect(jsonDecode(got!), {'host': '127.0.0.1:${server.port}'});
     expect(webkitInHon(), isFalse);
   }, skip: !Platform.isLinux, timeout: const Timeout(Duration(minutes: 2)));
@@ -193,7 +196,7 @@ void main() {
     }
     expect(events.where((e) => e.$1 == 'closed').map((e) => e.$2['id']), [a]);
     await expectLater(ch.invokeMethod('eval', {'id': a, 'js': '1'}), throwsA(isA<PlatformException>()));
-    final got = await browserRun((url: base, html: null, expression: 'window.answer', timeout: const Duration(seconds: 10)));
+    final got = await _checks.run((url: base, html: null, expression: 'window.answer', timeout: const Duration(seconds: 10)));
     expect(jsonDecode(got!), {'host': '127.0.0.1:${server.port}'});
   }, skip: !Platform.isLinux);
 }

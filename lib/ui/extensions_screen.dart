@@ -15,6 +15,7 @@ import '../core/l10n.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
 import '../extensions/protocol.dart';
+import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'browse.dart' show languageName;
 import 'checkup_screen.dart';
@@ -23,7 +24,6 @@ import 'extension_look.dart';
 import 'settings_screen.dart';
 import 'shell.dart';
 import 'tokens.dart';
-import 'web_login.dart';
 import 'widgets.dart';
 
 /// Asks for a repo's link, or takes [url] from an "Add to Hon" link, shows what it holds and
@@ -839,7 +839,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   void initState() {
     super.initState();
     // Whether this computer can show sign-in and check pages decides the buttons.
-    checkDesktopWeb().then((_) {
+    app.web.look().then((_) {
       if (mounted) setState(() {});
     });
   }
@@ -959,7 +959,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   Widget _account(Installed i, ExtensionSource src) {
     if (src.ext.loginCookies.isEmpty) return _keyAccount(i, src);
     final page = ((i.manifest['login'] as Map?)?['url']) as String?;
-    final inApp = webLoginAvailable && page != null;
+    final inApp = app.web.missing == null && page != null;
     Widget signIn({bool filled = false}) => filled
         ? FilledButton(onPressed: () => _webSignIn(src, page!), child: Text(tr('Sign in…')))
         : OutlinedButton(onPressed: () => _webSignIn(src, page!), child: Text(tr('Sign in…')));
@@ -1021,8 +1021,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   }
 
   Future<void> _webSignIn(ExtensionSource src, String page) async {
-    final got = await webLogin(context,
-        name: src.name, start: Uri.parse(page), hosts: src.ext.hosts, needed: src.ext.loginCookies);
+    final got = await app.web.signIn(name: src.name, start: Uri.parse(page), hosts: src.ext.hosts, needed: src.ext.loginCookies);
     if (got == null || !mounted) return;
     if (got.values.every((l) => l.isEmpty)) return toast(context, tr('The site gave no cookies yet. Nothing changed'));
     _save(src, got);
@@ -1041,7 +1040,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
               if (checkTimes(e.value) case final t?) '${e.key}: $t',
           ].join('\n'),
           control: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
-            if (host != null && webLoginAvailable)
+            if (host != null && app.web.missing == null)
               OutlinedButton(onPressed: () => _passCheck(src, host), child: Text(agents.isEmpty ? tr('Pass it…') : tr('Pass it again…')))
             else if (host != null)
               OutlinedButton(onPressed: () => _pasteCheck(src, host), child: Text(tr('Paste…'))),
@@ -1049,7 +1048,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
               OutlinedButton(
                   onPressed: () {
                     for (final c in src.ext.cookies) {
-                      if (!const ['cf_clearance', '__ddg2_', '__ddg1_'].contains(c['name'])) continue;
+                      if (!checkCookies.contains(c['name'])) continue;
                       src.ext.addCookies('https://${c['domain']}/', [
                         {'name': c['name'], 'value': '', 'domain': c['domain'], 'path': c['path'], 'maxAge': 0},
                       ]);
@@ -1067,7 +1066,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   }
 
   Future<void> _passCheck(ExtensionSource src, String host) async {
-    final got = await browserCheck(context, name: src.name, url: Uri.https(host, '/'));
+    final got = await app.web.showCheck(name: src.name, url: Uri.https(host, '/'));
     if (got == null || !mounted) return;
     src.ext.addCookies('https://$host/', got.cookies);
     // For the whole domain the cookie covers, like checks met while browsing.

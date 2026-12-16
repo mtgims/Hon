@@ -3,16 +3,15 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import 'package:extension_engine/extension_engine.dart' show FileStorage, MemoryStorage;
 
 import '../extensions/extensions.dart';
+import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'downloads.dart';
 import 'library.dart';
 import 'models.dart';
-import 'cronet.dart';
 import 'net.dart';
 import 'secrets.dart';
 import 'settings.dart';
@@ -36,6 +35,10 @@ export 'library_rows.dart';
 export 'image_cache.dart';
 
 late App app;
+
+/// Where the system keeps an app's files: its own, its cache, and the documents folder the
+/// library goes in by default.
+typedef SystemFolders = ({String data, String cache, String documents});
 
 class App {
   final Settings settings;
@@ -61,6 +64,19 @@ class App {
 
   /// False in tests: nothing is written, and first-start questions aren't asked.
   var persist = true;
+
+  WebPages get web => _web;
+  WebPages _web = const NoWebPages();
+
+  /// Sign-in pages, browser checks and `host.browser.run` open in [pages] from now on.
+  void useWeb(WebPages pages, {BrowserChecks Function(WebPages pages)? checks}) {
+    _web = pages;
+    final c = checks?.call(pages) ?? BrowserChecks(pages);
+    extensions
+      ..browserCheck = ((name, url, cookies, {required show}) =>
+          c.pass(name, url, cookies, show: show, openWhenNeeded: settings.s('ext.checkShow') == 'open'))
+      ..browserRun = c.run;
+  }
 
   App._(this.settings, this.secrets, this.net, this.sources, this.library, this.shelf, this.downloads,
       this.history, this.images, this.extensions, this.defaultRoot);
@@ -92,11 +108,21 @@ class App {
     }
   }
 
-  static Future<App> create({String? dataDir, String? libraryDir, Secrets? secrets, bool persist = true}) async {
+  /// [folders]: where the system keeps Hon's files, asked only when [dataDir] or [libraryDir] is
+  /// left out and Hon isn't portable.
+  static Future<App> create(
+      {String? dataDir,
+      String? libraryDir,
+      Secrets? secrets,
+      bool persist = true,
+      PlatformClient platformTransport = dartClient,
+      Future<SystemFolders> Function()? folders}) async {
     final portable = dataDir == null ? portableDir(Platform.resolvedExecutable) : null;
-    final data = dataDir ?? portable ?? (await getApplicationSupportDirectory()).path;
-    final cache = dataDir ?? (portable != null ? p.join(portable, 'cache') : (await getApplicationCacheDirectory()).path);
-    final lib = libraryDir ?? (portable != null ? p.join(portable, 'Library') : defaultLibrary((await _docs()).path));
+    SystemFolders? found;
+    Future<SystemFolders> system() async => found ??= await (folders ?? (throw StateError('App.create needs its folders')))();
+    final data = dataDir ?? portable ?? (await system()).data;
+    final cache = dataDir ?? (portable != null ? p.join(portable, 'cache') : (await system()).cache);
+    final lib = libraryDir ?? (portable != null ? p.join(portable, 'Library') : defaultLibrary((await system()).documents));
     await _private(data);
     if (Updater.testApp && persist) await _seed(data, lib);
     JsonFile jf(String n) => JsonFile(p.join(data, n), persist: persist);
@@ -136,7 +162,7 @@ class App {
     await Future.wait([history.load(), shelf.load()]);
     final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
     final extDir = Directory(p.join(data, 'extensions'));
-    final extensions = Extensions(extDir, sec, settings, sources,
+    final extensions = Extensions(extDir, sec, settings, sources, platform: platformTransport,
         file: JsonFile(p.join(data, 'extensions.json'), persist: persist, away: true),
         storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
     await extensions.load();
@@ -208,13 +234,6 @@ class App {
 
   @visibleForTesting
   static String defaultLibrary(String docs) => p.join(docs, 'Hon');
-
-  static Future<Directory> _docs() async {
-    if (Platform.isAndroid) {
-      return await getExternalStorageDirectory() ?? await getApplicationDocumentsDirectory();
-    }
-    return getApplicationDocumentsDirectory();
-  }
 
   Future<void> _load() async {
     if (Platform.isAndroid && settings.b('dl.nomedia') && await Directory(root).exists()) {

@@ -41,9 +41,10 @@ Changes that go against these aren't accepted.
   worked example, a site's real answer), never recomputed the way the code does. A fake
   transport, source, clock or keyring answers only as the real one can: take its answers,
   errors and timing from a recording, the dependency's docs or the real code.
-- Code in `lib/core`, `lib/extensions` and `lib/sources` never imports `lib/ui`, and the
-  packages never import the app (they stay plain Dart, without Flutter).
-  `test/architecture_test.dart` checks both. Screens don't do background work themselves:
+- Code in `lib/core`, `lib/extensions` and `lib/sources` never imports `lib/ui`,
+  `lib/platform` (native code: web views, Cronet, URLSession, channels) or the global `app`,
+  and the packages never import the app (they stay plain Dart, without Flutter).
+  `test/architecture_test.dart` checks these. Screens don't do background work themselves:
   searches, series pages and the like live in `lib/core`, and limit, stop and share their work
   with `lib/core/work.dart` (`Pool`, `Stop`, `Shared`).
 - A new dependency needs a reason and a licence compatible with GPL-3.0.

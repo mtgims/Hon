@@ -1,16 +1,14 @@
-import 'dart:io';
 import 'dart:isolate';
 import 'dart:ui' as ui;
 
 import 'package:avif/avif.dart';
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'telemetry.dart';
 
 // AVIF is decoded with libavif everywhere: Flutter on Linux and Windows has none (some sites
 // serve nothing else), Android's refuses pages taller than a video frame, and iOS before 16 and
-// macOS before 13 have none. Buffers made by [imageBuffer] remember AVIF bytes, and [HonBinding]
-// decodes those with libavif.
+// macOS before 13 have none. Buffers made by [imageBuffer] remember AVIF bytes, and
+// [decodeImageBuffer] (Hon's binding decodes every image through it) decodes those with libavif.
 final _avif = Expando<Uint8List>('avif');
 
 Future<ui.ImmutableBuffer> imageBuffer(Uint8List bytes) async {
@@ -69,40 +67,3 @@ Future<ui.Codec> _codec(ui.ImmutableBuffer pixels, int width, int height, ui.Tar
 
 AvifImage _decode(Uint8List bytes) => decodeAvif(bytes);
 AvifFile? _decodeToFile(Uint8List bytes) => decodeAvifToFile(bytes);
-
-/// Every [ImageProvider] decodes through here, so AVIF works in all of them.
-class HonBinding extends WidgetsFlutterBinding {
-  static void ensureInitialized() {
-    if (!_made) HonBinding();
-  }
-
-  static bool _made = false;
-  HonBinding() {
-    _made = true;
-  }
-
-  @override
-  Future<ui.Codec> instantiateImageCodecWithSize(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) =>
-      decodeImageBuffer(buffer, getTargetSize: getTargetSize);
-}
-
-/// A page file read into memory, for AVIF where Flutter can't open it by path.
-@immutable
-class AvifFileImage extends ImageProvider<AvifFileImage> {
-  final String path;
-  const AvifFileImage(this.path);
-
-  static bool wanted(File f) => avifBuilt && f.path.toLowerCase().endsWith('.avif');
-
-  @override
-  Future<AvifFileImage> obtainKey(ImageConfiguration c) => SynchronousFuture(this);
-
-  @override
-  ImageStreamCompleter loadImage(AvifFileImage key, ImageDecoderCallback decode) => MultiFrameImageStreamCompleter(
-      codec: File(path).readAsBytes().then(imageBuffer).then(decode), scale: 1, debugLabel: path);
-
-  @override
-  bool operator ==(Object other) => other is AvifFileImage && other.path == path;
-  @override
-  int get hashCode => path.hashCode;
-}

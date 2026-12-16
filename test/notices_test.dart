@@ -6,7 +6,6 @@ import 'package:hon/core/net.dart';
 import 'package:hon/core/notices.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
-import 'package:hon/core/update_manifest.dart';
 import 'package:hon/core/updates.dart';
 import 'package:hon/extensions/update_notices.dart';
 

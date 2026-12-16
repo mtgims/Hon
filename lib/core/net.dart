@@ -63,6 +63,12 @@ class Resp {
   dynamic get json => jsonDecode(text);
 }
 
+/// The platform's own client when [enabled] (Settings › Network), or null for Dart's. A
+/// top-level function, so the isolate that shares it between extensions can make it.
+typedef PlatformClient = Transport Function()? Function(bool enabled);
+
+Transport Function()? dartClient(bool enabled) => null;
+
 class Net {
   String userAgent = '';
   String proxy = ''; // host:port

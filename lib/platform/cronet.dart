@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:cronet_http/cronet_http.dart';
 import 'package:extension_engine/extension_engine.dart';
-import 'l10n.dart';
+import '../core/l10n.dart';
 import 'urlsession.dart';
 import 'package:http/http.dart' as http;
 

@@ -4,7 +4,7 @@ import 'package:cupertino_http/cupertino_http.dart';
 import 'package:extension_engine/extension_engine.dart';
 import 'package:http/http.dart' as http;
 
-import 'l10n.dart';
+import '../core/l10n.dart';
 
 /// Apple's URLSession for HTTPS on iOS and macOS, for the same reason as Cronet on Android:
 /// Cloudflare rules that turn away Dart's own client (BaeToon's and Manga Ball's images)
