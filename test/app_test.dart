@@ -288,11 +288,13 @@ void main() {
   group('downloads', () {
     late HttpServer server;
     var hits = 0, covers = 0;
+    // Gallery "broken" always answers 500; "flaky" does for its first [flaky] requests.
+    var flaky = 0;
     // Set: series covers wait for it, then fail.
     Completer<void>? coverGate;
     setUp(() async {
       HttpOverrides.global = null;
-      hits = covers = 0;
+      hits = covers = flaky = 0;
       coverGate = null;
       server = await HttpServer.bind('127.0.0.1', 0);
       server.listen((r) async {
@@ -306,6 +308,11 @@ void main() {
           }
         }
         hits++;
+        if (r.uri.pathSegments.first case 'broken' || 'flaky' when r.uri.pathSegments.first == 'broken' || flaky-- > 0) {
+          r.response.statusCode = 500;
+          await r.response.close();
+          return;
+        }
         await Future.delayed(const Duration(milliseconds: 40));
         r.response.add([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]);
         await r.response.close();
@@ -750,6 +757,55 @@ void main() {
       }
       expect(hits, 1, reason: 'the page is on its way');
       a.downloads.cancelUnfinished();
+      await Future.delayed(const Duration(milliseconds: 200));
+      final dir = Directory('${a.library.root()}/Slow');
+      expect(dir.listSync().where((f) => !f.path.endsWith('.incomplete')), isEmpty);
+    });
+
+    test('a page the server keeps failing costs one request per try, then fails its chapter', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.downloads.retryWait = (_) => Duration.zero;
+      a.settings.set('dl.retries', 3.0);
+      a.downloads.add(Gallery(source: 'fake', id: 'broken', title: 'Broken', pages: 1));
+      await settle(a);
+      expect(a.downloads.tasks.single.status, DlStatus.failed);
+      expect(a.downloads.tasks.single.error, contains('500'));
+      expect(hits, 4);
+    });
+
+    test('pausing while a page waits to try again ends the wait, and resuming tries it at once', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.downloads.retryWait = (_) => const Duration(hours: 1);
+      flaky = 1;
+      a.downloads.add(Gallery(source: 'fake', id: 'flaky', title: 'Flaky', pages: 1));
+      for (var i = 0; i < 200 && hits == 0; i++) {
+        await Future.delayed(const Duration(milliseconds: 5));
+      }
+      await Future.delayed(const Duration(milliseconds: 50));
+      final t = a.downloads.tasks.single;
+      a.downloads
+        ..pause(t)
+        ..resume(t);
+      await settle(a);
+      expect(t.status, DlStatus.done, reason: t.error);
+      expect(hits, 2);
+    });
+
+    test('a page that arrives after its paused download was removed is not written', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.settings.set('dl.folder', '{title}');
+      a.downloads.add(Gallery(source: 'fake', id: 'g', title: 'Slow', pages: 1));
+      for (var i = 0; i < 100 && hits == 0; i++) {
+        await Future.delayed(const Duration(milliseconds: 2));
+      }
+      expect(hits, 1, reason: 'the page is on its way');
+      final t = a.downloads.tasks.single;
+      a.downloads
+        ..pause(t)
+        ..remove(t);
       await Future.delayed(const Duration(milliseconds: 200));
       final dir = Directory('${a.library.root()}/Slow');
       expect(dir.listSync().where((f) => !f.path.endsWith('.incomplete')), isEmpty);

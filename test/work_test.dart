@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test.dart' hide Retry;
 import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
@@ -66,6 +66,64 @@ void main() {
         ..stop(StopReason.removed)
         ..stop(StopReason.paused);
       expect(stop.reason, StopReason.removed);
+    });
+  });
+
+  group('Stop, children and waits', () {
+    test('removed replaces an earlier reason, in the children too', () {
+      final stop = Stop(), child = stop.child();
+      stop.stop(StopReason.paused);
+      expect(child.reason, StopReason.paused);
+      stop.stop(StopReason.removed);
+      expect((stop.reason, child.reason), (StopReason.removed, StopReason.removed));
+    });
+
+    test('stopping a child leaves its parent going; a child of a stopped one starts stopped', () {
+      final stop = Stop(), child = stop.child();
+      child.stop();
+      expect(stop.stopped, isFalse);
+      stop.stop(StopReason.paused);
+      expect(stop.child().reason, StopReason.paused);
+    });
+
+    test('a wait ends as soon as it is stopped', () async {
+      final stop = Stop(), clock = Stopwatch()..start();
+      final wait = stop.wait(const Duration(hours: 1));
+      await pumpEventQueue();
+      stop.stop(StopReason.paused);
+      await expectLater(wait, throwsA(isA<Stopped>()));
+      expect(clock.elapsed, lessThan(const Duration(seconds: 5)));
+    });
+  });
+
+  group('Retry', () {
+    test('tries as often as it is told, the first try counted, telling each which it is', () async {
+      final seen = <int>[];
+      final retry = Retry(3, wait: (_) => Duration.zero);
+      await expectLater(retry.run<void>((n) async {
+        seen.add(n);
+        throw SourceException('down');
+      }), throwsA(isA<SourceException>()));
+      expect(seen, [0, 1, 2]);
+      expect(await retry.run((n) async => n == 0 ? throw SourceException('once') : n), 1);
+    });
+
+    test('a stop is never tried again, and neither is an error it is told to leave', () async {
+      var n = 0;
+      final retry = Retry(5, wait: (_) => Duration.zero, when: (e) => e is! FormatException);
+      await expectLater(retry.run<void>((_) async {
+        n++;
+        throw const Stopped(StopReason.removed);
+      }), throwsA(isA<Stopped>()));
+      await expectLater(retry.run<void>((_) async {
+        n++;
+        throw const FormatException('bad');
+      }), throwsFormatException);
+      expect(n, 2);
+    });
+
+    test('waits double from a second up to half a minute', () {
+      expect([for (var i = 0; i < 8; i++) Retry.doubling(i).inSeconds], [1, 2, 4, 8, 16, 30, 30, 30]);
     });
   });
 

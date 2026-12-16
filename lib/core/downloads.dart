@@ -26,15 +26,9 @@ class DlTask {
   DlStatus status;
   int done = 0;
   String error = '';
-  Object? run; // which worker set may touch this task
+  Stop? _run; // the last run's: a stale run can't touch the task once this one is stopped
   DlTask(this.gallery, [this.status = DlStatus.queued]);
 }
-
-/// Paused, removed or cancelled while waiting.
-class _Stopped implements Exception {}
-
-/// Awaits, then throws [_Stopped] if the task isn't wanted any more.
-typedef _Step = Future<T> Function<T>(Future<T> f);
 
 /// One self-contained file: the details go inside as info.json.
 void _pack(String src, String to) {
@@ -64,6 +58,9 @@ class Downloads extends ChangeNotifier with Generation {
   String? workRoot;
   Directory _work(String key) => Directory(p.join(workRoot!, sha1.convert(utf8.encode(key)).toString()));
   bool paused = false;
+
+  /// Waits between a page's tries.
+  Duration Function(int attempt) retryWait = Retry.doubling;
 
   static List<(Gallery, Object?)> _parse(Object? j) => j is List
       ? [for (final t in j) (Gallery.fromJson((t['gallery'] as Map).cast<String, dynamic>()), t['status'])]
@@ -145,9 +142,8 @@ class Downloads extends ChangeNotifier with Generation {
 
   void pause(DlTask t) {
     if (t.status != DlStatus.queued && t.status != DlStatus.running) return;
-    t
-      ..status = DlStatus.paused
-      ..run = null;
+    t.status = DlStatus.paused;
+    t._run?.stop(StopReason.paused);
     _changed();
   }
 
@@ -162,6 +158,11 @@ class Downloads extends ChangeNotifier with Generation {
 
   void setPaused(bool v) {
     paused = v;
+    if (v) {
+      for (final t in tasks.where((t) => t.status == DlStatus.running)) {
+        t._run?.stop(StopReason.paused);
+      }
+    }
     _changed();
     _pump();
   }
@@ -181,8 +182,8 @@ class Downloads extends ChangeNotifier with Generation {
   int cancelUnfinished() {
     final gone = tasks.where((t) => t.status != DlStatus.done).toList();
     for (final t in gone) {
-      t.run = null;
-      t.status = DlStatus.paused; // workers stop at the next page
+      t.status = DlStatus.paused;
+      t._run?.stop(StopReason.removed);
     }
     tasks.removeWhere(gone.contains);
     for (final t in gone) {
@@ -193,8 +194,8 @@ class Downloads extends ChangeNotifier with Generation {
   }
 
   void remove(DlTask t) {
-    t.run = null;
-    t.status = DlStatus.paused; // workers stop at the next page
+    t.status = DlStatus.paused;
+    t._run?.stop(StopReason.removed);
     tasks.remove(t);
     _forget(t.gallery.key);
     _changed();
@@ -210,8 +211,8 @@ class Downloads extends ChangeNotifier with Generation {
       t.status = DlStatus.running;
       final key = t.gallery.key;
       _active.add(key);
-      final run = t.run = Object();
-      _run(t, run).whenComplete(() {
+      final stop = t._run = Stop();
+      _run(t, stop).whenComplete(() {
         _active.remove(key);
         _forget(key);
         _changed();
@@ -220,23 +221,15 @@ class Downloads extends ChangeNotifier with Generation {
     }
   }
 
-  bool _stopped(DlTask t, Object run) =>
-      paused || t.run != run || t.status != DlStatus.running;
-
-  Future<void> _run(DlTask t, Object run) async {
+  Future<void> _run(DlTask t, Stop stop) async {
     // The site can make any call wait (rate limits, retries) while the user pauses, removes or
     // cancels; then nothing may touch the disk, since they may have deleted the folder. Every
     // wait here goes through [step], which ends the task once it isn't wanted any more.
-    Future<T> step<T>(Future<T> f) async {
-      final v = await f;
-      if (_stopped(t, run)) throw _Stopped();
-      return v;
-    }
-
+    final step = stop.step;
     String? claimed;
     try {
       final src = sources[t.gallery.source] ?? (throw SourceException(tr('Unknown source')));
-      if (t.gallery.isSeries) return await _expand(src, t, step);
+      if (t.gallery.isSeries) return await _expand(src, t, stop);
       Gallery? series;
       if (t.gallery.chapter.isNotEmpty) {
         series = await step<Gallery>(src.detail(t.gallery.series));
@@ -280,35 +273,34 @@ class Downloads extends ChangeNotifier with Generation {
       t.done = g.pages - todo.length;
       notifyListeners();
 
-      var next = 0;
+      // The first page that fails ends the others: the chapter fails either way.
+      final pages = stop.child(), pool = Pool(settings.i('dl.pages'));
       Object? failure;
-      Future<void> worker() async {
-        while (next < todo.length && failure == null && !_stopped(t, run)) {
-          final i = todo[next++];
-          try {
-            await _page(src, g, i, work, stopped: () => _stopped(t, run), removed: () => !tasks.contains(t));
+      await step(Future.wait([
+        for (final i in todo)
+          pool.run(() async {
+            await _page(src, g, i, work, pages);
             t.done++;
             _progressed();
-          } catch (e) {
+          }, stop: pages).catchError((Object e) {
+            if (e is Stopped) return;
             failure ??= e;
-          }
-        }
-      }
-
-      await step(Future.wait([for (var k = 0; k < settings.i('dl.pages'); k++) worker()]));
+            pages.stop();
+          }),
+      ]));
       if (failure != null) throw failure!;
       await step(info.writeAsString(g.encode()));
       if (series != null) {
         await step(dir.parent.create(recursive: true));
         await step(File(p.join(dir.parent.path, 'info.json')).writeAsString(series.encode()));
-        await step(_seriesArt(series, dir.parent.path, step));
+        await step(_seriesArt(series, dir.parent.path, stop));
       }
       if (work == dir) await step(marker.delete());
-      if (cbz) await _toCbz(work, dir.path, step);
+      if (cbz) await _toCbz(work, dir.path, stop);
       // Scan before marking it done: add() and the UI expect done tasks to be in the library.
       await library.scan(only: series != null ? [dir.parent.path] : [dir.path, '${dir.path}.cbz']);
       t.status = DlStatus.done;
-    } on _Stopped {
+    } on Stopped {
       // Paused ones wait their turn again; removed ones are gone.
       if (t.status == DlStatus.running) t.status = DlStatus.queued;
     } catch (e) {
@@ -330,13 +322,13 @@ class Downloads extends ChangeNotifier with Generation {
   }
 
   /// Never fails the chapter.
-  Future<void> _seriesArt(Gallery series, String folder, _Step step) async {
-    if (series.thumb.isEmpty || !settings.b('dl.seriesCover') || await step(library.hasArt(folder))) return;
+  Future<void> _seriesArt(Gallery series, String folder, Stop stop) async {
+    if (series.thumb.isEmpty || !settings.b('dl.seriesCover') || await stop.step(library.hasArt(folder))) return;
     try {
-      final r = await step(net.get(Uri.parse(series.thumb)));
+      final r = await stop.step(net.get(Uri.parse(series.thumb)));
       if (r.status >= 400 || r.bytes.isEmpty) return;
-      await step(library.saveArt(folder, r.bytes, series.thumb));
-    } on _Stopped {
+      await stop.step(library.saveArt(folder, r.bytes, series.thumb));
+    } on Stopped {
       rethrow;
     } on Exception {
       // Covers are optional; the chapter is what was asked for.
@@ -367,8 +359,8 @@ class Downloads extends ChangeNotifier with Generation {
   Future<void> Function()? beforeWrite;
 
   /// Replaces a queued series with its chapters not saved or queued yet.
-  Future<void> _expand(Source src, DlTask t, _Step step) async {
-    final series = await step(src.detail(t.gallery));
+  Future<void> _expand(Source src, DlTask t, Stop stop) async {
+    final series = await stop.step(src.detail(t.gallery));
     if (series.chapters.isEmpty) throw SourceException(tr('{site} lists no chapters for this series', {'site': src.name}));
     tasks.remove(t);
     for (final c in chaptersToGet(series)) {
@@ -376,43 +368,32 @@ class Downloads extends ChangeNotifier with Generation {
     }
   }
 
-  /// Checks [stopped] before each try. A page that arrives after its task was [removed] is
-  /// dropped; a paused one keeps it so resuming doesn't fetch it again.
-  Future<void> _page(Source src, Gallery g, int i, Directory dir,
-      {required bool Function() stopped, required bool Function() removed}) async {
-    final tries = settings.i('dl.retries');
-    for (var attempt = 0;; attempt++) {
-      if (stopped()) throw _Stopped();
-      try {
+  /// `dl.retries` more tries after the first, each one request, and each asking the source for
+  /// the page's address again (some move to a mirror). A page that arrives after its task was
+  /// removed is dropped; a paused one keeps it so resuming doesn't fetch it again.
+  Future<void> _page(Source src, Gallery g, int i, Directory dir, Stop stop) =>
+      Retry(settings.i('dl.retries') + 1, wait: retryWait).run((attempt) async {
         final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
-        final r = await net.get(u);
+        final r = await net.get(u, maxRetries: 0);
         if (r.status >= 400 || r.bytes.isEmpty) {
           throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
         }
         final bytes = await src.fixPage(u, r.bytes);
         final ext = imageExt(bytes, u.path);
         if (ext.isEmpty) throw NetException(tr('Page {page}: server sent no image', {'page': i + 1}));
-        if (removed()) throw _Stopped();
+        if (stop.reason == StopReason.removed) throw const Stopped(StopReason.removed);
         final name = expandFile(settings.s('dl.file'), g, i);
         final tmp = File(p.join(dir.path, '$name.part'));
         await tmp.writeAsBytes(bytes, flush: true);
         await tmp.rename(p.join(dir.path, '$name.$ext'));
-        return;
-      } on _Stopped {
-        rethrow;
-      } on Exception {
-        if (attempt >= tries) rethrow;
-        await Future.delayed(Duration(seconds: 1 + attempt));
-      }
-    }
-  }
+      }, stop: stop);
 
-  Future<void> _toCbz(Directory dir, String to, _Step step) async {
+  Future<void> _toCbz(Directory dir, String to, Stop stop) async {
     final cbz = '$to.cbz', part = '$cbz.part', src = dir.path;
-    await step(Directory(p.dirname(cbz)).create(recursive: true));
+    await stop.step(Directory(p.dirname(cbz)).create(recursive: true));
     try {
-      await step(Isolate.run(() => _pack(src, part)));
-    } on _Stopped {
+      await stop.step(Isolate.run(() => _pack(src, part)));
+    } on Stopped {
       try {
         await File(part).delete();
       } on FileSystemException {

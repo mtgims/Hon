@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 // Hon's one way to stop, limit and share asynchronous work. A job that waits on a site can
 // wait a long time: whatever it does after an await must first ask its Stop.
@@ -22,20 +23,45 @@ class Stopped implements Exception {
 }
 
 class Stop {
+  Stop();
+
+  /// Stopped with this one, for the same reason; stopping it alone leaves this one going.
+  Stop child() {
+    final c = Stop();
+    if (_reason case final r?) {
+      c._reason = r;
+    } else {
+      _children.add(c);
+    }
+    return c;
+  }
+
   StopReason? _reason;
   final _onStop = <void Function()>[];
+  final _children = <Stop>[];
 
   StopReason? get reason => _reason;
   bool get stopped => _reason != null;
 
-  /// The first reason given wins.
+  /// The first reason given wins, except that [StopReason.removed] replaces any other: work
+  /// paused and then removed must still drop what comes in.
   void stop([StopReason reason = StopReason.gone]) {
+    if (_reason != null && _reason != StopReason.removed && reason == StopReason.removed) {
+      _reason = reason;
+      for (final c in _children) {
+        c.stop(reason);
+      }
+      return;
+    }
     if (_reason != null) return;
     _reason = reason;
     for (final f in [..._onStop]) {
       f();
     }
     _onStop.clear();
+    for (final c in _children) {
+      c.stop(reason);
+    }
   }
 
   /// Throws [Stopped] once stopped.
@@ -50,8 +76,60 @@ class Stop {
     return v;
   }
 
-  /// Runs [f] when stopped, at once if it already is.
-  void onStop(void Function() f) => stopped ? f() : _onStop.add(f);
+  /// Runs [f] when stopped, at once if it already is. Returns what takes it back.
+  void Function() onStop(void Function() f) {
+    if (stopped) {
+      f();
+    } else {
+      _onStop.add(f);
+    }
+    return () => _onStop.remove(f);
+  }
+
+  /// Waits [d], or less when stopped meanwhile, then throws [Stopped] if stopped.
+  Future<void> wait(Duration d) async {
+    check();
+    final done = Completer<void>();
+    final timer = Timer(d, done.complete);
+    final off = onStop(() {
+      timer.cancel();
+      if (!done.isCompleted) done.complete();
+    });
+    await done.future;
+    off();
+    check();
+  }
+}
+
+/// How often to try again and how long to wait in between. Use it at one layer per request,
+/// so tries don't multiply.
+class Retry {
+  /// [tries] counts the first one.
+  const Retry(this.tries, {this.wait = doubling, this.when = isException});
+  final int tries;
+  final Duration Function(int attempt) wait;
+  final bool Function(Object e) when;
+
+  /// 1 s, 2 s, 4 s… up to 30 s.
+  static Duration doubling(int attempt) => Duration(seconds: min(30, 1 << attempt.clamp(0, 5)));
+  static bool isException(Object e) => e is Exception;
+
+  /// [f]'s first answer, told which try it is (from 0). A [Stopped] is never tried again; [stop]
+  /// also cuts a wait short.
+  Future<T> run<T>(Future<T> Function(int attempt) f, {Stop? stop}) async {
+    for (var attempt = 0;; attempt++) {
+      stop?.check();
+      try {
+        return await f(attempt);
+      } on Stopped {
+        rethrow;
+      } catch (e) {
+        if (attempt + 1 >= tries || !when(e)) rethrow;
+        final d = wait(attempt);
+        stop == null ? await Future<void>.delayed(d) : await stop.wait(d);
+      }
+    }
+  }
 }
 
 /// Runs at most [limit] jobs at once, the others in the order they came. A job given [apart]

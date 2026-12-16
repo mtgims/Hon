@@ -108,8 +108,9 @@ class Net {
   RateLimiter limiter(String name, int Function() perMinute) =>
       _limiters.putIfAbsent(name, () => RateLimiter(perMinute));
 
-  Future<Resp> get(Uri uri, {RateLimiter? limit, bool follow = true}) =>
-      send('GET', uri, limit: limit, follow: follow);
+  /// [maxRetries] 0 when the caller tries again itself.
+  Future<Resp> get(Uri uri, {RateLimiter? limit, bool follow = true, int maxRetries = -1}) =>
+      send('GET', uri, limit: limit, follow: follow, maxRetries: maxRetries);
 
   Future<Resp> send(String method, Uri uri,
       {Object? jsonBody,
