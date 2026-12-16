@@ -15,7 +15,8 @@ import 'core/images.dart';
 import 'core/l10n.dart';
 import 'core/locale.dart';
 import 'core/links.dart';
-import 'core/settings.dart' show options;
+import 'core/change.dart';
+import 'core/settings.dart' show Settings;
 import 'core/telemetry.dart';
 import 'ui/checkup_screen.dart';
 import 'ui/desktop.dart';
@@ -23,6 +24,7 @@ import 'ui/extensions_screen.dart' show openLink;
 import 'ui/shell.dart';
 import 'ui/web_login.dart';
 import 'ui/tokens.dart';
+import 'ui/widgets.dart' show Watch;
 
 /// hon:// links Hon was started with (Linux and Windows pass them as arguments).
 var _launchLinks = const <String>[];
@@ -99,16 +101,18 @@ ColorScheme _neutral(ColorScheme s, Brightness b) => b == Brightness.dark
       );
 
 /// The theme for these settings, the same object while they stay the same: a new one, even
-/// equal, made MaterialApp animate between themes for 200 ms, rebuilding every widget each frame
-/// whenever any setting changed (the library saving its category as a swipe settled).
+/// equal, makes MaterialApp animate between themes for 200 ms, rebuilding every widget each frame.
 ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, bool ios = false}) {
   final s = app.settings;
-  final key = [b, desktop, large, ios, for (final o in options) if (o.key.startsWith('theme.') || o.key.startsWith('nav.')) s.raw(o.key)].join('|');
-  if (_themes.length > 8) _themes.clear();
-  return _themes[key] ??= _buildTheme(b, desktop: desktop, large: large, ios: ios);
+  if (!identical(s, _themesOf)) _themes.clear();
+  _themesOf = s;
+  return (_themes[(b, desktop, large, ios)] ??=
+          Derived(() => _buildTheme(b, desktop: desktop, large: large, ios: ios), on: [s.part('theme.'), s.part('nav.')]))
+      .value;
 }
 
-final _themes = <String, ThemeData>{};
+Settings? _themesOf;
+final _themes = <(Brightness, bool, bool, bool), Derived<ThemeData>>{};
 
 ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, bool ios = false}) {
   final s = app.settings;
@@ -331,12 +335,13 @@ class ReaderApp extends StatefulWidget {
 class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
   late final AppLifecycleListener _life;
   final _navigator = GlobalKey<NavigatorState>();
+  final _languagePart = app.settings.part('ui.language');
 
   @override
   void initState() {
     super.initState();
     setLanguage(app.settings.s('ui.language'), system: systemLanguage());
-    app.settings.addListener(_language);
+    _languagePart.addListener(_language);
     WidgetsBinding.instance.addObserver(this);
     desktopWebDir = p.join(app.images.dir.parent.path, 'webview');
     // Checks open on top of wherever the user is. On Linux and Windows the web engine may be
@@ -403,7 +408,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    app.settings.removeListener(_language);
+    _languagePart.removeListener(_language);
     WidgetsBinding.instance.removeObserver(this);
     _life.dispose();
     super.dispose();
@@ -421,8 +426,8 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: app.settings,
+  Widget build(BuildContext context) => Watch(
+        on: [for (final k in const ['theme.', 'nav.', 'ui.layout', 'ui.style']) app.settings.part(k)],
         builder: (context, _) {
           final d = isDesktop(context);
           final ios = iosStyle(context);

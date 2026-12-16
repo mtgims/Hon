@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/l10n.dart';
 import 'tokens.dart';
+import 'widgets.dart' show Watch;
 
 
 bool isDesktop(BuildContext c) => switch (app.settings.s('ui.layout')) {
@@ -2303,8 +2304,8 @@ class HidingBar extends StatelessWidget {
   const HidingBar({super.key, required this.child});
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([barsShown, app.settings]),
+  Widget build(BuildContext context) => Watch(
+        on: [barsShown, app.settings.part('ui.hideBars'), Motion.part],
         builder: (context, child) => ClipRect(
           child: AnimatedAlign(
             duration: barsShown.animated ? Motion.of(Motion.medium) : Duration.zero,

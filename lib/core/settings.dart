@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 
@@ -6,7 +7,7 @@ import 'query.dart';
 import 'store.dart';
 import 'update_manifest.dart' show defaultUpdateUrl;
 import 'user_agents.dart';
-import 'generation.dart';
+import 'change.dart';
 import 'l10n.dart' show languages, tr;
 
 enum SType { toggle, slider, choice, text, color }
@@ -317,7 +318,7 @@ const defaultKeys = <String, List<String>>{
   'app.zoomOut': ['Ctrl+-'],
 };
 
-class Settings extends ChangeNotifier with Generation, PartVersions {
+class Settings extends ChangeNotifier with Store {
   final JsonFile? _file;
   Map<String, dynamic> _v = {};
   Settings([this._file]);
@@ -339,12 +340,17 @@ class Settings extends ChangeNotifier with Generation, PartVersions {
 
   static Map<String, dynamic> _object(Object? j) => j is Map<String, dynamic> ? j : throw const FormatException('Not an object');
 
-  dynamic raw(String k) => _v[k];
+  dynamic _r(String k) {
+    read(k);
+    return _v[k];
+  }
+
+  dynamic raw(String k) => _r(k);
   // The browser drawn for this install is its default: no reset arrow, and a reset goes back to it.
-  bool isDefault(String k) => k == 'net.browser' ? s(k) == _v['net.drawn'] : !_v.containsKey(k);
+  bool isDefault(String k) => k == 'net.browser' ? s(k) == _r('net.drawn') : _r(k) == null;
 
   Object _get(String k) {
-    final d = _byKey[k]!.def, v = _v[k];
+    final d = _byKey[k]!.def, v = _r(k);
     if (v == null) return d;
     if (d is double && v is num) return v.toDouble();
     if (d is int && v is num) return v.toInt();
@@ -365,57 +371,77 @@ class Settings extends ChangeNotifier with Generation, PartVersions {
   /// What's new noting a version.
   static const chapterPart = 'chapters';
 
+  static bool _chapterKey(String k) => k == 'chapterFilters' || k.startsWith('chapters.');
+
+  /// Each key is a part, and so is its group, `theme.` for `theme.mode`.
+  static Iterable<String> partsOf(String k) sync* {
+    yield k;
+    final dot = k.indexOf('.');
+    if (dot > 0) yield k.substring(0, dot + 1);
+    if (_chapterKey(k)) yield chapterPart;
+  }
+
+  @override
+  bool covers(Object part, Object key) =>
+      part == key || (part is String && key is String && (part.endsWith('.') ? key.startsWith(part) : part == chapterPart && _chapterKey(key)));
+
   /// Setting the default removes the key, so it follows the default if a later version changes it.
+  /// Setting the value it already has tells nobody.
   void set(String k, Object? v) {
     final def = _byKey[k]?.def;
+    final next = Map.of(_v);
     if (v == null || v == def) { // num compares by value: 200 == 200.0
-      _v.remove(k);
+      next.remove(k);
     } else {
-      _v[k] = v;
+      next[k] = v;
     }
-    if (k == 'chapterFilters' || k.startsWith('chapters.')) partChanged(chapterPart);
-    _changed();
+    _replace(next);
   }
 
   void resetGroup(String g) {
+    final next = Map.of(_v);
     for (final o in options.where((o) => o.group == g)) {
-      _v.remove(o.key);
+      next.remove(o.key);
     }
-    if (g == 'Search') _v.remove('versions.apart');
-    allChanged();
-    _changed();
+    if (g == 'Search') next.remove('versions.apart');
+    _replace(next);
   }
 
-  void resetAll() {
-    _v = {};
-    allChanged();
-    _changed();
-  }
+  void resetAll() => _replace({});
 
-  void _changed() {
+  /// Tells the parts of every key whose value is not the same as before.
+  void _replace(Map<String, dynamic> next) {
+    final moved = {
+      for (final k in {..._v.keys, ...next.keys})
+        if (!_same(_v[k], next[k])) k,
+    };
+    if (moved.isEmpty) return;
+    _v = next;
     _cacheRules = null;
     _file?.schedule(() => _v);
-    notifyListeners();
+    changed({for (final k in moved) ...partsOf(k)});
   }
+
+  static bool _same(Object? a, Object? b) =>
+      a == b || ((a is List || a is Map) && (b is List || b is Map) && jsonEncode(a) == jsonEncode(b));
 
   /// Never includes a proxy login (user:pass@host).
   Map<String, dynamic> export() => {
         for (final e in _v.entries)
           e.key: e.key == 'net.proxy' ? '${e.value}'.replaceFirst(RegExp(r'^.*@'), '') : e.value
       };
-  void import(Map<String, dynamic> m) {
-    _v = Map.of(m);
-    allChanged();
-    _changed();
-  }
+  void import(Map<String, dynamic> m) => _replace(Map.of(m));
 
   List<BlRule>? _cacheRules;
-  List<BlRule> get rules => _cacheRules ??= [
-        for (final r in (_v['rules'] as List? ?? [])) if (r is Map) BlRule.fromJson(r)
-      ];
+  List<BlRule> get rules {
+    read('rules');
+    return _cacheRules ??= [
+      for (final r in (_v['rules'] as List? ?? [])) if (r is Map) BlRule.fromJson(r)
+    ];
+  }
   set rules(List<BlRule> r) => set('rules', [for (final x in r) x.toJson()]);
 
-  Set<String> get disabledLists => (_v['disabledLists'] as List? ?? []).cast<String>().toSet();
+  Set<String> get disabledLists => (_r('disabledLists') as List? ?? []).cast<String>().toSet();
   set disabledLists(Set<String> s) => set('disabledLists', s.toList());
 
   List<String> get lists => {'Default', for (final r in rules) r.list}.toList();
@@ -431,10 +457,10 @@ class Settings extends ChangeNotifier with Generation, PartVersions {
   }
 
   List<String> get nav {
-    final saved = (_v['nav'] as List?)?.cast<String>();
+    final saved = (_r('nav') as List?)?.cast<String>();
     final l = saved?.where(allSections.contains).toSet().toList() ?? [...defaultNav];
     if (saved != null) {
-      final was = (_v['navVersion'] as num?)?.toInt() ?? 1;
+      final was = (_r('navVersion') as num?)?.toInt() ?? 1;
       for (final MapEntry(key: n, value: v) in _newSections.entries) {
         if (v <= was || l.contains(n)) continue;
         // Updates goes next to the library, Feeds (Browse's tabs before) next to Browse, anything else
@@ -456,33 +482,36 @@ class Settings extends ChangeNotifier with Generation, PartVersions {
   }
 
   set nav(List<String> l) {
+    // Saved even when the order is the same, so sections added later aren't put in again.
+    final newer = _v['navVersion'] != _navVersion;
     _v['navVersion'] = _navVersion;
     set('nav', l);
+    if (newer) _file?.schedule(() => _v);
   }
 
   List<FeedTab> get tabs {
-    return [for (final t in (_v['tabs'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
+    return [for (final t in (_r('tabs') as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
   }
 
   set tabs(List<FeedTab> t) => set('tabs', [for (final x in t) x.toJson()]);
 
   List<FeedTab> get saved =>
-      [for (final t in (_v['savedSearches'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
+      [for (final t in (_r('savedSearches') as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
   set saved(List<FeedTab> t) => set('savedSearches', [for (final x in t) x.toJson()]);
 
   List<FeedTab> get recent =>
-      [for (final t in (_v['recentSearches'] as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
+      [for (final t in (_r('recentSearches') as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
   set recent(List<FeedTab> t) => set('recentSearches', [for (final x in t) x.toJson()]);
 
   /// Whether Hon asked for a language (the first start since it has more than one).
-  bool get languageAsked => _v['ui.languageAsked'] == true;
+  bool get languageAsked => _r('ui.languageAsked') == true;
   set languageAsked(bool v) => set('ui.languageAsked', v ? true : null);
 
   /// Whether the user was told downloads left the library.
-  bool get downloadsMoved => _v['lib.downloadsMoved'] == true;
+  bool get downloadsMoved => _r('lib.downloadsMoved') == true;
   set downloadsMoved(bool v) => set('lib.downloadsMoved', v ? true : null);
 
-  String? get libraryTab => _v['lib.lastTab'] as String?;
+  String? get libraryTab => _r('lib.lastTab') as String?;
   // Shown nowhere, so listeners aren't told: a category swipe would rebuild the whole app.
   set libraryTab(String? id) {
     if (id == null) {
@@ -507,8 +536,8 @@ class Settings extends ChangeNotifier with Generation, PartVersions {
       _v['net.drawn'] ??= now; // drawn before Hon kept the draw apart
       return;
     }
-    final drawn = _v['net.drawn'] as String?;
-    if (_v['net.browser'] != 'reroll' && browserChoices.containsKey(drawn)) {
+    final drawn = _r('net.drawn') as String?;
+    if (_r('net.browser') != 'reroll' && browserChoices.containsKey(drawn)) {
       set('net.browser', drawn);
       return;
     }
@@ -518,20 +547,20 @@ class Settings extends ChangeNotifier with Generation, PartVersions {
   }
 
   /// Pinned to the top of Browse › Sources, in order.
-  List<String> get pinnedSources => [...?(_v['browse.pinned'] as List?)?.whereType<String>()];
+  List<String> get pinnedSources => [...?(_r('browse.pinned') as List?)?.whereType<String>()];
   set pinnedSources(List<String> ids) => set('browse.pinned', ids.isEmpty ? null : ids);
 
   /// Browse lists only sources in these languages (and those that name none). Empty: all.
   /// Copies the user said are different titles, as `apartKey`s.
-  Set<String> get versionsApart => {...?(_v['versions.apart'] as List?)?.whereType<String>()};
+  Set<String> get versionsApart => {...?(_r('versions.apart') as List?)?.whereType<String>()};
   set versionsApart(Set<String> keys) => set('versions.apart', keys.isEmpty ? null : (keys.toList()..sort()));
 
-  List<String> get browseLanguages => [...?(_v['browse.languages'] as List?)?.whereType<String>()];
+  List<String> get browseLanguages => [...?(_r('browse.languages') as List?)?.whereType<String>()];
   set browseLanguages(List<String> codes) => set('browse.languages', codes.isEmpty ? null : codes);
 
   /// When each source was last opened, and how often: id → [epoch ms, count].
   Map<String, ({DateTime last, int count})> get sourceUse => {
-        for (final MapEntry(:key, :value) in ((_v['browse.used'] as Map?) ?? const {}).entries)
+        for (final MapEntry(:key, :value) in ((_r('browse.used') as Map?) ?? const {}).entries)
           if (key is String && value is List && value.length == 2 && value[0] is int && value[1] is int)
             key: (last: DateTime.fromMillisecondsSinceEpoch(value[0] as int), count: value[1] as int),
       };
@@ -542,13 +571,13 @@ class Settings extends ChangeNotifier with Generation, PartVersions {
   }
 
   /// Adding to the library also adds to the account's favorites on these.
-  Set<String> get mirrorFavorites => {...?(_v['lib.mirror'] as List?)?.whereType<String>()};
+  Set<String> get mirrorFavorites => {...?(_r('lib.mirror') as List?)?.whereType<String>()};
   set mirrorFavorites(Set<String> ids) => set('lib.mirror', ids.isEmpty ? null : ids.toList());
 
   List<String> keysFor(String action) =>
-      ((_v['keys'] as Map?)?[action] as List?)?.cast<String>() ?? defaultKeys[action]!;
+      ((_r('keys') as Map?)?[action] as List?)?.cast<String>() ?? defaultKeys[action]!;
   void setKeys(String action, List<String>? k) {
-    final m = Map<String, dynamic>.from(_v['keys'] as Map? ?? {});
+    final m = Map<String, dynamic>.from(_r('keys') as Map? ?? {});
     final def = defaultKeys[action];
     k == null || (def != null && listEquals(k, def)) ? m.remove(action) : m[action] = k;
     set('keys', m.isEmpty ? null : m);

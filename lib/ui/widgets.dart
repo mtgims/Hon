@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/change.dart';
 import '../core/images.dart';
 import '../core/library.dart';
 import '../core/l10n.dart';
@@ -45,6 +46,54 @@ mixin RebuildWhenShown<T extends StatefulWidget> on State<T> {
   void dispose() {
     _shown?.removeListener(_caughtUp);
     super.dispose();
+  }
+}
+
+/// Rebuilds when one of [on] changes (parts of stores, or any other listenable), and while it
+/// isn't shown (under the reader) waits until it is. In debug builds it checks that [builder]
+/// reads nothing from a store that [on] doesn't cover.
+class Watch extends StatefulWidget {
+  const Watch({super.key, required this.on, required this.builder, this.child});
+  final List<Listenable> on;
+  final Widget Function(BuildContext context, Widget? child) builder;
+  final Widget? child;
+
+  @override
+  State<Watch> createState() => _WatchState();
+}
+
+class _WatchState extends State<Watch> with RebuildWhenShown {
+  late Listenable _on;
+
+  void _changed() => whenShown(() {});
+
+  @override
+  void initState() {
+    super.initState();
+    _on = Listenable.merge(widget.on)..addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(Watch old) {
+    super.didUpdateWidget(old);
+    if (listEquals(old.on, widget.on)) return;
+    _on.removeListener(_changed);
+    _on = Listenable.merge(widget.on)..addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    _on.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!kDebugMode) return widget.builder(context, widget.child);
+    final (w, seen) = Reads.of(() => widget.builder(context, widget.child));
+    final left = Reads.missing(seen, widget.on);
+    assert(left.isEmpty, 'Watch reads $left but listens only to ${widget.on}');
+    return w;
   }
 }
 
