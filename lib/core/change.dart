@@ -125,7 +125,7 @@ class Reads {
   /// The reads in [seen] that none of [on] covers.
   static List<Object> missing(Set<(Store, Object)> seen, Iterable<Listenable> on) => [
         for (final (store, key) in seen)
-          if (!on.any((l) => l is Part && identical(l.store, store) && store.covers(l.key, key))) key,
+          if (!on.any((l) => identical(l, store) || l is Part && identical(l.store, store) && store.covers(l.key, key))) key,
       ];
 }
 

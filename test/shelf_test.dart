@@ -148,7 +148,7 @@ void main() {
     s.add(series('1', chapters: ['a', 'b']), categories: [c.id]);
     s.add(single('2'));
     c.sort = 'title';
-    s.changed(c);
+    s.categoryChanged(c);
     await s.file!.flush();
 
     final t = Shelf(JsonFile(path));
@@ -311,12 +311,12 @@ void main() {
     test('a kept import the user stops pulling while its site answers adds no more pages', () async {
       final s = Shelf(), src = HeldFavSource();
       final c = s.addCategory('Site favs')..imports.add(ShelfImport('site', keep: true));
-      s.changed(c);
+      s.categoryChanged(c);
       final pull = s.pullImports({'site': src});
       await pumpEventQueue();
       expect(src.asked, [null, '2']);
       c.imports.clear();
-      s.changed(c);
+      s.categoryChanged(c);
       src.hold.complete();
       await pull;
       expect(s.entries, hasLength(2), reason: 'the first page stays');
@@ -327,7 +327,7 @@ void main() {
       final path = p.join(dir.path, 'library.json');
       final s = Shelf(JsonFile(path)), src = FavSource();
       final c = s.addCategory('Site favs')..imports.add(ShelfImport('site', keep: true));
-      s.changed(c);
+      s.categoryChanged(c);
       src.signed = false;
       await s.pullImports({'site': src});
       expect(s.entries, isEmpty);
@@ -583,7 +583,7 @@ void main() {
       final path = p.join(dir.path, 'library.json');
       final s = Shelf(JsonFile(path));
       final c = s.addCategory('A')..autoDownload = true..check = false;
-      s.changed(c);
+      s.categoryChanged(c);
       s.add(series('1', chapters: ['a']));
       s.refresh(series('1', chapters: ['a', 'b']));
       s.markSeen();

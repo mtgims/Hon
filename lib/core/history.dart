@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-import 'generation.dart';
+import 'change.dart';
 import 'models.dart';
 import 'settings.dart';
 import 'store.dart';
@@ -60,7 +60,8 @@ class _Reading {
   }
 }
 
-class History extends ChangeNotifier with Generation, PartVersions {
+/// Its parts are series keys: a series' part moves when anything read in it does.
+class History extends ChangeNotifier with Store {
   final JsonFile file;
   final Settings settings;
   History(this.file, this.settings);
@@ -148,11 +149,12 @@ class History extends ChangeNotifier with Generation, PartVersions {
         chapterNumber: (m['chapterNumber'] as num?)?.toDouble(),
       );
 
-  // A series' version (see [versionOf]) changes when anything read in it does, so its unread
-  // count is kept until then.
+  // Series changed since they were last told, told together once the change is done.
+  final _touched = <String>{};
+
   void _touch(HistoryEntry? e) {
     if (e == null) return;
-    partChanged(e.gallery.seriesKey);
+    _touched.add(e.gallery.seriesKey);
     e
       .._full = null
       .._slim = null;
@@ -223,9 +225,15 @@ class History extends ChangeNotifier with Generation, PartVersions {
             }));
   }
 
-  void _save({bool notify = true}) {
+  void _save() {
     file.schedule(_encoded);
-    if (notify) notifyListeners();
+    _tell();
+  }
+
+  void _tell({bool quiet = false}) {
+    final parts = [..._touched];
+    _touched.clear();
+    changed(parts, quiet: quiet);
   }
 
   // A big history is megabytes, rewritten whole: not once per page turned.
@@ -243,6 +251,7 @@ class History extends ChangeNotifier with Generation, PartVersions {
     if (quiet && known) {
       _quiet = true;
       file.schedule(_encoded, after: _whileReading);
+      _tell(quiet: true);
     } else {
       _save();
     }
@@ -384,8 +393,9 @@ class History extends ChangeNotifier with Generation, PartVersions {
     entries.clear();
     _bySeries = null;
     _edited.clear();
-    allChanged();
-    _save();
+    _touched.clear();
+    file.schedule(_encoded);
+    changedAll();
   }
 
   /// Newest first, without hand marks.

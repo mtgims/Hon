@@ -21,7 +21,7 @@ void main() {
 
   // A series page asks for its chapters several times per frame; with thousands of chapters
   // (MangaDot's ONE PIECE lists 12,256) rebuilding them each time made scrolling stutter.
-  test('a series\' chapters are worked out once until the series or the library changes', () async {
+  test('a series\' chapters are worked out once until the series or its saved copy changes', () async {
     final s = series(12000);
     final first = app.chapters.of(s);
     expect(first, hasLength(12000));
@@ -39,8 +39,18 @@ void main() {
     final other = Directory('${app.library.root()}/Other')..createSync(recursive: true);
     File('${other.path}/001.png').writeAsBytesSync([0x89, 0x50, 0x4E, 0x47]);
     await app.library.scan();
+    expect(app.chapters.of(s), same(first), reason: 'another title was saved');
+
+    // One of its own chapters saved, as Downloads lays it out.
+    final home = Directory('${app.library.root()}/Long')..createSync(recursive: true);
+    File('${home.path}/info.json').writeAsStringSync(s.encode());
+    final c = Directory('${home.path}/c5')..createSync();
+    File('${c.path}/info.json').writeAsStringSync(s.chapterOf(s.chapters[5]).encode());
+    File('${c.path}/001.png').writeAsBytesSync([0x89, 0x50, 0x4E, 0x47]);
+    await app.library.scan();
     final again = app.chapters.of(s);
-    expect(again, isNot(same(first)), reason: 'the library changed');
+    expect(again, isNot(same(first)), reason: 'its chapter was saved');
+    expect(again[5].item, isNotNull);
     expect(app.chapters.of(series(12000)), isNot(same(again)), reason: 'another series');
     s.chapters.add(const Chapter(id: 'new', title: '', number: 9999));
     expect(app.chapters.of(s), hasLength(12001), reason: 'a chapter added to the same list');

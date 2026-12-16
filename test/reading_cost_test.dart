@@ -58,7 +58,7 @@ void main() {
     s.forEach(app.shelf.add);
     final c = app.shelf.all;
     c.sort = 'title';
-    app.shelf.changed(c);
+    app.shelf.categoryChanged(c);
     List<String> titles() => [for (final r in app.libraryRows.rows(c, '')) r.title.gallery.title];
     expect(titles(), ['Title 0', 'Title 1', 'Title 2', 'Title 3', 'Title 4']);
 
@@ -68,7 +68,7 @@ void main() {
     expect(app.libraryRows.keyOf(c), before, reason: 'sorted by title, yet reading would work the rows out again');
 
     c.sort = 'read';
-    app.shelf.changed(c);
+    app.shelf.categoryChanged(c);
     final read = app.libraryRows.keyOf(c);
     app.history.record(chapter(s[1], 0), 1);
     expect(app.libraryRows.keyOf(c), isNot(read));
@@ -80,7 +80,7 @@ void main() {
     final s = [for (var i = 0; i < 3; i++) l.series('s$i', 'Title $i', chapters: 3)];
     s.forEach(app.shelf.add);
     final c = app.shelf.all..sort = 'read';
-    app.shelf.changed(c);
+    app.shelf.categoryChanged(c);
     app.history.record(chapter(s[0], 0), 1);
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
     app.history.record(chapter(s[1], 0), 1);

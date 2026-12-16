@@ -82,4 +82,14 @@ void main() {
     ];
     expect(found, isEmpty, reason: 'one request for everyone who asks, and the reader learns what comes next');
   });
+
+  test('stores say what changed through the change layer, not counters of their own', () {
+    final own = RegExp(r'\b(mixin|with) (Generation|PartVersions)\b');
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        for (final (i, line) in f.readAsLinesSync().indexed)
+          if (own.hasMatch(line)) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'lib/core/change.dart: Store, Part, Derived');
+  });
 }

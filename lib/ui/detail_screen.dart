@@ -163,7 +163,7 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   Widget _download() => ListenableBuilder(
-        listenable: Listenable.merge([app.downloads, app.library]),
+        listenable: Listenable.merge([app.downloads, app.downloads.part(g.key), app.library]),
         builder: (context, _) {
           if (item != null && !(g.isSeries && src != null && !_allThere)) {
             return OutlinedButton.icon(
@@ -241,7 +241,7 @@ class _DetailScreenState extends State<DetailScreen> {
     // Stacked: Read on its own row, the rest labelled below. Floating: over the list, so the
     // iOS style's glass blurs what passes under it.
     Widget bar({bool stacked = false, bool floating = false}) => ListenableBuilder(
-          listenable: Listenable.merge([app.downloads, app.library, app.shelf]),
+          listenable: Listenable.merge([app.downloads, app.downloads.part(g.key), app.library, app.shelf]),
           builder: (context, _) {
             final it = item, t = app.downloads.taskFor(g);
             final busy = t != null && t.status != DlStatus.failed && t.status != DlStatus.done;

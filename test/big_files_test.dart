@@ -217,7 +217,7 @@ void main() {
 
     // A change after the first save still writes everything right.
     s.add(series('new'));
-    s.changed(c);
+    s.categoryChanged(c);
     await s.file!.flush();
     final s3 = Shelf(JsonFile(p.join(dir.path, 'library.json')));
     await s3.load();

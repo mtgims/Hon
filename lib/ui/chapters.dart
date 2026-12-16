@@ -313,7 +313,7 @@ class _ChapterRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: app.downloads,
+        listenable: Listenable.merge([app.downloads, app.downloads.part(e.gallery.key)]),
         builder: (context, _) {
           final src = app.sources[series.source];
           final p = Palette(context), text = Theme.of(context).textTheme;

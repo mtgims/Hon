@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/downloads.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart' show titlesLowered;
@@ -92,7 +93,7 @@ void main() {
     final others = [app.libraryRows.keyOf(reading), app.libraryRows.keyOf(done)];
 
     final all = app.shelf.all..sort = 'title';
-    app.shelf.changed(all);
+    app.shelf.categoryChanged(all);
     await t.pump();
     expect([for (final c in cards()) c.gallery.title], ['Alpha', 'Beta', 'Gamma']);
     expect([app.libraryRows.keyOf(reading), app.libraryRows.keyOf(done)], others, reason: 'other categories\' rows would be worked out again');
@@ -153,7 +154,7 @@ void main() {
     debugOnRebuildDirtyWidget = (_, _) => built++;
     addTearDown(() => debugOnRebuildDirtyWidget = null);
     app.shelf.markSeen();
-    app.shelf.changed(app.shelf.all);
+    app.shelf.categoryChanged(app.shelf.all);
     await t.pump();
     expect(built, 0, reason: 'shelf changes that aren\'t this title redrew the card');
     app.shelf.add(g);
@@ -613,6 +614,24 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets("a download's row in the queue follows its pages as they are done", (t) async {
+    await start(t);
+    final a = DlTask(Gallery(source: 'x', id: 'a', title: 'Alpha', pages: 10), DlStatus.running)..done = 1;
+    final b = DlTask(Gallery(source: 'x', id: 'b', title: 'Beta', pages: 10), DlStatus.running)..done = 2;
+    app.downloads.tasks.addAll([a, b]);
+    downloadsView.value = 'queue';
+    await t.pumpWidget(const MaterialApp(home: DownloadsScreen()));
+    await t.pump();
+    expect(find.textContaining('1 of 10 pages'), findsOneWidget);
+    a.done = 5;
+    app.downloads.progressed(a);
+    await t.pump(const Duration(milliseconds: 200));
+    expect(find.textContaining('5 of 10 pages'), findsOneWidget);
+    expect(find.textContaining('2 of 10 pages'), findsOneWidget);
+    app.downloads.tasks.clear();
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets('the library says once where the downloads went, and can take them back', (t) async {
     await start(t);

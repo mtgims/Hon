@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/change.dart';
+import 'package:hon/core/models.dart';
 import 'package:hon/core/settings.dart';
+import 'package:hon/core/store.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/widgets.dart' show Watch;
 import 'package:material_ui/material_ui.dart';
@@ -54,6 +56,41 @@ void main() {
       expect(s.versionOf(Settings.chapterPart), before);
       s.set('chapters.onePerNumber', false);
       expect(s.versionOf(Settings.chapterPart), isNot(before));
+    });
+  });
+
+  group('history parts', () {
+    Gallery chapter(String series, String id) => Gallery(source: 'src', id: series, title: series, pages: 10, chapter: id);
+
+    test('a reading tells its series once, and not the other series', () {
+      final h = History(JsonFile('/nonexistent/history.json', persist: false), Settings());
+      final heard = <String>[];
+      var store = 0;
+      h.addListener(() => store++);
+      for (final k in ['src:a', 'src:b']) {
+        h.part(k).addListener(() => heard.add(k));
+      }
+      h.markRead([chapter('a', '1'), chapter('a', '2'), chapter('a', '3')]);
+      expect(heard, ['src:a']);
+      expect(store, 1);
+      h.record(chapter('b', '1'), 4);
+      expect(heard, ['src:a', 'src:b']);
+      expect(store, 2);
+    });
+
+    test('a page turned quietly tells its series but not the whole history until it settles', () {
+      final h = History(JsonFile('/nonexistent/history.json', persist: false), Settings());
+      h.record(chapter('a', '1'), 1);
+      final heard = <String>[];
+      var store = 0;
+      h.addListener(() => store++);
+      h.part('src:a').addListener(() => heard.add('src:a'));
+      h.record(chapter('a', '1'), 2, quiet: true);
+      expect(heard, ['src:a']);
+      expect(store, 0);
+      h.settle();
+      expect(heard, ['src:a']);
+      expect(store, 1);
     });
   });
 

@@ -640,7 +640,7 @@ class Sidebar extends StatelessWidget {
         );
     return switch (n) {
       'downloads' => ListenableBuilder(
-          listenable: app.downloads,
+          listenable: Listenable.merge([app.downloads, app.downloads.progressPart]),
           builder: (_, _) {
             final open = app.downloads.tasks.where((t) => t.status != DlStatus.done);
             final run = open.where((t) => t.status == DlStatus.running);

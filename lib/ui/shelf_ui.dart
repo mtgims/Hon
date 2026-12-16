@@ -200,7 +200,7 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
         final cat = app.shelf.category(id)!;
         cat.imports.removeWhere((i) => i.source == src.id && i.folder == fold);
         if (keep) cat.imports.add(ShelfImport(src.id, folder: fold, keep: true));
-        app.shelf.changed(cat);
+        app.shelf.categoryChanged(cat);
         try {
           final r = await app.shelf.importFavorites(src, id,
               folder: fold, stop: stop, onProgress: (s, a) => update(() => (seen, added) = (s, a)));

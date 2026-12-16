@@ -61,11 +61,11 @@ List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
     const MenuAct.divider(),
     MenuAct(tr('Check for new chapters'), () {
       c.check = !c.check;
-      app.shelf.changed(c);
+      app.shelf.categoryChanged(c);
     }, icon: Icons.new_releases_outlined, checked: c.check),
     MenuAct(tr('Download new chapters'), () {
       c.autoDownload = !c.autoDownload;
-      app.shelf.changed(c);
+      app.shelf.categoryChanged(c);
     }, icon: Icons.download_outlined, checked: c.autoDownload),
     if (favoriteSources().isNotEmpty) MenuAct(tr('Import favorites…'), () => importFavoritesDialog(context, into: c), icon: Icons.favorite_outline),
     const MenuAct.divider(),
@@ -320,9 +320,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               child: GridLayout(
               layout: c.display,
               child: rows.isEmpty
-                  ? ValueListenableBuilder(
-                      valueListenable: app.library.scanning,
-                      builder: (_, scanning, _) => scanning
+                  ? Watch(
+                      on: [app.library.scanningPart],
+                      builder: (_, _) => app.library.scanning
                           ? withHeader(const Center(child: Spinner()))
                           : withHeader(EmptyState(Icons.collections_bookmark_outlined, empty,
                               action: filters > 0 ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters'))) : null)))
@@ -365,7 +365,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
 void setAll(ShelfCategory c) {
   c.filter.clear();
-  app.shelf.changed(c);
+  app.shelf.categoryChanged(c);
 }
 
 /// Filter, sort and display in one sheet, like Mihon. Changes apply right away.
@@ -416,7 +416,7 @@ class _LibraryOptions extends StatelessWidget {
 
   void _set(String k, Object? v) {
     v == null ? c.filter.remove(k) : c.filter[k] = v;
-    app.shelf.changed(c);
+    app.shelf.categoryChanged(c);
   }
 
   @override
@@ -472,7 +472,7 @@ class _LibraryOptions extends StatelessWidget {
                       for (final e in librarySorts.entries)
                         pick(e.value, c.sort == e.key, () {
                           c.sort = e.key;
-                          app.shelf.changed(c);
+                          app.shelf.categoryChanged(c);
                         }),
                     ]),
                   ]),
@@ -480,12 +480,12 @@ class _LibraryOptions extends StatelessWidget {
                     Section(title: tr('Covers'), children: [
                       pick(tr('Same as everywhere ({layout})', {'layout': gridLayouts[app.settings.s('grid.layout')]?.$1.toLowerCase()}), c.display.isEmpty, () {
                         c.display = '';
-                        app.shelf.changed(c);
+                        app.shelf.categoryChanged(c);
                       }, icon: Icons.settings_outlined),
                       for (final e in gridLayouts.entries)
                         pick(e.value.$1, c.display == e.key, () {
                           c.display = e.key;
-                          app.shelf.changed(c);
+                          app.shelf.categoryChanged(c);
                         }, icon: e.value.$2),
                       FieldRow(
                         title: tr('Cover size'),

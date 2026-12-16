@@ -175,7 +175,7 @@ void main() {
     await t.pumpAndSettle();
     final c = app.shelf.all;
     c.sort = 'unread';
-    app.shelf.changed(c);
+    app.shelf.categoryChanged(c);
     await t.pumpAndSettle();
     expect(app.libraryRows.unreadCounted, greaterThanOrEqualTo(200));
   });

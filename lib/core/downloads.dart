@@ -16,7 +16,7 @@ import 'net.dart';
 import 'settings.dart';
 import 'store.dart';
 import 'work.dart';
-import 'generation.dart';
+import 'change.dart';
 import 'l10n.dart';
 
 enum DlStatus { queued, running, paused, failed, done }
@@ -41,7 +41,9 @@ void _pack(String src, String to) {
   enc.closeSync();
 }
 
-class Downloads extends ChangeNotifier with Generation {
+/// The whole store hears the queue change (added, removed, a status); pages done tell only
+/// their task's part (its gallery's key) and [progressPart].
+class Downloads extends ChangeNotifier with Store {
   final Net net;
   final Settings settings;
   final Library library;
@@ -114,13 +116,26 @@ class Downloads extends ChangeNotifier with Generation {
     notifyListeners();
   }
 
+  /// Pages done in any task.
+  Part get progressPart => part(_progressPart);
+  static const _progressPart = 'progress';
+
   // Pages finish several times a second across downloads; progress screens only need a few
   // updates a second.
   Timer? _progress;
-  void _progressed() => _progress ??= Timer(const Duration(milliseconds: 150), () {
-        _progress = null;
-        notifyListeners();
-      });
+  final _moved = <String>{};
+
+  /// [t] got pages done; told to watchers a few times a second.
+  @visibleForTesting
+  void progressed(DlTask t) {
+    _moved.add(t.gallery.key);
+    _progress ??= Timer(const Duration(milliseconds: 150), () {
+      _progress = null;
+      final moved = [..._moved, _progressPart];
+      _moved.clear();
+      changed(moved, quiet: true);
+    });
+  }
 
   DlTask? taskFor(Gallery g) =>
       tasks.where((t) => t.gallery.key == g.key).firstOrNull;
@@ -271,7 +286,7 @@ class Downloads extends ChangeNotifier with Generation {
           if (!have.contains(expandFile(settings.s('dl.file'), g, i))) i
       ];
       t.done = g.pages - todo.length;
-      notifyListeners();
+      changed([g.key, _progressPart]);
 
       // The first page that fails ends the others: the chapter fails either way.
       final pages = stop.child(), pool = Pool(settings.i('dl.pages'));
@@ -281,7 +296,7 @@ class Downloads extends ChangeNotifier with Generation {
           pool.run(() async {
             await _page(src, g, i, work, pages);
             t.done++;
-            _progressed();
+            progressed(t);
           }, stop: pages).catchError((Object e) {
             if (e is Stopped) return;
             failure ??= e;

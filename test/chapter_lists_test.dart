@@ -116,7 +116,7 @@ void main() {
     final shelf = Shelf();
     final a = shelf.all, before = shelf.versionOf(a.id), other = shelf.versionOf('other');
     a.sort = 'title';
-    shelf.changed(a);
+    shelf.categoryChanged(a);
     expect(shelf.versionOf(a.id), isNot(before));
     expect(shelf.versionOf('other'), other);
 
@@ -163,7 +163,7 @@ void main() {
       final c = shelf.all..sort = 'unread';
       expect([for (final r in rows.rows(c, '')) (r.title.key, r.unread)], [('site:many', 3), ('site:few', 2), ('site:done', 0)]);
       c.filter['unread'] = true;
-      shelf.changed(c);
+      shelf.categoryChanged(c);
       expect([for (final r in rows.rows(c, '')) r.title.key], ['site:many', 'site:few']);
     });
 

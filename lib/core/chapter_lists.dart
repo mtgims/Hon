@@ -50,7 +50,7 @@ class ChapterLists {
 
   // Per series and per list, not only the last one: the library behind a series page asks about
   // every title on screen, so a single slot was always someone else's when the page opened.
-  final _all = Expando<({List<Chapter> chapters, int count, int generation, List<ChapterEntry> list})>();
+  final _all = Expando<({List<Chapter> chapters, int count, Object saved, List<ChapterEntry> list})>();
 
   /// Reading order: what the source lists (or listed when saved), then saved ones it doesn't list.
   List<ChapterEntry> of(Gallery series) {
@@ -58,11 +58,11 @@ class ChapterLists {
     if (last != null &&
         identical(last.chapters, series.chapters) &&
         last.count == series.chapters.length &&
-        last.generation == library.generation) {
+        last.saved == library.versionOf(series.seriesKey)) {
       return last.list;
     }
     final list = Telemetry.time('chapters.all', () => List<ChapterEntry>.unmodifiable(_inOrder(series)), () => {'n': series.chapters.length});
-    _all[series] = (chapters: series.chapters, count: series.chapters.length, generation: library.generation, list: list);
+    _all[series] = (chapters: series.chapters, count: series.chapters.length, saved: library.versionOf(series.seriesKey), list: list);
     return list;
   }
 

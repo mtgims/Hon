@@ -146,8 +146,11 @@ class _UpdateRow extends StatelessWidget {
     ]);
   }
 
+  // Pages done tell only the task's own part: the screen around it isn't built again for them.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: app.downloads.part(_chapter.key), builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final g = _chapter, saved = app.library.byKey[g.key], task = app.downloads.taskFor(g);
     final read = app.history.finished(g);

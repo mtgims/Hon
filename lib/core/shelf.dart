@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../sources/source.dart';
 import 'chapter_filter.dart';
-import 'generation.dart';
+import 'change.dart';
 import 'library.dart';
 import 'models.dart';
 import 'store.dart';
@@ -135,7 +135,8 @@ class LibraryTitle {
 }
 
 /// The user's own list of titles (`library.json`), separate from site accounts and downloads.
-class Shelf extends ChangeNotifier with Generation, PartVersions {
+/// Its parts are category ids (their own settings), [categorySettings] and [checkProgress].
+class Shelf extends ChangeNotifier with Store {
   static const version = 1;
 
   final JsonFile? file;
@@ -179,8 +180,16 @@ class Shelf extends ChangeNotifier with Generation, PartVersions {
 
   /// Progress of a running check, apart from the shelf: every card listens to the shelf, and
   /// a check of a big library moves on hundreds of times.
-  final checkProgress = ValueNotifier<({int done, int total})?>(null);
-  ({int done, int total})? get checking => checkProgress.value;
+  Part get checkProgress => part(_checkPart);
+  ({int done, int total})? get checking => _checking;
+  ({int done, int total})? _checking;
+  static const _checkPart = 'check';
+
+  set _progress(({int done, int total})? p) {
+    if (p == _checking) return;
+    _checking = p;
+    changed(const [_checkPart], quiet: true);
+  }
   Stop? _check;
 
   Future<void> load() async {
@@ -419,7 +428,7 @@ class Shelf extends ChangeNotifier with Generation, PartVersions {
     var done = 0, found = 0;
     final stop = _check = Stop();
     checkStarted = DateTime.now();
-    checkProgress.value = (done: 0, total: total);
+    _progress = (done: 0, total: total);
     Future<void> run(Source s, List<ShelfEntry> l) async {
       final quiet = await stop.step(_unchanged(s, l, stop));
       if (quiet.ids.isNotEmpty) {
@@ -427,7 +436,7 @@ class Shelf extends ChangeNotifier with Generation, PartVersions {
           if (quiet.ids.contains(e.key)) e.checked = quiet.at;
         }
         done += quiet.ids.length;
-        checkProgress.value = (done: done, total: total);
+        _progress = (done: done, total: total);
         file?.schedule(_encoded);
       }
       for (final e in l) {
@@ -450,7 +459,7 @@ class Shelf extends ChangeNotifier with Generation, PartVersions {
           // Leave it; the next check tries again.
         }
         done++;
-        checkProgress.value = (done: done, total: total);
+        _progress = (done: done, total: total);
       }
     }
 
@@ -462,7 +471,7 @@ class Shelf extends ChangeNotifier with Generation, PartVersions {
     } finally {
       if (!stop.stopped) lastCheck = DateTime.now();
       _check = null;
-      checkProgress.value = null;
+      _progress = null;
       _save();
     }
     return found;
@@ -606,18 +615,18 @@ class Shelf extends ChangeNotifier with Generation, PartVersions {
   /// Saves sort, display and filter after they were changed in place.
   /// For a category's own settings (sort, filter, layout, checks, imports). Tells [categorySettings]
   /// only: nothing worked out from the titles, nor the other categories' rows, changes.
-  void changed(ShelfCategory c) {
-    partChanged(c.id);
+  void categoryChanged(ShelfCategory c) {
     file?.schedule(_encoded);
-    categorySettings.notify();
+    changed([c.id, _settingsPart], quiet: true);
   }
 
-  final categorySettings = _Notice();
+  /// Any category's own settings.
+  Part get categorySettings => part(_settingsPart);
+  static const _settingsPart = 'categorySettings';
 
   @override
   void dispose() {
     _check?.stop();
-    categorySettings.dispose();
     super.dispose();
   }
 
@@ -725,6 +734,3 @@ int? unreadIn(LibraryTitle t, {required bool Function(String chapter, int pages)
   return pickChapters(listed, filter, (c) => c, isRead: read, isSaved: (c) => saved.contains(c.id)).where((c) => !read(c)).length;
 }
 
-class _Notice extends ChangeNotifier {
-  void notify() => notifyListeners();
-}

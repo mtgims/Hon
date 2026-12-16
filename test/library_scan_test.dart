@@ -103,6 +103,30 @@ void main() {
     expect(lib.items.single.chapters.map((c) => c.gallery.chapter), ['d', 'c', 'b', 'a']);
   });
 
+  test('a scan tells the series it changed and not the others; deleting a chapter tells its series', () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    final a = l.series('a', 'Alpha', chapters: 5), b = l.series('b', 'Beta', chapters: 5);
+    final home = await saveSeries(d.path, a);
+    await saveSeries(d.path, b);
+    final lib = Library(() => d.path);
+    await lib.scan();
+    final heard = <String>[];
+    for (final g in [a, b]) {
+      lib.part(g.seriesKey).addListener(() => heard.add(g.id));
+    }
+    var scanning = 0;
+    lib.scanningPart.addListener(() => scanning++);
+
+    await saveChapter(home, a, a.chapters[3]);
+    await lib.scan(only: [home]);
+    expect(heard, ['a']);
+    expect(scanning, 2, reason: 'started, then ended');
+
+    await lib.delete(lib.items.firstWhere((i) => i.gallery.id == 'b').chapters.first);
+    expect(heard, ['a', 'b']);
+  });
+
   test('a scan that finds nothing new tells no one', () async {
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.delete(recursive: true));
@@ -117,7 +141,7 @@ void main() {
 
     await lib.scan();
     expect((told, lib.generation), (1, at), reason: 'nothing changed on disk');
-    expect(lib.scanning.value, isFalse);
+    expect(lib.scanning, isFalse);
 
     await saveChapter(home, a, a.chapters[2]);
     await lib.scan();

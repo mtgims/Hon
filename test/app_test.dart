@@ -344,6 +344,25 @@ void main() {
       expect(a.library.byKey.keys, ['fake:1']);
     });
 
+    // Every page that showed a download, and every chapter row, was built again for each page done.
+    test("pages done tell their task and the progress, not everyone watching downloads", () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      final g = Gallery(source: 'fake', id: '1', title: 'G', pages: 36), other = Gallery(source: 'fake', id: '2', title: 'H', pages: 1);
+      var whole = 0, own = 0, progress = 0, others = 0;
+      a.downloads.addListener(() => whole++);
+      a.downloads.part(g.key).addListener(() => own++);
+      a.downloads.part(other.key).addListener(() => others++);
+      a.downloads.progressPart.addListener(() => progress++);
+      a.downloads.add(g);
+      await settle(a);
+      expect(a.downloads.tasks.single.status, DlStatus.done);
+      expect(own, greaterThanOrEqualTo(3), reason: 'pages done come in for 36 pages at a time');
+      expect(progress, own);
+      expect(others, 0);
+      expect(whole, lessThanOrEqualTo(3), reason: 'queued, started, ended');
+    });
+
     for (final fmt in ['folder', 'cbz']) {
       test('two galleries mapped to one $fmt: second fails, first survives', () async {
         final a = await fresh();
