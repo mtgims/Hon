@@ -29,7 +29,7 @@ Future<bool> moveTitle(BuildContext context, Gallery from, Gallery to) async {
       [tr('Progress, categories and reading settings go with it.'), if (saved) tr('Downloaded chapters stay in Downloads.')].join(' '),
       ok: tr('Move'));
   if (!ok) return false;
-  final m = migrate(from, to, filesKept: saved);
+  final m = migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings, filesKept: saved);
   if (context.mounted) toast(context, tr('Moved to {site}', {'site': site}), undo: m.undo);
   return true;
 }

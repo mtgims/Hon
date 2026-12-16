@@ -197,52 +197,6 @@ class _Offer extends StatelessWidget {
   }
 }
 
-/// Once per version, when an update needs the user.
-class UpdateNotices {
-  final BuildContext Function() context;
-  UpdateNotices(this.context);
-  final _told = <String>{};
-
-  void call() {
-    final u = app.updates, m = u.offer;
-    if (m == null) return;
-    final c = context();
-    if (!c.mounted) return;
-    String? message;
-    String label = tr('See');
-    VoidCallback action = () => openSettings('Hon updates');
-    if (u.wantsAttention) {
-      if (u.phase == UpdatePhase.available) {
-        message = tr('Hon {version} is out', {'version': m.version});
-      } else if (u.target?.onClose ?? false) {
-        message = tr('Hon {version} is ready', {'version': m.version});
-        label = tr('Restart now');
-        action = () => u.install(restart: true);
-      } else if (!u.needsPermission) {
-        message = tr('Hon {version} is ready to install', {'version': m.version});
-        label = tr('Install');
-        action = u.install;
-      } else {
-        message = tr('Hon {version} is ready. Allow it to install updates', {'version': m.version});
-      }
-    } else if (u.scheduled && u.mode == 'auto') {
-      message = tr('Hon {version} will be installed when you close it', {'version': m.version});
-      label = tr('Restart now');
-      action = () => u.install(restart: true);
-    }
-    final key = '${m.version}/$message';
-    if (message == null || !_told.add(key)) return;
-    ScaffoldMessenger.maybeOf(c)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 8),
-        persist: false,
-        action: SnackBarAction(label: label, onPressed: action),
-      ));
-  }
-}
-
 class UpdateRow extends StatelessWidget {
   const UpdateRow({super.key});
   @override

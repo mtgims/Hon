@@ -341,49 +341,6 @@ Future<bool> confirmReplace(BuildContext context, String name) =>
 /// Its own section when it's in the navigation, else Settings › Extensions.
 void openExtensions() => app.settings.nav.contains('extensions') ? nav.go('extensions') : openSettings('Extensions');
 
-/// Once for each set of updates: what was installed automatically, or what's waiting.
-class ExtensionUpdateNotices {
-  final BuildContext Function() context;
-  ExtensionUpdateNotices(this.context);
-  final _told = <String>{};
-
-  void call() {
-    final ext = app.extensions;
-    String? message;
-    var label = tr('See');
-    VoidCallback action = openExtensions;
-    final held = ext.held.values.toList();
-    final heldKey = [for (final w in held) w.id].join(',');
-    if (ext.justUpdated.isNotEmpty) {
-      final names = ext.justUpdated;
-      ext.justUpdated = [];
-      message = names.length <= 3 ? tr('Updated {names}', {'names': _and(names)}) : plural(names.length, 'Updated 1 extension', 'Updated {n} extensions');
-    } else if (held.isNotEmpty && !ext.checking && _told.add('held:$heldKey')) {
-      message = held.length == 1 ? tr('{name} needs your OK to update', {'name': held.single.name}) : plural(held.length, '1 update needs your OK', '{n} updates need your OK');
-    } else if (ext.updateMode == 'notify' && !ext.checking) {
-      final p = ext.pending;
-      final key = [for (final u in p) '${u.installed.id}@${u.entry.version}'].join(',');
-      if (p.isEmpty || !_told.add(key)) return;
-      message = p.length == 1 ? tr('{name} {version} is out', {'name': p.single.entry.name, 'version': p.single.entry.version}) : plural(p.length, '1 extension update', '{n} extension updates');
-      label = p.length == 1 ? tr('Update') : tr('Update all');
-      action = ext.updateAll;
-    }
-    final c = context();
-    if (message == null || !c.mounted) return;
-    ScaffoldMessenger.maybeOf(c)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 6),
-        persist: false,
-        action: SnackBarAction(label: label, onPressed: action),
-      ));
-  }
-}
-
-String _and(List<String> names) =>
-    names.length == 1 ? names.single : tr('{list} and {last}', {'list': names.take(names.length - 1).join(', '), 'last': names.last});
-
 String _name(Installed i) => '${i.manifest['name'] ?? i.id}';
 
 String _from(Installed i) => i.dev != null
@@ -625,7 +582,7 @@ Future<void> uninstallMany(BuildContext context, List<String> ids) async {
   if (!await confirm(
       context,
       one ? tr('Uninstall {name}?', {'name': names.single}) : tr('Uninstall {n} extensions?', {'n': names.length}),
-      '${one ? '' : '${_and(names)}.\n\n'}${tr('Their sign-ins, passwords and saved data go too. Downloaded galleries stay.')}',
+      '${one ? '' : '${listed(names)}.\n\n'}${tr('Their sign-ins, passwords and saved data go too. Downloaded galleries stay.')}',
       ok: tr('Uninstall'),
       danger: true)) {
     return;

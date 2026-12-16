@@ -12,6 +12,8 @@ import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
+import '../core/notices.dart';
+import '../extensions/update_notices.dart';
 import 'about_screen.dart';
 import 'blacklist_screen.dart';
 import 'desktop.dart';
@@ -26,7 +28,6 @@ import 'save_banner.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
-import 'updates_screen.dart';
 import 'widgets.dart';
 
 Map<String, (String, IconData, Widget)> get sections => {
@@ -137,8 +138,8 @@ class _ShellState extends State<Shell> {
   final _searchFocus = FocusNode();
   final _searchText = TextEditingController();
   final _inner = <String>{}; // sections with something to go back to
-  late final _notices = UpdateNotices(() => context);
-  late final _extNotices = ExtensionUpdateNotices(() => context);
+  late final _notices = UpdateNotices(app.updates);
+  late final _extNotices = ExtensionUpdateNotices(app.extensions);
   late final AppLifecycleListener _life;
 
   @override
@@ -156,8 +157,8 @@ class _ShellState extends State<Shell> {
       if (app.persist && !app.settings.languageAsked && mounted) await askLanguage(context);
       if (mounted) await checkWhatsNew(context);
     });
-    app.updates.addListener(_notices.call);
-    app.extensions.addListener(_extNotices.call);
+    app.updates.addListener(_tellUpdate);
+    app.extensions.addListener(_tellExtensions);
     _life = AppLifecycleListener(onResume: () {
       unawaited(app.updates.resumed());
       unawaited(app.extensions.checkIfDue());
@@ -178,12 +179,29 @@ class _ShellState extends State<Shell> {
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_key);
-    app.updates.removeListener(_notices.call);
-    app.extensions.removeListener(_extNotices.call);
+    app.updates.removeListener(_tellUpdate);
+    app.extensions.removeListener(_tellExtensions);
     _life.dispose();
     _searchFocus.dispose();
     _searchText.dispose();
     super.dispose();
+  }
+
+  void _tellUpdate() => _tell(_notices.next, () => openSettings('Hon updates'));
+  void _tellExtensions() => _tell(_extNotices.next, openExtensions);
+
+  void _tell(Notice? Function() next, VoidCallback open) {
+    if (!mounted) return;
+    final n = next();
+    if (n == null) return;
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(n.message),
+        duration: n.shown,
+        persist: false,
+        action: SnackBarAction(label: n.label, onPressed: n.run ?? open),
+      ));
   }
 
   bool _key(KeyEvent e) {

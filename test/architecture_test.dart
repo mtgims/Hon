@@ -51,6 +51,13 @@ void main() {
         isEmpty);
   });
 
+  test('only the UI reaches the global app', () {
+    expect(
+        broken(lib, (f, i) => !_inside(f, 'lib/ui') && f != 'lib/main.dart' && f != 'lib/core/app.dart' && i == 'lib/core/app.dart',
+            'core, extensions and sources take the services they need as parameters'),
+        isEmpty);
+  });
+
   test('core, extensions and sources use Flutter only through foundation', () {
     // Each needs more of Flutter for what it does: the image decoder hook, frame and touch
     // timing, platform channels for updates.

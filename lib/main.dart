@@ -18,7 +18,9 @@ import 'core/links.dart';
 import 'core/change.dart';
 import 'core/settings.dart' show Settings;
 import 'core/telemetry.dart';
-import 'ui/checkup_screen.dart';
+import 'extensions/checkup_run.dart';
+import 'ui/about_screen.dart' show AppInfo;
+import 'ui/checkup_screen.dart' show checkupDir;
 import 'ui/desktop.dart';
 import 'ui/extensions_screen.dart' show openLink;
 import 'ui/shell.dart';
@@ -400,7 +402,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
   Future<void> _checkup() async {
     if (Platform.environment.containsKey('FLUTTER_TEST')) return;
     final dir = await checkupDir();
-    if (dir != null) await runCheckupRequest(dir);
+    if (dir != null) await runCheckupRequest(dir, extensions: app.extensions, net: app.net, hon: (await AppInfo.get()).version);
   }
 
   @override

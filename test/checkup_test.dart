@@ -12,6 +12,7 @@ import 'package:hon/core/work.dart';
 import 'package:hon/extensions/checkup.dart';
 import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/extensions/protocol.dart';
+import 'package:hon/extensions/checkup_run.dart';
 import 'package:hon/ui/checkup_screen.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -421,7 +422,7 @@ var extension = {
     await app.extensions.installCode(code());
 
     await File('${d.path}/checkup-request.json').writeAsString('{}');
-    await runCheckupRequest(d);
+    await runCheckupRequest(d, extensions: app.extensions, net: app.net, hon: '1.0.0');
     expect(File('${d.path}/checkup-request.json').existsSync(), isFalse);
     final report = jsonDecode(File('${d.path}/checkup-report.json').readAsStringSync()) as Map;
     expect(report['checkups'], [containsPair('status', 'pass')]);
@@ -434,7 +435,7 @@ var extension = {
     await File('${d.path}/next.js')
         .writeAsString(code(brokenLink: true, referer: true).replaceFirst("version: '2.1.0'", "version: '2.2.0'"));
     await File('${d.path}/checkup-request.json').writeAsString('{"files": ["next.js", "missing.js"]}');
-    await runCheckupRequest(d);
+    await runCheckupRequest(d, extensions: app.extensions, net: app.net, hon: '1.0.0');
     final next = jsonDecode(File('${d.path}/checkup-report.json').readAsStringSync()) as Map;
     expect(next['checkups'], [allOf(containsPair('version', '2.2.0'), containsPair('status', 'fail'))]);
     final steps = ((next['checkups'] as List).single as Map)['steps'] as List;

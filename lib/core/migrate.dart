@@ -1,7 +1,9 @@
-import 'app.dart';
 import 'chapter_filter.dart';
+import 'history.dart';
 import 'models.dart';
 import 'reading_mode.dart';
+import 'settings.dart';
+import 'shelf.dart';
 import 'versions.dart';
 
 /// A library title moved to another source, and how to take it back.
@@ -17,8 +19,8 @@ class Migration {
 /// [from] (in the library) becomes [to] (its series page, with chapters): same categories and date
 /// added, progress moved by chapter number, the chapter filter and reading mode copied unless [to]
 /// has its own. [from]'s downloads stay on disk.
-Migration migrate(Gallery from, Gallery to, {bool filesKept = false}) {
-  final s = app.settings;
+Migration migrate(Gallery from, Gallery to, {required History history, required Shelf shelf, required Settings settings, bool filesKept = false}) {
+  final s = settings;
   final oldFilter = s.chapterFilterFor(from.seriesKey);
 
   // Progress, by number for series.
@@ -31,7 +33,7 @@ Migration migrate(Gallery from, Gallery to, {bool filesKept = false}) {
     for (final c in [...shown, ...to.chapters]) {
       if (c.number != null) byNumber.putIfAbsent(c.number!, () => c);
     }
-    for (final e in [...app.history.entries.values]) {
+    for (final e in [...history.entries.values]) {
       final g = e.gallery;
       if (g.seriesKey != from.seriesKey || g.chapter.isEmpty) continue;
       final n = g.chapterNumber ?? numbers[g.chapter];
@@ -40,13 +42,13 @@ Migration migrate(Gallery from, Gallery to, {bool filesKept = false}) {
         unmatched++;
         continue;
       }
-      final done = app.history.finishedKey(g.key, g.pages) && !e.read;
+      final done = history.finishedKey(g.key, g.pages) && !e.read;
       moved.add(HistoryEntry(to.chapterOf(c), e.page, e.at, marked: done || e.marked, hidden: e.hidden, read: e.read));
     }
-  } else if (app.history.entries[from.key] case final e?) {
-    moved.add(HistoryEntry(to, e.page, e.at, marked: e.marked || !e.read && app.history.finishedKey(from.key, from.pages), hidden: e.hidden, read: e.read));
+  } else if (history.entries[from.key] case final e?) {
+    moved.add(HistoryEntry(to, e.page, e.at, marked: e.marked || !e.read && history.finishedKey(from.key, from.pages), hidden: e.hidden, read: e.read));
   }
-  final historyBefore = app.history.put(moved);
+  final historyBefore = history.put(moved);
 
   final filterCopied = s.hasChapterFilter(from.seriesKey) && !s.hasChapterFilter(to.seriesKey);
   if (filterCopied) s.setChapterFilter(to.seriesKey, oldFilter);
@@ -54,11 +56,11 @@ Migration migrate(Gallery from, Gallery to, {bool filesKept = false}) {
   final modeCopied = mode != null && modeBefore == null;
   if (modeCopied) s.setSeriesMode(to.seriesKey, mode);
 
-  final shelfBefore = app.shelf.replace(from.seriesKey, to, filesKept: filesKept);
+  final shelfBefore = shelf.replace(from.seriesKey, to, filesKept: filesKept);
 
   return Migration(from, to, moved: moved.length, unmatched: unmatched, undo: () {
-    app.shelf.undoReplace(from.seriesKey, to.seriesKey, shelfBefore);
-    app.history.putBack(historyBefore);
+    shelf.undoReplace(from.seriesKey, to.seriesKey, shelfBefore);
+    history.putBack(historyBefore);
     if (filterCopied) s.setChapterFilter(to.seriesKey, null);
     if (modeCopied) s.setSeriesMode(to.seriesKey, null);
   });
