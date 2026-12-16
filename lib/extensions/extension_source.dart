@@ -258,6 +258,13 @@ class ExtensionSource extends Source {
   }
 
   @override
+  Future<Uri?> listedPageUrl(Gallery g, int index) async {
+    if (!(await _methodSet).contains('pages')) return null;
+    final list = await _pageList(g);
+    return index < list.length ? list[index].url : null;
+  }
+
+  @override
   Future<Uint8List> fixPage(Uri url, Uint8List bytes) async {
     final f = _fixes[url.toString()];
     if (f == null) return bytes;

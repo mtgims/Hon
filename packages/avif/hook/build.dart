@@ -29,7 +29,7 @@ void main(List<String> args) async {
     if (!input.config.buildCodeAssets) return;
     final os = input.config.code.targetOS;
     // Every platform, so pages decode the same everywhere: Android's decoder stops at a video
-    // frame's size (before 12 there's none), and Apple's ImageIO gets some sites' pages wrong.
+    // frame's size (before 12 there's none), and iOS before 16 and macOS before 13 have none.
     if (os != OS.linux && os != OS.windows && os != OS.android && os != OS.iOS && os != OS.macOS) return;
     final win = os == OS.windows;
     const d = 'third_party/dav1d', a = 'third_party/libavif';

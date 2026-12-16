@@ -1,0 +1,172 @@
+import 'package:flutter/foundation.dart';
+
+import '../sources/source.dart';
+import 'chapter_filter.dart';
+import 'downloads.dart';
+import 'history.dart';
+import 'library.dart';
+import 'models.dart';
+import 'settings.dart';
+import 'telemetry.dart';
+
+/// Saved, or from its source.
+class ChapterEntry {
+  final Chapter chapter;
+  final Gallery gallery; // series fields, the chapter's pages
+  final LibraryItem? item; // saved copy
+  const ChapterEntry(this.chapter, this.gallery, this.item);
+}
+
+typedef SeriesProgress = ({({ChapterEntry entry, int page})? at, bool started});
+
+/// A series' chapters as the series page, downloads and reading see them: in reading order,
+/// through the chapter filter, with what's saved, missing and read. Each is kept until what it
+/// comes from changes, since a series page asks several times per frame and long series have
+/// thousands of chapters.
+class ChapterLists {
+  final Library library;
+  final History history;
+  final Settings settings;
+  final Downloads downloads;
+  final Map<String, Source> sources;
+  ChapterLists(this.library, this.history, this.settings, this.downloads, this.sources);
+
+  /// How often a series' shown chapters and its reading progress were worked out.
+  @visibleForTesting
+  int shownWorkedOut = 0, progressWorkedOut = 0;
+
+  /// Saved, or its source is installed.
+  bool readable(ChapterEntry e) => e.item != null || sources.containsKey(e.gallery.source);
+
+  /// Read to the last page, or marked read.
+  bool finished(ChapterEntry e) => history.finished(e.gallery);
+
+  /// The series item itself, or the one holding that chapter.
+  LibraryItem? savedSeries(String key) {
+    final it = library.byKey[key];
+    if (it != null && it.isSeries) return it;
+    return library.seriesHolding(key);
+  }
+
+  // Per series and per list, not only the last one: the library behind a series page asks about
+  // every title on screen, so a single slot was always someone else's when the page opened.
+  final _all = Expando<({List<Chapter> chapters, int count, Object saved, List<ChapterEntry> list})>();
+
+  /// Reading order: what the source lists (or listed when saved), then saved ones it doesn't list.
+  List<ChapterEntry> of(Gallery series) {
+    final last = _all[series];
+    if (last != null &&
+        identical(last.chapters, series.chapters) &&
+        last.count == series.chapters.length &&
+        last.saved == library.versionOf(series.seriesKey)) {
+      return last.list;
+    }
+    final list = Telemetry.time('chapters.all', () => List<ChapterEntry>.unmodifiable(_inOrder(series)), () => {'n': series.chapters.length});
+    _all[series] = (chapters: series.chapters, count: series.chapters.length, saved: library.versionOf(series.seriesKey), list: list);
+    return list;
+  }
+
+  List<ChapterEntry> _inOrder(Gallery series) {
+    final saved = savedSeries(series.key);
+    final known = series.chapters.isNotEmpty ? series.chapters : saved?.gallery.chapters ?? const <Chapter>[];
+    final out = <ChapterEntry>[];
+    final seen = <String>{};
+    for (final c in known) {
+      final g = series.chapterOf(c);
+      if (seen.add(g.key)) out.add(ChapterEntry(c, library.byKey[g.key]?.gallery ?? g, library.byKey[g.key]));
+    }
+    if (out.every((e) => e.chapter.number != null)) {
+      final order = {for (final (i, e) in out.indexed) e.gallery.key: i};
+      out.sort((a, b) {
+        final n = a.chapter.number!.compareTo(b.chapter.number!);
+        return n != 0 ? n : order[a.gallery.key]!.compareTo(order[b.gallery.key]!);
+      });
+    }
+    // Saved chapters the source doesn't list (added by hand) go last.
+    for (final it in saved?.chapters ?? const <LibraryItem>[]) {
+      if (!seen.add(it.gallery.key)) continue;
+      final g = it.gallery;
+      out.add(ChapterEntry(
+          g.chapter.isEmpty ? Chapter(id: it.path, title: g.title, pages: g.pages) : g.asChapter, g, it));
+    }
+    return out;
+  }
+
+  final _shown = Expando<({Object settings, Object? read, List<ChapterEntry> list})>();
+
+  /// [of] through the chapter filter. The page, downloads and reading all use this.
+  List<ChapterEntry> shown(Gallery series) {
+    final all = of(series), f = settings.chapterFilterFor(series.key), last = _shown[all];
+    // Only the read filter looks at the reading, and only at this series'.
+    final read = f.read == 'all' ? null : history.versionOf(series.seriesKey);
+    if (last != null && last.settings == settings.versionOf(Settings.chapterPart) && last.read == read) return last.list;
+    shownWorkedOut++;
+    final list = Telemetry.time('chapters.shown', () => pickChapters(all, f, (e) => e.chapter, isRead: finished, isSaved: (e) => e.item != null), () => {'n': all.length});
+    final shown = identical(list, all) ? all : List<ChapterEntry>.unmodifiable(list);
+    _shown[all] = (settings: settings.versionOf(Settings.chapterPart), read: read, list: shown);
+    return shown;
+  }
+
+  final _gaps = Expando<({Object settings, List<(int, int)> gaps})>();
+
+  /// Numbers missing from what the source lists, after the language and group filter (a chapter
+  /// not in your language is missing for you) but not read or saved, which hide on purpose.
+  List<(int, int)> gaps(Gallery series) {
+    final all = of(series), last = _gaps[all];
+    if (last != null && last.settings == settings.versionOf(Settings.chapterPart)) return last.gaps;
+    final f = settings.chapterFilterFor(series.key).copyWith(read: 'all', saved: 'all');
+    final gaps = chapterGaps(pickChapters(all, f, (e) => e.chapter, isRead: (_) => false, isSaved: (_) => false).map((e) => e.chapter.number));
+    _gaps[all] = (settings: settings.versionOf(Settings.chapterPart), gaps: gaps);
+    return gaps;
+  }
+
+  final _missing = Expando<({int generation, int n})>();
+
+  /// Neither saved nor queued: what downloading the series again would fetch.
+  int missing(Gallery series) {
+    final list = shown(series), last = _missing[list];
+    if (last != null && last.generation == downloads.generation) return last.n;
+    final busy = {
+      for (final t in downloads.tasks)
+        if (t.status != DlStatus.failed && t.status != DlStatus.done) t.gallery.key,
+    };
+    final n = list.where((e) => e.item == null && !busy.contains(e.gallery.key)).length;
+    _missing[list] = (generation: downloads.generation, n: n);
+    return n;
+  }
+
+  /// Not queued, or its download ended.
+  bool notQueued(ChapterEntry e) {
+    final t = downloads.taskFor(e.gallery);
+    return t == null || t.status == DlStatus.failed || t.status == DlStatus.done;
+  }
+
+  final _progress = Expando<({Object read, Object? source, SeriesProgress progress})>();
+
+  /// [continueAt] for the whole series, and whether anything was opened. Kept until chapters,
+  /// history or sources change, since the series page asks on every rebuild.
+  SeriesProgress progress(Gallery series) {
+    final list = shown(series), read = history.versionOf(series.seriesKey), src = sources[series.source], last = _progress[list];
+    if (last != null && last.read == read && identical(last.source, src)) return last.progress;
+    progressWorkedOut++;
+    final progress = Telemetry.time('chapters.progress', () => (at: continueAt(list), started: list.any((e) => history.entries.containsKey(e.gallery.key))), () => {'n': list.length});
+    _progress[list] = (read: read, source: src, progress: progress);
+    return progress;
+  }
+
+  /// The chapter read last, or once that's finished the next unfinished one, else the first
+  /// unfinished one. Null when nothing can be opened.
+  ({ChapterEntry entry, int page})? continueAt(List<ChapterEntry> list) {
+    final readable = [for (final e in list) if (this.readable(e)) e];
+    if (readable.isEmpty) return null;
+    ChapterEntry? last;
+    for (final e in readable) {
+      final h = history.entries[e.gallery.key];
+      if (h != null && !h.marked && (last == null || h.at.isAfter(history.entries[last.gallery.key]!.at))) last = e;
+    }
+    if (last != null && !history.atEnd(last.gallery)) return (entry: last, page: history.entries[last.gallery.key]!.page);
+    final from = last == null ? 0 : readable.indexOf(last) + 1;
+    final next = readable.skip(from).where((e) => !finished(e)).firstOrNull ?? readable.where((e) => !finished(e)).firstOrNull;
+    return (entry: next ?? last ?? readable.first, page: 0);
+  }
+}

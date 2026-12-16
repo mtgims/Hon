@@ -9,7 +9,7 @@ import 'package:path/path.dart' as p;
 
 import 'models.dart';
 import 'naming.dart';
-import 'generation.dart';
+import 'change.dart';
 import 'l10n.dart';
 import 'telemetry.dart';
 
@@ -100,8 +100,8 @@ final class ZipPage extends LocalPage {
 }
 
 /// The library is the folder on disk. Anything readable dropped in (image folders, CBZ, ZIP)
-/// shows up; there's no database.
-class Library extends ChangeNotifier with Generation {
+/// shows up; there's no database. Its parts are series keys (see [partsOf]) and [scanningPart].
+class Library extends ChangeNotifier with Store {
   final String Function() root;
   Library(this.root);
 
@@ -126,13 +126,20 @@ class Library extends ChangeNotifier with Generation {
   Object? _holdingAt;
   var _holding = <String, LibraryItem>{};
   /// Apart from the items: a scan starting or ending changes nothing worked out from them.
-  final scanning = ValueNotifier(false);
+  bool get scanning => _scanning;
+  bool _scanning = false;
+  Part get scanningPart => part(_scanningPart);
+  static const _scanningPart = 'scanning';
 
-  @override
-  void dispose() {
-    scanning.dispose();
-    super.dispose();
+  set _scan(bool on) {
+    if (on == _scanning) return;
+    _scanning = on;
+    changed(const [_scanningPart], quiet: true);
   }
+
+  /// The parts [it] changes: its series, and each chapter's (a chapter saved from another
+  /// series' page is looked up by its own).
+  static Iterable<String> partsOf(LibraryItem it) => {it.gallery.seriesKey, for (final c in it.chapters) c.gallery.seriesKey};
 
   Future<void>? _running;
 
@@ -167,7 +174,7 @@ class Library extends ChangeNotifier with Generation {
   }
 
   Future<void> _scanOnce(Set<String>? parts) async {
-    scanning.value = true;
+    _scan = true;
     final dir = root(), only = parts?.toList();
     final old = <String, LibraryItem>{
       for (final i in items) ...{
@@ -182,7 +189,7 @@ class Library extends ChangeNotifier with Generation {
     } catch (e) {
       // A scan that broke says nothing about the files: what was found last time stays.
       debugPrint('Library scan failed: $e');
-      scanning.value = false;
+      _scan = false;
       return;
     }
     // What didn't change stays the same object, so work cached per item (unread counts, covers)
@@ -210,9 +217,16 @@ class Library extends ChangeNotifier with Generation {
             for (final i in items)
               if (!only.any((x) => i.path == x || p.isWithin(x, i.path))) i,
         ]..sort((a, b) => b.added.compareTo(a.added)), () => {'items': found.length});
-    scanning.value = false;
+    _scan = false;
     // Nothing new: what's worked out from the items stays.
     if (listEquals(merged, items)) return;
+    final before = {for (final i in items) i.path: i}, now = {for (final i in merged) i.path};
+    final moved = {
+      for (final i in merged)
+        if (!identical(before[i.path], i)) ...{...partsOf(i), if (before[i.path] case final was?) ...partsOf(was)},
+      for (final i in items)
+        if (!now.contains(i.path)) ...partsOf(i),
+    };
     items = merged;
     byKey = {
       for (final i in merged) ...{
@@ -220,7 +234,7 @@ class Library extends ChangeNotifier with Generation {
         i.gallery.key: i,
       },
     };
-    Telemetry.time('scan.notify', notifyListeners, () => {'items': merged.length});
+    Telemetry.time('scan.notify', () => changed(moved), () => {'items': merged.length, 'parts': moved.length});
   }
 
   /// In reading order, read in place.
@@ -288,7 +302,7 @@ class Library extends ChangeNotifier with Generation {
     for (final c in it.chapters) {
       byKey.remove(c.gallery.key);
     }
-    notifyListeners();
+    changed({...partsOf(it), if (parent != null) ...partsOf(parent)});
   }
 
   Future<void> _deleteFiles(LibraryItem it) async {

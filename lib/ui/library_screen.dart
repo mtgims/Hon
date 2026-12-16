@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
-import '../core/blacklist.dart';
-import '../core/chapter_filter.dart';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/shelf.dart';
@@ -51,105 +49,6 @@ ShelfCategory shownCategory() {
 
 Map<String, String> get librarySorts => {'added': tr('Recently added'), 'read': tr('Last read'), 'title': tr('Title'), 'artist': tr('Artist'), 'source': tr('Source'), 'unread': tr('Most unread')};
 
-/// Downloads › Saved lists the disk, everything else the library.
-List<LibraryTitle> titlesFor(ShelfCategory c) =>
-    c.id == Shelf.savedId ? savedTitles(app.shelf, app.library) : libraryTitles(app.shelf, app.library);
-
-/// The unread count is worked out when a card shows it, unless the category filters or sorts by
-/// it.
-extension type const LibraryRow(LibraryTitle title) {
-  int? get unread => _unreadOf(title);
-}
-
-Set<String> _languages(Gallery g) => {
-      for (final l in g.language.split(', ')) if (l.isNotEmpty) l.toLowerCase(),
-      for (final c in g.chapters) if (c.language.isNotEmpty) c.language.toLowerCase(),
-    };
-
-// The options sheet is built again on every pick, and listing languages goes through every chapter
-// of every title: kept until the titles or the downloads change.
-(Object, List<String>)? _languageList;
-
-/// How often the options sheet's languages were listed.
-@visibleForTesting
-int languagesWorkedOut = 0;
-
-List<String> _languagesIn(ShelfCategory c, List<LibraryTitle> titles) {
-  final key = (app.shelf, app.shelf.generation, app.library, app.library.generation, c.id == Shelf.savedId);
-  if (_languageList case (final at, final list) when at == key) return list;
-  languagesWorkedOut++;
-  final list = {for (final t in titles) ..._languages(t.gallery)}.toList()..sort();
-  _languageList = (key, list);
-  return list;
-}
-
-// Counting a long series' unread chapters walks all of them, for every title of every category.
-final _unread = Expando<(Object, int?)>();
-
-/// How often a category's rows and a title's unread chapters were worked out.
-@visibleForTesting
-int rowsWorkedOut = 0, unreadCounted = 0;
-
-/// Kept until that series' reading, the downloads or the settings change.
-int? _unreadOf(LibraryTitle t) {
-  final g = t.gallery, stamp = (app.history.versionOf(g.seriesKey), app.settings.chapterGeneration, t.item);
-  if (_unread[g] case (final at, final n) when at == stamp) return n;
-  unreadCounted++;
-  final n = unreadIn(t, finished: app.history.finishedIn(g.seriesKey), filter: app.settings.chapterFilterFor(t.key));
-  _unread[g] = (stamp, n);
-  return n;
-}
-
-/// What [c]'s rows depend on: they're worked out again when it changes. Reading counts only
-/// for a category that sorts or filters by it.
-Object rowsKey(ShelfCategory c) {
-  final byReading = c.sort == 'read' || c.sort == 'unread' || c.filter['unread'] == true;
-  return (c, c.version, app.shelf.generation, app.library.generation, byReading ? app.history.generation : null, app.settings.generation);
-}
-
-/// [c]'s rows for the text filter [query], in its order.
-List<LibraryRow> libraryRows(ShelfCategory c, String query) {
-  rowsWorkedOut++;
-  final s = app.settings, f = c.filter;
-  final rows = <LibraryRow>[];
-  final saved = c.id == Shelf.savedId;
-  for (final t in titlesFor(c)) {
-    if (c.id != Shelf.allId && !saved && !t.categories.contains(c.id)) continue;
-    final g = t.gallery;
-    if (!matchesLocal(g, query) || s.verdict(g, 'library').action == BlAction.hide) continue;
-    if (!saved && (f['downloaded'] == 'yes' && !t.downloaded || f['downloaded'] == 'no' && t.downloaded)) continue;
-    if (saved && (f['library'] == 'yes' && t.entry == null || f['library'] == 'no' && t.entry != null)) continue;
-    if (f['source'] case final String src when g.source != src) continue;
-    if (f['language'] case final String l when !_languages(g).contains(l)) continue;
-    if (f['unread'] == true && _unreadOf(t) == 0) continue;
-    rows.add(LibraryRow(t));
-  }
-  return Telemetry.time('rows.sort', () => _sorted(c, rows), () => {'sort': c.sort, 'n': rows.length});
-}
-
-List<LibraryRow> _sorted(ShelfCategory c, List<LibraryRow> rows) {
-  final never = DateTime(0);
-  Comparable<Object> key(LibraryRow r) {
-    final g = r.title.gallery;
-    return switch (c.sort) {
-      'title' => lowTitle(g),
-      'artist' => g.tagsIn('artist').join().toLowerCase(),
-      // By source, then by title.
-      'source' => '${(app.sources[g.source]?.name ?? g.source).toLowerCase()}\u0000${lowTitle(g)}',
-      'read' => app.history.lastReadIn(r.title.key) ?? never,
-      'unread' => r.unread ?? 0,
-      _ => r.title.added,
-    };
-  }
-
-  // Each row's key worked out once, not in every comparison; ties keep the rows' order.
-  final keys = [for (final r in rows) key(r)];
-  final az = const {'title', 'artist', 'source'}.contains(c.sort);
-  final order = List.generate(rows.length, (i) => i)
-    ..sort((a, b) => switch (az ? keys[a].compareTo(keys[b]) : keys[b].compareTo(keys[a])) { 0 => a - b, final x => x });
-  return [for (final i in order) rows[i]];
-}
-
 List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
   final cats = app.shelf.categories, i = cats.indexOf(c);
   return [
@@ -162,11 +61,11 @@ List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
     const MenuAct.divider(),
     MenuAct(tr('Check for new chapters'), () {
       c.check = !c.check;
-      app.shelf.changed(c);
+      app.shelf.categoryChanged(c);
     }, icon: Icons.new_releases_outlined, checked: c.check),
     MenuAct(tr('Download new chapters'), () {
       c.autoDownload = !c.autoDownload;
-      app.shelf.changed(c);
+      app.shelf.categoryChanged(c);
     }, icon: Icons.download_outlined, checked: c.autoDownload),
     if (favoriteSources().isNotEmpty) MenuAct(tr('Import favorites…'), () => importFavoritesDialog(context, into: c), icon: Icons.favorite_outline),
     const MenuAct.divider(),
@@ -227,12 +126,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   List<LibraryRow> _rowsFor(ShelfCategory c) {
-    final key = rowsKey(c);
+    final key = app.libraryRows.keyOf(c);
     final List<LibraryRow> all;
     if (_cached[c.id] case (final at, final rows) when at == key) {
       all = rows;
     } else {
-      all = Telemetry.time('rows', () => libraryRows(c, ''), () => {'unread': unreadCounted});
+      all = Telemetry.time('rows', () => app.libraryRows.rows(c, ''), () => {'unread': app.libraryRows.unreadCounted});
       _cached[c.id] = (key, all);
     }
     if (query.isEmpty) return all;
@@ -421,9 +320,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               child: GridLayout(
               layout: c.display,
               child: rows.isEmpty
-                  ? ValueListenableBuilder(
-                      valueListenable: app.library.scanning,
-                      builder: (_, scanning, _) => scanning
+                  ? Watch(
+                      on: [app.library.scanningPart],
+                      builder: (_, _) => app.library.scanning
                           ? withHeader(const Center(child: Spinner()))
                           : withHeader(EmptyState(Icons.collections_bookmark_outlined, empty,
                               action: filters > 0 ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters'))) : null)))
@@ -466,7 +365,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
 void setAll(ShelfCategory c) {
   c.filter.clear();
-  app.shelf.changed(c);
+  app.shelf.categoryChanged(c);
 }
 
 /// Filter, sort and display in one sheet, like Mihon. Changes apply right away.
@@ -474,8 +373,8 @@ Future<void> showLibraryOptions(BuildContext context, ShelfCategory c) {
   // Most unread and the Unread filter need every title's count, and Title and Source its title in
   // lower case: worked out a little at a time while the sheet opens, not all in the frame that sorts
   // (nor in the one that shows the sheet).
-  WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(inSlices(titlesFor(c), (t) {
-        _unreadOf(t);
+  WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(inSlices(app.libraryRows.titlesFor(c), (t) {
+        app.libraryRows.unreadOf(t);
         lowTitle(t.gallery);
       })));
   final w = _LibraryOptions(c);
@@ -517,7 +416,7 @@ class _LibraryOptions extends StatelessWidget {
 
   void _set(String k, Object? v) {
     v == null ? c.filter.remove(k) : c.filter[k] = v;
-    app.shelf.changed(c);
+    app.shelf.categoryChanged(c);
   }
 
   @override
@@ -532,9 +431,9 @@ class _LibraryOptions extends StatelessWidget {
                 FieldRow(title: title, leading: icon == null ? null : Icon(icon, size: 20), small: true, onTap: tap, selected: on, control: mark(on));
             Widget page(List<Widget> children) => ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: children);
             final f = c.filter, saved = c.id == Shelf.savedId;
-            final all = titlesFor(c);
+            final all = app.libraryRows.titlesFor(c);
             final sources = {for (final t in all) t.gallery.source}.toList()..sort();
-            final langs = _languagesIn(c, all);
+            final langs = app.libraryRows.languagesIn(c, all);
             String sourceName(String s) => app.sources[s]?.name ?? (s == 'local' ? tr('Local') : s);
             final (key, yes, no) = saved ? ('library', tr('In the library'), tr('Not in the library')) : ('downloaded', tr('Downloaded'), tr('Not downloaded'));
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -573,7 +472,7 @@ class _LibraryOptions extends StatelessWidget {
                       for (final e in librarySorts.entries)
                         pick(e.value, c.sort == e.key, () {
                           c.sort = e.key;
-                          app.shelf.changed(c);
+                          app.shelf.categoryChanged(c);
                         }),
                     ]),
                   ]),
@@ -581,12 +480,12 @@ class _LibraryOptions extends StatelessWidget {
                     Section(title: tr('Covers'), children: [
                       pick(tr('Same as everywhere ({layout})', {'layout': gridLayouts[app.settings.s('grid.layout')]?.$1.toLowerCase()}), c.display.isEmpty, () {
                         c.display = '';
-                        app.shelf.changed(c);
+                        app.shelf.categoryChanged(c);
                       }, icon: Icons.settings_outlined),
                       for (final e in gridLayouts.entries)
                         pick(e.value.$1, c.display == e.key, () {
                           c.display = e.key;
-                          app.shelf.changed(c);
+                          app.shelf.categoryChanged(c);
                         }, icon: e.value.$2),
                       FieldRow(
                         title: tr('Cover size'),

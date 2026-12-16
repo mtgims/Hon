@@ -63,6 +63,12 @@ class Resp {
   dynamic get json => jsonDecode(text);
 }
 
+/// The platform's own client when [enabled] (Settings › Network), or null for Dart's. A
+/// top-level function, so the isolate that shares it between extensions can make it.
+typedef PlatformClient = Transport Function()? Function(bool enabled);
+
+Transport Function()? dartClient(bool enabled) => null;
+
 class Net {
   String userAgent = '';
   String proxy = ''; // host:port
@@ -108,8 +114,9 @@ class Net {
   RateLimiter limiter(String name, int Function() perMinute) =>
       _limiters.putIfAbsent(name, () => RateLimiter(perMinute));
 
-  Future<Resp> get(Uri uri, {RateLimiter? limit, bool follow = true}) =>
-      send('GET', uri, limit: limit, follow: follow);
+  /// [maxRetries] 0 when the caller tries again itself.
+  Future<Resp> get(Uri uri, {RateLimiter? limit, bool follow = true, int maxRetries = -1}) =>
+      send('GET', uri, limit: limit, follow: follow, maxRetries: maxRetries);
 
   Future<Resp> send(String method, Uri uri,
       {Object? jsonBody,

@@ -26,6 +26,7 @@ import 'shelf_ui.dart';
 import 'shell.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import '../core/search.dart';
 import '../core/telemetry.dart';
 
 /// Pinned first, then by name.
@@ -512,9 +513,11 @@ class AllSourcesResults extends StatefulWidget {
 }
 
 class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenShown {
-  /// First page, an error, or null while loading.
-  final results = <String, ({List<Gallery> items, Object? error})?>{};
   late final List<Source> sources = sortedSources();
+  late final search = SourceSearch(sources, widget.query, parallel: app.settings.d('search.parallel').round(), changed: () {
+    if (mounted) whenShown(() {});
+  });
+  Map<String, ({List<Gallery> items, Object? error})?> get results => search.results;
 
   /// Each source's results minus those the user's filters hide, until the filters or the
   /// library change: checking every result of every source on each answer cost 20–70 ms a frame.
@@ -523,20 +526,14 @@ class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenS
   @override
   void initState() {
     super.initState();
-    // Each source has its own rate limits, so all go at once.
-    Telemetry.log('allSearch', {'sources': sources.length});
-    // A few at a time: a hundred sources starting together stalled the app for a third of a
-    // second and ran 800 threads.
-    _queue.addAll(sources);
-    for (var i = app.settings.d('search.parallel').round(); i > 0 && _queue.isNotEmpty; i--) {
-      _run(_queue.removeFirst());
-    }
+    search.start();
     app.settings.addListener(_refilter);
     app.library.addListener(_refilter);
   }
 
   @override
   void dispose() {
+    search.stop();
     app.settings.removeListener(_refilter);
     app.library.removeListener(_refilter);
     super.dispose();
@@ -547,24 +544,10 @@ class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenS
   List<Gallery> _shownOf(String id, List<Gallery> items) =>
       _shown[id] ??= Telemetry.time('filter', () => [for (final g in items) if (!_hidden(g)) g], () => {'src': id, 'n': items.length});
 
-  void _run(Source s) {
-    results[s.id] = null;
-    _shown.remove(s.id);
-    s.search(_forEach()).then((r) {
-      if (mounted) whenShown(() => results[s.id] = (items: r.items, error: null));
-    }, onError: (Object e) {
-      if (mounted) whenShown(() => results[s.id] = (items: const <Gallery>[], error: e));
-    }).whenComplete(() {
-      if (mounted && _queue.isNotEmpty) _run(_queue.removeFirst());
-    });
-  }
-
-  final _queue = Queue<Source>();
-
-  SearchQuery _forEach() {
-    final q = widget.query;
-    return SearchQuery(text: q.text, include: [...q.include], exclude: [...q.exclude], minPages: q.minPages, maxPages: q.maxPages);
-  }
+  void _retry(Source s) => setState(() {
+        _shown.remove(s.id);
+        search.retry(s);
+      });
 
   bool _hidden(Gallery g) {
     final s = app.settings;
@@ -608,7 +591,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenS
                   Expanded(child: Text(s.name, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
                   TextButton(
                     onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                        builder: (_) => SearchScreen(initial: FeedTab('', s.id, _forEach())))),
+                        builder: (_) => SearchScreen(initial: FeedTab('', s.id, search.forEach())))),
                     child: Text(tr('More')),
                   ),
                 ]),
@@ -628,7 +611,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenS
                       if (checkSourceOf(e) case final id?)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child: openCheckButton(id, () => setState(() => _run(s))),
+                          child: openCheckButton(id, () => _retry(s)),
                         ),
                     ])),
                 (items: final l, error: _) => switch (_shownOf(s.id, l)) {

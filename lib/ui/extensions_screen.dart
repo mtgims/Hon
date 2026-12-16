@@ -15,6 +15,7 @@ import '../core/l10n.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
 import '../extensions/protocol.dart';
+import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'browse.dart' show languageName;
 import 'checkup_screen.dart';
@@ -23,7 +24,6 @@ import 'extension_look.dart';
 import 'settings_screen.dart';
 import 'shell.dart';
 import 'tokens.dart';
-import 'web_login.dart';
 import 'widgets.dart';
 
 /// Asks for a repo's link, or takes [url] from an "Add to Hon" link, shows what it holds and
@@ -341,49 +341,6 @@ Future<bool> confirmReplace(BuildContext context, String name) =>
 /// Its own section when it's in the navigation, else Settings › Extensions.
 void openExtensions() => app.settings.nav.contains('extensions') ? nav.go('extensions') : openSettings('Extensions');
 
-/// Once for each set of updates: what was installed automatically, or what's waiting.
-class ExtensionUpdateNotices {
-  final BuildContext Function() context;
-  ExtensionUpdateNotices(this.context);
-  final _told = <String>{};
-
-  void call() {
-    final ext = app.extensions;
-    String? message;
-    var label = tr('See');
-    VoidCallback action = openExtensions;
-    final held = ext.held.values.toList();
-    final heldKey = [for (final w in held) w.id].join(',');
-    if (ext.justUpdated.isNotEmpty) {
-      final names = ext.justUpdated;
-      ext.justUpdated = [];
-      message = names.length <= 3 ? tr('Updated {names}', {'names': _and(names)}) : plural(names.length, 'Updated 1 extension', 'Updated {n} extensions');
-    } else if (held.isNotEmpty && !ext.checking && _told.add('held:$heldKey')) {
-      message = held.length == 1 ? tr('{name} needs your OK to update', {'name': held.single.name}) : plural(held.length, '1 update needs your OK', '{n} updates need your OK');
-    } else if (ext.updateMode == 'notify' && !ext.checking) {
-      final p = ext.pending;
-      final key = [for (final u in p) '${u.installed.id}@${u.entry.version}'].join(',');
-      if (p.isEmpty || !_told.add(key)) return;
-      message = p.length == 1 ? tr('{name} {version} is out', {'name': p.single.entry.name, 'version': p.single.entry.version}) : plural(p.length, '1 extension update', '{n} extension updates');
-      label = p.length == 1 ? tr('Update') : tr('Update all');
-      action = ext.updateAll;
-    }
-    final c = context();
-    if (message == null || !c.mounted) return;
-    ScaffoldMessenger.maybeOf(c)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 6),
-        persist: false,
-        action: SnackBarAction(label: label, onPressed: action),
-      ));
-  }
-}
-
-String _and(List<String> names) =>
-    names.length == 1 ? names.single : tr('{list} and {last}', {'list': names.take(names.length - 1).join(', '), 'last': names.last});
-
 String _name(Installed i) => '${i.manifest['name'] ?? i.id}';
 
 String _from(Installed i) => i.dev != null
@@ -625,7 +582,7 @@ Future<void> uninstallMany(BuildContext context, List<String> ids) async {
   if (!await confirm(
       context,
       one ? tr('Uninstall {name}?', {'name': names.single}) : tr('Uninstall {n} extensions?', {'n': names.length}),
-      '${one ? '' : '${_and(names)}.\n\n'}${tr('Their sign-ins, passwords and saved data go too. Downloaded galleries stay.')}',
+      '${one ? '' : '${listed(names)}.\n\n'}${tr('Their sign-ins, passwords and saved data go too. Downloaded galleries stay.')}',
       ok: tr('Uninstall'),
       danger: true)) {
     return;
@@ -882,7 +839,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   void initState() {
     super.initState();
     // Whether this computer can show sign-in and check pages decides the buttons.
-    checkDesktopWeb().then((_) {
+    app.web.look().then((_) {
       if (mounted) setState(() {});
     });
   }
@@ -1002,7 +959,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   Widget _account(Installed i, ExtensionSource src) {
     if (src.ext.loginCookies.isEmpty) return _keyAccount(i, src);
     final page = ((i.manifest['login'] as Map?)?['url']) as String?;
-    final inApp = webLoginAvailable && page != null;
+    final inApp = app.web.missing == null && page != null;
     Widget signIn({bool filled = false}) => filled
         ? FilledButton(onPressed: () => _webSignIn(src, page!), child: Text(tr('Sign in…')))
         : OutlinedButton(onPressed: () => _webSignIn(src, page!), child: Text(tr('Sign in…')));
@@ -1064,8 +1021,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   }
 
   Future<void> _webSignIn(ExtensionSource src, String page) async {
-    final got = await webLogin(context,
-        name: src.name, start: Uri.parse(page), hosts: src.ext.hosts, needed: src.ext.loginCookies);
+    final got = await app.web.signIn(name: src.name, start: Uri.parse(page), hosts: src.ext.hosts, needed: src.ext.loginCookies);
     if (got == null || !mounted) return;
     if (got.values.every((l) => l.isEmpty)) return toast(context, tr('The site gave no cookies yet. Nothing changed'));
     _save(src, got);
@@ -1084,7 +1040,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
               if (checkTimes(e.value) case final t?) '${e.key}: $t',
           ].join('\n'),
           control: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
-            if (host != null && webLoginAvailable)
+            if (host != null && app.web.missing == null)
               OutlinedButton(onPressed: () => _passCheck(src, host), child: Text(agents.isEmpty ? tr('Pass it…') : tr('Pass it again…')))
             else if (host != null)
               OutlinedButton(onPressed: () => _pasteCheck(src, host), child: Text(tr('Paste…'))),
@@ -1092,7 +1048,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
               OutlinedButton(
                   onPressed: () {
                     for (final c in src.ext.cookies) {
-                      if (!const ['cf_clearance', '__ddg2_', '__ddg1_'].contains(c['name'])) continue;
+                      if (!checkCookies.contains(c['name'])) continue;
                       src.ext.addCookies('https://${c['domain']}/', [
                         {'name': c['name'], 'value': '', 'domain': c['domain'], 'path': c['path'], 'maxAge': 0},
                       ]);
@@ -1110,7 +1066,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   }
 
   Future<void> _passCheck(ExtensionSource src, String host) async {
-    final got = await browserCheck(context, name: src.name, url: Uri.https(host, '/'));
+    final got = await app.web.showCheck(name: src.name, url: Uri.https(host, '/'));
     if (got == null || !mounted) return;
     src.ext.addCookies('https://$host/', got.cookies);
     // For the whole domain the cookie covers, like checks met while browsing.

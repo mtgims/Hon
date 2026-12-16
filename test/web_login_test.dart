@@ -7,6 +7,8 @@ import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass;
 import 'package:hon/core/app.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
+import 'package:hon/extensions/web_pages.dart';
+import 'package:hon/platform/web_views.dart';
 import 'package:hon/ui/web_login.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -24,7 +26,7 @@ void main() {
     calls.clear();
     cookies = [];
     answer = null;
-    forgetDesktopWebCheck();
+    DesktopWeb.forget();
   });
 
   Future<BuildContext> start(WidgetTester t, {Size size = const Size(1400, 860), String layout = 'desktop', String style = 'auto'}) async {
@@ -71,7 +73,7 @@ void main() {
     final context = await start(t, size: size, layout: layout, style: style);
     BrowserCheckPass? got;
     var done = false;
-    browserCheck(context, name: 'Comix', url: Uri.parse('https://comix.to/')).then((v) {
+    DeviceWebPages(() => context).showCheck(name: 'Comix', url: Uri.parse('https://comix.to/')).then((v) {
       got = v;
       done = true;
     });
@@ -105,7 +107,7 @@ void main() {
     final context = await start(t);
     var done = false;
     Object? got = 1;
-    webLogin(context, name: 'Example', start: Uri.parse('https://example.com/login'), hosts: ['example.com'], needed: ['sid'])
+    DeviceWebPages(() => context).signIn(name: 'Example', start: Uri.parse('https://example.com/login'), hosts: ['example.com'], needed: ['sid'])
         .then((v) {
       got = v;
       done = true;
@@ -127,7 +129,7 @@ void main() {
     final context = await start(t);
     // What the page shows: nothing, or a challenge that doesn't pass.
     answer = (c) => c.method == 'eval' ? jsonEncode(blank ? 'blank' : 'check') : null;
-    browserCheck(context, name: 'Comix', url: Uri.parse('https://comix.to/'));
+    DeviceWebPages(() => context).showCheck(name: 'Comix', url: Uri.parse('https://comix.to/'));
     await t.pump();
     await t.pump();
     List<Map> notices() => [for (final c in calls) if (c.method == 'notice') c.arguments as Map];
@@ -174,7 +176,7 @@ void main() {
     answer = (c) => c.method == 'eval' ? jsonEncode(state) : null;
     BrowserCheckPass? got;
     var done = false;
-    browserCheck(context, name: 'MangaDot', url: Uri.parse('https://mangadot.net/')).then((v) {
+    DeviceWebPages(() => context).showCheck(name: 'MangaDot', url: Uri.parse('https://mangadot.net/')).then((v) {
       got = v;
       done = true;
     });
@@ -202,7 +204,7 @@ void main() {
     final context = await start(t);
     answer = (c) => c.method == 'eval' ? jsonEncode(state) : null;
     var done = false;
-    browserCheck(context, name: 'MangaDot', url: Uri.parse('https://mangadot.net/')).then((_) => done = true);
+    DeviceWebPages(() => context).showCheck(name: 'MangaDot', url: Uri.parse('https://mangadot.net/')).then((_) => done = true);
     await t.pump();
     await t.pump();
     await fromNative(t, 'page', {'id': 7, 'value': {'url': 'https://mangadot.net/', 'finished': true}});
@@ -222,7 +224,7 @@ void main() {
     final context = await start(t);
     answer = (c) => c.method == 'eval' ? jsonEncode('page') : null;
     var done = false;
-    browserCheck(context, name: 'Site', url: Uri.parse('https://site.test/'), cookies: ['pass']).then((_) => done = true);
+    DeviceWebPages(() => context).showCheck(name: 'Site', url: Uri.parse('https://site.test/'), cookies: ['pass']).then((_) => done = true);
     await t.pump();
     await t.pump();
     await fromNative(t, 'page', {'id': 7, 'value': {'url': 'https://site.test/', 'finished': true}});
@@ -234,7 +236,7 @@ void main() {
   testWidgets('sign-in pages explain themselves and never hurry the user', (t) async {
     final context = await start(t);
     answer = (c) => c.method == 'eval' ? 'false' : null;
-    webLogin(context, name: 'Example', start: Uri.parse('https://example.com/login'), hosts: ['example.com'], needed: ['sid']);
+    DeviceWebPages(() => context).signIn(name: 'Example', start: Uri.parse('https://example.com/login'), hosts: ['example.com'], needed: ['sid']);
     await t.pump();
     await t.pump(const Duration(minutes: 2));
     final notices = [for (final c in calls) if (c.method == 'notice') c.arguments as Map];
@@ -246,9 +248,9 @@ void main() {
     await start(t);
     var evals = 0;
     answer = (c) => c.method == 'eval' && ++evals == 3 ? jsonEncode('{"kid":"k"}') : null;
-    final got = await t.runAsync(() => browserRun(
+    final got = await t.runAsync(() => BrowserChecks(DeviceWebPages(() => null)).run(
           (url: Uri.parse('https://comix.to/'), html: '<p>', expression: 'window.key', timeout: const Duration(seconds: 5)),
-          cookie: 'cf_clearance=ok; theme=a=b',
+          'cf_clearance=ok; theme=a=b',
         ));
     expect(got, '{"kid":"k"}');
     final open = calls.firstWhere((c) => c.method == 'open').arguments as Map;
@@ -263,11 +265,12 @@ void main() {
 
   testWidgets('without the web engine, Hon says how to get it and offers pasting instead', (t) async {
     await start(t);
+    app.useWeb(DeviceWebPages(() => null));
     answer = (c) => c.method == 'available' ? 'This needs WebKitGTK' : null;
-    expect(webLoginAvailable, isTrue, reason: 'assumed until asked');
-    await t.runAsync(checkDesktopWeb);
-    expect(webLoginAvailable, isFalse);
-    expect(desktopWebMissing, 'This needs WebKitGTK');
+    expect(webPagesMissing, isNull, reason: 'assumed until asked');
+    await t.runAsync(DesktopWeb.look);
+    expect(webPagesMissing, isNotNull);
+    expect(DesktopWeb.missing, 'This needs WebKitGTK');
     expect(
         () => app.extensions.browserRun!((url: Uri.parse('https://comix.to/'), html: null, expression: '1', timeout: const Duration(seconds: 1)), ''),
         throwsA(isA<StateError>().having((e) => e.message, 'message', contains('This needs WebKitGTK'))));

@@ -20,6 +20,8 @@ import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/core/reader_session.dart';
+import 'package:hon/core/work.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/lists.dart';
@@ -114,6 +116,20 @@ class GatedPages extends FakeSource {
   }
 }
 
+/// A site that gives a chapter's pages as one list. The addresses to fetch are only noted.
+class ListedPages extends FakeSource {
+  ListedPages(super.port);
+  final asked = <int>[];
+  @override
+  Future<Uri> pageUrl(Gallery g, int i, {int attempt = 0, bool original = false}) {
+    asked.add(i);
+    return Completer<Uri>().future;
+  }
+
+  @override
+  Future<Uri?> listedPageUrl(Gallery g, int i) => super.pageUrl(g, i);
+}
+
 Future<App> fresh({bool persist = true}) async {
   settingsCategory.value = null;
   final d = await Directory.systemTemp.createTemp();
@@ -185,6 +201,16 @@ class FavSource extends Source {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// Holds its second page until the test lets it answer.
+class HeldFavSource extends FavSource {
+  final hold = Completer<void>();
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+    if (cursor == '2') await hold.future;
+    return super.favorites(cursor: cursor, query: query, folder: folder);
+  }
+}
+
 class ListSource extends Source {
   final Future<ResultPage> Function(String?) load;
   ListSource(this.load);
@@ -222,13 +248,29 @@ void main() {
 
     a.downloads.tasks.clear();
     var pages = 0;
-    expect(await a.downloads.syncFavorites(src, onProgress: (_, _) => pages++, cancelled: () => pages >= 2), (4, 0));
+    final stop = Stop();
+    expect(await a.downloads.syncFavorites(src, onProgress: (_, _) => ++pages == 2 ? stop.stop() : null, stop: stop), (4, 0));
     expect(a.downloads.tasks, isEmpty, reason: 'stopped while reading the list');
 
     a.settings.set('dl.listFirst', false);
     steps.clear();
     expect(await a.downloads.syncFavorites(src, onProgress: (s, q) => steps.add((s, q, a.downloads.tasks.length))), (6, 6));
     expect(steps, [(2, 2, 2), (4, 4, 4), (6, 6, 6)]);
+    await a.flush();
+  });
+
+  test('a page of favorites that comes in after the sync was stopped queues nothing', () async {
+    final a = await fresh();
+    a.downloads.paused = true;
+    a.settings.set('dl.listFirst', false);
+    final src = HeldFavSource(), stop = Stop();
+    final sync = a.downloads.syncFavorites(src, stop: stop);
+    await pumpEventQueue();
+    expect(a.downloads.tasks, hasLength(2), reason: 'the first page, while the second is on its way');
+    stop.stop();
+    src.hold.complete();
+    expect(await sync, (2, 2));
+    expect(a.downloads.tasks, hasLength(2));
     await a.flush();
   });
 
@@ -246,11 +288,13 @@ void main() {
   group('downloads', () {
     late HttpServer server;
     var hits = 0, covers = 0;
+    // Gallery "broken" always answers 500; "flaky" does for its first [flaky] requests.
+    var flaky = 0;
     // Set: series covers wait for it, then fail.
     Completer<void>? coverGate;
     setUp(() async {
       HttpOverrides.global = null;
-      hits = covers = 0;
+      hits = covers = flaky = 0;
       coverGate = null;
       server = await HttpServer.bind('127.0.0.1', 0);
       server.listen((r) async {
@@ -264,6 +308,11 @@ void main() {
           }
         }
         hits++;
+        if (r.uri.pathSegments.first case 'broken' || 'flaky' when r.uri.pathSegments.first == 'broken' || flaky-- > 0) {
+          r.response.statusCode = 500;
+          await r.response.close();
+          return;
+        }
         await Future.delayed(const Duration(milliseconds: 40));
         r.response.add([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]);
         await r.response.close();
@@ -293,6 +342,25 @@ void main() {
       expect(t.status, DlStatus.done, reason: t.error);
       expect(hits, 36);
       expect(a.library.byKey.keys, ['fake:1']);
+    });
+
+    // Every page that showed a download, and every chapter row, was built again for each page done.
+    test("pages done tell their task and the progress, not everyone watching downloads", () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      final g = Gallery(source: 'fake', id: '1', title: 'G', pages: 36), other = Gallery(source: 'fake', id: '2', title: 'H', pages: 1);
+      var whole = 0, own = 0, progress = 0, others = 0;
+      a.downloads.addListener(() => whole++);
+      a.downloads.part(g.key).addListener(() => own++);
+      a.downloads.part(other.key).addListener(() => others++);
+      a.downloads.progressPart.addListener(() => progress++);
+      a.downloads.add(g);
+      await settle(a);
+      expect(a.downloads.tasks.single.status, DlStatus.done);
+      expect(own, greaterThanOrEqualTo(3), reason: 'pages done come in for 36 pages at a time');
+      expect(progress, own);
+      expect(others, 0);
+      expect(whole, lessThanOrEqualTo(3), reason: 'queued, started, ended');
     });
 
     for (final fmt in ['folder', 'cbz']) {
@@ -662,6 +730,22 @@ void main() {
       expect(hits, 0);
     });
 
+    testWidgets('a chapter whose cached first page came from another page fetches it again', (t) async {
+      await t.runAsync(() async => app = await fresh(persist: false));
+      final src = ListedPages(server.port);
+      app.sources['fake'] = src;
+      app.settings.set('theme.animations', false);
+      final g = Gallery(source: 'fake', id: 'recheck', title: 'G', pages: 3);
+      await t.runAsync(() => app.images.get('${g.key}#0', (_) async => Uri.parse('http://127.0.0.1:${server.port}/recheck/2.png')));
+      await t.pumpWidget(MaterialApp(home: ReaderScreen(g)));
+      for (var i = 0; i < 30 && !src.asked.contains(0); i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump();
+      }
+      expect(src.asked, contains(0));
+      await t.pumpWidget(const SizedBox());
+    });
+
     test('an image nobody wants any more is not fetched, unless another caller still wants it', () async {
       final a = await fresh(persist: false);
       final gate = Completer<void>();
@@ -692,6 +776,55 @@ void main() {
       }
       expect(hits, 1, reason: 'the page is on its way');
       a.downloads.cancelUnfinished();
+      await Future.delayed(const Duration(milliseconds: 200));
+      final dir = Directory('${a.library.root()}/Slow');
+      expect(dir.listSync().where((f) => !f.path.endsWith('.incomplete')), isEmpty);
+    });
+
+    test('a page the server keeps failing costs one request per try, then fails its chapter', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.downloads.retryWait = (_) => Duration.zero;
+      a.settings.set('dl.retries', 3.0);
+      a.downloads.add(Gallery(source: 'fake', id: 'broken', title: 'Broken', pages: 1));
+      await settle(a);
+      expect(a.downloads.tasks.single.status, DlStatus.failed);
+      expect(a.downloads.tasks.single.error, contains('500'));
+      expect(hits, 4);
+    });
+
+    test('pausing while a page waits to try again ends the wait, and resuming tries it at once', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.downloads.retryWait = (_) => const Duration(hours: 1);
+      flaky = 1;
+      a.downloads.add(Gallery(source: 'fake', id: 'flaky', title: 'Flaky', pages: 1));
+      for (var i = 0; i < 200 && hits == 0; i++) {
+        await Future.delayed(const Duration(milliseconds: 5));
+      }
+      await Future.delayed(const Duration(milliseconds: 50));
+      final t = a.downloads.tasks.single;
+      a.downloads
+        ..pause(t)
+        ..resume(t);
+      await settle(a);
+      expect(t.status, DlStatus.done, reason: t.error);
+      expect(hits, 2);
+    });
+
+    test('a page that arrives after its paused download was removed is not written', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.settings.set('dl.folder', '{title}');
+      a.downloads.add(Gallery(source: 'fake', id: 'g', title: 'Slow', pages: 1));
+      for (var i = 0; i < 100 && hits == 0; i++) {
+        await Future.delayed(const Duration(milliseconds: 2));
+      }
+      expect(hits, 1, reason: 'the page is on its way');
+      final t = a.downloads.tasks.single;
+      a.downloads
+        ..pause(t)
+        ..remove(t);
       await Future.delayed(const Duration(milliseconds: 200));
       final dir = Directory('${a.library.root()}/Slow');
       expect(dir.listSync().where((f) => !f.path.endsWith('.incomplete')), isEmpty);

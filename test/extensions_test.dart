@@ -18,7 +18,9 @@ import 'package:hon/extensions/extensions.dart';
 import 'package:hon/extensions/protocol.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/extensions_screen.dart' show checkTimes;
-import 'package:hon/ui/web_login.dart';
+import 'package:hon/extensions/web_pages.dart';
+
+import 'fake_web_pages.dart';
 
 // A made-up site served from loopback, and an extension for it written to the protocol.
 
@@ -349,6 +351,15 @@ var extension = {
       await expectLater(s.pageUrl(g, 3), throwsA(isA<SourceException>()));
     });
 
+    test('a cached page is checked against the page list, never against a site asked page by page', () async {
+      final listed = await source(extensionCode(pagesAtOnce: true));
+      final g = Gallery(source: listed.id, id: '5', title: '');
+      expect((await listed.listedPageUrl(g, 2)).toString(), 'https://img.example.com/5/2.jpg');
+      expect(await listed.listedPageUrl(g, 3), isNull);
+      final oneByOne = await source();
+      expect(await oneByOne.listedPageUrl(Gallery(source: oneByOne.id, id: '5', title: ''), 1), isNull);
+    });
+
     test('scrambled pages: Hon undoes the XOR and puts the pieces back', () async {
       // A 4×2 page: left half red, right half blue. The site sends it with the halves swapped,
       // its bytes XORed with a key.
@@ -567,25 +578,20 @@ var extension = {
       m.setSettings(id, {'base': base});
       Extension ext() => (sources[id] as ExtensionSource).ext;
       final host = Uri.parse(base).host;
-      webLoginForTests = true;
-      hiddenRetryPause = Duration.zero;
-      addTearDown(() {
-        webLoginForTests = null;
-        fakeHiddenCheck = fakeBrowserCheck = null;
-        hiddenRetryPause = const Duration(seconds: 3);
-      });
       final seen = <String>[];
       BrowserCheckPass passed() => (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': host}], userAgent: 'Browser/1');
       var hiddenPasses = false, secondPasses = false, challenge = false;
-      fakeHiddenCheck = (url, _, sawChallenge) async {
-        seen.add('hidden');
-        if (challenge) sawChallenge();
-        return hiddenPasses || secondPasses && seen.where((s) => s == 'hidden').length == 2 ? passed() : null;
-      };
-      fakeBrowserCheck = (url, _) async {
-        seen.add('shown');
-        return passed();
-      };
+      final checks = _HiddenFaked(
+        FakeWebPages(checked: (url, _) async {
+          seen.add('shown');
+          return passed();
+        }),
+        (url, sawChallenge) async {
+          seen.add('hidden');
+          if (challenge) sawChallenge();
+          return hiddenPasses || secondPasses && seen.where((s) => s == 'hidden').length == 2 ? passed() : null;
+        },
+      );
       void forget() {
         for (final c in [...ext().cookies]) {
           if (c['name'] != 'cf_clearance') continue;
@@ -597,7 +603,7 @@ var extension = {
 
       var open = false;
       m.browserCheck = (name, url, cookies, {required show}) =>
-          passBrowserCheck(() => null, name, url, cookies, show: show, openWhenNeeded: open);
+          checks.pass(name, url, cookies, show: show, openWhenNeeded: open);
 
       expect(await ext().call('guarded'), contains('wants a person'));
       expect(seen, ['hidden', 'hidden'], reason: 'nothing on screen by surprise; one more try out of sight first');
@@ -1294,4 +1300,14 @@ var theme = {
       expect(m.installed[id]!.dev, isNull);
     });
   });
+}
+
+/// [BrowserChecks.pass] with what the hidden page found decided by [look].
+class _HiddenFaked extends BrowserChecks {
+  final Future<BrowserCheckPass?> Function(Uri url, void Function() sawChallenge) look;
+  _HiddenFaked(super.pages, this.look) : super(retryPause: Duration.zero);
+
+  @override
+  Future<BrowserCheckPass?> hidden(Uri url, {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) =>
+      look(url, sawChallenge ?? () {});
 }

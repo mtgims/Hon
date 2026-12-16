@@ -5,10 +5,11 @@ import 'package:flutter/foundation.dart';
 
 import '../sources/source.dart';
 import 'chapter_filter.dart';
-import 'generation.dart';
+import 'change.dart';
 import 'library.dart';
 import 'models.dart';
 import 'store.dart';
+import 'work.dart';
 import 'l10n.dart';
 
 /// Site favorites a category pulls in, once or on every start ([keep]).
@@ -45,9 +46,6 @@ class ShelfCategory {
 
   /// Check its series for new chapters, and download them with [autoDownload].
   bool check, autoDownload;
-
-  /// Moves when [Shelf.changed] is told this category's own settings changed.
-  int version = 0;
 
   ShelfCategory(this.id, String name,
       {this.sort = 'added', this.display = '', Map<String, Object?>? filter, List<ShelfImport>? imports, this.check = true, this.autoDownload = false})
@@ -137,7 +135,8 @@ class LibraryTitle {
 }
 
 /// The user's own list of titles (`library.json`), separate from site accounts and downloads.
-class Shelf extends ChangeNotifier with Generation {
+/// Its parts are category ids (their own settings), [categorySettings] and [checkProgress].
+class Shelf extends ChangeNotifier with Store {
   static const version = 1;
 
   final JsonFile? file;
@@ -181,9 +180,17 @@ class Shelf extends ChangeNotifier with Generation {
 
   /// Progress of a running check, apart from the shelf: every card listens to the shelf, and
   /// a check of a big library moves on hundreds of times.
-  final checkProgress = ValueNotifier<({int done, int total})?>(null);
-  ({int done, int total})? get checking => checkProgress.value;
-  bool _stop = false;
+  Part get checkProgress => part(_checkPart);
+  ({int done, int total})? get checking => _checking;
+  ({int done, int total})? _checking;
+  static const _checkPart = 'check';
+
+  set _progress(({int done, int total})? p) {
+    if (p == _checking) return;
+    _checking = p;
+    changed(const [_checkPart], quiet: true);
+  }
+  Stop? _check;
 
   Future<void> load() async {
     if (await file?.readAs(_parse) case (final j, final e)) {
@@ -419,28 +426,26 @@ class Shelf extends ChangeNotifier with Generation {
     }
     final total = bySource.values.fold(0, (a, l) => a + l.length);
     var done = 0, found = 0;
-    _stop = false;
+    final stop = _check = Stop();
     checkStarted = DateTime.now();
-    checkProgress.value = (done: 0, total: total);
+    _progress = (done: 0, total: total);
     Future<void> run(Source s, List<ShelfEntry> l) async {
-      final quiet = await _unchanged(s, l);
-      if (_stop) return;
+      final quiet = await stop.step(_unchanged(s, l, stop));
       if (quiet.ids.isNotEmpty) {
         for (final e in l) {
           if (quiet.ids.contains(e.key)) e.checked = quiet.at;
         }
         done += quiet.ids.length;
-        checkProgress.value = (done: done, total: total);
+        _progress = (done: done, total: total);
         file?.schedule(_encoded);
       }
       for (final e in l) {
-        if (_stop) return;
         if (quiet.ids.contains(e.key)) continue;
         final asked = DateTime.now().millisecondsSinceEpoch;
         try {
-          final d = await s.latest(e.gallery);
-          // Removed from the library or stopped while the site answered.
-          if (!_stop && identical(entries[e.key], e)) {
+          final d = await stop.step(s.latest(e.gallery));
+          // Removed from the library while the site answered.
+          if (identical(entries[e.key], e)) {
             final before = updates.length;
             final changed = _absorb(e, d);
             e.checked = asked;
@@ -448,34 +453,31 @@ class Shelf extends ChangeNotifier with Generation {
             changed ? _save() : file?.schedule(_encoded);
             found += updates.length - before;
           }
+        } on Stopped {
+          rethrow;
         } on Exception {
           // Leave it; the next check tries again.
         }
         done++;
-        checkProgress.value = (done: done, total: total);
+        _progress = (done: done, total: total);
       }
     }
 
+    final pool = Pool(max(parallel, 1));
     try {
-      final queue = bySource.entries.toList();
-      Future<void> worker() async {
-        while (queue.isNotEmpty) {
-          final MapEntry(:key, :value) = queue.removeAt(0);
-          await run(key, value);
-        }
-      }
-
-      final workers = min(max(parallel, 1), queue.length);
-      await Future.wait([for (var i = 0; i < workers; i++) worker()]);
+      await Future.wait([for (final MapEntry(:key, :value) in bySource.entries) pool.run(() => run(key, value), stop: stop)]);
+    } on Stopped {
+      // stopCheck: the sources still answering were waited for.
     } finally {
-      if (!_stop) lastCheck = DateTime.now();
-      checkProgress.value = null;
+      if (!stop.stopped) lastCheck = DateTime.now();
+      _check = null;
+      _progress = null;
       _save();
     }
     return found;
   }
 
-  void stopCheck() => _stop = true;
+  void stopCheck() => _check?.stop();
 
   /// Most a check reads of a site's list of updated titles before it asks title by title.
   static const updatePages = 10;
@@ -483,11 +485,11 @@ class Shelf extends ChangeNotifier with Generation {
 
   /// Entries of [l] (by key) its source says haven't changed since they were last checked, from
   /// its list of updated titles, and when that list was read. Empty when it can't tell.
-  Future<({Set<String> ids, int at})> _unchanged(Source s, List<ShelfEntry> l) async {
+  Future<({Set<String> ids, int at})> _unchanged(Source s, List<ShelfEntry> l, Stop stop) async {
     final at = DateTime.now().millisecondsSinceEpoch;
     const none = <String>{};
     final times = [for (final e in l) ?e.checked];
-    if (times.isEmpty || !await s.listsUpdates) return (ids: none, at: at);
+    if (times.isEmpty || !await stop.step(s.listsUpdates)) return (ids: none, at: at);
     final since = DateTime.fromMillisecondsSinceEpoch(times.reduce(min));
     // Sites often date updates by the day only.
     const slack = Duration(days: 1);
@@ -500,8 +502,7 @@ class Shelf extends ChangeNotifier with Generation {
     String? cursor;
     try {
       for (var page = 0; page < updatePages; page++) {
-        final r = await s.updated(since, cursor: cursor);
-        if (_stop) return (ids: none, at: at);
+        final r = await stop.step(s.updated(since, cursor: cursor));
         var dated = false;
         for (final u in r.items) {
           listed.add('${s.id}:${u.id}');
@@ -518,6 +519,8 @@ class Shelf extends ChangeNotifier with Generation {
           break;
         }
       }
+    } on Stopped {
+      rethrow;
     } on Exception {
       return (ids: none, at: at);
     }
@@ -612,31 +615,32 @@ class Shelf extends ChangeNotifier with Generation {
   /// Saves sort, display and filter after they were changed in place.
   /// For a category's own settings (sort, filter, layout, checks, imports). Tells [categorySettings]
   /// only: nothing worked out from the titles, nor the other categories' rows, changes.
-  void changed(ShelfCategory c) {
-    c.version++;
+  void categoryChanged(ShelfCategory c) {
     file?.schedule(_encoded);
-    categorySettings.notify();
+    changed([c.id, _settingsPart], quiet: true);
   }
 
-  final categorySettings = _Notice();
+  /// Any category's own settings.
+  Part get categorySettings => part(_settingsPart);
+  static const _settingsPart = 'categorySettings';
 
   @override
   void dispose() {
-    categorySettings.dispose();
+    _check?.stop();
     super.dispose();
   }
 
   /// Adds [s]'s favorites (one [folder], or all) to category [into], page by page. Titles already
   /// in the library join the category; nothing is removed. With [untilKnown] it stops at the first
-  /// page with nothing new (favorites are newest first). Stops on [cancelled] or if the category
-  /// is deleted meanwhile.
+  /// page with nothing new (favorites are newest first). Stops on [stop] or if the category is
+  /// deleted meanwhile, keeping what was added.
   Future<({int seen, int added})> importFavorites(Source s, String into,
-      {String folder = '', bool untilKnown = false, bool Function()? cancelled, void Function(int seen, int added)? onProgress}) async {
+      {String folder = '', bool untilKnown = false, Stop? stop, void Function(int seen, int added)? onProgress}) async {
     var seen = 0, added = 0;
     String? cursor;
     do {
       final r = await s.favorites(cursor: cursor, folder: folder);
-      if ((cancelled?.call() ?? false) || category(into) == null) break;
+      if ((stop?.stopped ?? false) || category(into) == null) break;
       var fresh = 0;
       final now = DateTime.now();
       for (final g in r.items) {
@@ -667,10 +671,19 @@ class Shelf extends ChangeNotifier with Generation {
       for (final i in [...c.imports.where((i) => i.keep)]) {
         final s = sources[i.source];
         if (s == null || !s.signedIn || !s.hasFavorites) continue;
+        // Ends when the user stops pulling it.
+        final stop = Stop();
+        void dropped() {
+          if (!c.imports.contains(i) || !i.keep) stop.stop();
+        }
+
+        categorySettings.addListener(dropped);
         try {
-          await importFavorites(s, c.id, folder: i.folder, untilKnown: true, cancelled: () => !c.imports.contains(i) || !i.keep);
+          await importFavorites(s, c.id, folder: i.folder, untilKnown: true, stop: stop);
         } on Exception {
           // Offline or signed out: try next start.
+        } finally {
+          categorySettings.removeListener(dropped);
         }
       }
     }
@@ -721,6 +734,3 @@ int? unreadIn(LibraryTitle t, {required bool Function(String chapter, int pages)
   return pickChapters(listed, filter, (c) => c, isRead: read, isSaved: (c) => saved.contains(c.id)).where((c) => !read(c)).length;
 }
 
-class _Notice extends ChangeNotifier {
-  void notify() => notifyListeners();
-}

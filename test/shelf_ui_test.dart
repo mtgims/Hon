@@ -288,7 +288,7 @@ void main() {
     await start(t, layout: 'desktop', size: const Size(1400, 860));
     app.sources['favs'] = FavSource();
     final c = app.shelf.addCategory('Favs favorites')..imports.add(ShelfImport('favs', keep: true));
-    app.shelf.changed(c);
+    app.shelf.categoryChanged(c);
     await t.pumpWidget(const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: LibraryPage()))));
     await t.pumpAndSettle();
     expect(find.text('Favs → Favs favorites'), findsOneWidget);

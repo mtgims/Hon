@@ -22,7 +22,7 @@ void main() {
     );
   }, timeout: const Timeout(Duration(minutes: 5)));
 
-  // Apple's ImageIO decoded some sites' AVIF pages wrong, so iOS uses ours too. Needs Xcode.
+  // iOS before 16 has no AVIF decoder, so iOS uses ours too. Needs Xcode.
   test('builds the decoder for iOS', () async {
     await testCodeBuildHook(
       mainMethod: hook.main,

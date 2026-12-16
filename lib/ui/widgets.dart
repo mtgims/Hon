@@ -1,9 +1,12 @@
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:avif/avif.dart' show avifBuilt;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/change.dart';
 import '../core/images.dart';
 import '../core/library.dart';
 import '../core/l10n.dart';
@@ -48,6 +51,54 @@ mixin RebuildWhenShown<T extends StatefulWidget> on State<T> {
   }
 }
 
+/// Rebuilds when one of [on] changes (parts of stores, or any other listenable), and while it
+/// isn't shown (under the reader) waits until it is. In debug builds it checks that [builder]
+/// reads nothing from a store that [on] doesn't cover.
+class Watch extends StatefulWidget {
+  const Watch({super.key, required this.on, required this.builder, this.child});
+  final List<Listenable> on;
+  final Widget Function(BuildContext context, Widget? child) builder;
+  final Widget? child;
+
+  @override
+  State<Watch> createState() => _WatchState();
+}
+
+class _WatchState extends State<Watch> with RebuildWhenShown {
+  late Listenable _on;
+
+  void _changed() => whenShown(() {});
+
+  @override
+  void initState() {
+    super.initState();
+    _on = Listenable.merge(widget.on)..addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(Watch old) {
+    super.didUpdateWidget(old);
+    if (listEquals(old.on, widget.on)) return;
+    _on.removeListener(_changed);
+    _on = Listenable.merge(widget.on)..addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    _on.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!kDebugMode) return widget.builder(context, widget.child);
+    final (w, seen) = Reads.of(() => widget.builder(context, widget.child));
+    final left = Reads.missing(seen, widget.on);
+    assert(left.isEmpty, 'Watch reads $left but listens only to ${widget.on}');
+    return w;
+  }
+}
+
 String timeAgo(DateTime t) {
   final d = DateTime.now().difference(t);
   if (d.inMinutes < 1) return tr('just now');
@@ -64,7 +115,10 @@ class AppImage extends ImageProvider<AppImage> {
 
   /// False once whoever asked doesn't need it any more: what isn't fetched yet isn't.
   final bool Function()? wanted;
-  const AppImage(this.key, this.url, {this.fix, this.wanted});
+
+  /// Where the picture comes from now, to tell whether the cached file is still it.
+  final Future<Uri?> Function()? check;
+  const AppImage(this.key, this.url, {this.fix, this.wanted, this.check});
 
   factory AppImage.url(String u) => AppImage(u, (_) async => Uri.parse(u));
 
@@ -77,7 +131,7 @@ class AppImage extends ImageProvider<AppImage> {
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     try {
-      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, wanted: wanted)));
+      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, wanted: wanted, check: check)));
     } catch (_) {
       // Don't keep failures in memory, so retry works.
       Future.microtask(() => PaintingBinding.instance.imageCache.evict(this));
@@ -381,4 +435,25 @@ Future<int?> pickColor(BuildContext context, int initial) {
       );
     }),
   );
+}
+
+/// A page file read into memory, for AVIF where Flutter can't open it by path.
+@immutable
+class AvifFileImage extends ImageProvider<AvifFileImage> {
+  final String path;
+  const AvifFileImage(this.path);
+
+  static bool wanted(File f) => avifBuilt && f.path.toLowerCase().endsWith('.avif');
+
+  @override
+  Future<AvifFileImage> obtainKey(ImageConfiguration c) => SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(AvifFileImage key, ImageDecoderCallback decode) => MultiFrameImageStreamCompleter(
+      codec: File(path).readAsBytes().then(imageBuffer).then(decode), scale: 1, debugLabel: path);
+
+  @override
+  bool operator ==(Object other) => other is AvifFileImage && other.path == path;
+  @override
+  int get hashCode => path.hashCode;
 }

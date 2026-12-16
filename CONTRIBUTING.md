@@ -37,8 +37,16 @@ Changes that go against these aren't accepted.
   and `packages/qjs` if you changed them. A fix comes with a test that fails without it.
   Tests make no live network calls, and a flaky test gets fixed at its cause, never by
   loosening a timing or threshold.
-- Code in `lib/core`, `lib/extensions` and `lib/sources` never imports `lib/ui`, and the
-  packages never import the app (they stay plain Dart, without Flutter).
+- A test's expected value comes from somewhere other than the code it tests (a literal, a
+  worked example, a site's real answer), never recomputed the way the code does. A fake
+  transport, source, clock or keyring answers only as the real one can: take its answers,
+  errors and timing from a recording, the dependency's docs or the real code.
+- Code in `lib/core`, `lib/extensions` and `lib/sources` never imports `lib/ui`,
+  `lib/platform` (native code: web views, Cronet, URLSession, channels) or the global `app`,
+  and the packages never import the app (they stay plain Dart, without Flutter).
+  `test/architecture_test.dart` checks these. Screens don't do background work themselves:
+  searches, series pages and the like live in `lib/core`, and limit, stop and share their work
+  with `lib/core/work.dart` (`Pool`, `Stop`, `Shared`).
 - A new dependency needs a reason and a licence compatible with GPL-3.0.
 - A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
   use the app (the comment at the top of that file explains the sections and versions).

@@ -8,7 +8,6 @@ import '../core/library.dart';
 import '../core/models.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
-import '../sources/source.dart';
 import 'chapter_filter_sheet.dart';
 import 'desktop.dart';
 import 'detail_screen.dart';
@@ -17,110 +16,6 @@ import 'gallery_card.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
 import 'widgets.dart';
-
-/// Saved, or from its source.
-class ChapterEntry {
-  final Chapter chapter;
-  final Gallery gallery; // series fields, the chapter's pages
-  final LibraryItem? item; // saved copy
-  const ChapterEntry(this.chapter, this.gallery, this.item);
-
-  bool get readable => item != null || app.sources.containsKey(gallery.source);
-}
-
-/// Series seen this session, so the reader knows what comes next.
-final _seen = <String, Gallery>{};
-
-void rememberSeries(Gallery series) {
-  if (series.isSeries && series.chapters.isNotEmpty) _seen[series.seriesKey] = series;
-  app.shelf.refresh(series);
-}
-
-/// The series item itself, or the one holding that chapter.
-LibraryItem? savedSeries(String key) {
-  final it = app.library.byKey[key];
-  if (it != null && it.isSeries) return it;
-  return app.library.seriesHolding(key);
-}
-
-// Per series and per list, not only the last one: the library behind a series page asks about
-// every title on screen, so a single slot was always someone else's when the page opened.
-final _chapters = Expando<({List<Chapter> chapters, int count, Library library, int generation, List<ChapterEntry> list})>();
-
-/// Reading order: what the source lists (or listed when saved), then saved ones it doesn't list.
-/// Cached until the series or library changes: a series page asks several times per frame, and
-/// long series have thousands.
-List<ChapterEntry> chaptersOf(Gallery series) {
-  final last = _chapters[series], lib = app.library;
-  if (last != null &&
-      identical(last.chapters, series.chapters) &&
-      last.count == series.chapters.length &&
-      identical(last.library, lib) &&
-      last.generation == lib.generation) {
-    return last.list;
-  }
-  final list = Telemetry.time('chapters.all', () => List<ChapterEntry>.unmodifiable(_chaptersOf(series)), () => {'n': series.chapters.length});
-  _chapters[series] = (chapters: series.chapters, count: series.chapters.length, library: lib, generation: lib.generation, list: list);
-  return list;
-}
-
-final _shown = Expando<({int settings, Object? read, List<ChapterEntry> list})>();
-
-/// How often a series' shown chapters and its reading progress were worked out.
-@visibleForTesting
-int shownWorkedOut = 0, progressWorkedOut = 0;
-
-/// [chaptersOf] through the chapter filter. The page, downloads and reading all use this.
-List<ChapterEntry> shownChapters(Gallery series) {
-  final all = chaptersOf(series), s = app.settings, f = s.chapterFilterFor(series.key), last = _shown[all];
-  // Only the read filter looks at the reading, and only at this series'.
-  final read = f.read == 'all' ? null : app.history.versionOf(series.seriesKey);
-  if (last != null && last.settings == s.generation && last.read == read) return last.list;
-  shownWorkedOut++;
-  final list = Telemetry.time('chapters.shown', () => pickChapters(all, f, (e) => e.chapter, isRead: finished, isSaved: (e) => e.item != null), () => {'n': all.length});
-  final shown = identical(list, all) ? all : List<ChapterEntry>.unmodifiable(list);
-  _shown[all] = (settings: s.generation, read: read, list: shown);
-  return shown;
-}
-
-List<ChapterEntry> _chaptersOf(Gallery series) {
-  final saved = savedSeries(series.key);
-  final known = series.chapters.isNotEmpty ? series.chapters : saved?.gallery.chapters ?? const <Chapter>[];
-  final out = <ChapterEntry>[];
-  final seen = <String>{};
-  for (final c in known) {
-    final g = series.chapterOf(c);
-    if (seen.add(g.key)) out.add(ChapterEntry(c, app.library.byKey[g.key]?.gallery ?? g, app.library.byKey[g.key]));
-  }
-  if (out.every((e) => e.chapter.number != null)) {
-    final order = {for (final (i, e) in out.indexed) e.gallery.key: i};
-    out.sort((a, b) {
-      final n = a.chapter.number!.compareTo(b.chapter.number!);
-      return n != 0 ? n : order[a.gallery.key]!.compareTo(order[b.gallery.key]!);
-    });
-  }
-  // Saved chapters the source doesn't list (added by hand) go last.
-  for (final it in saved?.chapters ?? const <LibraryItem>[]) {
-    if (!seen.add(it.gallery.key)) continue;
-    final g = it.gallery;
-    out.add(ChapterEntry(
-        g.chapter.isEmpty ? Chapter(id: it.path, title: g.title, pages: g.pages) : g.asChapter, g, it));
-  }
-  return out;
-}
-
-final _gaps = Expando<({int settings, List<(int, int)> gaps})>();
-
-/// Numbers missing from what the source lists, after the language and group filter (a chapter
-/// not in your language is missing for you) but not read or saved, which hide on purpose.
-List<(int, int)> chapterGapsOf(Gallery series) {
-  final all = chaptersOf(series), s = app.settings, last = _gaps[all];
-  if (last != null && last.settings == s.generation) return last.gaps;
-  final f = s.chapterFilterFor(series.key).copyWith(read: 'all', saved: 'all');
-  final gaps = chapterGaps(pickChapters(all, f, (e) => e.chapter, isRead: (_) => false, isSaved: (_) => false).map((e) => e.chapter.number));
-  _gaps[all] = (settings: s.generation, gaps: gaps);
-  return gaps;
-}
 
 final _gapRows = Expando<({List<(int, int)> gaps, List<(int, List<(int, int)>)> at})>();
 
@@ -147,68 +42,14 @@ String _missingLabel(List<(int, int)> gaps) {
   return '${n == 1 ? 'Missing chapter' : tr('Missing chapters')} ${gapsLabel(gaps)}';
 }
 
-/// Neither saved nor queued: what downloading the series again would fetch.
-int missingChapters(Gallery series) {
-  final list = shownChapters(series), dl = app.downloads, last = _missing[list];
-  if (last != null && identical(last.downloads, dl) && last.generation == dl.generation) return last.n;
-  final busy = {
-    for (final t in dl.tasks)
-      if (t.status != DlStatus.failed && t.status != DlStatus.done) t.gallery.key,
-  };
-  final n = list.where((e) => e.item == null && !busy.contains(e.gallery.key)).length;
-  _missing[list] = (downloads: dl, generation: dl.generation, n: n);
-  return n;
-}
-
-final _missing = Expando<({Downloads downloads, int generation, int n})>();
-
-/// [continueAt] for the whole series, and whether anything was opened. Cached until chapters,
-/// history or sources change, since the series page asks on every rebuild.
-({({ChapterEntry entry, int page})? at, bool started}) seriesProgress(Gallery series) {
-  final list = shownChapters(series), h = app.history, read = h.versionOf(series.seriesKey), src = app.sources[series.source], last = _progress[list];
-  if (last != null && identical(last.history, h) && last.read == read && identical(last.source, src)) {
-    return last.progress;
-  }
-  progressWorkedOut++;
-  final progress = Telemetry.time('chapters.progress', () => (at: continueAt(list), started: list.any((e) => h.entries.containsKey(e.gallery.key))), () => {'n': list.length});
-  _progress[list] = (history: h, read: read, source: src, progress: progress);
-  return progress;
-}
-
-final _progress = Expando<({History history, Object read, Object? source, ({({ChapterEntry entry, int page})? at, bool started}) progress})>();
-
-bool _notQueued(ChapterEntry e) {
-  final t = app.downloads.taskFor(e.gallery);
-  return t == null || t.status == DlStatus.failed || t.status == DlStatus.done;
-}
-
-/// Read to the last page, or marked read.
-bool finished(ChapterEntry e) => app.history.finished(e.gallery);
-
-/// The chapter read last, or once that's finished the next unfinished one, else the first
-/// unfinished one. Null when nothing can be opened.
-({ChapterEntry entry, int page})? continueAt(List<ChapterEntry> list) {
-  final readable = [for (final e in list) if (e.readable) e];
-  if (readable.isEmpty) return null;
-  ChapterEntry? last;
-  for (final e in readable) {
-    final h = app.history.entries[e.gallery.key];
-    if (h != null && !h.marked && (last == null || h.at.isAfter(app.history.entries[last.gallery.key]!.at))) last = e;
-  }
-  if (last != null && !finished(last)) return (entry: last, page: app.history.entries[last.gallery.key]!.page);
-  final from = last == null ? 0 : readable.indexOf(last) + 1;
-  final next = readable.skip(from).where((e) => !finished(e)).firstOrNull ?? readable.where((e) => !finished(e)).firstOrNull;
-  return (entry: next ?? last ?? readable.first, page: 0);
-}
-
 /// For the selection bar.
 List<Widget> chapterActions(BuildContext context, Gallery series, Selection sel) {
-  final picked = [for (final e in chaptersOf(series)) if (sel.keys.contains(e.gallery.key)) e];
+  final picked = [for (final e in app.chapters.of(series)) if (sel.keys.contains(e.gallery.key)) e];
   final src = app.sources[series.source];
   final saved = [for (final e in picked) if (e.item != null) e.item!];
   final missing = [
     for (final e in picked)
-      if (e.item == null && src != null && _notQueued(e)) e.gallery,
+      if (e.item == null && src != null && app.chapters.notQueued(e)) e.gallery,
   ];
   return [
     BarAction(Icons.done_all, tr('Mark as read'), () => markChapters(context, picked, read: true, sel: sel)),
@@ -276,58 +117,34 @@ Future<void> continueSeries(BuildContext context, Gallery series) {
 Future<Widget> seriesReader(Gallery series) async {
   var s = series;
   final src = app.sources[s.source];
-  if (s.chapters.isEmpty && savedSeries(s.key) == null && src != null) {
-    s = await fetchSeries(src, s);
+  if (s.chapters.isEmpty && app.chapters.savedSeries(s.key) == null && src != null) {
+    s = await app.series.get(src, s);
   }
-  final at = seriesProgress(s).at;
+  final at = app.chapters.progress(s).at;
   if (at == null) throw ReaderProblem(tr('No chapter to read'));
   return chapterReader(s, at.entry, page: at.page);
 }
 
-final _fetching = <String, Future<Gallery>>{};
-
-/// A series' page from its site, remembered. Asked while the same is on its way (the series page
-/// and its Read button), both get the one answer.
-Future<Gallery> fetchSeries(Source src, Gallery g, {void Function(Gallery first)? onPart}) {
-  if (onPart != null) (_parts[g.key] ??= []).add(onPart);
-  return _fetching[g.key] ??= () async {
-    try {
-      final d = await src.detailInParts(g, (first) {
-        for (final f in [...?_parts[g.key]]) {
-          f(first);
-        }
-      });
-      rememberSeries(d);
-      return d;
-    } finally {
-      _fetching.remove(g.key);
-      _parts.remove(g.key);
-    }
-  }();
-}
-
-final _parts = <String, List<void Function(Gallery)>>{};
 
 typedef ChapterLink = ({String label, Future<void> Function(BuildContext) open});
 
 /// For the reader's last page.
 Future<ChapterLink?> nextChapter(Gallery chapter) async {
-  final saved = savedSeries(chapter.key);
-  Gallery? series = _seen[chapter.seriesKey] ?? saved?.gallery;
+  final saved = app.chapters.savedSeries(chapter.key);
+  Gallery? series = app.series.known(chapter.seriesKey) ?? saved?.gallery;
   final src = app.sources[chapter.source];
   if (chapter.chapter.isNotEmpty && src != null && (series == null || series.chapters.isEmpty)) {
     try {
-      series = await src.detail(chapter.series);
-      rememberSeries(series);
+      series = await app.series.get(src, chapter.series);
     } on Exception {
       // Offline: only saved chapters.
     }
   }
   if (series == null) return null;
   // Position among all chapters: the current one may be filtered out by now.
-  final list = chaptersOf(series), shown = {for (final e in shownChapters(series)) e.gallery.key};
+  final list = app.chapters.of(series), shown = {for (final e in app.chapters.shown(series)) e.gallery.key};
   final i = list.indexWhere((e) => e.gallery.key == chapter.key);
-  final next = i < 0 ? null : list.skip(i + 1).where((e) => e.readable && shown.contains(e.gallery.key)).firstOrNull;
+  final next = i < 0 ? null : list.skip(i + 1).where((e) => app.chapters.readable(e) && shown.contains(e.gallery.key)).firstOrNull;
   if (next == null) return null;
   final s = series;
   return (label: next.chapter.label, open: (BuildContext c) => openChapter(c, s, next, page: 0, replace: true));
@@ -337,9 +154,9 @@ List<ChapterEntry>? _ordered, _orderedFrom;
 List<String>? _orderKeys;
 bool? _newest;
 
-/// [chaptersOf] in display order plus the keys selection uses, reused while valid.
+/// [ChapterLists.of] in display order plus the keys selection uses, reused while valid.
 List<ChapterEntry> _inOrder(Gallery series) {
-  final list = shownChapters(series), newest = app.settings.s('detail.chapterOrder') == 'newest';
+  final list = app.chapters.shown(series), newest = app.settings.s('detail.chapterOrder') == 'newest';
   if (!identical(list, _orderedFrom) || newest != _newest) {
     _orderedFrom = list;
     _newest = newest;
@@ -363,12 +180,12 @@ class ChapterList extends StatelessWidget {
       );
 
   Widget _build(BuildContext context) {
-          final list = _inOrder(series), total = chaptersOf(series).length;
+          final list = _inOrder(series), total = app.chapters.of(series).length;
           final f = app.settings.chapterFilterFor(series.key);
           // One copy of each chapter is on by default: it only counts once it hides some.
           final filtering = f.copyWith(onePerNumber: false).active || list.length < total;
           final p = Palette(context), text = Theme.of(context).textTheme, sel = selection;
-          final gaps = total > 0 && app.settings.b('chapters.gaps') ? chapterGapsOf(series) : const <(int, int)>[];
+          final gaps = total > 0 && app.settings.b('chapters.gaps') ? app.chapters.gaps(series) : const <(int, int)>[];
           if (sel != null && !identical(sel.order, _orderKeys)) sel.order = _orderKeys!;
           final between = _gapsBetween(list, gaps);
           final rows = list.isEmpty ? 1 : list.length + between.length;
@@ -466,7 +283,7 @@ class _ChapterRow extends StatelessWidget {
     final sel = this.sel, k = HardwareKeyboard.instance;
     if (sel != null && k.isShiftPressed) return sel.extendTo(e.gallery.key);
     if (sel != null && (sel.active || k.isControlPressed || k.isMetaPressed)) return sel.toggle(e.gallery.key);
-    if (e.readable) openChapter(context, series, e, page: done ? 0 : page);
+    if (app.chapters.readable(e)) openChapter(context, series, e, page: done ? 0 : page);
   }
 
   void _longPress(BuildContext context, {required bool done}) {
@@ -484,7 +301,7 @@ class _ChapterRow extends StatelessWidget {
         : app.settings.s('detail.chapterOrder') == 'newest' ? shown.sublist(i + 1) : shown.sublist(0, i);
     showActions(context, at: at, [
       MenuAct.header(e.chapter.label),
-      if (e.readable) MenuAct(tr('Read'), () => openChapter(context, series, e, page: 0), icon: Icons.menu_book, quick: true),
+      if (app.chapters.readable(e)) MenuAct(tr('Read'), () => openChapter(context, series, e, page: 0), icon: Icons.menu_book, quick: true),
       if (sel != null) MenuAct(tr('Select'), () => sel!.toggle(e.gallery.key), icon: Icons.check_circle_outline, quick: true),
       done
           ? MenuAct(tr('Mark as unread'), () => markChapters(context, [e], read: false), icon: Icons.remove_done)
@@ -496,12 +313,12 @@ class _ChapterRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: app.downloads,
+        listenable: Listenable.merge([app.downloads, app.downloads.part(e.gallery.key)]),
         builder: (context, _) {
           final src = app.sources[series.source];
           final p = Palette(context), text = Theme.of(context).textTheme;
           final h = app.history.entries[e.gallery.key];
-          final done = finished(e);
+          final done = app.chapters.finished(e);
           final pages = e.gallery.pages > 0 ? e.gallery.pages : e.chapter.pages;
           final task = app.downloads.taskFor(e.gallery);
           final busy = task != null && task.status != DlStatus.failed && task.status != DlStatus.done;
@@ -549,7 +366,7 @@ class _ChapterRow extends StatelessWidget {
             trailing = const SizedBox(width: 48);
           }
           return InkWell(
-            onTap: e.readable || sel != null ? () => _tap(context, done: done, page: h?.page) : null,
+            onTap: app.chapters.readable(e) || sel != null ? () => _tap(context, done: done, page: h?.page) : null,
             onLongPress: () => _longPress(context, done: done),
             onSecondaryTapUp: (d) => _menu(context, d.globalPosition, done: done),
             child: Ink(
@@ -563,7 +380,7 @@ class _ChapterRow extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: text.bodyLarge?.copyWith(
-                            color: done || !e.readable ? p.muted : null, fontWeight: h != null && !done ? FontWeight.w600 : null)),
+                            color: done || !app.chapters.readable(e) ? p.muted : null, fontWeight: h != null && !done ? FontWeight.w600 : null)),
                     if (facts.isNotEmpty)
                       Text(facts.join('  ·  '), style: text.bodySmall?.copyWith(color: p.muted)),
                   ]),

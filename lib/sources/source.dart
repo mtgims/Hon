@@ -167,6 +167,10 @@ abstract class Source {
   /// 0-based. [attempt] > 0 asks for another server.
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false});
 
+  /// The page's address when the source gives a chapter's pages as one list, so asking costs no
+  /// more than one call per chapter; null when it would be one request per page.
+  Future<Uri?> listedPageUrl(Gallery g, int index) async => null;
+
   /// Some sites scramble their pages; this undoes it.
   Future<Uint8List> fixPage(Uri url, Uint8List bytes) async => bytes;
   /// [folder] is empty when the user didn't pick one.

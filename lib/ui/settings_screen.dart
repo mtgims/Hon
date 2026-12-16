@@ -134,7 +134,10 @@ class OptTile extends StatelessWidget {
   const OptTile(this.o, {super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      Watch(on: [for (final k in [o.key, 'net.drawn', 'ui.layout', 'ui.style']) app.settings.part(k)], builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     final s = app.settings, desk = isDesktop(context);
     if (!desk) return _touch(context);
     final reset = s.isDefault(o.key)
@@ -776,7 +779,7 @@ class LibraryPage extends StatelessWidget {
                           icon: const Icon(Icons.close, size: 18),
                           onPressed: () {
                             c.imports.remove(i);
-                            app.shelf.changed(c);
+                            app.shelf.categoryChanged(c);
                           }),
                     ),
                 for (final s in app.sources.values.where((s) => s.hasFavorites && s.canEditFavorites))
@@ -821,11 +824,11 @@ class CategoryEditor extends StatelessWidget {
           Widget options(ShelfCategory c) => MenuButton(moreIcon(context), tr('Options for “{name}”', {'name': c.name}), () => [
                 MenuAct(tr('Check for new chapters'), () {
                   c.check = !c.check;
-                  app.shelf.changed(c);
+                  app.shelf.categoryChanged(c);
                 }, icon: Icons.new_releases_outlined, checked: c.check),
                 MenuAct(tr('Download new chapters'), () {
                   c.autoDownload = !c.autoDownload;
-                  app.shelf.changed(c);
+                  app.shelf.categoryChanged(c);
                 }, icon: Icons.download_outlined, checked: c.autoDownload),
                 if (c.id != Shelf.allId) ...[
                   const MenuAct.divider(),

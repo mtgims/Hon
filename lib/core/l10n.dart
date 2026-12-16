@@ -39,6 +39,10 @@ String plural(int n, String one, String other, [Map<String, Object?> args = cons
   return _fill(n == 1 ? forms.first : forms.last, {'n': n, ...args});
 }
 
+/// "a, b and c" in the user's language.
+String listed(List<String> names) =>
+    names.length == 1 ? names.single : tr('{list} and {last}', {'list': names.take(names.length - 1).join(', '), 'last': names.last});
+
 /// Marks [en] as text translated where it's shown (with [tr]), so the translation test finds it.
 String trKey(String en) => en;
 

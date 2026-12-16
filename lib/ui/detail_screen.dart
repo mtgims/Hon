@@ -94,7 +94,7 @@ class _DetailScreenState extends State<DetailScreen> {
     });
     try {
       // Shared with Read pressed meanwhile: the site is asked once.
-      final d = await fetchSeries(src!, g, onPart: (first) {
+      final d = await app.series.get(src!, g, onPart: (first) {
         if (mounted) setState(() => g = first);
       });
       if (!mounted) return;
@@ -123,7 +123,7 @@ class _DetailScreenState extends State<DetailScreen> {
   /// "Continue: Chapter 4" for a series, the page number otherwise.
   String _readLabel(int progress, {bool short = false}) {
     if (g.isSeries) {
-      final (:at, :started) = seriesProgress(g);
+      final (:at, :started) = app.chapters.progress(g);
       if (at == null) return tr('Read');
       return '${started ? tr('Continue') : tr('Read')}: ${at.entry.chapter.label}';
     }
@@ -133,11 +133,11 @@ class _DetailScreenState extends State<DetailScreen> {
 
   String get _downloadLabel {
     if (!g.isSeries) return tr('Download');
-    final n = missingChapters(g), all = n == chaptersOf(g).length;
+    final n = app.chapters.missing(g), all = n == app.chapters.of(g).length;
     return item == null && all ? tr('Download all chapters') : item == null ? plural(n, 'Download 1 chapter', 'Download {n} chapters') : plural(n, 'Download 1 new chapter', 'Download {n} new chapters');
   }
 
-  bool get _allThere => g.isSeries && missingChapters(g) == 0;
+  bool get _allThere => g.isSeries && app.chapters.missing(g) == 0;
 
   Future<void> _favorite() async {
     try {
@@ -163,7 +163,7 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   Widget _download() => ListenableBuilder(
-        listenable: Listenable.merge([app.downloads, app.library]),
+        listenable: Listenable.merge([app.downloads, app.downloads.part(g.key), app.library]),
         builder: (context, _) {
           if (item != null && !(g.isSeries && src != null && !_allThere)) {
             return OutlinedButton.icon(
@@ -241,7 +241,7 @@ class _DetailScreenState extends State<DetailScreen> {
     // Stacked: Read on its own row, the rest labelled below. Floating: over the list, so the
     // iOS style's glass blurs what passes under it.
     Widget bar({bool stacked = false, bool floating = false}) => ListenableBuilder(
-          listenable: Listenable.merge([app.downloads, app.library, app.shelf]),
+          listenable: Listenable.merge([app.downloads, app.downloads.part(g.key), app.library, app.shelf]),
           builder: (context, _) {
             final it = item, t = app.downloads.taskFor(g);
             final busy = t != null && t.status != DlStatus.failed && t.status != DlStatus.done;

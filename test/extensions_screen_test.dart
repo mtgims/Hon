@@ -11,10 +11,11 @@ import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/extension_look.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/shell.dart';
-import 'package:hon/ui/web_login.dart';
-import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart' show WebViewCookie;
+import 'package:hon/extensions/web_pages.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
+
+import 'fake_web_pages.dart';
 
 const code = r'''
 var extension = {
@@ -458,9 +459,8 @@ void main() {
     ('iPhone', Size(390, 844), 'touch', 'ios'),
   ]) {
     testWidgets('sign in inside Hon: $name ${size.width.toInt()}px', (t) async {
-      webLoginForTests = true;
       Uri? opened;
-      fakeWebLogin = (u) async {
+      final pages = FakeWebPages(signedIn: (u) async {
         opened = u;
         return {
           'example.com': [
@@ -468,12 +468,9 @@ void main() {
             {'name': 'uid', 'value': '42', 'domain': 'example.com', 'secure': true, 'maxAge': 3600},
           ],
         };
-      };
-      addTearDown(() {
-        webLoginForTests = null;
-        fakeWebLogin = null;
       });
       await start(t, size, layout: layout, style: style);
+      app.useWeb(pages);
       await openExtension(t);
       final mid = t.view.physicalSize.center(Offset.zero) / t.view.devicePixelRatio;
       for (var i = 0; i < 20 && find.text('Paste cookies instead').evaluate().isEmpty; i++) {
@@ -534,17 +531,13 @@ var extension = {
     ('iPhone', Size(390, 844), 'touch', 'ios', true),
   ]) {
     testWidgets('browser check section: $name', (t) async {
-      webLoginForTests = web;
       Uri? opened;
-      fakeBrowserCheck = (u, _) async {
+      final pages = FakeWebPages(missing: web ? null : 'This needs WebKitGTK', checked: (u, _) async {
         opened = u;
         return (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': 'checked.example', 'secure': true, 'maxAge': 3600}], userAgent: 'Browser/1');
-      };
-      addTearDown(() {
-        webLoginForTests = null;
-        fakeBrowserCheck = null;
       });
       await start(t, size, layout: layout, style: style);
+      app.useWeb(pages);
       await t.runAsync(() => app.extensions.installCode(r'''
 var extension = {
   manifest: { id: 'checked.site', name: 'Checked', version: '1.0.0', api: 1, hosts: ['checked.example'], browserCheck: true },
@@ -592,7 +585,7 @@ var extension = {
   }
 
   test('web view cookies for the jar', () {
-    WebViewCookie c(String domain, {String path = '/'}) => WebViewCookie(name: 'sid', value: 'v', domain: domain, path: path);
+    PageCookie c(String domain, {String path = '/'}) => (name: 'sid', value: 'v', domain: domain, path: path);
     expect(jarCookie(c('.example.com'), 'example.com'),
         {'name': 'sid', 'value': 'v', 'domain': 'example.com', 'path': '/', 'secure': true, 'maxAge': 365 * 86400});
     // A parent domain is kept; anything else falls back to the host.

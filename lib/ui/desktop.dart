@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/l10n.dart';
 import 'tokens.dart';
+import 'widgets.dart' show Watch;
 
 
 bool isDesktop(BuildContext c) => switch (app.settings.s('ui.layout')) {
@@ -640,7 +641,10 @@ class PaneButton extends StatelessWidget {
   final VoidCallback? onPressed;
   const PaneButton(this.icon, this.label, this.onPressed, {super.key});
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      Watch(on: [for (final k in const ['ui.layout', 'ui.style', 'ui.fabFold']) app.settings.part(k)], builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     if (isDesktop(context)) return FilledButton.icon(icon: Icon(icon, size: 18), label: Text(label), onPressed: onPressed);
     final fold = app.settings.b('ui.fabFold') ? _FabFold.of(context) : null;
     Widget fab(double t) => FloatingActionButton.extended(
@@ -2303,8 +2307,8 @@ class HidingBar extends StatelessWidget {
   const HidingBar({super.key, required this.child});
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([barsShown, app.settings]),
+  Widget build(BuildContext context) => Watch(
+        on: [barsShown, app.settings.part('ui.hideBars'), Motion.part],
         builder: (context, child) => ClipRect(
           child: AnimatedAlign(
             duration: barsShown.animated ? Motion.of(Motion.medium) : Duration.zero,
@@ -2340,8 +2344,8 @@ class UncoveredBottom extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final room = context.dependOnInheritedWidgetOfExactType<BarRoom>();
-    return ListenableBuilder(
-      listenable: barsShown,
+    return Watch(
+      on: [barsShown, app.settings.part('ui.hideBars'), Motion.part],
       builder: (context, child) {
         final shown = app.settings.b('ui.hideBars') ? 1 - barsShown.hidden : 1.0;
         return AnimatedPadding(

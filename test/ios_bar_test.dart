@@ -158,6 +158,14 @@ void main() {
   });
 
   // Opening a series dropped frames building its tags, out of sight below the chapters.
+  testWidgets('the tab bar keeps its labels inside the pill at the largest text size', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+    app.settings.set('theme.textScale', 1.8);
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('a series page builds its tags only when they come near', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
     app.sources['ch'] = _LongSeries();

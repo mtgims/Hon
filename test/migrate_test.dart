@@ -41,7 +41,7 @@ void main() {
         ..setChapterFilter(from.seriesKey, const ChapterFilter(languages: {'en'}))
         ..setSeriesMode(from.seriesKey, 'rtl');
 
-      final m = migrate(from, to);
+      final m = migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
       expect((m.moved, m.unmatched), (2, 1));
       expect(app.shelf.entries.keys, [to.seriesKey]);
       expect(app.shelf[to.seriesKey]!.categories, [cat.id]);
@@ -61,6 +61,19 @@ void main() {
       expect(app.settings.seriesMode(to.seriesKey), isNull);
     });
 
+    test('a chapter read before and being read again moves as read, still on History\'s list', () async {
+      final from = series('a', 'T', numbers: upTo(2)), to = series('b', 'T', numbers: upTo(2));
+      app.shelf.add(from);
+      final c = from.chapterOf(from.chapters[0])..pages = 10;
+      app.history
+        ..record(c, 9)
+        ..record(c, 3);
+      migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
+      final e = app.history.entries['b:t#c1.0']!;
+      expect((e.page, e.marked), (3, false));
+      expect(app.history.finished(e.gallery), isTrue);
+    });
+
     test('progress read later on the new source wins; settings the new one has stay', () async {
       final from = series('a', 'T', numbers: upTo(2)), to = series('b', 'T', numbers: upTo(2));
       app.shelf.add(from);
@@ -70,7 +83,7 @@ void main() {
       app.settings
         ..setSeriesMode(from.seriesKey, 'rtl')
         ..setSeriesMode(to.seriesKey, 'webtoon');
-      final m = migrate(from, to);
+      final m = migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
       expect(app.history.entries['b:t#c1.0']!.page, 7);
       expect(app.settings.seriesMode(to.seriesKey), 'webtoon');
       m.undo();

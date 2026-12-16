@@ -8,13 +8,13 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/secrets.dart';
-import '../core/cronet.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
 import '../sources/source.dart';
 import 'extension_source.dart';
 import 'protocol.dart';
 import '../core/l10n.dart';
+import '../core/net.dart' show PlatformClient, dartClient;
 import '../core/telemetry.dart';
 
 /// With the keys pinned when it was added (empty: unsigned).
@@ -229,9 +229,13 @@ class Extensions extends ChangeNotifier {
   /// (a passed check, say). Null where the device has no web view.
   Future<String?> Function(BrowserRun run, String cookie)? browserRun;
 
+  /// Cronet or URLSession, made where the extensions' requests run.
+  final PlatformClient platformTransport;
+
   Extensions(this.dir, this.secrets, this.settings, this.sources,
-      {required this.file, required this.storage, RepoClient Function(NetConfig)? repoClient})
-      : repoClient = repoClient ?? ((net) => RepoClient(net: net));
+      {required this.file, required this.storage, RepoClient Function(NetConfig)? repoClient, PlatformClient platform = dartClient})
+      : platformTransport = platform,
+        repoClient = repoClient ?? ((net) => RepoClient(net: net));
 
   Iterable<ExtensionSource> get running => sources.values.whereType<ExtensionSource>();
 

@@ -8,6 +8,7 @@ import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
+import '../core/work.dart';
 import '../sources/source.dart';
 import 'browse.dart';
 import 'desktop.dart';
@@ -332,7 +333,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   late String source = widget.source ?? '';
   String query = '', folder = '';
   String? progress;
-  bool cancel = false;
+  var _sync = Stop();
   List<FavoriteFolder> folders = const [];
   String? _foldersOf;
 
@@ -345,6 +346,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   @override
   void dispose() {
     refreshSignal.removeListener(_reloadFolders);
+    _sync.stop();
     _search.dispose();
     super.dispose();
   }
@@ -367,19 +369,17 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   Future<void> _downloadAll() async {
     final s = app.sources[source];
     if (s == null) return;
-    setState(() {
-      cancel = false;
-      progress = tr('Reading favorites…');
-    });
+    final stop = _sync = Stop();
+    setState(() => progress = tr('Reading favorites…'));
     try {
       final (seen, queued) = await app.downloads.syncFavorites(s,
           query: query,
           folder: folder,
-          cancelled: () => cancel || !mounted,
+          stop: stop,
           onQueued: app.keepDownload,
           onProgress: (a, b) => mounted ? setState(() => progress = b == null ? tr('{n} found…', {'n': a}) : tr('{n} found, {queued} queued…', {'n': a, 'queued': b})) : null);
       if (mounted) {
-        toast(context, cancel && queued == 0 ? tr('Stopped after {n} favorites, nothing queued', {'n': seen}) : tr('{n} favorites, {queued} new downloads queued', {'n': seen, 'queued': queued}));
+        toast(context, stop.stopped && queued == 0 ? tr('Stopped after {n} favorites, nothing queued', {'n': seen}) : tr('{n} favorites, {queued} new downloads queued', {'n': seen, 'queued': queued}));
       }
     } catch (e) {
       if (mounted) toast(context, '$e');
@@ -460,7 +460,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                   child: ListTile(
                     leading: const Spinner(size: 20),
                     title: WaitingText(progress!, s),
-                    trailing: TextButton(onPressed: () => cancel = true, child: Text(tr('Stop'))),
+                    trailing: TextButton(onPressed: () => _sync.stop(), child: Text(tr('Stop'))),
                   ),
                 ),
               Expanded(
@@ -617,58 +617,62 @@ class _QueueScreenState extends State<_QueueScreen> {
                       if (l.isEmpty) {
                         return Padding(padding: EdgeInsets.only(top: 80), child: EmptyState(Icons.download_outlined, tr('No downloads here')));
                       }
-                      final t = l[at - off], total = t.gallery.pages;
-                      final (icon, color, label) = switch (t.status) {
-                        DlStatus.running => (Icons.downloading, p.s.primary, tr('{done} of {n} pages', {'done': t.done, 'n': total})),
-                        DlStatus.queued => (Icons.schedule, p.muted, tr('Waiting')),
-                        DlStatus.paused => (Icons.pause_circle_outline, p.muted, tr('Paused')),
-                        DlStatus.failed => (Icons.error_outline, p.s.error, t.error.isEmpty ? tr('Failed') : t.error),
-                        DlStatus.done => (Icons.check_circle_outline, p.s.primary, plural(total, '1 page saved', '{n} pages saved')),
-                      };
-                      return Padding(padding: EdgeInsets.symmetric(horizontal: edge), child: Builder(builder: (row) => Material(
-                        color: p.card,
-                        clipBehavior: Clip.antiAlias,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
-                        child: InkWell(
-                          onTap: () => openDetail(context, t.gallery),
-                          onLongPress: isDesktop(context) ? null : () {
-                            haptic();
-                            showGalleryMenu(row, t.gallery);
-                          },
-                          onSecondaryTapUp: (e) => showGalleryMenu(context, t.gallery, at: e.globalPosition),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
-                            child: Row(children: [
-                              Icon(icon, color: color),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                  Text(displayTitle(t.gallery), maxLines: isDesktop(context) ? 1 : 2, overflow: TextOverflow.ellipsis,
-                                      style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-                                  const SizedBox(height: 3),
-                                  Text('${app.sources[t.gallery.source]?.name ?? ''}  ·  $label', maxLines: 2, overflow: TextOverflow.ellipsis,
-                                      style: text.bodySmall?.copyWith(color: t.status == DlStatus.failed ? p.s.error : p.muted)),
-                                  if (t.status == DlStatus.running)
-                                    Padding(
-                                        padding: const EdgeInsets.only(top: 7, right: 8),
-                                        child: LinearProgressIndicator(value: total > 0 ? t.done / total : null, minHeight: 5, borderRadius: BorderRadius.circular(Radii.xs))),
-                                ]),
-                              ),
-                              const SizedBox(width: 8),
-                              if (t.status == DlStatus.running || t.status == DlStatus.queued)
-                                IconButton(tooltip: tr('Pause'), icon: const Icon(Icons.pause, size: 20), onPressed: () => d.pause(t)),
-                              if (t.status == DlStatus.paused || t.status == DlStatus.failed)
-                                IconButton(tooltip: tr('Resume'), icon: const Icon(Icons.play_arrow, size: 20), onPressed: () => d.resume(t)),
-                              if (t.status == DlStatus.done && app.library.byKey.containsKey(t.gallery.key))
-                                IconButton(
-                                    tooltip: tr('Read'),
-                                    icon: const Icon(Icons.menu_book, size: 20),
-                                    onPressed: () => openReader(context, t.gallery, item: app.library.byKey[t.gallery.key])),
-                              IconButton(tooltip: tr('Remove from list'), icon: const Icon(Icons.close, size: 20), onPressed: () => d.remove(t)),
-                            ]),
+                      final t = l[at - off];
+                      // Pages done tell only their task: its row is built again, not the list.
+                      return ListenableBuilder(listenable: d.part(t.gallery.key), builder: (_, _) {
+                        final total = t.gallery.pages;
+                        final (icon, color, label) = switch (t.status) {
+                          DlStatus.running => (Icons.downloading, p.s.primary, tr('{done} of {n} pages', {'done': t.done, 'n': total})),
+                          DlStatus.queued => (Icons.schedule, p.muted, tr('Waiting')),
+                          DlStatus.paused => (Icons.pause_circle_outline, p.muted, tr('Paused')),
+                          DlStatus.failed => (Icons.error_outline, p.s.error, t.error.isEmpty ? tr('Failed') : t.error),
+                          DlStatus.done => (Icons.check_circle_outline, p.s.primary, plural(total, '1 page saved', '{n} pages saved')),
+                        };
+                        return Padding(padding: EdgeInsets.symmetric(horizontal: edge), child: Builder(builder: (row) => Material(
+                          color: p.card,
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
+                          child: InkWell(
+                            onTap: () => openDetail(context, t.gallery),
+                            onLongPress: isDesktop(context) ? null : () {
+                              haptic();
+                              showGalleryMenu(row, t.gallery);
+                            },
+                            onSecondaryTapUp: (e) => showGalleryMenu(context, t.gallery, at: e.globalPosition),
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+                              child: Row(children: [
+                                Icon(icon, color: color),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    Text(displayTitle(t.gallery), maxLines: isDesktop(context) ? 1 : 2, overflow: TextOverflow.ellipsis,
+                                        style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+                                    const SizedBox(height: 3),
+                                    Text('${app.sources[t.gallery.source]?.name ?? ''}  ·  $label', maxLines: 2, overflow: TextOverflow.ellipsis,
+                                        style: text.bodySmall?.copyWith(color: t.status == DlStatus.failed ? p.s.error : p.muted)),
+                                    if (t.status == DlStatus.running)
+                                      Padding(
+                                          padding: const EdgeInsets.only(top: 7, right: 8),
+                                          child: LinearProgressIndicator(value: total > 0 ? t.done / total : null, minHeight: 5, borderRadius: BorderRadius.circular(Radii.xs))),
+                                  ]),
+                                ),
+                                const SizedBox(width: 8),
+                                if (t.status == DlStatus.running || t.status == DlStatus.queued)
+                                  IconButton(tooltip: tr('Pause'), icon: const Icon(Icons.pause, size: 20), onPressed: () => d.pause(t)),
+                                if (t.status == DlStatus.paused || t.status == DlStatus.failed)
+                                  IconButton(tooltip: tr('Resume'), icon: const Icon(Icons.play_arrow, size: 20), onPressed: () => d.resume(t)),
+                                if (t.status == DlStatus.done && app.library.byKey.containsKey(t.gallery.key))
+                                  IconButton(
+                                      tooltip: tr('Read'),
+                                      icon: const Icon(Icons.menu_book, size: 20),
+                                      onPressed: () => openReader(context, t.gallery, item: app.library.byKey[t.gallery.key])),
+                                IconButton(tooltip: tr('Remove from list'), icon: const Icon(Icons.close, size: 20), onPressed: () => d.remove(t)),
+                              ]),
+                            ),
                           ),
-                        ),
-                      )));
+                        )));
+                      });
                     },
                   ),
           );

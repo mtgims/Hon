@@ -1,0 +1,21 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/widgets.dart';
+
+import '../core/images.dart';
+
+/// Every [ImageProvider] decodes through here, so AVIF works in all of them.
+class HonBinding extends WidgetsFlutterBinding {
+  static void ensureInitialized() {
+    if (!_made) HonBinding();
+  }
+
+  static bool _made = false;
+  HonBinding() {
+    _made = true;
+  }
+
+  @override
+  Future<ui.Codec> instantiateImageCodecWithSize(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) =>
+      decodeImageBuffer(buffer, getTargetSize: getTargetSize);
+}

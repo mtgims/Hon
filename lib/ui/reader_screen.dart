@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/reader_session.dart';
 import '../core/reading_mode.dart';
 import '../core/settings.dart';
 import '../core/l10n.dart';
@@ -26,56 +26,6 @@ Map<String, String> get modeNames => {'ltr': tr('Left to right'), 'rtl': tr('Rig
 Map<String, String> get modeShortNames => {...modeNames, 'ltr': tr('Left to right', const {}, 'short'), 'rtl': tr('Right to left', const {}, 'short')};
 
 Opt opt(String key) => options.firstWhere((o) => o.key == key);
-
-/// [coverAlone] keeps page 1 on its own. Each of [strips] goes with the page before it (see
-/// [stripsOf]); two pages side by side take a page with its strips as one.
-List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone, Set<int> strips = const {}}) {
-  final units = <List<int>>[];
-  for (var i = 0; i < n; i++) {
-    if (strips.contains(i) && units.isNotEmpty) {
-      units.last.add(i);
-    } else {
-      units.add([i]);
-    }
-  }
-  if (!two) return units;
-  final out = <List<int>>[];
-  var u = 0;
-  if (coverAlone && units.isNotEmpty) {
-    out.add(units[0]);
-    u = 1;
-  }
-  for (; u < units.length; u += 2) {
-    out.add([...units[u], if (u + 1 < units.length) ...units[u + 1]]);
-  }
-  return out;
-}
-
-/// Pages that continue the one before: as wide, and under a third of its height. Some
-/// uploads cut each page into a page and a thin strip (1500 + 100 px, or + 420 for a cover).
-Set<int> stripsOf(Map<int, Size> sizes, int n) {
-  final out = <int>{};
-  Size? base;
-  for (var i = 0; i < n; i++) {
-    final s = sizes[i];
-    if (s == null) {
-      base = null;
-    } else if (base != null && (s.width - base.width).abs() <= 2 && s.height * 3 < base.height) {
-      out.add(i);
-    } else {
-      base = s;
-    }
-  }
-  return out;
-}
-
-/// Series by how the first page opened looked: tall (read like manhwa) or not. Kept while Hon
-/// runs, so the next chapter opens at once.
-final _tallSeries = <String, bool>{};
-
-/// Continuous mode zoomed out below the screen's width, by series while Hon runs, so the next
-/// chapter opens as narrow.
-final _stripZoom = <String, double>{};
 
 /// A reader that couldn't open, in words for the reader's loading screen.
 class ReaderProblem implements Exception {
@@ -120,9 +70,9 @@ class _ReaderLoadingState extends State<ReaderLoading> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final r = reader;
-    if (r != null) return r;
+  Widget build(BuildContext context) => reader ?? Watch(on: [app.settings.part('reader.background')], builder: (context, _) => _loading(context));
+
+  Widget _loading(BuildContext context) {
     final bg = Color(app.settings.i('reader.background'));
     final fg = bg.computeLuminance() > .5 ? Colors.black87 : Colors.white70;
     final e = error;
@@ -172,8 +122,9 @@ class ReaderScreen extends StatefulWidget {
 
 class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderStateMixin {
   ChapterLink? _next;
-  late final int count = widget.pages?.length ?? widget.gallery.pages;
-  late int page = widget.start.clamp(0, count > 0 ? count - 1 : 0);
+  late final session = ReaderSession(seriesKey: widget.gallery.seriesKey, count: widget.pages?.length ?? widget.gallery.pages, start: widget.start);
+  int get count => session.count;
+  int get page => session.page;
   bool menu = false, zoomed = false, edge = false, ctrl = false, madeFullscreen = false;
   DateTime lastWheel = DateTime(0);
 
@@ -190,42 +141,36 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
 
   bool get bars => menu || edge;
   Timer? auto;
-  List<List<int>> spreads = [];
   PageController? pager;
   final scroll = ScrollController();
-  final heights = <int, double>{}; // aspect (h/w), webtoon mode
-  final sizes = <int, Size>{}; // in pixels, as loaded
-  Set<int> strips = {};
-  final _measuring = <int>{};
   double viewW = 0, viewH = 0;
   final retryTick = <int, int>{};
 
   // Read in scroll and gesture handlers: worked out again only when a setting changes.
   String? _mode;
-  String get mode => _mode ??= app.settings.modeFor(widget.gallery, tall: _tallSeries[widget.gallery.seriesKey]);
+  String get mode => _mode ??= app.settings.modeFor(widget.gallery, tall: session.tall);
 
   /// Not known as manhwa and nothing picked: the opening page's shape decides. It is measured as
   /// it loads, so the mode changes before that page shows.
   bool get _shapeWanted =>
-      !_tallSeries.containsKey(widget.gallery.seriesKey) &&
+      session.tall == null &&
       app.settings.ownMode(widget.gallery) == null &&
       !app.settings.readsAsStrip(widget.gallery);
 
   void _measureShape() {
-    final key = widget.gallery.seriesKey;
-    final i = page, stream = _decoded(i).resolve(createLocalImageConfiguration(context));
+    final i = page, key = session.seriesKey, stream = _decoded(i).resolve(createLocalImageConfiguration(context));
     late final ImageStreamListener l;
-    void decided(bool tall) {
+    void decided(void Function() how) {
       stream.removeListener(l);
-      _tallSeries[key] = tall;
+      if (session.seriesKey == key) how();
       if (mounted) setState(() => _mode = null);
     }
 
     l = ImageStreamListener((info, _) {
       final size = _fileSize(i, info);
       info.dispose();
-      decided(size.width > 0 && size.height / size.width >= tallPage);
-    }, onError: (_, _) => decided(false));
+      decided(() => session.decideShape(size));
+    }, onError: (_, _) => decided(() => session.tall = false));
     stream.addListener(l);
   }
   void _forgetMode() => _mode = null;
@@ -234,6 +179,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
   void didUpdateWidget(ReaderScreen old) {
     super.didUpdateWidget(old);
     if (old.gallery.key == widget.gallery.key) return;
+    session.seriesKey = widget.gallery.seriesKey;
     _mode = null;
     if (_shapeWanted) WidgetsBinding.instance.addPostFrameCallback((_) => mounted && _shapeWanted ? _measureShape() : null);
   }
@@ -244,6 +190,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     final g = widget.gallery;
     return AppImage('${g.key}#$i', (attempt) => _source.pageUrl(g, i, attempt: attempt),
         fix: (u, b) => _source.fixPage(u, b),
+        check: () => _source.listedPageUrl(g, i),
         // Preloaded pages of a chapter left behind aren't fetched.
         wanted: () => mounted && widget.gallery.key == g.key);
   }
@@ -378,15 +325,14 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
   }
 
   void _setPage(int p) {
-    if (p == page || p < 0 || p >= count) return;
-    setState(() => page = p);
+    if (!session.turnTo(p)) return;
+    setState(() {});
     app.history.record(widget.gallery, p, quiet: true);
     _preload();
   }
 
   void _preload() {
-    final n = app.settings.i('reader.preload');
-    for (var i = page + 1; i <= page + n && i < count; i++) {
+    for (final i in session.ahead(app.settings.i('reader.preload'))) {
       precacheImage(_decoded(i), context, onError: (_, _) {});
     }
     _measureAhead();
@@ -396,75 +342,50 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
   /// page before it could show alone.
   void _measureAhead() {
     if (!app.settings.b('reader.joinStrips') || webtoon) return;
-    // A page and its strip are two images: a few spreads ahead.
-    final ahead = math.max(6, 2 * app.settings.i('reader.preload'));
-    for (var i = page - 1; i <= page + ahead; i++) {
-      if (i < 0 || i >= count || sizes.containsKey(i) || !_measuring.add(i)) continue;
+    for (final i in session.toMeasure(app.settings.i('reader.preload'))) {
       final stream = _decoded(i).resolve(createLocalImageConfiguration(context));
       late final ImageStreamListener l;
       l = ImageStreamListener((info, _) {
         final size = _fileSize(i, info);
         info.dispose();
         stream.removeListener(l);
-        _measuring.remove(i);
+        session.measureDone(i);
         if (mounted) _measured(i, size);
       }, onError: (_, _) {
         stream.removeListener(l);
-        _measuring.remove(i);
+        session.measureDone(i);
       });
       stream.addListener(l);
     }
   }
 
-  double _extent(int i) =>
-      (viewW * (app.settings.d('reader.maxWidth') / 100) * (heights[i] ?? 1.414) + app.settings.d('reader.gap')) * wz;
+  StripLayout get _strip => (viewWidth: viewW, maxWidth: app.settings.d('reader.maxWidth'), gap: app.settings.d('reader.gap'), zoom: wz);
 
-  double _offsetOf(int p) {
-    var o = 0.0;
-    for (var i = 0; i < p; i++) {
-      o += _extent(i);
-    }
-    return o;
-  }
+  double _extent(int i) => session.extent(i, _strip);
 
   void _onScroll() {
     if (!webtoon || !scroll.hasClients) return;
-    final mid = scroll.offset + viewH / 2;
-    var o = 0.0;
-    for (var i = 0; i < count; i++) {
-      o += _extent(i);
-      if (o > mid) return _setPage(i);
-    }
-    _setPage(count - 1);
+    _setPage(session.pageAt(scroll.offset + viewH / 2, _strip));
   }
 
   void _measured(int i, Size size) {
-    final ratio = size.height / size.width;
-    if (sizes[i] == size || !mounted) return;
+    if (!mounted) return;
     final before = _extent(i);
-    setState(() {
-      heights[i] = ratio;
-      sizes[i] = size;
-      strips = stripsOf(sizes, count);
-    });
+    if (!session.measured(i, size)) return;
+    setState(() {});
     // Keep the current view in place when earlier pages resize.
     if (webtoon && i < page && scroll.hasClients) {
       scroll.position.correctBy(_extent(i) - before);
     }
   }
 
-  int _spreadOf(int p) {
-    final i = spreads.indexWhere((s) => s.contains(p));
-    return i < 0 ? 0 : i;
-  }
-
   void goTo(int p) {
     p = p.clamp(0, count - 1);
     if (webtoon) {
-      if (scroll.hasClients) scroll.jumpTo(_offsetOf(p).clamp(0, scroll.position.maxScrollExtent));
+      if (scroll.hasClients) scroll.jumpTo(session.offsetOf(p, _strip).clamp(0, scroll.position.maxScrollExtent));
       _setPage(p);
     } else {
-      pager?.jumpToPage(_spreadOf(p));
+      pager?.jumpToPage(session.spreadOf(p));
     }
   }
 
@@ -478,8 +399,8 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
       return;
     }
     // A tap while the last turn still slides counts from where it was going.
-    final i = (_slide.isAnimating && _turnTo != null ? _turnTo! : _spreadOf(page)) + d;
-    if (i < 0 || i >= spreads.length) {
+    final i = (_slide.isAnimating && _turnTo != null ? _turnTo! : session.spreadOf(page)) + d;
+    if (i < 0 || i >= session.spreads.length) {
       if (d > 0) {
         auto?.cancel();
         auto = null;
@@ -597,7 +518,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
 
   void _setMode(String m) {
     final keep = page;
-    app.settings.pickMode(widget.gallery, m, tall: _tallSeries[widget.gallery.seriesKey]);
+    app.settings.pickMode(widget.gallery, m, tall: session.tall);
     pager?.dispose();
     pager = null;
     setState(() => zoomed = false);
@@ -685,13 +606,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
       wz = z;
       zoomed = z > 1.01;
     });
-    // Zooming in keeps it: a double-tap goes back out to it.
-    final key = widget.gallery.seriesKey;
-    if (z < .99) {
-      _stripZoom[key] = z;
-    } else if (z <= 1.01) {
-      _stripZoom.remove(key);
-    }
+    session.zoomedTo(z);
     scroll.position.correctPixels(math.max(0, y));
   }
 
@@ -703,7 +618,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     final twice = waits && (_tapWait?.isActive ?? false) && (d.localPosition - _tapPos).distance < kDoubleTapSlop;
     _tapPos = d.localPosition;
     _tapWait?.cancel();
-    if (twice) return _zoomTo(zoomed ? _stripZoom[widget.gallery.seriesKey] ?? 1 : level, d.localPosition);
+    if (twice) return _zoomTo(zoomed ? session.keptZoom ?? 1 : level, d.localPosition);
     if (!waits) return _tap(d);
     _tapWait = Timer(doubleTapWindow, () => mounted ? _tap(d) : null);
   }
@@ -724,7 +639,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
 
   /// A page and its strips, one under the other, as one picture.
   Widget _stacked(List<int> g, {bool full = false}) {
-    final ratios = [for (final i in g) heights[i] ?? .1];
+    final ratios = [for (final i in g) session.heights[i] ?? .1];
     return AspectRatio(
       aspectRatio: 1 / ratios.fold(0.0, (a, b) => a + b),
       child: Column(children: [
@@ -735,20 +650,13 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
 
   Widget _spread(List<int> s, {bool active = false}) {
     final fit = app.settings.s('reader.fit'), full = active && zoomed;
-    final groups = <List<int>>[];
-    for (final i in s) {
-      if (groups.isNotEmpty && _joined.contains(i)) {
-        groups.last.add(i);
-      } else {
-        groups.add([i]);
-      }
-    }
+    final groups = session.groupsOf(s, joinStrips: app.settings.b('reader.joinStrips'));
     final order = mode == 'rtl' ? groups.reversed.toList() : groups;
     Size? content;
     final Widget page;
     if (fit != 'contain' && groups.length == 1) {
       final g = groups.single;
-      final c = content = _fitSize(g, fit);
+      final c = content = session.fitSize(g, fit, Size(viewW, viewH));
       // One gesture system: the zoom view itself moves along a tall or wide page.
       page = SizedBox(
         width: math.max(c.width, viewW),
@@ -783,37 +691,8 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     );
   }
 
-  /// A page's size on screen in a fit other than whole page; before it loads, the screen's.
-  Size _fitSize(List<int> g, String fit) {
-    final r = g.every(heights.containsKey) ? g.fold(0.0, (a, i) => a + heights[i]!) : null;
-    final px = sizes[g.first];
-    if (r == null) return Size(viewW, viewH);
-    return switch (fit) {
-      'width' => Size(viewW, viewW * r),
-      'height' => Size(viewH / r, viewH),
-      _ => px == null ? Size(viewW, viewH) : Size(px.width, px.width * r),
-    };
-  }
-
-  /// The page on screen is longer than the screen along the way pages turn: a swipe moves along it.
-  bool get _overflows {
-    final fit = app.settings.s('reader.fit');
-    if (fit == 'contain' || webtoon || spreads.isEmpty) return false;
-    final i = _spreadOf(page);
-    if (i >= spreads.length || spreads[i].length != 1 && !spreads[i].skip(1).every(_joined.contains)) return false;
-    final c = _fitSize(spreads[i], fit);
-    return mode == 'vertical' ? c.height > viewH + 1 : c.width > viewW + 1;
-  }
-
-  Set<int> get _joined => app.settings.b('reader.joinStrips') ? strips : const {};
-
-  static bool _sameSpreads(List<List<int>> a, List<List<int>> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (!listEquals(a[i], b[i])) return false;
-    }
-    return true;
-  }
+  bool get _overflows => session.overflows(
+      fit: app.settings.s('reader.fit'), mode: mode, view: Size(viewW, viewH), joinStrips: app.settings.b('reader.joinStrips'));
 
   bool _two(Size view) => switch (app.settings.s('reader.double')) {
         'always' => true,
@@ -833,7 +712,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
         wx = 0;
         zoomed = false;
       }
-      if (webtoon) wz = _stripZoom[widget.gallery.seriesKey] ?? 1;
+      if (webtoon) wz = session.keptZoom ?? 1;
       _lastMode = mode;
     }
     if (webtoon) {
@@ -864,19 +743,17 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
       );
     }
     final two = _two(Size(viewW, viewH));
-    final next = buildSpreads(count, two: two, coverAlone: s.b('reader.coverAlone'), strips: _joined);
-    if (!_sameSpreads(next, spreads)) {
-      final was = _spreadOf(page);
-      spreads = next;
+    final was = session.spreadOf(page);
+    if (session.layOut(two: two, coverAlone: s.b('reader.coverAlone'), joinStrips: s.b('reader.joinStrips'))) {
       // Same page view: a new one would jump, mid-swipe too. Moved only if strips joined before
       // this page changed where it is.
-      final now = _spreadOf(page);
+      final now = session.spreadOf(page);
       final p = pager;
       if (p != null && now != was) {
         WidgetsBinding.instance.addPostFrameCallback((_) => p.hasClients ? p.jumpToPage(now) : null);
       }
     }
-    pager ??= PageController(initialPage: _spreadOf(page));
+    pager ??= PageController(initialPage: session.spreadOf(page));
     final pv = PageView.builder(
       key: ValueKey(mode),
       controller: pager,
@@ -885,9 +762,9 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
       physics: zoomed || ctrl || _fingers.length > 1 || _overflows || (mode == 'vertical' && s.s('reader.wheel') == 'page' && isDesktop(context))
           ? const NeverScrollableScrollPhysics()
           : null,
-      itemCount: spreads.length,
-      onPageChanged: (i) => _setPage(spreads[i].first),
-      itemBuilder: (_, i) => _spread(spreads[i], active: i == _spreadOf(page)),
+      itemCount: session.spreads.length,
+      onPageChanged: (i) => _setPage(session.spreads[i].first),
+      itemBuilder: (_, i) => _spread(session.spreads[i], active: i == session.spreadOf(page)),
     );
     // A swipe takes over from a tap's slide.
     return NotificationListener<ScrollStartNotification>(
@@ -1133,7 +1010,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
 
   bool get _atEnd => webtoon
       ? page >= count - 1 || (scroll.hasClients && scroll.offset >= scroll.position.maxScrollExtent - 1)
-      : spreads.isEmpty ? page >= count - 1 : _spreadOf(page) >= spreads.length - 1;
+      : session.spreads.isEmpty ? page >= count - 1 : session.spreadOf(page) >= session.spreads.length - 1;
 
   Widget _nextChapter(ChapterLink link, double bottom) => Positioned(
         bottom: bottom,

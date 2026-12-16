@@ -2,8 +2,8 @@
 
 AVIF decoding for Hon on every platform it runs on. Flutter on Linux and Windows has no AVIF
 decoder; Android's hands AVIF to the phone's AV1 video decoders, which refuse anything bigger
-than a video frame (tall webtoon pages), and Android before 12 has none; Apple's ImageIO got some
-sites' pages wrong. `decodeAvif` gives the first frame as premultiplied RGBA; Hon's `HonBinding`
+than a video frame (tall webtoon pages), and Android before 12 has none; iOS before 16 and macOS before
+13 have none. `decodeAvif` gives the first frame as premultiplied RGBA; Hon's `HonBinding`
 (`lib/core/images.dart`) uses it for every image. `decodeAvifToFile` puts the same pixels in a
 file Flutter's `ImmutableBuffer.fromFilePath` copies on a worker thread instead of the UI thread:
 a memfd on Android and Linux, a file deleted on close on Windows, and on Apple platforms one

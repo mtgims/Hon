@@ -64,7 +64,7 @@ Future<Widget> readerFor(Gallery g, {LibraryItem? item, int? page}) async {
   }
   final h = app.history.entries[g.key];
   final start = page ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.page : 0);
-  final saved = savedSeries(g.key);
+  final saved = app.chapters.savedSeries(g.key);
   final next = g.chapter.isNotEmpty || saved != null ? nextChapter(g) : null;
   return ReaderScreen(g, pages: pages, start: start, next: next);
 }

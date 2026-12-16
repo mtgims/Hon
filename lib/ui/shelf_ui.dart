@@ -5,8 +5,8 @@ import '../core/library.dart';
 import '../core/models.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
+import '../core/work.dart';
 import '../sources/source.dart';
-import 'chapters.dart';
 import 'desktop.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
@@ -105,7 +105,7 @@ Future<void> changeCategories(BuildContext context, List<Gallery> gs) async {
 }
 
 /// For [g]'s series, or [g] itself.
-LibraryItem? savedFor(Gallery g) => app.library.byKey[g.seriesKey] ?? savedSeries(g.key) ?? app.library.byKey[g.key];
+LibraryItem? savedFor(Gallery g) => app.library.byKey[g.seriesKey] ?? app.chapters.savedSeries(g.key) ?? app.library.byKey[g.key];
 
 /// Downloaded ones ask whether their files go too; kept files stay in All as downloads.
 /// [context] is the tapped control's, for the menu.
@@ -176,7 +176,8 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
   final sources = favoriteSources();
   if (sources.isEmpty) return toast(context, tr('Sign in to a site with favorites first (Extensions)'));
   var src = from ?? sources.first, fold = folder, target = into?.id ?? (app.shelf.categories.isEmpty ? '+' : app.shelf.categories.first.id);
-  var keep = false, running = false, cancel = false, closed = false;
+  var keep = false, running = false, closed = false;
+  final stop = Stop();
   var seen = 0, added = 0;
   String error = '';
   final folders = <String, Future<List<FavoriteFolder>>>{};
@@ -199,10 +200,10 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
         final cat = app.shelf.category(id)!;
         cat.imports.removeWhere((i) => i.source == src.id && i.folder == fold);
         if (keep) cat.imports.add(ShelfImport(src.id, folder: fold, keep: true));
-        app.shelf.changed(cat);
+        app.shelf.categoryChanged(cat);
         try {
           final r = await app.shelf.importFavorites(src, id,
-              folder: fold, cancelled: () => cancel || closed, onProgress: (s, a) => update(() => (seen, added) = (s, a)));
+              folder: fold, stop: stop, onProgress: (s, a) => update(() => (seen, added) = (s, a)));
           if (closed) return;
           closed = true;
           if (c.mounted) Navigator.pop(c);
@@ -280,7 +281,7 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
         actions: [
           TextButton(
               onPressed: () {
-                cancel = true;
+                stop.stop();
                 closed = true;
                 Navigator.pop(c);
               },
