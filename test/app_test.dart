@@ -21,6 +21,7 @@ import 'package:hon/sources/source.dart';
 import 'package:hon/ui/desktop.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/core/reader_session.dart';
+import 'package:hon/core/work.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/lists.dart';
@@ -200,6 +201,16 @@ class FavSource extends Source {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// Holds its second page until the test lets it answer.
+class HeldFavSource extends FavSource {
+  final hold = Completer<void>();
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+    if (cursor == '2') await hold.future;
+    return super.favorites(cursor: cursor, query: query, folder: folder);
+  }
+}
+
 class ListSource extends Source {
   final Future<ResultPage> Function(String?) load;
   ListSource(this.load);
@@ -237,13 +248,29 @@ void main() {
 
     a.downloads.tasks.clear();
     var pages = 0;
-    expect(await a.downloads.syncFavorites(src, onProgress: (_, _) => pages++, cancelled: () => pages >= 2), (4, 0));
+    final stop = Stop();
+    expect(await a.downloads.syncFavorites(src, onProgress: (_, _) => ++pages == 2 ? stop.stop() : null, stop: stop), (4, 0));
     expect(a.downloads.tasks, isEmpty, reason: 'stopped while reading the list');
 
     a.settings.set('dl.listFirst', false);
     steps.clear();
     expect(await a.downloads.syncFavorites(src, onProgress: (s, q) => steps.add((s, q, a.downloads.tasks.length))), (6, 6));
     expect(steps, [(2, 2, 2), (4, 4, 4), (6, 6, 6)]);
+    await a.flush();
+  });
+
+  test('a page of favorites that comes in after the sync was stopped queues nothing', () async {
+    final a = await fresh();
+    a.downloads.paused = true;
+    a.settings.set('dl.listFirst', false);
+    final src = HeldFavSource(), stop = Stop();
+    final sync = a.downloads.syncFavorites(src, stop: stop);
+    await pumpEventQueue();
+    expect(a.downloads.tasks, hasLength(2), reason: 'the first page, while the second is on its way');
+    stop.stop();
+    src.hold.complete();
+    expect(await sync, (2, 2));
+    expect(a.downloads.tasks, hasLength(2));
     await a.flush();
   });
 

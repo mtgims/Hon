@@ -8,6 +8,7 @@ import 'package:extension_engine/extension_engine.dart';
 import '../core/images.dart';
 import '../core/models.dart';
 import '../core/query.dart';
+import '../core/work.dart';
 import '../sources/source.dart';
 import 'extension_source.dart';
 
@@ -476,37 +477,26 @@ Set<String> checkupHosts(Map<String, Object?> m) => {
 
 bool _shareHost(Set<String> a, Set<String> b) => a.any((x) => b.any((y) => x == y || x.endsWith('.$y') || y.endsWith('.$x')));
 
-/// Runs [check] over [items], [jobs] at a time. Each worker takes the next item whose [hosts]
-/// share none with one being checked, so sites on the same servers (a shared image host) never
-/// get two checkups at once. [check] is told its worker's number, below [jobs], for what each
-/// worker keeps (an app, a proxy). [stopped] ends the run before the next item.
+/// Runs [check] over [items], [jobs] at a time, never two whose [hosts] are shared, so sites on
+/// the same servers (a shared image host) never get two checkups at once. [check] is told its
+/// worker's number, below [jobs], for what each worker keeps (an app, a proxy). A [stop] starts
+/// no more.
 Future<void> checkApart<T>(List<T> items,
     {required Set<String> Function(T item) hosts,
     required Future<void> Function(T item, int worker) check,
     int jobs = 4,
-    bool Function()? stopped}) async {
-  final left = [...items], busy = <Set<String>>[];
-  final hostsOf = {for (final i in items) i: hosts(i)};
-  var freed = Completer<void>();
-  Future<void> worker(int w) async {
-    while (!(stopped?.call() ?? false) && left.isNotEmpty) {
-      final i = left.indexWhere((x) => !busy.any((b) => _shareHost(b, hostsOf[x]!)));
-      if (i < 0) {
-        await freed.future;
-        continue;
-      }
-      final item = left.removeAt(i), mine = hostsOf[item]!;
-      busy.add(mine);
-      try {
-        await check(item, w);
-      } finally {
-        busy.remove(mine);
-        final f = freed;
-        freed = Completer();
-        f.complete();
-      }
-    }
-  }
-
-  await Future.wait([for (var w = 0; w < jobs.clamp(1, max(1, items.length)); w++) worker(w)]);
+    Stop? stop}) async {
+  final pool = Pool(jobs.clamp(1, max(1, items.length)), clash: _shareHost);
+  final free = [for (var w = pool.limit - 1; w >= 0; w--) w];
+  await Future.wait([
+    for (final item in items)
+      pool.run(() async {
+        final w = free.removeLast();
+        try {
+          await check(item, w);
+        } finally {
+          free.add(w);
+        }
+      }, stop: stop, apart: hosts(item)).catchError((Object _) {}, test: (e) => e is Stopped),
+  ]);
 }

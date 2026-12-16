@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/background.dart';
 import 'package:hon/core/secrets.dart';
+import 'package:hon/core/work.dart';
 import 'package:hon/extensions/checkup.dart';
 import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/extensions/protocol.dart';
@@ -392,8 +393,11 @@ var extension = {
     });
     expect(most, 3);
 
-    final done = <String>[];
-    await checkApart(hosts.keys.toList(), jobs: 1, hosts: (x) => hosts[x]!, stopped: () => done.length == 2, check: (x, _) async => done.add(x));
+    final done = <String>[], stop = Stop();
+    await checkApart(hosts.keys.toList(), jobs: 1, hosts: (x) => hosts[x]!, stop: stop, check: (x, _) async {
+      done.add(x);
+      if (done.length == 2) stop.stop();
+    });
     expect(done, hasLength(2));
   });
 

@@ -15,6 +15,7 @@ import 'naming.dart';
 import 'net.dart';
 import 'settings.dart';
 import 'store.dart';
+import 'work.dart';
 import 'generation.dart';
 import 'l10n.dart';
 
@@ -425,12 +426,13 @@ class Downloads extends ChangeNotifier with Generation {
 
   /// Queues every favorite not saved or queued yet. Returns (seen, queued). With `dl.listFirst`
   /// the whole list is read first, so downloads don't compete with it for the site's limits and
-  /// stopping while reading queues nothing. [onProgress] gets null `queued` while reading.
+  /// stopping while reading queues nothing; a page that comes in after [stop] isn't queued either.
+  /// [onProgress] gets null `queued` while reading.
   Future<(int, int)> syncFavorites(Source s,
       {String query = '',
       String folder = '',
       void Function(int seen, int? queued)? onProgress,
-      bool Function()? cancelled,
+      Stop? stop,
       void Function(Gallery g)? onQueued}) async {
     final first = settings.b('dl.listFirst');
     var seen = 0, queued = 0;
@@ -443,8 +445,10 @@ class Downloads extends ChangeNotifier with Generation {
     }
 
     String? cursor;
+    var whole = false;
     do {
       final r = await s.favorites(cursor: cursor, query: query, folder: folder);
+      if (stop?.stopped ?? false) break;
       seen += r.items.length;
       if (first) {
         found.addAll(r.items);
@@ -456,8 +460,9 @@ class Downloads extends ChangeNotifier with Generation {
         onProgress?.call(seen, queued);
       }
       cursor = r.next;
-    } while (cursor != null && !(cancelled?.call() ?? false));
-    if (first && cursor == null) {
+      whole = cursor == null;
+    } while (!whole && !(stop?.stopped ?? false));
+    if (first && whole) {
       for (final g in found) {
         if (queue(g)) queued++;
       }

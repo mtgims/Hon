@@ -5,6 +5,7 @@ import '../core/library.dart';
 import '../core/models.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
+import '../core/work.dart';
 import '../sources/source.dart';
 import 'desktop.dart';
 import 'gallery_card.dart';
@@ -175,7 +176,8 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
   final sources = favoriteSources();
   if (sources.isEmpty) return toast(context, tr('Sign in to a site with favorites first (Extensions)'));
   var src = from ?? sources.first, fold = folder, target = into?.id ?? (app.shelf.categories.isEmpty ? '+' : app.shelf.categories.first.id);
-  var keep = false, running = false, cancel = false, closed = false;
+  var keep = false, running = false, closed = false;
+  final stop = Stop();
   var seen = 0, added = 0;
   String error = '';
   final folders = <String, Future<List<FavoriteFolder>>>{};
@@ -201,7 +203,7 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
         app.shelf.changed(cat);
         try {
           final r = await app.shelf.importFavorites(src, id,
-              folder: fold, cancelled: () => cancel || closed, onProgress: (s, a) => update(() => (seen, added) = (s, a)));
+              folder: fold, stop: stop, onProgress: (s, a) => update(() => (seen, added) = (s, a)));
           if (closed) return;
           closed = true;
           if (c.mounted) Navigator.pop(c);
@@ -279,7 +281,7 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
         actions: [
           TextButton(
               onPressed: () {
-                cancel = true;
+                stop.stop();
                 closed = true;
                 Navigator.pop(c);
               },

@@ -28,6 +28,7 @@ import 'history.dart';
 import 'image_cache.dart';
 import 'copies.dart';
 import 'series.dart';
+import 'work.dart';
 
 export 'chapter_lists.dart';
 export 'history.dart';
@@ -255,8 +256,9 @@ class App {
     checkIfDue(starting: true);
     _updateTimer ??= Timer.periodic(const Duration(minutes: 30), (_) => checkIfDue());
     if (settings.b('dl.syncFavs')) {
+      final pool = Pool(settings.d('upd.parallel').round());
       for (final s in sources.values.where((s) => s.signedIn && s.hasFavorites)) {
-        unawaited(downloads.syncFavorites(s, onQueued: keepDownload).then((_) {}, onError: (_) {}));
+        unawaited(pool.run(() => downloads.syncFavorites(s, onQueued: keepDownload)).then((_) {}, onError: (_) {}));
       }
     }
   }

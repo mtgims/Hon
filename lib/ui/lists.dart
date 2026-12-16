@@ -8,6 +8,7 @@ import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
+import '../core/work.dart';
 import '../sources/source.dart';
 import 'browse.dart';
 import 'desktop.dart';
@@ -332,7 +333,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   late String source = widget.source ?? '';
   String query = '', folder = '';
   String? progress;
-  bool cancel = false;
+  var _sync = Stop();
   List<FavoriteFolder> folders = const [];
   String? _foldersOf;
 
@@ -345,6 +346,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   @override
   void dispose() {
     refreshSignal.removeListener(_reloadFolders);
+    _sync.stop();
     _search.dispose();
     super.dispose();
   }
@@ -367,19 +369,17 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   Future<void> _downloadAll() async {
     final s = app.sources[source];
     if (s == null) return;
-    setState(() {
-      cancel = false;
-      progress = tr('Reading favorites…');
-    });
+    final stop = _sync = Stop();
+    setState(() => progress = tr('Reading favorites…'));
     try {
       final (seen, queued) = await app.downloads.syncFavorites(s,
           query: query,
           folder: folder,
-          cancelled: () => cancel || !mounted,
+          stop: stop,
           onQueued: app.keepDownload,
           onProgress: (a, b) => mounted ? setState(() => progress = b == null ? tr('{n} found…', {'n': a}) : tr('{n} found, {queued} queued…', {'n': a, 'queued': b})) : null);
       if (mounted) {
-        toast(context, cancel && queued == 0 ? tr('Stopped after {n} favorites, nothing queued', {'n': seen}) : tr('{n} favorites, {queued} new downloads queued', {'n': seen, 'queued': queued}));
+        toast(context, stop.stopped && queued == 0 ? tr('Stopped after {n} favorites, nothing queued', {'n': seen}) : tr('{n} favorites, {queued} new downloads queued', {'n': seen, 'queued': queued}));
       }
     } catch (e) {
       if (mounted) toast(context, '$e');
@@ -460,7 +460,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                   child: ListTile(
                     leading: const Spinner(size: 20),
                     title: WaitingText(progress!, s),
-                    trailing: TextButton(onPressed: () => cancel = true, child: Text(tr('Stop'))),
+                    trailing: TextButton(onPressed: () => _sync.stop(), child: Text(tr('Stop'))),
                   ),
                 ),
               Expanded(

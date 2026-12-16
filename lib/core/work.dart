@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 
 // Hon's one way to stop, limit and share asynchronous work. A job that waits on a site can
 // wait a long time: whatever it does after an await must first ask its Stop.
@@ -55,14 +54,20 @@ class Stop {
   void onStop(void Function() f) => stopped ? f() : _onStop.add(f);
 }
 
-/// Runs at most [limit] jobs at once, the others in the order they came.
+/// Runs at most [limit] jobs at once, the others in the order they came. A job given [apart]
+/// keys waits while one running has keys that [clash] with them, and lets later jobs go first
+/// meanwhile.
 class Pool {
-  Pool(this.limit);
+  Pool(this.limit, {bool Function(Set<String> a, Set<String> b)? clash}) : _clash = clash ?? _overlap;
 
   /// A lower limit lets running jobs finish; a higher one starts waiting jobs at once.
   int limit;
+  final bool Function(Set<String>, Set<String>) _clash;
   int _running = 0;
-  final _waiting = Queue<Completer<void>>();
+  final _waiting = <(Completer<void>, Set<String>)>[];
+  final _busy = <Set<String>>[];
+
+  static bool _overlap(Set<String> a, Set<String> b) => a.any(b.contains);
 
   int get running => _running;
   int get waiting => _waiting.length;
@@ -74,30 +79,45 @@ class Pool {
 
   /// [job] once a place is free. With [stop] stopped before it starts, it never does and this
   /// throws [Stopped].
-  Future<T> run<T>(Future<T> Function() job, {Stop? stop}) async {
+  Future<T> run<T>(Future<T> Function() job, {Stop? stop, Set<String> apart = const {}}) async {
     stop?.check();
-    if (_running < limit && _waiting.isEmpty) {
-      _running++;
+    if (_waiting.isEmpty && _fits(apart)) {
+      _take(apart);
     } else {
-      final turn = Completer<void>();
+      final turn = (Completer<void>(), apart);
       _waiting.add(turn);
       stop?.onStop(() {
-        if (_waiting.remove(turn)) turn.completeError(Stopped(stop.reason!));
+        if (_waiting.remove(turn)) turn.$1.completeError(Stopped(stop.reason!));
       });
-      await turn.future; // the place is counted by _next
+      _next();
+      await turn.$1.future; // the place is taken by _next
     }
     try {
       return await job();
     } finally {
       _running--;
+      if (apart.isNotEmpty) _busy.remove(apart);
       _next();
     }
   }
 
+  bool _fits(Set<String> apart) => _running < limit && (apart.isEmpty || !_busy.any((b) => _clash(b, apart)));
+
+  void _take(Set<String> apart) {
+    _running++;
+    if (apart.isNotEmpty) _busy.add(apart);
+  }
+
   void _next() {
-    while (_running < limit && _waiting.isNotEmpty) {
-      _running++;
-      _waiting.removeFirst().complete();
+    for (var i = 0; i < _waiting.length && _running < limit;) {
+      final (turn, apart) = _waiting[i];
+      if (!_fits(apart)) {
+        i++;
+        continue;
+      }
+      _waiting.removeAt(i);
+      _take(apart);
+      turn.complete();
     }
   }
 }

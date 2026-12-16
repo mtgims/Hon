@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/app.dart';
 import '../core/background.dart';
 import '../core/l10n.dart';
+import '../core/work.dart';
 import '../extensions/checkup.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/protocol.dart';
@@ -41,7 +42,8 @@ String platformName() {
 class CheckupRun extends ChangeNotifier {
   final List<ExtensionSource> sources;
   final results = <String, Checkup>{};
-  bool running = false, _stop = false, _disposed = false;
+  bool running = false, _disposed = false;
+  var _stop = Stop();
   /// Images another way than [appFetch], and something to do before each source's checkup
   /// (told the seed that picks its sampled chapters).
   final Future<Uint8List> Function(ExtensionSource s, Uri u)? fetch;
@@ -57,7 +59,7 @@ class CheckupRun extends ChangeNotifier {
   Future<void> start({Iterable<String>? only}) async {
     if (running) return;
     running = true;
-    _stop = false;
+    _stop = Stop();
     final list = [for (final s in sources) if (only == null || only.contains(s.id)) s];
     for (final s in list) {
       results.remove(s.id);
@@ -77,12 +79,13 @@ class CheckupRun extends ChangeNotifier {
   Future<void> _check(List<ExtensionSource> list) async {
     var started = 0;
     Future<void> afterAll = Future.value();
-    await checkApart(list, jobs: jobs, stopped: () => _stop, hosts: (s) => checkupHosts(s.ext.manifest), check: (s, _) async {
+    final stop = _stop;
+    await checkApart(list, jobs: jobs, stop: stop, hosts: (s) => checkupHosts(s.ext.manifest), check: (s, _) async {
       otherWork.value = _notice = tr('Checking {at} of {n}', {'at': ++started, 'n': list.length});
       final seed = Random().nextInt(1 << 31);
       await before?.call(s, seed);
       final f = fetch;
-      await checkSource(s, fetch: (u) => f == null ? appFetch(s, u) : f(s, u), seed: seed, quick: quick, cancelled: () => _stop, onChange: (c) {
+      await checkSource(s, fetch: (u) => f == null ? appFetch(s, u) : f(s, u), seed: seed, quick: quick, cancelled: () => stop.stopped, onChange: (c) {
         results[s.id] = c;
         _changed();
       });
@@ -99,11 +102,11 @@ class CheckupRun extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _stop = true;
+    _stop.stop();
     super.dispose();
   }
 
-  void stop() => _stop = true;
+  void stop() => _stop.stop();
 
   Future<String> text() async => checkupText([for (final s in sources) ?results[s.id]],
       hon: (await AppInfo.get()).version, platform: platformName());

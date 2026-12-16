@@ -10,6 +10,7 @@ import 'package:hon/core/models.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/core/store.dart';
+import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
 import 'package:path/path.dart' as p;
 
@@ -82,6 +83,20 @@ class SeriesSource extends Source {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
+/// Holds its second page until the test lets it answer.
+class HeldFavSource extends FavSource {
+  final hold = Completer<void>();
+  @override
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+    if (cursor == '2') {
+      asked.add(cursor);
+      await hold.future;
+      asked.removeLast();
+    }
+    return super.favorites(cursor: cursor, query: query, folder: folder);
+  }
+}
+
 /// A source of its own name whose details take a while; [busy] counts calls in flight.
 class SlowSource extends SeriesSource {
   @override
@@ -90,6 +105,7 @@ class SlowSource extends SeriesSource {
   SlowSource(this.id, this.busy);
   @override
   Future<Gallery> detail(Gallery g) async {
+    onDetail?.call(g.id);
     busy(1);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     busy(-1);
@@ -282,14 +298,29 @@ void main() {
     test('stops when cancelled or when the category is deleted meanwhile; removes nothing', () async {
       final s = Shelf(), src = FavSource();
       final c = s.addCategory('Site favs');
-      var pages = 0;
-      await s.importFavorites(src, c.id, onProgress: (_, _) => pages++, cancelled: () => pages >= 1);
+      final stop = Stop();
+      await s.importFavorites(src, c.id, onProgress: (_, _) => stop.stop(), stop: stop);
       expect(s.entries, hasLength(2));
 
       s.deleteCategory(c.id);
       final r = await s.importFavorites(src, c.id);
       expect(r.added, 0);
       expect(s.entries, hasLength(2));
+    });
+
+    test('a kept import the user stops pulling while its site answers adds no more pages', () async {
+      final s = Shelf(), src = HeldFavSource();
+      final c = s.addCategory('Site favs')..imports.add(ShelfImport('site', keep: true));
+      s.changed(c);
+      final pull = s.pullImports({'site': src});
+      await pumpEventQueue();
+      expect(src.asked, [null, '2']);
+      c.imports.clear();
+      s.changed(c);
+      src.hold.complete();
+      await pull;
+      expect(s.entries, hasLength(2), reason: 'the first page stays');
+      expect(src.asked, [null, '2']);
     });
 
     test('pullImports runs kept imports for signed-in sources only, and they are saved', () async {
@@ -388,6 +419,28 @@ void main() {
       expect(s.contains(series('1')), isFalse);
       expect(s['site:2']!.gallery.chapters, hasLength(1));
       expect(s.lastCheck, isNull, reason: 'a stopped check does not count');
+    });
+
+    test('a stopped check asks no source still waiting its turn, and ends once those asked answer', () async {
+      final s = Shelf();
+      final sources = <String, SeriesSource>{for (var i = 0; i < 4; i++) 's$i': SlowSource('s$i', (_) {})};
+      for (var i = 0; i < 4; i++) {
+        s.add(Gallery(source: 's$i', id: '1', title: 'Series', kind: 'series'));
+        s.add(Gallery(source: 's$i', id: '2', title: 'Series', kind: 'series'));
+      }
+      sources['s1']!.onDetail = (_) => s.stopCheck();
+      final asked = <String>[];
+      for (final x in sources.values) {
+        final before = x.onDetail;
+        x.onDetail = (id) {
+          asked.add('${x.id}:$id');
+          before?.call(id);
+        };
+      }
+      expect(await s.checkUpdates(sources, parallel: 2), 0);
+      expect(asked, ['s0:1', 's1:1'], reason: 'the second of each was never asked, nor the sources waiting');
+      expect(s.checking, isNull);
+      expect(s.lastCheck, isNull);
     });
 
     group('with a list of updated titles', () {

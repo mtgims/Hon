@@ -113,6 +113,42 @@ void main() {
       expect(pool.running, 0);
     });
 
+    test('jobs whose keys clash never run side by side, and a later job that clashes with none goes first', () async {
+      final pool = Pool(3), started = <String>[];
+      final gates = {for (final n in ['a', 'b', 'c']) n: Completer<void>()};
+      Future<void> job(String n) async {
+        started.add(n);
+        await gates[n]!.future;
+      }
+
+      final jobs = [
+        pool.run(() => job('a'), apart: {'cdn.test'}),
+        pool.run(() => job('b'), apart: {'b.test', 'cdn.test'}),
+        pool.run(() => job('c'), apart: {'c.test'}),
+      ];
+      await pumpEventQueue();
+      expect(started, ['a', 'c']);
+      gates['a']!.complete();
+      await pumpEventQueue();
+      expect(started, ['a', 'c', 'b']);
+      gates['b']!.complete();
+      gates['c']!.complete();
+      await Future.wait(jobs);
+      expect(pool.running, 0);
+    });
+
+    test('a job waiting for its keys to be free can be stopped', () async {
+      final pool = Pool(2), hold = Completer<void>(), stop = Stop();
+      final first = pool.run(() => hold.future, apart: {'x'});
+      final second = pool.run(() async => fail('started'), apart: {'x'}, stop: stop);
+      await pumpEventQueue();
+      stop.stop(StopReason.removed);
+      await expectLater(second, throwsA(isA<Stopped>().having((s) => s.reason, 'reason', StopReason.removed)));
+      hold.complete();
+      await first;
+      expect((pool.running, pool.waiting), (0, 0));
+    });
+
     test('a job that fails frees its place', () async {
       final pool = Pool(1);
       await expectLater(pool.run<void>(() async => throw StateError('x')), throwsStateError);
