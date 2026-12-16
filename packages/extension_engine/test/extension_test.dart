@@ -139,6 +139,7 @@ var extension = {
     return (await Promise.all(all)).map(Number);
   },
   async sleepy(ms) { await host.sleep(ms); return 'awake'; },
+  async later(url, ms) { await host.sleep(ms); return (await host.fetch(url)).status; },
   async talk() { host.log('hello', 1); return true; },
   tests: {
     async 'lists items'() { var r = await this.selectString(); if (r.length !== 2) throw new Error('got ' + r.length); },
@@ -440,6 +441,36 @@ void main() {
     fresh.retryAfter('limited.test', const Duration(milliseconds: 400));
     final sent = (await fresh.call('sent', [1]) as List).single as num;
     expect((sent - t0) ~/ 1000, greaterThanOrEqualTo(390), reason: 'a worker started after the Retry-After knows it too');
+  });
+
+  test('a cancelled call fails at once, and its script stops when nothing else runs', () async {
+    final cancel = Completer<void>();
+    final sw = Stopwatch()..start();
+    final call = e.call('later', ['$base/after-cancel', 400], cancel.future);
+    Timer(const Duration(milliseconds: 50), cancel.complete);
+    await expectLater(call, throwsA(isA<ExtensionException>().having((x) => x.code, 'code', ExtensionException.stopped)));
+    expect(sw.elapsedMilliseconds, lessThan(300));
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    expect(hits['/after-cancel'], isNull, reason: 'the stopped script never got to its request');
+    expect(await e.call('sleepy', [1]), 'awake', reason: 'the next call runs as before');
+  });
+
+  test('a cancelled call leaves the extension\'s other calls running', () async {
+    final cancel = Completer<void>();
+    final kept = e.call('sleepy', [300]);
+    final dropped = e.call('later', ['$base/after-cancel', 200], cancel.future);
+    cancel.complete();
+    await expectLater(dropped, throwsA(isA<ExtensionException>()));
+    expect(await kept, 'awake');
+  });
+
+  test('a call that timed out stops its script when nothing else runs', () async {
+    final slow = Extension(code: ext, manifest: e.manifest, cache: cache, callTimeout: const Duration(milliseconds: 300));
+    addTearDown(slow.dispose);
+    await expectLater(slow.call('later', ['$base/after-timeout', 900]),
+        throwsA(isA<ExtensionException>().having((x) => x.code, 'code', ExtensionException.timeout)));
+    await Future<void>.delayed(const Duration(milliseconds: 1000));
+    expect(hits['/after-timeout'], isNull);
   });
 
   test('cache is per extension and outlives the engine', () async {

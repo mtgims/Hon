@@ -9,6 +9,7 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'touch_test.dart' show start, ChapterSource;
+import 'package:hon/core/work.dart';
 
 void main() {
   // A fling on the ⋯ menu's list didn't move the sheet: the list took the drag, so only the
@@ -143,5 +144,5 @@ void main() {
 
 class _AsIs extends ChapterSource {
   @override
-  Future<Gallery> detail(Gallery g) async => g;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g;
 }

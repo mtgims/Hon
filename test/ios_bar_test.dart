@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 import 'favorites_test.dart' show start;
 import 'short_pages_test.dart' show mainList, open, pages;
 import 'touch_test.dart' show ChapterSource;
+import 'package:hon/core/work.dart';
 
 class _LongSeries extends ChapterSource {
   static final series = Gallery(source: 'ch', id: 'long', title: 'Long', kind: 'series', tags: [
@@ -23,7 +24,7 @@ class _LongSeries extends ChapterSource {
     for (var i = 1; i <= 3000; i++) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 4),
   ]);
   @override
-  Future<Gallery> detail(Gallery g) async => series;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => series;
 }
 
 // The iOS tab bar floats: pages go on under it, and each list ends clear of it.

@@ -9,6 +9,7 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'touch_test.dart' show start, ChapterSource;
+import 'package:hon/core/work.dart';
 
 class _Mixed extends ChapterSource {
   static final series = Gallery(source: 'ch', id: 'm', title: 'Mixed', kind: 'series', chapters: [
@@ -18,7 +19,7 @@ class _Mixed extends ChapterSource {
     ],
   ]);
   @override
-  Future<Gallery> detail(Gallery g) async => series;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => series;
 }
 
 void main() {

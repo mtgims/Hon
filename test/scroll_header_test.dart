@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'favorites_test.dart' show FolderSource, start;
+import 'package:hon/core/work.dart';
 
 // On touch the toolbar is the list's first item: it moves exactly with the finger, the list
 // never resizes by itself, and the small icons fade into the bar as it goes under.
@@ -20,7 +21,7 @@ import 'favorites_test.dart' show FolderSource, start;
 class ManyFavorites extends FolderSource {
   final queries = <String>[];
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async {
     queries.add(query);
     return ResultPage([for (var i = 0; i < 80; i++) Gallery(source: id, id: '$i', title: 'Favorite $i', pages: 3)]);
   }

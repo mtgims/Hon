@@ -248,12 +248,12 @@ class Downloads extends ChangeNotifier with Store {
       if (t.gallery.isSeries) return await _expand(src, t, stop);
       Gallery? series;
       if (t.gallery.chapter.isNotEmpty) {
-        series = await step<Gallery>(src.detail(t.gallery.series));
+        series = await step<Gallery>(src.detail(t.gallery.series, stop: stop));
         final listed = series.chapters.any((c) => c.id == t.gallery.chapter);
         // A chapter the site dropped can still finish with what we already had.
         if (listed || t.gallery.pages == 0) t.gallery = await step(src.chapter(series, t.gallery.chapter));
       } else {
-        t.gallery = await step(src.detail(t.gallery));
+        t.gallery = await step(src.detail(t.gallery, stop: stop));
       }
       final g = t.gallery;
       final Directory dir;
@@ -376,7 +376,7 @@ class Downloads extends ChangeNotifier with Store {
 
   /// Replaces a queued series with its chapters not saved or queued yet.
   Future<void> _expand(Source src, DlTask t, Stop stop) async {
-    final series = await stop.step(src.detail(t.gallery));
+    final series = await stop.step(src.detail(t.gallery, stop: stop));
     if (series.chapters.isEmpty) throw SourceException(tr('{site} lists no chapters for this series', {'site': src.name}));
     tasks.remove(t);
     for (final c in chaptersToGet(series)) {
@@ -450,7 +450,12 @@ class Downloads extends ChangeNotifier with Store {
     String? cursor;
     var whole = false;
     do {
-      final r = await s.favorites(cursor: cursor, query: query, folder: folder);
+      final ResultPage r;
+      try {
+        r = await s.favorites(cursor: cursor, query: query, folder: folder, stop: stop);
+      } on Stopped {
+        break;
+      }
       if (stop?.stopped ?? false) break;
       seen += r.items.length;
       if (first) {

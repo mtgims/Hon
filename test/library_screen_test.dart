@@ -19,6 +19,7 @@ import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/core/work.dart';
 
 late Directory dir;
 
@@ -76,7 +77,7 @@ class _Grown extends Source {
   @override
   String get name => 'Plain';
   @override
-  Future<Gallery> detail(Gallery g) async => series(g.id, g.title, chapters: 4);
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => series(g.id, g.title, chapters: 4);
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }

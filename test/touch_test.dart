@@ -29,6 +29,7 @@ import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:hon/ui/widgets.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/core/work.dart';
 
 Future<void> start(WidgetTester t, {Size size = const Size(375, 834)}) async {
   t.view.physicalSize = size;
@@ -72,11 +73,11 @@ class ChapterSource extends Source {
     for (var i = 1; i <= 3; i++) Chapter(id: 'c$i', title: i == 2 ? 'The middle one' : '', number: i.toDouble(), pages: 4, posted: DateTime.utc(2026, i)),
   ]);
   @override
-  Future<Gallery> detail(Gallery g) async => g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter));
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter));
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async => ResultPage([]);
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([]);
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async => ResultPage([]);
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async => ResultPage([]);
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async => Uri.parse('http://127.0.0.1:9/$index');
   @override
@@ -93,7 +94,7 @@ class SignedPills extends ChapterSource {
   @override
   bool get hasFavorites => true;
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async => ResultPage([g(1), g(2)]);
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async => ResultPage([g(1), g(2)]);
 }
 
 class NamedSource extends ChapterSource {
@@ -116,7 +117,7 @@ class LongSource extends ChapterSource {
   final Gallery series;
   LongSource(this.series);
   @override
-  Future<Gallery> detail(Gallery g) async => g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter));
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter));
 }
 
 /// The series page's Read button, whole on one line or split over two.
@@ -468,7 +469,7 @@ void main() {
 
   testWidgets('covers: long-press sheet, select several, back clears, pinch does nothing', (t) async {
     await start(t);
-    await t.pumpWidget(MaterialApp(home: Scaffold(body: Feed((_) async => ResultPage([for (var i = 0; i < 12; i++) g(i)])))));
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Feed((_, _) async => ResultPage([for (var i = 0; i < 12; i++) g(i)])))));
     await t.pumpAndSettle();
     await t.longPress(find.text('Gallery 0'));
     await t.pumpAndSettle();

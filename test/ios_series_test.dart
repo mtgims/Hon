@@ -13,13 +13,14 @@ import 'package:material_ui/material_ui.dart';
 
 import 'favorites_test.dart' show start;
 import 'touch_test.dart' show ChapterSource;
+import 'package:hon/core/work.dart';
 
 class _Series extends ChapterSource {
   static final series = Gallery(source: 'ch', id: 's', title: 'Moon River', kind: 'series', chapters: [
     for (var i = 1; i <= 30; i++) Chapter(id: 'c$i', title: 'Episode $i', number: i.toDouble(), pages: 4),
   ]);
   @override
-  Future<Gallery> detail(Gallery g) async => series;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => series;
 }
 
 Future<void> open(WidgetTester t, String style) async {

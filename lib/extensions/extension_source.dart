@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -6,6 +7,7 @@ import 'package:extension_engine/extension_engine.dart';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/unscramble.dart';
+import '../core/work.dart';
 import '../sources/source.dart';
 import 'protocol.dart';
 import '../core/l10n.dart';
@@ -80,11 +82,20 @@ class ExtensionSource extends Source {
   @override
   bool? isFavorite(Gallery g) => _favorite[g.id];
 
-  Future<Object?> _call(String method, [List<Object?> args = const []]) async {
+  /// Once [stop] stops, the call is given up and throws [Stopped].
+  Future<Object?> _call(String method, [List<Object?> args = const [], Stop? stop]) async {
+    stop?.check();
+    final cancel = Completer<void>();
+    final off = stop?.onStop(() {
+      if (!cancel.isCompleted) cancel.complete();
+    });
     try {
-      return await Telemetry.span('ext.$method', () => ext.call(method, args), {'src': id});
+      return await Telemetry.span('ext.$method', () => ext.call(method, args, stop == null ? null : cancel.future), {'src': id});
     } on ExtensionException catch (e) {
+      stop?.check();
       throw SourceException(e.message, code: e.code, source: id);
+    } finally {
+      off?.call();
     }
   }
 
@@ -124,7 +135,7 @@ class ExtensionSource extends Source {
   }
 
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async => _page(
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => _page(
       await _call('search', [
         {
           'text': [q.text.trim(), append.trim()].where((t) => t.isNotEmpty).join(' '),
@@ -137,17 +148,17 @@ class ExtensionSource extends Source {
           'filters': {for (final f in filters) f.key: filterValue(f, q)},
         },
         _cursor(cursor),
-      ]),
+      ], stop),
       q);
 
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async {
     if (!hasFavorites) throw SourceException(tr('{site} has no favorites', {'site': name}));
     return _page(
         await _call('favorites', [
           {'text': query, 'folder': folder},
           _cursor(cursor),
-        ]),
+        ], stop),
         null,
         true);
   }
@@ -166,14 +177,14 @@ class ExtensionSource extends Source {
   }
 
   @override
-  Future<Gallery> detail(Gallery g) => detailInParts(g, null);
+  Future<Gallery> detail(Gallery g, {Stop? stop}) => detailInParts(g, null, stop: stop);
 
   /// Most pages of a chapter list read for one title.
   static const maxChapterPages = 500;
 
   @override
-  Future<Gallery> detailInParts(Gallery g, void Function(Gallery first)? onPart) async {
-    final raw = await _call('item', [g.id]);
+  Future<Gallery> detailInParts(Gallery g, void Function(Gallery first)? onPart, {Stop? stop}) async {
+    final raw = await _call('item', [g.id], stop);
     var d = _gallery(raw);
     var more = raw is Map ? raw['moreChapters'] : null;
     if (more != null && onPart != null) onPart(_asAsked(g, d));
@@ -181,7 +192,7 @@ class ExtensionSource extends Source {
     for (var n = 0; more != null && n < maxChapterPages; n++) {
       final r = await _call('chapters', [
         {'id': g.id, 'cursor': more},
-      ]);
+      ], stop);
       if (r is! Map || r['chapters'] is! List) throw SourceException(tr('{site} returned a broken chapter list', {'site': name}));
       final older = _gallery({'id': g.id, 'title': '', 'chapters': r['chapters']}).chapters.where((c) => seen.add(c.id)).toList();
       d.chapters = [...older, ...d.chapters];
@@ -191,8 +202,8 @@ class ExtensionSource extends Source {
   }
 
   @override
-  Future<Gallery> latest(Gallery known) async {
-    final raw = await _call('item', [known.id]);
+  Future<Gallery> latest(Gallery known, {Stop? stop}) async {
+    final raw = await _call('item', [known.id], stop);
     final d = _gallery(raw);
     if (raw is Map && raw['moreChapters'] != null) {
       final ids = {for (final c in d.chapters) c.id};

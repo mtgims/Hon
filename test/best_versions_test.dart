@@ -18,6 +18,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'browse_test.dart' show HeldSource;
 import 'favorites_test.dart' show start;
+import 'package:hon/core/work.dart';
 
 Gallery series(String source, String title, {String alt = '', List<double> numbers = const [], String lang = 'en', DateTime? last}) => Gallery(
       source: source,
@@ -41,7 +42,7 @@ class SlowSource extends SeriesSource {
   final gate = Completer<void>();
   SlowSource(super.id, super.name, super.full);
   @override
-  Future<Gallery> detail(Gallery g) async {
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     await gate.future;
     return super.detail(g);
   }
@@ -61,10 +62,10 @@ class SeriesSource extends Source {
   @override
   bool get hasFavorites => false;
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async =>
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async =>
       ResultPage([for (final g in full) Gallery(source: g.source, id: g.id, title: g.title, titleAlt: g.titleAlt, kind: g.kind)]);
   @override
-  Future<Gallery> detail(Gallery g) async {
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     details.add(g.id);
     return full.firstWhere((f) => f.id == g.id);
   }
@@ -94,7 +95,7 @@ class SiteLike extends Source {
   @override
   bool get hasFavorites => false;
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     searched.add(q.text);
     final k = titleKey(q.text);
     return ResultPage([
@@ -104,7 +105,7 @@ class SiteLike extends Source {
   }
 
   @override
-  Future<Gallery> detail(Gallery g) async => pages.firstWhere((p) => p.id == g.id);
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => pages.firstWhere((p) => p.id == g.id);
   @override
   Gallery? parseLink(String s) => null;
   @override
@@ -138,7 +139,7 @@ class GatedSeries extends Source {
   @override
   bool get hasFavorites => false;
   @override
-  Future<Gallery> detail(Gallery g) async {
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     await gate.future;
     return Gallery(source: id, id: g.id, title: g.title, kind: 'series', chapters: [
       for (var i = 1; i <= 3; i++) Chapter(id: '$i', title: '', number: i.toDouble(), pages: 4),

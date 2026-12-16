@@ -6,6 +6,7 @@ import 'package:hon/ui/detail_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'touch_test.dart' show start, ChapterSource;
+import 'package:hon/core/work.dart';
 
 class _Gappy extends ChapterSource {
   static final series = Gallery(source: 'gap', id: 'g', title: 'Gappy', kind: 'series', chapters: [
@@ -13,7 +14,7 @@ class _Gappy extends ChapterSource {
     Chapter(id: 'es3', title: 'Capítulo 3', number: 3, pages: 4, language: 'es'),
   ]);
   @override
-  Future<Gallery> detail(Gallery g) async => series;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => series;
 }
 
 void main() {

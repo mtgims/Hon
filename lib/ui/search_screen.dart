@@ -73,7 +73,7 @@ Widget feedFor(FeedTab t, {Key? key, ValueChanged<int?>? onTotal}) {
   if (t.source == allSources) return AllSourcesResults(t.query, key: key);
   final s = app.sources[t.source];
   if (s == null) return EmptyState(Icons.help_outline, tr('Unknown source'));
-  return Feed((c) => s.search(t.query, cursor: c), key: key, onTotal: onTotal);
+  return Feed((c, stop) => s.search(t.query, cursor: c, stop: stop), key: key, onTotal: onTotal);
 }
 
 class SearchScreen extends StatefulWidget {

@@ -10,6 +10,7 @@ import 'package:hon/ui/new_chapters_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/core/work.dart';
 
 class SeriesSource extends Source {
   var count = 3;
@@ -22,7 +23,7 @@ class SeriesSource extends Source {
   @override
   bool get hasFavorites => false;
   @override
-  Future<Gallery> detail(Gallery g) async => series(g.id, g.title, count);
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => series(g.id, g.title, count);
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }

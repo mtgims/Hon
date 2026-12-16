@@ -39,6 +39,7 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
+import 'package:hon/core/work.dart';
 
 final shots = Platform.environment['AUDIT_SHOTS'];
 final _flutter = File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path;
@@ -74,11 +75,11 @@ class Site extends Source {
       ]);
   static Gallery single(int i) => Gallery(source: 'site', id: '$i', title: 'Title number $i', pages: 20 + i, tags: [Tag.parse('tag:comedy')]);
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async => ResultPage([series, for (var i = 0; i < 9; i++) single(i)]);
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([series, for (var i = 0; i < 9; i++) single(i)]);
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async => ResultPage([for (var i = 0; i < 4; i++) single(i)]);
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async => ResultPage([for (var i = 0; i < 4; i++) single(i)]);
   @override
-  Future<Gallery> detail(Gallery g) async => g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async => Uri.parse('http://127.0.0.1:9/$index');
   @override
@@ -100,9 +101,9 @@ class OtherSite extends Site {
       kind: 'series',
       chapters: [for (var i = 1; i <= 14; i++) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2026, 1, i))]);
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async => ResultPage([copy]);
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([copy]);
   @override
-  Future<Gallery> detail(Gallery g) async => copy;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => copy;
 }
 
 /// [scale] is Settings › Appearance › App size.

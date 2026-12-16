@@ -199,6 +199,10 @@ class IdleEngines {
 /// A JavaScript file that sets a global `extension`. The engine starts on the first call and
 /// stops after [idleTimeout] without one, or sooner when [idleEngines] has too many waiting, so
 /// unused extensions cost nothing.
+class _Running {
+  bool abandoned = false;
+}
+
 class Extension {
   final String code;
 
@@ -433,19 +437,23 @@ class Extension {
     unawaited(shutdown());
   }
 
-  /// `extension[method](...args)`, returning its JSON result.
-  Future<Object?> call(String method, [List<Object?> args = const []]) async {
+  /// `extension[method](...args)`, returning its JSON result. Once [cancel] completes the call
+  /// fails with `stopped` at once; its script stops as soon as no call that's still wanted runs.
+  Future<Object?> call(String method, [List<Object?> args = const [], Future<void>? cancel]) async {
     if (!_methodPattern.hasMatch(method)) throw ArgumentError.value(method, 'method');
-    return _run('extension.$method', args);
+    return _run('extension.$method', args, cancel);
   }
 
-  Future<Object?> _run(String path, List<Object?> args) async {
+  /// Calls whose script is still running, each with whether anyone still waits for it.
+  final _running = <_Running>{};
+
+  Future<Object?> _run(String path, List<Object?> args, [Future<void>? cancel]) async {
     _idle?.cancel();
     idleEngines._busy(this);
     _inFlight++;
     try {
       final w = await _start();
-      return await _timed(w.call(path, args), path);
+      return await _timed(w.call(path, args), path, cancel);
     } on JsException catch (e) {
       throw _wrap(e);
     } finally {
@@ -454,25 +462,48 @@ class Extension {
     }
   }
 
-  /// Time on a browser check page doesn't count against [callTimeout].
-  Future<Object?> _timed(Future<Object?> call, String path) {
+  /// Time on a browser check page or waiting for a rate limit doesn't count against
+  /// [callTimeout]. A call that timed out or was cancelled is given up at once.
+  Future<Object?> _timed(Future<Object?> call, String path, Future<void>? cancel) {
     final c = Completer<Object?>();
+    final running = _Running();
+    _running.add(running);
+    void giveUp(JsException e) {
+      if (c.isCompleted) return;
+      running.abandoned = true;
+      c.completeError(e);
+      _stopAbandoned();
+    }
+
     var used = Duration.zero;
     const tick = Duration(milliseconds: 250);
     final timer = Timer.periodic(tick, (t) {
       if (_userWaits > 0 || _slotWaits > 0) return;
       used += tick;
-      if (used >= callTimeout && !c.isCompleted) {
+      if (used >= callTimeout) {
         t.cancel();
-        c.completeError(JsException(JsStatus.timeout, '$path took longer than ${callTimeout.inSeconds} s'));
+        giveUp(JsException(JsStatus.timeout, '$path took longer than ${callTimeout.inSeconds} s'));
       }
     });
+    cancel?.then((_) => giveUp(JsException(JsStatus.stopped, '$path was stopped')));
     call.then((v) {
       if (!c.isCompleted) c.complete(v);
     }, onError: (Object e, StackTrace st) {
       if (!c.isCompleted) c.completeError(e, st);
-    }).whenComplete(timer.cancel);
+    }).whenComplete(() {
+      timer.cancel();
+      _running.remove(running);
+      _stopAbandoned();
+    });
     return c.future;
+  }
+
+  /// A script can't drop one of its calls and keep the others, so it is stopped (and starts
+  /// again, the same code) only once every call it is running is one nobody waits for.
+  void _stopAbandoned() {
+    if (_running.isEmpty || _running.any((r) => !r.abandoned)) return;
+    _worker?.stop();
+    if (_workerPort case final p?) siteLimits.drop(p);
   }
 
   /// Including inherited ones.

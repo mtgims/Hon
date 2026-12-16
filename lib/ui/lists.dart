@@ -465,7 +465,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 ),
               Expanded(
                 child: s.signedIn
-                    ? Feed((c) => s.favorites(cursor: c, query: query, folder: folder),
+                    ? Feed((c, stop) => s.favorites(cursor: c, query: query, folder: folder, stop: stop),
                         key: ValueKey('$source $folder $query'), where: 'favorites', header: header)
                     : Column(children: [
                         ?header,

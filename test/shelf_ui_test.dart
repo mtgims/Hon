@@ -13,6 +13,7 @@ import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shelf_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/core/work.dart';
 
 class PlainSource extends Source {
   @override
@@ -24,7 +25,7 @@ class PlainSource extends Source {
   @override
   bool get hasFavorites => false;
   @override
-  Future<Gallery> detail(Gallery g) async => g;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g;
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -50,7 +51,7 @@ class FavSource extends PlainSource {
   }
 
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async =>
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async =>
       ResultPage([for (var i = 0; i < 3; i++) Gallery(source: id, id: 'f$i', title: 'Fav $i', pages: 2)]);
 }
 

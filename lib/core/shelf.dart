@@ -443,7 +443,7 @@ class Shelf extends ChangeNotifier with Store {
         if (quiet.ids.contains(e.key)) continue;
         final asked = DateTime.now().millisecondsSinceEpoch;
         try {
-          final d = await stop.step(s.latest(e.gallery));
+          final d = await stop.step(s.latest(e.gallery, stop: stop));
           // Removed from the library while the site answered.
           if (identical(entries[e.key], e)) {
             final before = updates.length;
@@ -639,7 +639,12 @@ class Shelf extends ChangeNotifier with Store {
     var seen = 0, added = 0;
     String? cursor;
     do {
-      final r = await s.favorites(cursor: cursor, folder: folder);
+      final ResultPage r;
+      try {
+        r = await s.favorites(cursor: cursor, folder: folder, stop: stop);
+      } on Stopped {
+        break;
+      }
       if ((stop?.stopped ?? false) || category(into) == null) break;
       var fresh = 0;
       final now = DateTime.now();

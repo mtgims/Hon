@@ -47,7 +47,7 @@ class Copies {
     final depth = settings.d('versions.depth').round(), keys = titleKeys(g);
     final alt = g.titleAlt.split(RegExp(r'\s*[;|\n]\s*')).where((t) => titleKey(t) != titleKey(g.title) && RegExp(r'^[\x20-\x7E]{3,}$').hasMatch(t)).firstOrNull;
     Future<List<Gallery>> one(Source s, String text) async {
-      final r = await s.search(SearchQuery(text: text));
+      final r = await s.search(SearchQuery(text: text), stop: stop);
       final items = r.items.where(shown).toList();
       final opened = await Future.wait([for (final x in items.take(depth)) loader.fetch(x).then((d) => d ?? x)]);
       return [...opened, ...items.skip(depth)].where(shown).toList();

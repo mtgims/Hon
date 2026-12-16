@@ -17,6 +17,7 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'favorites_test.dart' show start;
+import 'package:hon/core/work.dart';
 
 /// Lists one card per search, named after the feed it was asked for.
 class FeedSource extends Source {
@@ -41,14 +42,14 @@ class FeedSource extends Source {
   @override
   Map<String, String> get sorts => const {'new': 'Newest'};
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     asked.add(q.feed);
     texts.add(q.text);
     return ResultPage([Gallery(source: id, id: 'g${q.feed}', title: '$_name ${q.feed.isEmpty ? 'newest' : q.feed}', pages: 3)]);
   }
 
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async =>
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async =>
       ResultPage([Gallery(source: id, id: 'fav', title: '$_name favorite', pages: 3)]);
   @override
   Gallery? parseLink(String s) => null;
@@ -62,7 +63,7 @@ class HeldSource extends FeedSource {
   final List<Completer<void>> held;
   static var running = 0, most = 0;
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     running++;
     if (running > most) most = running;
     final c = Completer<void>();
@@ -78,7 +79,7 @@ class CheckedSource extends FeedSource {
   CheckedSource() : super('c', 'Checked');
   var passed = false;
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     if (!passed) {
       passed = true;
       throw SourceException('c.example wants a person to pass its browser check. Open it to answer it', code: 'browserCheck', source: 'c');

@@ -10,6 +10,7 @@ import 'package:hon/sources/source.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/core/work.dart';
 
 class SlowSource extends Source {
   var details = 0, chapters = 0;
@@ -26,7 +27,7 @@ class SlowSource extends Source {
   @override
   bool isFavorite(Gallery g) => false;
   @override
-  Future<Gallery> detail(Gallery g) async {
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     details++;
     await detailDone.future;
     return Gallery(

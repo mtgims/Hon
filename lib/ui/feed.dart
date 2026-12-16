@@ -4,6 +4,7 @@ import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
+import '../core/work.dart';
 import '../sources/source.dart';
 import 'desktop.dart';
 import 'gallery_card.dart';
@@ -27,7 +28,8 @@ Widget openCheckButton(String id, VoidCallback retry) => FilledButton.icon(
 
 /// Infinite list, filtered locally.
 class Feed extends StatefulWidget {
-  final Future<ResultPage> Function(String? cursor) load;
+  /// Given up through [Stop] once the feed is refreshed or closed.
+  final Future<ResultPage> Function(String? cursor, Stop stop) load;
   final String where;
   final ValueChanged<int?>? onTotal;
   final Widget? header; // above the results, scrolling with them (see PaneHeader)
@@ -46,6 +48,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
   bool loading = false, end = false, showHidden = false;
   int idle = 0; // pages in a row that added nothing visible
   int gen = 0;
+  Stop _stop = Stop();
   int burst = 0; // automatic loads since the user last scrolled
   double lastPx = 0;
 
@@ -62,6 +65,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
 
   @override
   void dispose() {
+    _stop.stop();
     refreshSignal.removeListener(_onRefresh);
     scroll.dispose();
     selection.dispose();
@@ -98,7 +102,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
       if (manual) idle = burst = 0;
     });
     try {
-      final r = await widget.load(cursor);
+      final r = await widget.load(cursor, _stop);
       if (!mounted || my != gen) return;
       final fresh = [for (final g in r.items) if (seen.add(g.key)) g];
       setState(() {
@@ -112,7 +116,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
       // Keep loading while the viewport isn't full (heavy blacklists).
       WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _maybe() : null);
     } catch (e) {
-      if (!mounted || my != gen) return;
+      if (!mounted || my != gen || e is Stopped) return;
       setState(() {
         loading = false;
         error = '$e';
@@ -123,6 +127,8 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
 
   Future<void> _refresh() {
     gen++;
+    _stop.stop();
+    _stop = Stop();
     setState(() {
       items.clear();
       seen.clear();

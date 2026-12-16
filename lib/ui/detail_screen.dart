@@ -11,6 +11,7 @@ import '../core/library.dart';
 import '../core/models.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
+import '../core/work.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
 import 'desktop.dart';
@@ -44,6 +45,9 @@ class _DetailScreenState extends State<DetailScreen> {
   final _scroll = ScrollController();
   final _sel = Selection();
 
+  /// The series page asked of the site, given up when this page closes (unless Read still wants it).
+  final _stop = Stop();
+
   Source? get src => app.sources[g.source];
   LibraryItem? get item => app.library.byKey[g.key] ?? _given;
 
@@ -63,6 +67,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   void dispose() {
+    _stop.stop();
     refreshSignal.removeListener(_onRefresh);
     _scroll.dispose();
     _sel.dispose();
@@ -94,7 +99,7 @@ class _DetailScreenState extends State<DetailScreen> {
     });
     try {
       // Shared with Read pressed meanwhile: the site is asked once.
-      final d = await app.series.get(src!, g, onPart: (first) {
+      final d = await app.series.get(src!, g, stop: _stop, onPart: (first) {
         if (mounted) setState(() => g = first);
       });
       if (!mounted) return;
