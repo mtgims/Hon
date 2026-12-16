@@ -7,6 +7,7 @@ import 'package:hon/core/secrets.dart';
 import 'package:hon/ui/best_versions.dart';
 import 'package:image/image.dart' as img;
 import 'package:hon/core/chapter_filter.dart';
+import 'package:hon/core/copies.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/settings.dart';
@@ -15,6 +16,7 @@ import 'package:hon/sources/source.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'browse_test.dart' show HeldSource;
 import 'favorites_test.dart' show start;
 
 Gallery series(String source, String title, {String alt = '', List<double> numbers = const [], String lang = 'en', DateTime? last}) => Gallery(
@@ -328,6 +330,33 @@ void main() {
     expect(rankVersions(copies, const VersionRanking()).first.$1.source, 'en');
   });
 
+  test('other sources are searched for copies a few at a time, as many as Settings says', () async {
+    final dir = await Directory.systemTemp.createTemp('hon-others');
+    addTearDown(() => dir.delete(recursive: true));
+    app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
+    final held = <Completer<void>>[];
+    HeldSource.running = 0;
+    HeldSource.most = 0;
+    app.sources.clear();
+    for (var i = 0; i < 9; i++) {
+      app.sources['s$i'] = HeldSource('s$i', held);
+    }
+    app.settings.set('search.parallel', 2.0);
+    final loader = CopyLoader(app.copies);
+    addTearDown(loader.dispose);
+    final done = app.copies.searchOthers(Gallery(source: 'mine', id: 'x', title: 'Some title'), loader);
+    await pumpEventQueue();
+    expect(held.length, 2);
+    while (held.any((c) => !c.isCompleted)) {
+      for (final c in [...held.where((c) => !c.isCompleted)]) {
+        c.complete();
+      }
+      await pumpEventQueue();
+    }
+    expect((await done).length, 9, reason: 'each source searched');
+    expect(HeldSource.most, 2);
+  });
+
   group('probing pages', () {
     late HttpServer server;
     late Directory dir;
@@ -356,9 +385,9 @@ void main() {
     test('reads the shorter side of a page; a page that fails twice is broken', () async {
       final ok = PageSource('ok', 'http://127.0.0.1:${server.port}/900'), bad = PageSource('bad', 'http://127.0.0.1:${server.port}/x');
       final g = series('ok', 'T', numbers: [1, 2]);
-      expect(await probePages(ok, g), (px: 900, broken: false, slow: false));
+      expect(await app.copies.probePages(ok, g), (px: 900, broken: false, slow: false));
       expect(ok.asked, ['c2.0#10'], reason: 'the latest chapter, a middle page');
-      expect((await probePages(bad, series('bad', 'T', numbers: [1]))).broken, isTrue);
+      expect((await app.copies.probePages(bad, series('bad', 'T', numbers: [1]))).broken, isTrue);
       expect(bad.asked, ['c1.0#10', 'c1.0#0']);
     });
   });

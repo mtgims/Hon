@@ -8,7 +8,6 @@ import '../core/library.dart';
 import '../core/models.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
-import '../sources/source.dart';
 import 'chapter_filter_sheet.dart';
 import 'desktop.dart';
 import 'detail_screen.dart';
@@ -17,14 +16,6 @@ import 'gallery_card.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
 import 'widgets.dart';
-
-/// Series seen this session, so the reader knows what comes next.
-final _seen = <String, Gallery>{};
-
-void rememberSeries(Gallery series) {
-  if (series.isSeries && series.chapters.isNotEmpty) _seen[series.seriesKey] = series;
-  app.shelf.refresh(series);
-}
 
 final _gapRows = Expando<({List<(int, int)> gaps, List<(int, List<(int, int)>)> at})>();
 
@@ -127,48 +118,24 @@ Future<Widget> seriesReader(Gallery series) async {
   var s = series;
   final src = app.sources[s.source];
   if (s.chapters.isEmpty && app.chapters.savedSeries(s.key) == null && src != null) {
-    s = await fetchSeries(src, s);
+    s = await app.series.get(src, s);
   }
   final at = app.chapters.progress(s).at;
   if (at == null) throw ReaderProblem(tr('No chapter to read'));
   return chapterReader(s, at.entry, page: at.page);
 }
 
-final _fetching = <String, Future<Gallery>>{};
-
-/// A series' page from its site, remembered. Asked while the same is on its way (the series page
-/// and its Read button), both get the one answer.
-Future<Gallery> fetchSeries(Source src, Gallery g, {void Function(Gallery first)? onPart}) {
-  if (onPart != null) (_parts[g.key] ??= []).add(onPart);
-  return _fetching[g.key] ??= () async {
-    try {
-      final d = await src.detailInParts(g, (first) {
-        for (final f in [...?_parts[g.key]]) {
-          f(first);
-        }
-      });
-      rememberSeries(d);
-      return d;
-    } finally {
-      _fetching.remove(g.key);
-      _parts.remove(g.key);
-    }
-  }();
-}
-
-final _parts = <String, List<void Function(Gallery)>>{};
 
 typedef ChapterLink = ({String label, Future<void> Function(BuildContext) open});
 
 /// For the reader's last page.
 Future<ChapterLink?> nextChapter(Gallery chapter) async {
   final saved = app.chapters.savedSeries(chapter.key);
-  Gallery? series = _seen[chapter.seriesKey] ?? saved?.gallery;
+  Gallery? series = app.series.known(chapter.seriesKey) ?? saved?.gallery;
   final src = app.sources[chapter.source];
   if (chapter.chapter.isNotEmpty && src != null && (series == null || series.chapters.isEmpty)) {
     try {
-      series = await src.detail(chapter.series);
-      rememberSeries(series);
+      series = await app.series.get(src, chapter.series);
     } on Exception {
       // Offline: only saved chapters.
     }

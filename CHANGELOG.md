@@ -68,6 +68,8 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- Best versions, Compare sources and Better sources ask other sources a few at a time, as many as Settings › Search › All sources: how many search at once, instead of all at once; and they stop asking once you leave the page.
+- In All sources, retrying a source that failed waits its turn with the others instead of searching alongside them, so the setting's limit holds.
 - A chapter read to its end stays read when it's opened again (to re-read it, from "Next chapter", or by Continue on a series read through), until it's marked unread: it no longer counts as unread again in the library, the chapter list, Updates and the Unread filter. Continue still picks it up where it was left.
 - A chapter read before no longer shows pages in the wrong places when Hon's image cache held the wrong picture for one: for sites that list a chapter's pages together (almost all of them), a cached page is used only if it still comes from the page's address, and is fetched again otherwise. Pages cached by older versions are fetched again once.
 - iPhone and iPad: AVIF pages (Atsumaru and other sites) are decoded by Hon itself, as on the other platforms, so they also show on iOS 15, whose system has no AVIF decoder.
@@ -114,6 +116,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- `lib/core/work.dart` is Hon's one way to stop, limit and share background work (`Stop`, `Pool`, `Shared`). The all-sources search (`SourceSearch`), fetching series pages (`SeriesPages`) and loading copies on other sources (`Copies`, `CopyLoader`) moved out of the screens into `lib/core` on top of it. `test/architecture_test.dart` checks the dependency rules from the import lines.
 - The reader's page logic (page sizes, thin strips joined to their page, spreads, continuous mode's layout, pages to load and measure ahead, and how a series opens) is a plain-Dart `ReaderSession` in `lib/core`, tested without widgets; the reader screen keeps drawing, gestures and image loading.
 - One way for the library, History and Settings to say which part changed (`PartVersions`: a category, a series, the chapter settings), replacing three counters of their own; a series' shown chapters and gaps are no longer worked out again when a setting that isn't about chapters changes.
 - A series' chapters (order, filter, gaps, missing, where to continue) and each library category's rows (filters, sorting, unread counts) are worked out in two plain-Dart classes in `lib/core` (`ChapterLists`, `LibraryRows`) that take the library, history, settings and downloads they read, instead of in the screens through the global `app`; History and the image cache have their own files.

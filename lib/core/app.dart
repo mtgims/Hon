@@ -26,6 +26,8 @@ import 'chapter_lists.dart';
 import 'library_rows.dart';
 import 'history.dart';
 import 'image_cache.dart';
+import 'copies.dart';
+import 'series.dart';
 
 export 'chapter_lists.dart';
 export 'history.dart';
@@ -52,6 +54,8 @@ class App {
   late Updater updates;
   late final chapters = ChapterLists(library, history, settings, downloads, sources);
   late final libraryRows = LibraryRows(shelf, library, history, settings, sources);
+  late final series = SeriesPages(shelf);
+  late final copies = Copies(sources, settings, series, images);
   Timer? _updateTimer;
 
   /// False in tests: nothing is written, and first-start questions aren't asked.

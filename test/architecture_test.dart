@@ -1,0 +1,85 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+// The dependency rules of CLAUDE.md §3 and CONTRIBUTING.md, read from the import lines.
+
+final _importRe = RegExp(r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''', multiLine: true);
+
+/// Every Dart file under [dir] with what it imports: `lib/…` for Hon's own files, the URI for
+/// the rest.
+Map<String, List<String>> imports(String dir) => {
+      for (final f in Directory(dir).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        f.path: [
+          for (final m in _importRe.allMatches(f.readAsStringSync()))
+            if (m[1]!.startsWith('package:hon/'))
+              'lib/${m[1]!.substring(12)}'
+            else if (!m[1]!.contains(':'))
+              File(f.path).parent.uri.resolve(m[1]!).toFilePath()
+            else
+              m[1]!,
+        ],
+    };
+
+bool _inside(String path, String dir) => path.startsWith('$dir/');
+
+// dart:ui is the engine's (sizes, locales, codecs), not the widgets'.
+bool _flutterBeyondFoundation(String uri) =>
+    uri.startsWith('package:material_ui/') ||
+    (uri.startsWith('package:flutter/') && uri != 'package:flutter/foundation.dart');
+
+List<String> broken(Map<String, List<String>> graph, bool Function(String file, String import) bad, String why) => [
+      for (final MapEntry(key: file, value: list) in graph.entries)
+        for (final i in list)
+          if (bad(file, i)) '$file imports $i: $why',
+    ];
+
+void main() {
+  final lib = imports('lib');
+
+  test('core, extensions and sources never import the UI', () {
+    expect(
+        broken(lib, (f, i) => !_inside(f, 'lib/ui') && f != 'lib/main.dart' && (_inside(i, 'lib/ui') || i == 'lib/main.dart'),
+            'only lib/ui and lib/main.dart may use the UI. Move what core needs out of lib/ui, or pass it in as a parameter'),
+        isEmpty);
+  });
+
+  test('of core, only the composition root imports the extensions', () {
+    expect(
+        broken(lib, (f, i) => _inside(f, 'lib/core') && f != 'lib/core/app.dart' && _inside(i, 'lib/extensions'),
+            'lib/core/app.dart wires the extensions in; other core code takes what it needs as a parameter'),
+        isEmpty);
+  });
+
+  test('core, extensions and sources use Flutter only through foundation', () {
+    // Each needs more of Flutter for what it does: the image decoder hook, frame and touch
+    // timing, platform channels for updates.
+    const allowed = {'lib/core/images.dart', 'lib/core/telemetry.dart', 'lib/core/updates.dart'};
+    expect(
+        broken(
+            lib,
+            (f, i) => (_inside(f, 'lib/core') || _inside(f, 'lib/extensions') || _inside(f, 'lib/sources')) && !allowed.contains(f) && _flutterBeyondFoundation(i),
+            'beyond package:flutter/foundation.dart is the UI\'s; keep this logic plain Dart'),
+        isEmpty);
+  });
+
+  test('the packages never import the app, nor Flutter', () {
+    for (final p in Directory('packages').listSync().whereType<Directory>().where((d) => Directory('${d.path}/lib').existsSync())) {
+      expect(
+          broken(imports('${p.path}/lib'), (f, i) => i.startsWith('lib/') || i.contains('/lib/core/') || i.contains('/lib/ui/') || i.startsWith('package:flutter') || i.startsWith('package:material_ui') || i == 'dart:ui',
+              'packages are plain Dart and know nothing of Hon; pass what they need in'),
+          isEmpty,
+          reason: p.path);
+    }
+  });
+
+  test('screens get series pages through SeriesPages, never from the source', () {
+    final direct = RegExp(r'\.(detail|detailInParts)\(');
+    final found = [
+      for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        for (final (i, line) in f.readAsLinesSync().indexed)
+          if (direct.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'one request for everyone who asks, and the reader learns what comes next');
+  });
+}

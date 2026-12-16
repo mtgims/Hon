@@ -43,6 +43,9 @@ Changes that go against these aren't accepted.
   errors and timing from a recording, the dependency's docs or the real code.
 - Code in `lib/core`, `lib/extensions` and `lib/sources` never imports `lib/ui`, and the
   packages never import the app (they stay plain Dart, without Flutter).
+  `test/architecture_test.dart` checks both. Screens don't do background work themselves:
+  searches, series pages and the like live in `lib/core`, and limit, stop and share their work
+  with `lib/core/work.dart` (`Pool`, `Stop`, `Shared`).
 - A new dependency needs a reason and a licence compatible with GPL-3.0.
 - A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
   use the app (the comment at the top of that file explains the sections and versions).

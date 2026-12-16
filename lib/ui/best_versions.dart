@@ -4,205 +4,19 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
-import '../core/blacklist.dart';
-import '../core/chapter_filter.dart';
 import '../core/migrate.dart';
-import '../core/query.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
-import '../core/unscramble.dart' show imageSize;
 import '../core/versions.dart';
-import '../sources/source.dart';
+import '../core/copies.dart';
+import '../core/work.dart';
 import 'browse.dart' show sourceIcon;
-import 'chapters.dart' show fetchSeries;
 import 'detail_screen.dart' show DetailScreen;
 import 'desktop.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 import '../core/telemetry.dart';
-
-/// Series pages and sample pages loaded in the last few minutes, per app: searching again, or
-/// comparing a title just seen in a search, needs no new requests.
-final _recent = Expando<Map<String, (DateTime, Object)>>();
-const _keepFor = Duration(minutes: 10);
-
-T? _remembered<T>(String key) {
-  final m = _recent[app];
-  final e = m?[key];
-  if (e == null || DateTime.now().difference(e.$1) > _keepFor || e.$2 is! T) return null;
-  return e.$2 as T;
-}
-
-void _remember(String key, Object value) {
-  final m = _recent[app] ??= {};
-  m.removeWhere((_, e) => DateTime.now().difference(e.$1) > _keepFor);
-  m[key] = (DateTime.now(), value);
-}
-
-/// Fetches copies' series pages and, when page quality is compared, a sample page; once each.
-class CopyLoader extends ChangeNotifier {
-  /// Each copy's series page, or null when it couldn't be fetched.
-  final fetched = <String, Gallery?>{};
-  final probed = <String, PageProbe>{};
-  final _fetches = <String, Future<Gallery?>>{}, _probes = <String, Future<void>>{};
-  bool _gone = false;
-  bool get quality => app.settings.b('versions.quality');
-
-  /// [g]'s series page, once. [fresh]: again even when [g] has chapters (a library copy's may be
-  /// old). Null when it couldn't be fetched.
-  Future<Gallery?> fetch(Gallery g, {bool fresh = false}) => _fetches[g.key] ??= () async {
-        final src = app.sources[g.source];
-        Gallery? d = src == null ? null : g;
-        if (src != null && g.isSeries && (fresh || g.chapters.isEmpty)) {
-          d = fresh ? null : _remembered<Gallery>('series ${g.key}');
-          if (d == null) {
-            try {
-              d = await fetchSeries(src, g);
-              _remember('series ${g.key}', d);
-            } catch (_) {
-              d = null;
-            }
-          }
-        }
-        fetched[g.key] = d;
-        _changed();
-        return d;
-      }();
-
-  /// Whether [g]'s series page is in, or failed.
-  bool has(Gallery g) => fetched.containsKey(g.key);
-
-  Future<void> _probe(Gallery d) => _probes[d.key] ??= () async {
-        final src = app.sources[d.source];
-        if (src == null) return;
-        final p = probed[d.key] = _remembered<PageProbe>('probe ${d.key}') ?? await probePages(src, d);
-        _remember('probe ${d.key}', p);
-        _changed();
-      }();
-
-  /// Everything [compare] needs for [gr].
-  Future<void> load(VersionGroup gr, {String? fresh}) => Future.wait([
-        for (final g in gr.copies)
-          fetch(g, fresh: g.key == fresh).then((d) => d != null && quality ? _probe(d) : null),
-      ]);
-
-  /// The copy and its stats, or null while either is on its way; failed fetches have no stats.
-  (Gallery, VersionStats?)? copy(Gallery g) {
-    if (!fetched.containsKey(g.key)) return null;
-    final d = fetched[g.key];
-    if (d == null) return (g, null);
-    if (quality && !probed.containsKey(g.key)) {
-      _probe(d); // turned on after it loaded
-      return null;
-    }
-    final probe = quality ? probed[g.key] : null;
-    final kept = _stats[g.key];
-    if (kept != null && identical(kept.$1, d) && identical(kept.$2, probe)) return (d, kept.$3);
-    final st = versionStats(d, app.settings.chapterFilterFor(d.key), probe: probe, languages: myLanguages());
-    _stats[g.key] = (d, probe, st);
-    return (d, st);
-  }
-
-  /// Each copy's stats while its page, probe and the settings stay the same: every rebuild
-  /// counted every copy's chapters again, a quarter of the UI thread in an all-sources search.
-  final _stats = <String, (Gallery, PageProbe?, VersionStats)>{};
-  final _settings = app.settings;
-
-  CopyLoader() {
-    _settings.addListener(_stats.clear);
-  }
-
-  /// Best first, the copies that couldn't be compared, and those still loading. Null until all
-  /// are in or, with [partial], until two are: a slow source shouldn't hold up the rest.
-  ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed, List<Gallery> waiting})? compare(VersionGroup gr, {bool partial = false}) {
-    final all = [for (final g in gr.copies) (g, copy(g))];
-    final waiting = [for (final (g, k) in all) if (k == null) g];
-    final known = [for (final (_, k) in all) ?k];
-    if (waiting.isNotEmpty && (!partial || known.length < 2)) return null;
-    final s = app.settings;
-    final ranking = VersionRanking(
-        by: s.s('versions.rank'), prefer: sourceList(s.s('versions.prefer')), avoid: sourceList(s.s('versions.avoid')), languages: myLanguages(chapters: true));
-    return (
-      ranked: rankVersions([for (final k in known) if (k.$2 case final st?) (k.$1, st)], ranking,
-          nameOf: (id) => app.sources[id]?.name ?? id, languagesOf: (id) => app.sources[id]?.languages ?? const []),
-      failed: [for (final k in known) if (k.$2 == null) k.$1],
-      waiting: waiting,
-    );
-  }
-
-  void _changed() {
-    if (!_gone) notifyListeners();
-  }
-
-  @override
-  void dispose() {
-    _gone = true;
-    _settings.removeListener(_stats.clear);
-    super.dispose();
-  }
-}
-
-/// Browse's My languages as base codes; with [chapters], Chapter languages first when set.
-Set<String> myLanguages({bool chapters = false}) {
-  final own = chapters ? parseLanguages(app.settings.s('chapters.languages')) : const <String>{};
-  return {for (final l in own.isNotEmpty ? own : app.settings.browseLanguages) baseLanguage(l)};
-}
-
-bool _shown(Gallery g) => app.settings.verdict(g, 'browse').action != BlAction.hide;
-
-/// Results with the first [depth] replaced by their series pages, which list alternative titles
-/// (search results seldom do: "So I'm a Spider, So What" is "Kumo Desu ga, Nani ka?" only there).
-/// [ready] is false while some are on their way.
-({List<Gallery> items, bool ready}) withSeriesPages(List<Gallery> items, CopyLoader loader, int depth) {
-  var ready = true;
-  final out = <Gallery>[];
-  for (final (i, g) in items.indexed) {
-    if (i >= depth) {
-      out.add(g);
-      continue;
-    }
-    loader.fetch(g);
-    if (!loader.has(g)) ready = false;
-    final d = loader.fetched[g.key] ?? g;
-    if (_shown(d)) out.add(d);
-  }
-  return (items: out, ready: ready);
-}
-
-/// [g] (its series page) searched on every other source by its title, and on those where that
-/// found nothing like it, by its alternative title: source id → results, the first few as series
-/// pages, hidden ones left out.
-/// [each] gets each source's results as they come.
-Future<Map<String, List<Gallery>>> searchOthers(Gallery g, CopyLoader loader, {void Function(String source, List<Gallery> results)? each}) async {
-  final depth = app.settings.d('versions.depth').round(), keys = titleKeys(g);
-  final alt = g.titleAlt.split(RegExp(r'\s*[;|\n]\s*')).where((t) => titleKey(t) != titleKey(g.title) && RegExp(r'^[\x20-\x7E]{3,}$').hasMatch(t)).firstOrNull;
-  Future<List<Gallery>> one(Source s, String text) async {
-    final r = await s.search(SearchQuery(text: text));
-    final items = r.items.where(_shown).toList();
-    final opened = await Future.wait([for (final x in items.take(depth)) loader.fetch(x).then((d) => d ?? x)]);
-    return [...opened, ...items.skip(depth)].where(_shown).toList();
-  }
-
-  final out = <String, List<Gallery>>{};
-  await Future.wait([
-    for (final s in app.sources.values)
-      if (s.id != g.source)
-        () async {
-          var list = await one(s, g.title).catchError((Object _) => <Gallery>[]);
-          if (alt != null && !list.any((x) => titleKeys(x).any(keys.contains))) {
-            list = [...list, ...await one(s, alt).catchError((Object _) => <Gallery>[])];
-          }
-          out[s.id] = list;
-          each?.call(s.id, list);
-        }(),
-  ]);
-  return out;
-}
-
-/// The copies of [g] among [others], [g] first; null when no other source has it.
-VersionGroup? groupWith(Gallery g, Map<String, List<Gallery>> others) =>
-    groupVersions({g.source: [g], ...others}, apart: app.settings.versionsApart).where((gr) => gr.copies.any((c) => c.key == g.key)).firstOrNull;
 
 /// Moves the library's [from] to [to] (a series page with chapters) after asking. Undo in the toast.
 Future<bool> moveTitle(BuildContext context, Gallery from, Gallery to) async {
@@ -238,7 +52,7 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
   @override
   bool get wantKeepAlive => true;
 
-  final loader = CopyLoader();
+  final loader = CopyLoader(app.copies);
   final open = <String>{};
 
   @override
@@ -295,7 +109,7 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
     var ready = true;
     final results = <String, List<Gallery>>{};
     for (final MapEntry(:key, :value) in widget.results.entries) {
-      final r = withSeriesPages(value, loader, depth);
+      final r = loader.withSeriesPages(value, depth);
       results[key] = r.items;
       ready = ready && r.ready;
     }
@@ -450,7 +264,8 @@ class VersionsScreen extends StatefulWidget {
 }
 
 class _VersionsScreenState extends State<VersionsScreen> {
-  final loader = CopyLoader();
+  final loader = CopyLoader(app.copies);
+  final _stop = Stop();
   Map<String, List<Gallery>>? results;
   bool searching = true;
   late final Gallery current = widget.gallery;
@@ -461,7 +276,7 @@ class _VersionsScreenState extends State<VersionsScreen> {
     loader.addListener(() => setState(() {}));
     loader.fetch(current, fresh: true).then((d) {
       if (mounted) setState(() => results = {});
-      return searchOthers(d ?? current, loader, each: (id, l) {
+      return app.copies.searchOthers(d ?? current, loader, stop: _stop, each: (id, l) {
         if (mounted) setState(() => results = {...?results, id: l});
       });
     }).then((r) {
@@ -471,6 +286,7 @@ class _VersionsScreenState extends State<VersionsScreen> {
 
   @override
   void dispose() {
+    _stop.stop();
     loader.dispose();
     super.dispose();
   }
@@ -484,7 +300,7 @@ class _VersionsScreenState extends State<VersionsScreen> {
   @override
   Widget build(BuildContext context) {
     final r = results;
-    final gr = r == null ? null : groupWith(loader.fetched[current.key] ?? current, r);
+    final gr = r == null ? null : app.copies.groupWith(loader.fetched[current.key] ?? current, r);
     if (gr != null) loader.load(gr, fresh: current.key);
     final cmp = gr == null ? null : loader.compare(gr, partial: true);
     final Widget body;
@@ -538,7 +354,8 @@ class BetterSourcesScreen extends StatefulWidget {
 enum _Check { waiting, searching, comparing, alone, best, better, moved }
 
 class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
-  final loader = CopyLoader();
+  final loader = CopyLoader(app.copies);
+  final _stop = Stop();
   final state = <String, _Check>{};
   final found = <String, ({Gallery current, (Gallery, VersionStats) best, VersionStats mine})>{};
   final movedTo = <String, Gallery>{};
@@ -554,6 +371,7 @@ class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
 
   @override
   void dispose() {
+    _stop.stop();
     loader.dispose();
     super.dispose();
   }
@@ -568,9 +386,9 @@ class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
       _set(g.key, _Check.searching);
       final mine = await loader.fetch(g, fresh: true) ?? g;
       if (!mounted) return;
-      final r = await searchOthers(mine, loader);
+      final r = await app.copies.searchOthers(mine, loader, stop: _stop);
       if (!mounted) return;
-      final gr = groupWith(mine, r);
+      final gr = app.copies.groupWith(mine, r);
       if (gr == null) {
         _set(g.key, _Check.alone);
         continue;
@@ -632,37 +450,6 @@ class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
         Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: Section(children: rows))),
       ]),
     );
-  }
-}
-
-/// Loads one page of [g] (a series: of its latest chapter in the user's languages) through the
-/// image cache, as the reader would, so reading it later costs nothing more.
-Future<PageProbe> probePages(Source src, Gallery g) async {
-  const unknown = (px: 0, broken: false, slow: false);
-  Future<PageProbe> run() async {
-    var target = g;
-    if (g.isSeries) {
-      final c = sampleChapter(g, app.settings.chapterFilterFor(g.key));
-      if (c == null) return unknown;
-      target = await src.chapter(g, c.id);
-    }
-    for (final i in samplePages(target.pages)) {
-      try {
-        final took = Stopwatch()..start();
-        final bytes = await app.images.get('${target.key}#$i', (a) => src.pageUrl(target, i, attempt: a), fix: src.fixPage, check: () => src.listedPageUrl(target, i));
-        final size = imageSize(bytes);
-        return (px: size == null ? 0 : math.min(size.width, size.height), broken: false, slow: took.elapsed > const Duration(seconds: 6));
-      } catch (_) {
-        // Next candidate.
-      }
-    }
-    return (px: 0, broken: true, slow: false);
-  }
-
-  try {
-    return await run().timeout(const Duration(seconds: 45), onTimeout: () => (px: 0, broken: false, slow: true));
-  } catch (_) {
-    return (px: 0, broken: true, slow: false);
   }
 }
 
