@@ -70,9 +70,9 @@ class _ReaderLoadingState extends State<ReaderLoading> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final r = reader;
-    if (r != null) return r;
+  Widget build(BuildContext context) => reader ?? Watch(on: [app.settings.part('reader.background')], builder: (context, _) => _loading(context));
+
+  Widget _loading(BuildContext context) {
     final bg = Color(app.settings.i('reader.background'));
     final fg = bg.computeLuminance() > .5 ? Colors.black87 : Colors.white70;
     final e = error;

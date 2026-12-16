@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/settings.dart' show Settings;
 import '../core/migrate.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
@@ -298,7 +299,10 @@ class _VersionsScreenState extends State<VersionsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      Watch(on: [for (final k in const ['versions.', Settings.chapterPart, 'grid.titleLang', 'browse.languages', 'ui.layout']) app.settings.part(k)], builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     final r = results;
     final gr = r == null ? null : app.copies.groupWith(loader.fetched[current.key] ?? current, r);
     if (gr != null) loader.load(gr, fresh: current.key);
@@ -502,7 +506,9 @@ class CopyRow extends StatelessWidget {
   const CopyRow({super.key, required this.gallery, this.cover = true, required this.line, this.trailing, this.menu, this.onTap});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Watch(on: [app.settings.part('grid.')], builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     const coverW = 44.0;
     final item = app.library.byKey[gallery.key];
     return InkWell(

@@ -102,7 +102,12 @@ class Reads {
   static final _open = <Reads>[];
   final _seen = <(Store, Object)>{};
 
+  /// Told of every read, for tests that check what a whole page reads.
+  @visibleForTesting
+  static void Function(Store store, Object key)? spy;
+
   static void _note(Store store, Object key) {
+    spy?.call(store, key);
     if (_open.isNotEmpty) _open.last._seen.add((store, key));
   }
 

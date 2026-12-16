@@ -1077,7 +1077,8 @@ class _IosTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
-        final labels = s.b('nav.labels'), scaler = MediaQuery.textScalerOf(context);
+        // The pill keeps its height, so its labels grow only so far with the text size, as iOS's own do.
+        final labels = s.b('nav.labels'), scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.4);
         // Landscape: slim bar, icon beside the label.
         final flat = MediaQuery.sizeOf(context).height < 500;
         final style = (flat ? text.labelMedium! : text.labelSmall!).copyWith(fontWeight: FontWeight.w600, fontSize: flat ? null : 10.5);
@@ -1117,7 +1118,7 @@ class _IosTabBar extends StatelessWidget {
           final i = Badge(isLabelVisible: badge.isNotEmpty, label: Text(badge), child: Icon(icon, size: flat ? 20 : 24, color: fg));
           // The label stays in the text colour: the accent on its tint is too faint to read at this size.
           final l = Text(label,
-              maxLines: 1, overflow: TextOverflow.fade, softWrap: false, style: style.copyWith(color: p.s.onSurface, fontWeight: on ? FontWeight.w700 : null));
+              maxLines: 1, overflow: TextOverflow.fade, softWrap: false, textScaler: scaler, style: style.copyWith(color: p.s.onSurface, fontWeight: on ? FontWeight.w700 : null));
           return Semantics(
             selected: on,
             button: true,

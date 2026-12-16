@@ -134,7 +134,10 @@ class OptTile extends StatelessWidget {
   const OptTile(this.o, {super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      Watch(on: [for (final k in [o.key, 'net.drawn', 'ui.layout', 'ui.style']) app.settings.part(k)], builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     final s = app.settings, desk = isDesktop(context);
     if (!desk) return _touch(context);
     final reset = s.isDefault(o.key)
