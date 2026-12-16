@@ -249,8 +249,9 @@ Planned, not in api 1 yet: ratings, comments, archive downloads and reading-prog
 
 Hon ignores capability names it doesn't know (older Hon refused them), so an extension can name
 newer ones and still run on older Hon. What it can't run without goes in `manifest.requires`:
-`updates`, `chapterPages`, `uint8array`, `themes` or `selectors4` (selectors such as `:has()`,
-see the engine README). A Hon without one of them won't install it
+`updates`, `chapterPages`, `uint8array`, `themes`, `selectors4` (selectors such as `:has()`,
+see the engine README) or `imageLimits` (rate limits marked `images`, which older Hon doesn't
+apply to page images). A Hon without one of them won't install it
 and says to update Hon. Most extensions need none: Hon finds `updates` by the method, and older
 Hon just doesn't call it.
 
@@ -337,7 +338,8 @@ put what only your site does in `tests`.
 ## Manners
 
 - Respect the site: put its documented limits in `rateLimits` (per endpoint with `path` when
-  the site documents them that way), cache what you reuse
+  the site documents them that way; `images: true` when its limit covers the page images Hon
+  fetches too, with a link to where it says so), cache what you reuse
   (`host.cache`), and ask for no more than the call needs.
 - Prefer the site's API to its pages, and `host.select` to regexes over big pages.
 - Calls time out after 60 s, and scripts may run 2 s without waiting on the host.

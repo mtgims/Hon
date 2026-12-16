@@ -5,6 +5,7 @@ import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
+import 'package:extension_engine/extension_engine.dart' show SlotDropped;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
@@ -340,7 +341,7 @@ class Downloads extends ChangeNotifier with Store {
   Future<void> _seriesArt(Gallery series, String folder, Stop stop) async {
     if (series.thumb.isEmpty || !settings.b('dl.seriesCover') || await stop.step(library.hasArt(folder))) return;
     try {
-      final r = await stop.step(net.get(Uri.parse(series.thumb)));
+      final r = await stop.step(net.get(Uri.parse(series.thumb), source: series.source, later: true, wanted: () => !stop.stopped));
       if (r.status >= 400 || r.bytes.isEmpty) return;
       await stop.step(library.saveArt(folder, r.bytes, series.thumb));
     } on Stopped {
@@ -389,7 +390,13 @@ class Downloads extends ChangeNotifier with Store {
   Future<void> _page(Source src, Gallery g, int i, Directory dir, Stop stop) =>
       Retry(settings.i('dl.retries') + 1, wait: retryWait).run((attempt) async {
         final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
-        final r = await net.get(u, maxRetries: 0);
+        final Resp r;
+        try {
+          r = await net.get(u, source: src.id, later: true, wanted: () => !stop.stopped, maxRetries: 0);
+        } on SlotDropped {
+          stop.check();
+          rethrow;
+        }
         if (r.status >= 400 || r.bytes.isEmpty) {
           throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
         }

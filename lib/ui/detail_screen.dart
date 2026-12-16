@@ -78,7 +78,7 @@ class _DetailScreenState extends State<DetailScreen> {
     final it = item;
     if (it == null || !it.isSeries || it.art != null || d.thumb.isEmpty || !app.settings.b('dl.seriesCover')) return;
     try {
-      final bytes = await app.images.get(d.thumb, (_) async => Uri.parse(d.thumb));
+      final bytes = await app.images.get(d.thumb, (_) async => Uri.parse(d.thumb), source: d.source);
       if (!app.library.items.contains(it)) return; // deleted meanwhile
       if (await app.library.saveArt(it.path, bytes, d.thumb)) await app.library.scan();
     } on Exception {
@@ -465,7 +465,7 @@ class _DetailScreenState extends State<DetailScreen> {
           width: w,
           height: box.maxHeight.isFinite ? min(h, box.maxHeight) : h,
           color: p.raised,
-          child: !remote || small.isEmpty || small == g.thumb ? null : Image(image: AppImage.url(small), fit: BoxFit.cover, gaplessPlayback: true));
+          child: !remote || small.isEmpty || small == g.thumb ? null : Image(image: AppImage.url(small, source: g.source), fit: BoxFit.cover, gaplessPlayback: true));
     }
 
     Widget sized(ImageProvider i, {bool remote = true}) => LayoutBuilder(builder: (context, box) {
@@ -485,7 +485,7 @@ class _DetailScreenState extends State<DetailScreen> {
               builder: (_, f) => f.data == null ? LayoutBuilder(builder: (_, box) => coverSpace(box, remote: false)) : sized(pageImage(f.data!), remote: false))
           : g.thumb.isEmpty
               ? Container(height: 200, color: p.raised, child: const Center(child: Icon(Icons.image_outlined)))
-              : sized(AppImage.url(g.thumb)),
+              : sized(AppImage.url(g.thumb, source: g.source)),
     );
     final buttons = <Widget>[
       FilledButton.icon(

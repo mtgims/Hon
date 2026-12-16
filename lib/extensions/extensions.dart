@@ -14,7 +14,7 @@ import '../sources/source.dart';
 import 'extension_source.dart';
 import 'protocol.dart';
 import '../core/l10n.dart';
-import '../core/net.dart' show PlatformClient, dartClient;
+import '../core/net.dart' show PlatformClient, SiteGate, dartClient;
 import '../core/telemetry.dart';
 
 /// With the keys pinned when it was added (empty: unsigned).
@@ -179,7 +179,7 @@ typedef ExtensionUpdate = ({Installed installed, RepoEntry entry, String repo});
 /// Each runs as an [ExtensionSource] in `app.sources`, stored as `<dir>/<id>.js`, or `<id>.honx`
 /// for packages with files. Sign-ins and password settings live in [Secrets]
 /// (`ext.<id>.cookies`, `ext.<id>.secret.<key>`), never in files.
-class Extensions extends ChangeNotifier {
+class Extensions extends ChangeNotifier implements SiteGate {
   final Directory dir;
   final Secrets secrets;
   final Settings settings;
@@ -1071,6 +1071,20 @@ class Extensions extends ChangeNotifier {
     }
     return out;
   }
+
+  ExtensionSource? _source(String id) => _trials[id] ?? switch (sources[id]) { final ExtensionSource s => s, _ => null };
+
+  @override
+  Future<void> slot(String source, Uri u, {bool later = false, bool Function()? wanted}) async {
+    final ext = _source(source)?.ext;
+    if (ext == null) return;
+    final took = Stopwatch()..start();
+    await ext.slot(u, later: later, wanted: wanted);
+    if (took.elapsedMilliseconds > 50) Telemetry.log('siteWait', {'source': source, 'ms': took.elapsedMilliseconds, 'later': later});
+  }
+
+  @override
+  void retryAfter(String source, String host, Duration wait) => _source(source)?.ext.retryAfter(host, wait);
 
   @override
   void dispose() {

@@ -154,7 +154,7 @@ void main() {
       expect(() => checkHonManifest(m({'sorts': [{'key': 'x'}]})), bad('key and label'));
       expect(checkHonManifest(m({'capabilities': ['teleport', 'suggest']})), isNotNull);
       expect(() => checkHonManifest(m({'capabilities': 'suggest'})), bad('capabilities'));
-      expect(checkHonManifest(m({'requires': ['updates', 'selectors4']})), isNotNull);
+      expect(checkHonManifest(m({'requires': ['updates', 'selectors4', 'imageLimits']})), isNotNull);
       expect(() => checkHonManifest(m({'requires': ['teleport', 'updates']})), bad('needs a newer Hon (it uses teleport)'));
       expect(() => checkHonManifest(m({'filters': [{'key': 'x', 'type': 'slider'}]})), bad('key and a type'));
       expect(() => checkHonManifest(m({'alsoOn': 'b.c'})), bad('alsoOn'));

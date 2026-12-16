@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:extension_engine/extension_engine.dart' show SlotDropped;
+
 import 'net.dart';
 import 'settings.dart';
 
@@ -31,22 +33,23 @@ class ImageCacheDisk {
   ///
   /// With [check], a cached file is used only if it came from the address [check] gives now
   /// (compared by file name, as servers and signatures change), so a wrong file put there once
-  /// doesn't stay. When [check] fails (offline) the cached file is used.
+  /// doesn't stay. When [check] fails (offline) the cached file is used. [source], the source it
+  /// is for, holds the request to that source's limits (see [SiteGate]).
   Future<Uint8List> get(String key, Future<Uri> Function(int attempt) url,
-      {Future<Uint8List> Function(Uri, Uint8List)? fix, bool Function()? wanted, Future<Uri?> Function()? check}) {
+      {Future<Uint8List> Function(Uri, Uint8List)? fix, bool Function()? wanted, Future<Uri?> Function()? check, String? source}) {
     final w = wanted ?? () => true;
     if (_inflight[key] case final going?) {
       going.wanted.add(w);
       return going.bytes;
     }
     final all = [w];
-    final bytes = _get(key, url, fix, () => all.any((w) => w()), check).whenComplete(() => _inflight.remove(key));
+    final bytes = _get(key, url, fix, () => all.any((w) => w()), check, source).whenComplete(() => _inflight.remove(key));
     _inflight[key] = (bytes: bytes, wanted: all);
     return bytes;
   }
 
   Future<Uint8List> _get(String key, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix,
-      bool Function() wanted, Future<Uri?> Function()? check) async {
+      bool Function() wanted, Future<Uri?> Function()? check, String? source) async {
     final f = _f(key), disk = settings.i('net.cacheMb') > 0;
     _Cached? kept;
     if (disk && await f.exists()) {
@@ -61,7 +64,7 @@ class ImageCacheDisk {
       if (now == null || kept.from == _name(now)) return kept.bytes;
     }
     try {
-      return await _fetch(f, url, fix, wanted, disk);
+      return await _fetch(f, url, fix, wanted, disk, source);
     } on NotWanted {
       rethrow;
     } on Exception {
@@ -73,13 +76,19 @@ class ImageCacheDisk {
   }
 
   Future<Uint8List> _fetch(File f, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix,
-      bool Function() wanted, bool disk) async {
+      bool Function() wanted, bool disk, String? source) async {
     for (var attempt = 0;; attempt++) {
       try {
         if (!wanted()) throw const NotWanted();
         final u = await url(attempt);
         if (!wanted()) throw const NotWanted();
-        final r = await net.get(u);
+        // These tries are the only ones: each asks the source for the address again.
+        final Resp r;
+        try {
+          r = await net.get(u, source: source, wanted: wanted, maxRetries: 0);
+        } on SlotDropped {
+          throw const NotWanted();
+        }
         if (r.status >= 400 || r.bytes.isEmpty) throw NetException('Image error ${r.status}');
         final bytes = fix == null ? r.bytes : await fix(u, r.bytes);
         if (disk) {
@@ -97,6 +106,7 @@ class ImageCacheDisk {
         return bytes;
       } on NetException {
         if (attempt >= 2) rethrow;
+        await Future<void>.delayed(Duration(seconds: 1 << attempt));
       }
     }
   }

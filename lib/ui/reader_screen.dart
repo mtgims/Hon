@@ -191,6 +191,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     return AppImage('${g.key}#$i', (attempt) => _source.pageUrl(g, i, attempt: attempt),
         fix: (u, b) => _source.fixPage(u, b),
         check: () => _source.listedPageUrl(g, i),
+        source: _source.id,
         // Preloaded pages of a chapter left behind aren't fetched.
         wanted: () => mounted && widget.gallery.key == g.key);
   }
@@ -630,6 +631,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
         width: w,
         height: h,
         label: '${i + 1}',
+        source: app.sources[widget.gallery.source],
         onSize: (info) => _measured(i, _fileSize(i, info)),
         onRetry: () => setState(() => retryTick[i] = (retryTick[i] ?? 0) + 1),
         elsewhere: widget.pages == null ? elsewhere(widget.gallery, app.sources) : const [],
@@ -1174,6 +1176,7 @@ class _PageImage extends StatefulWidget {
   final BoxFit fit;
   final double? width, height;
   final String label;
+  final Source? source;
   final void Function(ImageInfo info) onSize;
   final VoidCallback onRetry;
 
@@ -1187,6 +1190,7 @@ class _PageImage extends StatefulWidget {
       this.width,
       this.height,
       required this.label,
+      this.source,
       required this.onSize,
       required this.onRetry,
       this.elsewhere = const [],
@@ -1237,6 +1241,10 @@ class _PageImageState extends State<_PageImage> {
                     const Spinner(),
                     const SizedBox(height: 10),
                     Text(widget.label, style: const TextStyle(color: Colors.white60)),
+                    if (widget.source != null) ...[
+                      const SizedBox(height: 6),
+                      WaitLine(widget.source, style: const TextStyle(color: Colors.white60)),
+                    ],
                   ]),
                 ),
               ),

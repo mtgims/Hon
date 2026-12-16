@@ -89,7 +89,7 @@ class Copies {
       for (final i in samplePages(target.pages)) {
         try {
           final took = Stopwatch()..start();
-          final bytes = await images.get('${target.key}#$i', (a) => src.pageUrl(target, i, attempt: a), fix: src.fixPage, check: () => src.listedPageUrl(target, i));
+          final bytes = await images.get('${target.key}#$i', (a) => src.pageUrl(target, i, attempt: a), fix: src.fixPage, check: () => src.listedPageUrl(target, i), source: src.id);
           final size = imageSize(bytes);
           return (px: size == null ? 0 : math.min(size.width, size.height), broken: false, slow: took.elapsed > const Duration(seconds: 6));
         } catch (_) {

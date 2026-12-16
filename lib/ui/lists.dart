@@ -652,6 +652,8 @@ class _QueueScreenState extends State<_QueueScreen> {
                                     Text('${app.sources[t.gallery.source]?.name ?? ''}  ·  $label', maxLines: 2, overflow: TextOverflow.ellipsis,
                                         style: text.bodySmall?.copyWith(color: t.status == DlStatus.failed ? p.s.error : p.muted)),
                                     if (t.status == DlStatus.running)
+                                      WaitLine(app.sources[t.gallery.source], textAlign: TextAlign.start, style: text.bodySmall?.copyWith(color: p.muted)),
+                                    if (t.status == DlStatus.running)
                                       Padding(
                                           padding: const EdgeInsets.only(top: 7, right: 8),
                                           child: LinearProgressIndicator(value: total > 0 ? t.done / total : null, minHeight: 5, borderRadius: BorderRadius.circular(Radii.xs))),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -10,6 +11,7 @@ import '../core/change.dart';
 import '../core/images.dart';
 import '../core/library.dart';
 import '../core/l10n.dart';
+import '../sources/source.dart';
 import 'desktop.dart';
 import 'tokens.dart';
 
@@ -99,6 +101,49 @@ class _WatchState extends State<Watch> with RebuildWhenShown {
   }
 }
 
+/// What a site's request limit holds back, once it's long enough to notice; nothing otherwise.
+class WaitLine extends StatefulWidget {
+  final Source? source;
+  final TextStyle? style;
+  final TextAlign textAlign;
+  const WaitLine(this.source, {super.key, this.style, this.textAlign = TextAlign.center});
+
+  @override
+  State<WaitLine> createState() => _WaitLineState();
+}
+
+class _WaitLineState extends State<WaitLine> {
+  late final Timer _tick;
+  String _text = '';
+
+  String _now() {
+    final s = widget.source, wait = s?.waiting.inSeconds ?? 0;
+    return s == null || wait < 2 ? '' : tr("Waiting for {site}'s request limit, about {s} s.", {'site': s.name, 's': wait});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _text = _now();
+    // Rebuilt only when the text changes, so nothing is drawn again while no limit holds.
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      final t = _now();
+      if (t != _text) setState(() => _text = t);
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _text.isEmpty
+      ? const SizedBox.shrink()
+      : Text(_text, textAlign: widget.textAlign, maxLines: 2, overflow: TextOverflow.ellipsis, style: widget.style);
+}
+
 String timeAgo(DateTime t) {
   final d = DateTime.now().difference(t);
   if (d.inMinutes < 1) return tr('just now');
@@ -118,9 +163,12 @@ class AppImage extends ImageProvider<AppImage> {
 
   /// Where the picture comes from now, to tell whether the cached file is still it.
   final Future<Uri?> Function()? check;
-  const AppImage(this.key, this.url, {this.fix, this.wanted, this.check});
 
-  factory AppImage.url(String u) => AppImage(u, (_) async => Uri.parse(u));
+  /// The source it's for, whose rate limits it keeps.
+  final String? source;
+  const AppImage(this.key, this.url, {this.fix, this.wanted, this.check, this.source});
+
+  factory AppImage.url(String u, {String? source}) => AppImage(u, (_) async => Uri.parse(u), source: source);
 
   @override
   Future<AppImage> obtainKey(ImageConfiguration c) => SynchronousFuture(this);
@@ -131,7 +179,7 @@ class AppImage extends ImageProvider<AppImage> {
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     try {
-      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, wanted: wanted, check: check)));
+      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, wanted: wanted, check: check, source: source)));
     } catch (_) {
       // Don't keep failures in memory, so retry works.
       Future.microtask(() => PaintingBinding.instance.imageCache.evict(this));

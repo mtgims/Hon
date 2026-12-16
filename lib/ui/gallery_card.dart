@@ -266,7 +266,7 @@ class GalleryCover extends StatelessWidget {
               builder: (_, f) => f.data != null
                   ? img(pageImage(f.data!))
                   : f.connectionState == ConnectionState.done ? broken() : const SizedBox())
-          : g.thumb.isEmpty ? broken() : img(AppImage.url(g.thumb)),
+          : g.thumb.isEmpty ? broken() : img(AppImage.url(g.thumb, source: g.source)),
     );
   }
 }
