@@ -1,6 +1,6 @@
-// Settings screens in the Android style: Material 3 Expressive's grouped list, a tile per row
-// with big corners at a group's ends and small ones between. Other screens, and the iOS style,
-// keep their sections.
+// Settings screens in the Android style on phones and tablets: Material 3 Expressive's grouped
+// list, a tile per row with big corners at a group's ends and small ones between. Other screens,
+// the iOS style and desktop keep their sections.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,16 +8,17 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/settings_screen.dart';
+import 'package:hon/ui/shell.dart' show SideItem;
 import 'package:material_ui/material_ui.dart';
 
-Future<void> host(WidgetTester t, String style, Widget child) async {
+Future<void> host(WidgetTester t, String style, Widget child, {String layout = 'touch'}) async {
   await t.runAsync(() async {
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
   });
   app.settings
-    ..set('ui.layout', 'touch')
+    ..set('ui.layout', layout)
     ..set('ui.style', style)
     ..set('theme.animations', false);
   await t.pumpWidget(MaterialApp(
@@ -67,6 +68,18 @@ void main() {
     expect(find.byType(SettingsTile), findsNothing);
     await host(t, 'ios', SettingsLook(child: rows(['One', 'Two'])));
     expect(find.byType(SettingsTile), findsNothing);
+  });
+
+  testWidgets('on desktop, settings screens keep plain sections', (t) async {
+    await host(t, 'material', SettingsLook(child: rows(['One', 'Two'])), layout: 'desktop');
+    expect(find.byType(SettingsTile), findsNothing);
+    t.view.physicalSize = const Size(1400, 860);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: SettingsScreen())));
+    await t.pump();
+    expect(find.byType(SettingsTile), findsNothing);
+    expect(find.widgetWithText(SideItem, 'Appearance'), findsOneWidget, reason: 'the categories are sidebar rows, as in the app\'s sidebar');
   });
 
   testWidgets('an icon at the start of a settings row sits in a circle', (t) async {

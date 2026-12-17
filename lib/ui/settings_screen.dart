@@ -548,6 +548,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           final shown = current ?? _all.firstWhere((c) => c.name == 'Appearance');
           Widget item(_Cat c, {required bool first, required bool last}) {
             final on = filter.isEmpty && c == shown;
+            if (desk) return SideItem(icon: c.icon, label: tr(c.name), tooltip: tr(c.help), selected: on, onTap: () => _open(c));
             if (tiled) return SettingsTile(first: first, last: last, selected: on, child: _catTile(context, c, selected: on));
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 1),
@@ -577,9 +578,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: ListView(controller: _list, padding: withBarRoom(context, const EdgeInsets.fromLTRB(8, 4, 8, 16)), children: [
                         for (final g in _cats.entries) ...[
                           Padding(
-                            padding: EdgeInsets.fromLTRB(tiled ? 16 : 14, 18, 10, tiled ? 10 : 6),
-                            child: Text(tr(g.key),
-                                style: Theme.of(context).textTheme.titleSmall?.copyWith(color: tiled ? p.s.primary : p.muted, fontWeight: tiled ? FontWeight.w600 : FontWeight.w700)),
+                            padding: EdgeInsets.fromLTRB(desk ? 10 : tiled ? 16 : 14, desk ? 14 : 18, 10, desk ? 4 : tiled ? 10 : 6),
+                            child: desk
+                                ? Text(tr(g.key).toUpperCase(),
+                                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: p.muted, fontWeight: FontWeight.w700, letterSpacing: .8))
+                                : Text(tr(g.key),
+                                    style: Theme.of(context).textTheme.titleSmall?.copyWith(color: tiled ? p.s.primary : p.muted, fontWeight: tiled ? FontWeight.w600 : FontWeight.w700)),
                           ),
                           for (final (i, c) in g.value.where(_shows).indexed) item(c, first: i == 0, last: i == g.value.where(_shows).length - 1),
                         ],
@@ -597,7 +601,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
 extension on _SettingsScreenState {
   Widget _catTile(BuildContext context, _Cat c, {bool selected = false}) => ListTile(
-        minTileHeight: isDesktop(context) ? 52 : 64,
+        minTileHeight: 64,
         selected: selected,
         selectedColor: Palette(context).s.onPrimaryContainer,
         leading: settingsIcon(context, c.icon),

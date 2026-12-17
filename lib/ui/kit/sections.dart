@@ -39,16 +39,18 @@ class _RowTitle extends InheritedWidget {
   bool updateShouldNotify(_RowTitle old) => old.title != title;
 }
 
-/// Marks a settings screen. There, in the Android style, sections are Material 3 Expressive's
-/// grouped list: each row a tile of its own, big corners at a group's ends. A screen that can be
-/// opened from elsewhere marks itself, so it looks the same wherever it's opened from.
+/// Marks a settings screen. There, in the Android style on a phone or tablet, sections are
+/// Material 3 Expressive's grouped list: each row a tile of its own, big corners at a group's
+/// ends. Desktop keeps plain sections. A screen that can be opened from elsewhere marks itself,
+/// so it looks the same wherever it's opened from.
 class SettingsLook extends InheritedWidget {
   const SettingsLook({super.key, required super.child});
   @override
   bool updateShouldNotify(SettingsLook old) => false;
 }
 
-bool settingsLook(BuildContext c) => c.dependOnInheritedWidgetOfExactType<SettingsLook>() != null && !iosStyle(c);
+bool settingsLook(BuildContext c) =>
+    c.dependOnInheritedWidgetOfExactType<SettingsLook>() != null && !iosStyle(c) && !isDesktop(c);
 
 /// Rows in a [Section] that draw their own [SettingsTile]s, such as a reorderable list.
 class TiledRows extends StatelessWidget {
