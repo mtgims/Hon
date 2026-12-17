@@ -42,6 +42,8 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-17
+
 ### Changed
 
 - Desktop: scrollbars stay hidden, also while scrolling. Settings › Appearance › Scrollbars shows them while scrolling or always.
@@ -260,7 +262,8 @@ and the files it exports and imports (settings, rules, backups).
 - Every filter and blacklist is yours to write, import, export and turn off, and nearly everything else is a setting.
 - In English and Spanish (Latin America and Spain).
 
-[Unreleased]: https://github.com/mtgims/Hon/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/mtgims/Hon/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/mtgims/Hon/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/mtgims/Hon/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/mtgims/Hon/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/mtgims/Hon/compare/v1.1.0...v1.2.0
