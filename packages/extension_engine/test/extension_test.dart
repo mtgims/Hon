@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
 import 'package:test/test.dart';
@@ -593,6 +594,27 @@ void main() {
   test('concurrent first calls share one engine', () async {
     final r = await Future.wait([for (var i = 0; i < 5; i++) e.call('sleepy', [20])]);
     expect(r, List.filled(5, 'awake'));
+  });
+
+  test('code given as load is read when the engine first starts, once, and a failed read fails only that call', () async {
+    var reads = 0;
+    var fail = true;
+    final lazy = Extension(
+        load: () async {
+          reads++;
+          if (fail) throw ExtensionException(ExtensionException.load, 'Its file is missing');
+          return (code: ext, files: const <String, Uint8List>{});
+        },
+        manifest: e.manifest,
+        cache: cache);
+    addTearDown(lazy.dispose);
+    expect(reads, 0);
+    await expectLater(lazy.call('sleepy', [1]), throwsA(isA<ExtensionException>().having((x) => x.message, 'message', 'Its file is missing')));
+    fail = false;
+    expect(await Future.wait([lazy.call('sleepy', [1]), lazy.call('sleepy', [1])]), ['awake', 'awake']);
+    await lazy.shutdown();
+    expect(await lazy.call('sleepy', [1]), 'awake');
+    expect(reads, 2, reason: 'once for the failed call, once for the engine that started; a restart reuses it');
   });
 
   test('a big listing parses in the worker', () async {

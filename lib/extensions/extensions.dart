@@ -287,7 +287,50 @@ class Extensions extends ChangeNotifier implements SiteGate {
 
   Future<String> _readTheme(String id) async => _themeCode[id] ??= await _themeFile(id).readAsString();
 
+  /// Paths of the files in [dir] and its themes folder, relative to [dir].
+  Future<Set<String>> _listFiles() async {
+    Future<List<String>> names(Directory d) async {
+      try {
+        return [await for (final e in d.list(followLinks: false)) if (e is File) p.relative(e.path, from: dir.path)];
+      } on FileSystemException {
+        return const [];
+      }
+    }
+
+    final both = await Future.wait([names(dir), names(Directory(p.join(dir.path, 'themes')))]);
+    return {...both[0], ...both[1]};
+  }
+
   Future<String> _sitePackageCode(Installed i) async => Extension.themedCode(await _readTheme(i.theme!), i.siteConfig);
+
+  static String get _missing => tr('Its file is missing; install it again');
+
+  Future<bool> _hasCode(Installed i, Set<String>? files) async {
+    final need = i.theme == null ? [_file(i.id, packed: true), _file(i.id, packed: false)] : [_themeFile(i.theme!)];
+    if (files != null) return need.any((f) => files.contains(p.relative(f.path, from: dir.path)));
+    for (final f in need) {
+      if (await f.exists()) return true;
+    }
+    return false;
+  }
+
+  /// What the extension's engine runs, read the first time it starts. A failure shows on its row
+  /// and fails that call; the next call tries again.
+  Future<ExtensionCode> _codeOf(Installed i) async {
+    final String message;
+    try {
+      final package = i.theme == null ? ExtensionPackage.fromBytes(await _read(i.id)) : ExtensionPackage(await _sitePackageCode(i));
+      if (errors.remove(i.id) != null) notifyListeners();
+      return (code: package.code, files: package.files);
+    } on FileSystemException {
+      message = _missing;
+    } on ExtensionException catch (e) {
+      message = e.message;
+    }
+    errors[i.id] = message;
+    notifyListeners();
+    throw ExtensionException(ExtensionException.load, message);
+  }
 
   Future<Uint8List> _read(String id) async {
     final honx = _file(id, packed: true);
@@ -314,8 +357,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
     }
     if (_bindToPinned()) _save();
     await _share();
+    final files = await _listFiles();
     for (final i in installed.values) {
-      await _activate(i);
+      await _activate(i, null, files);
       if (i.dev != null) _watch(i.id, i.dev!);
     }
     notifyListeners();
@@ -431,20 +475,17 @@ class Extensions extends ChangeNotifier implements SiteGate {
         'checked': ?lastChecked?.toIso8601String(),
       });
 
-  Future<void> _activate(Installed i, [ExtensionPackage? package]) async {
+  /// Without [package], the code is read when the extension is first called; [files] (names in
+  /// the extensions folder and its themes folder) saves looking each one up when loading them all.
+  Future<void> _activate(Installed i, [ExtensionPackage? package, Set<String>? files]) async {
     final old = sources.remove(i.id);
     if (old is ExtensionSource) await old.ext.dispose();
     errors.remove(i.id);
-    try {
-      package ??= i.theme == null ? ExtensionPackage.fromBytes(await _read(i.id)) : ExtensionPackage(await _sitePackageCode(i));
-    } on FileSystemException {
-      errors[i.id] = tr('Its file is missing; install it again');
-      return;
-    } on ExtensionException catch (e) {
-      errors[i.id] = e.message;
+    if (package == null && !await _hasCode(i, files)) {
+      errors[i.id] = _missing;
       return;
     }
-    final src = sources[i.id] = ExtensionSource(_build(i.id, i.manifest, package, i.settings))
+    final src = sources[i.id] = ExtensionSource(_build(i.id, i.manifest, package, i.settings, load: () => _codeOf(i)))
       ..append = i.append
       ..defaultFilters = i.filters;
     _signedIn[i.id] = src.signedIn;
@@ -452,12 +493,13 @@ class Extensions extends ChangeNotifier implements SiteGate {
 
   /// [package] as a source wired like an installed one (network, cookies, checks, the user's
   /// settings for it), without installing it. [persist] off keeps cookies and storage in memory.
-  Extension _build(String id, Map<String, Object?> manifest, ExtensionPackage package, Map<String, Object?> values,
-      {bool persist = true}) {
+  Extension _build(String id, Map<String, Object?> manifest, ExtensionPackage? package, Map<String, Object?> values,
+      {bool persist = true, Future<ExtensionCode> Function()? load}) {
     final name = manifest['name'] as String? ?? id;
     return Extension(
-      code: package.code,
-      files: package.files,
+      code: package?.code,
+      files: package?.files ?? const {},
+      load: package == null ? load : null,
       manifest: manifest,
       cache: cache,
       storage: persist ? storage : MemoryStorage(),

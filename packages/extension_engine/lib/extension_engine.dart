@@ -1,6 +1,6 @@
 export 'package:qjs/qjs.dart' show JsLimits;
 
-export 'src/extension.dart' show BrowserCheckPass, BrowserRun, Extension, ExtensionCache, ExtensionException, IdleEngines, SelfTestResult;
+export 'src/extension.dart' show BrowserCheckPass, BrowserRun, Extension, ExtensionCache, ExtensionCode, ExtensionException, IdleEngines, SelfTestResult;
 export 'src/package.dart' show ExtensionPackage;
 export 'src/limits.dart' show SiteLimits, SlotDropped;
 export 'src/net.dart' show CookieJar, NetConfig, RateLimit, RoutedTransport, StoredCookie, netTransport, retryAfter;

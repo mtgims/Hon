@@ -505,6 +505,43 @@ var extension = {
       expect(File('${dir.path}/extensions/$id.js').existsSync(), isFalse);
     });
 
+    test('after a restart an extension is read when first called; a file gone or broken shows on its row', () async {
+      final m = manager();
+      final id = await m.installCode(extensionCode());
+      m.setSettings(id, {'base': base});
+      await m.flush();
+      final file = File('${dir.path}/extensions/$id.js');
+      final code = file.readAsStringSync();
+      expect(code, contains('title: w.name'));
+      Future<String> title() async => (await sources[id]!.detail(Gallery(source: id, id: '1', title: ''))).title;
+
+      sources.clear();
+      final again = manager();
+      await again.load();
+      file.writeAsStringSync(code.replaceFirst('title: w.name', "title: 'Edited ' + w.name"));
+      expect(await title(), 'Edited Work 1', reason: 'loading left the file unread');
+
+      await again.flush();
+      file.writeAsStringSync('PK\x03\x04 not a package');
+      sources.clear();
+      final broken = manager();
+      await broken.load();
+      expect(broken.errors[id], isNull, reason: 'its file is there; it is read when called');
+      await expectLater(title(), throwsA(isA<SourceException>()));
+      expect(broken.errors[id], isNotNull, reason: 'the row says what went wrong');
+      file.writeAsStringSync(code);
+      expect(await title(), 'Work 1', reason: 'the next call reads it again');
+      expect(broken.errors[id], isNull);
+
+      await broken.flush();
+      file.deleteSync();
+      sources.clear();
+      final third = manager();
+      await third.load();
+      expect(sources[id], isNull);
+      expect(third.errors[id], 'Its file is missing; install it again');
+    });
+
     // Sites refresh cookies on most answers: a notice for each rebuilt every page that shows
     // extensions, the search under the reader too, through a whole search of many sources.
     test('only signing in or out redraws pages; other cookies and keyring saves don\'t', () async {

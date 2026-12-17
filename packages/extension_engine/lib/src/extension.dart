@@ -203,11 +203,13 @@ class _Running {
   bool abandoned = false;
 }
 
-class Extension {
-  final String code;
+/// What an engine runs: the script, and the package's data files by path under `files/`, for
+/// `host.files`.
+typedef ExtensionCode = ({String code, Map<String, Uint8List> files});
 
-  /// Package data files by path under `files/`, for `host.files`.
-  final Map<String, Uint8List> files;
+class Extension {
+  final Future<ExtensionCode> Function() _load;
+  ExtensionCode? _code;
   final Map<String, Object?> manifest;
   final ExtensionCache cache;
   final NetConfig net;
@@ -304,10 +306,14 @@ class Extension {
   int _inFlight = 0;
   bool _disposed = false;
 
+  /// Give the script as [code] (with [files]), or as [load], which is called when the engine
+  /// first starts, so an extension nobody calls is never read. A [load] that throws fails that
+  /// call and is tried again on the next.
   Extension({
-    required this.code,
+    String? code,
+    Map<String, Uint8List> files = const {},
+    Future<ExtensionCode> Function()? load,
     required this.manifest,
-    this.files = const {},
     required this.cache,
     Map<String, Object?> settings = const {},
     Map<String, String> secrets = const {},
@@ -324,7 +330,10 @@ class Extension {
     this.onBrowserRun,
     this.onAgents,
     Map<String, String> agents = const {},
-  })  : idleEngines = idleEngines ?? IdleEngines.shared,
+  })  : assert((code == null) != (load == null), 'code or load, not both'),
+        _code = code == null ? null : (code: code, files: files),
+        _load = load ?? (() => throw StateError('no code')),
+        idleEngines = idleEngines ?? IdleEngines.shared,
         _agents = {...agents},
         _settings = settings,
         _secrets = secrets,
@@ -571,6 +580,18 @@ class Extension {
     final starting = _starting;
     if (starting != null) return starting;
     final gen = ++_gen;
+    return _starting = (_code != null ? Future.value(_code!) : _load().then((c) => _code = c)).then((c) => _spawnWith(c, gen)).then((w) {
+      _worker = w;
+      _starting = null;
+      return w;
+    }, onError: (Object e) {
+      _starting = null;
+      throw e;
+    });
+  }
+
+  Future<JsWorker> _spawnWith(ExtensionCode c, int gen) {
+    if (_disposed) throw StateError('Extension disposed');
     final creds = _credentials();
     final shown = {
       ...settings,
@@ -579,10 +600,10 @@ class Extension {
     final setup = NetSetup(net.copyWith(rateLimits: siteLimits.limits), _jar.toJson(), creds,
         agents: _agents,
         reach: reach,
-        files: files,
+        files: c.files,
         slots: _slots(),
         blocked: {for (final e in siteLimits.blocked.entries) e.key: e.value.millisecondsSinceEpoch});
-    return _starting = _spawn(code, manifest, shown, setup, limits, _host, onLog, onLocal: (m) {
+    return _spawn(c.code, manifest, shown, setup, limits, _host, onLog, onLocal: (m) {
       if (gen != _gen || m is! List) return;
       switch (m.firstOrNull) {
         case 'cookies':
@@ -595,13 +616,6 @@ class Extension {
           final kind = '${m[1]}';
           netTrouble[kind] = (netTrouble[kind] ?? 0) + 1;
       }
-    }).then((w) {
-      _worker = w;
-      _starting = null;
-      return w;
-    }, onError: (Object e) {
-      _starting = null;
-      throw e;
     });
   }
 

@@ -42,6 +42,14 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+### Fixed
+
+- Hon opens much sooner with many extensions installed: their code is read the first time each one is used, not all at startup. With 167 extensions on Linux the window showed after about 2 s, now about 0.6 s.
+
+### Internal
+
+- `Extension` takes its code as `load`, called when its engine first starts; `Extensions.load` builds each source from its saved manifest and checks the files with one listing.
+
 ## [1.4.1] - 2026-12-17
 
 ### Changed
