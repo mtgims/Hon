@@ -42,6 +42,8 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-17
+
 ### Added
 
 - Extensions can use more page selectors, such as `:has()`, `:is()`, `:where()` and `:nth-of-type()`; one that needs them lists `selectors4` in `manifest.requires`.
@@ -245,7 +247,8 @@ and the files it exports and imports (settings, rules, backups).
 - Every filter and blacklist is yours to write, import, export and turn off, and nearly everything else is a setting.
 - In English and Spanish (Latin America and Spain).
 
-[Unreleased]: https://github.com/mtgims/Hon/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/mtgims/Hon/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/mtgims/Hon/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/mtgims/Hon/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/mtgims/Hon/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/mtgims/Hon/compare/v1.0.1...v1.1.0
