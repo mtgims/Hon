@@ -70,16 +70,19 @@ class BrowseSources extends StatelessWidget {
   const BrowseSources({super.key});
 
   @override
-  Widget build(BuildContext context) => Pane(
-        title: tr('Browse'),
-        actions: [
-          MenuButton(moreIcon(context), tr('More'), () => [
-                MenuAct(tr('Extensions'), () => nav.go('extensions'), icon: Icons.extension_outlined),
-                MenuAct(tr('Where feeds go…'), () => openSettings('Feeds'), icon: Icons.dynamic_feed_outlined),
-              ]),
-        ],
-        toolbar: app.settings.b('nav.search') ? const SearchLauncher() : null,
-        body: const SourcesView(),
+  Widget build(BuildContext context) => Watch(
+        on: [for (final k in const ['nav.search', 'ui.layout', 'ui.style']) app.settings.part(k)],
+        builder: (context, _) => Pane(
+          title: tr('Browse'),
+          actions: [
+            MenuButton(moreIcon(context), tr('More'), () => [
+                  MenuAct(tr('Extensions'), () => nav.go('extensions'), icon: Icons.extension_outlined),
+                  MenuAct(tr('Where feeds go…'), () => openSettings('Feeds'), icon: Icons.dynamic_feed_outlined),
+                ]),
+          ],
+          toolbar: app.settings.b('nav.search') ? const SearchLauncher() : null,
+          body: const SourcesView(),
+        ),
       );
 }
 

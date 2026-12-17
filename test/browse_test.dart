@@ -413,6 +413,25 @@ var extension = {
     });
   }
 
+  testWidgets("turning off Browse's search bar in Settings takes it off Browse", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.sources['a'] = FeedSource('a', 'Alpha');
+    app.sources['z'] = FeedSource('z', 'Zeta');
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    nav.go('home');
+    await t.pumpAndSettle();
+    expect(find.byType(SearchLauncher), findsOneWidget);
+    nav.go('settings');
+    await t.pumpAndSettle();
+    app.settings.set('nav.search', false);
+    await t.pumpAndSettle();
+    nav.go('home');
+    await t.pumpAndSettle();
+    expect(find.byType(SearchLauncher), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
   for (final (layout, size, style) in const [
     ('desktop', Size(1400, 860), 'auto'),
     ('touch', Size(390, 844), 'material'),
