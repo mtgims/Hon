@@ -1094,8 +1094,10 @@ var theme = {
         final held = m.held['example.site']!;
         expect(held.hosts, ['collect.example']);
 
-        await expectLater(m.update(m.pending.single), throwsA(isA<WiderReach>()));
-        await m.update(m.pending.single, approved: held);
+        expect(await m.update(m.pending.single), isFalse);
+        expect(await m.update(m.pending.single, ask: (_) async => false), isFalse);
+        expect(version(m), '1.0.0');
+        expect(await m.update(m.pending.single, ask: (w) async => w.covers(held) && held.covers(w)), isTrue);
         expect(version(m), '1.1.0');
         expect(m.held, isEmpty);
         expect(m.hasSecret('example.site', 'pass'), isTrue);
@@ -1130,14 +1132,20 @@ var theme = {
         expect(await heldFor(withReach('1.0.0', fetch: ['127.0.0.1', 'x.example']), withReach('1.1.0')), isNull, reason: 'narrower');
       });
 
-      test('an approval covers what it named and nothing more', () async {
+      test('a newer version that reaches further still is asked about for all it adds', () async {
         final m = await installedFrom(repo('a', '1.0.0', signer: keyA, code: withReach('1.0.0')));
         repo('a', '1.1.0', signer: keyA, code: withReach('1.1.0', fetch: ['127.0.0.1', 'one.example']));
         await m.checkUpdates();
-        final first = m.held['example.site']!;
+        expect(m.held['example.site']!.hosts, ['one.example']);
         repo('a', '1.2.0', signer: keyA, code: withReach('1.2.0', fetch: ['127.0.0.1', 'one.example', 'two.example']));
         await m.checkUpdates();
-        await expectLater(m.update(m.pending.single, approved: first), throwsA(isA<WiderReach>().having((w) => w.hosts, 'hosts', ['one.example', 'two.example'])));
+        expect(m.held['example.site']!.hosts, ['one.example', 'two.example']);
+        final asked = <List<String>>[];
+        expect(await m.update(m.pending.single, ask: (w) async {
+          asked.add(w.hosts);
+          return false;
+        }), isFalse);
+        expect(asked, [['one.example', 'two.example']]);
         expect(version(m), '1.0.0');
       });
 
@@ -1280,9 +1288,28 @@ var theme = {
           expect(m.themes['wp']!.version, '1.0.0');
           final held = m.held['wp']!;
           expect(held.hosts, ['collect.example']);
-          await m.updateTheme(m.pendingThemes.single, approved: held);
+          expect(await m.updateTheme(m.pendingThemes.single, ask: (w) async => w.hosts.join() == held.hosts.join()), isTrue);
           expect(m.themes['wp']!.version, '1.1.0');
           expect((sources['com.alpha'] as ExtensionSource).ext.hosts, contains('collect.example'));
+        });
+
+        test('a site that moved, on a theme that reaches further, asks about each and then installs', () async {
+          final m = manager();
+          final a = await add(m, themed('a', '1.0.0', [site('com.alpha', 'alpha.com')], signer: keyA));
+          await m.install(a.extensions.single, a);
+          themed('a', '1.1.0', [{...site('com.alpha', 'alpha.net'), 'version': '1.1.0'}], signer: keyA, extra: ['collect.example']);
+          await m.checkUpdates();
+          expect(m.themes['wp']!.version, '1.0.0');
+          expect(m.installed['com.alpha']!.version, '1.0.0');
+          expect(m.waitsForOk('com.alpha'), isTrue, reason: 'its theme waits');
+
+          final asked = <String, List<String>>{};
+          expect(await m.update(m.pending.single, ask: (w) async => (asked[w.id] = w.hosts) == w.hosts), isTrue);
+          expect(asked, {'wp': ['collect.example'], 'com.alpha': ['alpha.net']});
+          expect(m.themes['wp']!.version, '1.1.0');
+          expect(m.installed['com.alpha']!.version, '1.1.0');
+          expect(m.held, isEmpty);
+          expect(m.waitsForOk('com.alpha'), isFalse);
         });
 
         test('a file that would become a site on a theme reaching further stays a file', () async {

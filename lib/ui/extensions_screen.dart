@@ -97,22 +97,23 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(ext.checkIfDue(every: const Duration(minutes: 10))));
   }
 
-  // The spinner shows while it installs, not while it asks.
-  Future<void> _update(ExtensionUpdate u) => _guard(() => updateAsking(context, (ok) async {
-        setState(() => updating.add(u.installed.id));
+  Future<void> _update(ExtensionUpdate u) => _guard(() async {
+        void busy(bool on) => mounted ? setState(() => on ? updating.add(u.installed.id) : updating.remove(u.installed.id)) : null;
+        busy(true);
         try {
-          await ext.update(u, approved: ok);
+          await ext.update(u, ask: askReach(context, busy));
         } finally {
-          if (mounted) setState(() => updating.remove(u.installed.id));
+          busy(false);
         }
-      }));
+      });
 
   Future<void> _updateAll() async {
-    setState(() => updating.addAll(ext.pending.map((u) => u.installed.id)));
+    void busy(bool on) => mounted ? setState(() => on ? updating.addAll(ext.pending.map((u) => u.installed.id)) : updating.clear()) : null;
+    busy(true);
     try {
-      await ext.updateAll();
+      await ext.updateAll(ask: askReach(context, busy));
     } finally {
-      if (mounted) setState(updating.clear);
+      busy(false);
     }
   }
 
@@ -234,7 +235,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                   title: tr('{name} theme {version}', {'name': t.installed.name, 'version': t.theme.version}),
                   help: [plural(ext.sitesOn(t.installed.id), 'For 1 site', 'For {n} sites'), if (ext.held.containsKey(t.installed.id)) tr('Needs your OK')].join(' · '),
                   control: FilledButton.tonal(
-                      onPressed: updating.isEmpty ? () => _guard(() => updateAsking(context, (ok) => ext.updateTheme(t, approved: ok))) : null,
+                      onPressed: updating.isEmpty ? () => _guard(() => ext.updateTheme(t, ask: askReach(context))) : null,
                       child: Text(tr('Update'))),
                 ),
               if (problems.isNotEmpty)
@@ -289,7 +290,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                     help: [
                       _summary(i),
                       if (pending[i.id] case final u?) tr('Version {version} is out', {'version': u.entry.version}),
-                      if (pending.containsKey(i.id) && ext.held.containsKey(i.id)) tr('Needs your OK'),
+                      if (pending.containsKey(i.id) && ext.waitsForOk(i.id)) tr('Needs your OK'),
                     ].join(' · '),
                     small: true,
                     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(i.id))),
@@ -328,14 +329,14 @@ Future<bool> confirmReach(BuildContext context, WiderReach w) => confirm(
       cancel: tr('Keep current'),
     );
 
-/// Runs [update]; one that would reach further is asked about, then run again with the OK.
-Future<void> updateAsking(BuildContext context, Future<void> Function(WiderReach? approved) update) async {
-  try {
-    await update(null);
-  } on WiderReach catch (w) {
-    if (context.mounted && await confirmReach(context, w)) await update(w);
-  }
-}
+/// Asks with [confirmReach] for an update that would reach further. [busy], when given, is
+/// turned off while the question is open: a spinner shows while it installs, not while it asks.
+AskReach askReach(BuildContext context, [void Function(bool on)? busy]) => (w) async {
+      busy?.call(false);
+      final yes = context.mounted && await confirmReach(context, w);
+      if (yes) busy?.call(true);
+      return yes;
+    };
 
 /// Before code from somewhere else takes [name]'s place.
 Future<bool> confirmReplace(BuildContext context, String name) =>
@@ -412,7 +413,7 @@ class _Header extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: () async {
                     try {
-                      await updateAsking(context, (ok) => app.extensions.update(u, approved: ok));
+                      await app.extensions.update(u, ask: askReach(context));
                     } on Exception catch (e) {
                       if (context.mounted) toast(context, '$e');
                     }
@@ -612,17 +613,14 @@ class _RepoPageState extends State<RepoPage> {
 
   Future<bool> _install(Repo r, RepoEntry e, {bool replace = false}) async {
     var done = false;
+    void spin(bool on) => mounted ? setState(() => on ? busy.add(e.id) : busy.remove(e.id)) : null;
     try {
-      // The spinner shows while it installs, not while it asks.
-      await updateAsking(context, (ok) async {
-        setState(() => busy.add(e.id));
-        try {
-          await app.extensions.install(e, r, replace: replace, approved: ok);
-          done = true;
-        } finally {
-          if (mounted) setState(() => busy.remove(e.id));
-        }
-      });
+      spin(true);
+      try {
+        done = await app.extensions.install(e, r, replace: replace, ask: askReach(context, spin));
+      } finally {
+        spin(false);
+      }
     } on RepoException catch (x) {
       if (mounted) toast(context, '${e.name}: ${x.message}');
     } on ExtensionException catch (x) {

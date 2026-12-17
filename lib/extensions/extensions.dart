@@ -170,6 +170,9 @@ class WiderReach implements Exception {
       : tr('{name} would also connect to {hosts}', {'name': name, 'hosts': hosts.join(', ')});
 }
 
+/// Asked when an update would reach further; true lets it.
+typedef AskReach = Future<bool> Function(WiderReach wider);
+
 /// A newer theme in a repo than the one installed.
 typedef ThemeUpdate = ({InstalledTheme installed, RepoTheme theme, String repo});
 
@@ -390,9 +393,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
     );
   }
 
-  /// Throws [WiderReach] when any of [changes] (old manifest, new one) widens, unless [approved]
-  /// already covers it.
-  static void _checkReach(String id, String name, Iterable<(Map<String, Object?>, Map<String, Object?>)> changes, WiderReach? approved) {
+  /// Throws [WiderReach] when any of [changes] (old manifest, new one) widens, unless an OK in
+  /// [approved] already covers it.
+  static void _checkReach(String id, String name, Iterable<(Map<String, Object?>, Map<String, Object?>)> changes, List<WiderReach> approved) {
     final hosts = <String>{}, cookies = <String>{};
     for (final (was, next) in changes) {
       final w = _widening(was, next);
@@ -401,7 +404,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
     }
     if (hosts.isEmpty && cookies.isEmpty) return;
     final wider = WiderReach(id, name, hosts.toList(), cookies.toList());
-    if (approved != null && approved.id == id && approved.covers(wider)) return;
+    if (approved.any((a) => a.id == id && a.covers(wider))) return;
     throw wider;
   }
 
@@ -589,10 +592,29 @@ class Extensions extends ChangeNotifier implements SiteGate {
     notifyListeners();
   }
 
-  /// From [repo], or an update when [entry] is already installed from it ([sameSource]); then an
-  /// update that reaches further throws [WiderReach] unless [approved] covers it. Over a copy from
-  /// elsewhere it throws [OtherSource], unless [replace], which drops that copy's sign-in first.
-  Future<void> install(RepoEntry entry, Repo repo, {bool replace = false, WiderReach? approved}) async {
+  /// From [repo], or an update when [entry] is already installed from it ([sameSource]). An
+  /// update that reaches further installs only if [ask] agrees; false when it didn't. Over a copy
+  /// from elsewhere it throws [OtherSource], unless [replace], which drops that copy's sign-in first.
+  Future<bool> install(RepoEntry entry, Repo repo, {bool replace = false, AskReach? ask}) async =>
+      await _reaching(ask, (ok) => _installEntry(entry, repo, replace: replace, approved: ok)) == null;
+
+  /// Runs [run] with the OKs given so far. Each time it would reach further it [ask]s, and runs
+  /// again once the user agrees: a themed site can need one for its theme and one of its own.
+  /// Returns what it would still reach, or null once it ran.
+  static Future<WiderReach?> _reaching(AskReach? ask, Future<void> Function(List<WiderReach> ok) run) async {
+    final ok = <WiderReach>[];
+    while (true) {
+      try {
+        await run(ok);
+        return null;
+      } on WiderReach catch (w) {
+        if (ask == null || !await ask(w)) return w;
+        ok.add(w);
+      }
+    }
+  }
+
+  Future<void> _installEntry(RepoEntry entry, Repo repo, {bool replace = false, List<WiderReach> approved = const []}) async {
     await Telemetry.span('install', () async {
       final url = repo.url.toString(), have = installed[entry.id];
       final same = have != null && sameSource(entry.id, repo);
@@ -602,7 +624,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
         _checkTheme(theme, repo);
         await _ensureTheme(theme, repo, approved: approved);
         if (have != null && !same) await _forget(entry.id, have.manifest);
-        await _installSite(theme.id, entry.config!, repo: url, keys: _keysOf(repo), approved: same ? approved : null, check: same);
+        await _installSite(theme.id, entry.config!, repo: url, keys: _keysOf(repo), approved: same ? approved : const [], check: same);
         return;
       }
       final d = await repoClient(net).download(entry);
@@ -625,8 +647,8 @@ class Extensions extends ChangeNotifier implements SiteGate {
 
   /// [t] at least at the repo's version: downloaded when missing or older, and its sites
   /// started again with the new code. Throws [WiderReach] when the new code would let a site
-  /// reach further, unless [approved] covers it.
-  Future<void> _ensureTheme(RepoTheme t, Repo repo, {WiderReach? approved}) async {
+  /// reach further, unless an OK in [approved] covers it.
+  Future<void> _ensureTheme(RepoTheme t, Repo repo, {List<WiderReach> approved = const []}) async {
     _checkTheme(t, repo);
     final have = themes[t.id];
     if (have != null && compareVersions(t.version, have.version) <= 0) return;
@@ -649,6 +671,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
     await tmp.rename(f.path);
     _themeCode[t.id] = d.code;
     themes[t.id] = InstalledTheme(t.id, d.manifest['version'] as String, d.sha256, d.manifest, repo: repo.url.toString(), keys: _keysOf(repo));
+    held.remove(t.id);
     _save();
     for (final i in sites) {
       if (next[i.id] case final m?) {
@@ -669,9 +692,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
   static const _fixed = {'id', 'version'};
 
   /// With [check], an update: throws [WiderReach] when the site would reach further than the
-  /// installed one, unless [approved] covers it.
+  /// installed one, unless an OK in [approved] covers it.
   Future<String> _installSite(String theme, Map<String, Object?> config,
-      {String? repo, List<String> keys = const [], WiderReach? approved, bool check = false}) async {
+      {String? repo, List<String> keys = const [], List<WiderReach> approved = const [], bool check = false}) async {
     final id = config['id'] as String;
     final old = installed[id];
     final overrides = {...?old?.overrides}..removeWhere((k, _) => _fixed.contains(k));
@@ -836,25 +859,32 @@ class Extensions extends ChangeNotifier implements SiteGate {
   final _fetched = <String, Repo>{};
   final _conversions = <ExtensionUpdate>[];
 
-  /// Throws [WiderReach] (and holds it in [held]) when the update would reach further, unless
-  /// [approved] covers it.
-  Future<void> update(ExtensionUpdate u, {WiderReach? approved}) async {
+  /// An update that would reach further installs only if [ask] agrees; until then it waits in
+  /// [held] and this is false.
+  Future<bool> update(ExtensionUpdate u, {AskReach? ask}) async {
     final repo = _fetched[u.repo];
     if (repo == null) throw RepoException(RepoException.network, tr('Check for updates again first'));
-    try {
-      await install(u.entry, repo, approved: approved);
-    } on WiderReach catch (e) {
-      held[e.id] = e;
-      notifyListeners();
-      rethrow;
+    final wider = await _reaching(ask, (ok) => _installEntry(u.entry, repo, approved: ok));
+    if (wider == null) available.removeWhere((x) => x.installed.id == u.installed.id);
+    return _settled(u.installed.id, wider);
+  }
+
+  /// Keeps [wider] in [held] for the user, or clears what [id] waited for once it's in.
+  bool _settled(String id, WiderReach? wider) {
+    if (wider == null) {
+      held.remove(id);
+    } else {
+      held[wider.id] = wider;
     }
-    held.remove(u.installed.id);
-    available.removeWhere((x) => x.installed.id == u.installed.id);
     notifyListeners();
+    return wider == null;
   }
 
   /// Updates waiting for the user to agree to what they'd newly reach, by extension or theme id.
   final held = <String, WiderReach>{};
+
+  /// Whether [id]'s update waits for the user: its own, or its theme's.
+  bool waitsForOk(String id) => held.containsKey(id) || held.containsKey(installed[id]?.theme);
 
   /// Newer themes from the last check.
   List<ThemeUpdate> themeUpdates = [];
@@ -863,18 +893,11 @@ class Extensions extends ChangeNotifier implements SiteGate {
           if (themes[u.installed.id] case final t? when compareVersions(u.theme.version, t.version) > 0) u,
       ];
 
-  Future<void> updateTheme(ThemeUpdate u, {WiderReach? approved}) async {
+  /// As [update], for a theme.
+  Future<bool> updateTheme(ThemeUpdate u, {AskReach? ask}) async {
     final repo = _fetched[u.repo];
     if (repo == null) throw RepoException(RepoException.network, tr('Check for updates again first'));
-    try {
-      await _ensureTheme(u.theme, repo, approved: approved);
-    } on WiderReach catch (e) {
-      held[e.id] = e;
-      notifyListeners();
-      rethrow;
-    }
-    held.remove(u.installed.id);
-    notifyListeners();
+    return _settled(u.installed.id, await _reaching(ask, (ok) => _ensureTheme(u.theme, repo, approved: ok)));
   }
 
   /// How many sites use [theme].
@@ -934,31 +957,45 @@ class Extensions extends ChangeNotifier implements SiteGate {
     if (updateMode == 'auto' && !manual) await updateAll(auto: true);
   }
 
-  Future<void> updateAll({bool auto = false}) async {
-    final done = <String>[], failed = <String, String>{};
-    for (final t in pendingThemes) {
+  /// Everything that needs no OK first; then, with [ask], each update that would reach further,
+  /// asking once per extension or theme.
+  Future<void> updateAll({bool auto = false, AskReach? ask}) async {
+    final done = <String>[], failed = <String, String>{}, declined = <String>{};
+    Future<void> each(String name, Future<bool> Function() run) async {
       try {
-        await updateTheme(t);
-        done.add(t.installed.name);
-      } on WiderReach {
-        // Waits in [held] for the user.
-      } on RepoException catch (e) {
-        failed[t.installed.name] = e.message;
-      }
-    }
-    for (final u in pending) {
-      final name = '${u.entry.name.isEmpty ? u.installed.manifest['name'] ?? u.installed.id : u.entry.name}';
-      try {
-        await update(u);
-        done.add(name);
-      } on WiderReach {
-        // Waits in [held] for the user.
+        if (await run()) done.add(name);
       } on RepoException catch (e) {
         failed[name] = e.message;
       } on ExtensionException catch (e) {
         failed[name] = e.message;
       } on ArgumentError catch (e) {
         failed[name] = '${e.message}';
+      }
+    }
+
+    String nameOf(ExtensionUpdate u) => '${u.entry.name.isEmpty ? u.installed.manifest['name'] ?? u.installed.id : u.entry.name}';
+    for (final t in pendingThemes) {
+      await each(t.installed.name, () => updateTheme(t));
+    }
+    for (final u in pending) {
+      await each(nameOf(u), () => update(u));
+    }
+    if (ask != null) {
+      Future<bool> once(WiderReach w) async {
+        if (declined.contains(w.id)) return false;
+        final yes = await ask(w);
+        if (!yes) declined.add(w.id);
+        return yes;
+      }
+
+      // Taken before asking: a site held by its theme no longer looks held once the theme is in.
+      final heldThemes = [for (final t in pendingThemes) if (held.containsKey(t.installed.id)) t];
+      final heldSites = [for (final u in pending) if (waitsForOk(u.installed.id) || held.containsKey(u.entry.theme)) u];
+      for (final t in heldThemes) {
+        await each(t.installed.name, () => updateTheme(t, ask: once));
+      }
+      for (final u in heldSites) {
+        await each(nameOf(u), () => update(u, ask: once));
       }
     }
     updateFailed = failed;

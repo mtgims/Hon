@@ -109,7 +109,7 @@ class _ShellState extends State<Shell> {
   final _searchText = TextEditingController();
   final _inner = <String>{}; // sections with something to go back to
   late final _notices = UpdateNotices(app.updates);
-  late final _extNotices = ExtensionUpdateNotices(app.extensions);
+  late final _extNotices = ExtensionUpdateNotices(app.extensions, ask: askReach(context));
   late final AppLifecycleListener _life;
 
   @override

@@ -269,6 +269,82 @@ void main() {
     await t.pump(const Duration(seconds: 6));
   });
 
+  /// Example (reaching [extra] too) and Plain at [version], both in one repo.
+  Future<Directory> pairRepo(String version, {List<String> extra = const []}) async {
+    final repo = await exampleRepo(version, extra: extra);
+    File('${repo.path}/plain.js').writeAsStringSync('''
+var extension = {
+  manifest: { id: 'plain.site', name: 'Plain', version: '$version', api: 1, languages: ['en'], hosts: ['plain.example'] },
+  async search() { return { items: [] }; },
+  async item(id) { return { id: id, title: id }; },
+};
+''');
+    File('${repo.path}/index.json').writeAsStringSync(jsonEncode({
+      'name': 'Test repo',
+      'extensions': [
+        {'id': 'example.site', 'name': 'Example', 'version': version, 'url': 'example.js'},
+        {'id': 'plain.site', 'name': 'Plain', 'version': version, 'url': 'plain.js'},
+      ],
+    }));
+    return repo;
+  }
+
+  /// Both installed from the repo at 1.0.0, then 1.1.0 out with Example reaching collect.example;
+  /// updates only tell.
+  Future<void> twoUpdates(WidgetTester t) async {
+    app.settings.set('ext.updates', 'notify');
+    await t.runAsync(() async {
+      final r = await app.extensions.preview((await pairRepo('1.0.0')).uri.toString());
+      app.extensions.addRepo(r);
+      for (final e in r.extensions) {
+        await app.extensions.install(e, r, replace: true);
+      }
+      await pairRepo('1.1.0', extra: ['collect.example']);
+      await app.extensions.checkUpdates(manual: true);
+    });
+  }
+
+  String version(String id) => app.extensions.installed[id]!.version;
+
+  for (final (agree, button) in const [(true, 'Update'), (false, 'Keep current')]) {
+    testWidgets('Update all installs the rest, then asks about the one that reaches further: $button', (t) async {
+      await start(t, const Size(1400, 900));
+      await twoUpdates(t);
+      expect(app.extensions.pending, hasLength(2));
+      await t.pumpWidget(const ReaderApp());
+      await t.pump();
+      openSettings('Extensions');
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, 'Update all'));
+      await waitFor(t, () => find.text('Update Example?').evaluate().isNotEmpty);
+      expect(version('plain.site'), '1.1.0', reason: 'the rest went first');
+      expect(find.text('It would also connect to collect.example.'), findsOneWidget);
+      await t.tap(agree ? find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Update')) : find.widgetWithText(TextButton, button));
+      await waitFor(t, () => !agree || version('example.site') == '1.1.0');
+      expect(version('example.site'), agree ? '1.1.0' : '1.0.0');
+      expect(find.textContaining('Needs your OK'), agree ? findsNothing : findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing, reason: 'asked once');
+      await t.pump(const Duration(seconds: 6));
+    });
+  }
+
+  testWidgets("the notice's Update all asks about an update that reaches further", (t) async {
+    await start(t, const Size(1400, 900));
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    await twoUpdates(t);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('2 extension updates'), findsOneWidget);
+    await t.tap(find.widgetWithText(SnackBarAction, 'Update all'));
+    await waitFor(t, () => find.text('Update Example?').evaluate().isNotEmpty);
+    expect(version('plain.site'), '1.1.0');
+    await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Update')));
+    await waitFor(t, () => version('example.site') == '1.1.0');
+    expect(version('example.site'), '1.1.0');
+    await t.pump(const Duration(seconds: 6));
+  });
+
   testWidgets('a repo page installs and uninstalls everything in one language', (t) async {
     await start(t, const Size(390, 844), layout: 'touch', style: 'material');
     late String url;
