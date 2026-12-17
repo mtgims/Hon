@@ -406,14 +406,16 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
             theme: buildTheme(Brightness.light, desktop: d, large: large, ios: ios),
             darkTheme: buildTheme(Brightness.dark, desktop: d, large: large, ios: ios),
             themeAnimationDuration: app.settings.b('theme.animations') ? kThemeAnimationDuration : Duration.zero,
-            builder: (c, child) => MediaQuery(
-              data: MediaQuery.of(c).copyWith(
-                  textScaler: TextScaler.linear(MediaQuery.textScalerOf(c).scale(1) * app.settings.d('theme.textScale'))),
-              child: UiScale(app.settings.d('theme.uiScale'), child: Actions(actions: _tapOutside, child: child!)),
+            builder: (c, child) => _SystemBars(
+              child: MediaQuery(
+                data: MediaQuery.of(c).copyWith(
+                    textScaler: TextScaler.linear(MediaQuery.textScalerOf(c).scale(1) * app.settings.d('theme.textScale'))),
+                child: UiScale(app.settings.d('theme.uiScale'), child: Actions(actions: _tapOutside, child: child!)),
+              ),
             ),
             navigatorKey: _navigator,
             navigatorObservers: [nav.popups, if (Telemetry.on) TelemetryHooks.pagesFor('root')],
-            home: const _SystemBars(child: Shell()),
+            home: const Shell(),
           );
         },
       );
@@ -477,7 +479,9 @@ final _tapOutside = <Type, Action<Intent>>{
   }),
 };
 
-/// Draws behind transparent system bars, icons matching the theme.
+/// Transparent system bars, icons matching the theme, under every page: MaterialApp asks for a
+/// black navigation bar each time it builds, and the style found at the screen's bottom after a
+/// frame wins. Android 14 and older draw behind the bars from MainActivity.onCreate.
 class _SystemBars extends StatelessWidget {
   final Widget child;
   const _SystemBars({required this.child});
@@ -489,6 +493,7 @@ class _SystemBars extends StatelessWidget {
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: icons,
         systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
         systemNavigationBarIconBrightness: icons,
         systemNavigationBarContrastEnforced: false,
       ),

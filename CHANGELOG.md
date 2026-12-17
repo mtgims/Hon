@@ -74,6 +74,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- On Android 14 and older, Hon draws behind the navigation bar as it does on newer Android: the gesture bar no longer sits on a band of its own under the bottom bar, and pages opened on top keep a see-through navigation bar after a theme change instead of a black one.
 - Update all, on the Extensions page and on the notice, asks about an extension update that would connect to new sites (an address that moved, say) instead of skipping it; before, only that extension's own Update button asked.
 - An update of a site on a theme where both the theme and the site would reach further asks about each in turn and then installs; it used to stop silently after the first question.
 - Exporting settings, filters, the library list or a checkup report on Android and iOS opens the system's save dialog, so you choose where the file goes. It used to be written into the library folder, which on Android is a folder the Files app can't open and that is deleted when Hon is uninstalled.
