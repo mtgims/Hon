@@ -325,7 +325,7 @@ void main() {
   test('rate limits from the manifest are enforced', () async {
     final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
     addTearDown(limited.dispose);
-    final gaps = await sentGaps(limited, 4);
+    final gaps = await startGaps(limited, 4);
     expect(gaps, everyElement(greaterThanOrEqualTo(199)));
   });
 
@@ -340,11 +340,11 @@ void main() {
   test('a rate limit can cover only some paths', () async {
     final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
     addTearDown(limited.dispose);
-    final burst = await sentGaps(limited, 3, '/burst');
+    final burst = await startGaps(limited, 3, '/burst');
     // Two may go in any 1.2 s, each still 0.2 s apart (the host's limit).
     expect(burst[0], inInclusiveRange(199, 600));
     expect(burst[0] + burst[1], greaterThanOrEqualTo(1199));
-    expect((await sentGaps(limited, 2)).single, inInclusiveRange(199, 600));
+    expect((await startGaps(limited, 2)).single, inInclusiveRange(199, 600));
   });
 
   test('a rate limit can hold only while signed in, or only while not', () async {
@@ -365,7 +365,7 @@ void main() {
           secrets: secrets,
           net: const NetConfig(platform: _SendTimes.new));
       addTearDown(ext2.dispose);
-      return (await sentGaps(ext2, 2)).single;
+      return (await startGaps(ext2, 2)).single;
     }
 
     expect(await gap(const {}), greaterThanOrEqualTo(799));
@@ -604,17 +604,16 @@ void main() {
   });
 }
 
-/// Stands in for Cronet: answers every HTTPS request itself.
-/// Milliseconds between the requests' sends, as [_SendTimes] saw them.
-Future<List<int>> sentGaps(Extension x, int n, [String path = '/limited']) async {
-  final t = [for (final v in await x.call('sent', [n, path]) as List) (v as num).toInt()]..sort();
-  // The first request's own way from the limiter to the transport, which the later ones also
-  // take, can count up to a millisecond against the first gap.
-  return [for (var i = 1; i < t.length; i++) (t[i] - t[i - 1]) ~/ 1000];
+/// Milliseconds between the starts the rate limiter counted for [n] requests to [path].
+Future<List<int>> startGaps(Extension x, int n, [String path = '/limited']) async {
+  final t = <DateTime>[];
+  x.siteLimits.onStart = (_, at) => t.add(at);
+  await x.call('sent', [n, path]);
+  x.siteLimits.onStart = null;
+  return [for (var i = 1; i < t.length; i++) t[i].difference(t[i - 1]).inMicroseconds ~/ 1000];
 }
 
-/// Answers each request with the time it reached the transport, in microseconds: when the rate
-/// limiter let it go, without a connection or a server in between.
+/// Stands in for Cronet: answers every HTTPS request with the time it reached the transport.
 class _SendTimes implements Transport {
   @override
   Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async =>
