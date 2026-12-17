@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:ui' show AppExitResponse, FramePhase, PointerDeviceKind;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -33,12 +34,21 @@ import 'ui/navigation.dart';
 
 final _navigator = GlobalKey<NavigatorState>();
 
+/// The desktop's interface font, which the Linux runner passes as `--hon-ui-font=<family>`;
+/// Settings › Appearance › Font replaces it.
+String? desktopFont;
+
 /// hon:// links Hon was started with (Linux and Windows pass them as arguments).
 var _launchLinks = const <String>[];
 
 Future<void> main(List<String> args) async {
   _launchLinks = linksIn(args);
+  desktopFont = desktopFontIn(args);
   HonBinding.ensureInitialized();
+  // Startup in the log, from Hon's first line to its first frame: --dart-define=HON_STARTUP=true
+  const startup = bool.fromEnvironment('HON_STARTUP');
+  final since = Stopwatch()..start();
+  void step(String what) => startup ? debugPrint('HONSTART ${since.elapsedMilliseconds} ms $what') : null;
   // Frame times in the log, for measuring on a phone: --dart-define=HON_FRAMES=true
   if (const bool.fromEnvironment('HON_FRAMES')) {
     SchedulerBinding.instance.addTimingsCallback((l) {
@@ -48,6 +58,7 @@ Future<void> main(List<String> args) async {
     });
   }
   app = await App.create(platformTransport: platformTransport, folders: systemFolders);
+  step('loaded settings, history, library and extensions');
   if (Telemetry.on) {
     Telemetry.section = () => nav.current;
     await Telemetry.start((await adbFolder(app.settings.file!.parent))!);
@@ -58,6 +69,7 @@ Future<void> main(List<String> args) async {
   // Checks open on top of wherever the user is.
   app.useWeb(DeviceWebPages(() => _navigator.currentContext));
   runApp(const ReaderApp());
+  if (startup) unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => step('first frame')));
   // Android's scheduled check waits for this: before it, the library isn't read yet.
   unawaited(app.start().then((_) => AndroidBackground.ready()));
 }
@@ -129,7 +141,12 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
         surfaceContainer: const Color(0xFF111113),
         surfaceContainerHigh: const Color(0xFF191A1C));
   }
-  final font = s.s('theme.font').trim();
+  final chosen = s.s('theme.font').trim();
+  // On Linux Flutter's text styles ask for Roboto and four more families in turn, and fontconfig
+  // searches every installed font for each one missing, before the first frame. Ask for one
+  // family that exists instead; characters it lacks still fall back one by one.
+  final linux = defaultTargetPlatform == TargetPlatform.linux;
+  final font = chosen.isNotEmpty ? chosen : linux ? desktopFont ?? '' : '';
   final compact = s.b('theme.density');
   final r = BorderRadius.circular(Radii.sm);
   final shape = RoundedRectangleBorder(borderRadius: r);
@@ -147,6 +164,7 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
   return ThemeData(
     colorScheme: c,
     fontFamily: font.isEmpty ? null : font,
+    fontFamilyFallback: linux && font.isNotEmpty ? const [] : null,
     // Inputs and dropdowns use these; 16 px looks oversized on desktop. Tablets and iOS get
     // Apple's sizes (17 pt body), read at arm's length.
     textTheme: large

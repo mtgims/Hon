@@ -42,6 +42,10 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+### Changed
+
+- Linux: Hon uses your desktop's interface font (Adwaita Sans on GNOME, for example) instead of whichever font fontconfig picked for Roboto; Settings › Appearance › Font still sets your own.
+
 ### Fixed
 
 - Hon opens much sooner with many extensions installed: their code is read the first time each one is used, not all at startup. With 167 extensions on Linux the window showed after about 2 s, now about 0.6 s.
@@ -49,6 +53,7 @@ and the files it exports and imports (settings, rules, backups).
 ### Internal
 
 - `Extension` takes its code as `load`, called when its engine first starts; `Extensions.load` builds each source from its saved manifest and checks the files with one listing.
+- The Linux runner passes the desktop font's family (`--hon-ui-font=`), and the theme asks for it alone, with no fallback families. `--dart-define=HON_STARTUP=true` logs startup to the first frame.
 
 ## [1.4.1] - 2026-12-17
 
