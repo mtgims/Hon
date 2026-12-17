@@ -10,8 +10,8 @@ import '../extensions/checkup.dart';
 import '../extensions/checkup_run.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/protocol.dart';
+import '../platform/save_file.dart';
 import 'about_screen.dart';
-import 'blacklist_screen.dart' show exportText;
 import 'kit/kit.dart';
 import 'feed.dart' show openCheckButton;
 import 'tokens.dart';
@@ -49,7 +49,7 @@ class _CheckupScreenState extends State<CheckupScreen> {
 
   Future<void> _save() async {
     final stamp = DateTime.now().toIso8601String().substring(0, 16).replaceAll(':', '-');
-    final path = await exportText('hon-checkup-$stamp.txt', await _text());
+    final path = await saveText('hon-checkup-$stamp.txt', await _text(), mime: 'text/plain');
     if (path != null && mounted) toast(context, tr('Saved to {path}', {'path': path}));
   }
 

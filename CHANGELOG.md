@@ -73,6 +73,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- Exporting settings, filters, the library list or a checkup report on Android and iOS opens the system's save dialog, so you choose where the file goes. It used to be written into the library folder, which on Android is a folder the Files app can't open and that is deleted when Hon is uninstalled.
 - Turning Settings › Appearance › Search bar on Browse off or on changes Browse at once; it used to keep the old bar until Hon restarted.
 - In iOS style, the tab bar's labels no longer spill out of it at the largest text sizes: they grow with the text size up to 1.4×, as iOS's own tab bars do.
 - Best versions, Compare sources and Better sources ask other sources a few at a time, as many as Settings › Search › All sources: how many search at once, instead of all at once; and they stop asking once you leave the page.

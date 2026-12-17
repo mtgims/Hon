@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/l10n.dart';
+import '../platform/save_file.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
 import 'tokens.dart';
@@ -218,7 +218,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
           MenuAct(tr('Import from my {site} account', {'site': s.name}), s.signedIn ? () => _run(() => _account(s)) : null, icon: Icons.cloud_download_outlined),
         const MenuAct.divider(),
         MenuAct(tr('Export to file…'), () => _run(() async {
-              final p = await exportText('filters.json', _json);
+              final p = await saveText('filters.json', _json);
               if (p != null && mounted) toast(context, tr('Saved to {path}', {'path': p}));
             }), icon: Icons.save_alt),
         MenuAct(tr('Copy all as JSON'), () async {
@@ -386,20 +386,6 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
           );
         },
       );
-}
-
-/// Native save dialog on desktop, else next to the library.
-Future<String?> exportText(String name, String text) async {
-  if (Platform.isAndroid || Platform.isIOS) {
-    final f = File('${app.root}/$name');
-    await f.parent.create(recursive: true);
-    await f.writeAsString(text);
-    return f.path;
-  }
-  final loc = await getSaveLocation(suggestedName: name);
-  if (loc == null) return null;
-  await File(loc.path).writeAsString(text);
-  return loc.path;
 }
 
 /// As a list of their own, which the user can edit, turn off or delete like any other.

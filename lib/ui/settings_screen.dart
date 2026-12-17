@@ -12,8 +12,8 @@ import '../core/settings.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
 import '../core/locale.dart';
+import '../platform/save_file.dart';
 import 'about_screen.dart';
-import 'blacklist_screen.dart';
 import 'kit/kit.dart';
 import 'extensions_screen.dart';
 import 'search_screen.dart';
@@ -602,7 +602,7 @@ class BackupPage extends StatelessWidget {
 
   Future<void> _export(BuildContext context) async {
     try {
-      final p = await exportText('hon_settings.json', const JsonEncoder.withIndent('  ').convert(app.settings.export()));
+      final p = await saveText('hon_settings.json', const JsonEncoder.withIndent('  ').convert(app.settings.export()));
       if (p != null && context.mounted) toast(context, tr('Saved to {path}', {'path': p}));
     } catch (e) {
       if (context.mounted) toast(context, '$e');
@@ -627,7 +627,7 @@ class BackupPage extends StatelessWidget {
 
   Future<void> _exportLibrary(BuildContext context) async {
     try {
-      final p = await exportText('hon_library.json', const JsonEncoder.withIndent('  ').convert(app.shelf.toJson()));
+      final p = await saveText('hon_library.json', const JsonEncoder.withIndent('  ').convert(app.shelf.toJson()));
       if (p != null && context.mounted) toast(context, tr('Saved to {path}', {'path': p}));
     } catch (e) {
       if (context.mounted) toast(context, '$e');
