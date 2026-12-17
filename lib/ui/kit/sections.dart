@@ -39,6 +39,71 @@ class _RowTitle extends InheritedWidget {
   bool updateShouldNotify(_RowTitle old) => old.title != title;
 }
 
+/// Marks a settings screen. There, in the Android style, sections are Material 3 Expressive's
+/// grouped list: each row a tile of its own, big corners at a group's ends. A screen that can be
+/// opened from elsewhere marks itself, so it looks the same wherever it's opened from.
+class SettingsLook extends InheritedWidget {
+  const SettingsLook({super.key, required super.child});
+  @override
+  bool updateShouldNotify(SettingsLook old) => false;
+}
+
+bool settingsLook(BuildContext c) => c.dependOnInheritedWidgetOfExactType<SettingsLook>() != null && !iosStyle(c);
+
+/// Rows in a [Section] that draw their own [SettingsTile]s, such as a reorderable list.
+class TiledRows extends StatelessWidget {
+  final Widget child;
+  const TiledRows({super.key, required this.child});
+  @override
+  Widget build(BuildContext context) => child;
+}
+
+class _FullCorners extends InheritedWidget {
+  const _FullCorners({required super.child});
+  @override
+  bool updateShouldNotify(_FullCorners old) => false;
+}
+
+/// A reorderable list's `proxyDecorator` on settings screens: the row being dragged is round all
+/// round, since it's no longer at either end of its group.
+Widget settingsDragProxy(Widget child, int index, Animation<double> animation) => _FullCorners(child: child);
+
+/// One row of a settings group. Corners are the tile's own shape, not a clip, and its ink follows
+/// them through the [ListTileTheme] shape ([FieldRow] and [ListTile] both read it).
+class SettingsTile extends StatelessWidget {
+  final bool first, last, selected;
+  final Widget child;
+  const SettingsTile({super.key, required this.first, required this.last, this.selected = false, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    final full = context.dependOnInheritedWidgetOfExactType<_FullCorners>() != null;
+    const big = Radius.circular(Radii.xl), small = Radius.circular(Radii.xs);
+    final shape = RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: first || full ? big : small, bottom: last || full ? big : small));
+    return Padding(
+      padding: EdgeInsets.only(bottom: last ? 0 : Gaps.tile),
+      child: Material(
+        color: selected ? p.s.primaryContainer : p.card,
+        shape: shape,
+        child: ListTileTheme.merge(shape: shape, child: child),
+      ),
+    );
+  }
+}
+
+/// A row's icon on settings screens: in a neutral circle.
+Widget settingsIcon(BuildContext context, IconData icon) {
+  final s = Theme.of(context).colorScheme;
+  return Container(
+    width: 40,
+    height: 40,
+    decoration: BoxDecoration(color: s.surfaceContainerHighest, shape: BoxShape.circle),
+    child: Icon(icon, size: 22, color: s.onSurface),
+  );
+}
+
 class Section extends StatelessWidget {
   final String? title, help;
   final Widget? trailing;
@@ -48,6 +113,7 @@ class Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (settingsLook(context)) return _tiled(context);
     final p = Palette(context), text = Theme.of(context).textTheme, ios = iosStyle(context);
     // iOS: plain grey heading in line with the rows' text.
     final side = ios ? 16.0 : 4.0;
@@ -82,6 +148,32 @@ class Section extends StatelessWidget {
   }
 }
 
+extension on Section {
+  Widget _tiled(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    return Padding(
+      padding: margin,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (title != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 4, 10),
+            child: Row(children: [
+              Expanded(child: Text(title!, style: text.titleSmall?.copyWith(color: p.s.primary, fontWeight: FontWeight.w600))),
+              ?trailing,
+            ]),
+          ),
+        if (help != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 4, 10), child: Text(help!, style: text.bodySmall?.copyWith(color: p.muted))),
+        for (final (i, c) in children.indexed)
+          switch (c) {
+            TiledRows() when i == children.length - 1 => c,
+            TiledRows() => Padding(padding: const EdgeInsets.only(bottom: Gaps.tile), child: c),
+            _ => SettingsTile(first: i == 0, last: i == children.length - 1, child: c),
+          },
+      ]),
+    );
+  }
+}
+
 double sectionRadius(BuildContext context) => iosStyle(context) ? Radii.group : Radii.md;
 
 /// The line above [row] in a section. iOS: a hairline from where the row's text starts, past
@@ -108,6 +200,7 @@ class SectionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (settingsLook(context)) return SettingsTile(first: first, last: last, child: child);
     final p = Palette(context), round = sectionRadius(context);
     final r = Radius.circular(round);
     final radius = BorderRadius.vertical(top: first ? r : Radius.zero, bottom: last ? r : Radius.zero);
@@ -182,11 +275,19 @@ class FieldRow extends StatelessWidget {
       Text(title, style: RowText.title(context)),
       if (help.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(help, maxLines: helpLines, overflow: helpLines == null ? null : TextOverflow.ellipsis, style: RowText.help(context))),
     ]);
-    if (leading != null) label = Row(children: [leading!, const SizedBox(width: 12), Flexible(child: label)]);
+    final tiled = settingsLook(context);
+    if (leading case final l?) {
+      label = Row(children: [
+        if (tiled && l is Icon && l.icon != null) settingsIcon(context, l.icon!) else l,
+        SizedBox(width: tiled ? 16 : 12),
+        Flexible(child: label),
+      ]);
+    }
     final tappable = onTap != null || onLongPress != null;
     // A row you can tap is read out by its title, and its own buttons stay apart.
     if (tappable) label = ExcludeSemantics(child: label);
     Widget row = InkWell(
+      customBorder: tiled ? ListTileTheme.of(context).shape : null,
       onTap: onTap,
       onLongPress: onLongPress,
       onSecondaryTapUp: onSecondaryTapUp,

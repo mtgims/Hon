@@ -54,6 +54,7 @@ and the files it exports and imports (settings, rules, backups).
 - Extensions can mark a rate limit `images: true` where the site documents that its limit covers page images too: Hon's own page images, covers and downloads then share that limit with the extension's requests (`imageLimits` in `manifest.requires`).
 
 ### Changed
+- Settings has a new look in the Android style: each row is a tile of its own, rounder at the ends of a group, with icons in circles, on every settings page, the Extensions pages and Library categories. Settings › Appearance, Gallery page, Reader, Browse and Library have new icons. The iOS style keeps Apple's grouped lists.
 - Sources read their pages faster: pages are parsed in native code (Rust) instead of Dart, and what a source picks out of them goes to it without passing through the app.
 - On touch, the bottom bar floats over the page in the Android style as it already did in the iOS style: it folds with the finger without resizing the page, and comes back as you reach the end of a list. Browse's search bar no longer hides while scrolling.
 

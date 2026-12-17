@@ -155,4 +155,23 @@ void main() {
     }
     expect(bad, isEmpty);
   });
+
+  test('settings screens are marked, so their groups are drawn alike', () {
+    // The Settings tab marks every page in it; these can also be opened from elsewhere.
+    const screens = {
+      'lib/ui/settings_screen.dart': ['_SettingsScreenState', 'CategoriesScreen'],
+      'lib/ui/extensions_screen.dart': ['ExtensionsScreen', '_RepoPageState', '_ExtensionPageState', '_AddSiteScreenState'],
+    };
+    final bad = <String>[];
+    for (final MapEntry(key: path, value: classes) in screens.entries) {
+      final src = File(path).readAsStringSync();
+      for (final c in classes) {
+        final start = src.indexOf(RegExp('class $c\\b'));
+        final end = src.indexOf('\nclass ', start + 1);
+        final body = src.substring(start, end < 0 ? src.length : end);
+        if (start < 0 || !RegExp(r'Widget build\(BuildContext context\) => SettingsLook\(').hasMatch(body)) bad.add('$path: $c');
+      }
+    }
+    expect(bad, isEmpty);
+  });
 }

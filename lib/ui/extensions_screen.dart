@@ -66,7 +66,9 @@ Future<void> openLink(BuildContext context, String link) async {
 class ExtensionsScreen extends StatelessWidget {
   const ExtensionsScreen({super.key});
   @override
-  Widget build(BuildContext context) => Pane(
+  Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) => Pane(
         title: tr('Extensions'),
         body: SingleChildScrollView(
           padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 28 : 16)),
@@ -661,7 +663,9 @@ class _RepoPageState extends State<RepoPage> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<Repo>(
+  Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) => FutureBuilder<Repo>(
         future: repo,
         builder: (context, snap) {
           final r = snap.data, desk = isDesktop(context);
@@ -846,7 +850,9 @@ class _ExtensionPageState extends State<ExtensionPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) => ListenableBuilder(
         listenable: ext,
         builder: (context, _) {
           final i = ext.installed[widget.id];
@@ -1335,7 +1341,9 @@ class _AddSiteScreenState extends State<AddSiteScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) {
     final list = choices;
     final t = list?.where((c) => c.id == theme).firstOrNull;
     Widget field(TextEditingController c, {String? hint, TextInputType? type}) => TextField(

@@ -247,7 +247,7 @@ void main() {
     final scrolled = offset();
     expect(scrolled, greaterThan(0));
     // Back from a page keeps the list's place.
-    await t.tap(find.byIcon(Icons.chevron_right).hitTestable().first);
+    await t.tap(find.descendant(of: find.byType(SettingsTile), matching: find.byType(ListTile)).hitTestable().first);
     await t.pumpAndSettle();
     expect(nav.settingsCategory.value, isNotNull);
     await t.binding.handlePopRoute();

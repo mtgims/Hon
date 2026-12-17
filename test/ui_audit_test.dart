@@ -246,9 +246,16 @@ class Audit {
       final box = r.localToGlobal(Offset.zero) & r.size;
       if (box.height >= 32 && box.height <= 72 && screen.intersect(box) == box && _onTop(r, box.center)) boxes.add((box, '"field"'));
     }
+    // Rows of one settings group are Expressive's tiles, Gaps.tile apart: one list, not controls.
+    final tiles = [
+      for (final e in find.byType(SettingsTile).evaluate())
+        if (e.renderObject case final RenderBox r when r.attached && r.hasSize) r.localToGlobal(Offset.zero) & r.size,
+    ];
+    bool tile(Rect b) => tiles.any((r) => (r.left - b.left).abs() < .5 && (r.right - b.right).abs() < .5 && r.top <= b.top + .5 && b.bottom <= r.bottom + .5);
     for (final (a, an) in boxes) {
       for (final (b, bn) in boxes) {
         if (identical(a, b) || a.overlaps(b)) continue;
+        if (tile(a) && tile(b) && ((b.top - a.bottom - Gaps.tile).abs() < .5 || (a.top - b.bottom - Gaps.tile).abs() < .5)) continue;
         final across = a.left < b.right && b.left < a.right, along = a.top < b.bottom && b.top < a.bottom;
         final gap = across && b.top >= a.bottom ? b.top - a.bottom : along && b.left >= a.right ? b.left - a.right : null;
         if (gap != null && gap > .5 && gap < Gaps.min - .5) add('too close (${gap.toStringAsFixed(1)} apart): $an and $bn');
