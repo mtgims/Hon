@@ -42,6 +42,10 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+### Changed
+
+- Desktop: scrollbars stay hidden, also while scrolling. Settings › Appearance › Scrollbars shows them while scrolling or always.
+
 ### Fixed
 
 - Desktop: Settings, Extensions and a library category's options look as they did in 1.3.0 again, with plain sections and the categories as sidebar rows, instead of the phone's separate tiles.

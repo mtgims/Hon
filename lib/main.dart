@@ -291,7 +291,7 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
         : null,
     scrollbarTheme: desktop
         ? ScrollbarThemeData(
-            thumbVisibility: const WidgetStatePropertyAll(true),
+            thumbVisibility: WidgetStatePropertyAll(s.s('theme.scrollbars') == 'always'),
             thickness: const WidgetStatePropertyAll(9),
             radius: const Radius.circular(Radii.xs),
             thumbColor: WidgetStateProperty.resolveWith((st) => c.onSurface.withValues(
@@ -299,6 +299,12 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
           )
         : null,
   );
+}
+
+class _NoScrollbars extends MaterialScrollBehavior {
+  const _NoScrollbars();
+  @override
+  Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) => child;
 }
 
 class _NoTransition extends PageTransitionsBuilder {
@@ -402,6 +408,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
             supportedLocales: const [Locale('en'), Locale('es'), Locale('es', '419'), Locale('es', 'ES')],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
             debugShowCheckedModeBanner: false,
+            scrollBehavior: app.settings.s('theme.scrollbars') == 'off' ? const _NoScrollbars() : null,
             themeMode: ThemeMode.values.byName(app.settings.s('theme.mode')),
             theme: buildTheme(Brightness.light, desktop: d, large: large, ios: ios),
             darkTheme: buildTheme(Brightness.dark, desktop: d, large: large, ios: ios),

@@ -1065,6 +1065,8 @@ const es419 = <String, Object>{
   'Show library categories in the sidebar': 'Mostrar las categorías de la biblioteca en la barra lateral',
   'Show counts in the sidebar': 'Mostrar conteos en la barra lateral',
   'Animations': 'Animaciones',
+  'Scrollbars': 'Barras de desplazamiento',
+  'While scrolling': 'Al desplazarte',
   'Shrink the page when swiping back': 'Encoger la página al deslizar para volver',
   'Vibrate on long-press': 'Vibrar al mantener presionado',
   'Hide bars while scrolling': 'Ocultar barras al desplazarse',

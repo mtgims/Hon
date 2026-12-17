@@ -77,6 +77,8 @@ const options = <Opt>[
   Opt('side.categories', 'Appearance', 'Show library categories in the sidebar', SType.toggle, true, ui: 'desktop'),
   Opt('side.badges', 'Appearance', 'Show counts in the sidebar', SType.toggle, true),
   Opt('theme.animations', 'Appearance', 'Animations', SType.toggle, true),
+  Opt('theme.scrollbars', 'Appearance', 'Scrollbars', SType.choice, 'off',
+      choices: {'off': 'Hidden', 'scrolling': 'While scrolling', 'always': 'Always'}, ui: 'desktop'),
   Opt('theme.predictiveBack', 'Appearance', 'Shrink the page when swiping back', SType.toggle, false, ui: 'touch'),
   Opt('ui.haptics', 'Appearance', 'Vibrate on long-press', SType.toggle, true, ui: 'touch'),
   Opt('ui.hideBars', 'Appearance', 'Hide bars while scrolling', SType.toggle, true, ui: 'touch'),
