@@ -50,6 +50,10 @@ and the files it exports and imports (settings, rules, backups).
 
 - Desktop: Settings, Extensions and a library category's options look as they did in 1.3.0 again, with plain sections and the categories as sidebar rows, instead of the phone's separate tiles.
 
+### Internal
+
+- `tool/build_release.sh` builds with Cargo's home inside its neutral folder, so the HTML parser library no longer keeps the builder's home folder in its paths and passes the release scan.
+
 ## [1.4.0] - 2026-12-17
 
 ### Added
