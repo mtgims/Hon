@@ -205,7 +205,10 @@ declare namespace ExtensionHost {
     /** The site's documented limits: at most `requests` in any `seconds`, for a host and its
      * subdomains, or only for URL paths matching the regular expression `path`. `signedIn`:
      * true holds only while the user is signed in, false only while not. */
-    rateLimits?: Array<{ host: string; requests: number; seconds: number; path?: string; signedIn?: boolean }>;
+    /** At most `requests` in any `seconds` to `host` (one of `hosts` or `fetchHosts`). `images`:
+     * the app's own requests there (page images, covers) count too; only where the site
+     * documents it. */
+    rateLimits?: Array<{ host: string; requests: number; seconds: number; path?: string; signedIn?: boolean; images?: boolean }>;
     /** Hosts (and subdomains) host.fetch may reach, and that may receive secrets and sign-in
      * cookies, over HTTPS. */
     hosts?: string[];

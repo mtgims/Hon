@@ -6,8 +6,8 @@ import 'package:hon/core/changelog.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/about_screen.dart';
-import 'package:hon/ui/settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/ui/navigation.dart';
 
 const sample = '''# Changelog
 
@@ -190,7 +190,6 @@ Some paragraph.
       AppInfo.testValue = AppInfo('1.1.0', Changelog.parse(sample));
       addTearDown(() => AppInfo.testValue = null);
       await t.runAsync(() async {
-        settingsCategory.value = null;
         final d = await Directory.systemTemp.createTemp();
         addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
         app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
@@ -239,7 +238,7 @@ Some paragraph.
       await t.tap(find.text('View more'));
       await t.pump();
       await t.pump();
-      expect(settingsCategory.value, 'About');
+      expect(nav.settingsCategory.value, 'About');
       expect(find.text('Version 1.1.0'), findsOneWidget);
       expect(find.text('Version 1.0.0'), findsOneWidget);
       expect(find.text('Not released yet'), findsOneWidget);

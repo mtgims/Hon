@@ -8,7 +8,7 @@ import '../core/settings.dart';
 import '../core/updates.dart';
 import '../core/l10n.dart';
 import 'about_screen.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'settings_screen.dart';
 import 'tokens.dart';
 import 'widgets.dart';

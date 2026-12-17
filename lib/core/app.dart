@@ -53,8 +53,8 @@ class App {
   final Extensions extensions;
   final String defaultRoot;
 
-  /// Longest rate-limit wait right now, Hon's own or an extension's.
-  Duration get waiting => [net.waiting, for (final s in sources.values) s.waiting].reduce((a, b) => a > b ? a : b);
+  /// Longest rate-limit or Retry-After wait right now, for any source.
+  Duration get waiting => [Duration.zero, for (final s in sources.values) s.waiting].reduce((a, b) => a > b ? a : b);
   late Updater updates;
   late final chapters = ChapterLists(library, history, settings, downloads, sources);
   late final libraryRows = LibraryRows(shelf, library, history, settings, sources);
@@ -167,6 +167,7 @@ class App {
         storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
     await extensions.load();
     net.authHeaders = extensions.headersFor;
+    net.gate = extensions;
     var extNet = (settings.agentFor('ext.ua'), settings.s('net.proxy'), settings.b('net.cronet'));
     settings.addListener(() {
       final now = (settings.agentFor('ext.ua'), settings.s('net.proxy'), settings.b('net.cronet'));

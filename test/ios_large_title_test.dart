@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/tokens.dart';
 import 'package:material_ui/material_ui.dart';
 

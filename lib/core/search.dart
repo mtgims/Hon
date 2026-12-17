@@ -46,7 +46,7 @@ class SourceSearch {
     results.remove(s.id);
     unawaited(_pool.run(() {
       results[s.id] = null;
-      return s.search(forEach());
+      return s.search(forEach(), stop: _stop);
     }, stop: _stop).then((r) => _answer(s, (items: r.items, error: null)), onError: (Object e) {
       if (e is! Stopped) _answer(s, (items: const <Gallery>[], error: e));
     }));

@@ -14,7 +14,7 @@ import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'blacklist_screen.dart';
 import 'chapters.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'detail_screen.dart';
 import 'reader_screen.dart';
 import 'best_versions.dart' show openVersions;
@@ -22,6 +22,7 @@ import 'search_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'navigation.dart';
 
 void openDetail(BuildContext c, Gallery g, {LibraryItem? item}) => Navigator.of(c).push(
     MaterialPageRoute(builder: (_) => DetailScreen(g, item: item ?? app.library.byKey[g.key])));
@@ -39,11 +40,11 @@ bool canRead(Gallery g, LibraryItem? it) => g.pages > 0 || it != null || g.isSer
 /// Returns when the reader closes.
 Future<void> openLoading(BuildContext context, String title, Future<Widget> Function() load, {bool replace = false}) {
   // A second tap before the first push lands.
-  if (readerOpening.value) return Future.value();
-  readerOpening.value = true;
+  if (nav.readerOpening.value) return Future.value();
+  nav.readerOpening.value = true;
   final route = MaterialPageRoute<void>(builder: (_) => ReaderLoading(title: title, load: load));
-  final nav = Navigator.of(context, rootNavigator: true);
-  return replace ? nav.pushReplacement<void, void>(route) : nav.push<void>(route);
+  final navigator = Navigator.of(context, rootNavigator: true);
+  return replace ? navigator.pushReplacement<void, void>(route) : navigator.push<void>(route);
 }
 
 /// Opens the reader, resuming unless [page] is given. Series open where they were left off.
@@ -266,7 +267,7 @@ class GalleryCover extends StatelessWidget {
               builder: (_, f) => f.data != null
                   ? img(pageImage(f.data!))
                   : f.connectionState == ConnectionState.done ? broken() : const SizedBox())
-          : g.thumb.isEmpty ? broken() : img(AppImage.url(g.thumb)),
+          : g.thumb.isEmpty ? broken() : img(AppImage.url(g.thumb, source: g.source)),
     );
   }
 }
@@ -592,12 +593,12 @@ class _GalleryGridState extends State<GalleryGrid> {
   @override
   void initState() {
     super.initState();
-    topSignal.addListener(_toTop);
+    nav.topSignal.addListener(_toTop);
   }
 
   @override
   void dispose() {
-    topSignal.removeListener(_toTop);
+    nav.topSignal.removeListener(_toTop);
     _own.dispose();
     super.dispose();
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -6,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:extension_engine/ed25519.dart';
 import 'package:extension_engine/extension_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/work.dart';
 import 'package:hon/core/unscramble.dart';
 import 'package:image/image.dart' as img;
 import 'package:hon/core/models.dart';
@@ -27,11 +29,15 @@ import 'fake_web_pages.dart';
 late HttpServer server;
 late String base;
 final favorites = <String, String>{}; // id -> folder
+var lateHits = 0;
 
 Future<void> serve(HttpRequest r) async {
   final res = r.response..headers.contentType = ContentType.json;
   final q = r.uri.queryParameters;
   switch (r.uri.path) {
+    case '/api/late':
+      lateHits++;
+      res.write('{"results":[]}');
     case '/guarded':
       // Cloudflare-style: the clearance cookie, from the browser that got it.
       if (r.cookies.any((c) => c.name == 'cf_clearance') && r.headers.value('user-agent') == 'Browser/1') {
@@ -154,7 +160,7 @@ void main() {
       expect(() => checkHonManifest(m({'sorts': [{'key': 'x'}]})), bad('key and label'));
       expect(checkHonManifest(m({'capabilities': ['teleport', 'suggest']})), isNotNull);
       expect(() => checkHonManifest(m({'capabilities': 'suggest'})), bad('capabilities'));
-      expect(checkHonManifest(m({'requires': ['updates', 'selectors4']})), isNotNull);
+      expect(checkHonManifest(m({'requires': ['updates', 'selectors4', 'imageLimits']})), isNotNull);
       expect(() => checkHonManifest(m({'requires': ['teleport', 'updates']})), bad('needs a newer Hon (it uses teleport)'));
       expect(() => checkHonManifest(m({'filters': [{'key': 'x', 'type': 'slider'}]})), bad('key and a type'));
       expect(() => checkHonManifest(m({'alsoOn': 'b.c'})), bad('alsoOn'));
@@ -222,6 +228,22 @@ void main() {
   });
 
   group('as a source', () {
+    test('a stopped search gives up at once, and the site is never asked', () async {
+      final s = await source(extensionCode().replaceFirst('async search(query, cursor) {',
+          "async search(query, cursor) { if (query.text === 'late') { await host.sleep(400); await host.fetch(host.settings.base + '/api/late'); }"));
+      lateHits = 0;
+      final stop = Stop();
+      final sw = Stopwatch()..start();
+      final call = s.search(SearchQuery(text: 'late'), stop: stop);
+      Timer(const Duration(milliseconds: 50), () => stop.stop());
+      await expectLater(call, throwsA(isA<Stopped>()));
+      expect(sw.elapsedMilliseconds, lessThan(300));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      expect(lateHits, 0);
+      expect((await s.search(SearchQuery(text: 'x'))).items, hasLength(3), reason: 'the source works after');
+      await expectLater(s.search(SearchQuery(text: 'late'), stop: stop), throwsA(isA<Stopped>()), reason: 'already stopped: not even started');
+    });
+
     test('describes itself from the manifest', () async {
       final s = await source();
       expect(s.id, 'example.site');

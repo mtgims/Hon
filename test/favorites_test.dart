@@ -12,6 +12,7 @@ import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/core/work.dart';
 
 class FolderSource extends Source {
   final String _id;
@@ -34,7 +35,7 @@ class FolderSource extends Source {
   Future<List<FavoriteFolder>> favoriteFolders() async =>
       [(id: '0', name: 'Main', count: 2), (id: '1', name: 'Later', count: 0)];
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async {
     asked.add(folder);
     return ResultPage([Gallery(source: id, id: 'f$folder', title: 'In folder "$folder"', pages: 3)]);
   }
@@ -49,7 +50,7 @@ class FolderSource extends Source {
   @override
   bool? isFavorite(Gallery g) => fav;
   @override
-  Future<Gallery> detail(Gallery g) async => g;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g;
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -59,7 +60,6 @@ Future<void> start(WidgetTester t, {String layout = 'desktop', Size size = const
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
-    settingsCategory.value = null;
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);

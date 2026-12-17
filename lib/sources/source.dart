@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/l10n.dart';
+import '../core/work.dart';
 
 class ResultPage {
   final List<Gallery> items;
@@ -145,17 +146,19 @@ abstract class Source {
   bool get hasAccountBlacklist => false;
   Future<List<Tag>> accountBlacklist() async => const [];
 
-  Future<ResultPage> search(SearchQuery q, {String? cursor});
+  /// The long calls take a [Stop]: once it stops, the source gives up the call and throws
+  /// [Stopped].
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop});
   /// [folder] is a [favoriteFolders] id, or empty for all.
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''});
-  Future<Gallery> detail(Gallery g);
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop});
+  Future<Gallery> detail(Gallery g, {Stop? stop});
 
   /// As [detail], showing [onPart] the first part when a long chapter list comes in parts.
-  Future<Gallery> detailInParts(Gallery g, void Function(Gallery first)? onPart) => detail(g);
+  Future<Gallery> detailInParts(Gallery g, void Function(Gallery first)? onPart, {Stop? stop}) => detail(g, stop: stop);
 
   /// For checking for new chapters: asks only for the newest chapters when the site sends its
   /// list in parts, and keeps the older ones [known] has.
-  Future<Gallery> latest(Gallery known) => detail(known);
+  Future<Gallery> latest(Gallery known, {Stop? stop}) => detail(known, stop: stop);
 
   /// With its page count, ready to read or download.
   Future<Gallery> chapter(Gallery series, String chapterId) async {

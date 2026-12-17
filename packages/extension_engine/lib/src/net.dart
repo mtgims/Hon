@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -24,7 +25,11 @@ class RateLimit {
   /// Only while signed in (true), only while not (false), or always. Some sites allow more with
   /// an account or key.
   final bool? signedIn;
-  const RateLimit(this.host, this.requests, this.per, {this.path, this.signedIn});
+
+  /// The app's own requests there (page images, covers, downloads) count too. Only where the site
+  /// documents a limit that covers them.
+  final bool images;
+  const RateLimit(this.host, this.requests, this.per, {this.path, this.signedIn, this.images = false});
 
   bool covers(String h) => h == host || h.endsWith('.$host');
 
@@ -33,8 +38,9 @@ class RateLimit {
   static RateLimit? fromJson(Object? j) {
     if (j is! Map) return null;
     final host = '${j['host'] ?? ''}'.toLowerCase();
-    final n = j['requests'], s = j['seconds'], p = j['path'], signedIn = j['signedIn'];
+    final n = j['requests'], s = j['seconds'], p = j['path'], signedIn = j['signedIn'], images = j['images'];
     if (host.isEmpty || n is! num || s is! num || n <= 0 || s <= 0 || (signedIn != null && signedIn is! bool)) return null;
+    if (images != null && images is! bool) return null;
     RegExp? path;
     if (p != null) {
       if (p is! String || p.isEmpty) return null;
@@ -44,7 +50,7 @@ class RateLimit {
         return null;
       }
     }
-    return RateLimit(host, n.toInt(), Duration(milliseconds: (s * 1000).round()), path: path, signedIn: signedIn as bool?);
+    return RateLimit(host, n.toInt(), Duration(milliseconds: (s * 1000).round()), path: path, signedIn: signedIn as bool?, images: images == true);
   }
 
   Map<String, Object?> toJson() => {
@@ -53,6 +59,7 @@ class RateLimit {
         'seconds': per.inMilliseconds / 1000,
         if (path != null) 'path': path!.pattern,
         if (signedIn != null) 'signedIn': signedIn,
+        if (images) 'images': true,
       };
 }
 
@@ -146,7 +153,34 @@ class NetSetup {
   final List<String> reach;
 
   final Map<String, Uint8List> files;
-  NetSetup(this.config, this.cookies, this.credentials, {this.agents = const {}, this.reach = const [], this.files = const {}});
+
+  /// Where the worker asks the app's isolate when a request may start (see [SiteLimits]); none
+  /// holds nothing back.
+  final SendPort? slots;
+
+  /// Retry-After still holding, by host, in ms since the epoch.
+  final Map<String, int> blocked;
+  NetSetup(this.config, this.cookies, this.credentials,
+      {this.agents = const {}, this.reach = const [], this.files = const {}, this.slots, this.blocked = const {}});
+}
+
+/// A Retry-After header's wait, in seconds or as a date, at most five minutes; null without one.
+Duration? retryAfter(String? header, {DateTime? now}) {
+  final v = header?.trim() ?? '';
+  if (v.isEmpty) return null;
+  var wait = switch (int.tryParse(v)) {
+    final s? => Duration(seconds: s),
+    null => () {
+        try {
+          return HttpDate.parse(v).difference(now ?? DateTime.now());
+        } on HttpException {
+          return null;
+        }
+      }(),
+  };
+  if (wait == null) return null;
+  if (wait < const Duration(seconds: 1)) wait = const Duration(seconds: 1);
+  return wait > const Duration(minutes: 5) ? const Duration(minutes: 5) : wait;
 }
 
 /// Cloudflare's "Just a moment…" / "Verify you are human" instead of the page.
@@ -184,7 +218,13 @@ class NetHost extends JsLocalHost {
   final _strings = <({String html, HtmlDoc? doc})>[];
   HtmlSelectors? _selectors;
   final _hosts = <String, _HostQueue>{};
-  final _windows = <int, _Window>{};
+  final SendPort? _slots;
+  final _answers = ReceivePort();
+  final _asked = <int, Completer<void>>{};
+  int _nextAsk = 0;
+
+  /// Retry-After the sites sent, by host: requests there ask before they go.
+  final _blocked = <String, DateTime>{};
   final Map<String, String> _agents;
   final List<String> _reach;
   final Map<String, Uint8List> _files;
@@ -198,7 +238,23 @@ class NetHost extends JsLocalHost {
         creds = setup.credentials,
         _agents = {...setup.agents},
         _jar = CookieJar.fromJson(setup.cookies),
-        _client = netTransport(setup.config);
+        _slots = setup.slots,
+        _client = netTransport(setup.config) {
+    for (final e in setup.blocked.entries) {
+      _block(e.key, DateTime.fromMillisecondsSinceEpoch(e.value));
+    }
+    _answers.listen((m) {
+      if (m is! List) return;
+      if (m case ['block', final String host, final int until]) {
+        _block(host, DateTime.fromMillisecondsSinceEpoch(until));
+        return;
+      }
+      final c = _asked.remove(m[0]);
+      if (c == null) return;
+      m[1] == null ? c.complete() : c.completeError(JsHostError('stopped', 'The request was given up'));
+    });
+    _slots?.send(['hello', _answers.sendPort]);
+  }
 
   /// Cloudflare ties the clearance cookie to the User-Agent that passed the check.
   String agentFor(String host) => _checkAgent(host) ?? config.userAgent;
@@ -216,6 +272,7 @@ class NetHost extends JsLocalHost {
 
   @override
   void close() {
+    _answers.close();
     _forget?.cancel();
     _forgetParsed();
     _selectors?.dispose();
@@ -412,6 +469,10 @@ class NetHost extends JsLocalHost {
         _trouble('refused');
       } else if (res.status == 429) {
         _trouble('limited');
+        if (retryAfter(res.header('retry-after')) case final wait?) {
+          _block(uri.host, DateTime.now().add(wait));
+          _slots?.send(['blocked', uri.host.toLowerCase(), wait.inMilliseconds]);
+        }
       } else if (res.status >= 500) {
         _trouble('unavailable');
       }
@@ -560,38 +621,38 @@ class NetHost extends JsLocalHost {
             if (v != null) '${Uri.encodeQueryComponent('${e.key}')}=${Uri.encodeQueryComponent('$v')}',
       ].join('&');
 
-  /// Waits for a free slot on the host, then for every rate limit [uri] falls under.
+  /// Waits for a free connection to the host, then, when a rate limit or a Retry-After could
+  /// hold [uri] back, for the app's isolate to say it may go.
   Future<T> _limited<T>(Uri uri, Future<T> Function() f) {
     final h = uri.host.toLowerCase();
     final site = config.rateLimits.where((l) => l.path == null && l.covers(h)).firstOrNull;
-    final windows = [
-      if (config.rateLimited)
-        for (final (i, l) in config.rateLimits.indexed)
-          if (l.appliesTo(uri)) _windows.putIfAbsent(i, () => _Window(l)),
-    ];
     return _hosts.putIfAbsent(site?.host ?? h, () => _HostQueue(config.perHost)).run(() async {
-      // A start is taken when the request really goes, not when it was planned: a timer that
-      // fired late would otherwise let the next request follow too closely. Nothing awaits
-      // between the check and the take, so two waiters can't both pass.
-      for (;;) {
-        final now = DateTime.now();
-        var start = now;
-        for (final w in windows) {
-          final t = w.earliest(now);
-          if (t.isAfter(start)) start = t;
-        }
-        if (!start.isAfter(now)) break;
-        // So the app can say why nothing's happening.
-        post(['waiting', start.millisecondsSinceEpoch]);
-        // Dart's timers drop what's under a millisecond: rounded up, a request never starts early.
-        await Future<void>.delayed(Duration(milliseconds: (start.difference(now).inMicroseconds / 1000).ceil()));
-      }
-      final now = DateTime.now();
-      for (final w in windows) {
-        w.take(now);
-      }
+      if (_mayWait(uri)) await _ask(uri);
       return f();
     });
+  }
+
+  bool _mayWait(Uri u) {
+    if (_slots == null) return false;
+    final h = u.host.toLowerCase();
+    if (_blocked[h] case final t?) {
+      if (t.isAfter(DateTime.now())) return true;
+      _blocked.remove(h);
+    }
+    return config.rateLimited && config.rateLimits.any((l) => l.appliesTo(u));
+  }
+
+  Future<void> _ask(Uri u) {
+    final id = _nextAsk++;
+    final c = _asked[id] = Completer<void>();
+    _slots!.send(['slot', id, u.toString(), _answers.sendPort]);
+    return c.future;
+  }
+
+  void _block(String host, DateTime until) {
+    final h = host.toLowerCase();
+    if (_blocked[h] case final t? when !until.isAfter(t)) return;
+    _blocked[h] = until;
   }
 
   int _keep(_Page p) {
@@ -715,30 +776,6 @@ class _HostQueue {
       } else {
         _busy--;
       }
-    }
-  }
-}
-
-/// At most [RateLimit.requests] starts per [RateLimit.per].
-class _Window {
-  final RateLimit limit;
-  final _starts = Queue<DateTime>();
-  _Window(this.limit);
-
-  DateTime earliest(DateTime from) {
-    var t = from;
-    if (_starts.isNotEmpty && _starts.last.isAfter(t)) t = _starts.last;
-    if (_starts.length >= limit.requests) {
-      final free = _starts.elementAt(_starts.length - limit.requests).add(limit.per);
-      if (free.isAfter(t)) t = free;
-    }
-    return t;
-  }
-
-  void take(DateTime at) {
-    _starts.addLast(at);
-    while (_starts.length > limit.requests) {
-      _starts.removeFirst();
     }
   }
 }

@@ -24,12 +24,11 @@ import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/widgets.dart' show confirm;
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/extensions/extensions.dart' show WiderReach;
 import 'package:hon/ui/extensions_screen.dart';
-import 'package:hon/ui/library_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
 import 'package:hon/ui/browse.dart';
@@ -39,6 +38,8 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
+import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 final shots = Platform.environment['AUDIT_SHOTS'];
 final _flutter = File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path;
@@ -74,11 +75,11 @@ class Site extends Source {
       ]);
   static Gallery single(int i) => Gallery(source: 'site', id: '$i', title: 'Title number $i', pages: 20 + i, tags: [Tag.parse('tag:comedy')]);
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async => ResultPage([series, for (var i = 0; i < 9; i++) single(i)]);
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([series, for (var i = 0; i < 9; i++) single(i)]);
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async => ResultPage([for (var i = 0; i < 4; i++) single(i)]);
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async => ResultPage([for (var i = 0; i < 4; i++) single(i)]);
   @override
-  Future<Gallery> detail(Gallery g) async => g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async => Uri.parse('http://127.0.0.1:9/$index');
   @override
@@ -100,9 +101,9 @@ class OtherSite extends Site {
       kind: 'series',
       chapters: [for (var i = 1; i <= 14; i++) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2026, 1, i))]);
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async => ResultPage([copy]);
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([copy]);
   @override
-  Future<Gallery> detail(Gallery g) async => copy;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => copy;
 }
 
 /// [scale] is Settings › Appearance › App size.
@@ -388,7 +389,7 @@ class Audit {
   }
 
   Future<void> close() async {
-    for (var n = 0; n < 3 && rootPopups.count.value > 0; n++) {
+    for (var n = 0; n < 3 && nav.popups.count.value > 0; n++) {
       final root = t.state<NavigatorState>(find.byType(Navigator).first);
       root.pop();
       await settle(t, 2);
@@ -416,7 +417,6 @@ Future<Audit> boot(WidgetTester t, Config c) async {
     }
     await roboto.load();
     await (FontLoader('MaterialIcons')..addFont(f('$fonts/MaterialIcons-Regular.otf'))).load();
-    settingsCategory.value = null;
     d = await Directory.systemTemp.createTemp('hon-audit');
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
     await drawPages(d);
@@ -446,7 +446,7 @@ Future<Audit> boot(WidgetTester t, Config c) async {
   for (final i in items.take(3)) {
     app.history.record(i.gallery, 4);
   }
-  libraryTab.value = Shelf.allId;
+  nav.libraryTab.value = Shelf.allId;
   await t.pumpWidget(RepaintBoundary(key: rootKey, child: const ReaderApp()));
   await settle(t);
   return Audit(t, c);
@@ -472,12 +472,12 @@ Future<void> tour(Audit a) async {
   }
   nav.go('settings');
   for (final cat in settingsPages.where((p) => p.ui != (a.touch ? 'desktop' : 'touch')).map((p) => p.name)) {
-    settingsCategory.value = cat;
+    nav.settingsCategory.value = cat;
     await settle(t);
     await a.check('Settings › $cat');
     await a.menusHere();
   }
-  settingsCategory.value = null;
+  nav.settingsCategory.value = null;
   nav.go('library');
   await settle(t);
   final before = app.settings.s('ui.language');

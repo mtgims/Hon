@@ -9,13 +9,14 @@ import '../core/models.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import 'chapter_filter_sheet.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'detail_screen.dart';
-import 'reader_screen.dart' show ReaderProblem, readerOpening;
+import 'reader_screen.dart' show ReaderProblem;
 import 'gallery_card.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'navigation.dart';
 
 final _gapRows = Expando<({List<(int, int)> gaps, List<(int, List<(int, int)>)> at})>();
 
@@ -107,7 +108,7 @@ Future<void> continueSeries(BuildContext context, Gallery series) {
   // chapters instead of where the card was.
   // The series' page's own context (its Read button) is that page too, not only what's under it.
   final page = context.widget is DetailScreen ? context.widget as DetailScreen : context.findAncestorWidgetOfExactType<DetailScreen>();
-  if (page?.gallery.key != series.key && !readerOpening.value) {
+  if (page?.gallery.key != series.key && !nav.readerOpening.value) {
     openDetail(context, series, item: app.library.byKey[series.key]);
   }
   return openLoading(context, series.title, () => seriesReader(series));

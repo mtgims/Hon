@@ -9,28 +9,39 @@ class SeriesPages {
   SeriesPages(this.shelf);
   final Shelf shelf;
 
-  final _loads = Shared<String, Gallery>(keep: Duration.zero);
-  final _parts = <String, List<void Function(Gallery)>>{};
+  final _going = <String, _Load>{};
   final _seen = <String, Gallery>{};
 
   /// [g]'s page from [src]. [onPart] gets the first part of a long series as soon as it's in;
   /// asked while the same page is on its way (the series page and its Read button), both get
-  /// the one answer.
-  Future<Gallery> get(Source src, Gallery g, {void Function(Gallery first)? onPart}) {
-    if (onPart != null) (_parts[g.key] ??= []).add(onPart);
-    return _loads.get(g.key, () async {
-      try {
-        final d = await src.detailInParts(g, (first) {
-          for (final f in [...?_parts[g.key]]) {
-            f(first);
-          }
-        });
-        remember(d);
-        return d;
-      } finally {
-        _parts.remove(g.key);
-      }
+  /// the one answer. The site is told to stop only once every caller's [stop] has stopped (a
+  /// caller without one always wants it); a load given up that way is never joined again.
+  Future<Gallery> get(Source src, Gallery g, {void Function(Gallery first)? onPart, Stop? stop}) {
+    final key = g.key;
+    var load = _going[key];
+    if (load == null || load.stop.stopped) {
+      final l = load = _going[key] = _Load();
+      l.future = () async {
+        try {
+          final d = await src.detailInParts(g, (first) {
+            for (final f in [...l.parts]) {
+              f(first);
+            }
+          }, stop: l.stop);
+          remember(d);
+          return d;
+        } finally {
+          if (identical(_going[key], l)) _going.remove(key);
+        }
+      }();
+    }
+    final l = load;
+    if (onPart != null) l.parts.add(onPart);
+    l.asking++;
+    stop?.onStop(() {
+      if (--l.asking == 0) l.stop.stop();
     });
+    return l.future;
   }
 
   /// The last page seen of the series [seriesKey] this run, with its chapters.
@@ -41,4 +52,11 @@ class SeriesPages {
     if (series.isSeries && series.chapters.isNotEmpty) _seen[series.seriesKey] = series;
     shelf.refresh(series);
   }
+}
+
+class _Load {
+  late final Future<Gallery> future;
+  final stop = Stop();
+  final parts = <void Function(Gallery)>[];
+  int asking = 0;
 }

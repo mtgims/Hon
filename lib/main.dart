@@ -17,7 +17,7 @@ import 'core/settings.dart' show Settings;
 import 'core/telemetry.dart';
 import 'extensions/checkup_run.dart';
 import 'ui/about_screen.dart' show AppInfo;
-import 'ui/desktop.dart';
+import 'ui/kit/kit.dart';
 import 'ui/extensions_screen.dart' show openLink;
 import 'ui/shell.dart';
 import 'platform/binding.dart';
@@ -29,6 +29,7 @@ import 'platform/web_views.dart' show DesktopWeb;
 import 'ui/web_login.dart';
 import 'ui/tokens.dart';
 import 'ui/widgets.dart' show Watch;
+import 'ui/navigation.dart';
 
 final _navigator = GlobalKey<NavigatorState>();
 
@@ -411,7 +412,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
               child: UiScale(app.settings.d('theme.uiScale'), child: Actions(actions: _tapOutside, child: child!)),
             ),
             navigatorKey: _navigator,
-            navigatorObservers: [rootPopups, if (Telemetry.on) TelemetryHooks.pagesFor('root')],
+            navigatorObservers: [nav.popups, if (Telemetry.on) TelemetryHooks.pagesFor('root')],
             home: const _SystemBars(child: Shell()),
           );
         },

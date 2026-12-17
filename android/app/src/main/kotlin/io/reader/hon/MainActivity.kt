@@ -25,6 +25,7 @@ class MainActivity : FlutterActivity() {
     /** The hon:// link Hon was started with, until Dart asks for it. */
     private var firstLink: String? = null
     private var allowing: MethodChannel.Result? = null
+    private val saveFile = SaveFile(this)
 
     // One engine for the process, so a check started without the window shares it (HonEngine).
     override fun provideFlutterEngine(context: Context): FlutterEngine = HonEngine.get(context)
@@ -41,6 +42,7 @@ class MainActivity : FlutterActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         LoginWeb.register(flutterEngine, this)
         HiddenWeb.register(flutterEngine, this)
+        saveFile.register(messenger)
         MethodChannel(messenger, "hon/window")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -124,6 +126,10 @@ class MainActivity : FlutterActivity() {
         allowing?.success(false)
         allowing = result
         requestPermissions(arrayOf(permission), ALLOW_NOTICES)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!saveFile.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

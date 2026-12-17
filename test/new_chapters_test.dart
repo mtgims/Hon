@@ -7,9 +7,9 @@ import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/new_chapters_screen.dart';
-import 'package:hon/ui/settings_screen.dart';
-import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 class SeriesSource extends Source {
   var count = 3;
@@ -22,7 +22,7 @@ class SeriesSource extends Source {
   @override
   bool get hasFavorites => false;
   @override
-  Future<Gallery> detail(Gallery g) async => series(g.id, g.title, count);
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => series(g.id, g.title, count);
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -39,7 +39,6 @@ Future<SeriesSource> start(WidgetTester t, {String layout = 'touch', Size size =
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
-    settingsCategory.value = null;
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);

@@ -10,13 +10,15 @@ import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/browse.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'favorites_test.dart' show start;
+import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 /// Lists one card per search, named after the feed it was asked for.
 class FeedSource extends Source {
@@ -41,14 +43,14 @@ class FeedSource extends Source {
   @override
   Map<String, String> get sorts => const {'new': 'Newest'};
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     asked.add(q.feed);
     texts.add(q.text);
     return ResultPage([Gallery(source: id, id: 'g${q.feed}', title: '$_name ${q.feed.isEmpty ? 'newest' : q.feed}', pages: 3)]);
   }
 
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async =>
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async =>
       ResultPage([Gallery(source: id, id: 'fav', title: '$_name favorite', pages: 3)]);
   @override
   Gallery? parseLink(String s) => null;
@@ -62,7 +64,7 @@ class HeldSource extends FeedSource {
   final List<Completer<void>> held;
   static var running = 0, most = 0;
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     running++;
     if (running > most) most = running;
     final c = Completer<void>();
@@ -78,7 +80,7 @@ class CheckedSource extends FeedSource {
   CheckedSource() : super('c', 'Checked');
   var passed = false;
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     if (!passed) {
       passed = true;
       throw SourceException('c.example wants a person to pass its browser check. Open it to answer it', code: 'browserCheck', source: 'c');
@@ -88,8 +90,6 @@ class CheckedSource extends FeedSource {
 }
 
 void main() {
-  setUp(() => homeTab.value = sourcesTab);
-
   for (final (layout, size, style) in const [
     ('desktop', Size(1400, 860), 'auto'),
     ('desktop', Size(640, 700), 'auto'),
@@ -320,20 +320,20 @@ var extension = {
     await t.pumpAndSettle();
     expect(find.textContaining('Press Enter to search all sources'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
-    expect(browseTyped.value, '', reason: 'cleared when Browse goes');
+    expect(nav.browseTyped.value, '', reason: 'cleared when Browse goes');
   });
 
   testWidgets('where the Sources tab goes', (t) async {
     await start(t);
     final s = app.settings;
     s.tabs = [FeedTab('A', 'x', SearchQuery()), FeedTab('B', 'x', SearchQuery())];
-    expect(browseTabs(), [sourcesTab], reason: 'feeds in their own section');
+    expect(browseTabs(), [Navigation.sourcesTab], reason: 'feeds in their own section');
     expect(feedTabs(), [0, 1]);
     s.set('browse.feeds', 'tabs');
-    expect(browseTabs(), [sourcesTab, 0, 1]);
+    expect(browseTabs(), [Navigation.sourcesTab, 0, 1]);
     s.set('browse.sources', 'last');
-    expect(browseTabs(), [0, 1, sourcesTab]);
-    homeTab.value = sourcesTab;
+    expect(browseTabs(), [0, 1, Navigation.sourcesTab]);
+    nav.homeTab.value = Navigation.sourcesTab;
     s.set('browse.sources', 'off');
     expect(browseTabs(), [0, 1]);
     expect(shownBrowseTab(), 0, reason: 'a hidden tab falls back to the first');
@@ -412,6 +412,25 @@ var extension = {
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets("turning off Browse's search bar in Settings takes it off Browse", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.sources['a'] = FeedSource('a', 'Alpha');
+    app.sources['z'] = FeedSource('z', 'Zeta');
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    nav.go('home');
+    await t.pumpAndSettle();
+    expect(find.byType(SearchLauncher), findsOneWidget);
+    nav.go('settings');
+    await t.pumpAndSettle();
+    app.settings.set('nav.search', false);
+    await t.pumpAndSettle();
+    nav.go('home');
+    await t.pumpAndSettle();
+    expect(find.byType(SearchLauncher), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
 
   for (final (layout, size, style) in const [
     ('desktop', Size(1400, 860), 'auto'),

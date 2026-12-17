@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../extensions/protocol.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 
 /// A puzzle piece when it has none.
 class ExtensionIcon extends StatelessWidget {

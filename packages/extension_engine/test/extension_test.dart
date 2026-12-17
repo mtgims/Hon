@@ -64,6 +64,9 @@ Future<void> serve(HttpRequest r) async {
       res.headers.set('location', 'http://localhost:${server.port}/echo');
     case '/limited' || '/burst':
       res.write('ok');
+    case '/busy':
+      res.statusCode = 429;
+      res.headers.set('retry-after', '1');
   }
   await res.close();
 }
@@ -136,6 +139,7 @@ var extension = {
     return (await Promise.all(all)).map(Number);
   },
   async sleepy(ms) { await host.sleep(ms); return 'awake'; },
+  async later(url, ms) { await host.sleep(ms); return (await host.fetch(url)).status; },
   async talk() { host.log('hello', 1); return true; },
   tests: {
     async 'lists items'() { var r = await this.selectString(); if (r.length !== 2) throw new Error('got ' + r.length); },
@@ -383,6 +387,90 @@ void main() {
     expect(longest, greaterThan(const Duration(milliseconds: 500)));
     expect(longest, lessThanOrEqualTo(const Duration(milliseconds: 1200)));
     expect(limited.waiting, Duration.zero, reason: 'nothing waits once the call is done');
+  });
+
+  test('a limit marked images holds the app\'s requests and the extension\'s in one window', () async {
+    final shared = Extension(
+        code: ext,
+        manifest: {
+          ...e.manifest,
+          'rateLimits': [{'host': 'limited.test', 'requests': 1, 'seconds': 0.4, 'images': true}],
+        },
+        cache: cache,
+        net: const NetConfig(platform: _SendTimes.new));
+    addTearDown(shared.dispose);
+    await shared.slot(Uri.parse('https://limited.test/page.jpg'));
+    final t0 = DateTime.now().microsecondsSinceEpoch;
+    final sent = (await shared.call('sent', [1]) as List).single as num;
+    expect((sent - t0) ~/ 1000, greaterThanOrEqualTo(395));
+
+    final plain = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
+    addTearDown(plain.dispose);
+    await plain.call('sent', [1]);
+    final sw = Stopwatch()..start();
+    await plain.slot(Uri.parse('https://limited.test/page.jpg'));
+    expect(sw.elapsedMilliseconds, lessThan(50), reason: 'a limit not marked images leaves the app\'s requests alone');
+  });
+
+  test('time spent waiting for a rate limit doesn\'t count against a call\'s time', () async {
+    final slow = Extension(
+        code: ext,
+        manifest: {
+          ...e.manifest,
+          'rateLimits': [{'host': 'limited.test', 'requests': 1, 'seconds': 0.3}],
+        },
+        cache: cache,
+        callTimeout: const Duration(milliseconds: 500),
+        net: const NetConfig(platform: _SendTimes.new));
+    addTearDown(slow.dispose);
+    expect((await slow.call('sent', [4]) as List).length, 4);
+  });
+
+  test('a Retry-After the extension got holds back the app\'s requests there, and the other way round', () async {
+    final busy = Extension(code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}'));
+    addTearDown(busy.dispose);
+    expect(await busy.call('text', ['http://127.0.0.1/busy']), [429, false, '']);
+    final sw = Stopwatch()..start();
+    await busy.slot(Uri.parse('http://127.0.0.1/page.jpg'));
+    expect(sw.elapsedMilliseconds, inInclusiveRange(800, 1300));
+
+    busy.retryAfter('limited.test', const Duration(milliseconds: 400));
+    final t0 = DateTime.now().microsecondsSinceEpoch;
+    final fresh = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
+    addTearDown(fresh.dispose);
+    fresh.retryAfter('limited.test', const Duration(milliseconds: 400));
+    final sent = (await fresh.call('sent', [1]) as List).single as num;
+    expect((sent - t0) ~/ 1000, greaterThanOrEqualTo(390), reason: 'a worker started after the Retry-After knows it too');
+  });
+
+  test('a cancelled call fails at once, and its script stops when nothing else runs', () async {
+    final cancel = Completer<void>();
+    final sw = Stopwatch()..start();
+    final call = e.call('later', ['$base/after-cancel', 400], cancel.future);
+    Timer(const Duration(milliseconds: 50), cancel.complete);
+    await expectLater(call, throwsA(isA<ExtensionException>().having((x) => x.code, 'code', ExtensionException.stopped)));
+    expect(sw.elapsedMilliseconds, lessThan(300));
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    expect(hits['/after-cancel'], isNull, reason: 'the stopped script never got to its request');
+    expect(await e.call('sleepy', [1]), 'awake', reason: 'the next call runs as before');
+  });
+
+  test('a cancelled call leaves the extension\'s other calls running', () async {
+    final cancel = Completer<void>();
+    final kept = e.call('sleepy', [300]);
+    final dropped = e.call('later', ['$base/after-cancel', 200], cancel.future);
+    cancel.complete();
+    await expectLater(dropped, throwsA(isA<ExtensionException>()));
+    expect(await kept, 'awake');
+  });
+
+  test('a call that timed out stops its script when nothing else runs', () async {
+    final slow = Extension(code: ext, manifest: e.manifest, cache: cache, callTimeout: const Duration(milliseconds: 300));
+    addTearDown(slow.dispose);
+    await expectLater(slow.call('later', ['$base/after-timeout', 900]),
+        throwsA(isA<ExtensionException>().having((x) => x.code, 'code', ExtensionException.timeout)));
+    await Future<void>.delayed(const Duration(milliseconds: 1000));
+    expect(hits['/after-timeout'], isNull);
   });
 
   test('cache is per extension and outlives the engine', () async {

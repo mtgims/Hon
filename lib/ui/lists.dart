@@ -11,7 +11,7 @@ import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
 import 'browse.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
 import 'library_screen.dart';
@@ -21,26 +21,20 @@ import 'shelf_ui.dart';
 import 'shell.dart';
 import 'tokens.dart';
 import 'widgets.dart';
-
-/// Shared with the sidebar: an index into the user's feeds, or [sourcesTab].
-final homeTab = ValueNotifier<int>(sourcesTab);
-const sourcesTab = -1;
-
-/// Shared with the sidebar.
-final feedsTab = ValueNotifier<int>(0);
+import 'navigation.dart';
 
 /// Feeds as tabs in Browse, beside Sources, instead of a section of their own.
 bool get feedsInBrowse => app.settings.s('browse.feeds') == 'tabs';
 
-/// The user's feeds (by index) and [sourcesTab] where `browse.sources` puts it. Only Sources
+/// The user's feeds (by index) and [Navigation.sourcesTab] where `browse.sources` puts it. Only Sources
 /// while feeds have their own section.
 List<int> browseTabs() {
-  if (!feedsInBrowse) return const [sourcesTab];
+  if (!feedsInBrowse) return const [Navigation.sourcesTab];
   final n = app.settings.tabs.length, place = app.settings.s('browse.sources');
   return [
-    if (place == 'first') sourcesTab,
+    if (place == 'first') Navigation.sourcesTab,
     for (var i = 0; i < n; i++) i,
-    if (place == 'last') sourcesTab,
+    if (place == 'last') Navigation.sourcesTab,
   ];
 }
 
@@ -48,10 +42,10 @@ List<int> feedTabs() => [for (var i = 0; i < app.settings.tabs.length; i++) i];
 
 int _shown(ValueNotifier<int> at, List<int> l) => l.contains(at.value) ? at.value : l.firstOrNull ?? 0;
 
-/// [homeTab] if it still exists, else the first.
-int shownBrowseTab() => _shown(homeTab, browseTabs());
+/// [nav.homeTab] if it still exists, else the first.
+int shownBrowseTab() => _shown(nav.homeTab, browseTabs());
 
-int shownFeedTab() => _shown(feedsTab, feedTabs());
+int shownFeedTab() => _shown(nav.feedsTab, feedTabs());
 
 Future<void> addFeed(BuildContext context, ValueNotifier<int> at) async {
   final r = await editQuery(context, FeedTab(tr('New feed'), searchSource, SearchQuery()), withName: true);
@@ -67,11 +61,11 @@ void keepAsFeed(BuildContext context, FeedTab t) {
   final i = s.tabs.length - 1;
   void show() {
     if (feedsInBrowse) {
-      homeTab.value = i;
+      nav.homeTab.value = i;
       nav.go('home');
     } else {
       if (!s.nav.contains('feeds')) s.nav = [...s.nav]..insert(s.nav.contains('home') ? s.nav.indexOf('home') + 1 : 0, 'feeds');
-      feedsTab.value = i;
+      nav.feedsTab.value = i;
       nav.go('feeds');
     }
   }
@@ -115,7 +109,7 @@ class _Tabbed extends StatefulWidget {
 class _TabbedState extends State<_Tabbed> {
   final visited = <int>{};
 
-  ValueNotifier<int> get at => widget.browse ? homeTab : feedsTab;
+  ValueNotifier<int> get at => widget.browse ? nav.homeTab : nav.feedsTab;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -146,7 +140,7 @@ class _TabbedState extends State<_Tabbed> {
                   child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
                     for (final i in order)
                       ChoiceChip(
-                          label: Text(i == sourcesTab ? tr('Sources') : tabs[i].name), selected: i == shown, onSelected: (_) => at.value = i),
+                          label: Text(i == Navigation.sourcesTab ? tr('Sources') : tabs[i].name), selected: i == shown, onSelected: (_) => at.value = i),
                     ActionChip(avatar: const Icon(Icons.edit_outlined, size: 16), label: Text(tr('Feeds')), onPressed: edit),
                   ]),
                 );
@@ -156,14 +150,14 @@ class _TabbedState extends State<_Tabbed> {
               for (final i in order)
                 !visited.contains(i)
                     ? const SizedBox()
-                    : i == sourcesTab
+                    : i == Navigation.sourcesTab
                         ? const SourcesView()
                         : TickerMode(
                             enabled: i == shown && TickerMode.valuesOf(context).enabled,
                             child: feedFor(tabs[i], key: ValueKey('${tabs[i].source}${tabs[i].query.toJson()}'))),
             ],
           );
-          if (shown == sourcesTab) {
+          if (shown == Navigation.sourcesTab) {
             return Pane(
                 title: tr('Sources'),
                 toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -181,7 +175,7 @@ class _TabbedState extends State<_Tabbed> {
                 final r = await editQuery(context, t, withName: true);
                 if (r != null) app.settings.tabs = [...tabs]..[shown] = r;
               }),
-              BarAction(Icons.refresh, tr('Refresh (F5)'), () => refreshSignal.value++, iconOnly: true),
+              BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
               const GridTools(),
             ],
             toolbar: chips,
@@ -251,7 +245,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
 
   void _moved() {
     if (tab.indexIsChanging || at.value == widget.order[tab.index]) return;
-    barsShown.value = true;
+    nav.bars.value = true;
     at.value = widget.order[tab.index];
   }
 
@@ -264,7 +258,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
   Widget build(BuildContext context) {
     final s = app.settings, tabs = widget.tabs, order = widget.order;
     Widget more() => MenuButton(moreIcon(context), tr('Options'), () => [
-          MenuAct(tr('Refresh'), () => refreshSignal.value++, icon: Icons.refresh),
+          MenuAct(tr('Refresh'), () => nav.refreshSignal.value++, icon: Icons.refresh),
           ...layoutActions(),
           const MenuAct.divider(),
           MenuAct(tr('Add a feed'), () => addFeed(context, at), icon: Icons.add),
@@ -275,10 +269,10 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
       controller: tab,
       isScrollable: true,
       tabAlignment: TabAlignment.start,
-      onTap: (i) => tab.indexIsChanging ? at.value = order[i] : topSignal.value++,
+      onTap: (i) => tab.indexIsChanging ? at.value = order[i] : nav.topSignal.value++,
       tabs: [
         for (final i in order)
-          if (i == sourcesTab)
+          if (i == Navigation.sourcesTab)
             Tab(text: tr('Sources'), height: 42)
           else
             Builder(builder: (c) => GestureDetector(
@@ -306,7 +300,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
               listenable: at,
               builder: (context, _) => TabBarView(controller: tab, children: [
                 for (final i in order)
-                  i == sourcesTab
+                  i == Navigation.sourcesTab
                       ? const SourcesView()
                       : TickerMode(
                           enabled: i == at.value && TickerMode.valuesOf(context).enabled,
@@ -340,12 +334,12 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   @override
   void initState() {
     super.initState();
-    refreshSignal.addListener(_reloadFolders);
+    nav.refreshSignal.addListener(_reloadFolders);
   }
 
   @override
   void dispose() {
-    refreshSignal.removeListener(_reloadFolders);
+    nav.refreshSignal.removeListener(_reloadFolders);
     _sync.stop();
     _search.dispose();
     super.dispose();
@@ -438,7 +432,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 // Touch bars have no room; there it's in the library's tab menu and Settings › Library.
                 if (isDesktop(context))
                   BarAction(Icons.bookmark_add_outlined, tr('Add to library…'), () => importFavoritesDialog(context, from: s, folder: folder), iconOnly: true),
-                BarAction(Icons.refresh, tr('Refresh (F5)'), () => refreshSignal.value++, iconOnly: true),
+                BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
                 const GridTools(),
               ],
             ],
@@ -465,7 +459,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 ),
               Expanded(
                 child: s.signedIn
-                    ? Feed((c) => s.favorites(cursor: c, query: query, folder: folder),
+                    ? Feed((c, stop) => s.favorites(cursor: c, query: query, folder: folder, stop: stop),
                         key: ValueKey('$source $folder $query'), where: 'favorites', header: header)
                     : Column(children: [
                         ?header,
@@ -489,9 +483,6 @@ Future<void> cancelAllDownloads(BuildContext? c) async {
   if (ok) app.downloads.cancelUnfinished();
 }
 
-/// `queue` or `saved`. Null until first opened, then the queue if anything is downloading.
-final downloadsView = ValueNotifier<String?>(null);
-
 /// The queue, and everything saved on disk (in the library or not).
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
@@ -504,14 +495,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   void initState() {
     super.initState();
     // Decided once, so the view doesn't jump to Saved when the queue empties under the user.
-    downloadsView.value ??= app.downloads.tasks.any((t) => t.status != DlStatus.done) ? 'queue' : 'saved';
+    nav.downloadsView.value ??= app.downloads.tasks.any((t) => t.status != DlStatus.done) ? 'queue' : 'saved';
   }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: downloadsView,
+        listenable: nav.downloadsView,
         builder: (context, _) {
-          final view = downloadsView.value ?? 'queue';
+          final view = nav.downloadsView.value ?? 'queue';
           final switcher = ListenableBuilder(
             listenable: Listenable.merge([app.downloads, app.library]),
             builder: (context, _) {
@@ -528,7 +519,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     ('saved', '${tr('Saved', const {}, 'downloads')}  ${savedTitles(app.shelf, app.library).length}'),
                   ],
                   selected: view,
-                  onChanged: (v) => downloadsView.value = v,
+                  onChanged: (v) => nav.downloadsView.value = v,
                 ),
               ));
             },
@@ -651,6 +642,8 @@ class _QueueScreenState extends State<_QueueScreen> {
                                     const SizedBox(height: 3),
                                     Text('${app.sources[t.gallery.source]?.name ?? ''}  ·  $label', maxLines: 2, overflow: TextOverflow.ellipsis,
                                         style: text.bodySmall?.copyWith(color: t.status == DlStatus.failed ? p.s.error : p.muted)),
+                                    if (t.status == DlStatus.running)
+                                      WaitLine(app.sources[t.gallery.source], textAlign: TextAlign.start, style: text.bodySmall?.copyWith(color: p.muted)),
                                     if (t.status == DlStatus.running)
                                       Padding(
                                           padding: const EdgeInsets.only(top: 7, right: 8),

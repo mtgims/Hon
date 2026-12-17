@@ -6,11 +6,11 @@ import '../core/models.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
 import 'chapters.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'gallery_card.dart';
-import 'shell.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'navigation.dart';
 
 String _day(DateTime t) {
   final now = DateTime.now(), today = DateTime(now.year, now.month, now.day), d = DateTime(t.year, t.month, t.day);

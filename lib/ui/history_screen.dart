@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/l10n.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
 import 'widgets.dart';

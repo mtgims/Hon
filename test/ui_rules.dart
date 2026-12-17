@@ -1,7 +1,7 @@
 // Wording and menu rules shared by the UI audit (screens as drawn) and the style test
 // (strings in the source).
 import 'package:hon/core/l10n.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Capitalised wherever they appear.

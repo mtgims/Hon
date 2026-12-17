@@ -9,16 +9,14 @@ import '../core/settings.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'browse.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
 import 'lists.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'navigation.dart';
 
-/// Set by the sidebar.
-final searchRequest = ValueNotifier<FeedTab?>(null);
-final searchFocusRequest = ValueNotifier<int>(0);
 
 /// Searched last this session.
 String? lastSource;
@@ -73,7 +71,7 @@ Widget feedFor(FeedTab t, {Key? key, ValueChanged<int?>? onTotal}) {
   if (t.source == allSources) return AllSourcesResults(t.query, key: key);
   final s = app.sources[t.source];
   if (s == null) return EmptyState(Icons.help_outline, tr('Unknown source'));
-  return Feed((c) => s.search(t.query, cursor: c), key: key, onTotal: onTotal);
+  return Feed((c, stop) => s.search(t.query, cursor: c, stop: stop), key: key, onTotal: onTotal);
 }
 
 class SearchScreen extends StatefulWidget {
@@ -108,10 +106,10 @@ class _SearchScreenState extends State<SearchScreen> {
   void initState() {
     super.initState();
     if (widget.initial == null) {
-      searchRequest.addListener(_requested);
-      searchFocusRequest.addListener(focus.requestFocus);
+      nav.searchRequest.addListener(_requested);
+      nav.searchFocusRequest.addListener(focus.requestFocus);
       // The request itself may have created the section.
-      if (searchRequest.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => _requested());
+      if (nav.searchRequest.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => _requested());
     }
     if (widget.go) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _go() : null);
     if (widget.focus) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? focus.requestFocus() : null);
@@ -119,8 +117,8 @@ class _SearchScreenState extends State<SearchScreen> {
 
   @override
   void dispose() {
-    searchRequest.removeListener(_requested);
-    searchFocusRequest.removeListener(focus.requestFocus);
+    nav.searchRequest.removeListener(_requested);
+    nav.searchFocusRequest.removeListener(focus.requestFocus);
     auto?.cancel();
     typing?.cancel();
     text.dispose();
@@ -129,9 +127,9 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   void _requested() {
-    final r = searchRequest.value;
+    final r = nav.searchRequest.value;
     if (r == null || !mounted) return;
-    searchRequest.value = null;
+    nav.searchRequest.value = null;
     _use(r);
   }
 
@@ -395,7 +393,7 @@ class _SearchScreenState extends State<SearchScreen> {
             MenuButton(moreIcon(context), tr('Options'), () => [
                   MenuAct(tr('Save this search'), () => _save(home: false), icon: Icons.saved_search),
                   MenuAct(_keepLabel, () => _save(home: true), icon: Icons.dynamic_feed_outlined),
-                  MenuAct(tr('Refresh'), ran ? () => refreshSignal.value++ : null, icon: Icons.refresh),
+                  MenuAct(tr('Refresh'), ran ? () => nav.refreshSignal.value++ : null, icon: Icons.refresh),
                   ...layoutActions(),
                 ]),
           ]),

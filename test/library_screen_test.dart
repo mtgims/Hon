@@ -12,13 +12,15 @@ import 'package:hon/core/secrets.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/library_screen.dart';
 import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/core/work.dart';
+import 'package:hon/ui/navigation.dart';
 
 late Directory dir;
 
@@ -27,7 +29,6 @@ Future<void> start(WidgetTester t, {String layout = 'touch', Size size = const S
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
-    settingsCategory.value = null;
     dir = await Directory.systemTemp.createTemp();
     addTearDown(() => dir.existsSync() ? dir.deleteSync(recursive: true) : null);
     app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
@@ -36,7 +37,6 @@ Future<void> start(WidgetTester t, {String layout = 'touch', Size size = const S
     ..set('ui.layout', layout)
     ..set('ui.style', style)
     ..set('theme.animations', false);
-  libraryTab.value = Shelf.allId;
 }
 
 Gallery series(String id, String title, {int chapters = 3}) => Gallery(
@@ -76,7 +76,7 @@ class _Grown extends Source {
   @override
   String get name => 'Plain';
   @override
-  Future<Gallery> detail(Gallery g) async => series(g.id, g.title, chapters: 4);
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => series(g.id, g.title, chapters: 4);
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -276,7 +276,7 @@ void main() {
       await t.fling(grid, const Offset(-300, 0), 1000);
       await t.pumpAndSettle();
       expect(shown(), ['Alpha'], reason: 'All → Reading');
-      expect(libraryTab.value, reading.id);
+      expect(nav.libraryTab.value, reading.id);
       await t.fling(grid, const Offset(-300, 0), 1000);
       await t.pumpAndSettle();
       expect(shown(), ['Beta'], reason: 'Reading → Done');
@@ -303,7 +303,7 @@ void main() {
       expect(t.getTopLeft(find.text('Beta')).dx, lessThan(390));
       await g.up();
       await t.pumpAndSettle();
-      expect(libraryTab.value, reading.id);
+      expect(nav.libraryTab.value, reading.id);
       expect(t.takeException(), isNull);
 
       // Not while picking titles, nor when turned off.
@@ -314,14 +314,14 @@ void main() {
       expect(find.text('1 selected'), findsOneWidget);
       await t.fling(grid, const Offset(-300, 0), 1000);
       await t.pumpAndSettle();
-      expect(libraryTab.value, reading.id);
+      expect(nav.libraryTab.value, reading.id);
       await t.tap(find.byTooltip('Clear'));
       await t.pumpAndSettle();
       app.settings.set('lib.swipe', false);
       await t.pumpAndSettle();
       await t.fling(grid, const Offset(-300, 0), 1000);
       await t.pumpAndSettle();
-      expect(libraryTab.value, reading.id);
+      expect(nav.libraryTab.value, reading.id);
       await t.pumpWidget(const SizedBox());
     });
   }
@@ -334,7 +334,7 @@ void main() {
       await t.pumpWidget(const SizedBox());
       // As a new start of the app has it, with what was saved.
       final saved = app.settings.libraryTab;
-      libraryTab.value = Shelf.allId;
+      nav.libraryTab.value = Shelf.allId;
       app.settings.libraryTab = saved;
       await t.pumpWidget(const ReaderApp());
       await t.pump();
@@ -576,7 +576,7 @@ void main() {
       await start(t, layout: layout, size: size, style: style);
       fill();
       app.settings.set('lib.askCategory', false); // the category picker has tests of its own
-      downloadsView.value = null;
+      nav.downloadsView.value = null;
       await t.pumpWidget(const MaterialApp(home: DownloadsScreen()));
       await t.pumpAndSettle();
       expect(shown().toSet(), {'Gamma', 'Delta'}, reason: 'nothing downloading, so Saved first');
@@ -620,7 +620,7 @@ void main() {
     final a = DlTask(Gallery(source: 'x', id: 'a', title: 'Alpha', pages: 10), DlStatus.running)..done = 1;
     final b = DlTask(Gallery(source: 'x', id: 'b', title: 'Beta', pages: 10), DlStatus.running)..done = 2;
     app.downloads.tasks.addAll([a, b]);
-    downloadsView.value = 'queue';
+    nav.downloadsView.value = 'queue';
     await t.pumpWidget(const MaterialApp(home: DownloadsScreen()));
     await t.pump();
     expect(find.textContaining('1 of 10 pages'), findsOneWidget);

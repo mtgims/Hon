@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/extension_look.dart';
@@ -16,6 +16,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 
 import 'fake_web_pages.dart';
+import 'package:hon/ui/navigation.dart';
 
 const code = r'''
 var extension = {
@@ -49,7 +50,6 @@ Future<void> start(WidgetTester t, Size size, {String layout = 'desktop', String
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
-    settingsCategory.value = null;
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);

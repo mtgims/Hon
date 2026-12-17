@@ -1,13 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/desktop.dart';
-import 'package:hon/ui/shell.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'browse_test.dart' show FeedSource;
 import 'favorites_test.dart' show start;
 import 'short_pages_test.dart' show mainList;
+import 'package:hon/ui/navigation.dart';
 
 // Pages a little taller than the screen, where the room left for the bar at the end is most of
 // what there is to scroll.

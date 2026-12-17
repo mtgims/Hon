@@ -10,25 +10,13 @@ import '../core/store.dart' show inSlices;
 import '../core/l10n.dart';
 import '../core/telemetry.dart';
 import 'best_versions.dart' show BetterSourcesScreen;
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
-import 'shell.dart';
 import 'tokens.dart';
 import 'widgets.dart';
-
-/// Shared with the sidebar.
-final libraryTab = ValueNotifier<String>(Shelf.allId);
-
-/// Unless the user wants All every time.
-void restoreLibraryTab() {
-  libraryTab.removeListener(_keepTab);
-  libraryTab.value = app.settings.s('lib.openOn') == 'last' ? app.settings.libraryTab ?? Shelf.allId : Shelf.allId;
-  libraryTab.addListener(_keepTab);
-}
-
-void _keepTab() => app.settings.libraryTab = libraryTab.value == Shelf.allId ? null : libraryTab.value;
+import 'navigation.dart';
 
 List<ShelfCategory> libraryTabs() => [app.shelf.all, ...app.shelf.categories];
 
@@ -44,7 +32,7 @@ void openCategories(BuildContext context) =>
 
 ShelfCategory shownCategory() {
   final tabs = libraryTabs();
-  return tabs.firstWhere((c) => c.id == libraryTab.value, orElse: () => tabs.first);
+  return tabs.firstWhere((c) => c.id == nav.libraryTab.value, orElse: () => tabs.first);
 }
 
 Map<String, String> get librarySorts => {'added': tr('Recently added'), 'read': tr('Last read'), 'title': tr('Title'), 'artist': tr('Artist'), 'source': tr('Source'), 'unread': tr('Most unread')};
@@ -204,7 +192,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, libraryTab]),
+        listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, nav.libraryTab]),
         builder: (context, _) {
           final desk = isDesktop(context), saved = widget.saved;
           final tabs = libraryTabs(), c = saved ? app.shelf.saved : shownCategory();
@@ -236,7 +224,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           child: GestureDetector(
                         onSecondaryTapUp: (d) => showActions(b, at: d.globalPosition, categoryActions(context, t)),
                         onLongPress: () => showActions(b, categoryActions(context, t)),
-                        child: ChoiceChip(label: Text(tabLabel(t)), selected: t == c, onSelected: (_) => libraryTab.value = t.id),
+                        child: ChoiceChip(label: Text(tabLabel(t)), selected: t == c, onSelected: (_) => nav.libraryTab.value = t.id),
                       )),
                     ),
                   ActionChip(avatar: const Icon(Icons.add, size: 16), label: Text(tr('Category')), onPressed: () => newCategory(context)),
@@ -311,7 +299,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               index: tabs.indexOf(c),
               count: tabs.length,
               go: (i) {
-                libraryTab.value = tabs[i].id;
+                nav.libraryTab.value = tabs[i].id;
                 // It comes in from the top, as shown beside the old one.
                 if (_scroll.hasClients) _scroll.jumpTo(0);
               },
@@ -560,7 +548,7 @@ class _CategoryTabsState extends State<_CategoryTabs> with SingleTickerProviderS
               controller: tab,
               isScrollable: true,
               tabAlignment: TabAlignment.start,
-              onTap: (i) => libraryTab.value = widget.tabs[i].id,
+              onTap: (i) => nav.libraryTab.value = widget.tabs[i].id,
               tabs: [
                 for (final t in widget.tabs)
                   Builder(

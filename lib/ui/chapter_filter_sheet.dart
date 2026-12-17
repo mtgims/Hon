@@ -4,7 +4,7 @@ import '../core/app.dart';
 import '../core/chapter_filter.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'tokens.dart';
 
 /// Applies as it changes, so the list behind shows the result.

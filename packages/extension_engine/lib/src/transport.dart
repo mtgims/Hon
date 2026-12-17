@@ -58,14 +58,16 @@ const _redirects = {301, 302, 303, 307, 308};
 /// [method] on [uri] through [t], following redirects here instead of in a client, so every
 /// hop gets its own [headers] and the same checks: at most [maxRedirects] (0 returns the
 /// redirect itself), never from https to http unless [allowInsecure], and a POST turned into a
-/// GET where browsers do. Returns where it ended and the answer there.
+/// GET where browsers do. Each hop first waits for [before], when given (a rate limit). Returns
+/// where it ended and the answer there.
 ///
 /// Throws [TransportException]: `tooManyRedirects`, `noLocation`, `insecureRedirect`, or the
 /// transport's own.
 Future<(Uri, TransportResponse)> sendFollowing(Transport t, String method, Uri uri, Map<String, String> Function(Uri) headers,
-    {List<int>? body, required Duration timeout, int maxRedirects = 5, bool allowInsecure = false}) async {
+    {List<int>? body, required Duration timeout, int maxRedirects = 5, bool allowInsecure = false, Future<void> Function(Uri)? before}) async {
   var u = uri;
   for (var hop = 0;; hop++) {
+    await before?.call(u);
     final sent = headers(u);
     if (body == null) sent.remove('content-type');
     final res = await t.send(method, u, sent, body, timeout);

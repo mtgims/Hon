@@ -107,4 +107,15 @@ void main() {
     ];
     expect(found, isEmpty, reason: 'lib/core/change.dart: Store, Part, Derived');
   });
+
+  test('where the user is and what screens ask of each other lives in Navigation, not in globals', () {
+    final global = RegExp(r'^(final|var|late final) \w+ = (\w+Notifier|\w+State)\b');
+    final found = [
+      for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        if (!f.path.endsWith('navigation.dart'))
+          for (final (i, line) in f.readAsLinesSync().indexed)
+            if (global.hasMatch(line)) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'lib/ui/navigation.dart: Navigation');
+  });
 }

@@ -7,12 +7,13 @@ import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/sources/source.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shelf_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/core/work.dart';
 
 class PlainSource extends Source {
   @override
@@ -24,7 +25,7 @@ class PlainSource extends Source {
   @override
   bool get hasFavorites => false;
   @override
-  Future<Gallery> detail(Gallery g) async => g;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g;
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -50,7 +51,7 @@ class FavSource extends PlainSource {
   }
 
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async =>
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async =>
       ResultPage([for (var i = 0; i < 3; i++) Gallery(source: id, id: 'f$i', title: 'Fav $i', pages: 2)]);
 }
 
@@ -61,7 +62,6 @@ Future<void> start(WidgetTester t, {String layout = 'touch', Size size = const S
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
-    settingsCategory.value = null;
     dir = await Directory.systemTemp.createTemp();
     addTearDown(() => dir.existsSync() ? dir.deleteSync(recursive: true) : null);
     app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);

@@ -14,43 +14,12 @@ class NetException implements Exception {
   String toString() => message;
 }
 
-/// Sliding window, so the app stays inside each site's limits.
-class RateLimiter {
-  final int Function() perMinute;
-  final _hits = <DateTime>[];
-  Future<void> _chain = Future.value();
-  DateTime _blockedUntil = DateTime(0);
-  RateLimiter(this.perMinute);
-
-  /// When the held-back request may go; null if nothing waits.
-  DateTime? waitingUntil;
-
-  Future<void> _sleep(Duration d) async {
-    waitingUntil = DateTime.now().add(d);
-    await Future.delayed(d);
-    waitingUntil = null;
-  }
-
-  void block(Duration d) {
-    final t = DateTime.now().add(d);
-    if (t.isAfter(_blockedUntil)) _blockedUntil = t;
-  }
-
-  Future<void> acquire() => _chain = _chain.then((_) async {
-        while (true) {
-          final now = DateTime.now();
-          if (now.isBefore(_blockedUntil)) {
-            await _sleep(_blockedUntil.difference(now));
-            continue;
-          }
-          _hits.removeWhere((h) => now.difference(h).inSeconds >= 60);
-          if (_hits.length < perMinute().clamp(1, 100000)) {
-            _hits.add(now);
-            return;
-          }
-          await _sleep(const Duration(seconds: 60) - now.difference(_hits.first) + const Duration(milliseconds: 50));
-        }
-      });
+/// Holds the app's own requests to a source's sites (page images, covers, downloads) to the rate
+/// limits its extension marks `images` and to the Retry-After those sites send.
+abstract interface class SiteGate {
+  /// Fails with [SlotDropped] once [wanted] turns false; nothing was counted then.
+  Future<void> slot(String source, Uri u, {bool later = false, bool Function()? wanted});
+  void retryAfter(String source, String host, Duration wait);
 }
 
 class Resp {
@@ -84,7 +53,8 @@ class Net {
   /// The platform's client for HTTPS (Cronet on Android, URLSession on iOS and macOS), when no proxy is set.
   Transport Function()? platform;
 
-  final _limiters = <String, RateLimiter>{};
+  /// Without one, or without a source, a request waits only for its own Retry-After.
+  SiteGate? gate;
   Transport? _transport;
 
   Transport get _http {
@@ -101,33 +71,25 @@ class Net {
 
   Map<String, String> _headers(Uri u) => {if (userAgent.isNotEmpty) 'user-agent': userAgent, ...authHeaders(u)};
 
-  /// Longest current wait caused by a rate limit.
-  Duration get waiting {
-    var d = Duration.zero;
-    for (final l in _limiters.values) {
-      final w = l.waitingUntil?.difference(DateTime.now()) ?? Duration.zero;
-      if (w > d) d = w;
-    }
-    return d;
-  }
-
-  RateLimiter limiter(String name, int Function() perMinute) =>
-      _limiters.putIfAbsent(name, () => RateLimiter(perMinute));
-
-  /// [maxRetries] 0 when the caller tries again itself.
-  Future<Resp> get(Uri uri, {RateLimiter? limit, bool follow = true, int maxRetries = -1}) =>
-      send('GET', uri, limit: limit, follow: follow, maxRetries: maxRetries);
+  /// [maxRetries] 0 when the caller tries again itself. With [source], each hop waits for the
+  /// [gate] ([later] when nobody looks at it yet) and fails with [SlotDropped] once [wanted]
+  /// turns false.
+  Future<Resp> get(Uri uri, {String? source, bool later = false, bool Function()? wanted, bool follow = true, int maxRetries = -1}) =>
+      send('GET', uri, source: source, later: later, wanted: wanted, follow: follow, maxRetries: maxRetries);
 
   Future<Resp> send(String method, Uri uri,
       {Object? jsonBody,
-      RateLimiter? limit,
+      String? source,
+      bool later = false,
+      bool Function()? wanted,
       bool follow = true,
       int maxRetries = -1}) async {
     final tries = maxRetries < 0 ? retries : maxRetries;
+    final g = gate;
+    final site = g == null || source == null ? null : (source: source, gate: g, later: later, wanted: wanted);
     for (var attempt = 0;; attempt++) {
-      await limit?.acquire();
       try {
-        final r = await _once(method, uri, jsonBody, follow, limit);
+        final r = await _once(method, uri, jsonBody, follow, site);
         if (r.status == 429 && attempt < tries) continue;
         if (r.status >= 500 && attempt < tries && method == 'GET') {
           await Future.delayed(Duration(seconds: 1 << attempt));
@@ -135,7 +97,7 @@ class Net {
         }
         return r;
       } on Exception catch (e) {
-        if (e is NetException) rethrow;
+        if (e is NetException || e is SlotDropped) rethrow;
         if (attempt >= tries || method != 'GET') {
           throw NetException('${uri.host}: ${_short(e)}');
         }
@@ -218,7 +180,7 @@ class Net {
       };
 
   Future<Resp> _once(String method, Uri uri, Object? body, bool follow,
-      RateLimiter? limit) async {
+      ({String source, SiteGate gate, bool later, bool Function()? wanted})? site) async {
     try {
       final (u, res) = await sendFollowing(
           _http,
@@ -229,11 +191,16 @@ class Net {
           timeout: timeout,
           maxRedirects: follow ? 5 : 0,
           // Sites move images to plain http; credentials only go to https (Extensions.headersFor).
-          allowInsecure: true);
+          allowInsecure: true,
+          before: site == null ? null : (u) => site.gate.slot(site.source, u, later: site.later, wanted: site.wanted));
       if (res.status == 429) {
-        final s = int.tryParse(res.header('retry-after') ?? '') ?? 15;
-        limit?.block(Duration(seconds: s.clamp(1, 300)));
-        if (limit == null) await Future.delayed(Duration(seconds: s.clamp(1, 60)));
+        final wait = retryAfter(res.header('retry-after')) ?? const Duration(seconds: 15);
+        if (site != null) {
+          // The next try, and every other request there, waits for it at the gate.
+          site.gate.retryAfter(site.source, u.host, wait);
+        } else {
+          await Future.delayed(wait > const Duration(minutes: 1) ? const Duration(minutes: 1) : wait);
+        }
       }
       return Resp(res.status, await _read(res, u, maxBytes), res.contentType?.mimeType ?? '', u);
     } on TransportException catch (e) {

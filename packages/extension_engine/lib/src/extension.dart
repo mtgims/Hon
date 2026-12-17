@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:qjs/qjs.dart';
 
 import 'credentials.dart';
+import 'limits.dart';
 import 'net.dart';
 import 'repo.dart' show isSemVer;
 import 'storage.dart';
@@ -197,6 +199,10 @@ class IdleEngines {
 /// A JavaScript file that sets a global `extension`. The engine starts on the first call and
 /// stops after [idleTimeout] without one, or sooner when [idleEngines] has too many waiting, so
 /// unused extensions cost nothing.
+class _Running {
+  bool abandoned = false;
+}
+
 class Extension {
   final String code;
 
@@ -235,6 +241,10 @@ class Extension {
 
   /// Check pages open right now. Calls don't time out while the user is on one.
   int _userWaits = 0;
+
+  /// Requests held back by a rate limit or Retry-After. That wait doesn't count against
+  /// [callTimeout] either.
+  int _slotWaits = 0;
   final ExtensionStorage storage;
   Map<String, Object?> _settings;
   Map<String, String> _secrets;
@@ -246,12 +256,47 @@ class Extension {
 
   JsWorker? _worker;
   int _gen = 0;
-  DateTime? _waitUntil;
+
+  /// The manifest's rate limits and the sites' Retry-After, for this extension's requests and
+  /// the app's requests for it alike.
+  late final SiteLimits siteLimits =
+      SiteLimits([...rateLimitsOf(manifest), ...net.rateLimits], signedIn: () => signedIn, enabled: net.rateLimited);
+  ReceivePort? _slotPort;
+  SendPort? _workerPort;
 
   /// How long requests are held back by rate limits, until the last one waiting may start.
   Duration get waiting {
-    final w = _waitUntil?.difference(DateTime.now());
+    final w = siteLimits.waitingUntil?.difference(DateTime.now());
     return w == null || w.isNegative ? Duration.zero : w;
+  }
+
+  /// Completes when the app may send its own request to [u] (a page image, a cover, a download),
+  /// counted against limits marked `images` and held back by Retry-After. [later] for what nobody
+  /// is looking at yet. Fails with [SlotDropped] once [wanted] turns false.
+  Future<void> slot(Uri u, {bool later = false, bool Function()? wanted}) =>
+      siteLimits.slot(u, app: true, later: later, wanted: wanted);
+
+  /// A Retry-After the app got from [host]: this extension's requests wait for it too.
+  void retryAfter(String host, Duration wait) {
+    siteLimits.retryAfter(host, wait);
+    _workerPort?.send(['block', host.toLowerCase(), DateTime.now().add(wait).millisecondsSinceEpoch]);
+  }
+
+  SendPort _slots() {
+    final port = _slotPort ??= ReceivePort()
+      ..listen((m) {
+        if (m is! List) return;
+        switch (m) {
+          case ['hello', final SendPort worker]:
+            _workerPort = worker;
+          case ['slot', final int id, final String url, final SendPort worker]:
+            _slotWaits++;
+            siteLimits.slot(Uri.parse(url), owner: worker).then((_) => worker.send([id, null]), onError: (Object _) => worker.send([id, 'dropped'])).whenComplete(() => _slotWaits--);
+          case ['blocked', final String host, final int ms]:
+            siteLimits.retryAfter(host, Duration(milliseconds: ms));
+        }
+      });
+    return port.sendPort;
   }
 
   Future<JsWorker>? _starting;
@@ -392,19 +437,23 @@ class Extension {
     unawaited(shutdown());
   }
 
-  /// `extension[method](...args)`, returning its JSON result.
-  Future<Object?> call(String method, [List<Object?> args = const []]) async {
+  /// `extension[method](...args)`, returning its JSON result. Once [cancel] completes the call
+  /// fails with `stopped` at once; its script stops as soon as no call that's still wanted runs.
+  Future<Object?> call(String method, [List<Object?> args = const [], Future<void>? cancel]) async {
     if (!_methodPattern.hasMatch(method)) throw ArgumentError.value(method, 'method');
-    return _run('extension.$method', args);
+    return _run('extension.$method', args, cancel);
   }
 
-  Future<Object?> _run(String path, List<Object?> args) async {
+  /// Calls whose script is still running, each with whether anyone still waits for it.
+  final _running = <_Running>{};
+
+  Future<Object?> _run(String path, List<Object?> args, [Future<void>? cancel]) async {
     _idle?.cancel();
     idleEngines._busy(this);
     _inFlight++;
     try {
       final w = await _start();
-      return await _timed(w.call(path, args), path);
+      return await _timed(w.call(path, args), path, cancel);
     } on JsException catch (e) {
       throw _wrap(e);
     } finally {
@@ -413,25 +462,48 @@ class Extension {
     }
   }
 
-  /// Time on a browser check page doesn't count against [callTimeout].
-  Future<Object?> _timed(Future<Object?> call, String path) {
+  /// Time on a browser check page or waiting for a rate limit doesn't count against
+  /// [callTimeout]. A call that timed out or was cancelled is given up at once.
+  Future<Object?> _timed(Future<Object?> call, String path, Future<void>? cancel) {
     final c = Completer<Object?>();
+    final running = _Running();
+    _running.add(running);
+    void giveUp(JsException e) {
+      if (c.isCompleted) return;
+      running.abandoned = true;
+      c.completeError(e);
+      _stopAbandoned();
+    }
+
     var used = Duration.zero;
     const tick = Duration(milliseconds: 250);
     final timer = Timer.periodic(tick, (t) {
-      if (_userWaits > 0) return;
+      if (_userWaits > 0 || _slotWaits > 0) return;
       used += tick;
-      if (used >= callTimeout && !c.isCompleted) {
+      if (used >= callTimeout) {
         t.cancel();
-        c.completeError(JsException(JsStatus.timeout, '$path took longer than ${callTimeout.inSeconds} s'));
+        giveUp(JsException(JsStatus.timeout, '$path took longer than ${callTimeout.inSeconds} s'));
       }
     });
+    cancel?.then((_) => giveUp(JsException(JsStatus.stopped, '$path was stopped')));
     call.then((v) {
       if (!c.isCompleted) c.complete(v);
     }, onError: (Object e, StackTrace st) {
       if (!c.isCompleted) c.completeError(e, st);
-    }).whenComplete(timer.cancel);
+    }).whenComplete(() {
+      timer.cancel();
+      _running.remove(running);
+      _stopAbandoned();
+    });
     return c.future;
+  }
+
+  /// A script can't drop one of its calls and keep the others, so it is stopped (and starts
+  /// again, the same code) only once every call it is running is one nobody waits for.
+  void _stopAbandoned() {
+    if (_running.isEmpty || _running.any((r) => !r.abandoned)) return;
+    _worker?.stop();
+    if (_workerPort case final p?) siteLimits.drop(p);
   }
 
   /// Including inherited ones.
@@ -479,13 +551,17 @@ class Extension {
     }
     _worker = null;
     _starting = null;
-    _waitUntil = null; // its waiting requests went with it
+    // Its waiting requests went with it.
+    if (_workerPort case final p?) siteLimits.drop(p);
+    _workerPort = null;
     await w?.dispose();
   }
 
   Future<void> dispose() async {
     _disposed = true;
     await shutdown();
+    siteLimits.close();
+    _slotPort?.close();
   }
 
   Future<JsWorker> _start() {
@@ -500,8 +576,13 @@ class Extension {
       ...settings,
       for (final (i, k) in secretKeys.indexed) k: (_secrets[k] ?? '').isEmpty ? '' : creds.placeholder(i),
     };
-    return _starting = _spawn(code, manifest, shown, NetSetup(net, _jar.toJson(), creds, agents: _agents, reach: reach, files: files), limits, _host, onLog,
-        signedIn: signedIn, onLocal: (m) {
+    final setup = NetSetup(net.copyWith(rateLimits: siteLimits.limits), _jar.toJson(), creds,
+        agents: _agents,
+        reach: reach,
+        files: files,
+        slots: _slots(),
+        blocked: {for (final e in siteLimits.blocked.entries) e.key: e.value.millisecondsSinceEpoch});
+    return _starting = _spawn(code, manifest, shown, setup, limits, _host, onLog, onLocal: (m) {
       if (gen != _gen || m is! List) return;
       switch (m.firstOrNull) {
         case 'cookies':
@@ -513,9 +594,6 @@ class Extension {
         case 'net':
           final kind = '${m[1]}';
           netTrouble[kind] = (netTrouble[kind] ?? 0) + 1;
-        case 'waiting':
-          final t = DateTime.fromMillisecondsSinceEpoch(m[1] as int);
-          if (_waitUntil == null || t.isAfter(_waitUntil!)) _waitUntil = t;
       }
     }).then((w) {
       _worker = w;
@@ -645,20 +723,14 @@ class Extension {
   }
 
   static Future<JsWorker> _spawn(String code, Map<String, Object?> manifest, Map<String, Object?> settings, NetSetup net,
-      JsLimits limits, JsHostHandler? host, void Function(String)? onLog, {void Function(Object?)? onLocal, bool signedIn = false}) {
-    // Read at start; signing in or out restarts the engine.
-    final limitsFromManifest = [
-      for (final r in (manifest['rateLimits'] as List?) ?? const [])
-        if (RateLimit.fromJson(r) case final l? when l.signedIn == null || l.signedIn == signedIn) l,
-    ];
-    final config = net.config.copyWith(rateLimits: [...limitsFromManifest, ...net.config.rateLimits]);
+      JsLimits limits, JsHostHandler? host, void Function(String)? onLog, {void Function(Object?)? onLocal}) {
     return JsWorker.spawn(code,
         name: '${manifest['id'] ?? 'extension'}.js',
         setup: [('<host>', _hostJs), ('<settings>', 'host.settings = ${jsonEncode(settings)};')],
         limits: limits,
         host: host,
         local: NetHost.create,
-        localConfig: NetSetup(config, net.cookies, net.credentials, agents: net.agents, reach: net.reach, files: net.files),
+        localConfig: net,
         onLocalMessage: onLocal,
         onLog: onLog);
   }
@@ -772,6 +844,16 @@ class Extension {
       bad('an extension that signs in or has password settings must list its manifest.hosts');
     }
     return man;
+  }
+
+  /// The manifest's rate limits on hosts it lists; one on any other host could only slow down
+  /// requests that aren't this extension's.
+  static List<RateLimit> rateLimitsOf(Map<String, Object?> manifest) {
+    final reach = reachOf(manifest);
+    return [
+      for (final r in (manifest['rateLimits'] as List?) ?? const [])
+        if (RateLimit.fromJson(r) case final l? when reach.isEmpty || Credentials.listed(reach, l.host)) l,
+    ];
   }
 
   static List<String> hostsOf(Map<String, Object?> manifest) => [for (final h in (manifest['hosts'] as List?) ?? const []) '$h'];

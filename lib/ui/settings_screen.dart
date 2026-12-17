@@ -12,9 +12,9 @@ import '../core/settings.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
 import '../core/locale.dart';
+import '../platform/save_file.dart';
 import 'about_screen.dart';
-import 'blacklist_screen.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'extensions_screen.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
@@ -22,12 +22,11 @@ import 'shell.dart';
 import 'tokens.dart';
 import 'updates_screen.dart';
 import 'widgets.dart';
+import 'navigation.dart';
 
-/// Set it through [openSettings].
-final settingsCategory = ValueNotifier<String?>(null);
 
 void openSettings(String category) {
-  settingsCategory.value = category;
+  nav.settingsCategory.value = category;
   nav.keys['settings']!.currentState?.popUntil((r) => r.isFirst);
   // From inside Settings, go() would count as a second tap and return to the list.
   if (nav.current != 'settings') nav.go('settings');
@@ -373,13 +372,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    topSignal.addListener(_toTop);
+    nav.topSignal.addListener(_toTop);
     nav.addListener(_left);
   }
 
   @override
   void dispose() {
-    topSignal.removeListener(_toTop);
+    nav.topSignal.removeListener(_toTop);
     nav.removeListener(_left);
     _list.dispose();
     super.dispose();
@@ -391,7 +390,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _was = nav.current;
     if (was != 'settings' || nav.current == 'settings') return;
     nav.keys['settings']!.currentState?.popUntil((r) => r.isFirst);
-    settingsCategory.value = null;
+    nav.settingsCategory.value = null;
     setState(() {
       filter = '';
       _visit++;
@@ -405,7 +404,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Motion.scroll(_list, 0);
     } else {
       setState(() => filter = '');
-      settingsCategory.value = null;
+      nav.settingsCategory.value = null;
     }
   }
 
@@ -492,22 +491,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _open(_Cat c) {
     setState(() => filter = '');
-    settingsCategory.value = c.name;
+    nav.settingsCategory.value = c.name;
   }
 
   @override
   Widget build(BuildContext context) => KeyedSubtree(key: PageStorageKey(_visit), child: _build(context));
 
   Widget _build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.settings, settingsCategory]),
+        listenable: Listenable.merge([app.settings, nav.settingsCategory]),
         builder: (context, _) => WidthBuilder(builder: (context, width) {
           final p = Palette(context), desk = isDesktop(context);
           final two = desk ? width > 720 : touchColumns(context, width, min: 800);
-          final current = _all.where((c) => c.name == settingsCategory.value).firstOrNull;
+          final current = _all.where((c) => c.name == nav.settingsCategory.value).firstOrNull;
           final pad = EdgeInsets.all(desk ? 28 : 16);
           // The list keeps its place while a page is open; pages start at the top.
           Widget scroll(Widget w, {bool list = false}) => SingleChildScrollView(
-                key: list ? const PageStorageKey('settings-list') : ValueKey('${settingsCategory.value}${filter.isEmpty}'),
+                key: list ? const PageStorageKey('settings-list') : ValueKey('${nav.settingsCategory.value}${filter.isEmpty}'),
                 controller: list ? _list : null,
                 padding: withBarRoom(context, pad),
                 child: Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: w)),
@@ -518,11 +517,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             if (current != null && filter.isEmpty) {
               return PopScope(
                 canPop: false,
-                onPopInvokedWithResult: (didPop, _) => didPop ? null : settingsCategory.value = null,
+                onPopInvokedWithResult: (didPop, _) => didPop ? null : nav.settingsCategory.value = null,
                 child: Pane(
                   title: tr(current.name),
-                  onBack: () => settingsCategory.value = null,
-                  actions: [if (desk) BarAction(Icons.list, tr('All settings'), () => settingsCategory.value = null)],
+                  onBack: () => nav.settingsCategory.value = null,
+                  actions: [if (desk) BarAction(Icons.list, tr('All settings'), () => nav.settingsCategory.value = null)],
                   body: scroll(_page(current, heading: desk)),
                 ),
               );
@@ -603,7 +602,7 @@ class BackupPage extends StatelessWidget {
 
   Future<void> _export(BuildContext context) async {
     try {
-      final p = await exportText('hon_settings.json', const JsonEncoder.withIndent('  ').convert(app.settings.export()));
+      final p = await saveText('hon_settings.json', const JsonEncoder.withIndent('  ').convert(app.settings.export()));
       if (p != null && context.mounted) toast(context, tr('Saved to {path}', {'path': p}));
     } catch (e) {
       if (context.mounted) toast(context, '$e');
@@ -628,7 +627,7 @@ class BackupPage extends StatelessWidget {
 
   Future<void> _exportLibrary(BuildContext context) async {
     try {
-      final p = await exportText('hon_library.json', const JsonEncoder.withIndent('  ').convert(app.shelf.toJson()));
+      final p = await saveText('hon_library.json', const JsonEncoder.withIndent('  ').convert(app.shelf.toJson()));
       if (p != null && context.mounted) toast(context, tr('Saved to {path}', {'path': p}));
     } catch (e) {
       if (context.mounted) toast(context, '$e');

@@ -11,15 +11,16 @@ import '../core/library.dart';
 import '../core/models.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
+import '../core/work.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
-import 'desktop.dart';
-import 'feed.dart';
+import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
 import 'widgets.dart';
+import 'navigation.dart';
 
 class DetailScreen extends StatefulWidget {
   final Gallery gallery;
@@ -44,13 +45,16 @@ class _DetailScreenState extends State<DetailScreen> {
   final _scroll = ScrollController();
   final _sel = Selection();
 
+  /// The series page asked of the site, given up when this page closes (unless Read still wants it).
+  final _stop = Stop();
+
   Source? get src => app.sources[g.source];
   LibraryItem? get item => app.library.byKey[g.key] ?? _given;
 
   @override
   void initState() {
     super.initState();
-    refreshSignal.addListener(_onRefresh);
+    nav.refreshSignal.addListener(_onRefresh);
     // Saved galleries open offline from their own metadata.
     if (item != null) {
       g = item!.gallery;
@@ -63,7 +67,8 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   void dispose() {
-    refreshSignal.removeListener(_onRefresh);
+    _stop.stop();
+    nav.refreshSignal.removeListener(_onRefresh);
     _scroll.dispose();
     _sel.dispose();
     super.dispose();
@@ -78,7 +83,7 @@ class _DetailScreenState extends State<DetailScreen> {
     final it = item;
     if (it == null || !it.isSeries || it.art != null || d.thumb.isEmpty || !app.settings.b('dl.seriesCover')) return;
     try {
-      final bytes = await app.images.get(d.thumb, (_) async => Uri.parse(d.thumb));
+      final bytes = await app.images.get(d.thumb, (_) async => Uri.parse(d.thumb), source: d.source);
       if (!app.library.items.contains(it)) return; // deleted meanwhile
       if (await app.library.saveArt(it.path, bytes, d.thumb)) await app.library.scan();
     } on Exception {
@@ -94,7 +99,7 @@ class _DetailScreenState extends State<DetailScreen> {
     });
     try {
       // Shared with Read pressed meanwhile: the site is asked once.
-      final d = await app.series.get(src!, g, onPart: (first) {
+      final d = await app.series.get(src!, g, stop: _stop, onPart: (first) {
         if (mounted) setState(() => g = first);
       });
       if (!mounted) return;
@@ -465,7 +470,7 @@ class _DetailScreenState extends State<DetailScreen> {
           width: w,
           height: box.maxHeight.isFinite ? min(h, box.maxHeight) : h,
           color: p.raised,
-          child: !remote || small.isEmpty || small == g.thumb ? null : Image(image: AppImage.url(small), fit: BoxFit.cover, gaplessPlayback: true));
+          child: !remote || small.isEmpty || small == g.thumb ? null : Image(image: AppImage.url(small, source: g.source), fit: BoxFit.cover, gaplessPlayback: true));
     }
 
     Widget sized(ImageProvider i, {bool remote = true}) => LayoutBuilder(builder: (context, box) {
@@ -485,7 +490,7 @@ class _DetailScreenState extends State<DetailScreen> {
               builder: (_, f) => f.data == null ? LayoutBuilder(builder: (_, box) => coverSpace(box, remote: false)) : sized(pageImage(f.data!), remote: false))
           : g.thumb.isEmpty
               ? Container(height: 200, color: p.raised, child: const Center(child: Icon(Icons.image_outlined)))
-              : sized(AppImage.url(g.thumb)),
+              : sized(AppImage.url(g.thumb, source: g.source)),
     );
     final buttons = <Widget>[
       FilledButton.icon(

@@ -3,10 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/gallery_card.dart';
-import 'package:hon/ui/library_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'library_screen_test.dart' as l;
+import 'package:hon/ui/navigation.dart';
 
 /// What [frames] pumps rebuild and lay out, by type.
 Future<({int builds, Map<String, int> layouts})> measure(WidgetTester t, Future<void> Function() frames) async {
@@ -55,16 +55,16 @@ void main() {
     }
 
     await swipe(-300);
-    expect(libraryTab.value, app.shelf.all.id, reason: 'still sliding');
+    expect(nav.libraryTab.value, app.shelf.all.id, reason: 'still sliding');
     await swipe(-300);
     await t.pumpAndSettle();
-    expect(libraryTab.value, b.id, reason: 'two quick swipes moved one category');
+    expect(nav.libraryTab.value, b.id, reason: 'two quick swipes moved one category');
     expect(find.text('Title 1'), findsOneWidget);
 
     await swipe(300);
     await swipe(300);
     await t.pumpAndSettle();
-    expect(libraryTab.value, app.shelf.all.id);
+    expect(nav.libraryTab.value, app.shelf.all.id);
 
     // Caught on its way back, a short swipe stays where it was.
     final g = await t.startGesture(const Offset(250, 500));
@@ -74,7 +74,7 @@ void main() {
     await t.pump(const Duration(milliseconds: 16));
     await swipe(-300);
     await t.pumpAndSettle();
-    expect(libraryTab.value, a.id);
+    expect(nav.libraryTab.value, a.id);
     expect(t.takeException(), isNull);
   });
 
@@ -186,7 +186,7 @@ void main() {
     for (var i = 0; i < 40; i++) {
       app.shelf.add(l.series('s$i', 'Title $i'), categories: [i.isEven ? fmc.id : manhwa.id]);
     }
-    libraryTab.value = fmc.id;
+    nav.libraryTab.value = fmc.id;
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
     Future<void> still() async {

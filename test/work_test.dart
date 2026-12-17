@@ -16,12 +16,14 @@ import 'browse_test.dart' show FeedSource, HeldSource;
 class PartsSource extends FeedSource {
   PartsSource() : super('p', 'Parts');
   var loads = 0;
+  Stop? given;
   final first = Completer<void>(), rest = Completer<void>();
   @override
-  Future<Gallery> detail(Gallery g) => detailInParts(g, null);
+  Future<Gallery> detail(Gallery g, {Stop? stop}) => detailInParts(g, null);
   @override
-  Future<Gallery> detailInParts(Gallery g, void Function(Gallery first)? onPart) async {
+  Future<Gallery> detailInParts(Gallery g, void Function(Gallery first)? onPart, {Stop? stop}) async {
     loads++;
+    given = stop;
     final s = Gallery(source: id, id: g.id, title: g.title, kind: 'series');
     await first.future;
     onPart?.call(s..chapters.add(Chapter(id: '1', title: '', number: 1)));
@@ -37,7 +39,7 @@ class GatedSource extends FeedSource {
   final List<Completer<void>> gates;
   static var running = 0, most = 0;
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     running++;
     if (running > most) most = running;
     try {
@@ -259,6 +261,26 @@ void main() {
       app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
     });
     tearDown(() => dir.delete(recursive: true));
+
+    test('a series page asked for twice is given up only once both who asked have stopped', () async {
+      final src = PartsSource(), g = Gallery(source: 'p', id: 's', title: 'S', kind: 'series');
+      final page = Stop(), read = Stop();
+      final a = app.series.get(src, g, stop: page), b = app.series.get(src, g, stop: read);
+      page.stop();
+      expect(src.given!.stopped, isFalse, reason: 'Read still wants it');
+      read.stop();
+      expect(src.given!.stopped, isTrue);
+      src.first.complete();
+      src.rest.complete();
+      await Future.wait([a, b]);
+
+      final kept = PartsSource();
+      final c = app.series.get(kept, g, stop: Stop()..stop()), d = app.series.get(kept, g);
+      expect(kept.given!.stopped, isFalse, reason: 'a caller without a stop always wants it');
+      kept.first.complete();
+      kept.rest.complete();
+      await Future.wait([c, d]);
+    });
 
     test('a series page asked for twice while it loads is fetched once, its first part reaching both', () async {
       final src = PartsSource(), g = Gallery(source: 'p', id: 's', title: 'S', kind: 'series');

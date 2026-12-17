@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/license_text.dart';
 import '../core/l10n.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'shell.dart';
 import 'tokens.dart';
 

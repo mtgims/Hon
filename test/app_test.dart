@@ -18,17 +18,17 @@ import 'package:hon/core/settings.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
-import 'package:hon/ui/desktop.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/core/reader_session.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/search_screen.dart';
-import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:hon/ui/navigation.dart';
 
 class FakeSource extends Source {
   final int port;
@@ -42,14 +42,14 @@ class FakeSource extends Source {
   @override
   bool get hasFavorites => false;
   @override
-  Future<Gallery> detail(Gallery g) async => g;
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g;
   @override
   Future<Uri> pageUrl(Gallery g, int i, {int attempt = 0, bool original = false}) async =>
       Uri.parse('http://127.0.0.1:$port/${g.id}/$i.png');
   @override
-  Future<ResultPage> search(q, {String? cursor}) async => ResultPage([]);
+  Future<ResultPage> search(q, {String? cursor, Stop? stop}) async => ResultPage([]);
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async => ResultPage([]);
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async => ResultPage([]);
   @override
   Uri webUrl(Gallery g) => Uri.parse('http://127.0.0.1/');
   @override
@@ -64,7 +64,7 @@ class SeriesSource extends FakeSource {
     const Chapter(id: 'c2', title: 'The middle', number: 2),
   ];
   @override
-  Future<Gallery> detail(Gallery g) async {
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     final s = Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series', chapters: [...chapters]);
     return g.chapter.isEmpty ? s : s.chapterOf(chapters.firstWhere((c) => c.id == g.chapter));
   }
@@ -85,7 +85,7 @@ class SeriesSource extends FakeSource {
 class CoveredSeriesSource extends SeriesSource {
   CoveredSeriesSource(super.port);
   @override
-  Future<Gallery> detail(Gallery g) async {
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     final d = await super.detail(g);
     if (d.isSeries) d.thumb = 'http://127.0.0.1:$port/s1/cover.png';
     return d;
@@ -97,7 +97,7 @@ class HeldSeriesSource extends SeriesSource {
   HeldSeriesSource(super.port);
   final gate = Completer<void>();
   @override
-  Future<Gallery> detail(Gallery g) async {
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     await gate.future;
     return super.detail(g);
   }
@@ -131,7 +131,7 @@ class ListedPages extends FakeSource {
 }
 
 Future<App> fresh({bool persist = true}) async {
-  settingsCategory.value = null;
+  nav = Navigation();
   final d = await Directory.systemTemp.createTemp();
   addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
   return App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: persist);
@@ -153,7 +153,7 @@ class QuerySource extends Source {
     SearchFilter('gone', 'toggle', label: 'Removed ones'),
   ];
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) async {
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     asked.add(q);
     return ResultPage([]);
   }
@@ -190,7 +190,7 @@ class FavSource extends Source {
   @override
   bool get hasFavorites => true;
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async {
     final pg = int.parse(cursor ?? '1');
     return ResultPage([
       for (var i = 0; i < 2; i++) Gallery(source: id, id: '${pg * 10 + i}', title: 't$pg$i', pages: 3, tags: [Tag('tag', 'name $pg')]),
@@ -205,7 +205,7 @@ class FavSource extends Source {
 class HeldFavSource extends FavSource {
   final hold = Completer<void>();
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async {
     if (cursor == '2') await hold.future;
     return super.favorites(cursor: cursor, query: query, folder: folder);
   }
@@ -219,7 +219,7 @@ class ListSource extends Source {
   @override
   String get name => 'Fake';
   @override
-  Future<ResultPage> search(SearchQuery q, {String? cursor}) => load(cursor);
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) => load(cursor);
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -984,7 +984,7 @@ void main() {
     app.settings
       ..set('theme.motion', true)
       ..tabs = [FeedTab('A', 'fake', SearchQuery()), FeedTab('B', 'fake', SearchQuery(text: 'b'))];
-    homeTab.value = 0;
+    nav.homeTab.value = 0;
     nav.go('home');
     await t.pumpWidget(const ReaderApp());
     for (var i = 0; i < 60; i++) {

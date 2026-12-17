@@ -1,0 +1,172 @@
+part of 'kit.dart';
+
+/// A button that does the page's main thing (filled accent) or another one (tonal). Capsules in
+/// the iOS style, as Apple's prominent and glass buttons.
+class AppButton extends StatelessWidget {
+  final IconData? icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final bool prominent;
+  const AppButton(this.icon, this.label, this.onPressed, {super.key, this.prominent = true});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    final style = !iosStyle(context)
+        ? null
+        : prominent
+            ? FilledButton.styleFrom(
+                shape: const StadiumBorder(),
+                minimumSize: const Size(Glass.control, Glass.control),
+                padding: const EdgeInsets.symmetric(horizontal: 20))
+            : FilledButton.styleFrom(
+                shape: const StadiumBorder(),
+                minimumSize: const Size(Glass.control, Glass.control),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                backgroundColor: p.s.onSurface.withValues(alpha: .08),
+                foregroundColor: p.s.onSurface);
+    final text = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis);
+    if (prominent) {
+      return icon == null
+          ? FilledButton(style: style, onPressed: onPressed, child: text)
+          : FilledButton.icon(style: style, onPressed: onPressed, icon: Icon(icon), label: text);
+    }
+    return icon == null
+        ? FilledButton.tonal(style: style, onPressed: onPressed, child: text)
+        : FilledButton.tonalIcon(style: style, onPressed: onPressed, icon: Icon(icon), label: text);
+  }
+}
+
+/// One of a few views or values. Material's segmented button, or Apple's capsule with a sliding
+/// thumb in the iOS style.
+class AppSegments<T> extends StatelessWidget {
+  final List<(T, String)> segments;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  const AppSegments({super.key, required this.segments, required this.selected, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) => iosStyle(context)
+      ? _IosSegments<T>(segments: segments, selected: selected, onChanged: onChanged)
+      : SegmentedButton<T>(
+          showSelectedIcon: false,
+          segments: [for (final (v, l) in segments) ButtonSegment(value: v, label: Text(l))],
+          selected: {selected},
+          onSelectionChanged: (v) => onChanged(v.first),
+        );
+}
+
+class _IosSegments<T> extends StatelessWidget {
+  final List<(T, String)> segments;
+  final T selected;
+  final ValueChanged<T> onChanged;
+  const _IosSegments({super.key, required this.segments, required this.selected, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), dark = Theme.of(context).brightness == Brightness.dark;
+    final style = Theme.of(context).textTheme.labelLarge!;
+    final on = style.copyWith(fontWeight: FontWeight.w600, color: p.s.onSurface);
+    final off = style.copyWith(fontWeight: FontWeight.w500, color: p.s.onSurface);
+    final at = math.max(0, segments.indexWhere((s) => s.$1 == selected));
+    return LayoutBuilder(builder: (context, box) {
+      // Equal segments, as wide as the longest label when nothing sets the width.
+      var width = box.maxWidth;
+      if (!width.isFinite) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final widest = segments.fold(0.0, (w, s) {
+          final t = TextPainter(text: TextSpan(text: s.$2, style: on), textScaler: scaler, textDirection: TextDirection.ltr, maxLines: 1)..layout();
+          return math.max(w, t.width);
+        });
+        width = (widest + 32) * segments.length + 2 * Glass.inset;
+      }
+      final each = (width - 2 * Glass.inset) / segments.length;
+      void pick(double dx) {
+        final i = ((dx - Glass.inset) / each).floor().clamp(0, segments.length - 1);
+        if (i == at) return;
+        if (app.settings.b('ui.haptics')) HapticFeedback.selectionClick();
+        onChanged(segments[i].$1);
+      }
+
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        // Each segment is named and tappable for screen readers on its own.
+        excludeFromSemantics: true,
+        onTapUp: (d) => pick(d.localPosition.dx),
+        // The thumb follows a finger sliding along it.
+        onHorizontalDragUpdate: (d) => pick(d.localPosition.dx),
+        child: Container(
+          width: width,
+          height: Glass.control,
+          decoration: ShapeDecoration(color: p.s.onSurface.withValues(alpha: dark ? .12 : .07), shape: const StadiumBorder()),
+          // Only the thumb is inset: the segments under it take the whole height to be touched.
+          child: Stack(children: [
+            AnimatedPositioned(
+              duration: Motion.of(Motion.medium),
+              curve: Curves.easeOutCubic,
+              left: Glass.inset + at * each,
+              top: Glass.inset,
+              bottom: Glass.inset,
+              width: each,
+              child: DecoratedBox(
+                decoration: ShapeDecoration(
+                  // Apple's dark thumb is a lighter grey than the track, not a surface colour.
+                  color: dark ? Color.alphaBlend(p.s.onSurface.withValues(alpha: .2), p.s.surfaceContainerHighest) : p.s.surfaceContainerLowest,
+                  shape: const StadiumBorder(),
+                  shadows: [BoxShadow(color: Colors.black.withValues(alpha: dark ? .3 : .12), blurRadius: 6, offset: const Offset(0, 2))],
+                ),
+              ),
+            ),
+            Row(children: [
+              for (final (i, (_, label)) in segments.indexed)
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: i == at,
+                    inMutuallyExclusiveGroup: true,
+                    onTap: () => onChanged(segments[i].$1),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: i == at ? on : off),
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+          ]),
+        ),
+      );
+    });
+  }
+}
+
+/// Something loading with no end known: Apple's activity indicator in the iOS style, Material's
+/// ring otherwise. [size] fits it in a row.
+class Spinner extends StatelessWidget {
+  final double? size;
+  final Color? color;
+  const Spinner({super.key, this.size, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final ring = iosStyle(context)
+        ? CircularProgressIndicator.adaptive(valueColor: color == null ? null : AlwaysStoppedAnimation(color!))
+        : CircularProgressIndicator(color: color, strokeWidth: size == null ? 4 : 2);
+    return size == null ? ring : SizedBox.square(dimension: size, child: ring);
+  }
+}
+
+/// Scrolls sideways on touch, wraps on desktop.
+class ChipRow extends StatelessWidget {
+  final List<Widget> children;
+  const ChipRow(this.children, {super.key});
+  @override
+  Widget build(BuildContext context) => isDesktop(context)
+      ? Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: children)
+      : SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          child: Row(spacing: 8, children: children),
+        );
+}

@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/l10n.dart';
 import '../core/store.dart';
-import 'desktop.dart' show Palette;
+import 'kit/kit.dart' show Palette;
 import 'tokens.dart';
 import 'widgets.dart';
 

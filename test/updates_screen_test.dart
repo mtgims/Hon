@@ -10,6 +10,7 @@ import 'package:hon/ui/about_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/updates_screen.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:hon/ui/navigation.dart';
 
 class _Target extends UpdateTarget {
   @override
@@ -35,7 +36,6 @@ Future<void> openUpdates(WidgetTester t, String layout, Size size, {required boo
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
   await t.runAsync(() async {
-    settingsCategory.value = null;
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
@@ -89,10 +89,10 @@ void main() {
       await openUpdates(t, layout, size, scheduled: true);
       openSettings('About');
       await t.pumpAndSettle();
-      expect(settingsCategory.value, 'About', reason: 'opening a page from inside Settings stays on it');
+      expect(nav.settingsCategory.value, 'About', reason: 'opening a page from inside Settings stays on it');
       await t.tap(find.descendant(of: find.byType(UpdateRow), matching: find.text('Hon updates')));
       await t.pumpAndSettle();
-      expect(settingsCategory.value, 'Hon updates');
+      expect(nav.settingsCategory.value, 'Hon updates');
       expect(find.text('Restart now'), findsOneWidget);
       await finish(t);
     });

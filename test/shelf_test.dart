@@ -37,7 +37,7 @@ class FavSource extends Source {
   @override
   bool get hasFavorites => true;
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async {
     asked.add(cursor);
     final at = int.parse(cursor ?? '0');
     final next = at + 2 < ids.length ? '${at + 2}' : null;
@@ -53,7 +53,7 @@ class FavSource extends Source {
 class GatedSource extends SeriesSource {
   final gate = Completer<void>();
   @override
-  Future<Gallery> detail(Gallery g) async {
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     await gate.future;
     return super.detail(g);
   }
@@ -72,7 +72,7 @@ class SeriesSource extends Source {
   @override
   bool get hasFavorites => false;
   @override
-  Future<Gallery> detail(Gallery g) async {
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     asked.add(g.id);
     onDetail?.call(g.id);
     if (!chapters.containsKey(g.id)) throw SourceException('gone');
@@ -87,7 +87,7 @@ class SeriesSource extends Source {
 class HeldFavSource extends FavSource {
   final hold = Completer<void>();
   @override
-  Future<ResultPage> favorites({String? cursor, String query = '', String folder = ''}) async {
+  Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async {
     if (cursor == '2') {
       asked.add(cursor);
       await hold.future;
@@ -104,7 +104,7 @@ class SlowSource extends SeriesSource {
   final void Function(int delta) busy;
   SlowSource(this.id, this.busy);
   @override
-  Future<Gallery> detail(Gallery g) async {
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     onDetail?.call(g.id);
     busy(1);
     await Future<void>.delayed(const Duration(milliseconds: 20));

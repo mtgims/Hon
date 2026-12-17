@@ -259,8 +259,21 @@ rateLimits: [
 ```
 
 A site that allows more with an account or key gets two entries: `signedIn: false` holds
-only while the user isn't signed in, `signedIn: true` only while they are. The app picks them
-when the engine starts, and signing in or out through the app restarts it.
+only while the user isn't signed in, `signedIn: true` only while they are. Each request is
+counted under the sign-in of the moment it's sent.
+
+The app's own requests to the site (page images, covers, downloads) count only against limits
+marked `images: true`, and share their window with the extension's requests. Mark one only
+where the site documents that its limit covers those too, with a link to where it says so:
+
+```js
+  // https://example.com/api-docs#limits: images count too
+  { host: 'example.com', requests: 5, seconds: 1, images: true },
+```
+
+A limit on a host the manifest doesn't list in `hosts` or `fetchHosts` is ignored. A 429 with
+`Retry-After` (seconds or a date, held to 5 minutes) holds back every request to that host,
+the extension's and the app's, until then.
 
 ```js
   { host: 'example.com', path: '^/api/search', requests: 10, seconds: 60, signedIn: false },

@@ -68,22 +68,37 @@ class Sweep extends Audit {
     await t.pump();
   }
 
+  /// Readers already seen to build again when their setting changed. The shell, its bars and
+  /// the sidebar stay mounted from page to page, so most of a page's readers were checked on an
+  /// earlier one.
+  final passed = <(Element, String)>{};
+
   @override
   Future<void> check(String name, {bool targets = true}) async {
     page = name;
     await t.pump();
-    final (readers, _) = await watching(rebuildAll);
-    for (final MapEntry(key: k, value: elements) in readers.entries) {
+    var (readers, _) = await watching(rebuildAll);
+    final done = <String>{};
+    while (true) {
+      final k = readers.keys.where((k) => !done.contains(k)).firstOrNull;
+      if (k == null) break;
+      done.add(k);
       final o = options.where((o) => o.key == k).firstOrNull;
       if (o == null || skipped.contains(k)) continue;
+      // An earlier setting's change and change back can put new widgets in place of the ones
+      // that read this one; those are the ones to check.
+      if (readers[k]!.any((e) => !e.mounted)) (readers, _) = await watching(rebuildAll);
+      final elements = (readers[k] ?? {}).where((e) => e.mounted && shown(e) && !passed.contains((e, k))).toList();
+      if (elements.isEmpty) continue;
       final v = other(o, app.settings);
       if (v == null) continue;
       final was = app.settings.raw(k);
       app.settings.set(k, v);
       final (again, rebuilt) = await watching(pumps);
       final fresh = {...rebuilt, ...?again[k]};
-      final stale = elements.where((e) => e.mounted && shown(e) && !fresh.contains(e)).map(describe).toSet();
-      if (stale.isNotEmpty) add('$name: $k is read by ${stale.join(', ')}, which did not build again when it changed');
+      final stale = elements.where((e) => e.mounted && shown(e) && !fresh.contains(e)).toList();
+      if (stale.isNotEmpty) add('$name: $k is read by ${stale.map(describe).toSet().join(', ')}, which did not build again when it changed');
+      passed.addAll(elements.where((e) => fresh.contains(e)).map((e) => (e, k)));
       app.settings.set(k, was);
       await pumps();
     }

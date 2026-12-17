@@ -12,7 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'ui_rules.dart';
 
 final files = [
-  for (final f in Directory('lib/ui').listSync().whereType<File>())
+  for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>())
     if (f.path.endsWith('.dart') && !f.path.endsWith('tokens.dart')) f,
   File('lib/main.dart'),
 ];

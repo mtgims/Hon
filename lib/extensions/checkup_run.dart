@@ -19,7 +19,7 @@ typedef CheckupFetch = Future<Uint8List> Function(ExtensionSource s, Uri u);
 /// Images as the reader gets them: through Hon's network (the extension's headers and cookies),
 /// then the extension's [ExtensionSource.fixPage].
 CheckupFetch netFetch(Net net) => (s, u) async {
-      final r = await net.get(u);
+      final r = await net.get(u, source: s.id);
       if (r.status >= 400 || r.bytes.isEmpty) throw Exception('HTTP ${r.status} for $u');
       return s.fixPage(u, r.bytes);
     };

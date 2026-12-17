@@ -5,7 +5,7 @@ import '../core/app.dart';
 import '../core/changelog.dart';
 import '../core/settings.dart';
 import '../core/l10n.dart';
-import 'desktop.dart';
+import 'kit/kit.dart';
 import 'licenses_screen.dart';
 import 'settings_screen.dart';
 import 'tokens.dart';
