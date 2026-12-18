@@ -69,7 +69,7 @@ void markChapters(BuildContext context, List<ChapterEntry> list, {required bool 
   if (read && !app.settings.b('priv.history')) {
     return toast(context, tr('History is off in Settings › Privacy, so Hon keeps nothing as read'));
   }
-  read ? app.history.markRead([for (final e in list) e.gallery]) : app.history.markUnread([for (final e in list) e.gallery.key]);
+  read ? app.history.markRead([for (final e in list) e.gallery]) : app.history.markUnread([for (final e in list) e.gallery]);
   sel?.clear();
 }
 
@@ -117,6 +117,7 @@ Future<void> continueSeries(BuildContext context, Gallery series) {
 /// The reader for the chapter where the series was left off.
 Future<Widget> seriesReader(Gallery series) async {
   var s = await app.shelf.withStoredChapters(series);
+  await app.history.loadSeries(s.seriesKey);
   final src = app.sources[s.source];
   if (s.chapters.isEmpty && app.chapters.savedSeries(s.key) == null && src != null) {
     s = await app.series.get(src, s);
@@ -324,7 +325,7 @@ class _ChapterRow extends StatelessWidget {
         builder: (context, _) {
           final src = app.sources[series.source];
           final p = Palette(context), text = Theme.of(context).textTheme;
-          final h = app.history.entries[e.gallery.key];
+          final h = app.history.of(e.gallery);
           final done = app.chapters.finished(e);
           final pages = e.gallery.pages > 0 ? e.gallery.pages : e.chapter.pages;
           final task = app.downloads.taskFor(e.gallery);

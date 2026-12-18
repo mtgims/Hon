@@ -263,9 +263,9 @@ void main() {
     h.record(a.chapterOf(a.chapters[1].withPages(4)), 1);
     h.record(a.chapterOf(a.chapters[1].withPages(4)), 2); // same chapter again
     expect((h.anyIn(a.seriesKey), h.anyIn(b.seriesKey)), (true, false));
-    h.markUnread([a.chapterOf(a.chapters[0]).key]);
+    h.markUnread([a.chapterOf(a.chapters[0])]);
     expect(h.anyIn(a.seriesKey), isTrue);
-    h.markUnread([a.chapterOf(a.chapters[1]).key]);
+    h.markUnread([a.chapterOf(a.chapters[1])]);
     expect(h.anyIn(a.seriesKey), isFalse);
     h.record(b.chapterOf(b.chapters[0].withPages(4)), 1);
     expect(h.anyIn(b.seriesKey), isTrue);

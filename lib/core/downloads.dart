@@ -369,7 +369,7 @@ class Downloads extends ChangeNotifier with Store {
   }
 
   /// Only what the series' chapter filter shows.
-  List<Chapter> Function(Gallery series) chaptersToGet = (s) => s.chapters;
+  Future<List<Chapter>> Function(Gallery series) chaptersToGet = (s) async => s.chapters;
 
   /// Runs before the first write to the library (Android's `.nomedia`).
   Future<void> Function()? beforeWrite;
@@ -379,7 +379,7 @@ class Downloads extends ChangeNotifier with Store {
     final series = await stop.step(src.detail(t.gallery, stop: stop));
     if (series.chapters.isEmpty) throw SourceException(tr('{site} lists no chapters for this series', {'site': src.name}));
     tasks.remove(t);
-    for (final c in chaptersToGet(series)) {
+    for (final c in await stop.step(chaptersToGet(series))) {
       add(series.chapterOf(c));
     }
   }

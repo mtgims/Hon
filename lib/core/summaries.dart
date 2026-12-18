@@ -25,9 +25,9 @@ class TitleSummary {
   const TitleSummary(this.unread, this.chapters, this.languages);
 }
 
-/// The [TitleSummary] of each series in the library. Chapter lists stay in hon.db, so these are
-/// worked out there, by [countUnread], and kept there with what they were worked out from. Asked
-/// for one that's out of date, [of] gives the last one and has it worked out again; its parts
+/// The [TitleSummary] of each title the library shows, downloaded ones outside it too. Chapter
+/// lists stay in hon.db, so these are worked out there, by [countUnread], and kept there with what they
+/// were worked out from. Asked for one that's out of date, [of] gives the last one and has it worked out again; its parts
 /// (series keys) are told when it's in.
 class Summaries extends ChangeNotifier with Store {
   Summaries(this.db, this.shelf, this.history, this.settings, this.library);
@@ -95,7 +95,8 @@ class Summaries extends ChangeNotifier with Store {
   // The same for hon.db's rows, apart from the history and chapter lists it holds itself.
   String _inputs(LibraryTitle t) {
     final saved = [for (final c in t.item?.chapters ?? const <LibraryItem>[]) '${c.gallery.chapter}:${c.gallery.pages}']..sort();
-    final text = '$_algorithm\n${jsonEncode(settings.chapterFilterFor(t.key).toJson())}\n${saved.join('\n')}';
+    final single = t.gallery.isSeries ? '' : 'single ${t.gallery.pages}';
+    final text = '$_algorithm\n$single\n${jsonEncode(settings.chapterFilterFor(t.key).toJson())}\n${saved.join('\n')}';
     return md5.convert(utf8.encode(text)).toString();
   }
 
@@ -116,7 +117,8 @@ class Summaries extends ChangeNotifier with Store {
     if (_failed[t.key] == now || _asked[t.key]?.$2 == now) return;
     final item = t.item;
     _asked[t.key] = (
-      _Ask(t.key, settings.chapterFilterFor(t.key), [for (final c in item?.chapters ?? const <LibraryItem>[]) c.gallery.asChapter], _inputs(t)),
+      _Ask(t.key, settings.chapterFilterFor(t.key), [for (final c in item?.chapters ?? const <LibraryItem>[]) c.gallery.asChapter], _inputs(t),
+          single: t.gallery.isSeries ? null : t.gallery.pages),
       now,
     );
     _running ??= Future.microtask(_run);
@@ -161,7 +163,10 @@ class _Ask {
   final ChapterFilter filter;
   final List<Chapter> saved;
   final String inputs;
-  const _Ask(this.key, this.filter, this.saved, this.inputs);
+
+  /// For a gallery without chapters, its pages: it's one unread, or none.
+  final int? single;
+  const _Ask(this.key, this.filter, this.saved, this.inputs, {this.single});
 }
 
 List<(String, TitleSummary, String, bool)> _loadSummaries(Database db, Object? _) => [
@@ -187,7 +192,7 @@ Map<String, TitleSummary> _summarize(Database db, List<_Ask> asks) {
           r['chapter'] as String: Progress(a.key, r['chapter'] as String, r['page'] as int, DateTime.fromMicrosecondsSinceEpoch(r['at'] as int),
               pages: r['pages'] as int, marked: r['marked'] != 0, hidden: r['hidden'] != 0, read: r['read'] != 0),
       };
-      final unread = countUnread(listed, a.filter, {for (final c in a.saved) c.id},
+      final unread = a.single != null ? (History.isFinished(progress[''], a.single!) ? 0 : 1) : countUnread(listed, a.filter, {for (final c in a.saved) c.id},
           progress.isEmpty ? null : (chapter, pages) => History.isFinished(progress[chapter], pages));
       final languages = {for (final c in stored) if (c.language.isNotEmpty) c.language.toLowerCase()};
       put.execute([a.key, unread, stored.length, languages.join('\n'), a.inputs]);

@@ -27,7 +27,7 @@ void main() {
       {'gallery': gallery('2')},
     ]));
     final a = await start();
-    expect(a.history.entries, isEmpty);
+    expect((await a.history.everything()), isEmpty);
     expect(dir.listSync().map((f) => p.basename(f.path)), contains(startsWith('history.json.damaged-')));
   });
 
@@ -59,16 +59,16 @@ void main() {
     await a.broughtIn;
     expect(a.bringingIn.value, isFalse);
     expect(a.shelf.entries.keys, containsAll(['s:dup', 's:lang', 's:nonum']));
-    expect(a.history.entries.keys, containsAll(['s:dup#1a', 's:lang#s1', 'site:new']));
-    expect(a.history.entries['site:new']!.page, 2);
+    expect((await a.history.everything()).keys, containsAll(['s:dup#1a', 's:lang#s1', 'site:new']));
+    expect((await a.history.everything())['site:new']!.page, 2);
     await a.flush();
     await a.history.db.close();
 
     a = await start();
     expect(a.bringingIn.value, isFalse, reason: 'brought in once');
     expect(a.shelf.entries.keys, containsAll(['s:dup', 's:lang', 's:nonum']));
-    expect(a.history.entries['site:new']!.page, 2);
-    expect(a.history.entries['s:dup#1a']!.page, 19);
+    expect((await a.history.everything())['site:new']!.page, 2);
+    expect((await a.history.everything())['s:dup#1a']!.page, 19);
   });
 
   test('a damaged hon.db brings the library back from its copy', () async {
@@ -108,7 +108,7 @@ void main() {
     expect(a.unsaved, isTrue);
     final again = await start();
     expect(again.shelf.entries.keys, ['site:1']);
-    expect(again.history.entries['site:1']?.page, 2);
+    expect((await again.history.everything())['site:1']?.page, 2);
 
     Directory('${data('settings.json').path}.tmp').deleteSync();
     await a.settings.store!.retry();

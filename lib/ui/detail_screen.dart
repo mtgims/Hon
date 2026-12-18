@@ -57,6 +57,8 @@ class _DetailScreenState extends State<DetailScreen> {
   void initState() {
     super.initState();
     nav.refreshSignal.addListener(_onRefresh);
+    // What was read in it comes from hon.db beside the chapter list, not after it.
+    unawaited(app.history.loadSeries(widget.gallery.seriesKey));
     // Saved galleries open offline from their own metadata.
     if (item != null) {
       g = item!.gallery;
@@ -467,7 +469,7 @@ class _DetailScreenState extends State<DetailScreen> {
   Widget _build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final desk = isDesktop(context);
-    final progress = app.history.entries[g.key]?.page ?? 0;
+    final progress = app.history.of(g)?.page ?? 0;
     final it = item;
     // A placeholder of a usual cover's shape until it loads, so nothing around it jumps.
     Widget coverSpace(BoxConstraints box, {bool remote = true}) {

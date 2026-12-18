@@ -51,9 +51,9 @@ void main() {
     File(path('history.json')).writeAsStringSync(json);
     final want = History.parseJson(jsonDecode(json));
     final h = await history();
-    expect(h.entries.keys.toSet(), want.keys.toSet());
+    expect((await h.everything()).keys.toSet(), want.keys.toSet());
     for (final e in want.values) {
-      final got = h.entries[e.gallery.key]!;
+      final got = (await h.everything())[e.gallery.key]!;
       expect((got.page, got.at, got.marked, got.hidden, got.read), (e.page, e.at, e.marked, e.hidden, e.read), reason: e.gallery.key);
       final back = (await h.entriesIn(e.gallery.seriesKey))[e.gallery.key]!;
       expect(jsonEncode(back.gallery.toJson()), jsonEncode(e.gallery.toJson()), reason: e.gallery.key);
@@ -69,11 +69,11 @@ void main() {
       ..record(ch(0), 9)
       ..record(ch(1), 3)
       ..markRead([ch(2)]);
-    final hidden = h.hide(s.seriesKey);
+    final hidden = await h.hide(s.seriesKey);
     expect(hidden, isNotEmpty);
     await closeAll();
     h = await history();
-    expect({for (final e in h.entries.values) e.key: (e.page, e.marked, e.hidden)},
+    expect({for (final e in (await h.everything()).values) e.key: (e.page, e.marked, e.hidden)},
         {ch(0).key: (9, false, true), ch(1).key: (3, false, true), ch(2).key: (9, true, false)});
     expect(h.latest, isEmpty, reason: 'hidden and marked stay off the list');
   });
@@ -84,13 +84,14 @@ void main() {
     File(path('history.json')).writeAsStringSync(jsonEncode([e(ch(0), 3, t0)]));
     var h = await history();
     h.record(ch(0), 5);
+    await h.flush();
     await closeAll();
 
     // The older Hon read on from its own copy: chapter 1 at an older position, chapter 2 later.
     File(path('history.json')).writeAsStringSync(jsonEncode([e(ch(0), 1, t0.add(const Duration(minutes: 1))), e(ch(1), 7, later)]));
     h = await history();
-    expect(h.entries[ch(0).key]!.page, 5, reason: 'read later here');
-    expect(h.entries[ch(1).key]!.page, 7, reason: 'read later there');
+    expect((await h.everything())[ch(0).key]!.page, 5, reason: 'read later here');
+    expect((await h.everything())[ch(1).key]!.page, 7, reason: 'read later there');
   });
 
   test('a damaged hon.db comes back from its .bak, and the damaged file is kept', () async {
@@ -103,7 +104,7 @@ void main() {
     File(path('hon.db')).writeAsBytesSync(utf8.encode('this is not a database ' * 200));
 
     h = await history();
-    expect(h.entries.keys, [ch(0).key], reason: 'as the copy has it');
+    expect((await h.everything()).keys, [ch(0).key], reason: 'as the copy has it');
     final r = h.db.recovered!;
     expect(r.copyFrom, isNotNull);
     expect(File(r.keptAs).readAsStringSync(), startsWith('this is not a database'));
@@ -120,7 +121,7 @@ void main() {
 
     h = await history();
     expect(h.db.recovered!.copyFrom, isNull);
-    expect(h.entries.keys, [ch(1).key]);
+    expect((await h.everything()).keys, [ch(1).key]);
   });
 
   test('a hon.db that can\'t be opened is left as it is and never written', () async {
@@ -148,7 +149,7 @@ void main() {
     raw.close();
 
     h = await history();
-    expect(h.entries[ch(0).key]!.page, 2);
+    expect((await h.everything())[ch(0).key]!.page, 2);
     expect(h.db.unreadable, contains('newer'));
     h.record(ch(0), 8);
     await h.db.flush();
@@ -186,8 +187,8 @@ void main() {
     await h.bringIn();
     h.record(ch(0), 4);
     await h.reload();
-    expect(h.entries[ch(0).key]?.page, 4);
-    expect(h.entries['s:dup#1a']?.page, 19);
+    expect((await h.everything())[ch(0).key]?.page, 4);
+    expect((await h.everything())['s:dup#1a']?.page, 19);
   });
 
   test('closing hon.db again returns, and a read after it fails instead of waiting', () async {
@@ -195,5 +196,82 @@ void main() {
     await db.close();
     await db.close().timeout(const Duration(seconds: 5));
     await expectLater(db.read(readMeta, 'library').timeout(const Duration(seconds: 5)), throwsStateError);
+  });
+
+  test('after a restart History knows each series\' last reading, and reads a series\' chapters only when asked', () async {
+    final other = Gallery(source: 'site', id: 'o', title: 'Other', kind: 'series', chapters: [const Chapter(id: 'x', title: 'X', pages: 4)]);
+    final one = Gallery(source: 'site', id: 'one', title: 'One shot', pages: 6);
+    var h = await history();
+    h.record(ch(0), 9);
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+    h.record(other.chapterOf(other.chapters.first), 1);
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+    h.record(one, 2);
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+    h.markRead([ch(2)]);
+    await h.flush();
+    await closeAll();
+
+    h = await history();
+    expect([for (final p in h.latest) p.key], [one.key, other.chapterOf(other.chapters.first).key, ch(0).key], reason: 'a mark is not a reading');
+    expect(h.anyIn(s.seriesKey) && h.anyIn(other.seriesKey) && !h.anyIn('site:never'), isTrue);
+    expect(h.lastReadIn(s.seriesKey), h.latest.last.at);
+    expect(h.of(one)?.page, 2, reason: 'a gallery without chapters is known at once');
+
+    expect(h.knows(s.seriesKey), isFalse);
+    final told = h.versionOf(s.seriesKey);
+    expect(h.of(ch(0)), isNull, reason: 'its chapters are still in hon.db');
+    expect(h.finished(ch(2)), isFalse);
+    await h.loadSeries(s.seriesKey);
+    expect(h.versionOf(s.seriesKey), isNot(told), reason: 'who asked hears they are in');
+    expect((h.of(ch(0))?.page, h.finished(ch(2)), h.of(ch(1))), (9, true, null));
+    expect(h.knows('site:never') && h.of(Gallery(source: 'site', id: 'never', title: 'N')) == null, isTrue, reason: 'nothing to wait for');
+  });
+
+  test('a change to a series still on its way is made once it is in, and saved', () async {
+    var h = await history();
+    h.record(ch(0), 9);
+    await h.flush();
+    await closeAll();
+
+    h = await history();
+    h
+      ..record(ch(1), 3)
+      ..markRead([ch(0)])
+      ..markUnread([ch(0)]);
+    expect(h.knows(s.seriesKey), isFalse);
+    await h.flush();
+    expect((h.of(ch(1))?.page, h.of(ch(0))), (3, null));
+    await closeAll();
+    h = await history();
+    expect({for (final e in (await h.everything()).values) e.key: e.page}, {ch(1).key: 3});
+  });
+
+  test('only the series used lately keep their readings in memory; one not saved yet stays', () async {
+    Gallery chapterOf(int i) {
+      final g = Gallery(source: 'site', id: 'g$i', title: 'G$i', kind: 'series', chapters: [const Chapter(id: 'c', title: 'C', pages: 4)]);
+      return g.chapterOf(g.chapters.first);
+    }
+
+    var h = await history();
+    for (var i = 0; i < 100; i++) {
+      h.record(chapterOf(i), 1);
+    }
+    await h.flush();
+    await closeAll();
+
+    h = await history();
+    h.record(chapterOf(0), 2);
+    await h.flush();
+    h.record(chapterOf(1), 2);
+    for (var i = 2; i < 100; i++) {
+      await h.loadSeries(chapterOf(i).seriesKey);
+    }
+    expect([for (var i = 0; i < 100; i++) if (h.knows(chapterOf(i).seriesKey)) i].length, lessThan(100), reason: 'some were let go');
+    expect(h.knows(chapterOf(0).seriesKey), isFalse, reason: 'used longest ago, and saved');
+    expect(h.knows(chapterOf(1).seriesKey), isTrue, reason: 'its reading isn\'t saved yet');
+    expect(h.knows(chapterOf(99).seriesKey), isTrue);
+    await h.loadSeries(chapterOf(0).seriesKey);
+    expect(h.of(chapterOf(0))?.page, 2, reason: 'read again from hon.db');
   });
 }

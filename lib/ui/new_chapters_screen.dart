@@ -138,7 +138,7 @@ class _UpdateRow extends StatelessWidget {
     final g = _chapter, read = app.history.finished(g);
     showActions(context, at: at, [
       MenuAct.header('${series.title} · ${update.chapter.label}'),
-      MenuAct(read ? tr('Mark unread') : tr('Mark read'), () => read ? app.history.markUnread([g.key]) : app.history.markRead([g]),
+      MenuAct(read ? tr('Mark unread') : tr('Mark read'), () => read ? app.history.markUnread([g]) : app.history.markRead([g]),
           icon: read ? Icons.remove_done : Icons.done_all),
       if (app.library.byKey[g.key] == null && app.sources.containsKey(series.source))
         MenuAct(tr('Download'), () => queueDownloads(context, [g]), icon: Icons.download),

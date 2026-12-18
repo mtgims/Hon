@@ -77,7 +77,7 @@ void main() {
     expect(chapters.progress(s).at?.entry.chapter.id, 'c3', reason: 'at its end again');
     history
       ..record(c(1), 0)
-      ..markUnread([c(1).key]);
+      ..markUnread([c(1)]);
     expect(chapters.finished(chapters.of(s)[1]), isFalse, reason: 'marked unread');
     history.record(c(1), 3);
     expect(chapters.finished(chapters.of(s)[1]), isFalse, reason: 'never finished since');

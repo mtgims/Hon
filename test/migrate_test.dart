@@ -41,12 +41,12 @@ void main() {
         ..setChapterFilter(from.seriesKey, const ChapterFilter(languages: {'en'}))
         ..setSeriesMode(from.seriesKey, 'rtl');
 
-      final m = migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
+      final m = await migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
       expect((m.moved, m.unmatched), (2, 1));
       expect(app.shelf.entries.keys, [to.seriesKey]);
       expect(app.shelf[to.seriesKey]!.categories, [cat.id]);
       expect(app.shelf[to.seriesKey]!.added, added);
-      final h = app.history.entries;
+      final h = (await app.history.everything());
       expect(h['b:solo-leveling#c1.0']!.marked, isTrue, reason: 'read to the end there: read here');
       expect((h['b:solo-leveling#c2.0']!.page, h['b:solo-leveling#c2.0']!.marked), (4, false));
       expect(h['a:solo-leveling#c1.0'], isNotNull, reason: 'the old progress stays');
@@ -56,7 +56,7 @@ void main() {
       m.undo();
       expect(app.shelf.entries.keys, [from.seriesKey]);
       expect(app.shelf[from.seriesKey]!.categories, [cat.id]);
-      expect(h.keys.where((k) => k.startsWith('b:')), isEmpty);
+      expect((await app.history.everything()).keys.where((k) => k.startsWith('b:')), isEmpty);
       expect(app.settings.hasChapterFilter(to.seriesKey), isFalse);
       expect(app.settings.seriesMode(to.seriesKey), isNull);
     });
@@ -68,10 +68,10 @@ void main() {
       app.history
         ..record(c, 9)
         ..record(c, 3);
-      migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
-      final e = app.history.entries['b:t#c1.0']!;
+      await migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
+      final e = (await app.history.everything())['b:t#c1.0']!;
       expect((e.page, e.marked), (3, false));
-      expect(app.history.finishedKey(e.key, 10), isTrue);
+      expect(History.isFinished(e, 10), isTrue);
     });
 
     test('progress read later on the new source wins; settings the new one has stay', () async {
@@ -83,11 +83,11 @@ void main() {
       app.settings
         ..setSeriesMode(from.seriesKey, 'rtl')
         ..setSeriesMode(to.seriesKey, 'webtoon');
-      final m = migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
-      expect(app.history.entries['b:t#c1.0']!.page, 7);
+      final m = await migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
+      expect((await app.history.everything())['b:t#c1.0']!.page, 7);
       expect(app.settings.seriesMode(to.seriesKey), 'webtoon');
       m.undo();
-      expect(app.history.entries['b:t#c1.0']!.page, 7);
+      expect((await app.history.everything())['b:t#c1.0']!.page, 7);
       expect(app.settings.seriesMode(to.seriesKey), 'webtoon');
     });
   });

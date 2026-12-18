@@ -108,6 +108,17 @@ void main() {
     expect(found, isEmpty, reason: 'lib/core/change.dart: Store, Part, Derived');
   });
 
+  test('history and unread counts stay in hon.db, not in caches in memory', () {
+    final old = RegExp(r'\bhistory\.(entries|finishedIn|finishedKey)\b|\bunreadIn\(|\bclass _Reading\b|\bMap<String, Progress> entries\b');
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        if (!f.path.endsWith('shelf.dart'))
+          for (final (i, line) in f.readAsLinesSync().indexed)
+            if (old.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'History.of/loadSeries for a series\' readings, Summaries for unread counts');
+  });
+
   test('where the user is and what screens ask of each other lives in Navigation, not in globals', () {
     final global = RegExp(r'^(final|var|late final) \w+ = (\w+Notifier|\w+State)\b');
     final found = [

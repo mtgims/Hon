@@ -105,11 +105,14 @@ class Db extends ChangeNotifier implements Saved {
   Future<R> change<A, R>(R Function(Database db, A arg) f, A arg) {
     unawaited(flush().then((_) {}, onError: (Object _) {}));
     if (unreadable != null) return Future.error(StateError(unreadable!));
-    final before = _writing;
-    final run = (before == null ? Future<void>.value() : before.then((_) {}, onError: (Object _) {})).then((_) => _link.call(_Change(f, arg)));
-    _writing = run;
-    run.then((_) {}, onError: (Object _) {}).then((_) {
-      if (identical(_writing, run)) _writing = null;
+    // After the writes in flight; writes don't wait for it, they don't depend on what it read.
+    final run = _inOrder(() {
+      final before = _writing;
+      final run = (before ?? Future<void>.value()).then((_) => _link.call(_Change(f, arg))).then((r) => r, onError: (Object e) => _Failed('$e'));
+      final done = run.then((_) {});
+      _changes.add(done);
+      done.then((_) => _changes.remove(done));
+      return run;
     });
     return run.then((r) {
       if (r is _Failed) {
@@ -133,7 +136,14 @@ class Db extends ChangeNotifier implements Saved {
   final _queue = <List<Op>>[];
   Timer? _timer;
   Duration _after = Duration.zero;
-  Future<void>? _writing;
+  // The write in flight: done with its failure, never failing, so it can be chained in any zone.
+  Future<AsyncError?>? _writing;
+  final _changes = <Future<void>>{};
+
+  // The order of writes and changes is the database's own, kept where its isolate answers (the
+  // root zone), not in the zone of whoever asked: a write asked for from a zone that runs only
+  // now and then (a test's fake clock) would hold up every write after it.
+  T _inOrder<T>(T Function() f) => _link is _Here ? f() : Zone.root.run(f);
 
   /// Writes [after] this, or sooner if one is due sooner. Leaving the app writes at once.
   void schedule({Duration after = const Duration(milliseconds: 400)}) {
@@ -162,17 +172,26 @@ class Db extends ChangeNotifier implements Saved {
       final ops = w();
       if (ops.isNotEmpty) _queue.add(ops);
     }
-    if (_queue.isEmpty || unreadable != null) return _writing ?? Future.value();
+    if (_queue.isEmpty || unreadable != null) return _writing == null ? Future.value() : _thrown(_writing!);
     // Only a write in flight is kept: a finished future made in another zone (the app made in a
     // test's runAsync) would run what's chained to it in that zone, never under the fake clock.
-    final before = _writing;
-    final f = before == null ? _write() : before.then((_) {}, onError: (Object _) {}).then((_) => _write());
-    _writing = f;
-    f.then((_) {}, onError: (Object _) {}).then((_) {
-      if (identical(_writing, f)) _writing = null;
+    final done = _inOrder(() {
+      final before = _writing;
+      final done = (before ?? Future<void>.value()).then((_) => _write()).then<AsyncError?>((_) => null, onError: (Object e, StackTrace s) => AsyncError(e, s));
+      _writing = done;
+      done.then((_) {
+        if (identical(_writing, done)) _writing = null;
+      });
+      return done;
     });
-    return f;
+    return _thrown(done);
   }
+
+  // Failures travel as values between zones, which errors can't cross, and are thrown here, in
+  // the caller's.
+  static Future<void> _thrown(Future<AsyncError?> f) => f.then((e) {
+        if (e != null) Error.throwWithStackTrace(e.error, e.stackTrace);
+      });
 
   @override
   Future<void> retry() {
@@ -239,6 +258,7 @@ class Db extends ChangeNotifier implements Saved {
     _backupTimer?.cancel();
     try {
       await flush();
+      await Future.wait([..._changes]);
     } finally {
       _retry?.cancel();
       _timer?.cancel();

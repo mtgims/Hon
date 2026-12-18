@@ -882,17 +882,8 @@ List<LibraryItem> notInLibrary(Shelf shelf, Library disk) =>
 
 int libraryCount(Shelf shelf) => shelf.entries.length;
 
-/// Unread chapters among those [filter] shows; null when the chapters aren't known. A title
-/// without chapters counts as one. [finished] takes a chapter id ('' for a title without chapters)
-/// and its page count, and is null when nothing of the series was read (see [History.finishedIn]).
-int? unreadIn(LibraryTitle t, {required bool Function(String chapter, int pages)? finished, required ChapterFilter filter}) {
-  final g = t.gallery;
-  if (!g.isSeries) return finished != null && finished('', g.pages) ? 0 : 1;
-  final listed = g.chapters.isNotEmpty ? g.chapters : [for (final c in t.item?.chapters ?? const <LibraryItem>[]) c.gallery.asChapter];
-  return countUnread(listed, filter, {for (final c in t.item?.chapters ?? const <LibraryItem>[]) c.gallery.chapter}, finished);
-}
-
-/// [unreadIn] for a series' chapter list [listed], with the chapters [saved] on disk.
+/// How many of a series' chapter list [listed] are unread through [filter], with the chapters
+/// [saved] on disk; null when none are listed.
 int? countUnread(List<Chapter> listed, ChapterFilter filter, Set<String> saved, bool Function(String chapter, int pages)? finished) {
   if (listed.isEmpty) return null;
   bool read(Chapter c) => finished != null && finished(c.id, c.pages);

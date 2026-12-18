@@ -235,16 +235,20 @@ class App {
       });
       downloads.beforeWrite = () => markNoMedia(a.root, settings.b('dl.nomedia'));
     }
-    shelf.onNewChapters = (e, fresh) {
+    shelf.onNewChapters = (e, fresh) async {
       if (!shelf.autoDownloads(e)) return;
       final s = e.gallery;
+      await history.loadSeries(s.seriesKey);
       for (final c in pickChapters(fresh, settings.chapterFilterFor(s.key), (c) => c,
           isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key))) {
         downloads.add(s.chapterOf(c));
       }
     };
-    downloads.chaptersToGet = (s) => pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
-        isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
+    downloads.chaptersToGet = (s) async {
+      await history.loadSeries(s.seriesKey);
+      return pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
+          isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
+    };
     final exe = Platform.resolvedExecutable, image = Platform.environment['APPIMAGE'] ?? '';
     List<String> keep() => [a.root, data, cache];
     final UpdateTarget? target = switch (Platform.operatingSystem) {
@@ -342,6 +346,8 @@ class App {
     } catch (_) {
       // In extensions.file.error.
     }
+    // Changes to a series whose readings were still on their way are made first.
+    await history.settled();
     for (final (_, f) in stores) {
       try {
         await f.flush();

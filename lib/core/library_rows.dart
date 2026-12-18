@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 
 import '../sources/source.dart';
 import 'blacklist.dart';
-import 'chapter_filter.dart';
 import 'history.dart';
 import 'library.dart';
 import 'query.dart';
@@ -34,28 +33,14 @@ class LibraryRows {
   @visibleForTesting
   int rowsWorkedOut = 0, languagesWorkedOut = 0;
 
-  /// How often a title's unread chapters were counted (telemetry reports it with the rows), here
-  /// or as a [Summaries] row.
-  int get unreadCounted => _counted + summaries.worked;
-  int _counted = 0;
+  /// How often a title's unread chapters were counted (telemetry reports it with the rows).
+  int get unreadCounted => summaries.worked;
 
   /// Downloads › Saved lists the disk, everything else the library.
   List<LibraryTitle> titlesFor(ShelfCategory c) => c.id == Shelf.savedId ? savedTitles(shelf, library) : libraryTitles(shelf, library);
 
-  // Counting a long series' unread chapters walks all of them, for every title of every category.
-  final _unread = Expando<(Object, int?)>();
-
-  /// A series in the library goes by its [Summaries] row; anything else is counted here, kept
-  /// until that series' reading, the downloads or the settings change.
-  int? unreadOf(LibraryTitle t) {
-    if (t.entry != null && t.gallery.isSeries) return summaries.of(t)?.unread;
-    final g = t.gallery, stamp = (history.versionOf(g.seriesKey), settings.versionOf(Settings.chapterPart), t.item);
-    if (_unread[g] case (final at, final n) when at == stamp) return n;
-    _counted++;
-    final n = unreadIn(t, finished: history.finishedIn(g.seriesKey), filter: settings.chapterFilterFor(t.key));
-    _unread[g] = (stamp, n);
-    return n;
-  }
+  /// As its [Summaries] row has it: null until there's one.
+  int? unreadOf(LibraryTitle t) => summaries.of(t)?.unread;
 
   /// What [c]'s rows depend on: they're worked out again when it changes. Reading counts only
   /// for a category that sorts or filters by it.

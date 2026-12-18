@@ -63,7 +63,8 @@ Future<Widget> readerFor(Gallery g, {LibraryItem? item, int? page}) async {
     }
     if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
   }
-  final h = app.history.entries[g.key];
+  await app.history.loadSeries(g.seriesKey);
+  final h = app.history.of(g);
   final start = page ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.page : 0);
   final saved = app.chapters.savedSeries(g.key);
   final next = g.chapter.isNotEmpty || saved != null ? nextChapter(g) : null;

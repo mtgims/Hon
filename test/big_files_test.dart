@@ -37,7 +37,9 @@ void main() {
   Future<History> history() async {
     final db = await Db.open(p.join(dir.path, 'hon.db'), honSchema);
     opened.add(db);
-    return History(db, Settings(), json: p.join(dir.path, 'history.json'));
+    final h = History(db, Settings(), json: p.join(dir.path, 'history.json'));
+    await h.load();
+    return h;
   }
 
   ResultSet sql(String q) {
@@ -54,7 +56,7 @@ void main() {
     Future<int> saved() async {
       final again = await history();
       await again.load();
-      return again.entries[c.key]!.page;
+      return (await again.everything())[c.key]!.page;
     }
 
     h.record(c, 0);
@@ -82,7 +84,7 @@ void main() {
 
     final again = await history();
     await again.load();
-    expect(again.entries.keys, h.entries.keys);
+    expect((await again.everything()).keys, (await h.everything()).keys);
     final back = await again.entriesIn('site:1');
     for (final c in s.chapters) {
       final g = s.chapterOf(c);
@@ -99,9 +101,9 @@ void main() {
     ]));
     final h = await history();
     await h.load();
-    expect(h.entries.length, 3);
+    expect((await h.everything()).length, 3);
     expect((await h.entriesIn('site:1'))['site:1#c2']!.gallery.description, s.description);
-    expect(h.entries['site:1#c1']!.marked, isTrue);
+    expect((await h.everything())['site:1#c1']!.marked, isTrue);
   });
 
   test('a chapter read before and being read again is saved as read, and only that one says so', () async {
@@ -116,8 +118,10 @@ void main() {
     expect([for (final r in sql('SELECT read FROM history ORDER BY chapter')) r['read']], [0, 1, 0]);
     final again = await history();
     await again.load();
+    expect(again.finished(c(0)), isFalse, reason: 'not known until the series is read from hon.db');
+    await again.loadSeries(s.seriesKey);
     expect([for (var i = 0; i < 3; i++) again.finished(c(i))], [true, true, false]);
-    expect(again.entries[c(1).key]!.page, 2);
+    expect((await again.everything())[c(1).key]!.page, 2);
   });
 
   test('a series\' version changes only when its own reading does', () {
@@ -141,8 +145,12 @@ void main() {
   }
 
   test('a big library and history load the same as small ones', () async {
-    final s = await shelf(), h = await history();
+    // One database for both, as the app has.
+    final db = await Db.open(p.join(dir.path, 'hon.db'), honSchema);
+    opened.add(db);
+    final s = Shelf(db: db), h = History(db, Settings());
     await s.load();
+    await h.load();
     final c = s.addCategory('Long');
     for (var i = 0; i < 300; i++) {
       final g = series('$i', chapters: 40);
@@ -151,14 +159,16 @@ void main() {
         h.record(g.chapterOf(ch), 5);
       }
     }
-    await s.db.flush();
-    await h.db.flush();
+    final exported = jsonEncode(await s.exportJson()), read = (await h.everything()).length;
+    await db.close();
 
-    final s2 = await shelf(), h2 = await history();
+    final db2 = await Db.open(p.join(dir.path, 'hon.db'), honSchema);
+    opened.add(db2);
+    final s2 = Shelf(db: db2), h2 = History(db2, Settings());
     await s2.load();
     await h2.load();
-    expect(jsonEncode(await s2.exportJson()), jsonEncode(await s.exportJson()));
-    expect(h2.entries.length, h.entries.length);
+    expect(jsonEncode(await s2.exportJson()), exported);
+    expect((await h2.everything()).length, read);
     expect((await h2.entriesIn('site:299')).values.first.gallery.title, 'Series 299');
     expect(await s2.chaptersOf('site:299'), hasLength(40));
 

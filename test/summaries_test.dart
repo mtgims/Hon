@@ -44,6 +44,31 @@ void main() {
     await h.db.close();
   }
 
+  test('downloads outside the library are counted where hon.db is too: a series by its saved chapters, a gallery as one', () async {
+    final a = await start();
+    final s = series('1', 3), one = Gallery(source: 'site', id: 'one', title: 'One', pages: 6);
+    LibraryItem saved(Gallery g, {List<LibraryItem> chapters = const []}) => LibraryItem(g, p.join(dir.path, 'books', g.id), DateTime(2026), chapters: chapters);
+    a.library.items = [
+      saved(Gallery(source: 'site', id: '1', title: 'Series 1', kind: 'series'), chapters: [for (final c in s.chapters.take(2)) saved(s.chapterOf(c))]),
+      saved(one),
+    ];
+    a.history
+      ..record(s.chapterOf(s.chapters.first), 3)
+      ..record(one, 5);
+    final titles = {for (final t in savedTitles(a.shelf, a.library)) t.key: t};
+    expect(titles.values.every((t) => t.entry == null), isTrue);
+    for (final t in titles.values) {
+      a.summaries.of(t);
+    }
+    await a.summaries.settled();
+    expect((a.summaries.of(titles['site:1']!)?.unread, a.summaries.of(titles[one.key]!)?.unread), (1, 0));
+
+    a.history.markUnread([one]);
+    a.summaries.of(titles[one.key]!);
+    await a.summaries.settled();
+    expect(a.summaries.of(titles[one.key]!)?.unread, 1);
+  });
+
   test('after a restart a title\'s unread count is read from hon.db, not counted again', () async {
     final a = await start();
     a.shelf.add(series('1', 3));

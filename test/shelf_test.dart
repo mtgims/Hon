@@ -380,14 +380,10 @@ void main() {
       final s = Shelf();
       final x = series('1', chapters: ['a', 'b', 'c']);
       s.add(x);
-      s.add(series('2'));
-      s.add(single('3'));
-      final read = {'site:1': {'a'}, 'site:3': {''}};
+      final read = {'site:1': {'a'}};
       bool Function(String, int)? finished(String series) => switch (read[series]) { final ids? => (id, _) => ids.contains(id), null => null };
-      final l = {for (final t in libraryTitles(s, Library(() => dir.path))) t.key: t};
       expect(countUnread(x.chapters, const ChapterFilter(), const {}, finished('site:1')), 2);
-      expect(unreadIn(l['site:2']!, finished: finished('site:2'), filter: const ChapterFilter()), isNull);
-      expect(unreadIn(l['site:3']!, finished: finished('site:3'), filter: const ChapterFilter()), 0);
+      expect(countUnread(series('2').chapters, const ChapterFilter(), const {}, finished('site:2')), isNull, reason: 'no chapters known');
     });
   });
 

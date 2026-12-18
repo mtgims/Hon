@@ -19,7 +19,7 @@ class Migration {
 /// [from] (in the library) becomes [to] (its series page, with chapters): same categories and date
 /// added, progress moved by chapter number, the chapter filter and reading mode copied unless [to]
 /// has its own. [from]'s downloads stay on disk.
-Migration migrate(Gallery from, Gallery to, {required History history, required Shelf shelf, required Settings settings, bool filesKept = false}) {
+Future<Migration> migrate(Gallery from, Gallery to, {required History history, required Shelf shelf, required Settings settings, bool filesKept = false}) async {
   final s = settings;
   final oldFilter = s.chapterFilterFor(from.seriesKey);
 
@@ -33,21 +33,25 @@ Migration migrate(Gallery from, Gallery to, {required History history, required 
     for (final c in [...shown, ...to.chapters]) {
       if (c.number != null) byNumber.putIfAbsent(c.number!, () => c);
     }
-    for (final e in [...history.entries.values]) {
-      if (e.seriesKey != from.seriesKey || e.chapter.isEmpty) continue;
+    await history.loadSeries(from.seriesKey);
+    for (final e in [...?history.readingsIn(from.seriesKey)?.values]) {
+      if (e.chapter.isEmpty) continue;
       final n = e.number ?? numbers[e.chapter];
       final c = n == null ? null : byNumber[n];
       if (c == null) {
         unmatched++;
         continue;
       }
-      final done = history.finishedKey(e.key, e.pages) && !e.read;
+      final done = History.isFinished(e, e.pages) && !e.read;
       moved.add(HistoryEntry(to.chapterOf(c), e.page, e.at, marked: done || e.marked, hidden: e.hidden, read: e.read));
     }
-  } else if (history.entries[from.key] case final e?) {
-    moved.add(HistoryEntry(to, e.page, e.at, marked: e.marked || !e.read && history.finishedKey(from.key, from.pages), hidden: e.hidden, read: e.read));
+  } else {
+    await history.loadSeries(from.seriesKey);
+    if (history.of(from) case final e?) {
+      moved.add(HistoryEntry(to, e.page, e.at, marked: e.marked || !e.read && History.isFinished(e, from.pages), hidden: e.hidden, read: e.read));
+    }
   }
-  final historyBefore = history.put(moved);
+  final historyBefore = await history.put(moved);
 
   final filterCopied = s.hasChapterFilter(from.seriesKey) && !s.hasChapterFilter(to.seriesKey);
   if (filterCopied) s.setChapterFilter(to.seriesKey, oldFilter);
