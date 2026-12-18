@@ -42,7 +42,13 @@ and the files it exports and imports (settings, rules, backups).
 
 ## [Unreleased]
 
+### Added
+
+- Best versions looks for the title you searched under its other names on the sources that didn't find it: the English, romanized or local name a site lists it under, one search per language (Settings › Search › Names to try per source). Extensions can list every name a title goes by, with its language (`altTitles`).
+
 ### Changed
+
+- Titles that differ only in spacing or punctuation count as the same in Best versions and Compare sources ("The Extra'sAcademy" and "The Extra's Academy").
 
 - Linux: Hon uses your desktop's interface font (Adwaita Sans on GNOME, for example) instead of whichever font fontconfig picked for Roboto; Settings › Appearance › Font still sets your own.
 - Your library and reading history are kept in `hon.db`, a database, instead of `library.json` and `history.json`: with a big library Hon opens sooner and uses less memory, a page turn saves only that chapter, and a series' chapter list is read when it's opened. Both files are brought in once and left as they were, so an older Hon still opens them; if an older Hon changes them later, those changes come in again the next time this one starts.
@@ -52,10 +58,14 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- A site stuck on its browser check no longer holds up a search for minutes: a check out of sight, or a web page that stops answering, gives up at its limit, and an extension call ends within 10 minutes. Only time you spend on a check page yourself doesn't count.
+- Best versions no longer waits for the slowest source, and its "Comparing sources…" row stays put until every source has answered instead of blinking.
 - Hon opens much sooner with many extensions installed: their code is read the first time each one is used, not all at startup. With 167 extensions on Linux the window showed after about 2 s, now about 0.6 s.
 
 ### Internal
 
+- Extension engine: a call has 60 s of work (`callTimeout`) and 10 min in all (`callCeiling`); rate limits and checks out of sight count only toward the second, and the app marks time a person spends on a check page with `OnScreen`. `onBrowserCheck` takes it as a third argument. `TransportResponse.readAll` fails a body that brings less than 1 KB in a stall window.
+- `BrowserChecks` gives every call to a hidden web page a limit (`answerWithin`), and closes a page that opens too late. `OtherNames` (`lib/core/copies.dart`) runs the search under other names as sources answer; `Copies.askByNames` is the one per-source loop, shared with Compare sources.
 - `Extension` takes its code as `load`, called when its engine first starts; `Extensions.load` builds each source from its saved manifest and checks the files with one listing.
 - The Linux runner passes the desktop font's family (`--hon-ui-font=`), and the theme asks for it alone, with no fallback families. `--dart-define=HON_STARTUP=true` logs startup to the first frame.
 - `Db` (`lib/core/db.dart`): SQLite 3.55.0, built from the amalgamation in `third_party/sqlite` through the `sqlite3` package's build hook, on its own isolate. Writes are batched in one transaction, fail and retry like `JsonFile`, and a damaged file is set aside for the daily `.bak`. History keeps only each series' last reading in memory; a series' readings are read from `hon.db` when something needs them (its page, the reader, Updates, automatic downloads), and every title's unread count, downloads outside the library included, is worked out there (`Summaries`). `Db.change` and `Db.flush` keep their order in the database isolate's zone, so writes no longer wait behind a change.

@@ -47,6 +47,10 @@ Changes that go against these aren't accepted.
   `test/architecture_test.dart` checks these. Screens don't do background work themselves:
   searches, series pages and the like live in `lib/core`, and limit, stop and share their work
   with `lib/core/work.dart` (`Pool`, `Stop`, `Shared`).
+- Every wait on something outside Hon (a site, a web page, the platform) has a limit set when
+  it starts: a page that stops answering, a body that only trickles in or a stuck extension
+  call fails instead of holding up what waits on it. Only time a person spends on a check page
+  is left out. Nothing that shows overall progress waits for the slowest source.
 - A new dependency needs a reason and a licence compatible with GPL-3.0.
 - A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
   use the app (the comment at the top of that file explains the sections and versions).

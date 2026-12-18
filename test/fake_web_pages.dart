@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass;
 import 'package:hon/extensions/web_pages.dart';
 
@@ -9,22 +11,43 @@ class FakeHiddenPage implements HiddenPage {
   final List<PageCookie> before, after;
   final String? Function(String js)? answer;
   final String userAgentIs;
-  FakeHiddenPage({this.state = 'page', this.before = const [], this.after = const [], this.answer, this.userAgentIs = 'Browser/1'});
+
+  /// Calls the web engine never answers (`open`, `eval`, `cookies`, `close`), as when its page
+  /// stops responding; [opening], when given, is when `open` answers.
+  final Set<String> silent;
+  final Future<void>? opening;
+  FakeHiddenPage(
+      {this.state = 'page', this.before = const [], this.after = const [], this.answer, this.userAgentIs = 'Browser/1', this.silent = const {}, this.opening});
 
   Uri? opened;
   bool closed = false;
 
   @override
-  Future<void> open(Uri url, String? html) async => opened = url;
+  Future<void> open(Uri url, String? html) async {
+    await _answer('open');
+    await opening;
+    opened = url;
+  }
 
   @override
-  Future<String?> eval(String js) async => js == pageStateJs ? state : answer?.call(js);
+  Future<String?> eval(String js) async {
+    await _answer('eval');
+    return js == pageStateJs ? state : answer?.call(js);
+  }
 
   @override
-  Future<void> close() async => closed = true;
+  Future<void> close() async {
+    await _answer('close');
+    closed = true;
+  }
 
   @override
-  Future<List<PageCookie>> cookies(Uri url) async => opened == null ? before : after;
+  Future<List<PageCookie>> cookies(Uri url) async {
+    await _answer('cookies');
+    return opened == null ? before : after;
+  }
+
+  Future<void> _answer(String call) => silent.contains(call) ? Completer<void>().future : Future.value();
 
   @override
   Future<String?> userAgent() async => userAgentIs;

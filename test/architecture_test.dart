@@ -98,6 +98,16 @@ void main() {
     expect(found, isEmpty, reason: 'one request for everyone who asks, and the reader learns what comes next');
   });
 
+  test('hidden web pages are opened only with a limit on every call', () {
+    final open = RegExp(r'\.hidden\(');
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        for (final (i, line) in f.readAsLinesSync().indexed)
+          if (open.hasMatch(line) && !line.contains('_Answering(pages.hidden(') && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'BrowserChecks._hidden: a page that stops answering must not hold up the call waiting on it');
+  });
+
   test('stores say what changed through the change layer, not counters of their own', () {
     final own = RegExp(r'\b(mixin|with) (Generation|PartVersions)\b');
     final found = [

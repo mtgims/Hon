@@ -203,6 +203,13 @@ class _Running {
   bool abandoned = false;
 }
 
+/// Runs [wait], time a person spends on a check page, without counting it against any call.
+typedef OnScreen = Future<T> Function<T>(Future<T> Function() wait);
+
+String _time(Duration d) => d >= const Duration(minutes: 2) && d.inSeconds % 60 == 0
+    ? '${d.inMinutes} min'
+    : '${d.inMilliseconds % 1000 == 0 ? d.inSeconds : d.inMilliseconds / 1000} s';
+
 /// What an engine runs: the script, and the package's data files by path under `files/`, for
 /// `host.files`.
 typedef ExtensionCode = ({String code, Map<String, Uint8List> files});
@@ -214,7 +221,13 @@ class Extension {
   final ExtensionCache cache;
   final NetConfig net;
   final JsLimits limits;
+  /// The most a call may work. Waits that end by themselves (a rate limit, a check in a page
+  /// nobody sees) don't count against it.
   final Duration callTimeout;
+
+  /// The most a call may take, those waits included. Only time a person spends on a check page
+  /// is left out.
+  final Duration callCeiling;
   final Duration idleTimeout;
   final IdleEngines idleEngines;
   final void Function(String line)? onLog;
@@ -224,8 +237,10 @@ class Extension {
 
   /// Passes a browser check for [url], usually in a real browser, and returns what it left, or
   /// null. [cookies] names the cookies that mean it passed, for `host.browser.check`; empty for
-  /// Cloudflare and DDoS-Guard. Without this, those requests fail with `browserCheck`.
-  final Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? onBrowserCheck;
+  /// Cloudflare and DDoS-Guard. Without this, those requests fail with `browserCheck`. Whatever
+  /// waits on a person (a check page on screen) goes through [onScreen]; the rest must end by
+  /// itself.
+  final Future<BrowserCheckPass?> Function(Uri url, List<String> cookies, OnScreen onScreen)? onBrowserCheck;
 
   /// Runs `host.browser.run` and returns the JSON text of its value, or null if none came in
   /// time. Without this the call fails with `browser`.
@@ -241,12 +256,22 @@ class Extension {
   Map<String, String> _agents;
   final _checks = <String, Future<BrowserCheckPass>>{};
 
-  /// Check pages open right now. Calls don't time out while the user is on one.
+  /// Check pages a person is on right now: no call's time runs meanwhile. A script's requests
+  /// don't say which call made them, so this holds for all of them.
   int _userWaits = 0;
 
-  /// Requests held back by a rate limit or Retry-After. That wait doesn't count against
-  /// [callTimeout] either.
-  int _slotWaits = 0;
+  /// Checks being passed out of sight, and requests held back by a rate limit or Retry-After:
+  /// they don't count against [callTimeout], only against [callCeiling].
+  int _checkWaits = 0, _slotWaits = 0;
+
+  Future<T> _onScreen<T>(Future<T> Function() wait) async {
+    _userWaits++;
+    try {
+      return await wait();
+    } finally {
+      _userWaits--;
+    }
+  }
   final ExtensionStorage storage;
   Map<String, Object?> _settings;
   Map<String, String> _secrets;
@@ -322,6 +347,7 @@ class Extension {
     this.net = const NetConfig(),
     this.limits = const JsLimits(),
     this.callTimeout = const Duration(seconds: 60),
+    this.callCeiling = const Duration(minutes: 10),
     this.idleTimeout = const Duration(minutes: 2),
     IdleEngines? idleEngines,
     this.onLog,
@@ -471,8 +497,8 @@ class Extension {
     }
   }
 
-  /// Time on a browser check page or waiting for a rate limit doesn't count against
-  /// [callTimeout]. A call that timed out or was cancelled is given up at once.
+  /// Gives up a call past [callTimeout] or [callCeiling]. A call that timed out or was
+  /// cancelled is given up at once.
   Future<Object?> _timed(Future<Object?> call, String path, Future<void>? cancel) {
     final c = Completer<Object?>();
     final running = _Running();
@@ -484,14 +510,16 @@ class Extension {
       _stopAbandoned();
     }
 
-    var used = Duration.zero;
+    var used = Duration.zero, all = Duration.zero;
     const tick = Duration(milliseconds: 250);
     final timer = Timer.periodic(tick, (t) {
-      if (_userWaits > 0 || _slotWaits > 0) return;
-      used += tick;
-      if (used >= callTimeout) {
+      if (_userWaits > 0) return;
+      all += tick;
+      if (_checkWaits == 0 && _slotWaits == 0) used += tick;
+      final limit = used >= callTimeout ? callTimeout : (all >= callCeiling ? callCeiling : null);
+      if (limit != null) {
         t.cancel();
-        giveUp(JsException(JsStatus.timeout, '$path took longer than ${callTimeout.inSeconds} s'));
+        giveUp(JsException(JsStatus.timeout, '$path took longer than ${_time(limit)}'));
       }
     });
     cancel?.then((_) => giveUp(JsException(JsStatus.stopped, '$path was stopped')));
@@ -662,15 +690,15 @@ class Extension {
         // Several requests can hit the check at once; one browser for all of them.
         final pass = await (_checks[url.host] ??= () async {
           final BrowserCheckPass? p;
-          _userWaits++;
+          _checkWaits++;
           try {
-            p = await solve(url, names);
+            p = await solve(url, names, _onScreen);
           } on JsHostError {
             rethrow;
           } catch (e) {
             throw JsHostError('browserCheck', e is StateError ? e.message : '$e');
           } finally {
-            _userWaits--;
+            _checkWaits--;
           }
           if (p == null) throw JsHostError('browserCheck', '${url.host} asks to check the browser first$who, and the check was not passed');
           return p;

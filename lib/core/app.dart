@@ -98,8 +98,8 @@ class App {
     _web = pages;
     final c = checks?.call(pages) ?? BrowserChecks(pages);
     extensions
-      ..browserCheck = ((name, url, cookies, {required show}) =>
-          c.pass(name, url, cookies, show: show, openWhenNeeded: settings.s('ext.checkShow') == 'open'))
+      ..browserCheck = ((name, url, cookies, {required show, required onScreen}) =>
+          c.pass(name, url, cookies, show: show, openWhenNeeded: settings.s('ext.checkShow') == 'open', onScreen: onScreen))
       ..browserRun = c.run;
   }
 

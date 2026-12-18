@@ -73,12 +73,23 @@ String encodedGallery(Gallery g) => _encoded[g] ??= jsonEncode(g.toJson());
 
 final _encoded = Expando<String>();
 
+/// Another name a title goes by, with its language code when the source gives one (`es-la`,
+/// `ko-ro` for a romanized Korean name).
+class AltName {
+  final String title, lang;
+  const AltName(this.title, [this.lang = '']);
+}
+
 class Gallery {
   final String source;
 
   /// Source-specific. Some sites need `id/token`; [shortId] is the first part.
   final String id;
   String title, titleAlt, category, uploader, thumb;
+
+  /// Every other name the source lists, for finding the title elsewhere; [titleAlt] is the one
+  /// shown.
+  List<AltName> names;
 
   /// Empty when unknown.
   String url;
@@ -126,7 +137,9 @@ class Gallery {
     this.chapter = '',
     this.chapterTitle = '',
     this.chapterNumber,
-  })  : tags = tags ?? [],
+    List<AltName>? names,
+  })  : names = names ?? const [],
+        tags = tags ?? [],
         chapters = chapters ?? [];
 
   /// Chapters get their own key, so progress, downloads and the library keep them apart.

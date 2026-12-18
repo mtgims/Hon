@@ -200,9 +200,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
   final _saveCookies = <String, Timer>{};
   final _watches = <String, StreamSubscription<Uint8List>>{};
 
-  /// Out of sight first, then on screen if it needs a person, or right away with [show]. Null
-  /// where the device has no web view.
-  Future<BrowserCheckPass?> Function(String name, Uri url, List<String> cookies, {required bool show})? browserCheck;
+  /// Out of sight first, then on screen if it needs a person, or right away with [show]; the
+  /// time on screen goes through [onScreen]. Null where the device has no web view.
+  Future<BrowserCheckPass?> Function(String name, Uri url, List<String> cookies, {required bool show, required OnScreen onScreen})? browserCheck;
 
   /// Extensions whose next check opens on screen (the user pressed Open after one failed out of
   /// sight), until when.
@@ -513,7 +513,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
       onCookies: persist ? (jar) => _keepCookies(id, jar) : null,
       agents: _agents(id),
       onAgents: persist ? (a) => unawaited(secrets.set('ext.$id.agents', a.isEmpty ? '' : jsonEncode(a))) : null,
-      onBrowserCheck: (url, cookies) async {
+      onBrowserCheck: (url, cookies, onScreen) async {
         if (!settings.b('ext.browserCheck')) {
           throw StateError('${tr('{host} asks to check the browser first', {'host': url.host})}${cookies.isEmpty ? ' (Cloudflare)' : ''}. '
               '${tr('Turn on Settings › Network › Pass browser checks, or paste the cookies from your browser')}');
@@ -525,7 +525,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
         }
         final asked = _showCheck.remove(id);
         _checkNeeded(id, url.host);
-        final got = await pass(name, url, cookies, show: asked != null && asked.isAfter(DateTime.now()));
+        final got = await pass(name, url, cookies, show: asked != null && asked.isAfter(DateTime.now()), onScreen: onScreen);
         if (got != null) checkPassed(id, url.host);
         return got;
       },

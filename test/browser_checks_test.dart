@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/extensions/web_pages.dart';
 
@@ -35,6 +37,44 @@ void main() {
       expect(await checks(showing(FakeHiddenPage(state: 'blank'))).hidden(url, timeout: const Duration(milliseconds: 100)), isNull);
       expect(await checks(showing(FakeHiddenPage())).hidden(url, cookies: ['pass'], timeout: const Duration(milliseconds: 100)), isNull,
           reason: 'the cookie the extension named');
+    });
+
+    group('a page that stops answering ends the check at its limits', () {
+      BrowserChecks quick(FakeWebPages pages) => BrowserChecks(pages,
+          tries: const [Duration(milliseconds: 200), Duration(milliseconds: 100)],
+          retryPause: Duration.zero,
+          checkEvery: const Duration(milliseconds: 5),
+          answerWithin: const Duration(milliseconds: 100));
+
+      Future<void> endsSoon(Future<Object?> f) async {
+        final at = DateTime.now();
+        await f.then((_) {}, onError: (Object _) {});
+        expect(DateTime.now().difference(at), lessThan(const Duration(seconds: 2)));
+      }
+
+      for (final call in ['eval', 'cookies', 'close']) {
+        test('$call never answers', () async {
+          final pages = FakeWebPages(next: ({required check, required cookie}) => FakeHiddenPage(state: 'check', silent: {call}));
+          await endsSoon(quick(pages).pass('Site', url, const [], show: false, openWhenNeeded: false));
+        });
+      }
+
+      test('open answers too late: no pass, and the page is closed once it opens', () async {
+        final late = Completer<void>();
+        final page = FakeHiddenPage(state: 'check', opening: late.future);
+        await endsSoon(quick(showing(page)).hidden(url, timeout: const Duration(milliseconds: 200)));
+        expect(page.closed, isFalse);
+        late.complete();
+        await pumpEventQueue();
+        expect(page.closed, isTrue);
+      });
+
+      test('browser.run whose page never answers fails instead of waiting', () async {
+        final pages = FakeWebPages(next: ({required check, required cookie}) => FakeHiddenPage(silent: {'eval'}));
+        await endsSoon(quick(pages).run((url: url, html: null, expression: '1', timeout: const Duration(seconds: 30))));
+        await expectLater(quick(pages).run((url: url, html: null, expression: '1', timeout: const Duration(seconds: 30))),
+            throwsA(isA<TimeoutException>().having((e) => e.message, 'message', 'The web page stopped answering')));
+      });
     });
 
     test('a device without web pages says so', () async {

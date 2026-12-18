@@ -84,8 +84,11 @@ class SiteLike extends Source {
 
   /// Lists everything for any search, as a site's loose matching may.
   final bool loose;
-  SiteLike(this._id, this._name, this.pages, {this.loose = false});
+  final List<String> langs;
+  SiteLike(this._id, this._name, this.pages, {this.loose = false, this.langs = const []});
   final searched = <String>[];
+  @override
+  List<String> get languages => langs;
   @override
   String get id => _id;
   @override
@@ -155,6 +158,8 @@ void main() {
     expect(titleKey('Solo Leveling (Official)'), titleKey('solo-leveling'));
     expect(titleKey('Pokémon: Adventures'), titleKey('pokemon adventures'));
     expect(titleKey('[Group] '), 'group', reason: 'all brackets: kept');
+    expect(titleKey("The Extra’sAcademy Survival Guide"), titleKey("The Extra's Academy Survival Guide"), reason: 'MangaOnline.fun and Atsumaru, 2026-12-18');
+    expect(titleKey('Na Honjaman LevelUp'), titleKey('Na Honjaman Level Up'));
     final groups = groupVersions({
       'a': [series('a', 'Solo Leveling'), series('a', 'Other')],
       'b': [series('b', 'Na Honjaman Level Up', alt: 'Only I Level Up; Solo Leveling')],
@@ -575,7 +580,7 @@ void main() {
       for (final id in ['a', 'b']) id: [Gallery(source: id, id: '1', title: 'Kumo desu ga', kind: 'series')],
     };
     final nav = GlobalKey<NavigatorState>();
-    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: ListView(children: [BestVersions(results)]))));
+    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: ListView(children: [BestVersions(results, done: true)]))));
     await t.pump();
     expect(find.text('Comparing sources…'), findsWidgets);
 

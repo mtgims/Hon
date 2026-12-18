@@ -146,8 +146,8 @@ Future<void> _runRequest(Directory dir, File req, Extensions ext, Net net, Strin
       ..trustedCertificates = rec.ca
       ..proxyOverride = rec.proxy;
     if (check != null) {
-      ext.browserCheck = (name, url, cookies, {required show}) async {
-        final got = await check(name, url, cookies, show: show);
+      ext.browserCheck = (name, url, cookies, {required show, required onScreen}) async {
+        final got = await check(name, url, cookies, show: show, onScreen: onScreen);
         if (got != null) await rec.tell('check', {'host': url.host, 'cookies': got.cookies, 'userAgent': got.userAgent});
         return got;
       };

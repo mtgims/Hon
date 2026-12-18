@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import 'blacklist.dart';
 import 'chapter_filter.dart';
 import 'image_cache.dart';
 import 'models.dart';
+import 'names.dart';
 import 'query.dart';
 import 'series.dart';
 import 'settings.dart';
@@ -37,38 +39,77 @@ class Copies {
 
   bool shown(Gallery g) => settings.verdict(g, 'browse').action != BlAction.hide;
 
-  /// [g] (its series page) searched on every other source by its title, and on those where that
-  /// found nothing like it, by its alternative title: source id → results, the first few as
+  /// [g] (its series page) searched on every other source by its names until one of the results
+  /// is it ([askByNames]). A copy found brings its own names, and the sources that found nothing
+  /// are asked again with those, so a site that only lists a title in Spanish is found through a
+  /// copy elsewhere that names it in Spanish. Returns source id → the results, the first few as
   /// series pages, hidden ones left out. Sources are asked a few at a time (`search.parallel`);
   /// [each] gets each source's results as they come. Once [stop] is stopped, no other source is
   /// asked.
   Future<Map<String, List<Gallery>>> searchOthers(Gallery g, CopyLoader loader,
       {void Function(String source, List<Gallery> results)? each, Stop? stop}) async {
-    final depth = settings.d('versions.depth').round(), keys = titleKeys(g);
-    final alt = g.titleAlt.split(RegExp(r'\s*[;|\n]\s*')).where((t) => titleKey(t) != titleKey(g.title) && RegExp(r'^[\x20-\x7E]{3,}$').hasMatch(t)).firstOrNull;
-    Future<List<Gallery>> one(Source s, String text) async {
-      final r = await s.search(SearchQuery(text: text), stop: stop);
+    final known = NameList(g, lang: langOf(sources[g.source]));
+    final pool = Pool(settings.d('search.parallel').round());
+    final out = <String, List<Gallery>>{}, asked = <String, Set<String>>{}, failed = <String>{};
+    Future<void> round(List<Source> list) => Future.wait([
+          for (final s in list)
+            pool.run(() async {
+              try {
+                out[s.id] = await askByNames(s, known, asked.putIfAbsent(s.id, () => {}), loader, have: out[s.id] ?? const [], stop: stop);
+              } on Stopped {
+                rethrow;
+              } catch (_) {
+                failed.add(s.id);
+                out[s.id] ??= const [];
+              }
+              each?.call(s.id, out[s.id]!);
+            }, stop: stop).catchError((Object _) {}, test: (e) => e is Stopped),
+        ]);
+
+    final others = [for (final s in sources.values) if (s.id != g.source) s];
+    await round(others);
+    while (!(stop?.stopped ?? false)) {
+      final again = [
+        for (final s in others)
+          if (!failed.contains(s.id) && !out[s.id]!.any(known.matches) && known.next(s.languages, asked[s.id]!, most: names) != null) s,
+      ];
+      if (again.isEmpty) break;
+      await round(again);
+    }
+    return out;
+  }
+
+  /// `versions.names`: the most searches by name one source gets for a title.
+  int get names => settings.d('versions.names').round();
+
+  /// The language of [s]'s titles, when it has only one.
+  static String langOf(Source? s) => s != null && s.languages.length == 1 ? s.languages.single : '';
+
+  /// [s] searched by [known]'s names, after those whose keys are in [asked] (which it adds to),
+  /// until a result is the title or [NameList.next] has none left for it; [have] are results it
+  /// already gave. A match's names join [known]. Returns [have] and what the searches added, the
+  /// first few as series pages, hidden ones left out. Throws when a search fails: another name
+  /// won't answer either.
+  Future<List<Gallery>> askByNames(Source s, NameList known, Set<String> asked, CopyLoader loader,
+      {List<Gallery> have = const [], Stop? stop}) async {
+    final depth = settings.d('versions.depth').round();
+    var got = have;
+    while (!got.any(known.matches)) {
+      final name = known.next(s.languages, asked, most: names);
+      if (name == null) break;
+      asked.add(titleKey(name));
+      final r = await s.search(SearchQuery(text: name), stop: stop);
+      stop?.check();
       final items = r.items.where(shown).toList();
       final opened = await Future.wait([for (final x in items.take(depth)) loader.fetch(x).then((d) => d ?? x)]);
-      return [...opened, ...items.skip(depth)].where(shown).toList();
+      stop?.check();
+      final more = [...opened, ...items.skip(depth)].where(shown);
+      got = [...got, for (final x in more) if (!got.any((y) => y.key == x.key)) x];
     }
-
-    final pool = Pool(settings.d('search.parallel').round());
-    final out = <String, List<Gallery>>{};
-    await Future.wait([
-      for (final s in sources.values)
-        if (s.id != g.source)
-          pool.run(() async {
-            var list = await one(s, g.title).catchError((Object _) => <Gallery>[]);
-            if (alt != null && !list.any((x) => titleKeys(x).any(keys.contains))) {
-              list = [...list, ...await one(s, alt).catchError((Object _) => <Gallery>[])];
-            }
-            if (stop?.stopped ?? false) return;
-            out[s.id] = list;
-            each?.call(s.id, list);
-          }, stop: stop).catchError((Object _) {}, test: (e) => e is Stopped),
-    ]);
-    return out;
+    for (final x in got) {
+      if (known.matches(x)) known.learn(x, lang: langOf(s));
+    }
+    return got;
   }
 
   /// The copies of [g] among [others], [g] first; null when no other source has it.
@@ -222,4 +263,82 @@ class CopyLoader extends ChangeNotifier {
     copies.settings.removeListener(_stats.clear);
     super.dispose();
   }
+}
+
+/// An all-sources search's title looked for under its other names on the sources that answered
+/// without it, as they answer: nothing waits for the slowest source. A source is asked by the
+/// names known when it answered, and again when a copy found elsewhere brings a name it wasn't
+/// asked in ([Copies.askByNames]).
+class OtherNames {
+  OtherNames(this.copies, this.loader, String query, {required this.changed}) : _key = titleKey(query);
+
+  final Copies copies;
+  final CopyLoader loader;
+
+  /// Called when [found] or [busy] changes, never from [offer] itself.
+  final void Function() changed;
+  final String _key;
+  final _stop = Stop();
+  late final _pool = Pool(copies.settings.d('search.parallel').round());
+
+  NameList? _names;
+  final _asked = <String, Set<String>>{}, _running = <String>{}, _failed = <String>{};
+  Map<String, List<Gallery>> _results = const {};
+
+  /// Source id → its results that are the title, found by another name.
+  final found = <String, List<Gallery>>{};
+
+  /// Whether a source is being asked.
+  bool get busy => _running.isNotEmpty;
+
+  /// The search's answers so far (source id → results, the first few as series pages; sources
+  /// that failed or are still searching absent). Once one is a series titled as searched, with
+  /// its series page in, the sources without it are asked by its other names.
+  void offer(Map<String, List<Gallery>> results) {
+    if (_stop.stopped || _key.length < 3 || copies.names < 2) return;
+    _results = results;
+    final names = _names ??= _seed(results);
+    if (names == null) return;
+    for (final l in [...results.values, ...found.values]) {
+      for (final g in l) {
+        if (names.matches(g)) names.learn(g, lang: Copies.langOf(copies.sources[g.source]));
+      }
+    }
+    for (final MapEntry(key: id, value: l) in results.entries) {
+      final s = copies.sources[id];
+      if (s == null || _running.contains(id) || _failed.contains(id)) continue;
+      if (l.any(names.matches) || (found[id]?.isNotEmpty ?? false)) continue;
+      final asked = _asked.putIfAbsent(id, () => {_key});
+      if (names.next(s.languages, asked, most: copies.names) == null) continue;
+      _running.add(id);
+      unawaited(_ask(s, names, asked));
+    }
+  }
+
+  NameList? _seed(Map<String, List<Gallery>> results) {
+    for (final l in results.values) {
+      for (final g in l) {
+        if (g.isSeries && loader.has(g) && titleKeys(g).contains(_key)) return NameList(g, lang: Copies.langOf(copies.sources[g.source]));
+      }
+    }
+    return null;
+  }
+
+  Future<void> _ask(Source s, NameList names, Set<String> asked) async {
+    try {
+      final got = await _pool.run(() => copies.askByNames(s, names, asked, loader, stop: _stop), stop: _stop);
+      found[s.id] = [for (final g in got) if (names.matches(g)) g];
+    } on Stopped {
+      return;
+    } catch (_) {
+      _failed.add(s.id);
+    } finally {
+      _running.remove(s.id);
+    }
+    // Its copy may have brought names the others weren't asked in.
+    offer(_results);
+    changed();
+  }
+
+  void stop() => _stop.stop();
 }

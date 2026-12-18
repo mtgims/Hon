@@ -12,7 +12,8 @@ const _accents = {
 };
 final _brackets = RegExp(r'\([^)]*\)|\[[^\]]*\]|【[^】]*】');
 final _notWord = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
-final _altSplit = RegExp(r'\s*(?:[;|\n]|\s/\s)\s*');
+/// Between the names in an alternative title: "Na Honjaman Level-Up; 나 혼자만 레벨업".
+final altSeparators = RegExp(r'\s*(?:[;|\n]|\s/\s)\s*');
 
 /// Bracketed words that say nothing about which work or edition it is: "(Official)", "[English]".
 const _neutral = {
@@ -28,7 +29,8 @@ String _clean(String s) {
 }
 
 /// "Solo Leveling (Official)" and "solo-leveling" are the same key; "(Doujinshi)" or "[Web Novel]"
-/// stay, since they name another work.
+/// stay, since they name another work. Spaces don't count: sites split words their own way
+/// ("The Extra'sAcademy", "Level Up" / "LevelUp", "Re:Zero" / "Re Zero").
 String titleKey(String title) {
   // An all-sources search regroups every result each time another source answers.
   if (_keys.length > 20000) _keys.clear();
@@ -42,12 +44,12 @@ String _titleKey(String title) {
     final words = _clean(m[0]!).split(' ').where((w) => w.isNotEmpty);
     return words.every(_neutral.contains) ? ' ' : ' ${m[0]} ';
   }));
-  return key.isEmpty ? _clean(title) : key;
+  return (key.isEmpty ? _clean(title) : key).replaceAll(' ', '');
 }
 
 /// The main title and each alternative one, as keys.
 Set<String> titleKeys(Gallery g) => {
-      for (final t in [g.title, ...g.titleAlt.split(_altSplit)])
+      for (final t in [g.title, ...g.titleAlt.split(altSeparators), for (final n in g.names) n.title])
         if (titleKey(t) case final k when k.length >= 3) k,
     };
 

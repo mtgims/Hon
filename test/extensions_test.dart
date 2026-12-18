@@ -588,7 +588,7 @@ var extension = {
       expect(runs.single.html, '<p>');
 
       final asked = <List<String>>[];
-      m.browserCheck = (name, url, cookies, {required show}) async {
+      m.browserCheck = (name, url, cookies, {required show, required onScreen}) async {
         asked.add(cookies);
         return (cookies: [{'name': 'pass', 'value': '1'}], userAgent: 'Browser/1');
       };
@@ -610,7 +610,7 @@ var extension = {
       settings.set('ext.browserCheck', true);
 
       final asked = <String>[];
-      m.browserCheck = (name, url, _, {required show}) async {
+      m.browserCheck = (name, url, _, {required show, required onScreen}) async {
         asked.add('$name ${url.path}');
         return (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': host}], userAgent: 'Browser/1');
       };
@@ -661,7 +661,7 @@ var extension = {
       }
 
       var open = false;
-      m.browserCheck = (name, url, cookies, {required show}) =>
+      m.browserCheck = (name, url, cookies, {required show, required onScreen}) =>
           checks.pass(name, url, cookies, show: show, openWhenNeeded: open);
 
       expect(await ext().call('guarded'), contains('wants a person'));

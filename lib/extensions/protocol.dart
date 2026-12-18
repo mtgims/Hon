@@ -168,11 +168,13 @@ Gallery itemToGallery(Object? raw, String source) {
   final id = raw['id'], title = raw['title'];
   if (id is! String || id.isEmpty) throw const FormatException('An item has no id');
   final posted = raw['posted'];
+  final names = _names(raw['altTitles']);
   return Gallery(
     source: source,
     id: id,
     title: title is String ? title : '',
-    titleAlt: _s(raw['altTitle']),
+    titleAlt: _s(raw['altTitle']).isNotEmpty ? _s(raw['altTitle']) : (names.firstOrNull?.title ?? ''),
+    names: names,
     category: _s(raw['category']),
     uploader: _s(raw['uploader']),
     thumb: ImageRef.parse(raw['thumb'])?.url.toString() ?? '',
@@ -214,6 +216,22 @@ DateTime? _date(Object? v) => switch (v) {
     };
 
 String _s(Object? v) => v is String ? v : '';
+
+/// `altTitles`: names, each a string or `{ title, lang }`. Sites list a few dozen at most.
+List<AltName> _names(Object? v) {
+  final out = <AltName>[], seen = <String>{};
+  for (final n in _list(v).take(200)) {
+    final (t, l) = switch (n) {
+      String t => (t, ''),
+      {'title': String t} => (t, n['lang'] is String ? (n['lang'] as String).trim().toLowerCase() : ''),
+      _ => ('', ''),
+    };
+    final title = t.trim();
+    if (title.isEmpty || title.length > 300 || !seen.add(title.toLowerCase())) continue;
+    out.add(AltName(title, l.length <= 12 ? l : ''));
+  }
+  return out;
+}
 
 class LinkPatterns {
   final List<(RegExp, String)> _p;

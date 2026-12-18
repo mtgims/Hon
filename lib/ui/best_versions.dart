@@ -43,7 +43,12 @@ void openVersions(BuildContext context, Gallery g) {
 class BestVersions extends StatefulWidget {
   /// Source id → its shown results, in order; sources still searching are absent.
   final Map<String, List<Gallery>> results;
-  const BestVersions(this.results, {super.key});
+
+  /// What was searched, whose title is looked for under its other names on the sources that
+  /// answered without it, and whether every source has answered.
+  final String query;
+  final bool done;
+  const BestVersions(this.results, {super.key, this.query = '', this.done = false});
   @override
   State<BestVersions> createState() => _BestVersionsState();
 }
@@ -63,6 +68,21 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
   }
 
   void _update() => whenShown(() {});
+
+  late var _other = _otherNames();
+
+  OtherNames _otherNames() => OtherNames(app.copies, loader, widget.query, changed: () {
+        if (mounted) whenShown(() {});
+      });
+
+  @override
+  void didUpdateWidget(BestVersions old) {
+    super.didUpdateWidget(old);
+    if (old.query != widget.query) {
+      _other.stop();
+      _other = _otherNames();
+    }
+  }
 
   /// The last grouping, kept while the same copies come back: this rebuilds on every answer.
   ({Map<String, List<Gallery>> results, Set<String> apart, List<VersionGroup> groups})? _last;
@@ -99,6 +119,7 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
   @override
   void dispose() {
     _later?.cancel();
+    _other.stop();
     loader.dispose();
     super.dispose();
   }
@@ -114,19 +135,27 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
       results[key] = r.items;
       ready = ready && r.ready;
     }
+    _other.offer(results);
+    for (final MapEntry(:key, :value) in _other.found.entries) {
+      final base = results[key] ?? const <Gallery>[];
+      results[key] = [...base, for (final g in value) if (!base.any((b) => b.key == g.key)) g];
+    }
     final groups = _groups(results, s.versionsApart).take(s.d('versions.count').round()).toList();
-    if (groups.isEmpty && ready) return const SizedBox.shrink();
+    if (groups.isEmpty) return const SizedBox.shrink();
     for (final gr in groups) {
       loader.load(gr);
     }
+    // One row for as long as anything may still change the groups: shown and hidden by each
+    // answer and series page, it blinked at the bottom.
+    final busy = _other.busy ? tr('Searching under its other names…') : (!widget.done || !ready ? tr('Comparing sources…') : null);
     return Section(
       title: tr('Best versions'),
       children: [
         for (final gr in groups) _group(context, gr),
-        if (!ready)
+        if (busy != null)
           ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: _Waiting(tr('Comparing sources…')))),
+            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: _Waiting(busy))),
       ],
     );
   }

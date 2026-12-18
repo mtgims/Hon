@@ -576,7 +576,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenS
               child: BestVersions({
                 for (final s in sources)
                   if (results[s.id] case (items: final l, error: null)) s.id: _shownOf(s.id, l),
-              }),
+              }, query: widget.query.text, done: sources.every((s) => results[s.id] != null)),
             );
           }
           final s = sources[i - (versions ? 1 : 0)];

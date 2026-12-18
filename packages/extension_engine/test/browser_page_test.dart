@@ -42,7 +42,7 @@ void main() {
   tearDownAll(() => server.close(force: true));
 
   Future<Extension> make({Future<String?> Function(BrowserRun)? run, Future<BrowserCheckPass?> Function(Uri, List<String>)? check}) async {
-    final e = Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserRun: run, onBrowserCheck: check);
+    final e = Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserRun: run, onBrowserCheck: check == null ? null : (u, c, _) => check(u, c));
     addTearDown(e.dispose);
     return e;
   }

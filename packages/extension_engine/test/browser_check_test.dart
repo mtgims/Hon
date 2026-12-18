@@ -52,7 +52,7 @@ void main() {
   setUp(() => answer = true);
 
   Future<Extension> make({Future<BrowserCheckPass?> Function(Uri, List<String>)? solve, Map<String, String>? agents, void Function(Map<String, String>)? onAgents}) async =>
-      Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserCheck: solve, agents: agents ?? const {}, onAgents: onAgents);
+      Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserCheck: solve == null ? null : (u, c, _) => solve(u, c), agents: agents ?? const {}, onAgents: onAgents);
 
   test('a passed check gives the cookie and the browser identity, then the request goes through', () async {
     final asked = <Uri>[];
@@ -104,7 +104,7 @@ void main() {
       manifest: await Extension.readManifest(_code),
       cache: ExtensionCache(),
       net: NetConfig(proxy: '127.0.0.1:${server.port}'),
-      onBrowserCheck: (u, _) async => (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': '.site.test'}], userAgent: _browser),
+      onBrowserCheck: (u, _, _) async => (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': '.site.test'}], userAgent: _browser),
       onAgents: (a) => kept = a,
     );
     addTearDown(w.dispose);
@@ -148,18 +148,38 @@ void main() {
     expect(await plain.call('page', ['$base/a']), [403, 'plain 403 page'], reason: 'an ordinary 403 is just a response');
   });
 
-  test('time on the check page does not count against the call', () async {
+  Future<Extension> timed(Future<BrowserCheckPass?> Function(OnScreen onScreen) solve) async {
     final e = Extension(
       code: _code,
       manifest: await Extension.readManifest(_code),
       cache: ExtensionCache(),
       callTimeout: const Duration(seconds: 1),
-      onBrowserCheck: (u, _) async {
-        await Future.delayed(const Duration(milliseconds: 2500));
-        return (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser);
-      },
+      callCeiling: const Duration(seconds: 2),
+      onBrowserCheck: (u, _, onScreen) => solve(onScreen),
     );
     addTearDown(e.dispose);
+    return e;
+  }
+
+  const passed = (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser);
+
+  test('a check passed out of sight is not work, but counts toward the ceiling', () async {
+    final quick = await timed((_) async {
+      await Future.delayed(const Duration(milliseconds: 1500));
+      return passed;
+    });
+    expect(await quick.call('page', ['$base/slow']), [200, 'page /slow'], reason: 'past the work limit, within the ceiling');
+    final stuck = await timed((_) => Completer<BrowserCheckPass?>().future);
+    final at = DateTime.now();
+    await expectLater(stuck.call('page', ['$base/slow']), throwsA(isA<ExtensionException>().having((e) => e.code, 'code', 'timeout')));
+    expect(DateTime.now().difference(at), lessThan(const Duration(seconds: 4)));
+  });
+
+  test('time a person spends on the check page counts against nothing', () async {
+    final e = await timed((onScreen) => onScreen(() async {
+          await Future.delayed(const Duration(milliseconds: 3000));
+          return passed;
+        }));
     expect(await e.call('page', ['$base/slow']), [200, 'page /slow']);
   });
 
