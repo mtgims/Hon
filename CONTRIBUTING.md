@@ -60,6 +60,7 @@ Changes that go against these aren't accepted.
   numbers. Dialog buttons name their action (“Delete”, not “OK”). Rows are a title and a
   control: help text only for live state, a field's format or a real consequence, not to
   explain.
+- No comment that excuses a shortcut ("for now", "for simplicity", TODO, FIXME, hack): make the real fix, or say in the pull request what's left. `test/comments_test.dart` checks it.
 - Please don't run `dart format` over the project; keep the style of the code around you.
 
 ## Extensions
