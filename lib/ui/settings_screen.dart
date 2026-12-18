@@ -640,7 +640,7 @@ class BackupPage extends StatelessWidget {
 
   Future<void> _exportLibrary(BuildContext context) async {
     try {
-      final p = await saveText('hon_library.json', const JsonEncoder.withIndent('  ').convert(app.shelf.toJson()));
+      final p = await saveText('hon_library.json', const JsonEncoder.withIndent('  ').convert(await app.shelf.exportJson()));
       if (p != null && context.mounted) toast(context, tr('Saved to {path}', {'path': p}));
     } catch (e) {
       if (context.mounted) toast(context, '$e');

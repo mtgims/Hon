@@ -12,15 +12,15 @@ Gallery chapter(Gallery s, int i) => s.chapterOf(s.chapters[i]);
 
 /// What History says about each series, worked out from every entry the slow way.
 ({List<String> latest, Map<String, DateTime?> last, Set<String> any}) counted() {
-  final last = <String, HistoryEntry>{}, any = <String>{};
+  final last = <String, Progress>{}, any = <String>{};
   for (final e in app.history.entries.values) {
-    any.add(e.gallery.seriesKey);
+    any.add(e.seriesKey);
     if (e.marked || e.hidden) continue;
-    final was = last[e.gallery.seriesKey];
-    if (was == null || e.at.isAfter(was.at)) last[e.gallery.seriesKey] = e;
+    final was = last[e.seriesKey];
+    if (was == null || e.at.isAfter(was.at)) last[e.seriesKey] = e;
   }
   final latest = last.values.toList()..sort((a, b) => b.at.compareTo(a.at));
-  return (latest: [for (final e in latest) e.gallery.key], last: {for (final k in any) k: last[k]?.at}, any: any);
+  return (latest: [for (final e in latest) e.key], last: {for (final k in any) k: last[k]?.at}, any: any);
 }
 
 void main() {
@@ -103,7 +103,7 @@ void main() {
       // Every entry a different time, so the order is never a tie.
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
       final want = counted();
-      expect([for (final e in h.latest) e.gallery.key], want.latest, reason: 'latest after $what');
+      expect([for (final e in h.latest) e.key], want.latest, reason: 'latest after $what');
       for (final k in [for (final g in s) g.seriesKey]) {
         expect(h.lastReadIn(k), want.last[k], reason: 'last read in $k after $what');
         expect(h.anyIn(k), want.any.contains(k), reason: 'anything read in $k after $what');
@@ -137,9 +137,10 @@ void main() {
     await check('hiding a series');
     h.unhide(hidden);
     await check('unhiding it');
-    final gone = h.remove(chapter(s[2], 0).key)!;
+    final gone = h.entries[chapter(s[2], 0).key]!;
+    h.markUnread([gone.key]);
     await check('removing a series\' only chapter');
-    h.restore(gone);
+    h.put([HistoryEntry(chapter(s[2], 0), gone.page, gone.at)]);
     await check('putting it back');
     final before = h.put([HistoryEntry(chapter(s[1], 2), 0, DateTime(2001)), HistoryEntry(chapter(s[2], 0), 1, DateTime.now())]);
     await check('moving entries in');
@@ -182,12 +183,19 @@ void main() {
     final counted2 = Gallery.fromJson(jsonDecode(counted.chapterOf(counted.chapters[0]).encode()) as Map<String, dynamic>)..pages = 0;
     h.record(counted2, 3);
 
-    for (final t in libraryTitles(app.shelf, app.library)) {
-      final g = t.gallery, f = app.settings.chapterFilterFor(t.key);
-      final byKey = unreadIn(t, filter: f, finished: (id, pages) => h.finishedKey(id.isEmpty ? g.key : '${g.seriesKey}#$id', pages));
-      expect(unreadIn(t, filter: f, finished: h.finishedIn(g.seriesKey)), byKey, reason: g.id);
+    // Worked out where hon.db is, from its rows; the expected counts by every chapter's key here.
+    final titles = libraryTitles(app.shelf, app.library);
+    for (final x in titles) {
+      app.libraryRows.unreadOf(x);
     }
-    expect([for (final t in libraryTitles(app.shelf, app.library)) unreadIn(t, filter: app.settings.chapterFilterFor(t.key), finished: h.finishedIn(t.gallery.seriesKey))],
-        [4, 3, 1, 1, 0, 1]);
+    await t.pump();
+    final lists = {for (final g in [plain, twice, langs, counted]) g.seriesKey: g.chapters};
+    for (final x in titles) {
+      final g = x.gallery, f = app.settings.chapterFilterFor(x.key);
+      bool byKey(String id, int pages) => h.finishedKey(id.isEmpty ? g.key : '${g.seriesKey}#$id', pages);
+      final want = g.isSeries ? countUnread(lists[g.seriesKey]!, f, const {}, byKey) : unreadIn(x, filter: f, finished: byKey);
+      expect(app.libraryRows.unreadOf(x), want, reason: g.id);
+    }
+    expect([for (final x in titles) app.libraryRows.unreadOf(x)], [4, 3, 1, 1, 0, 1]);
   });
 }

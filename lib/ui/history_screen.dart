@@ -20,6 +20,27 @@ class _HistoryScreenState extends State<HistoryScreen> {
   bool searching = false;
   String query = '';
 
+  // The rows with their galleries, read from the database for a version of the history; the
+  // last ones stay up while newer ones are read.
+  List<HistoryEntry>? _rows;
+  int? _rowsOf, _reading;
+
+  void _read() {
+    final gen = app.history.generation;
+    if (_rowsOf == gen || _reading == gen) return;
+    _reading = gen;
+    app.history.latestEntries().then((l) {
+      if (!mounted || _reading != gen) return;
+      setState(() {
+        _rows = l;
+        _rowsOf = gen;
+      });
+    }, onError: (Object _) {
+      // Shown by the save banner when the database is the problem; the last rows stay.
+      if (_reading == gen) _reading = null;
+    });
+  }
+
   @override
   void dispose() {
     _focus.dispose();
@@ -29,10 +50,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.history, app.settings, app.library]),
+        listenable: Listenable.merge([app.history, app.settings, app.library, app.bringingIn]),
         builder: (context, _) {
           final all = app.history.latest, q = query.trim().toLowerCase();
-          final l = q.isEmpty ? all : all.where((e) => '${e.gallery.title} ${e.gallery.titleAlt}'.toLowerCase().contains(q)).toList();
+          _read();
+          final read = _rows ?? const <HistoryEntry>[];
+          final l = q.isEmpty ? read : read.where((e) => '${e.gallery.title} ${e.gallery.titleAlt}'.toLowerCase().contains(q)).toList();
           // Headings and rows in one flat list, for a lazy builder.
           final rows = <Object>[];
           DateTime? day;
@@ -65,8 +88,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 }, iconOnly: true),
             ],
             body: all.isEmpty
-                ? EmptyState(Icons.history, app.settings.b('priv.history') ? tr('Nothing read yet') : tr('History is off (Settings › Privacy)'))
-                : l.isEmpty
+                ? app.bringingIn.value
+                    ? EmptyState(Icons.sync, tr('Updating your library…'))
+                    : EmptyState(Icons.history, app.settings.b('priv.history') ? tr('Nothing read yet') : tr('History is off (Settings › Privacy)'))
+                : _rows == null
+                    ? const SizedBox()
+                    : l.isEmpty
                     ? EmptyState(Icons.search_off, tr('No matches'))
                     : WidthBuilder(builder: (context, width) {
                         final pad = desk ? 24.0 : 8.0, side = ((width - 860) / 2).clamp(pad, double.infinity);

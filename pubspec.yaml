@@ -54,6 +54,7 @@ dependencies:
   cronet_http: ^1.10.3
   http: ^1.6.0
   cupertino_http: ^3.2.0
+  sqlite3: ^3.9.3
 
 dev_dependencies:
   flutter_test:
@@ -111,3 +112,10 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# SQLite is compiled from third_party/sqlite (the amalgamation), not downloaded at build time.
+hooks:
+  user_defines:
+    sqlite3:
+      source: source
+      path: third_party/sqlite/sqlite3.c

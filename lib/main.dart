@@ -69,7 +69,10 @@ Future<void> main(List<String> args) async {
   // Checks open on top of wherever the user is.
   app.useWeb(DeviceWebPages(() => _navigator.currentContext));
   runApp(const ReaderApp());
-  if (startup) unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => step('first frame')));
+  if (startup) {
+    unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => step('first frame')));
+    if (app.bringingIn.value) unawaited(app.broughtIn.then((_) => step('library and history brought in')));
+  }
   // Android's scheduled check waits for this: before it, the library isn't read yet.
   unawaited(app.start().then((_) => AndroidBackground.ready()));
 }

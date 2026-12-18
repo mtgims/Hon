@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:math';
 
 import 'package:flutter/services.dart';
@@ -61,6 +63,12 @@ class _DetailScreenState extends State<DetailScreen> {
       // Saved series still ask the source for new chapters.
       if (g.isSeries) _load();
     } else {
+      // A library card's series: its chapters as last listed, until the site answers.
+      if (g.isSeries && g.chapters.isEmpty && app.shelf.contains(g)) {
+        unawaited(app.shelf.withStoredChapters(g).then((s) {
+          if (mounted && g.chapters.isEmpty && s.chapters.isNotEmpty) setState(() => g = s);
+        }));
+      }
       _load();
     }
   }

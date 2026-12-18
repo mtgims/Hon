@@ -607,8 +607,8 @@ Future<void> tour(Audit a) async {
   await a.close();
 
   // Hon's own files: one that can't be saved, one opened from its copy, one that can't be read.
-  app.shelf.file!.show(error: tr('the disk is full'));
-  app.history.file.show(recovered: (copyFrom: DateTime.now().subtract(const Duration(hours: 2)), keptAs: 'history.json.damaged'));
+  app.downloads.file!.show(error: tr('the disk is full'));
+  app.history.db.show(recovered: (copyFrom: DateTime.now().subtract(const Duration(hours: 2)), keptAs: 'history.json.damaged'));
   app.settings.store!.show(unreadable: tr("Hon isn't allowed to read it"));
   app.secrets.problem = tr('no keyring is running');
   await settle(t, 2);

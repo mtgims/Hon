@@ -26,23 +26,15 @@ void main() {
   List<String> names() => [for (final f in dir.listSync()) p.basename(f.path)]..sort();
 
   test('big files written a piece at a time are byte for byte what one encode gives', () async {
-    // Parts and text long enough to cross many chunk edges, with letters of every UTF-8 length and
+    // Long enough to cross many chunk edges, with letters of every UTF-8 length and
     // emoji whose surrogate pairs land on the edges.
     final piece = 'aé€😀"\\\n' * 9363;
     final data = {'name': 'Ünïcødé 😀', 'items': [for (var i = 0; i < 40; i++) {'i': i, 'text': piece}]};
-    final parts = ['{"items":[', for (var i = 0; i < 40; i++) ...[if (i > 0) ',', jsonEncode({'i': i, 'text': piece})], ']}'];
     final text = jsonEncode(data);
     expect(text.length, greaterThan(1 << 20));
-    for (final (what, file, value) in [
-      ('plain data', JsonFile(path, away: true), data as Object),
-      ('parts', JsonFile(path), RawJson.parts(parts)),
-      ('text', JsonFile(path), RawJson(text)),
-    ]) {
-      file.schedule(() => value);
-      await file.flush();
-      final expected = switch (value) { RawJson(:final parts?) => parts.join(), RawJson(:final text) => text, _ => jsonEncode(value) };
-      expect(File(path).readAsBytesSync(), utf8.encode(expected), reason: what);
-    }
+    final file = JsonFile(path, away: true)..schedule(() => data);
+    await file.flush();
+    expect(File(path).readAsBytesSync(), utf8.encode(text));
   });
 
   test('a missing file reads as nothing and says nothing', () async {

@@ -71,8 +71,6 @@ class Chapter {
 /// isn't changed after it's stored there (changes replace it).
 String encodedGallery(Gallery g) => _encoded[g] ??= jsonEncode(g.toJson());
 
-/// [json] is what [encodedGallery] gives for [g], made elsewhere (on another isolate).
-void keepEncodedGallery(Gallery g, String json) => _encoded[g] ??= json;
 final _encoded = Expando<String>();
 
 class Gallery {

@@ -8,6 +8,8 @@ import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:hon/core/hon_db.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import 'secrets_test.dart' show Keyring;
 
@@ -38,7 +40,6 @@ void main() {
     await t.pump();
   }
 
-  Future<void> readOnly(WidgetTester t, bool on) => t.runAsync(() => Process.run('chmod', [on ? '555' : '755', dir.path]));
 
   Future<void> until(WidgetTester t, bool Function() done) async {
     for (var i = 0; i < 100 && !done(); i++) {
@@ -50,16 +51,19 @@ void main() {
 
   testWidgets('a library that can\'t be saved says why above every page, keeps what you did, and Retry saves it', (t) async {
     await start(t);
-    await readOnly(t, true);
+    late Database other;
     await t.runAsync(() async {
+      other = sqlite3.open(p.join(dir.path, 'hon.db'))..execute('BEGIN EXCLUSIVE');
       app.shelf.add(Gallery(source: 'site', id: '1', title: 'Work 1'));
       await app.flush();
     });
     await t.pump();
-    expect(find.text("Couldn't save your library: Hon isn't allowed to write there."), findsOneWidget);
+    expect(find.text("Couldn't save your library and history: another program is using it."), findsOneWidget);
     expect(app.shelf.entries.keys, ['site:1'], reason: 'nothing is lost in Hon');
 
-    await readOnly(t, false);
+    await t.runAsync(() async => other
+      ..execute('COMMIT')
+      ..close());
     // Every file Hon saved meanwhile failed too, each with its own Retry.
     for (var i = 0; i < 5 && find.widgetWithText(TextButton, 'Retry').evaluate().isNotEmpty; i++) {
       final failing = app.stores.where((s) => s.$2.error != null).length;
@@ -67,15 +71,21 @@ void main() {
       await until(t, () => app.stores.where((s) => s.$2.error != null).length < failing);
     }
     expect(find.textContaining("Couldn't save"), findsNothing);
-    expect(File(p.join(dir.path, 'library.json')).readAsStringSync(), contains('site'));
-  }, skip: Platform.isWindows);
+    final check = sqlite3.open(p.join(dir.path, 'hon.db'), mode: OpenMode.readOnly);
+    addTearDown(check.close);
+    expect(check.select('SELECT key FROM titles').map((r) => r['key']), ['site:1']);
+  });
 
   testWidgets('a damaged library opened from its copy is told once', (t) async {
     await start(t, before: () {
-      File(p.join(dir.path, 'library.json')).writeAsStringSync('{"entries": [');
-      File(p.join(dir.path, 'library.json.bak')).writeAsStringSync('{"entries": []}');
+      final bak = sqlite3.open(p.join(dir.path, 'hon.db.bak'));
+      honSchema.create.forEach(bak.execute);
+      bak
+        ..execute('PRAGMA user_version = ${honSchema.version}')
+        ..close();
+      File(p.join(dir.path, 'hon.db')).writeAsStringSync('this is not a database ' * 100);
     });
-    expect(find.text("Couldn't read your library. Hon opened the copy saved just now and kept the damaged file."), findsOneWidget);
+    expect(find.text("Couldn't read your library and history. Hon opened the copy saved just now and kept the damaged file."), findsOneWidget);
     await t.tap(find.widgetWithText(TextButton, 'OK'));
     await t.pump();
     expect(find.textContaining("Couldn't read"), findsNothing);
@@ -83,7 +93,7 @@ void main() {
     await t.runAsync(() async {
       app = await App.create(dataDir: dir.path, libraryDir: p.join(dir.path, 'lib'), secrets: Secrets(null));
     });
-    expect(app.shelf.file!.recovered, isNull, reason: 'the copy put in place reads fine next time');
+    expect(app.history.db.recovered, isNull, reason: 'the copy put in place reads fine next time');
     await t.pump(const Duration(seconds: 1)); // a save the shell scheduled
   });
 
@@ -98,16 +108,21 @@ void main() {
 
   testWidgets('quitting with something unsaved is held once; quitting again quits', (t) async {
     await start(t);
-    await readOnly(t, true);
-    await t.runAsync(() async => app.shelf.add(Gallery(source: 'site', id: '1', title: 'Work 1')));
+    late Database other;
+    await t.runAsync(() async {
+      other = sqlite3.open(p.join(dir.path, 'hon.db'))..execute('BEGIN EXCLUSIVE');
+      app.shelf.add(Gallery(source: 'site', id: '1', title: 'Work 1'));
+    });
     final first = await t.runAsync(() => WidgetsBinding.instance.handleRequestAppExit());
     await t.pump();
     expect(first, AppExitResponse.cancel);
     expect(find.textContaining("Couldn't save your library"), findsOneWidget);
     final second = await t.runAsync(() => WidgetsBinding.instance.handleRequestAppExit());
     expect(second, AppExitResponse.exit);
-    await readOnly(t, false);
-  }, skip: Platform.isWindows);
+    await t.runAsync(() async => other
+      ..execute('COMMIT')
+      ..close());
+  });
 
   testWidgets('quitting with everything saved quits at once', (t) async {
     await start(t);

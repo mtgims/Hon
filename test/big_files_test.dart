@@ -1,15 +1,15 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/db.dart';
+import 'package:hon/core/hon_db.dart';
 import 'package:hon/core/models.dart';
-import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
-import 'package:hon/core/store.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
 
 Gallery series(String id, {int chapters = 3}) => Gallery(
     source: 'site',
@@ -26,18 +26,39 @@ void main() {
   setUp(() async => dir = await Directory.systemTemp.createTemp('big'));
   tearDown(() async => dir.delete(recursive: true));
 
-  History history() => History(JsonFile(p.join(dir.path, 'history.json')), Settings());
+  final opened = <Db>[];
+  tearDown(() async {
+    for (final d in opened) {
+      await d.close();
+    }
+    opened.clear();
+  });
 
-  test('page turns while reading don\'t each rewrite history; closing the reader saves soon', () async {
-    final h = history(), s = series('1'), c = s.chapterOf(s.chapters.first);
+  Future<History> history() async {
+    final db = await Db.open(p.join(dir.path, 'hon.db'), honSchema);
+    opened.add(db);
+    return History(db, Settings(), json: p.join(dir.path, 'history.json'));
+  }
+
+  ResultSet sql(String q) {
+    final d = sqlite3.open(p.join(dir.path, 'hon.db'), mode: OpenMode.readOnly);
+    try {
+      return d.select(q);
+    } finally {
+      d.close();
+    }
+  }
+
+  test('page turns while reading don\'t each write history; closing the reader saves soon', () async {
+    final h = await history(), s = series('1'), c = s.chapterOf(s.chapters.first);
     Future<int> saved() async {
-      final again = history();
+      final again = await history();
       await again.load();
       return again.entries[c.key]!.page;
     }
 
     h.record(c, 0);
-    await h.file.flush();
+    await h.db.flush();
     for (var page = 1; page <= 4; page++) {
       await Future<void>.delayed(const Duration(milliseconds: 300));
       h.record(c, page, quiet: true);
@@ -50,139 +71,57 @@ void main() {
   });
 
   test('history saves a series\' details once and loads every chapter with them', () async {
-    final h = history(), s = series('1');
+    final h = await history(), s = series('1');
     for (final c in s.chapters) {
       h.record(s.chapterOf(c), 11);
     }
     h.record(series('2').chapterOf(series('2').chapters.first), 2);
-    await h.file.flush();
-    final text = await h.file.file.readAsString();
-    expect('What happens in 1.'.allMatches(text).length, 20, reason: 'the description is saved once');
+    await h.db.flush();
+    expect(sql('SELECT key FROM series').map((r) => r['key']), unorderedEquals(['site:1', 'site:2']));
+    expect(sql("SELECT count(*) AS n FROM history WHERE gallery IS NOT NULL").first['n'], 0, reason: 'chapters carry no details of their own');
 
-    final again = history();
+    final again = await history();
     await again.load();
     expect(again.entries.keys, h.entries.keys);
-    for (final MapEntry(:key, :value) in h.entries.entries) {
-      final a = value.gallery, b = again.entries[key]!.gallery;
-      expect(jsonEncode(b.toJson()), jsonEncode(a.toJson()));
-      expect(again.entries[key]!.page, value.page);
+    final back = await again.entriesIn('site:1');
+    for (final c in s.chapters) {
+      final g = s.chapterOf(c);
+      expect(jsonEncode(back[g.key]!.gallery.toJson()), jsonEncode(g.toJson()));
+      expect(back[g.key]!.page, 11);
     }
     expect(again.finished(s.chapterOf(s.chapters.last)), isTrue);
   });
 
-  test('history warmed for saving from its file saves the same, with what changed meanwhile', () async {
-    final h = history(), a = series('1', chapters: 4), b = series('2');
-    for (final c in [...a.chapters, ...b.chapters]) {
-      h.record((c.id.endsWith('1') ? b : a).chapterOf(c), 5);
-    }
-    h.record(a.chapterOf(a.chapters[2]), 7, quiet: true); // marks nothing, but moves it
-    await h.file.flush();
-    await h.file.file.copy(p.join(dir.path, 'cold.json'));
-
-    Future<String> afterChange(History x, {required bool warm}) async {
-      await x.load();
-      final w = warm ? x.warmSave() : null;
-      x.record(a.chapterOf(a.chapters[1]), 9); // read while it warms
-      await w;
-      x.record(b.chapterOf(b.chapters[2]), 3);
-      await x.file.flush();
-      return (await x.file.file.readAsString()).replaceAll(RegExp(r'"at":"[^"]*"'), '"at":""');
-    }
-
-    final warm = await afterChange(history(), warm: true);
-    final cold = await afterChange(History(JsonFile(p.join(dir.path, 'cold.json')), Settings()), warm: false);
-    expect(warm, cold);
-    expect(warm, contains('"page":9'));
-  });
-
-  test('the library warmed for saving from its file saves the same, with titles changed meanwhile', () async {
-    final s = Shelf(JsonFile(p.join(dir.path, 'library.json')));
-    for (var i = 0; i < 5; i++) {
-      s.add(series('$i'));
-    }
-    await s.file!.flush();
-    await s.file!.file.copy(p.join(dir.path, 'cold.json'));
-
-    Future<String> afterChange(Shelf x, {required bool warm}) async {
-      await x.load();
-      x.refresh(series('2')..title = 'Renamed'); // before the warm-up reads the file
-      if (warm) await x.warmSave();
-      x.add(series('9'));
-      await x.file!.flush();
-      return x.file!.file.readAsString();
-    }
-
-    final warm = await afterChange(Shelf(JsonFile(p.join(dir.path, 'library.json'))), warm: true);
-    final cold = await afterChange(Shelf(JsonFile(p.join(dir.path, 'cold.json'))), warm: false);
-    expect(warm.replaceAll(RegExp(r'"added":"[^"]*"'), ''), cold.replaceAll(RegExp(r'"added":"[^"]*"'), ''));
-    expect(warm, contains('Renamed'));
-  });
-
-  // A chapter opened while the library was scanned saved history before the warm-up was even
-  // asked for: every entry encoded at once on the UI thread.
-  test('history saved while Hon is still starting waits for the warm-up', () async {
-    final a = await App.create(dataDir: dir.path, libraryDir: p.join(dir.path, 'lib'), secrets: Secrets(null));
-    final starting = a.start();
-    expect(a.history.file.waitFor, isNotNull, reason: 'saves during the scan wait too');
-    await starting;
-    await a.history.file.waitFor;
-  });
-
-  test('a save during the warm-up waits for it, and keeps what changed', () async {
-    final f = JsonFile(p.join(dir.path, 'x.json')), ready = Completer<void>();
-    f.waitFor = ready.future;
-    f.schedule(() => {'a': 1});
-    final writing = f.flush();
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    expect(f.file.existsSync(), isFalse, reason: 'written before the warm-up was done');
-    ready.complete();
-    await writing;
-    expect(jsonDecode(f.file.readAsStringSync()), {'a': 1});
-
-    final s = Shelf(JsonFile(p.join(dir.path, 'library.json')));
-    s.add(series('1'));
-    await s.file!.flush();
-    final x = Shelf(JsonFile(p.join(dir.path, 'library.json')));
-    await x.load();
-    final w = x.warmSave();
-    expect(x.file!.waitFor, isNotNull);
-    x.add(series('new'));
-    await x.file!.flush();
-    expect(await x.file!.file.readAsString(), contains('Series new'));
-    await w;
-  });
-
-  test('history from before, with every chapter in full, still loads', () async {
+  test('history from before, with every chapter in full, is brought in', () async {
     final s = series('1');
     await File(p.join(dir.path, 'history.json')).writeAsString(jsonEncode([
       for (final c in s.chapters) {'gallery': s.chapterOf(c).toJson(), 'page': 3, 'at': '2026-12-01T10:00:00.000', 'marked': c.id == 'c1'}
     ]));
-    final h = history();
+    final h = await history();
     await h.load();
     expect(h.entries.length, 3);
-    expect(h.entries['site:1#c2']!.gallery.description, s.description);
+    expect((await h.entriesIn('site:1'))['site:1#c2']!.gallery.description, s.description);
     expect(h.entries['site:1#c1']!.marked, isTrue);
   });
 
   test('a chapter read before and being read again is saved as read, and only that one says so', () async {
-    final h = history(), s = series('1');
+    final h = await history(), s = series('1');
     Gallery c(int i) => s.chapterOf(s.chapters[i])..pages = 10;
     h
       ..record(c(0), 9)
       ..record(c(1), 9)
       ..record(c(1), 2)
       ..record(c(2), 2);
-    await h.file.flush();
-    final saved = jsonDecode(await File(p.join(dir.path, 'history.json')).readAsString()) as List;
-    expect([for (final e in saved) e['read']], [null, true, null]);
-    final again = history();
+    await h.db.flush();
+    expect([for (final r in sql('SELECT read FROM history ORDER BY chapter')) r['read']], [0, 1, 0]);
+    final again = await history();
     await again.load();
     expect([for (var i = 0; i < 3; i++) again.finished(c(i))], [true, true, false]);
     expect(again.entries[c(1).key]!.page, 2);
   });
 
   test('a series\' version changes only when its own reading does', () {
-    final h = history(), a = series('1'), b = series('2');
+    final h = History.memory(Settings()), a = series('1'), b = series('2');
     final va = h.versionOf(a.seriesKey), vb = h.versionOf(b.seriesKey);
     h.record(a.chapterOf(a.chapters.first), 1);
     expect(h.versionOf(a.seriesKey), isNot(va));
@@ -195,8 +134,15 @@ void main() {
     expect(h.versionOf(b.seriesKey), isNot(cleared));
   });
 
-  test('a big library and history load on another isolate, the same as small ones', () async {
-    final s = Shelf(JsonFile(p.join(dir.path, 'library.json'))), h = history();
+  Future<Shelf> shelf({String? json}) async {
+    final db = await Db.open(p.join(dir.path, 'hon.db'), honSchema);
+    opened.add(db);
+    return Shelf(db: db, json: json);
+  }
+
+  test('a big library and history load the same as small ones', () async {
+    final s = await shelf(), h = await history();
+    await s.load();
     final c = s.addCategory('Long');
     for (var i = 0; i < 300; i++) {
       final g = series('$i', chapters: 40);
@@ -205,31 +151,33 @@ void main() {
         h.record(g.chapterOf(ch), 5);
       }
     }
-    await Future.wait([s.file!.flush(), h.file.flush()]);
-    expect(await s.file!.file.length(), greaterThan(1 << 20));
-    expect(await h.file.file.length(), greaterThan(1 << 20));
+    await s.db.flush();
+    await h.db.flush();
 
-    final s2 = Shelf(JsonFile(p.join(dir.path, 'library.json'))), h2 = history();
-    await Future.wait([s2.load(), h2.load()]);
-    expect(jsonEncode(s2.toJson()), jsonEncode(s.toJson()));
+    final s2 = await shelf(), h2 = await history();
+    await s2.load();
+    await h2.load();
+    expect(jsonEncode(await s2.exportJson()), jsonEncode(await s.exportJson()));
     expect(h2.entries.length, h.entries.length);
-    expect(h2.entries.values.last.gallery.title, 'Series 299');
+    expect((await h2.entriesIn('site:299')).values.first.gallery.title, 'Series 299');
+    expect(await s2.chaptersOf('site:299'), hasLength(40));
 
     // A change after the first save still writes everything right.
-    s.add(series('new'));
-    s.categoryChanged(c);
-    await s.file!.flush();
-    final s3 = Shelf(JsonFile(p.join(dir.path, 'library.json')));
+    s2.add(series('new'));
+    s2.categoryChanged(c);
+    await s2.db.flush();
+    final s3 = await shelf();
     await s3.load();
     expect(s3.entries.length, 301);
   });
 
-  test('a big unreadable library is kept aside too', () async {
+  test('a big library.json that doesn\'t read is set aside when brought in', () async {
     final path = p.join(dir.path, 'library.json');
     await File(path).writeAsString('{"entries": [${'1,' * (1 << 20)}');
-    final s = Shelf(JsonFile(path));
+    final s = await shelf(json: path);
     await s.load();
     expect(s.entries, isEmpty);
-    expect(File(s.file!.recovered!.keptAs).lengthSync(), greaterThan(1 << 20));
+    final kept = dir.listSync().singleWhere((f) => p.basename(f.path).startsWith('library.json.damaged-'));
+    expect(File(kept.path).lengthSync(), greaterThan(1 << 20));
   });
 }

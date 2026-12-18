@@ -45,6 +45,9 @@ and the files it exports and imports (settings, rules, backups).
 ### Changed
 
 - Linux: Hon uses your desktop's interface font (Adwaita Sans on GNOME, for example) instead of whichever font fontconfig picked for Roboto; Settings › Appearance › Font still sets your own.
+- Your library and reading history are kept in `hon.db`, a database, instead of `library.json` and `history.json`: with a big library Hon opens sooner and uses less memory, a page turn saves only that chapter, and a series' chapter list is read when it's opened. Both files are brought in once and left as they were, so an older Hon still opens them; if an older Hon changes them later, those changes come in again the next time this one starts.
+- The first start after the update opens at once and says "Updating your library…" while the library and history come in; what you read meanwhile is kept.
+- New library categories get ids that can't clash with categories made elsewhere (an older Hon's `library.json`).
 
 ### Fixed
 
@@ -54,6 +57,8 @@ and the files it exports and imports (settings, rules, backups).
 
 - `Extension` takes its code as `load`, called when its engine first starts; `Extensions.load` builds each source from its saved manifest and checks the files with one listing.
 - The Linux runner passes the desktop font's family (`--hon-ui-font=`), and the theme asks for it alone, with no fallback families. `--dart-define=HON_STARTUP=true` logs startup to the first frame.
+- `Db` (`lib/core/db.dart`): SQLite 3.55.0, built from the amalgamation in `third_party/sqlite` through the `sqlite3` package's build hook, on its own isolate. Writes are batched in one transaction, fail and retry like `JsonFile`, and a damaged file is set aside for the daily `.bak`. History keeps a progress index in memory and reads galleries when they're shown.
+- The library's chapter lists live in hon.db (`chapters`); each title's unread count, chapter count and languages are worked out on the database's isolate and kept (`summary`), marked stale in the same transaction as a reading or chapter list that changes them. `RawJson` is gone.
 
 ## [1.4.1] - 2026-12-17
 

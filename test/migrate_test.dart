@@ -71,7 +71,7 @@ void main() {
       migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
       final e = app.history.entries['b:t#c1.0']!;
       expect((e.page, e.marked), (3, false));
-      expect(app.history.finished(e.gallery), isTrue);
+      expect(app.history.finishedKey(e.key, 10), isTrue);
     });
 
     test('progress read later on the new source wins; settings the new one has stay', () async {

@@ -1646,7 +1646,7 @@ void main() {
       await settle(t);
       expect(find.textContaining('selected'), findsNothing);
       expect(app.history.entries.values.map((e) => e.marked), [true, true]);
-      expect(app.history.sorted, isEmpty, reason: 'History lists readings, not marks');
+      expect(app.history.latest, isEmpty, reason: 'History lists readings, not marks');
       expect(readLabel('Continue: Chapter 3'), findsOneWidget, reason: 'the first chapter not read');
 
       // A chapter being read is picked up again, even before marked ones.

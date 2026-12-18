@@ -116,7 +116,7 @@ Future<void> continueSeries(BuildContext context, Gallery series) {
 
 /// The reader for the chapter where the series was left off.
 Future<Widget> seriesReader(Gallery series) async {
-  var s = series;
+  var s = await app.shelf.withStoredChapters(series);
   final src = app.sources[s.source];
   if (s.chapters.isEmpty && app.chapters.savedSeries(s.key) == null && src != null) {
     s = await app.series.get(src, s);
@@ -133,6 +133,12 @@ typedef ChapterLink = ({String label, Future<void> Function(BuildContext) open})
 Future<ChapterLink?> nextChapter(Gallery chapter) async {
   final saved = app.chapters.savedSeries(chapter.key);
   Gallery? series = app.series.known(chapter.seriesKey) ?? saved?.gallery;
+  if (series == null || series.chapters.isEmpty) {
+    if (app.shelf[chapter.seriesKey] case final e?) {
+      final stored = await app.shelf.withStoredChapters(e.gallery);
+      if (stored.chapters.isNotEmpty) series = stored;
+    }
+  }
   final src = app.sources[chapter.source];
   if (chapter.chapter.isNotEmpty && src != null && (series == null || series.chapters.isEmpty)) {
     try {

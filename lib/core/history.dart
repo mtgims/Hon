@@ -1,14 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import 'change.dart';
+import 'db.dart';
+import 'hon_db.dart';
 import 'models.dart';
 import 'settings.dart';
 import 'store.dart';
 import 'telemetry.dart';
 
+/// A reading with its gallery: what the reader records and the History screen shows.
 class HistoryEntry {
   final Gallery gallery;
   int page;
@@ -26,24 +31,43 @@ class HistoryEntry {
 
   /// Read, not only marked, and on History's list: what "last read" goes by.
   bool get shown => !marked && !hidden;
+}
 
-  // Its JSON as last saved, with the series' details or without (see [History._encoded]).
-  String? _full, _slim;
+/// What History keeps in memory of a reading: where, when and how far, without the gallery's
+/// details, which stay in the database.
+class Progress {
+  final String seriesKey, chapter;
+  int page;
+
+  /// The chapter's page count when it was read; 0 when unknown.
+  final int pages;
+  final double? number;
+  DateTime at;
+  bool marked, hidden, read;
+  Progress(this.seriesKey, this.chapter, this.page, this.at, {this.pages = 0, this.number, this.marked = false, this.hidden = false, this.read = false});
+
+  factory Progress.of(HistoryEntry e) => Progress(e.gallery.seriesKey, e.gallery.chapter, e.page, e.at,
+      pages: e.gallery.pages, number: e.gallery.chapterNumber, marked: e.marked, hidden: e.hidden, read: e.read);
+
+  Progress copy() => Progress(seriesKey, chapter, page, at, pages: pages, number: number, marked: marked, hidden: hidden, read: read);
+
+  String get key => chapter.isEmpty ? seriesKey : '$seriesKey#$chapter';
+  bool get shown => !marked && !hidden;
 }
 
 /// A series' reading: its chapters History has, by chapter id, and the one read last.
 class _Reading {
-  final chapters = <String, HistoryEntry>{};
-  HistoryEntry? last;
+  final chapters = <String, Progress>{};
+  Progress? last;
 
-  void add(HistoryEntry e) {
-    chapters[e.gallery.chapter] = e;
+  void add(Progress e) {
+    chapters[e.chapter] = e;
     if (e.shown && (last == null || e.at.isAfter(last!.at))) last = e;
   }
 
   /// [old] became [e]. False when that can't be told without counting again.
-  bool replace(HistoryEntry old, HistoryEntry e) {
-    chapters[e.gallery.chapter] = e;
+  bool replace(Progress old, Progress e) {
+    chapters[e.chapter] = e;
     if (e.shown && (last == null || !e.at.isBefore(last!.at))) {
       last = e;
       return true;
@@ -60,18 +84,127 @@ class _Reading {
   }
 }
 
+
+const _upsertRow = '''
+INSERT INTO history (series, chapter, page, at, pages, title, number, posted, gallery, marked, hidden, read)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (series, chapter) DO UPDATE SET page = excluded.page, at = excluded.at, pages = excluded.pages,
+  title = excluded.title, number = excluded.number, posted = excluded.posted, gallery = excluded.gallery,
+  marked = excluded.marked, hidden = excluded.hidden, read = excluded.read''';
+
+// Brought in from a history.json an older Hon wrote after this one moved it: what was read later wins.
+const _mergeRow = '$_upsertRow WHERE excluded.at > history.at';
+
+const _progressRow = 'UPDATE history SET page = ?, at = ?, marked = ?, hidden = ?, read = ? WHERE series = ? AND chapter = ?';
+const _deleteRow = 'DELETE FROM history WHERE series = ? AND chapter = ?';
+const _upsertSeries = 'INSERT INTO series (key, details) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET details = excluded.details';
+const _keepSeries = 'INSERT INTO series (key, details) VALUES (?, ?) ON CONFLICT (key) DO NOTHING';
+
+/// What was read, kept in hon.db; in memory only each reading's [Progress].
+///
 /// Its parts are series keys: a series' part moves when anything read in it does.
 class History extends ChangeNotifier with Store {
-  final JsonFile file;
+  final Db db;
   final Settings settings;
-  History(this.file, this.settings);
-  Map<String, HistoryEntry> entries = {};
+
+  /// history.json beside it: brought in the first time, and again when an older Hon wrote it
+  /// since. It's never written.
+  final String? json;
+  History(this.db, this.settings, {this.json}) {
+    db.addWriter(_delta);
+  }
+
+  /// In memory: for tests and runs that keep nothing.
+  factory History.memory(Settings settings, {String? json}) => History(Db.memory(honSchema), settings, json: json);
+
+  Map<String, Progress> entries = {};
 
   Future<void> load() async {
-    final read = await file.readAs(_parseWithSeries);
-    entries = read?.$1 ?? {};
-    _bySeries = read?.$2;
     _edited.clear();
+    try {
+      await _import();
+    } on StateError {
+      // Read below, which says what's wrong.
+    }
+    await reload();
+  }
+
+  /// Whether history.json is to be brought in first ([bringIn]).
+  Future<bool> toBringIn() async {
+    final (mark, had) = await _mark();
+    return mark != null && mark != had;
+  }
+
+  Future<void> bringIn() => _import();
+
+  /// Reads the index from hon.db. Readings made meanwhile and not yet written stay.
+  Future<void> reload() async {
+    final pending = {for (final k in _dirty.keys) k: entries[k]};
+    try {
+      final (entries, series) = await _readIndex();
+      for (final MapEntry(:key, :value) in pending.entries) {
+        if (value == null) {
+          entries.remove(key);
+        } else {
+          entries[key] = value;
+        }
+      }
+      this.entries = entries;
+      _bySeries = pending.isEmpty ? series : _summary(entries);
+    } on StateError {
+      // hon.db couldn't be opened: Hon starts without it, says so ([Db.unreadable]) and writes
+      // nothing there.
+      entries = {};
+      _bySeries = null;
+    }
+    changedAll();
+  }
+
+  Future<(String?, String?)> _mark() async {
+    final path = json;
+    if (path == null || db.unreadable != null) return (null, null);
+    final f = File(path);
+    if (!await f.exists()) return (null, null);
+    final stat = await f.stat();
+    try {
+      return ('${stat.modified.microsecondsSinceEpoch}:${stat.size}', await db.read(readMeta, 'history.json'));
+    } on Object {
+      return (null, null);
+    }
+  }
+
+  Future<(Map<String, Progress>, Map<String, _Reading>)> _readIndex() async {
+    try {
+      return await Telemetry.span('history.index', () => db.read(_index, null));
+    } on DbDamaged {
+      await db.recover();
+      await _import(again: true);
+      return await db.read(_index, null);
+    }
+  }
+
+  /// history.json, the first time or when an older Hon wrote it since it was last brought in
+  /// (its time and size differ). [again]: the database was replaced by an older copy or started
+  /// empty, so it's brought in whatever was noted.
+  Future<void> _import({bool again = false}) async {
+    final (mark, had) = await _mark();
+    if (mark == null || (had == mark && !again)) return;
+    final path = json!;
+    final ops = await Telemetry.span('history.import', () => JsonFile(path, persist: false).readAs((j) => _importOps(j, merge: had != null)));
+    if (ops == null) return;
+    await db.writeNow([...ops, (staleAll, const []), ('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['history.json', mark])]);
+  }
+
+  static List<Op> _importOps(Object? j, {required bool merge}) {
+    final ops = <Op>[];
+    final carried = <String>{};
+    for (final e in _parse(j).values) {
+      final g = e.gallery;
+      if (g.chapter.isNotEmpty && carried.add(g.seriesKey)) ops.add((merge ? _keepSeries : _upsertSeries, [g.seriesKey, _details(g)]));
+      final (sql, args) = _row(e);
+      ops.add((merge ? _mergeRow : sql, args));
+    }
+    return ops;
   }
 
   /// Whether anything of the series was read: most of a big library wasn't, and its unread
@@ -96,24 +229,19 @@ class History extends ChangeNotifier with Store {
   // marking a long series read changes every chapter.
   final _edited = <String>{};
 
-  static Map<String, _Reading> _summary(Map<String, HistoryEntry> entries) {
+  static Map<String, _Reading> _summary(Map<String, Progress> entries) {
     final m = <String, _Reading>{};
     for (final e in entries.values) {
-      (m[e.gallery.seriesKey] ??= _Reading()).add(e);
+      (m[e.seriesKey] ??= _Reading()).add(e);
     }
     return m;
   }
 
-  // The summary is made where the file is read: for a long history it takes tens of ms.
-  static (Map<String, HistoryEntry>, Map<String, _Reading>) _parseWithSeries(Object? j) {
-    final entries = _parse(j);
-    return (entries, _summary(entries));
-  }
-
+  /// history.json as Hon wrote it before hon.db: chapters carry no series details, which one
+  /// entry of the series carries.
   static Map<String, HistoryEntry> _parse(Object? j) {
     final entries = <String, HistoryEntry>{};
     if (j is! List) throw const FormatException('Not a list');
-    // Chapters are saved without their series' details, which one entry of the series carries.
     final series = <String, Gallery>{};
     for (final e in j) {
       final g = e['gallery'] as Map;
@@ -128,6 +256,9 @@ class History extends ChangeNotifier with Store {
     }
     return entries;
   }
+
+  @visibleForTesting
+  static Map<String, HistoryEntry> parseJson(Object? j) => _parse(j);
 
   static Gallery _chapterOf(Gallery s, Map<String, dynamic> m) => Gallery(
         source: s.source,
@@ -149,84 +280,87 @@ class History extends ChangeNotifier with Store {
         chapterNumber: (m['chapterNumber'] as num?)?.toDouble(),
       );
 
+  /// A series' details as `series` keeps them: the gallery without what's the chapter's own.
+  static String _details(Gallery g) {
+    final j = g.toJson()
+      ..remove('chapter')
+      ..remove('chapterTitle')
+      ..remove('chapterNumber')
+      ..remove('pages')
+      ..remove('posted');
+    return jsonEncode(j);
+  }
+
+  static Op _row(HistoryEntry e) {
+    final g = e.gallery;
+    return (_upsertRow, [
+      g.seriesKey, g.chapter, e.page, e.at.microsecondsSinceEpoch, g.pages, g.chapterTitle, g.chapterNumber, g.posted?.toIso8601String(),
+      g.chapter.isEmpty ? encodedGallery(g) : null, e.marked ? 1 : 0, e.hidden ? 1 : 0, e.read ? 1 : 0,
+    ]);
+  }
+
+  // ---------------------------------------------------------------- writing
+
+  // Readings made in this run and not written yet, with their galleries.
+  final _fresh = <String, HistoryEntry>{};
+  // Readings whose progress changed, or that went (null).
+  final _dirty = <String, (String, String)>{};
+  bool _cleared = false;
+  // The details last written per series in this run, so page turns don't write them again.
+  final _detailsWritten = <String, String>{};
+
+  List<Op> _delta() {
+    final ops = <Op>[];
+    if (_cleared) {
+      ops
+        ..add(('DELETE FROM history', const []))
+        ..add(('DELETE FROM series', const []))
+        ..add((staleAll, const []));
+      _detailsWritten.clear();
+      _cleared = false;
+    }
+    for (final MapEntry(key: k, value: (series, chapter)) in _dirty.entries) {
+      final p = entries[k];
+      if (p == null) {
+        ops.add((_deleteRow, [series, chapter]));
+      } else if (_fresh[k] case final e?) {
+        final g = e.gallery;
+        if (g.chapter.isNotEmpty) {
+          final d = _details(g);
+          if (_detailsWritten[g.seriesKey] != d) {
+            ops.add((_upsertSeries, [g.seriesKey, d]));
+            _detailsWritten[g.seriesKey] = d;
+          }
+        }
+        e
+          ..page = p.page
+          ..at = p.at
+          ..marked = p.marked
+          ..hidden = p.hidden
+          ..read = p.read;
+        ops.add(_row(e));
+      } else {
+        ops.add((_progressRow, [p.page, p.at.microsecondsSinceEpoch, p.marked ? 1 : 0, p.hidden ? 1 : 0, p.read ? 1 : 0, series, chapter]));
+      }
+    }
+    for (final series in {for (final (series, _) in _dirty.values) series}) {
+      ops.add((staleSeries, [series]));
+    }
+    _dirty.clear();
+    _fresh.clear();
+    return ops;
+  }
+
   // Series changed since they were last told, told together once the change is done.
   final _touched = <String>{};
 
-  void _touch(HistoryEntry? e) {
-    if (e == null) return;
-    _touched.add(e.gallery.seriesKey);
-    e
-      .._full = null
-      .._slim = null;
-  }
-
-  // Each entry's JSON is kept between saves (on the entry): a big history is tens of thousands
-  // of entries, saved after every page turn.
-
-  static String _entryJson(HistoryEntry e, String gallery) =>
-      '{"gallery":$gallery,"page":${e.page},"at":"${e.at.toIso8601String()}"${e.marked ? ',"marked":true' : ''}${e.hidden ? ',"hidden":true' : ''}${e.read ? ',"read":true' : ''}}';
-
-  /// The first save would encode every entry, so that's done beforehand: from the file on
-  /// another isolate, then given to the entries that didn't change since.
-  Future<void> warmSave() {
-    final w = _warm();
-    file.waitFor = w.catchError((Object _) {});
-    return w;
-  }
-
-  Future<void> _warm() async {
-    final then = versionsNow();
-    final encoded = await file.readAs(_encodeAll);
-    Telemetry.log('mark', {'name': 'warmHistory.arrived', 'n': encoded?.length});
-    if (encoded == null) return;
-    await inSlices(encoded, (x) {
-      final (key, full, json) = x;
-      final e = entries[key];
-      if (e == null || versionOf(e.gallery.seriesKey) != then(e.gallery.seriesKey)) return;
-      if (full) {
-        e._full ??= json;
-      } else {
-        e._slim ??= json;
-      }
-    });
-  }
-
-  static List<(String, bool, String)> _encodeAll(Object? j) {
-    final carried = <String>{};
-    return [
-      for (final e in _parse(j).values)
-        (e.gallery.key, e.gallery.chapter.isEmpty || !carried.contains(e.gallery.seriesKey), _json(e, carried)),
-    ];
-  }
-
-  RawJson _encoded() {
-    final carried = <String>{};
-    final parts = <String>['['];
-    for (final e in entries.values) {
-      if (parts.length > 1) parts.add(',');
-      parts.add(_json(e, carried));
-    }
-    return RawJson.parts(parts..add(']'));
-  }
-
-  /// The first entry of each series carries its details; [carried] lists those seen.
-  static String _json(HistoryEntry e, Set<String> carried) {
-    final g = e.gallery;
-    return g.chapter.isEmpty || carried.add(g.seriesKey)
-          ? e._full ??= _entryJson(e, encodedGallery(g))
-          : e._slim ??= _entryJson(e, jsonEncode({
-              'source': g.source,
-              'id': g.id,
-              'chapter': g.chapter,
-              'chapterTitle': g.chapterTitle,
-              if (g.chapterNumber != null) 'chapterNumber': g.chapterNumber,
-              if (g.pages > 0) 'pages': g.pages,
-              if (g.posted != null) 'posted': g.posted!.toIso8601String(),
-            }));
+  void _dirtied(Progress p) {
+    _touched.add(p.seriesKey);
+    _dirty[p.key] = (p.seriesKey, p.chapter);
   }
 
   void _save() {
-    file.schedule(_encoded);
+    db.schedule();
     _tell();
   }
 
@@ -236,8 +370,8 @@ class History extends ChangeNotifier with Store {
     changed(parts, quiet: quiet);
   }
 
-  // A big history is megabytes, rewritten whole: not once per page turned.
-  static const _whileReading = Duration(seconds: 20);
+  // Written a few seconds after the last page turn, or when the reader closes or the app leaves.
+  static const _whileReading = Duration(seconds: 5);
 
   /// [quiet] is for page turns: saved, but listeners only hear at [settle], so turning a page
   /// doesn't rebuild everything showing progress.
@@ -245,12 +379,13 @@ class History extends ChangeNotifier with Store {
     if (!settings.b('priv.history')) return;
     final old = entries[g.key];
     final e = HistoryEntry(g, page, DateTime.now());
-    e.read = old != null && _finished(old, g.pages) && !_atEnd(e, g.pages);
-    _put(e);
+    final p = Progress.of(e);
+    p.read = e.read = old != null && _finished(old, g.pages) && !_atEnd(p, g.pages);
+    _putFresh(e, p);
     final known = old != null;
     if (quiet && known) {
       _quiet = true;
-      file.schedule(_encoded, after: _whileReading);
+      db.schedule(after: _whileReading);
       _tell(quiet: true);
     } else {
       _save();
@@ -259,25 +394,32 @@ class History extends ChangeNotifier with Store {
 
   bool _quiet = false;
 
-  void _put(HistoryEntry e) {
-    final old = entries[e.gallery.key];
-    _touch(entries[e.gallery.key] = e);
-    final r = _bySeries?[e.gallery.seriesKey];
+  void _putFresh(HistoryEntry e, Progress p) {
+    _fresh[p.key] = e;
+    _put(p);
+  }
+
+  void _put(Progress e) {
+    final old = entries[e.key];
+    entries[e.key] = e;
+    _dirtied(e);
+    final r = _bySeries?[e.seriesKey];
     if (old == null) {
-      if (_bySeries case final m?) (m[e.gallery.seriesKey] ??= _Reading()).add(e);
+      if (_bySeries case final m?) (m[e.seriesKey] ??= _Reading()).add(e);
     } else if (r != null && !r.replace(old, e)) {
       r.recount();
     }
   }
 
-  HistoryEntry? _remove(String key) {
+  Progress? _remove(String key) {
     final e = entries.remove(key);
     if (e == null) return null;
-    _touch(e);
-    if (_bySeries?[e.gallery.seriesKey] case final r?) {
-      r.chapters.remove(e.gallery.chapter);
+    _fresh.remove(key);
+    _dirtied(e);
+    if (_bySeries?[e.seriesKey] case final r?) {
+      r.chapters.remove(e.chapter);
       if (r.chapters.isEmpty) {
-        _bySeries!.remove(e.gallery.seriesKey);
+        _bySeries!.remove(e.seriesKey);
       } else if (identical(r.last, e)) {
         r.recount();
       }
@@ -286,9 +428,10 @@ class History extends ChangeNotifier with Store {
   }
 
   /// For changes made to an entry where it is.
-  void _changed(HistoryEntry? e) {
-    _touch(e);
-    if (e != null && _bySeries != null) _edited.add(e.gallery.seriesKey);
+  void _changed(Progress? e) {
+    if (e == null) return;
+    _dirtied(e);
+    if (_bySeries != null) _edited.add(e.seriesKey);
   }
 
   /// Read to the last page once, or marked read.
@@ -307,11 +450,14 @@ class History extends ChangeNotifier with Store {
     return r == null ? null : (chapter, pages) => _finished(r.chapters[chapter], pages);
   }
 
-  static bool _finished(HistoryEntry? h, int pages) => h != null && (h.read || _atEnd(h, pages));
+  static bool _finished(Progress? h, int pages) => h != null && (h.read || _atEnd(h, pages));
 
-  static bool _atEnd(HistoryEntry? h, int pages) {
+  /// Whether [h] says its chapter of [pages] pages was read: for code that has the rows itself.
+  static bool isFinished(Progress? h, int pages) => _finished(h, pages);
+
+  static bool _atEnd(Progress? h, int pages) {
     if (h == null) return false;
-    final n = h.gallery.pages > 0 ? h.gallery.pages : pages;
+    final n = h.pages > 0 ? h.pages : pages;
     return h.marked || (n > 0 && h.page >= n - 1);
   }
 
@@ -329,10 +475,11 @@ class History extends ChangeNotifier with Store {
     for (final g in galleries) {
       final e = entries[g.key];
       if (e == null) {
-        _put(HistoryEntry(g, g.pages > 0 ? g.pages - 1 : 0, now, marked: true));
+        final n = HistoryEntry(g, g.pages > 0 ? g.pages - 1 : 0, now, marked: true);
+        _putFresh(n, Progress.of(n));
         continue;
       }
-      final pages = e.gallery.pages > 0 ? e.gallery.pages : g.pages;
+      final pages = e.pages > 0 ? e.pages : g.pages;
       if (pages > 0) {
         e
           ..page = pages - 1
@@ -354,39 +501,32 @@ class History extends ChangeNotifier with Store {
     if (changed) _save();
   }
 
-  /// Sets [moved] unless what's there was read later. Returns each key's entry before, for [putBack].
-  Map<String, HistoryEntry?> put(Iterable<HistoryEntry> moved) {
-    final before = <String, HistoryEntry?>{};
+  /// Sets [moved] unless what's there was read later. Returns each key's progress before, for
+  /// [putBack].
+  Map<String, Progress?> put(Iterable<HistoryEntry> moved) {
+    final before = <String, Progress?>{};
     for (final e in moved) {
       final had = entries[e.gallery.key];
       if (had != null && had.at.isAfter(e.at)) continue;
-      before[e.gallery.key] = had;
-      _put(e);
+      before[e.gallery.key] = had?.copy();
+      _putFresh(e, Progress.of(e));
     }
     if (before.isNotEmpty) _save();
     return before;
   }
 
-  void putBack(Map<String, HistoryEntry?> before) {
+  /// What [put] changed goes back. A reading that was there gets its progress back; its row
+  /// keeps the gallery [put] gave it, which is of the same chapter.
+  void putBack(Map<String, Progress?> before) {
     for (final MapEntry(:key, :value) in before.entries) {
       if (value == null) {
         _remove(key);
       } else {
+        _fresh.remove(key);
         _put(value);
       }
     }
     if (before.isNotEmpty) _save();
-  }
-
-  HistoryEntry? remove(String key) {
-    final e = _remove(key);
-    _save();
-    return e;
-  }
-
-  void restore(HistoryEntry e) {
-    _put(e);
-    _save();
   }
 
   void clear() {
@@ -394,29 +534,54 @@ class History extends ChangeNotifier with Store {
     _bySeries = null;
     _edited.clear();
     _touched.clear();
-    file.schedule(_encoded);
+    _fresh.clear();
+    _dirty.clear();
+    _cleared = true;
+    db.schedule();
     changedAll();
   }
 
-  /// Newest first, without hand marks.
-  List<HistoryEntry> get sorted => entries.values.where((e) => !e.marked && !e.hidden).toList()..sort((a, b) => b.at.compareTo(a.at));
-
   /// One per series (or gallery), newest first: the chapter read last. Kept until the history
   /// changes; only those are sorted, not every chapter ever read.
-  List<HistoryEntry> get latest {
+  List<Progress> get latest {
     if (_latest case (final at, final l) when at == generation) return l;
-    final l = List<HistoryEntry>.unmodifiable([for (final r in _series.values) ?r.last]..sort((a, b) => b.at.compareTo(a.at)));
+    final l = List<Progress>.unmodifiable([for (final r in _series.values) ?r.last]..sort((a, b) => b.at.compareTo(a.at)));
     _latest = (generation, l);
     return l;
   }
 
-  (int, List<HistoryEntry>)? _latest;
+  (int, List<Progress>)? _latest;
+
+  /// [latest] with their galleries, from the database.
+  Future<List<HistoryEntry>> latestEntries() async {
+    final l = latest;
+    if (l.isEmpty) return const [];
+    // What's still to be written is written first, so every row is there.
+    await db.flush().then((_) {}, onError: (Object _) {});
+    final rows = await db.read(_galleries, [for (final p in l) (p.seriesKey, p.chapter)]);
+    return [
+      for (final p in l)
+        if (rows[p.key] case final g?) HistoryEntry(g, p.page, p.at, marked: p.marked, hidden: p.hidden, read: p.read),
+    ];
+  }
+
+  /// Every reading of the series with its gallery, by key, from the database.
+  Future<Map<String, HistoryEntry>> entriesIn(String seriesKey) async {
+    final mine = [...?_series[seriesKey]?.chapters.values];
+    if (mine.isEmpty) return const {};
+    await db.flush().then((_) {}, onError: (Object _) {});
+    final rows = await db.read(_galleries, [for (final p in mine) (p.seriesKey, p.chapter)]);
+    return {
+      for (final p in mine)
+        if (rows[p.key] case final g?) p.key: HistoryEntry(g, p.page, p.at, marked: p.marked, hidden: p.hidden, read: p.read),
+    };
+  }
 
   /// Takes a series (or gallery) off the list, keeping what was read. Returns what to [unhide].
   List<String> hide(String seriesKey) {
     final keys = [
-      for (final e in entries.values)
-        if (e.gallery.seriesKey == seriesKey && !e.hidden && !e.marked) e.gallery.key
+      for (final e in _series[seriesKey]?.chapters.values ?? const <Progress>[])
+        if (!e.hidden && !e.marked) e.key
     ];
     for (final k in keys) {
       _changed(entries[k]!..hidden = true);
@@ -431,4 +596,53 @@ class History extends ChangeNotifier with Store {
     }
     _save();
   }
+}
+
+// ---------------------------------------------------------------- run where the database is
+
+/// Every reading's progress, by column.
+/// The progress index, made on the database's isolate: sending it costs the UI thread nothing,
+/// building it would.
+(Map<String, Progress>, Map<String, _Reading>) _index(Database db, Object? _) {
+  final entries = <String, Progress>{}, seen = <String, String>{};
+  for (final r in db.select('SELECT series, chapter, page, pages, number, at, marked, hidden, read FROM history')) {
+    final s = r.columnAt(0) as String, f = r.columnAt(6) as int;
+    final e = Progress(seen.putIfAbsent(s, () => s), r.columnAt(1) as String, r.columnAt(2) as int,
+        DateTime.fromMicrosecondsSinceEpoch(r.columnAt(5) as int),
+        pages: r.columnAt(3) as int, number: (r.columnAt(4) as num?)?.toDouble(),
+        marked: f != 0, hidden: r.columnAt(7) as int != 0, read: r.columnAt(8) as int != 0);
+    entries[e.key] = e;
+  }
+  return (entries, History._summary(entries));
+}
+
+/// The galleries of [keys] (series, chapter), by their history key.
+Map<String, Gallery> _galleries(Database db, List<(String, String)> keys) {
+  final out = <String, Gallery>{};
+  final details = <String, Gallery?>{};
+  final row = db.prepare('SELECT pages, title, number, posted, gallery FROM history WHERE series = ? AND chapter = ?');
+  final ser = db.prepare('SELECT details FROM series WHERE key = ?');
+  try {
+    for (final (series, chapter) in keys) {
+      final r = row.select([series, chapter]);
+      if (r.isEmpty) continue;
+      final x = r.first;
+      final key = chapter.isEmpty ? series : '$series#$chapter';
+      if (chapter.isEmpty) {
+        final j = x['gallery'] as String?;
+        if (j != null) out[key] = Gallery.fromJson((jsonDecode(j) as Map).cast<String, dynamic>());
+        continue;
+      }
+      final s = details.putIfAbsent(series, () {
+        final d = ser.select([series]);
+        return d.isEmpty ? null : Gallery.fromJson((jsonDecode(d.first.columnAt(0) as String) as Map).cast<String, dynamic>());
+      });
+      if (s == null) continue;
+      out[key] = History._chapterOf(s, {'pages': x['pages'], 'posted': x['posted'], 'chapter': chapter, 'chapterTitle': x['title'], 'chapterNumber': x['number']});
+    }
+  } finally {
+    row.close();
+    ser.close();
+  }
+  return out;
 }

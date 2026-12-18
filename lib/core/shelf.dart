@@ -1,14 +1,19 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import '../sources/source.dart';
 import 'chapter_filter.dart';
 import 'change.dart';
+import 'db.dart';
+import 'hon_db.dart';
 import 'library.dart';
 import 'models.dart';
-import 'store.dart';
+import 'telemetry.dart';
 import 'work.dart';
 import 'l10n.dart';
 
@@ -134,13 +139,22 @@ class LibraryTitle {
   List<String> get categories => entry?.categories ?? const [];
 }
 
-/// The user's own list of titles (`library.json`), separate from site accounts and downloads.
-/// Its parts are category ids (their own settings), [categorySettings] and [checkProgress].
+/// The user's own list of titles, separate from site accounts and downloads, kept in hon.db.
+/// Titles are in memory without their chapter lists: [chaptersOf] reads one. Its parts are
+/// category ids (their own settings), [categorySettings] and [checkProgress].
 class Shelf extends ChangeNotifier with Store {
   static const version = 1;
 
-  final JsonFile? file;
-  Shelf([this.file]);
+  final Db db;
+
+  /// library.json from before hon.db: brought in the first time, and again when an older Hon
+  /// has written it since. Never written.
+  final String? json;
+
+  Shelf({Db? db, this.json}) : db = db ?? Db.memory(honSchema) {
+    this.db.addWriter(_delta);
+    _base = _head();
+  }
 
   List<ShelfCategory> categories = [];
   Map<String, ShelfEntry> entries = {};
@@ -153,6 +167,7 @@ class Shelf extends ChangeNotifier with Store {
   ShelfCategory saved = ShelfCategory(savedId, 'Saved');
   static const savedId = 'saved';
 
+  /// Newest first.
   List<ShelfUpdate> updates = [];
   static const maxUpdates = 2000;
 
@@ -192,86 +207,185 @@ class Shelf extends ChangeNotifier with Store {
   }
   Stop? _check;
 
-  Future<void> load() async {
-    if (await file?.readAs(_parse) case (final j, final e)) {
-      _read(j, e);
-      for (final x in e) {
-        _fromFile[x.gallery] = true;
-      }
+  /// Whether library.json is to be brought in first ([bringIn]).
+  Future<bool> toBringIn() async {
+    final (mark, had) = await _mark();
+    return mark != null && mark != had;
+  }
+
+  Future<(String?, String?)> _mark() async {
+    final path = json;
+    if (path == null || db.unreadable != null) return (null, null);
+    final f = File(path);
+    if (!await f.exists()) return (null, null);
+    final stat = await f.stat();
+    try {
+      return ('${stat.modified.microsecondsSinceEpoch}:${stat.size}', await db.read(readMeta, 'library.json'));
+    } on Object {
+      return (null, null);
     }
   }
 
-  // Galleries as the file has them: a changed title gets a new Gallery.
-  final _fromFile = Expando<bool>();
+  /// Brings library.json in when [toBringIn]: what it has joins what hon.db has (its details,
+  /// categories and chapter lists win, titles only hon.db has stay).
+  Future<void> bringIn({bool again = false}) async {
+    final (mark, had) = await _mark();
+    if (mark == null || (mark == had && !again)) return;
+    await Telemetry.span('library.import', () => db.change(_importLibrary, (json!, mark)));
+  }
 
-  // The titles are made on another isolate for a big library.
-  static (Object?, List<ShelfEntry>) _parse(Object? j) => j is Map
-      ? (j, [for (final e in j['entries'] is List ? j['entries'] as List : const []) ?ShelfEntry.fromJson(e)])
-      : throw const FormatException('Not an object');
+  Future<void> load() async {
+    await bringIn();
+    await reload();
+  }
 
-  void _read(Object? j, [List<ShelfEntry>? parsed]) {
-    if (j is! Map) return;
-    categories = [
-      for (final c in j['categories'] is List ? j['categories'] as List : const [])
-        if (ShelfCategory.fromJson(c) case final x? when x.id != allId && x.id != savedId) x,
-    ];
-    all = ShelfCategory.fromJson(j['all']) ?? ShelfCategory(allId, 'All');
-    saved = ShelfCategory.fromJson(j['saved']) ?? ShelfCategory(savedId, 'Saved');
-    updates = [for (final u in j['updates'] is List ? j['updates'] as List : const []) ?ShelfUpdate.fromJson(u)];
-    lastCheck = DateTime.tryParse('${j['lastCheck']}');
-    lastSeen = DateTime.tryParse('${j['lastSeen']}');
-    leftOut = {for (final k in j['leftOut'] is List ? j['leftOut'] as List : const []) if (k is String) k};
+  /// Reads the library from hon.db. Changes made meanwhile and not yet written stay.
+  Future<void> reload() async {
+    final pending = {for (final k in _dirty) k: entries[k]};
+    try {
+      final (j, list, ups) = await _readAll();
+      // What was changed here meanwhile goes over what hon.db has; the rest is hon.db's, which
+      // may have just come from library.json.
+      final mine = _head(), head = _replaced ? mine : mergeHead(_base, mine, j);
+      _read(head, list, ups);
+      _base = _head();
+      _headDirty = _headDirty || jsonEncode(head) != jsonEncode(j);
+      _loaded = true;
+      _replaced = false;
+    } on StateError {
+      // hon.db couldn't be opened: the library starts empty, and says so (Db.unreadable).
+      return;
+    }
+    for (final MapEntry(:key, :value) in pending.entries) {
+      if (value == null) {
+        entries.remove(key);
+      } else {
+        entries[key] = value;
+      }
+    }
+    unawaited(db.change(_tidy, null).then((_) {}, onError: (Object _) {}));
+    notifyListeners();
+  }
+
+  Future<(Map?, List<ShelfEntry>, List<ShelfUpdate>)> _readAll() async {
+    try {
+      return await Telemetry.span('library.load', () => db.read(_loadLibrary, maxUpdates));
+    } on DbDamaged {
+      await db.recover();
+      await bringIn(again: true);
+      return await db.read(_loadLibrary, maxUpdates);
+    }
+  }
+
+  void _read(Map? j, List<ShelfEntry>? list, List<ShelfUpdate>? ups) {
+    if (j != null) {
+      categories = [
+        for (final c in j['categories'] is List ? j['categories'] as List : const [])
+          if (ShelfCategory.fromJson(c) case final x? when x.id != allId && x.id != savedId) x,
+      ];
+      all = ShelfCategory.fromJson(j['all']) ?? ShelfCategory(allId, 'All');
+      saved = ShelfCategory.fromJson(j['saved']) ?? ShelfCategory(savedId, 'Saved');
+      lastCheck = DateTime.tryParse('${j['lastCheck']}');
+      lastSeen = DateTime.tryParse('${j['lastSeen']}');
+      leftOut = {for (final k in j['leftOut'] is List ? j['leftOut'] as List : const []) if (k is String) k};
+    }
+    if (ups != null) updates = ups;
+    if (list == null) return;
     final known = {for (final c in categories) c.id};
     entries = {};
-    for (final x in parsed ?? _parse(j).$2) {
+    for (final x in list) {
       x.categories.removeWhere((c) => !known.contains(c));
       entries[x.key] = x;
     }
   }
 
-  Map<String, dynamic> toJson() => {..._head(), 'entries': [for (final e in entries.values) e.toJson()]};
+  /// The whole library as an export file has it, chapter lists included.
+  Future<Map<String, dynamic>> exportJson() async {
+    await db.flush().then((_) {}, onError: (Object _) {});
+    final lists = await db.read(_allChapters, null);
+    return {
+      ..._head(),
+      if (updates.isNotEmpty) 'updates': [for (final u in updates) u.toJson()],
+      'entries': [
+        for (final e in entries.values)
+          {...e.toJson(), 'gallery': {...e.gallery.toJson(), if (lists[e.key] case final l? when l.isNotEmpty) 'chapters': [for (final c in l) c.toJson()]}},
+      ],
+    };
+  }
 
-  /// What [toJson] gives, with each title's JSON kept from the last save.
-  RawJson _encoded() {
-    final head = jsonEncode(_head());
-    final parts = ['${head.substring(0, head.length - 1)},"entries":['];
-    var first = true;
-    for (final e in entries.values) {
-      if (!first) parts.add(',');
-      first = false;
-      parts.add(_entryJson(e));
+  /// [seriesKey]'s chapters as its site last listed them; empty when the library doesn't have it
+  /// or they were never listed.
+  Future<List<Chapter>> chaptersOf(String seriesKey) async {
+    if (_chapters[seriesKey] case final l?) return l;
+    if (!entries.containsKey(seriesKey)) return const [];
+    try {
+      return await db.read(_chapterList, seriesKey);
+    } on Object {
+      return const [];
     }
-    return RawJson.parts(parts..add(']}'));
   }
 
-  /// The first save would encode every title, so that's done beforehand: the galleries on
-  /// another isolate from the file, given to those still as the file has them.
-  Future<void> warmSave() {
-    final w = _warm();
-    file?.waitFor = w.catchError((Object _) {});
-    return w;
+  /// [g] with the chapters the library keeps for it, when it came without (a library card).
+  Future<Gallery> withStoredChapters(Gallery g) async {
+    if (!g.isSeries || g.chapter.isNotEmpty || g.chapters.isNotEmpty) return g;
+    final l = await chaptersOf(g.seriesKey);
+    if (l.isEmpty) return g;
+    return Gallery.fromJson(g.toJson())..chapters = l;
   }
 
-  Future<void> _warm() async {
-    final encoded = await file?.readAs(_encodeGalleries) ?? const [];
-    await inSlices(encoded, (x) {
-      final g = entries[x.$1]?.gallery;
-      if (g != null && _fromFile[g] == true) keepEncodedGallery(g, x.$2);
-    });
-    await inSlices(entries.values.toList(), _entryJson);
-  }
+  /// How often a title's chapter list changed this run, by series: a summary of it is good while
+  /// this stays the same.
+  int chaptersVersion(String seriesKey) => _chaptersVersion[seriesKey] ?? 0;
+  final _chaptersVersion = <String, int>{};
 
-  static List<(String, String)> _encodeGalleries(Object? j) => [for (final e in _parse(j).$2) (e.key, encodedGallery(e.gallery))];
+  void _chaptersChanged(String key) => _chaptersVersion[key] = chaptersVersion(key) + 1;
 
-  // Kept between saves while the entry's gallery, categories and check time stay the same.
-  final _json = Expando<(Gallery, String, String)>();
+  // What's still to be written.
+  final _dirty = <String>{};
+  final _chapters = <String, List<Chapter>>{};
+  final _newUpdates = <ShelfUpdate>[];
+  var _headDirty = false, _wipe = false;
+  // The header as hon.db had it when last read, and whether it was: until then this run's
+  // header is only what changed, and writing it whole would drop what hon.db has.
+  late Map<String, dynamic> _base;
+  var _loaded = false;
+  // An import replaced the library: this run's header is all of it.
+  var _replaced = false;
 
-  String _entryJson(ShelfEntry e) {
-    final tail = '${e.categories.isEmpty ? '' : ',"categories":${jsonEncode(e.categories)}'}${e.checked == null ? '' : ',"checked":${e.checked}'}';
-    if (_json[e] case (final g, final c, final text) when identical(g, e.gallery) && c == tail) return text;
-    final text = '{"gallery":${encodedGallery(e.gallery)},"added":"${e.added.toIso8601String()}"$tail}';
-    _json[e] = (e.gallery, tail, text);
-    return text;
+  List<Op> _delta() {
+    final ops = <Op>[];
+    if (_wipe) {
+      ops.addAll([('DELETE FROM titles', const []), ('DELETE FROM chapters', const []), ('DELETE FROM updates', const []), (staleAll, const [])]);
+      _dirty.addAll(entries.keys);
+      _newUpdates
+        ..clear()
+        ..addAll(updates.reversed);
+      _headDirty = true;
+      _wipe = false;
+    }
+    for (final k in _dirty) {
+      final e = entries[k];
+      ops.add(e == null
+          ? ('DELETE FROM titles WHERE key = ?', [k])
+          : (_upsertTitle, [k, e.added.microsecondsSinceEpoch, e.categories.isEmpty ? '' : jsonEncode(e.categories), e.checked, encodedGallery(e.gallery)]));
+    }
+    _dirty.clear();
+    for (final MapEntry(:key, :value) in _chapters.entries) {
+      ops.addAll(chapterOps(key, value));
+    }
+    _chapters.clear();
+    if (_headDirty && (_loaded || _replaced)) {
+      ops.add(('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['library', jsonEncode(_head())]));
+      _headDirty = false;
+    }
+    if (_newUpdates.isNotEmpty) {
+      for (final u in _newUpdates) {
+        ops.add(('INSERT INTO updates (series, chapter, at) VALUES (?, ?, ?)', [u.key, jsonEncode(u.chapter.toJson()), u.at.microsecondsSinceEpoch]));
+      }
+      ops.add(('DELETE FROM updates WHERE rowid NOT IN (SELECT rowid FROM updates ORDER BY rowid DESC LIMIT $maxUpdates)', const []));
+      _newUpdates.clear();
+    }
+    return ops;
   }
 
   Map<String, dynamic> _head() => {
@@ -279,15 +393,27 @@ class Shelf extends ChangeNotifier with Store {
         'all': all.toJson(),
         'saved': saved.toJson(),
         'categories': [for (final c in categories) c.toJson()],
-        if (updates.isNotEmpty) 'updates': [for (final u in updates) u.toJson()],
         if (lastCheck != null) 'lastCheck': lastCheck!.toIso8601String(),
         if (lastSeen != null) 'lastSeen': lastSeen!.toIso8601String(),
         if (leftOut.isNotEmpty) 'leftOut': leftOut.toList(),
       };
 
-  void _save() {
-    file?.schedule(_encoded);
+  /// After a change to the library's own settings or to [keys]' titles.
+  void _save([Iterable<String> keys = const []]) {
+    _dirty.addAll(keys);
+    _headDirty = true;
+    db.schedule();
     notifyListeners();
+  }
+
+  /// A new title, or one's details: its chapter list goes in as given, when it came with one.
+  void _put(String key, Gallery g, DateTime added, List<String> categories) {
+    entries[key] = ShelfEntry(_details(g), added, categories: categories);
+    if (g.chapter.isEmpty && g.chapters.isNotEmpty) {
+      _chapters[key] = [...g.chapters];
+      _chaptersChanged(key);
+    }
+    _dirty.add(key);
   }
 
   bool contains(Gallery g) => entries.containsKey(g.seriesKey);
@@ -298,11 +424,14 @@ class Shelf extends ChangeNotifier with Store {
     final e = entries[g.seriesKey];
     leftOut.remove(g.seriesKey);
     if (e != null) {
-      if (categories != null) e.categories = _known(categories);
-      if (_absorb(e, g) || categories != null) _save();
+      if (categories != null) {
+        e.categories = _known(categories);
+        _save([e.key]);
+      }
+      unawaited(_absorb(e, g));
       return;
     }
-    entries[g.seriesKey] = ShelfEntry(_summary(g), DateTime.now(), categories: _known(categories ?? const []));
+    _put(g.seriesKey, g, DateTime.now(), _known(categories ?? const []));
     _save();
   }
 
@@ -312,9 +441,10 @@ class Shelf extends ChangeNotifier with Store {
       leftOut.remove(g.seriesKey);
       final e = entries[g.seriesKey];
       if (e == null) {
-        entries[g.seriesKey] = ShelfEntry(_summary(g), now, categories: _known(categories ?? const []));
+        _put(g.seriesKey, g, now, _known(categories ?? const []));
       } else if (categories != null) {
         e.categories = {...e.categories, ..._known(categories)}.toList();
+        _dirty.add(e.key);
       }
     }
     _save();
@@ -324,26 +454,24 @@ class Shelf extends ChangeNotifier with Store {
   ShelfEntry? remove(String seriesKey, {bool filesKept = false}) {
     final e = entries.remove(seriesKey);
     if (filesKept) leftOut.add(seriesKey);
-    if (e != null || filesKept) _save();
+    if (e != null || filesKept) _save([seriesKey]);
     return e;
   }
 
   void restore(ShelfEntry e) {
     entries[e.key] = e;
     leftOut.remove(e.key);
-    _save();
+    _save([e.key]);
   }
 
   /// [to] takes [fromKey]'s place, with its categories and date added. [filesKept]: the old one's
   /// downloads stay on disk and update checks leave them out. Returns what to put back for undo.
   ({ShelfEntry? old, ShelfEntry? there, bool wasLeftOut}) replace(String fromKey, Gallery to, {bool filesKept = false}) {
     final old = entries.remove(fromKey), there = entries[to.seriesKey], wasLeftOut = leftOut.contains(fromKey);
-    if (old != null) {
-      entries[to.seriesKey] = ShelfEntry(_summary(to), old.added, categories: {...?there?.categories, ...old.categories}.toList());
-    }
+    if (old != null) _put(to.seriesKey, to, old.added, {...?there?.categories, ...old.categories}.toList());
     if (filesKept) leftOut.add(fromKey);
     leftOut.remove(to.seriesKey);
-    _save();
+    _save([fromKey, to.seriesKey]);
     return (old: old, there: there, wasLeftOut: wasLeftOut);
   }
 
@@ -355,7 +483,7 @@ class Shelf extends ChangeNotifier with Store {
     }
     if (r.old case final o?) entries[fromKey] = o;
     if (!r.wasLeftOut) leftOut.remove(fromKey);
-    _save();
+    _save([fromKey, toKey]);
   }
 
   void setCategories(Iterable<String> keys, List<String> ids) {
@@ -363,29 +491,46 @@ class Shelf extends ChangeNotifier with Store {
     for (final k in keys) {
       entries[k]?.categories = [...known];
     }
-    _save();
+    _save(keys);
   }
 
   /// Takes in what a source just said about a series in the library.
-  void refresh(Gallery g) {
-    final e = entries[g.seriesKey];
-    if (e != null && _absorb(e, g)) _save();
+  Future<void> refresh(Gallery g) async {
+    if (entries[g.seriesKey] case final e?) await _absorb(e, g);
   }
 
-  /// Whether [e] changed.
-  bool _absorb(ShelfEntry e, Gallery g) {
+  /// Takes [g]'s details and chapter list into [e], recording chapters it didn't have. Whether
+  /// anything changed.
+  Future<bool> _absorb(ShelfEntry e, Gallery g) async {
     if (g.chapter.isNotEmpty) return false;
-    final next = _summary(g, keep: e.gallery);
-    if (_same(next, e.gallery)) return false;
-    final known = {for (final c in e.gallery.chapters) c.id};
-    final fresh = known.isEmpty ? const <Chapter>[] : [for (final c in next.chapters) if (!known.contains(c.id)) c];
-    e.gallery = next;
-    if (fresh.isNotEmpty) {
+    final next = _details(g, keep: e.gallery);
+    var changed = false;
+    if (!_same(next, e.gallery)) {
+      e.gallery = next;
+      changed = true;
+      _save([e.key]);
+    }
+    if (g.chapters.isEmpty) return changed;
+    List<Chapter>? fresh;
+    try {
+      // Where the list is: what it didn't have before is told there, with the new one written.
+      fresh = await db.change(_putChapters, (e.key, [...g.chapters]));
+    } on Object {
+      _chapters[e.key] = [...g.chapters];
+      fresh = const [];
+      db.schedule();
+    }
+    if (fresh == null) return changed;
+    _chaptersChanged(e.key);
+    if (fresh.isNotEmpty && identical(entries[e.key], e)) {
       final now = DateTime.now();
-      updates.insertAll(0, [for (final c in fresh.reversed) ShelfUpdate(e.key, c, now)]);
+      final found = [for (final c in fresh.reversed) ShelfUpdate(e.key, c, now)];
+      updates.insertAll(0, found);
+      _newUpdates.addAll(found.reversed);
       if (updates.length > maxUpdates) updates.removeRange(maxUpdates, updates.length);
       onNewChapters?.call(e, fresh);
     }
+    _save();
     return true;
   }
 
@@ -435,9 +580,10 @@ class Shelf extends ChangeNotifier with Store {
         for (final e in l) {
           if (quiet.ids.contains(e.key)) e.checked = quiet.at;
         }
+        _dirty.addAll(quiet.ids);
         done += quiet.ids.length;
         _progress = (done: done, total: total);
-        file?.schedule(_encoded);
+        db.schedule();
       }
       for (final e in l) {
         if (quiet.ids.contains(e.key)) continue;
@@ -447,10 +593,11 @@ class Shelf extends ChangeNotifier with Store {
           // Removed from the library while the site answered.
           if (identical(entries[e.key], e)) {
             final before = updates.length;
-            final changed = _absorb(e, d);
+            await _absorb(e, d);
             e.checked = asked;
             // Nothing a page shows changed with the check time alone.
-            changed ? _save() : file?.schedule(_encoded);
+            _dirty.add(e.key);
+            db.schedule();
             found += updates.length - before;
           }
         } on Stopped {
@@ -542,7 +689,7 @@ class Shelf extends ChangeNotifier with Store {
       final g = i.gallery, key = g.seriesKey;
       if (!i.isSeries || !sources.containsKey(g.source) || entries.containsKey(key) || leftOut.contains(key)) continue;
       // Its info.json lists the chapters at save time, so newer ones show as new.
-      entries[key] = ShelfEntry(_summary(g), i.added);
+      _put(key, g, i.added, const []);
       any = true;
     }
     if (any) _save();
@@ -556,17 +703,12 @@ class Shelf extends ChangeNotifier with Store {
       };
 
   static bool _same(Gallery a, Gallery b) => mapEquals(_flat(a), _flat(b));
-  static Map<String, Object?> _flat(Gallery g) => {
-        ...g.toJson(),
-        'tags': g.tags.map((t) => t.key).join('\n'),
-        'chapters': [for (final c in g.chapters) '${c.id}\t${c.title}\t${c.number}\t${c.pages}\t${c.language}'].join('\n'),
-      };
+  static Map<String, Object?> _flat(Gallery g) => {...g.toJson(), 'tags': g.tags.map((t) => t.key).join('\n')};
 
-  /// The series without the chapter, and without a chapter list when the source gave none (a
-  /// gallery opened from a search card).
-  static Gallery _summary(Gallery g, {Gallery? keep}) {
-    final s = g.chapter.isEmpty ? Gallery.fromJson(g.toJson()) : g.series;
-    if (s.chapters.isEmpty && keep != null) s.chapters = keep.chapters;
+  /// The series without the chapter, and without its chapter list (in hon.db, [chaptersOf]).
+  static Gallery _details(Gallery g, {Gallery? keep}) {
+    final s = g.chapter.isEmpty ? Gallery.fromJson({...g.toJson(), 'chapters': null}) : g.series;
+    s.chapters = [];
     if (s.thumb.isEmpty && keep != null) s.thumb = keep.thumb;
     return s;
   }
@@ -580,12 +722,14 @@ class Shelf extends ChangeNotifier with Store {
       };
 
   ShelfCategory addCategory(String name) {
+    // Not the next number: categories joined by id with another list (library.json an older Hon
+    // still writes, or hon.db's while that comes in) must not take each other's.
     final used = {allId, savedId, for (final c in categories) c.id};
-    var n = categories.length + 1;
-    while (used.contains('c$n')) {
+    var n = DateTime.now().microsecondsSinceEpoch;
+    while (used.contains('c${n.toRadixString(36)}')) {
       n++;
     }
-    final c = ShelfCategory('c$n', name.trim());
+    final c = ShelfCategory('c${n.toRadixString(36)}', name.trim());
     categories.add(c);
     _save();
     return c;
@@ -607,7 +751,7 @@ class Shelf extends ChangeNotifier with Store {
   void deleteCategory(String id) {
     categories.removeWhere((c) => c.id == id);
     for (final e in entries.values) {
-      e.categories.remove(id);
+      if (e.categories.remove(id)) _dirty.add(e.key);
     }
     _save();
   }
@@ -616,7 +760,8 @@ class Shelf extends ChangeNotifier with Store {
   /// For a category's own settings (sort, filter, layout, checks, imports). Tells [categorySettings]
   /// only: nothing worked out from the titles, nor the other categories' rows, changes.
   void categoryChanged(ShelfCategory c) {
-    file?.schedule(_encoded);
+    _headDirty = true;
+    db.schedule();
     changed([c.id, _settingsPart], quiet: true);
   }
 
@@ -652,9 +797,10 @@ class Shelf extends ChangeNotifier with Store {
         leftOut.remove(g.seriesKey);
         final e = entries[g.seriesKey];
         if (e == null) {
-          entries[g.seriesKey] = ShelfEntry(_summary(g), now, categories: [if (into != allId) into]);
+          _put(g.seriesKey, g, now, [if (into != allId) into]);
         } else if (into != allId && !e.categories.contains(into)) {
           e.categories.add(into);
+          _dirty.add(e.key);
         } else {
           continue;
         }
@@ -697,7 +843,17 @@ class Shelf extends ChangeNotifier with Store {
   /// Replaces everything with an export; files on disk aren't touched.
   void import(Object? j) {
     if (j is! Map || j['entries'] is! List) throw FormatException(tr('Not a library file'));
-    _read(j);
+    final list = [for (final e in j['entries'] as List) ?ShelfEntry.fromJson(e)];
+    _read(j, null, [for (final u in j['updates'] is List ? j['updates'] as List : const []) ?ShelfUpdate.fromJson(u)]);
+    entries = {};
+    _chapters.clear();
+    final known = {for (final c in categories) c.id};
+    for (final x in list) {
+      x.categories.removeWhere((c) => !known.contains(c));
+      _put(x.key, x.gallery, x.added, x.categories);
+      entries[x.key]!.checked = x.checked;
+    }
+    _wipe = _replaced = true;
     _save();
   }
 }
@@ -733,9 +889,170 @@ int? unreadIn(LibraryTitle t, {required bool Function(String chapter, int pages)
   final g = t.gallery;
   if (!g.isSeries) return finished != null && finished('', g.pages) ? 0 : 1;
   final listed = g.chapters.isNotEmpty ? g.chapters : [for (final c in t.item?.chapters ?? const <LibraryItem>[]) c.gallery.asChapter];
+  return countUnread(listed, filter, {for (final c in t.item?.chapters ?? const <LibraryItem>[]) c.gallery.chapter}, finished);
+}
+
+/// [unreadIn] for a series' chapter list [listed], with the chapters [saved] on disk.
+int? countUnread(List<Chapter> listed, ChapterFilter filter, Set<String> saved, bool Function(String chapter, int pages)? finished) {
   if (listed.isEmpty) return null;
-  final saved = {for (final c in t.item?.chapters ?? const <LibraryItem>[]) c.gallery.chapter};
   bool read(Chapter c) => finished != null && finished(c.id, c.pages);
   return pickChapters(listed, filter, (c) => c, isRead: read, isSaved: (c) => saved.contains(c.id)).where((c) => !read(c)).length;
 }
 
+const _upsertTitle = '''
+INSERT INTO titles (key, added, categories, checked, details) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT (key) DO UPDATE SET added = excluded.added, categories = excluded.categories, checked = excluded.checked,
+  details = excluded.details''';
+
+ShelfEntry _entryFrom(Row r) => ShelfEntry(
+      Gallery.fromJson((jsonDecode(r['details'] as String) as Map).cast<String, dynamic>()),
+      DateTime.fromMicrosecondsSinceEpoch(r['added'] as int),
+      categories: switch (r['categories'] as String) { '' => null, final c => [for (final x in jsonDecode(c) as List) '$x'] },
+      checked: r['checked'] as int?,
+    );
+
+(Map?, List<ShelfEntry>, List<ShelfUpdate>) _loadLibrary(Database db, int maxUpdates) {
+  final head = readMeta(db, 'library');
+  return (
+    head == null ? null : jsonDecode(head) as Map,
+    [for (final r in db.select('SELECT key, added, categories, checked, details FROM titles ORDER BY rowid')) _entryFrom(r)],
+    [
+      for (final r in db.select('SELECT series, chapter, at FROM updates ORDER BY rowid DESC LIMIT ?', [maxUpdates]))
+        if (Chapter.fromJson(jsonDecode(r['chapter'] as String)) case final c?)
+          ShelfUpdate(r['series'] as String, c, DateTime.fromMicrosecondsSinceEpoch(r['at'] as int)),
+    ],
+  );
+}
+
+List<Chapter> _chapterList(Database db, String series) => readChapters(db, series);
+
+Map<String, List<Chapter>> _allChapters(Database db, Object? _) {
+  final out = <String, List<Chapter>>{};
+  for (final r in db.select('SELECT series, id, title, number, posted, pages, language, groups FROM chapters ORDER BY series, pos')) {
+    (out[r['series'] as String] ??= []).add(chapterFrom(r));
+  }
+  return out;
+}
+
+/// The chapters of the new list [a] the old one didn't have (none when there was no old one), or
+/// null when the list is the same.
+List<Chapter>? _putChapters(Database db, (String, List<Chapter>) a) {
+  final (series, list) = a;
+  final old = readChapters(db, series);
+  String flat(Chapter c) => jsonEncode(c.toJson());
+  if (old.length == list.length && Iterable.generate(old.length).every((i) => flat(old[i]) == flat(list[i]))) return null;
+  runOps(db, chapterOps(series, list));
+  if (old.isEmpty) return const [];
+  final known = {for (final c in old) c.id};
+  return [for (final c in list) if (!known.contains(c.id)) c];
+}
+
+/// Chapter lists and summaries of titles no longer in the library: kept until now for an undo.
+Object? _tidy(Database db, Object? _) {
+  db.execute('DELETE FROM chapters WHERE series NOT IN (SELECT key FROM titles)');
+  db.execute('DELETE FROM summary WHERE series NOT IN (SELECT key FROM titles)');
+  return null;
+}
+
+/// library.json into hon.db, joined with what's there: its titles' details, categories and
+/// chapter lists win; titles, categories and updates only hon.db has stay. A file that doesn't
+/// read is set aside, and its `.bak` brought in if that one does.
+/// [theirs] (hon.db's library header) with what [mine] changed since [base]: categories by id,
+/// left-out titles one by one, the rest field by field.
+@visibleForTesting
+Map<String, dynamic> mergeHead(Map base, Map mine, Map? theirs) {
+  if (theirs == null) return {...mine.cast<String, dynamic>()};
+  String enc(Object? x) => jsonEncode(x);
+  final out = {...theirs.cast<String, dynamic>()};
+  for (final k in const ['all', 'saved', 'lastCheck', 'lastSeen']) {
+    if (enc(mine[k]) == enc(base[k])) continue;
+    if (mine[k] == null) {
+      out.remove(k);
+    } else {
+      out[k] = mine[k];
+    }
+  }
+  Map<Object?, Map> byId(Map m) => {for (final c in m['categories'] is List ? m['categories'] as List : const []) if (c is Map) c['id']: c};
+  final was = byId(base), now = byId(mine), there = byId(theirs);
+  out['categories'] = [
+    for (final MapEntry(:key, :value) in there.entries)
+      if (!(was.containsKey(key) && !now.containsKey(key))) now.containsKey(key) && enc(now[key]) != enc(was[key]) ? now[key] : value,
+    for (final MapEntry(:key, :value) in now.entries)
+      if (!was.containsKey(key) && !there.containsKey(key)) value,
+  ];
+  Set<Object?> left(Map m) => {...?(m['leftOut'] as List?)};
+  final kept = (left(theirs)..addAll(left(mine).difference(left(base))))..removeAll(left(base).difference(left(mine)));
+  if (kept.isEmpty) {
+    out.remove('leftOut');
+  } else {
+    out['leftOut'] = kept.toList();
+  }
+  return out;
+}
+
+Object? _importLibrary(Database db, (String, String) a) {
+  final (path, mark) = a;
+  Map? j;
+  for (final f in [File(path), File('$path.bak')]) {
+    if (!f.existsSync()) continue;
+    try {
+      final x = jsonDecode(f.readAsStringSync());
+      if (x is Map) {
+        j = x;
+        break;
+      }
+      throw const FormatException('Not an object');
+    } on FormatException {
+      if (f.path == path) {
+        final t = DateTime.now();
+        f.renameSync('$path.damaged-${t.year}${'${t.month}'.padLeft(2, '0')}${'${t.day}'.padLeft(2, '0')}-${t.microsecondsSinceEpoch}');
+      }
+    }
+  }
+  if (j != null) {
+    final had = readMeta(db, 'library');
+    final head = had == null ? <String, dynamic>{} : (jsonDecode(had) as Map).cast<String, dynamic>();
+    final cats = {
+      for (final c in head['categories'] is List ? head['categories'] as List : const []) if (c is Map) c['id']: c,
+      for (final c in j['categories'] is List ? j['categories'] as List : const []) if (c is Map) c['id']: c,
+    };
+    DateTime? later(Object? a, Object? b) {
+      final x = DateTime.tryParse('$a'), y = DateTime.tryParse('$b');
+      return x == null ? y : y == null || x.isAfter(y) ? x : y;
+    }
+
+    head
+      ..['categories'] = cats.values.toList()
+      ..['all'] = j['all'] ?? head['all']
+      ..['saved'] = j['saved'] ?? head['saved']
+      ..['lastCheck'] = later(head['lastCheck'], j['lastCheck'])?.toIso8601String()
+      ..['lastSeen'] = later(head['lastSeen'], j['lastSeen'])?.toIso8601String()
+      ..['leftOut'] = {...?(head['leftOut'] as List?), ...?(j['leftOut'] as List?)}.toList();
+    final ops = <Op>[('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['library', jsonEncode(head)])];
+    final there = {for (final r in db.select('SELECT key, categories, checked FROM titles')) r['key'] as String: r};
+    for (final x in j['entries'] is List ? j['entries'] as List : const []) {
+      final e = ShelfEntry.fromJson(x);
+      if (e == null) continue;
+      final g = e.gallery, list = g.chapters;
+      g.chapters = [];
+      final old = there[e.key];
+      final cats = {
+        if (old != null && old['categories'] != '') ...[for (final c in jsonDecode(old['categories'] as String) as List) '$c'],
+        ...e.categories,
+      };
+      final checked = [e.checked, old?['checked'] as int?].nonNulls.fold<int?>(null, (a, b) => a == null || b > a ? b : a);
+      ops.add((_upsertTitle, [e.key, e.added.microsecondsSinceEpoch, cats.isEmpty ? '' : jsonEncode(cats.toList()), checked, jsonEncode(g.toJson())]));
+      if (list.isNotEmpty) ops.addAll(chapterOps(e.key, list));
+    }
+    final known = {for (final r in db.select('SELECT series, chapter FROM updates')) '${r['series']}\n${jsonDecode(r['chapter'] as String)['id']}'};
+    final ups = [for (final u in j['updates'] is List ? j['updates'] as List : const []) ?ShelfUpdate.fromJson(u)];
+    for (final u in ups.reversed) {
+      if (known.contains('${u.key}\n${u.chapter.id}')) continue;
+      ops.add(('INSERT INTO updates (series, chapter, at) VALUES (?, ?, ?)', [u.key, jsonEncode(u.chapter.toJson()), u.at.microsecondsSinceEpoch]));
+    }
+    ops.add((staleAll, const []));
+    runOps(db, ops);
+  }
+  db.execute('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['library.json', mark]);
+  return null;
+}

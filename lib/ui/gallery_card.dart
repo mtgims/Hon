@@ -679,6 +679,8 @@ class _NoCtrlScroll extends AlwaysScrollableScrollPhysics {
 
 /// "12 ch": saved chapters in the library, else what the source lists.
 String _chapterCount(Gallery g) {
-  final n = app.library.byKey[g.key]?.chapters.length ?? g.chapters.length;
+  final n = app.library.byKey[g.key]?.chapters.length ??
+      (g.chapters.isEmpty ? app.summaries.chaptersIn(g.seriesKey) : null) ??
+      g.chapters.length;
   return n == 0 ? tr('Series') : tr('{n} ch', {'n': n});
 }

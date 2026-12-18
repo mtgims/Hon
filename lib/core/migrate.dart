@@ -34,15 +34,14 @@ Migration migrate(Gallery from, Gallery to, {required History history, required 
       if (c.number != null) byNumber.putIfAbsent(c.number!, () => c);
     }
     for (final e in [...history.entries.values]) {
-      final g = e.gallery;
-      if (g.seriesKey != from.seriesKey || g.chapter.isEmpty) continue;
-      final n = g.chapterNumber ?? numbers[g.chapter];
+      if (e.seriesKey != from.seriesKey || e.chapter.isEmpty) continue;
+      final n = e.number ?? numbers[e.chapter];
       final c = n == null ? null : byNumber[n];
       if (c == null) {
         unmatched++;
         continue;
       }
-      final done = history.finishedKey(g.key, g.pages) && !e.read;
+      final done = history.finishedKey(e.key, e.pages) && !e.read;
       moved.add(HistoryEntry(to.chapterOf(c), e.page, e.at, marked: done || e.marked, hidden: e.hidden, read: e.read));
     }
   } else if (history.entries[from.key] case final e?) {
