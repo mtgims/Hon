@@ -46,7 +46,16 @@ starts = by['start']
 print(f"{len(rows)} records, {when(rows[0])}–{when(rows[-1])}, {len(starts)} app starts"
       + (f", build {starts[-1].get('build')}" if starts else ''))
 
-stalls = by['stall']
+# Older builds also counted the time Android kept the app frozen in the background as stalls.
+front, last_tick, stalls = {}, {}, []
+for r in rows:
+    f = r['file']
+    if r['type'] == 'life':
+        front[f] = (r['state'] == 'resumed', r['us'])
+    elif r['type'] == 'stall':
+        is_front, since = front.get(f, (True, -1))
+        if is_front and since < r['us'] - (r['ms'] + 10) * 1000:
+            stalls.append(r)
 print(f"\n== UI thread stalls (≥40 ms): {len(stalls)}, {sum(s['ms'] for s in stalls) / 1000:.1f} s in all")
 for s in sorted(stalls, key=lambda s: -s['ms'])[:15]:
     run = ', '.join(s.get('running', [])[:4]) + (f" +{len(s['running']) - 4}" if len(s.get('running', [])) > 4 else '')
@@ -84,6 +93,22 @@ if slow:
     print('  slowest extension calls:')
     for s in slow:
         print(f"    {s['ms']:>7.0f}  {s['name']} {s.get('src')}" + (f"  ({s['error'][:60]})" if s.get('error') else ''))
+
+traces = sorted(by['trace'], key=lambda t: -t['ms'])[:8]
+if traces:
+    print('  what the slowest failed or 20 s+ calls waited on (s from the call\'s start; steps of')
+    print('  the same extension\'s other calls show too):')
+    for t in traces:
+        print(f"    {t['ms'] / 1000:>6.1f} s  ext.{t['call']} {t['src']}")
+        for s in t['steps'][-12:]:
+            print(f"      {s['at'] / 1000:>6.1f} +{s['ms'] / 1000:.1f} s  {s['step']} {s['host']}"
+                  + (' (still open)' if s.get('open') else '') + (f"  {s['outcome'][:70]}" if s.get('outcome') else ''))
+pages = by['page']
+if pages:
+    print(f"  web page calls that took 1 s+ or never answered: {len(pages)}")
+    for p in sorted(pages, key=lambda p: -p['ms'])[:6]:
+        print(f"    {when(p)} {p['call']} {p['ms']} ms" + (f" ({p['error']})" if p.get('error') else '')
+              + (f"  during: {', '.join(p.get('running', [])[:3])}" if p.get('running') else ''))
 
 print('\n== On the UI thread (≥2 ms), by kind (ms)')
 syncs = collections.defaultdict(list)

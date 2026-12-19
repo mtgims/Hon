@@ -9,6 +9,7 @@ import 'credentials.dart';
 import 'limits.dart';
 import 'net.dart';
 import 'repo.dart' show isSemVer;
+import 'steps.dart';
 import 'storage.dart';
 
 /// [code] is one of the constants below, or whatever the script passed to
@@ -206,6 +207,8 @@ class _Running {
 /// Runs [wait], time a person spends on a check page, without counting it against any call.
 typedef OnScreen = Future<T> Function<T>(Future<T> Function() wait);
 
+Duration _seconds(Duration d) => Duration(seconds: d.inSeconds);
+
 String _time(Duration d) => d >= const Duration(minutes: 2) && d.inSeconds % 60 == 0
     ? '${d.inMinutes} min'
     : '${d.inMilliseconds % 1000 == 0 ? d.inSeconds : d.inMilliseconds / 1000} s';
@@ -253,6 +256,12 @@ class Extension {
   /// `limited` (429), `challenged` (a browser check), `unavailable` (5xx), `timeouts`,
   /// `unreachable`, and `elsewhere` (redirected off its hosts). Counted, never notified.
   final netTrouble = <String, int>{};
+
+  /// What this extension waited on lately, for a call that failed or took long.
+  final steps = Steps();
+
+  /// The running engine's open steps, by its own ids.
+  final _workerSteps = <int, int>{};
   Map<String, String> _agents;
   final _checks = <String, Future<BrowserCheckPass>>{};
 
@@ -318,7 +327,14 @@ class Extension {
             _workerPort = worker;
           case ['slot', final int id, final String url, final SendPort worker]:
             _slotWaits++;
-            siteLimits.slot(Uri.parse(url), owner: worker).then((_) => worker.send([id, null]), onError: (Object _) => worker.send([id, 'dropped'])).whenComplete(() => _slotWaits--);
+            final u = Uri.parse(url), step = steps.begin('rate limit', u.host);
+            siteLimits.slot(u, owner: worker).then((_) {
+              steps.end(step);
+              worker.send([id, null]);
+            }, onError: (Object _) {
+              steps.end(step, 'dropped');
+              worker.send([id, 'dropped']);
+            }).whenComplete(() => _slotWaits--);
           case ['blocked', final String host, final int ms]:
             siteLimits.retryAfter(host, Duration(milliseconds: ms));
         }
@@ -503,7 +519,7 @@ class Extension {
     final c = Completer<Object?>();
     final running = _Running();
     _running.add(running);
-    void giveUp(JsException e) {
+    void giveUp(Exception e) {
       if (c.isCompleted) return;
       running.abandoned = true;
       c.completeError(e);
@@ -519,7 +535,10 @@ class Extension {
       final limit = used >= callTimeout ? callTimeout : (all >= callCeiling ? callCeiling : null);
       if (limit != null) {
         t.cancel();
-        giveUp(JsException(JsStatus.timeout, '$path took longer than ${_time(limit)}'));
+        final w = steps.longestOpen;
+        final waiting = w == null ? '' : ', waiting on ${w.what} for ${_time(_seconds(steps.now - w.start))}';
+        giveUp(ExtensionException(ExtensionException.timeout, 'The extension took too long$waiting',
+            details: '$path took longer than ${_time(limit)}$waiting'));
       }
     });
     cancel?.then((_) => giveUp(JsException(JsStatus.stopped, '$path was stopped')));
@@ -591,6 +610,7 @@ class Extension {
     // Its waiting requests went with it.
     if (_workerPort case final p?) siteLimits.drop(p);
     _workerPort = null;
+    _dropWorkerSteps();
     await w?.dispose();
   }
 
@@ -620,6 +640,7 @@ class Extension {
 
   Future<JsWorker> _spawnWith(ExtensionCode c, int gen) {
     if (_disposed) throw StateError('Extension disposed');
+    _dropWorkerSteps();
     final creds = _credentials();
     final shown = {
       ...settings,
@@ -634,6 +655,8 @@ class Extension {
     return _spawn(c.code, manifest, shown, setup, limits, _host, onLog, onLocal: (m) {
       if (gen != _gen || m is! List) return;
       switch (m.firstOrNull) {
+        case 'step':
+          _workerStep(m);
         case 'cookies':
           _jar = CookieJar.fromJson(m[1]);
           onCookies?.call(_jar.toJson());
@@ -645,6 +668,24 @@ class Extension {
           netTrouble[kind] = (netTrouble[kind] ?? 0) + 1;
       }
     });
+  }
+
+  void _workerStep(List<Object?> m) {
+    switch (m) {
+      case ['step', 'begin', final int id, final String kind, final String host, final int ms]:
+        _workerSteps[id] = steps.begin(kind, host, ago: Duration(milliseconds: ms));
+      case ['step', 'end', final int id, final String? outcome]:
+        if (_workerSteps.remove(id) case final s?) steps.end(s, outcome);
+      case ['step', 'done', final String kind, final String host, final int ms, final String outcome]:
+        steps.done(kind, host, Duration(milliseconds: ms), outcome);
+    }
+  }
+
+  void _dropWorkerSteps() {
+    for (final s in _workerSteps.values) {
+      steps.end(s, 'the engine stopped');
+    }
+    _workerSteps.clear();
   }
 
   Credentials _credentials() => Credentials(
@@ -678,7 +719,8 @@ class Extension {
         await storage.write(id, values);
         return null;
       case 'browserRun':
-        return _browserRun((args.elementAtOrNull(0) as Map?) ?? const {});
+        final o = (args.elementAtOrNull(0) as Map?) ?? const {};
+        return steps.run('browser page', Uri.tryParse('${o['url']}')?.host ?? '', () => _browserRun(o));
       case 'browserCheck':
         final names = [for (final n in (args.elementAtOrNull(1) as List?) ?? const []) '$n'];
         final url = names.isEmpty ? Uri.parse('${args[0]}') : _browserUrl(args[0]);
@@ -692,7 +734,7 @@ class Extension {
           final BrowserCheckPass? p;
           _checkWaits++;
           try {
-            p = await solve(url, names, _onScreen);
+            p = await steps.run('browser check', url.host, () => solve(url, names, _onScreen));
           } on JsHostError {
             rethrow;
           } catch (e) {

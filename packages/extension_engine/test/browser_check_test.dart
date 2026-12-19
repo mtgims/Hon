@@ -171,7 +171,11 @@ void main() {
     expect(await quick.call('page', ['$base/slow']), [200, 'page /slow'], reason: 'past the work limit, within the ceiling');
     final stuck = await timed((_) => Completer<BrowserCheckPass?>().future);
     final at = DateTime.now();
-    await expectLater(stuck.call('page', ['$base/slow']), throwsA(isA<ExtensionException>().having((e) => e.code, 'code', 'timeout')));
+    await expectLater(
+        stuck.call('page', ['$base/slow']),
+        throwsA(isA<ExtensionException>()
+            .having((e) => e.code, 'code', 'timeout')
+            .having((e) => e.message, 'message', contains('waiting on a browser check at 127.0.0.1'))));
     expect(DateTime.now().difference(at), lessThan(const Duration(seconds: 4)));
   });
 

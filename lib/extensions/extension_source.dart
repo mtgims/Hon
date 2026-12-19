@@ -89,13 +89,19 @@ class ExtensionSource extends Source {
     final off = stop?.onStop(() {
       if (!cancel.isCompleted) cancel.complete();
     });
+    final from = ext.steps.now;
+    var failed = false;
     try {
       return await Telemetry.span('ext.$method', () => ext.call(method, args, stop == null ? null : cancel.future), {'src': id});
     } on ExtensionException catch (e) {
+      failed = true;
       stop?.check();
       throw SourceException(e.message, code: e.code, source: id);
     } finally {
       off?.call();
+      if (Telemetry.recording && (failed || ext.steps.now - from >= const Duration(seconds: 20))) {
+        Telemetry.log('trace', {'src': id, 'call': method, 'ms': (ext.steps.now - from).inMilliseconds, 'steps': ext.steps.since(from)});
+      }
     }
   }
 

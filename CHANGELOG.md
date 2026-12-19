@@ -48,6 +48,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Changed
 
+- An extension that runs out of time says what it was waiting on: "The extension took too long, waiting on a browser check at www.example.com for 52 s".
 - Titles that differ only in spacing or punctuation count as the same in Best versions and Compare sources ("The Extra'sAcademy" and "The Extra's Academy").
 - Best versions shows a row per language: the first is in your languages (or, with none set, the language you searched in), and each row's best copy is the best one in that language, counting only its chapters. Settings › Search › A row per language puts them back together.
 
@@ -66,6 +67,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- Extension engine: `Extension.steps` (`Steps`) keeps what each extension waited on that took 1 s or more or failed (requests, the rest of an answer, a free connection, rate limits, browser checks and pages); the extension's isolate tells the app only about those. Hon Test's telemetry logs them as `trace` for a call that failed or took 20 s or more, and web page calls that took 1 s or more as `page`. Its stall watchdog no longer counts time the app spent frozen in the background, and `tool/telemetry_report.py` drops those from older files.
 - Extension engine: a call has 60 s of work (`callTimeout`) and 10 min in all (`callCeiling`); rate limits and checks out of sight count only toward the second, and the app marks time a person spends on a check page with `OnScreen`. `onBrowserCheck` takes it as a third argument. `TransportResponse.readAll` fails a body that brings less than 1 KB in a stall window.
 - `BrowserChecks` gives every call to a hidden web page a limit (`answerWithin`), and closes a page that opens too late. `OtherNames` (`lib/core/copies.dart`) runs the search under other names as sources answer; `Copies.askByNames` is the one per-source loop, shared with Compare sources.
 - `Extension` takes its code as `load`, called when its engine first starts; `Extensions.load` builds each source from its saved manifest and checks the files with one listing.

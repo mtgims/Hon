@@ -5,6 +5,7 @@ import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass, B
 import 'package:flutter/foundation.dart';
 
 import '../core/l10n.dart';
+import '../core/telemetry.dart';
 
 typedef PageCookie = ({String name, String value, String domain, String path});
 
@@ -120,7 +121,7 @@ class BrowserChecks {
 
   HiddenPage _hidden({bool check = false, String cookie = ''}) => _Answering(pages.hidden(check: check, cookie: cookie), answerWithin);
 
-  Future<void> _look() => _within(pages.look(), answerWithin, () {});
+  Future<void> _look() => _within('look', pages.look(), answerWithin, () {});
 
   /// Tries the check in a page the user doesn't see, like Mihon: most checks only want a real
   /// browser to run their script. Done once a check cookie is newly set, or, with [cookies]
@@ -229,31 +230,38 @@ class _Answering implements HiddenPage {
   @override
   Future<void> open(Uri url, String? html) {
     final opening = page.open(url, html);
-    return _within(opening, limit, () {
+    return _within('open', opening, limit, () {
       _gone = true;
       unawaited(opening.then((_) => page.close(), onError: (Object _) {}));
     });
   }
 
   @override
-  Future<String?> eval(String js) => _within(page.eval(js), limit);
+  Future<String?> eval(String js) => _within('eval', page.eval(js), limit);
 
   @override
   Future<void> close() async {
     if (_gone) return;
     _gone = true;
     // Best effort: a page that never closes can't hold up the caller.
-    await _within(page.close(), limit).catchError((Object _) {}, test: (e) => e is TimeoutException);
+    await _within('close', page.close(), limit).catchError((Object _) {}, test: (e) => e is TimeoutException);
   }
 
   @override
-  Future<List<PageCookie>> cookies(Uri url) => _within(page.cookies(url), limit);
+  Future<List<PageCookie>> cookies(Uri url) => _within('cookies', page.cookies(url), limit);
 
   @override
-  Future<String?> userAgent() => _within(page.userAgent(), limit);
+  Future<String?> userAgent() => _within('userAgent', page.userAgent(), limit);
 }
 
-Future<T> _within<T>(Future<T> f, Duration limit, [void Function()? onLate]) => f.timeout(limit, onTimeout: () {
-      onLate?.call();
-      throw TimeoutException(tr('The web page stopped answering'), limit);
-    });
+/// [call] names it in Hon Test's telemetry when it took a second or more, or never answered.
+Future<T> _within<T>(String call, Future<T> f, Duration limit, [void Function()? onLate]) {
+  final took = Stopwatch()..start();
+  return f.timeout(limit, onTimeout: () {
+    Telemetry.log('page', {'call': call, 'ms': took.elapsedMilliseconds, 'error': 'no answer', 'running': Telemetry.running()});
+    onLate?.call();
+    throw TimeoutException(tr('The web page stopped answering'), limit);
+  }).whenComplete(() {
+    if (took.elapsed >= const Duration(seconds: 1) && took.elapsed < limit) Telemetry.log('page', {'call': call, 'ms': took.elapsedMilliseconds, 'running': Telemetry.running()});
+  });
+}

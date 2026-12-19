@@ -465,6 +465,29 @@ void main() {
     expect(await kept, 'awake');
   });
 
+  test('a call that runs out of time says what it was waiting on', () async {
+    final slow = Extension(code: ext, manifest: e.manifest, cache: cache, callTimeout: const Duration(milliseconds: 1500));
+    addTearDown(slow.dispose);
+    await expectLater(
+        slow.call('text', ['$base/slow']),
+        throwsA(isA<ExtensionException>()
+            .having((x) => x.code, 'code', ExtensionException.timeout)
+            .having((x) => x.message, 'message', contains('waiting on an answer from 127.0.0.1 for 1 s'))));
+  });
+
+  test('its steps show where a call\'s time went: slow requests and unusual answers', () async {
+    final from = e.steps.now;
+    expect(await e.call('text', ['$base/missing']), [404, false, 'nope']);
+    expect(await e.call('text', ['$base/slow']), [200, true, 'late']);
+    expect(await e.call('text', ['$base/json']), [200, true, contains('"q"')]);
+    final trace = e.steps.since(from);
+    expect([for (final s in trace) [s['step'], s['host'], s['outcome']]], [
+      ['request', '127.0.0.1', '404'],
+      ['request', '127.0.0.1', null],
+    ], reason: 'the quick answer that went well is left out');
+    expect(trace[1]['ms'], inInclusiveRange(2900, 4000));
+  });
+
   test('a call that timed out stops its script when nothing else runs', () async {
     final slow = Extension(code: ext, manifest: e.manifest, cache: cache, callTimeout: const Duration(milliseconds: 300));
     addTearDown(slow.dispose);
