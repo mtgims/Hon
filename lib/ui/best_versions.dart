@@ -17,7 +17,6 @@ import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
 import 'widgets.dart';
-import '../core/telemetry.dart';
 
 /// Moves the library's [from] to [to] (a series page with chapters) after asking. Undo in the toast.
 Future<bool> moveTitle(BuildContext context, Gallery from, Gallery to) async {
@@ -84,41 +83,13 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
     }
   }
 
-  /// The last grouping, kept while the same copies come back: this rebuilds on every answer.
-  ({Map<String, List<Gallery>> results, Set<String> apart, List<VersionGroup> groups})? _last;
-
-  List<VersionGroup> _groups(Map<String, List<Gallery>> results, Set<String> apart) {
-    final l = _last;
-    bool same(List<Gallery>? a, List<Gallery> b) => a != null && a.length == b.length && [for (var i = 0; i < b.length; i++) identical(a[i], b[i])].every((x) => x);
-    if (l != null && l.apart.length == apart.length && l.apart.containsAll(apart) && l.results.length == results.length && results.entries.every((e) => same(l.results[e.key], e.value))) {
-      return l.groups;
-    }
-    // Many sources answer within seconds and grouping is slow with many: once it's slow, it
-    // waits ten times as long as it took, the last answers included.
-    final wait = _took < const Duration(milliseconds: 8) ? Duration.zero : _took * 10;
-    final since = DateTime.now().difference(_grouped);
-    if (l != null && since < wait) {
-      _later ??= Timer(wait - since, () {
-        _later = null;
-        if (mounted) whenShown(() {});
-      });
-      return l.groups;
-    }
-    final w = Stopwatch()..start();
-    final groups = Telemetry.time('group', () => groupVersions(results, apart: apart), () => {'sources': results.length, 'copies': results.values.fold<int>(0, (a, l) => a + l.length)});
-    _took = w.elapsed;
-    _grouped = DateTime.now();
-    _last = (results: results, apart: {...apart}, groups: groups);
-    return groups;
-  }
-
-  DateTime _grouped = DateTime(0);
-  Duration _took = Duration.zero;
-  Timer? _later;
+  late final grouping = VersionGrouping(away: app.persist, changed: () {
+    if (mounted) whenShown(() {});
+  });
 
   @override
   void dispose() {
-    _later?.cancel();
+    grouping.dispose();
     _other.stop();
     loader.dispose();
     super.dispose();
@@ -140,7 +111,8 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
       final base = results[key] ?? const <Gallery>[];
       results[key] = [...base, for (final g in value) if (!base.any((b) => b.key == g.key)) g];
     }
-    final groups = _groups(results, s.versionsApart).take(s.d('versions.count').round()).toList();
+    grouping.update(results, s.versionsApart);
+    final groups = grouping.groups.take(s.d('versions.count').round()).toList();
     for (final gr in groups) {
       loader.load(gr);
     }

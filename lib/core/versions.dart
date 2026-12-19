@@ -1,7 +1,10 @@
+import 'dart:async';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'chapter_filter.dart';
 import 'models.dart';
+import 'telemetry.dart';
 
 /// Copies of one title on several sources, from an all-sources search.
 
@@ -32,7 +35,7 @@ String _clean(String s) {
 /// stay, since they name another work. Spaces don't count: sites split words their own way
 /// ("The Extra'sAcademy", "Level Up" / "LevelUp", "Re:Zero" / "Re Zero").
 String titleKey(String title) {
-  // An all-sources search regroups every result each time another source answers.
+  // Best versions' language rows and the names search look the same titles up on every build.
   if (_keys.length > 20000) _keys.clear();
   return _keys[title] ??= _titleKey(title);
 }
@@ -70,6 +73,8 @@ Set<String> edition(Gallery g) {
   };
 }
 
+final _parens = RegExp(r'\([^)]*\)');
+
 const _notNames = {'studio', 'studios', 'desconocido', 'unknown', 'media', 'comics', 'webtoon', 'official'};
 
 /// Author and artist names as loose word sets: "Urasawa Naoki" = "naoki urasawa", "Kentarou" =
@@ -79,7 +84,7 @@ Set<String> authorWords(Gallery g) {
   for (final t in g.tags) {
     if (t.ns != 'author' && t.ns != 'artist') continue;
     final w = [
-      for (final x in _clean(t.name.replaceAll(RegExp(r'\([^)]*\)'), ' ')).split(' '))
+      for (final x in _clean(t.name.replaceAll(_parens, ' ')).split(' '))
         if (x.replaceAll('ou', 'o').replaceAll('uu', 'u') case final y when y.isNotEmpty && !_notNames.contains(y)) y,
     ];
     out.addAll(w.where((x) => x.length >= 3));
@@ -98,7 +103,9 @@ class VersionGroup {
 }
 
 /// How [apart] stores two copies the user said are different titles.
-String apartKey(Gallery a, Gallery b) => a.key.compareTo(b.key) < 0 ? '${a.key}|${b.key}' : '${b.key}|${a.key}';
+String apartKey(Gallery a, Gallery b) => _apartKey(a.key, b.key);
+
+String _apartKey(String a, String b) => a.compareTo(b) < 0 ? '$a|$b' : '$b|$a';
 
 /// Results that share a title (or an alternative one) across two or more sources, the titles
 /// near the top of a source's results first. [results] is source id → results in order; [apart]
@@ -110,15 +117,41 @@ String apartKey(Gallery a, Gallery b) => a.key.compareTo(b.key) < 0 ? '${a.key}|
 /// A name one source gives only as an alternative title to two of its titles (a franchise's) links
 /// nothing; one that is a main title there links only the first title it heads.
 List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String> apart = const {}}) {
-  final copies = <Gallery>[], rank = <int>[];
-  for (final list in results.values) {
+  final copies = [for (final l in results.values) ...l];
+  final groups = groupFacts([for (final l in results.values) [for (final g in l) CopyFacts(g)]], apart);
+  return [for (final l in groups) VersionGroup([for (final i in l) copies[i]])];
+}
+
+/// What grouping needs to know of a copy: worked out once per copy, and sendable to another
+/// isolate.
+class CopyFacts {
+  CopyFacts(Gallery g)
+      : key = g.key,
+        source = g.source,
+        series = g.isSeries,
+        names = {for (final k in titleKeys(g)) k: k == titleKey(g.title)},
+        authors = authorWords(g),
+        kind = edition(g).join(',');
+  final String key, source, kind;
+  final bool series;
+
+  /// Each title key, and whether it's the main title's.
+  final Map<String, bool> names;
+  final Set<String> authors;
+}
+
+/// [groupVersions] of [bySources], each source's copies in order: each group as indexes into all
+/// the copies in that order.
+List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
+  final copies = <CopyFacts>[], rank = <int>[];
+  for (final list in bySources) {
     for (final (i, g) in list.indexed) {
       copies.add(g);
       rank.add(i);
     }
   }
   // Names per copy: key → main title or not.
-  final names = [for (final g in copies) {for (final k in titleKeys(g)) k: k == titleKey(g.title)}];
+  final names = [for (final c in copies) {...c.names}];
   final banned = <String>{};
   final bySource = <String, Map<String, List<int>>>{};
   for (final (i, g) in copies.indexed) {
@@ -150,7 +183,7 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
     for (var a = 0; a < l.length; a++) {
       for (var b = a + 1; b < l.length; b++) {
         final i = l[a], j = l[b];
-        if (copies[i].source == copies[j].source || copies[i].isSeries != copies[j].isSeries) continue;
+        if (copies[i].source == copies[j].source || copies[i].series != copies[j].series) continue;
         edges.add((i, j, (names[i][k]! ? 0 : 1) + (names[j][k]! ? 0 : 1)));
       }
     }
@@ -167,14 +200,14 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
   final parent = List<int>.generate(copies.length, (i) => i);
   int root(int i) => parent[i] == i ? i : parent[i] = root(parent[i]);
   final members = [for (var i = 0; i < copies.length; i++) [i]];
-  final authors = [for (final g in copies) authorWords(g)];
-  final kinds = [for (final g in copies) edition(g).join(',')];
+  final authors = [for (final c in copies) c.authors];
+  final kinds = [for (final c in copies) c.kind];
   bool fits(int a, int b) {
     if (a == b || kinds[a] != kinds[b]) return false;
     if (authors[a].isNotEmpty && authors[b].isNotEmpty && !authors[a].any(authors[b].contains)) return false;
     final sources = {for (final m in members[a]) copies[m].source};
     if (members[b].any((m) => sources.contains(copies[m].source))) return false;
-    return !members[a].any((x) => members[b].any((y) => apart.contains(apartKey(copies[x], copies[y]))));
+    return apart.isEmpty || !members[a].any((x) => members[b].any((y) => apart.contains(_apartKey(copies[x].key, copies[y].key))));
   }
 
   void join(int a, int b) {
@@ -185,7 +218,7 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
 
   // Copies that list authors first; a copy without them could otherwise tie two groups' fate to
   // whichever it met first.
-  final credited = [for (final g in copies) authorWords(g).isNotEmpty];
+  final credited = [for (final c in copies) c.authors.isNotEmpty];
   for (final (i, j, _) in edges) {
     if (credited[i] && credited[j] && fits(root(i), root(j))) join(root(i), root(j));
   }
@@ -217,8 +250,93 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
     final r = best(a).compareTo(best(b));
     return r != 0 ? r : b.length.compareTo(a.length);
   });
-  return [for (final l in out) VersionGroup([for (final i in l) copies[i]])];
+  return out;
 }
+
+/// [groupVersions] of an all-sources search as its sources answer. Each copy's [CopyFacts] are
+/// worked out once, and the grouping runs on another isolate, one at a time, on the latest
+/// results only: on the UI thread it took 13 ms a time with 160 sources, once per answer.
+/// [changed] is told when new [groups] are in.
+class VersionGrouping {
+  VersionGrouping({required this.changed, this.away = true});
+  final void Function() changed;
+
+  /// Off, it groups at once on this isolate, for widget tests, whose fake clock never lets
+  /// another isolate answer.
+  final bool away;
+
+  List<VersionGroup> groups = const [];
+
+  final _facts = Expando<CopyFacts>();
+  Map<String, List<Gallery>> _results = const {};
+  Set<String> _apart = const {};
+  ({List<Gallery> copies, List<List<CopyFacts>> facts, Set<String> apart})? _next;
+  var _running = false, _disposed = false;
+
+  /// Groups [results] (source id → its results in order) unless they're the same copies as last
+  /// time. Cheap to call on every build.
+  void update(Map<String, List<Gallery>> results, Set<String> apart) {
+    if (_disposed || _same(results, apart)) return;
+    _results = results;
+    _apart = {...apart};
+    final copies = [for (final l in results.values) ...l];
+    final facts = [
+      for (final l in results.values) [for (final g in l) _facts[g] ??= CopyFacts(g)],
+    ];
+    if (!away) {
+      groups = _groupsOf(groupFacts(facts, _apart), copies);
+      return;
+    }
+    _next = (copies: copies, facts: facts, apart: _apart);
+    if (!_running) unawaited(_run());
+  }
+
+  Future<void> _run() async {
+    _running = true;
+    try {
+      while (!_disposed) {
+        final n = _next;
+        if (n == null) break;
+        _next = null;
+        final List<List<int>> found;
+        try {
+          found = await Telemetry.span('group', () => _groupAway(n.facts, n.apart), {'copies': n.copies.length});
+        } catch (_) {
+          // The last groups stay up, and the next answer tries again.
+          continue;
+        }
+        if (_disposed) return;
+        groups = _groupsOf(found, n.copies);
+        changed();
+      }
+    } finally {
+      _running = false;
+    }
+  }
+
+  bool _same(Map<String, List<Gallery>> results, Set<String> apart) {
+    bool sameList(List<Gallery>? a, List<Gallery> b) {
+      if (a == null || a.length != b.length) return false;
+      for (var i = 0; i < b.length; i++) {
+        if (!identical(a[i], b[i])) return false;
+      }
+      return true;
+    }
+
+    return _apart.length == apart.length &&
+        _apart.containsAll(apart) &&
+        _results.length == results.length &&
+        results.entries.every((e) => sameList(_results[e.key], e.value));
+  }
+
+  void dispose() => _disposed = true;
+}
+
+List<VersionGroup> _groupsOf(List<List<int>> found, List<Gallery> copies) => [
+      for (final l in found) VersionGroup([for (final i in l) copies[i]]),
+    ];
+
+Future<List<List<int>>> _groupAway(List<List<CopyFacts>> facts, Set<String> apart) => Isolate.run(() => groupFacts(facts, apart));
 
 /// One title's copies in one language, for picking the best of them to read in it.
 class LanguageRow {

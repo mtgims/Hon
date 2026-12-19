@@ -170,6 +170,53 @@ void main() {
     ]);
   });
 
+  test('a search\'s groups are worked out on another isolate, on the latest answers only', () async {
+    var told = 0;
+    final waits = <Completer<void>>[];
+    final grouping = VersionGrouping(changed: () {
+      told++;
+      for (final w in waits) {
+        if (!w.isCompleted) w.complete();
+      }
+    });
+    Future<void> next() {
+      final w = Completer<void>();
+      waits.add(w);
+      return w.future.timeout(const Duration(seconds: 10));
+    }
+
+    final a = [series('a', 'Solo Leveling'), series('a', 'Other')];
+    final results = {'a': a, 'b': [series('b', 'Na Honjaman Level Up', alt: 'Only I Level Up; Solo Leveling')]};
+    final first = next();
+    grouping.update(results, const {});
+    expect(grouping.groups, isEmpty, reason: 'nothing grouped on the calling thread');
+    await first;
+    expect(grouping.groups.map((g) => g.copies.map((c) => c.source)), [
+      ['a', 'b']
+    ]);
+
+    grouping.update({'a': [...a], 'b': results['b']!}, const {});
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(told, 1, reason: 'the same copies again: not grouped again');
+
+    final last = next();
+    for (var i = 0; i < 10; i++) {
+      grouping.update({...results, 'c$i': [series('c$i', 'Other')]}, const {});
+    }
+    await last;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(told, lessThanOrEqualTo(3), reason: 'answers that came while it grouped are grouped together');
+    expect(grouping.groups.map((g) => g.copies.map((c) => c.source).toSet()), containsAll([
+      {'a', 'b'},
+      {'a', 'c9'},
+    ]));
+
+    grouping.dispose();
+    grouping.update({'x': [series('x', 'Solo Leveling')], 'y': [series('y', 'Solo Leveling')]}, const {});
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(grouping.groups.first.copies.first.source, isNot('x'), reason: 'disposed: nothing more is grouped');
+  });
+
   test('series and single galleries with the same name are not the same title', () {
     final g = Gallery(source: 'b', id: 'x', title: 'Solo Leveling', pages: 20);
     expect(groupVersions({'a': [series('a', 'Solo Leveling')], 'b': [g]}), isEmpty);
