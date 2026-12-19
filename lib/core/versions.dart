@@ -35,7 +35,8 @@ String _clean(String s) {
 /// stay, since they name another work. Spaces don't count: sites split words their own way
 /// ("The Extra'sAcademy", "Level Up" / "LevelUp", "Re:Zero" / "Re Zero").
 String titleKey(String title) {
-  // Best versions' language rows and the names search look the same titles up on every build.
+  // Best versions' language rows and the names it searches by look the same titles up in every
+  // batch of a search.
   if (_keys.length > 20000) _keys.clear();
   return _keys[title] ??= _titleKey(title);
 }
@@ -118,7 +119,7 @@ String _apartKey(String a, String b) => a.compareTo(b) < 0 ? '$a|$b' : '$b|$a';
 /// nothing; one that is a main title there links only the first title it heads.
 List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String> apart = const {}}) {
   final copies = [for (final l in results.values) ...l];
-  final groups = groupFacts([for (final l in results.values) [for (final g in l) CopyFacts.of(g)]], apart);
+  final groups = groupFacts([for (final l in results.values) [for (final g in l) CopyFacts(g)]], apart);
   return [for (final l in groups) VersionGroup([for (final i in l) copies[i]])];
 }
 
@@ -132,10 +133,6 @@ class CopyFacts {
         names = {for (final k in titleKeys(g)) k: k == titleKey(g.title)},
         authors = authorWords(g),
         kind = (edition(g).toList()..sort()).join(',');
-
-  /// [g]'s, worked out once: a search's copies are read again each time an answer comes in.
-  static CopyFacts of(Gallery g) => _of[g] ??= CopyFacts(g);
-  static final _of = Expando<CopyFacts>();
 
   final String key, source, kind;
   final bool series;
@@ -270,6 +267,9 @@ class VersionGrouping {
   final bool away;
 
   List<VersionGroup> groups = const [];
+
+  /// Whether copies it was given aren't in [groups] yet.
+  bool get busy => _running || _next != null;
 
   ({List<Gallery> copies, List<List<CopyFacts>> facts, Set<String> apart})? _next;
   var _running = false, _disposed = false;
@@ -468,11 +468,8 @@ typedef PageProbe = ({int px, bool broken, bool slow});
 String baseLanguage(String code) => code.toLowerCase().split(_subtag).first;
 final _subtag = RegExp('[-_]');
 
-/// The languages [g]'s chapters name, as base codes. Kept by chapter list: a series page that
-/// comes in parts gets a new list for each.
-Set<String> chapterLanguages(Gallery g) =>
-    _chapterLanguages[g.chapters] ??= {for (final c in g.chapters) if (c.language.isNotEmpty) baseLanguage(c.language)};
-final _chapterLanguages = Expando<Set<String>>();
+/// The languages [g]'s chapters name, as base codes.
+Set<String> chapterLanguages(Gallery g) => {for (final c in g.chapters) if (c.language.isNotEmpty) baseLanguage(c.language)};
 
 /// [languages] (base codes, like Browse's My languages) count when [filter] names none.
 VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Set<String> languages = const {}}) {

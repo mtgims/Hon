@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart' hide Retry;
 import 'package:hon/core/app.dart';
 import 'package:hon/core/blacklist.dart';
+import 'package:hon/core/compare_session.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/search_session.dart';
@@ -191,5 +192,28 @@ void main() {
     expect(held.length, 3, reason: 's2 took s0\'s turn before the close; s3 never asked');
     expect(s.answer('s1'), isNull, reason: 'answers after the stop dropped');
     expect(told, isEmpty, reason: 'the pending batch is dropped too');
+  });
+
+  test('Compare sources closed while a source searches asks no other and tells nothing more', () async {
+    app.settings.set('versions.quality', false);
+    app.settings.set('search.parallel', 1.0);
+    final held = <Completer<void>>[];
+    final mine = SeriesSource('a', 'A', [series('a', 'Solo Leveling', numbers: upTo(10))]);
+    app.sources
+      ..clear()
+      ..addAll({'a': mine, 'b': HeldSource('b', held), 'c': HeldSource('c', held)});
+    final s = CompareSession(series('a', 'Solo Leveling'), copies: app.copies, batch: Duration.zero, away: false);
+    var told = 0;
+    s.addListener(() => told++);
+    unawaited(s.start());
+    await pumpEventQueue();
+    expect(s.started, isTrue);
+    expect(held.length, 1, reason: 'one source at a time');
+    told = 0;
+    s.dispose();
+    held.single.complete();
+    await pumpEventQueue();
+    expect(held.length, 1, reason: 'the other source is never asked');
+    expect(told, 0);
   });
 }

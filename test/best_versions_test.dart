@@ -132,10 +132,12 @@ class PageSource extends SeriesSource {
 }
 
 /// Series pages wait for [gate].
-/// [results] as each source's copies with their facts, as a search session hands them to grouping.
+/// [results] as each source's copies with their facts, as a search session hands them to grouping:
+/// worked out once per copy.
 List<List<(Gallery, CopyFacts)>> bySource(Map<String, List<Gallery>> results) => [
-      for (final l in results.values) [for (final g in l) (g, CopyFacts.of(g))],
+      for (final l in results.values) [for (final g in l) (g, _facts[g] ??= CopyFacts(g))],
     ];
+final _facts = Expando<CopyFacts>();
 
 class GatedSeries extends Source {
   GatedSeries(this.id, this.gate);
@@ -401,17 +403,22 @@ void main() {
     expect(languageRows(VersionGroup([c('a', 'T'), c('b', 'T')]), (_) => null).single.language, '', reason: 'no copy says');
   });
 
-  test("a copy's facts and chapter languages are worked out once, and again for a new chapter list", () {
+  test("a copy's chapter languages are kept while its chapter list stays the same, and read again for a new one", () async {
+    final dir = await Directory.systemTemp.createTemp('hon-langs');
+    addTearDown(() => dir.delete(recursive: true));
+    app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
+    final loader = CopyLoader(app.copies);
+    addTearDown(loader.dispose);
     final g = Gallery(source: 'a', id: '1', title: 'Solo Leveling', kind: 'series', chapters: [
       const Chapter(id: '1', title: '', number: 1, language: 'es-419'),
       const Chapter(id: '2', title: '', number: 2, language: 'EN'),
     ]);
-    expect(identical(CopyFacts.of(g), CopyFacts.of(g)), isTrue);
-    expect(chapterLanguages(g), {'es', 'en'});
-    expect(identical(chapterLanguages(g), chapterLanguages(g)), isTrue);
+    loader.fetched[g.key] = g;
+    expect(loader.languagesOf(g), {'es', 'en'});
+    expect(identical(loader.languagesOf(g), loader.languagesOf(g)), isTrue);
     // A series page that comes in parts gets a longer list once the rest is in.
     g.chapters = [...g.chapters, const Chapter(id: '3', title: '', number: 3, language: 'ru')];
-    expect(chapterLanguages(g), {'es', 'en', 'ru'});
+    expect(loader.languagesOf(g), {'es', 'en', 'ru'});
   });
 
   test('the same edition words in another order are the same edition', () {

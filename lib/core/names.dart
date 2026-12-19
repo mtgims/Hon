@@ -9,7 +9,7 @@ import 'versions.dart';
 /// Spanish one.
 class NameList {
   /// [lang]: the language of [seed]'s main title, when its source has only one.
-  NameList(Gallery seed, {String lang = ''}) : _edition = CopyFacts.of(seed).kind {
+  NameList(Gallery seed, {String lang = ''}) : _edition = CopyFacts(seed).kind {
     learn(seed, lang: lang, seed: true);
   }
 
@@ -48,7 +48,7 @@ class NameList {
 
   /// Whether [g] is this title: one of its names is one of these, and it is the same kind of
   /// edition.
-  bool matches(Gallery g) => matchesFacts(CopyFacts.of(g));
+  bool matches(Gallery g) => matchesFacts(CopyFacts(g));
 
   /// [matches], from a copy's facts.
   bool matchesFacts(CopyFacts f) => f.kind == _edition && f.names.keys.any(_byKey.containsKey);

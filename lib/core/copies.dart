@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:extension_engine/extension_engine.dart' show Awake;
@@ -95,7 +96,9 @@ class Copies {
       {List<Gallery> have = const [], Stop? stop}) async {
     final depth = settings.d('versions.depth').round();
     var got = have;
-    while (!got.any(known.matches)) {
+    final facts = HashMap<Gallery, CopyFacts>.identity();
+    bool matches(Gallery g) => known.matchesFacts(facts[g] ??= CopyFacts(g));
+    while (!got.any(matches)) {
       final name = known.next(s.languages, asked, most: names);
       if (name == null) break;
       asked.add(titleKey(name));
@@ -108,7 +111,7 @@ class Copies {
       got = [...got, for (final x in more) if (!got.any((y) => y.key == x.key)) x];
     }
     for (final x in got) {
-      if (known.matches(x)) known.learn(x, lang: langOf(s));
+      if (matches(x)) known.learn(x, lang: langOf(s));
     }
     return got;
   }
@@ -195,17 +198,27 @@ class CopyLoader extends ChangeNotifier {
         _changed();
       });
 
-  /// Everything [compare] needs for [gr].
-  Future<void> load(VersionGroup gr, {String? fresh}) => Future.wait([
-        for (final g in gr.copies)
-          fetch(g, fresh: g.key == fresh).then((d) => d != null && quality ? _probe(d) : null),
-      ]);
+  /// Everything [compare] needs for [gr]. Once [stop] is stopped, nothing more starts, and it
+  /// throws [Stopped] when what's running is in.
+  Future<void> load(VersionGroup gr, {String? fresh, Stop? stop}) async {
+    stop?.check();
+    await Future.wait([
+      for (final g in gr.copies)
+        fetch(g, fresh: g.key == fresh).then((d) {
+          if (d == null || !quality || (stop?.stopped ?? false)) return null;
+          return _probe(d);
+        }),
+    ]);
+    stop?.check();
+  }
 
   /// The languages [g]'s chapters are in (base codes), from its series page once it's in; its
   /// source's when the chapters don't say and the source has one; null when unknown.
   Set<String>? languagesOf(Gallery g) {
     final d = fetched[g.key] ?? g;
-    final own = chapterLanguages(d);
+    final kept = _languages[g.key];
+    final own = kept != null && identical(kept.$1, d.chapters) ? kept.$2 : chapterLanguages(d);
+    _languages[g.key] = (d.chapters, own);
     if (own.isNotEmpty) return own;
     final s = copies.sources[g.source]?.languages ?? const [];
     return s.length == 1 ? {baseLanguage(s.single)} : null;
@@ -233,6 +246,10 @@ class CopyLoader extends ChangeNotifier {
     _stats[k] = (d, probe, st);
     return (d, st);
   }
+
+  /// Each copy's chapter languages while its chapter list stays the same: a series page that
+  /// comes in parts gets a new list for each.
+  final _languages = <String, (List<Chapter>, Set<String>)>{};
 
   /// Each copy's stats while its page, probe and the settings stay the same.
   final _stats = <String, (Gallery, PageProbe?, VersionStats)>{};

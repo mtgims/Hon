@@ -9,6 +9,7 @@ import '../core/migrate.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/versions.dart';
+import '../core/compare_session.dart';
 import '../core/copies.dart';
 import '../core/search_session.dart';
 import '../core/work.dart';
@@ -240,30 +241,13 @@ class VersionsScreen extends StatefulWidget {
 }
 
 class _VersionsScreenState extends State<VersionsScreen> {
-  final loader = CopyLoader(app.copies);
-  final _stop = Stop();
-  Map<String, List<Gallery>>? results;
-  bool searching = true;
-  late final Gallery current = widget.gallery;
-
-  @override
-  void initState() {
-    super.initState();
-    loader.addListener(() => setState(() {}));
-    loader.fetch(current, fresh: true).then((d) {
-      if (mounted) setState(() => results = {});
-      return app.copies.searchOthers(d ?? current, loader, stop: _stop, each: (id, l) {
-        if (mounted) setState(() => results = {...?results, id: l});
-      });
-    }).then((r) {
-      if (mounted) setState(() => searching = false);
-    });
-  }
+  late final session = CompareSession(widget.gallery,
+      copies: app.copies, away: app.persist, batch: app.persist ? const Duration(milliseconds: 100) : Duration.zero)
+    ..start();
 
   @override
   void dispose() {
-    _stop.stop();
-    loader.dispose();
+    session.dispose();
     super.dispose();
   }
 
@@ -274,25 +258,21 @@ class _VersionsScreenState extends State<VersionsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      Watch(on: [for (final k in const ['versions.', Settings.chapterPart, 'grid.titleLang', 'browse.languages', 'ui.layout']) app.settings.part(k)], builder: (context, _) => _build(context));
+  Widget build(BuildContext context) => Watch(
+      on: [session, for (final k in const ['versions.', Settings.chapterPart, 'grid.titleLang', 'browse.languages', 'ui.layout']) app.settings.part(k)],
+      builder: (context, _) => _build(context));
 
   Widget _build(BuildContext context) {
-    final r = results;
-    final gr = r == null ? null : app.copies.groupWith(loader.fetched[current.key] ?? current, r);
-    if (gr != null) loader.load(gr, fresh: current.key);
-    final cmp = gr == null ? null : loader.compare(gr, partial: true);
+    final gr = session.group, cmp = session.compared, current = session.current;
     final Widget body;
-    final left = app.sources.length - 1 - (r?.length ?? 0);
-    final searchingRow = _Waiting(tr('Searching {n} sources…', {'n': left}));
-    if (r == null || (gr == null && searching)) {
+    final searchingRow = _Waiting(tr('Searching {n} sources…', {'n': session.left}));
+    if (!session.started || (gr == null && session.searching)) {
       body = searchingRow;
     } else if (gr == null) {
       body = EmptyState(Icons.search_off, tr('No other source has it'));
     } else if (cmp == null) {
       body = _Waiting(tr('Comparing {n} sources…', {'n': gr.copies.length}));
     } else {
-      final mine = loader.fetched[current.key] ?? current;
       body = Section(children: [
         for (final (g, st) in cmp.ranked)
           CopyRow(
@@ -301,17 +281,18 @@ class _VersionsScreenState extends State<VersionsScreen> {
             menu: g.key == current.key ? null : () => _menu(context, g, gr),
             trailing: g.key == current.key
                 ? Padding(padding: const EdgeInsets.only(right: 8), child: Text(tr('Current'), style: RowText.help(context)))
-                : TextButton(onPressed: () => _move(mine, g), child: Text(tr('Move here'))),
+                : TextButton(onPressed: () => _move(current, g), child: Text(tr('Move here'))),
           ),
         for (final g in cmp.failed) CopyRow(gallery: g, line: SourceLine(g.source, tr('Couldn\'t compare'))),
         for (final g in cmp.waiting) CopyRow(gallery: g, line: _Waiting(tr('Loading…'))),
-        if (searching && left > 0) ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: searchingRow)),
+        if (session.searching && session.left > 0)
+          ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: searchingRow)),
       ]);
     }
     final desk = isDesktop(context);
     return Pane(
       title: tr('Compare sources'),
-      subtitle: displayTitle(current),
+      subtitle: displayTitle(widget.gallery),
       onBack: () => Navigator.of(context).maybePop(),
       body: body is EmptyState
           ? body
@@ -360,6 +341,14 @@ class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
   }
 
   Future<void> _run() async {
+    try {
+      await _check();
+    } on Stopped {
+      return;
+    }
+  }
+
+  Future<void> _check() async {
     for (final g in widget.titles) {
       if (!mounted) return;
       _set(g.key, _Check.searching);
@@ -373,7 +362,7 @@ class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
         continue;
       }
       _set(g.key, _Check.comparing);
-      await loader.load(gr, fresh: g.key);
+      await loader.load(gr, fresh: g.key, stop: _stop);
       if (!mounted) return;
       final cmp = loader.compare(gr);
       final best = cmp?.ranked.firstOrNull;
