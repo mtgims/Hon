@@ -467,7 +467,7 @@ var extension = {
 
     Extensions manager() {
       final m = Extensions(Directory('${dir.path}/extensions'), secrets, settings, sources,
-          file: JsonFile('${dir.path}/extensions.json'), storage: MemoryStorage());
+          file: JsonFile('${dir.path}/extensions.json'), checksFile: JsonFile('${dir.path}/browser-checks.json'), storage: MemoryStorage());
       addTearDown(m.dispose);
       return m;
     }
@@ -629,6 +629,36 @@ var extension = {
       expect(secrets['ext.$id.agents'], isEmpty);
     });
 
+    test('browser check times are kept in a file of their own, and move there from an older extensions.json', () async {
+      final m = manager();
+      final id = await m.installCode(extensionCode());
+      await m.flush();
+      final extensionsJson = File('${dir.path}/extensions.json').readAsStringSync();
+      m.checkPassed(id, 'example.com');
+      await m.flush();
+      expect(File('${dir.path}/extensions.json').readAsStringSync(), extensionsJson, reason: 'every manifest is in there: not rewritten for a check');
+      final saved = jsonDecode(File('${dir.path}/browser-checks.json').readAsStringSync()) as Map;
+      expect(((saved[id] as Map)['example.com'] as Map)['passed'], isA<int>());
+
+      sources.clear();
+      final again = manager();
+      await again.load();
+      expect(again.installed[id]!.checks['example.com'], m.installed[id]!.checks['example.com'], reason: 'kept across restarts');
+
+      final older = jsonDecode(extensionsJson) as Map;
+      ((older['installed'] as List).single as Map)['checks'] = {'old.example': {'passed': 1700000000000, 'lasted': 5000}};
+      File('${dir.path}/extensions.json').writeAsStringSync(jsonEncode(older));
+      File('${dir.path}/browser-checks.json').deleteSync();
+      sources.clear();
+      final upgraded = manager();
+      await upgraded.load();
+      expect(upgraded.installed[id]!.checks, {'old.example': (passed: 1700000000000, lasted: 5000)});
+      await upgraded.flush();
+      expect(jsonDecode(File('${dir.path}/browser-checks.json').readAsStringSync()), {
+        id: {'old.example': {'passed': 1700000000000, 'lasted': 5000}},
+      });
+    });
+
     // Like Mihon, checks run in a web view nobody sees; one that needs a person waits for the user to
     // open it from the error instead of jumping in front of them.
     test('browser checks: out of sight first; one that needs a person opens when asked', () async {
@@ -683,7 +713,6 @@ var extension = {
       expect(seen, ['hidden']);
       expect(m.installed[id]!.checks[host]!.lasted, isNotNull, reason: 'the site asked again: the last pass ended');
       expect(m.installed[id]!.checks[host]!.passed, greaterThanOrEqualTo(first.passed!));
-      expect(Installed.fromJson(m.installed[id]!.toJson())!.checks[host], m.installed[id]!.checks[host], reason: 'kept across restarts');
 
       // A check that hung on the first look passes on the second.
       forget();

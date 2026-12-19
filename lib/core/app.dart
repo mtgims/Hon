@@ -206,6 +206,7 @@ class App {
     final extDir = Directory(p.join(data, 'extensions'));
     final extensions = Extensions(extDir, sec, settings, sources, platform: platformTransport,
         file: JsonFile(p.join(data, 'extensions.json'), persist: persist, away: true),
+        checksFile: JsonFile(p.join(data, 'browser-checks.json'), persist: persist),
         storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
     await extensions.load();
     net.authHeaders = extensions.headersFor;
@@ -336,6 +337,7 @@ class App {
         (tr('your library and history'), history.db),
         if (downloads.file case final f?) (tr('your download list'), f),
         (tr('your extensions'), extensions.file),
+        if (extensions.checksFile case final f?) (tr('your extensions'), f),
       ];
 
   /// Each file on its own, so one that fails doesn't keep the rest from being saved. What failed

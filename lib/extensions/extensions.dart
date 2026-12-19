@@ -91,10 +91,17 @@ class Installed {
         if (settings.isNotEmpty) 'settings': settings,
         if (append.isNotEmpty) 'append': append,
         if (filters.isNotEmpty) 'filters': filters,
-        if (checks.isNotEmpty) 'checks': {for (final e in checks.entries) e.key: {'passed': ?e.value.passed, 'lasted': ?e.value.lasted}},
         'theme': ?theme,
         'config': ?config,
         if (overrides.isNotEmpty) 'overrides': overrides,
+      };
+
+  Map<String, Object?> checksToJson() => {for (final e in checks.entries) e.key: {'passed': ?e.value.passed, 'lasted': ?e.value.lasted}};
+
+  /// Hon before 1.5 kept them in extensions.json, under each extension.
+  static Map<String, ({int? passed, int? lasted})> checksFromJson(Object? j) => {
+        for (final e in ((j is Map ? j : null) ?? const {}).entries)
+          if (e.value is Map) '${e.key}': (passed: (e.value as Map)['passed'] as int?, lasted: (e.value as Map)['lasted'] as int?),
       };
 
   static Installed? fromJson(Object? j) {
@@ -106,10 +113,7 @@ class Installed {
         settings: (j['settings'] as Map?)?.cast(),
         append: j['append'] as String? ?? '',
         filters: (j['filters'] as Map?)?.cast(),
-        checks: {
-          for (final e in ((j['checks'] as Map?) ?? const {}).entries)
-            if (e.value is Map) '${e.key}': (passed: (e.value as Map)['passed'] as int?, lasted: (e.value as Map)['lasted'] as int?),
-        },
+        checks: checksFromJson(j['checks']),
         theme: j['theme'] as String?,
         config: (j['config'] as Map?)?.cast(),
         overrides: (j['overrides'] as Map?)?.cast());
@@ -188,6 +192,10 @@ class Extensions extends ChangeNotifier implements SiteGate {
   final Settings settings;
   final Map<String, Source> sources;
   final JsonFile file;
+
+  /// When each site's browser check passed ([Installed.checks]), by extension. They change with
+  /// every check, and [file], which holds every manifest, is too big to write that often.
+  final JsonFile? checksFile;
   final ExtensionStorage storage;
   final RepoClient Function(NetConfig net) repoClient;
   final cache = ExtensionCache();
@@ -213,7 +221,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
     final i = installed[id];
     if (i == null) return;
     i.checks[host] = (passed: DateTime.now().millisecondsSinceEpoch, lasted: i.checks[host]?.lasted);
-    _save();
+    _saveChecks();
     notifyListeners();
   }
 
@@ -222,7 +230,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
     final i = installed[id], was = i?.checks[host];
     if (i == null || was?.passed == null) return;
     i.checks[host] = (passed: null, lasted: DateTime.now().millisecondsSinceEpoch - was!.passed!);
-    _save();
+    _saveChecks();
   }
 
   /// If it comes within a minute.
@@ -236,7 +244,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
   final PlatformClient platformTransport;
 
   Extensions(this.dir, this.secrets, this.settings, this.sources,
-      {required this.file, required this.storage, RepoClient Function(NetConfig)? repoClient, PlatformClient platform = dartClient})
+      {required this.file, this.checksFile, required this.storage, RepoClient Function(NetConfig)? repoClient, PlatformClient platform = dartClient})
       : platformTransport = platform,
         repoClient = repoClient ?? ((net) => RepoClient(net: net));
 
@@ -355,6 +363,17 @@ class Extensions extends ChangeNotifier implements SiteGate {
       }
       lastChecked = DateTime.tryParse('${j['checked'] ?? ''}');
     }
+    if (checksFile case final f?) {
+      final checks = await f.readAs(_object);
+      if (checks != null) {
+        for (final i in installed.values) {
+          i.checks = Installed.checksFromJson(checks[i.id]);
+        }
+      } else if (installed.values.any((i) => i.checks.isNotEmpty)) {
+        // Read from an older extensions.json: they move.
+        _saveChecks();
+      }
+    }
     if (_bindToPinned()) _save();
     await _share();
     final files = await _listFiles();
@@ -467,6 +486,11 @@ class Extensions extends ChangeNotifier implements SiteGate {
     }
     await storage.write(id, const {});
   }
+
+  void _saveChecks() => checksFile?.schedule(() => {
+        for (final i in installed.values)
+          if (i.checks.isNotEmpty) i.id: i.checksToJson(),
+      });
 
   void _save() => file.schedule(() => {
         'repos': [for (final r in repos) r.toJson()],
@@ -611,6 +635,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
       }
     }
     if (storage is FileStorage) await (storage as FileStorage).flush();
+    await checksFile?.flush();
     await file.flush();
   }
 

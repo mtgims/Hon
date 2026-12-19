@@ -48,6 +48,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Changed
 
+- When each site's browser check passed is saved in `browser-checks.json` instead of `extensions.json`, which holds every extension's details (1.1 MB with 167 extensions) and was rewritten after every passed check, several times during one all-sources search. The times in an older `extensions.json` move over by themselves; an older Hon reading the new files just doesn't show them.
 - An extension that runs out of time says what it was waiting on: "The extension took too long, waiting on a browser check at www.example.com for 52 s".
 - Titles that differ only in spacing or punctuation count as the same in Best versions and Compare sources ("The Extra'sAcademy" and "The Extra's Academy").
 - Best versions shows a row per language: the first is in your languages (or, with none set, the language you searched in), and each row's best copy is the best one in that language, counting only its chapters. Settings › Search › A row per language puts them back together.
