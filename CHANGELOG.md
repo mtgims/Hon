@@ -61,6 +61,8 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- An all-sources search does less work on the screen's thread each time a source answers: each copy's languages, names and edition are worked out once instead of on every update (a fifth of that thread's time during a search on a phone with 160 sources).
+- Best versions treats the same edition words in another order ("Novel Colored", "Colored Novel") as the same edition when grouping copies.
 - An all-sources search no longer stutters as sources answer: Best versions groups the copies away from the screen's thread, where it took up to 13 ms each time a source answered with 160 sources.
 - Coming back to Hon after it sat in the background no longer fails sources with "did not answer in 15 s": time Android keeps the app frozen doesn't count toward a site's, a web page's or a download's limit.
 - Best versions counted no chapters for a copy whose chapter numbers also had uploads in another language when My languages was set: one upload per number was picked before the language.
@@ -70,6 +72,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- `CopyFacts.of` and `chapterLanguages` (`lib/core/versions.dart`) keep a copy's facts per copy and its chapter languages per chapter list; `NameList`, `OtherNames` and Best versions' rows read them.
 - `Awake` stops its ticker when the last wait is cancelled, not at the next tick, which left a timer pending at the end of a widget test.
 - `VersionGrouping` (`lib/core/versions.dart`) groups an all-sources search on another isolate, one grouping at a time on the latest answers, from each copy's `CopyFacts` worked out once; `groupFacts` is the grouping itself, and `groupVersions` runs both at once. Best versions' own throttle is gone.
 - `Awake` (`packages/extension_engine/lib/src/awake.dart`): a clock that counts its own 100 ms ticks, so a freeze of any length counts one tick, and follows a fake clock in tests; every limit on a wait outside Hon uses it (transports, `readAll`, downloads, web page calls and checks, the engine's call clock, image checks in Best versions). `test/architecture_test.dart` refuses `.timeout(` in `lib` and the engine.

@@ -118,7 +118,7 @@ String _apartKey(String a, String b) => a.compareTo(b) < 0 ? '$a|$b' : '$b|$a';
 /// nothing; one that is a main title there links only the first title it heads.
 List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String> apart = const {}}) {
   final copies = [for (final l in results.values) ...l];
-  final groups = groupFacts([for (final l in results.values) [for (final g in l) CopyFacts(g)]], apart);
+  final groups = groupFacts([for (final l in results.values) [for (final g in l) CopyFacts.of(g)]], apart);
   return [for (final l in groups) VersionGroup([for (final i in l) copies[i]])];
 }
 
@@ -131,7 +131,12 @@ class CopyFacts {
         series = g.isSeries,
         names = {for (final k in titleKeys(g)) k: k == titleKey(g.title)},
         authors = authorWords(g),
-        kind = edition(g).join(',');
+        kind = (edition(g).toList()..sort()).join(',');
+
+  /// [g]'s, worked out once: a search's copies are read again each time an answer comes in.
+  static CopyFacts of(Gallery g) => _of[g] ??= CopyFacts(g);
+  static final _of = Expando<CopyFacts>();
+
   final String key, source, kind;
   final bool series;
 
@@ -267,7 +272,6 @@ class VersionGrouping {
 
   List<VersionGroup> groups = const [];
 
-  final _facts = Expando<CopyFacts>();
   Map<String, List<Gallery>> _results = const {};
   Set<String> _apart = const {};
   ({List<Gallery> copies, List<List<CopyFacts>> facts, Set<String> apart})? _next;
@@ -281,7 +285,7 @@ class VersionGrouping {
     _apart = {...apart};
     final copies = [for (final l in results.values) ...l];
     final facts = [
-      for (final l in results.values) [for (final g in l) _facts[g] ??= CopyFacts(g)],
+      for (final l in results.values) [for (final g in l) CopyFacts.of(g)],
     ];
     if (!away) {
       groups = _groupsOf(groupFacts(facts, _apart), copies);
@@ -415,7 +419,14 @@ class VersionStats {
 typedef PageProbe = ({int px, bool broken, bool slow});
 
 /// "es-419" → "es".
-String baseLanguage(String code) => code.toLowerCase().split(RegExp('[-_]')).first;
+String baseLanguage(String code) => code.toLowerCase().split(_subtag).first;
+final _subtag = RegExp('[-_]');
+
+/// The languages [g]'s chapters name, as base codes. Kept by chapter list: a series page that
+/// comes in parts gets a new list for each.
+Set<String> chapterLanguages(Gallery g) =>
+    _chapterLanguages[g.chapters] ??= {for (final c in g.chapters) if (c.language.isNotEmpty) baseLanguage(c.language)};
+final _chapterLanguages = Expando<Set<String>>();
 
 /// [languages] (base codes, like Browse's My languages) count when [filter] names none.
 VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Set<String> languages = const {}}) {

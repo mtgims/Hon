@@ -200,7 +200,7 @@ class CopyLoader extends ChangeNotifier {
   /// source's when the chapters don't say and the source has one; null when unknown.
   Set<String>? languagesOf(Gallery g) {
     final d = fetched[g.key] ?? g;
-    final own = {for (final c in d.chapters) if (c.language.isNotEmpty) baseLanguage(c.language)};
+    final own = chapterLanguages(d);
     if (own.isNotEmpty) return own;
     final s = copies.sources[g.source]?.languages ?? const [];
     return s.length == 1 ? {baseLanguage(s.single)} : null;
@@ -304,6 +304,7 @@ class OtherNames {
 
   NameList? _names;
   final _asked = <String, Set<String>>{}, _running = <String>{}, _failed = <String>{};
+  final _learned = Set<Gallery>.identity();
   Map<String, List<Gallery>> _results = const {};
 
   /// Source id → its results that are the title, found by another name.
@@ -322,7 +323,10 @@ class OtherNames {
     if (names == null) return;
     for (final l in [...results.values, ...found.values]) {
       for (final g in l) {
-        if (names.matches(g)) names.learn(g, lang: Copies.langOf(copies.sources[g.source]));
+        if (!_learned.contains(g) && names.matches(g)) {
+          _learned.add(g);
+          names.learn(g, lang: Copies.langOf(copies.sources[g.source]));
+        }
       }
     }
     for (final MapEntry(key: id, value: l) in results.entries) {
@@ -339,7 +343,7 @@ class OtherNames {
   NameList? _seed(Map<String, List<Gallery>> results) {
     for (final l in results.values) {
       for (final g in l) {
-        if (g.isSeries && loader.has(g) && titleKeys(g).contains(_key)) return NameList(g, lang: Copies.langOf(copies.sources[g.source]));
+        if (g.isSeries && loader.has(g) && CopyFacts.of(g).names.containsKey(_key)) return NameList(g, lang: Copies.langOf(copies.sources[g.source]));
       }
     }
     return null;

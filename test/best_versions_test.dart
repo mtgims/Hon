@@ -395,6 +395,24 @@ void main() {
     expect(languageRows(VersionGroup([c('a', 'T'), c('b', 'T')]), (_) => null).single.language, '', reason: 'no copy says');
   });
 
+  test("a copy's facts and chapter languages are worked out once, and again for a new chapter list", () {
+    final g = Gallery(source: 'a', id: '1', title: 'Solo Leveling', kind: 'series', chapters: [
+      const Chapter(id: '1', title: '', number: 1, language: 'es-419'),
+      const Chapter(id: '2', title: '', number: 2, language: 'EN'),
+    ]);
+    expect(identical(CopyFacts.of(g), CopyFacts.of(g)), isTrue);
+    expect(chapterLanguages(g), {'es', 'en'});
+    expect(identical(chapterLanguages(g), chapterLanguages(g)), isTrue);
+    // A series page that comes in parts gets a longer list once the rest is in.
+    g.chapters = [...g.chapters, const Chapter(id: '3', title: '', number: 3, language: 'ru')];
+    expect(chapterLanguages(g), {'es', 'en', 'ru'});
+  });
+
+  test('the same edition words in another order are the same edition', () {
+    Gallery c(String src, String title) => Gallery(source: src, id: src, title: title, kind: 'series');
+    expect(CopyFacts(c('a', 'Solo Leveling Novel Colored')).kind, CopyFacts(c('b', 'Solo Leveling Colored Novel')).kind);
+  });
+
   test('other sources are searched for copies a few at a time, as many as Settings says', () async {
     final dir = await Directory.systemTemp.createTemp('hon-others');
     addTearDown(() => dir.delete(recursive: true));

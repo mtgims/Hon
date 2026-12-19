@@ -9,11 +9,11 @@ import 'versions.dart';
 /// Spanish one.
 class NameList {
   /// [lang]: the language of [seed]'s main title, when its source has only one.
-  NameList(Gallery seed, {String lang = ''}) : _edition = edition(seed) {
+  NameList(Gallery seed, {String lang = ''}) : _edition = CopyFacts.of(seed).kind {
     learn(seed, lang: lang, seed: true);
   }
 
-  final Set<String> _edition;
+  final String _edition;
   final _names = <_Name>[];
   final _byKey = <String, _Name>{};
 
@@ -48,7 +48,10 @@ class NameList {
 
   /// Whether [g] is this title: one of its names is one of these, and it is the same kind of
   /// edition.
-  bool matches(Gallery g) => titleKeys(g).any(_byKey.containsKey) && edition(g).length == _edition.length && edition(g).containsAll(_edition);
+  bool matches(Gallery g) {
+    final f = CopyFacts.of(g);
+    return f.kind == _edition && f.names.keys.any(_byKey.containsKey);
+  }
 
   /// The next name to search a source in [languages] for, after the names whose keys are in
   /// [asked]; null when none is worth a search there, or [most] were asked. The first title first; then a name in a
@@ -71,7 +74,7 @@ class NameList {
     _Name? best;
     int? bestRank;
     for (final n in _names) {
-      if (!n.askable || asked.contains(n.key) || !scripts.contains(scriptOf(n.title))) continue;
+      if (!n.askable || asked.contains(n.key) || !scripts.contains(n.script)) continue;
       final r = [for (final k in n.kinds) ?rank(k)].fold<int?>(null, (a, b) => a == null || b < a ? b : a);
       if (r != null && (bestRank == null || r < bestRank)) (best, bestRank) = (n, r);
     }
@@ -88,6 +91,7 @@ String _kind(String lang) => lang.endsWith('-ro') ? _romanized : baseLanguage(la
 class _Name {
   _Name(this.title, this.key);
   final String title, key;
+  late final script = scriptOf(title);
   final kinds = <String>{};
   bool askable = false;
 }
