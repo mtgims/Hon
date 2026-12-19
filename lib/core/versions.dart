@@ -220,6 +220,55 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
   return [for (final l in out) VersionGroup([for (final i in l) copies[i]])];
 }
 
+/// One title's copies in one language, for picking the best of them to read in it.
+class LanguageRow {
+  /// A base code ("es"); empty when no copy says.
+  final String language;
+  final VersionGroup group;
+  const LanguageRow(this.language, this.group);
+  String get key => '${group.key}|$language';
+}
+
+/// [gr] split by the language each copy's chapters are in ([languagesOf]: base codes, null or
+/// empty when unknown), a copy with chapters in several in each of them. The user's languages
+/// ([mine], in order) come first; then the language of the copies titled as [query]; then the
+/// language most copies are in. Only languages with two copies or more make a row (one copy is
+/// nothing to choose from); copies of unknown language join the first row.
+List<LanguageRow> languageRows(VersionGroup gr, Set<String>? Function(Gallery) languagesOf, {List<String> mine = const [], String query = ''}) {
+  final by = <String, List<Gallery>>{};
+  final unknown = <Gallery>[];
+  final key = titleKey(query);
+  final asked = <String, int>{};
+  for (final g in gr.copies) {
+    final l = languagesOf(g) ?? const {};
+    if (l.isEmpty) unknown.add(g);
+    for (final x in l) {
+      by.putIfAbsent(x, () => []).add(g);
+      if (key.length >= 3 && titleKey(g.title) == key) asked[x] = (asked[x] ?? 0) + 1;
+    }
+  }
+  if (by.isEmpty) return [LanguageRow('', gr)];
+  final seen = by.keys.toList();
+  int rank(String l) => mine.contains(l) ? mine.indexOf(l) : mine.length;
+  final order = [...seen]..sort((a, b) {
+      final steps = [
+        rank(a).compareTo(rank(b)),
+        (asked[b] ?? 0).compareTo(asked[a] ?? 0),
+        by[b]!.length.compareTo(by[a]!.length),
+        seen.indexOf(a).compareTo(seen.indexOf(b)),
+      ];
+      return steps.firstWhere((s) => s != 0, orElse: () => 0);
+    });
+  final rows = [for (final l in order) if (by[l]!.length >= 2) l];
+  // Copies of unknown language join the first row of two known copies or, when there's none, the
+  // first language's one copy.
+  final joins = rows.isNotEmpty ? rows.first : (by[order.first]!.length + unknown.length >= 2 ? order.first : null);
+  return [
+    for (final l in [...rows, if (rows.isEmpty && joins != null) joins])
+      LanguageRow(l, VersionGroup([for (final g in gr.copies) if (by[l]!.contains(g) || (l == joins && unknown.contains(g))) g])),
+  ];
+}
+
 /// What a copy holds, counting only chapters the user's chapter filter shows (a chapter not in
 /// their language is missing for them).
 class VersionStats {
@@ -254,10 +303,12 @@ String baseLanguage(String code) => code.toLowerCase().split(RegExp('[-_]')).fir
 VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Set<String> languages = const {}}) {
   final p = probe ?? (px: 0, broken: false, slow: false);
   if (!g.isSeries) return VersionStats(pages: g.pages, updated: g.posted, px: p.px, broken: p.broken, slow: p.slow);
-  var shown = readable(g, filter);
-  if (filter.languages.isEmpty && languages.isNotEmpty) {
-    shown = [for (final c in shown) if (c.language.isEmpty || languages.contains(baseLanguage(c.language))) c];
-  }
+  // As the series' own codes ("es-419" for "es"), before one upload per number is picked: picked
+  // first, a number's Russian upload could win and then not count.
+  final f = filter.languages.isEmpty && languages.isNotEmpty
+      ? filter.copyWith(languages: {...languages, for (final c in g.chapters) if (c.language.isNotEmpty && languages.contains(baseLanguage(c.language))) c.language})
+      : filter;
+  final shown = readable(g, f);
   // Whole numbers: some sites number a chapter's parts 12.1, 12.2…
   final numbers = {for (final c in shown) if (c.number != null) c.number!};
   final whole = {for (final n in numbers) n.floor()};

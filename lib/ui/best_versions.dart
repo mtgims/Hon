@@ -141,17 +141,22 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
       results[key] = [...base, for (final g in value) if (!base.any((b) => b.key == g.key)) g];
     }
     final groups = _groups(results, s.versionsApart).take(s.d('versions.count').round()).toList();
-    if (groups.isEmpty) return const SizedBox.shrink();
     for (final gr in groups) {
       loader.load(gr);
     }
+    final mine = app.copies.myLanguages(chapters: true).toList();
+    final rows = [
+      for (final gr in groups)
+        for (final row in s.b('versions.byLanguage') ? languageRows(gr, loader.languagesOf, mine: mine, query: widget.query) : [LanguageRow('', gr)]) (row, gr),
+    ];
+    if (rows.isEmpty) return const SizedBox.shrink();
     // One row for as long as anything may still change the groups: shown and hidden by each
     // answer and series page, it blinked at the bottom.
     final busy = _other.busy ? tr('Searching under its other names…') : (!widget.done || !ready ? tr('Comparing sources…') : null);
     return Section(
       title: tr('Best versions'),
       children: [
-        for (final gr in groups) _group(context, gr),
+        for (final (row, gr) in rows) _group(context, row, gr),
         if (busy != null)
           ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
@@ -160,9 +165,11 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
     );
   }
 
-  Widget _group(BuildContext context, VersionGroup gr) {
+  /// [row]: one language's copies of the title [whole].
+  Widget _group(BuildContext context, LanguageRow row, VersionGroup whole) {
+    final gr = row.group;
     // The row is there from the first answer; what's known fills it in, so nothing below moves.
-    final cmp = loader.compare(gr, partial: true);
+    final cmp = loader.compare(gr, partial: true, language: row.language);
     final best = cmp?.ranked.firstOrNull;
     final head = best?.$1 ?? gr.copies.first;
     final List<(Gallery, Widget)> others = cmp == null
@@ -173,7 +180,7 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
             for (final g in cmp.waiting) (g, _Waiting(tr('Loading…'))),
           ];
     final waiting = cmp?.waiting.length ?? gr.copies.length;
-    final expanded = open.contains(gr.key);
+    final expanded = open.contains(row.key);
     final Widget summary = cmp == null
         ? Text(tr('Comparing…'), key: const ValueKey(''), style: RowText.help(context))
         : SourceLine(head.source, best == null ? tr('Couldn\'t compare') : versionLine(best.$2), key: ValueKey('${head.key} ${best?.$2.chapters}'));
@@ -187,9 +194,9 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
             child: summary,
           ),
           const SizedBox(height: 4),
-          SourceStrip(gr.copies, loaded: (g) => loader.copy(g)?.$2 != null, best: best?.$1.key),
+          SourceStrip(gr.copies, loaded: (g) => loader.copy(g, language: row.language)?.$2 != null, best: best?.$1.key),
         ]),
-        menu: () => _menu(context, head, gr),
+        menu: () => _menu(context, head, whole),
         trailing: others.isEmpty
             ? null
             : Tooltip(
@@ -198,7 +205,7 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
                   if (waiting > 0) plural(waiting, '1 still loading', '{n} still loading'),
                 ].join(' · '),
                 child: TextButton.icon(
-                  onPressed: () => setState(() => expanded ? open.remove(gr.key) : open.add(gr.key)),
+                  onPressed: () => setState(() => expanded ? open.remove(row.key) : open.add(row.key)),
                   icon: waiting > 0 ? const Spinner(size: 14) : Icon(expanded ? Icons.expand_less : Icons.expand_more),
                   label: Text('+${others.length}'),
                 ),
@@ -206,7 +213,7 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
       ),
       if (expanded)
         for (final (g, line) in others)
-          CopyRow(gallery: g, cover: false, line: line, menu: cmp == null || cmp.waiting.contains(g) ? null : () => _menu(context, g, gr)),
+          CopyRow(gallery: g, cover: false, line: line, menu: cmp == null || cmp.waiting.contains(g) ? null : () => _menu(context, g, whole)),
     ]);
   }
 }

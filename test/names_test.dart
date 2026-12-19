@@ -156,6 +156,7 @@ void main() {
   testWidgets('an all-sources search by one name finds the copies listed under others', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false); // one Spanish copy: what's checked is that it's found
     app.sources['md'] = SiteLike('md', 'MangaDex', [_onMangaDex()]);
     final es = app.sources['es'] = SiteLike('es', 'Spanish site', [series('es', 'Guía de supervivencia del extra de la academia', numbers: upTo(120), lang: 'es')], langs: ['es']);
     final other = app.sources['ot'] = SiteLike('ot', 'Other site', [series('ot', 'Solo Leveling', numbers: upTo(200))], langs: ['en']);
@@ -185,6 +186,7 @@ void main() {
     testWidgets('one that never answers holds up nothing', (t) async {
       await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
       app.settings.set('versions.quality', false);
+      app.settings.set('versions.byLanguage', false); // one Spanish copy: what's checked is that it's found
       app.sources['md'] = SiteLike('md', 'MangaDex', [_onMangaDex()]);
       final es = await spanish('es', 'Spanish site', null);
       await spanish('stuck', 'Stuck site', Completer<void>());
@@ -199,6 +201,7 @@ void main() {
     testWidgets('one that answers after the others is asked by name too', (t) async {
       await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
       app.settings.set('versions.quality', false);
+      app.settings.set('versions.byLanguage', false); // one Spanish copy: what's checked is that it's found
       app.sources['md'] = SiteLike('md', 'MangaDex', [_onMangaDex()]);
       await spanish('es', 'Spanish site', null);
       final gate = Completer<void>();
@@ -216,6 +219,7 @@ void main() {
   testWidgets('the waiting row stays put while sources answer one by one', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false); // one Spanish copy: what's checked is that it's found
     final gates = [for (var i = 0; i < 5; i++) Completer<void>()];
     for (final (i, g) in gates.indexed) {
       app.sources['s$i'] = _Late('s$i', 'Site $i', [series('s$i', 'Solo Leveling', numbers: upTo(10 + i))], g);

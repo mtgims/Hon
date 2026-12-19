@@ -1297,6 +1297,7 @@ const es419 = <String, Object>{
   'Titles to compare': 'Títulos a comparar',
   'Results per source to open': 'Resultados por fuente a abrir',
   'Names to try per source': 'Nombres a probar por fuente',
+  'A row per language': 'Una fila por idioma',
   'Searching under its other names…': 'Buscando con sus otros nombres…',
   'The web page stopped answering': 'La página web dejó de responder',
   'Best version': 'Mejor versión',

@@ -49,6 +49,7 @@ and the files it exports and imports (settings, rules, backups).
 ### Changed
 
 - Titles that differ only in spacing or punctuation count as the same in Best versions and Compare sources ("The Extra'sAcademy" and "The Extra's Academy").
+- Best versions shows a row per language: the first is in your languages (or, with none set, the language you searched in), and each row's best copy is the best one in that language, counting only its chapters. Settings › Search › A row per language puts them back together.
 
 - Linux: Hon uses your desktop's interface font (Adwaita Sans on GNOME, for example) instead of whichever font fontconfig picked for Roboto; Settings › Appearance › Font still sets your own.
 - Your library and reading history are kept in `hon.db`, a database, instead of `library.json` and `history.json`: with a big library Hon opens sooner and uses less memory, a page turn saves only that chapter, and a series' chapter list is read when it's opened. Both files are brought in once and left as they were, so an older Hon still opens them; if an older Hon changes them later, those changes come in again the next time this one starts.
@@ -58,6 +59,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- Best versions counted no chapters for a copy whose chapter numbers also had uploads in another language when My languages was set: one upload per number was picked before the language.
 - A site stuck on its browser check no longer holds up a search for minutes: a check out of sight, or a web page that stops answering, gives up at its limit, and an extension call ends within 10 minutes. Only time you spend on a check page yourself doesn't count.
 - Best versions no longer waits for the slowest source, and its "Comparing sources…" row stays put until every source has answered instead of blinking.
 - Hon opens much sooner with many extensions installed: their code is read the first time each one is used, not all at startup. With 167 extensions on Linux the window showed after about 2 s, now about 0.6 s.

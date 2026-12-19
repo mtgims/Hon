@@ -195,8 +195,20 @@ class CopyLoader extends ChangeNotifier {
           fetch(g, fresh: g.key == fresh).then((d) => d != null && quality ? _probe(d) : null),
       ]);
 
+  /// The languages [g]'s chapters are in (base codes), from its series page once it's in; its
+  /// source's when the chapters don't say and the source has one; null when unknown.
+  Set<String>? languagesOf(Gallery g) {
+    final d = fetched[g.key] ?? g;
+    final own = {for (final c in d.chapters) if (c.language.isNotEmpty) baseLanguage(c.language)};
+    if (own.isNotEmpty) return own;
+    final s = copies.sources[g.source]?.languages ?? const [];
+    return s.length == 1 ? {baseLanguage(s.single)} : null;
+  }
+
   /// The copy and its stats, or null while either is on its way; failed fetches have no stats.
-  (Gallery, VersionStats?)? copy(Gallery g) {
+  /// [language]: counting only its chapters (and those that don't say), whatever the chapter
+  /// filter's languages; otherwise as the chapter filter or My languages say.
+  (Gallery, VersionStats?)? copy(Gallery g, {String language = ''}) {
     if (!fetched.containsKey(g.key)) return null;
     final d = fetched[g.key];
     if (d == null) return (g, null);
@@ -205,10 +217,14 @@ class CopyLoader extends ChangeNotifier {
       return null;
     }
     final probe = quality ? probed[g.key] : null;
-    final kept = _stats[g.key];
+    final k = '${g.key}|$language';
+    final kept = _stats[k];
     if (kept != null && identical(kept.$1, d) && identical(kept.$2, probe)) return (d, kept.$3);
-    final st = versionStats(d, copies.settings.chapterFilterFor(d.key), probe: probe, languages: copies.myLanguages());
-    _stats[g.key] = (d, probe, st);
+    final filter = copies.settings.chapterFilterFor(d.key);
+    final st = language.isEmpty
+        ? versionStats(d, filter, probe: probe, languages: copies.myLanguages())
+        : versionStats(d, filter.copyWith(languages: const {}), probe: probe, languages: {language});
+    _stats[k] = (d, probe, st);
     return (d, st);
   }
 
@@ -218,14 +234,18 @@ class CopyLoader extends ChangeNotifier {
 
   /// Best first, the copies that couldn't be compared, and those still loading. Null until all
   /// are in or, with [partial], until two are: a slow source shouldn't hold up the rest.
-  ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed, List<Gallery> waiting})? compare(VersionGroup gr, {bool partial = false}) {
-    final all = [for (final g in gr.copies) (g, copy(g))];
+  /// [language]: the copies compared in it alone ([copy]).
+  ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed, List<Gallery> waiting})? compare(VersionGroup gr, {bool partial = false, String language = ''}) {
+    final all = [for (final g in gr.copies) (g, copy(g, language: language))];
     final waiting = [for (final (g, k) in all) if (k == null) g];
     final known = [for (final (_, k) in all) ?k];
     if (waiting.isNotEmpty && (!partial || known.length < 2)) return null;
     final s = copies.settings, sources = copies.sources;
     final ranking = VersionRanking(
-        by: s.s('versions.rank'), prefer: sourceList(s.s('versions.prefer')), avoid: sourceList(s.s('versions.avoid')), languages: copies.myLanguages(chapters: true));
+        by: s.s('versions.rank'),
+        prefer: sourceList(s.s('versions.prefer')),
+        avoid: sourceList(s.s('versions.avoid')),
+        languages: language.isEmpty ? copies.myLanguages(chapters: true) : {language});
     return (
       ranked: rankVersions([for (final k in known) if (k.$2 case final st?) (k.$1, st)], ranking,
           nameOf: (id) => sources[id]?.name ?? id, languagesOf: (id) => sources[id]?.languages ?? const []),

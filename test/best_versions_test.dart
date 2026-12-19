@@ -336,6 +336,18 @@ void main() {
     expect(rankVersions(copies, const VersionRanking()).first.$1.source, 'en');
   });
 
+  test('a title\'s copies make a row per language: yours first, then what was searched, then the most copies', () {
+    Gallery c(String src, String title) => Gallery(source: src, id: src, title: title, kind: 'series');
+    final langs = {'en1': {'en'}, 'en2': {'en'}, 'es1': {'es'}, 'es2': {'es'}, 'es3': {'es'}, 'es4': {'es'}, 'fr': {'fr'}, 'multi': {'en', 'ru'}};
+    final gr = VersionGroup([c('es1', 'Guía'), c('es2', 'Guía'), c('es3', 'Guía'), c('es4', 'Guía'), c('en1', 'The Guide'), c('en2', 'The Guide'), c('fr', 'Le Guide'), c('multi', 'The Guide'), c('unknown', 'The Guide')]);
+    List<String> rows({List<String> mine = const [], String query = ''}) =>
+        [for (final r in languageRows(gr, (g) => langs[g.source], mine: mine, query: query)) '${r.language}: ${[for (final g in r.group.copies) g.source].join(' ')}'];
+    expect(rows(query: 'The Guide'), ['en: en1 en2 multi unknown', 'es: es1 es2 es3 es4'], reason: 'one copy in French or Russian is nothing to choose from');
+    expect(rows(), ['es: es1 es2 es3 es4 unknown', 'en: en1 en2 multi'], reason: 'most copies first');
+    expect(rows(mine: ['fr', 'en'], query: 'Guía').map((r) => r.split(':').first), ['en', 'es'], reason: 'French has one copy; English is yours');
+    expect(languageRows(VersionGroup([c('a', 'T'), c('b', 'T')]), (_) => null).single.language, '', reason: 'no copy says');
+  });
+
   test('other sources are searched for copies a few at a time, as many as Settings says', () async {
     final dir = await Directory.systemTemp.createTemp('hon-others');
     addTearDown(() => dir.delete(recursive: true));
@@ -420,6 +432,31 @@ void main() {
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
     await t.pumpAndSettle();
     expect(find.text('Best versions'), findsNothing);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('another language\'s copies get their own row: the first row\'s best is in the language searched', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.set('versions.quality', false);
+    Gallery es(String src, int n) => series(src, 'Solo Leveling: subiendo de nivel solo', alt: 'Solo Leveling', numbers: upTo(n), lang: 'es-419');
+    app.sources['c'] = SeriesSource('c', 'Gamma', [es('c', 150)]);
+    app.sources['d'] = SeriesSource('d', 'Delta', [es('d', 90)]);
+    app.sources['a'] = SeriesSource('a', 'Alpha', [series('a', 'Solo Leveling', numbers: upTo(100))]);
+    app.sources['b'] = SeriesSource('b', 'Beta', [series('b', 'Solo Leveling', numbers: upTo(120))]);
+    final many = series('e', 'Solo Leveling', numbers: upTo(50))
+      ..chapters.addAll([for (var i = 1; i <= 140; i++) Chapter(id: 'ru$i', title: '', number: i.toDouble(), language: 'ru')]);
+    app.sources['e'] = SeriesSource('e', 'Epsilon', [many]);
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'Solo Leveling')))));
+    await t.pumpAndSettle();
+    final rows = find.textContaining(RegExp(r'^(Alpha|Beta|Gamma|Delta|Epsilon) · \d+ chapters'), findRichText: true);
+    expect(rows.evaluate().map((e) => (e.widget as RichText).text.toPlainText().split(' · ').take(2).join(' · ')).toList(), ['Beta · 120 chapters', 'Gamma · 150 chapters']);
+    expect(find.text('+2'), findsOneWidget, reason: 'Alpha and Epsilon');
+    expect(find.text('+1'), findsOneWidget, reason: 'Delta');
+    await t.tap(find.text('+2'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Epsilon · 50 chapters · no gaps · EN', findRichText: true), findsOneWidget, reason: 'its Russian chapters count in no English row');
+    expect(find.textContaining('Delta ·', findRichText: true), findsNothing);
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
@@ -513,6 +550,7 @@ void main() {
   testWidgets('copies named differently in search results group by the alternative titles on their series pages', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false); // English and Spanish copies: the grouping across names is what's checked
     app.sources['wc'] = SiteLike('wc', 'Weeb Central', [
       series('wc', "So I'm a Spider, So What", alt: 'Kumo Desu ga, Nani ka?', numbers: upTo(131)),
       series('wc', "So I'm a Spider, So What - The Daily Lives of the Kumoko Sisters", alt: 'Kumo Desu ga Nani ka? Daily Life of the Four Spider Sisters', numbers: upTo(102)),
@@ -538,6 +576,7 @@ void main() {
   testWidgets('“invincible at the start”: three sites, three names, one title', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false); // English and Spanish copies: the grouping across names is what's checked
     app.sources['wt'] = SiteLike('wt', 'WebtoonClub', [series('wt', 'Invincible at the Start', alt: 'Already Invincible at the Beginning', numbers: upTo(121))]);
     app.sources['ms'] = SiteLike('ms', 'ManhwaShot', [series('ms', 'Invencible desde el principio', alt: 'Invincible at the Start', numbers: upTo(122), lang: 'es')]);
     app.sources['mb'] = SiteLike('mb', 'Manga Ball', [series('mb', 'Off to an Invincible Start', alt: 'Already Invincible at the Beginning', numbers: upTo(172))], loose: true);
