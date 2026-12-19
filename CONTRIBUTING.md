@@ -53,6 +53,11 @@ Changes that go against these aren't accepted.
   is left out. Limits count time the app could run (`Awake`), not the wall clock, which runs on
   while the phone keeps the app frozen. Nothing that shows overall progress waits for the slowest
   source.
+- The library and reading history live in `hon.db`, written only through `Db`
+  (`lib/core/db.dart`); settings, downloads and extensions through `JsonFile`
+  (`lib/core/store.dart`). Both keep a failed write, retry it and show it in the app, so don't
+  write those files any other way. A breaking change to one of these formats is listed in the
+  CHANGELOG's header comment, and comes with a test that the old format still reads.
 - A new dependency needs a reason and a licence compatible with GPL-3.0.
 - A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
   use the app (the comment at the top of that file explains the sections and versions).
