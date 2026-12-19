@@ -647,7 +647,7 @@ class _QueueScreenState extends State<_QueueScreen> {
                                     if (t.status == DlStatus.running)
                                       Padding(
                                           padding: const EdgeInsets.only(top: 7, right: 8),
-                                          child: LinearProgressIndicator(value: total > 0 ? t.done / total : null, minHeight: 5, borderRadius: BorderRadius.circular(Radii.xs))),
+                                          child: ProgressBar(value: total > 0 ? t.done / total : null, height: 5, radius: BorderRadius.circular(Radii.xs))),
                                   ]),
                                 ),
                                 const SizedBox(width: 8),

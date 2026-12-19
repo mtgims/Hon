@@ -87,7 +87,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
                   : BarAction(Icons.stop_circle_outlined, tr('Stop'), shelf.stopCheck),
             ],
             body: Column(children: [
-              if (run != null) LinearProgressIndicator(value: run.total == 0 ? null : run.done / run.total, minHeight: 2),
+              if (run != null) ProgressBar(value: run.total == 0 ? null : run.done / run.total, height: 2),
               Expanded(
                 child: rows.isEmpty
                     ? EmptyState(
@@ -164,7 +164,7 @@ class _UpdateRow extends StatelessWidget {
                 icon: SizedBox(
                     width: 20,
                     height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2.5, value: task.done == 0 || g.pages == 0 ? null : task.done / g.pages)))
+                    child: Spinner(strokeWidth: 2.5, value: task.done == 0 || g.pages == 0 ? null : task.done / g.pages)))
             : IconButton(
                 tooltip: tr('Download'),
                 onPressed: app.sources.containsKey(series.source) ? () => app.downloads.add(g) : null,

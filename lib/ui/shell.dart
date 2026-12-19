@@ -779,7 +779,7 @@ class SideItem extends StatelessWidget {
                           ]),
                   ),
                   if (progress != null)
-                    Positioned(left: 0, right: 0, bottom: 0, child: LinearProgressIndicator(value: progress, minHeight: 2)),
+                    Positioned(left: 0, right: 0, bottom: 0, child: ProgressBar(value: progress, height: 2)),
                 ]),
               ),
             ),

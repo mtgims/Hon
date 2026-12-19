@@ -282,7 +282,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 busy
                     ? _BarButton(
                         Stack(alignment: Alignment.center, children: [
-                          SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 3, value: t.done == 0 || total == 0 ? null : t.done / total)),
+                          SizedBox(width: 30, height: 30, child: Spinner(strokeWidth: 3, value: t.done == 0 || total == 0 ? null : t.done / total)),
                           const Icon(Icons.close, size: 16),
                         ]),
                         tr('Cancel download ({done} of {n})', {'done': t.done, 'n': total}),
@@ -336,7 +336,7 @@ class _DetailScreenState extends State<DetailScreen> {
             child: Row(children: [
               Expanded(
                 child: ClipRRect(
-                    borderRadius: BorderRadius.circular(Radii.xs), child: LinearProgressIndicator(value: (progress + 1) / g.pages, minHeight: 5)),
+                    borderRadius: BorderRadius.circular(Radii.xs), child: ProgressBar(value: (progress + 1) / g.pages, height: 5)),
               ),
               const SizedBox(width: 12),
               Text('${progress + 1} / ${g.pages}', style: text.labelMedium?.copyWith(color: p.muted)),
@@ -550,7 +550,7 @@ class _DetailScreenState extends State<DetailScreen> {
       if (desk && g.titleAlt.isNotEmpty && g.titleAlt != displayTitle(g))
         Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(g.titleAlt, style: text.titleSmall?.copyWith(color: p.muted))),
       if (desk) const SizedBox(height: 20),
-      if (loading) const Padding(padding: EdgeInsets.only(bottom: 16), child: LinearProgressIndicator()),
+      if (loading) const Padding(padding: EdgeInsets.only(bottom: 16), child: ProgressBar()),
       if (error != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 16),

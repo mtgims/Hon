@@ -227,7 +227,7 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
           width: 420,
           child: running
               ? Column(mainAxisSize: MainAxisSize.min, children: [
-                  const LinearProgressIndicator(),
+                  const ProgressBar(),
                   const SizedBox(height: 16),
                   Text(tr('{n} found, {added} added', {'n': seen, 'added': added})),
                 ])

@@ -59,7 +59,7 @@ class UpdatesPage extends StatelessWidget {
                       width: 120,
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(Radii.xs),
-                        child: LinearProgressIndicator(value: u.total == 0 ? null : u.done / u.total, minHeight: 6),
+                        child: ProgressBar(value: u.total == 0 ? null : u.done / u.total, height: 6),
                       ),
                     ),
                   _ => _mainAction(u) ?? OutlinedButton(onPressed: busy ? null : () => u.check(manual: true), child: Text(tr('Check now'))),

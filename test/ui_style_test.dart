@@ -47,6 +47,12 @@ void main() {
     expect(lines(RegExp(r'Wrap\([^)]*\b(spacing|runSpacing): \d')), isEmpty, reason: 'use Gaps.min');
   });
 
+  test('progress shows through Spinner and ProgressBar, each on a layer of its own', () {
+    expect(lines(RegExp(r'\b(CircularProgressIndicator|LinearProgressIndicator|CupertinoActivityIndicator)\b'), except: (f, _) => f.endsWith('controls.dart')),
+        isEmpty,
+        reason: 'one that spins repaints everything painted with it, every frame');
+  });
+
   test('animations go through Motion, so turning them off stops them all', () {
     expect(
         lines(RegExp(r'(\bduration|transitionDuration|reverseTransitionDuration):\s*(const\s+)?Duration\(milliseconds')),

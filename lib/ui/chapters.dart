@@ -359,7 +359,7 @@ class _ChapterRow extends StatelessWidget {
                 icon: SizedBox(
                     width: 22,
                     height: 22,
-                    child: CircularProgressIndicator(
+                    child: Spinner(
                         strokeWidth: 2.5,
                         value: task.done == 0 || task.gallery.pages == 0 ? null : task.done / task.gallery.pages)),
                 onPressed: () => app.downloads.remove(task));
