@@ -137,6 +137,26 @@ void main() {
     expect(down.searched, ['Academy eseo Saranamgi']);
   });
 
+  test('a result that matched none of the names is checked again once a copy brings in another', () async {
+    final dir = await Directory.systemTemp.createTemp('hon-names');
+    addTearDown(() => dir.delete(recursive: true));
+    app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
+    app.sources.clear();
+    final seed = series('a', 'Solo Leveling'), korean = series('c', 'Only I Level Up'), bridge = series('b', 'Solo Leveling')..names = const [AltName('Only I Level Up', 'en')];
+    app.sources['a'] = SiteLike('a', 'A', [seed]);
+    app.sources['b'] = SiteLike('b', 'B', [bridge]);
+    final c = app.sources['c'] = SiteLike('c', 'C', [korean]);
+    final loader = CopyLoader(app.copies);
+    addTearDown(loader.dispose);
+    loader.fetched[seed.key] = seed;
+    final other = OtherNames(app.copies, loader, 'Solo Leveling', changed: () {});
+    addTearDown(other.stop);
+    // C's result comes before B's, whose other name is the one C lists it under.
+    other.offer({'a': [seed], 'c': [korean], 'b': [bridge]});
+    await pumpEventQueue();
+    expect(c.searched, isEmpty, reason: 'it has the title, under the name B brought in');
+  });
+
   test('Compare sources finds a copy through names another copy brought in', () async {
     final dir = await Directory.systemTemp.createTemp('hon-names');
     addTearDown(() => dir.delete(recursive: true));

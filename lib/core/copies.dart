@@ -149,10 +149,18 @@ class Copies {
   }
 }
 
+/// What [CopyLoader.compare] gives: best first, those that couldn't be compared, those loading.
+typedef Compared = ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed, List<Gallery> waiting});
+
 /// Fetches copies' series pages and, when page quality is compared, a sample page; once each.
 class CopyLoader extends ChangeNotifier {
   CopyLoader(this.copies) {
-    copies.settings.addListener(_stats.clear);
+    copies.settings.addListener(_forget);
+  }
+
+  void _forget() {
+    _stats.clear();
+    _compared.clear();
   }
   final Copies copies;
 
@@ -236,8 +244,31 @@ class CopyLoader extends ChangeNotifier {
   /// Best first, the copies that couldn't be compared, and those still loading. Null until all
   /// are in or, with [partial], until two are: a slow source shouldn't hold up the rest.
   /// [language]: the copies compared in it alone ([copy]).
-  ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed, List<Gallery> waiting})? compare(VersionGroup gr, {bool partial = false, String language = ''}) {
+  Compared? compare(VersionGroup gr, {bool partial = false, String language = ''}) {
     final all = [for (final g in gr.copies) (g, copy(g, language: language))];
+    final key = '$partial|$language|${gr.copies.map((g) => g.key).join('\n')}';
+    final kept = _compared[key];
+    if (kept != null && _sameCopies(kept.$1, all)) return kept.$2;
+    final r = _compare(all, partial, language);
+    _compared[key] = (all, r);
+    return r;
+  }
+
+  /// Each row's ranking while its copies and their stats stay the same objects: rows are built
+  /// again whenever a source answers.
+  final _compared = <String, (List<(Gallery, (Gallery, VersionStats?)?)>, Compared?)>{};
+
+  static bool _sameCopies(List<(Gallery, (Gallery, VersionStats?)?)> a, List<(Gallery, (Gallery, VersionStats?)?)> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final (x, y) = (a[i].$2, b[i].$2);
+      if (!identical(a[i].$1, b[i].$1) || (x == null) != (y == null)) return false;
+      if (x != null && (!identical(x.$1, y!.$1) || !identical(x.$2, y.$2))) return false;
+    }
+    return true;
+  }
+
+  Compared? _compare(List<(Gallery, (Gallery, VersionStats?)?)> all, bool partial, String language) {
     final waiting = [for (final (g, k) in all) if (k == null) g];
     final known = [for (final (_, k) in all) ?k];
     if (waiting.isNotEmpty && (!partial || known.length < 2)) return null;
@@ -281,7 +312,7 @@ class CopyLoader extends ChangeNotifier {
   @override
   void dispose() {
     _gone = true;
-    copies.settings.removeListener(_stats.clear);
+    copies.settings.removeListener(_forget);
     super.dispose();
   }
 }
@@ -305,6 +336,17 @@ class OtherNames {
   NameList? _names;
   final _asked = <String, Set<String>>{}, _running = <String>{}, _failed = <String>{};
   final _learned = Set<Gallery>.identity();
+
+  /// How many names a result was found not to match: it can only match once there are more.
+  final _missed = Expando<int>();
+
+  bool _matches(NameList names, Gallery g) {
+    if (_learned.contains(g)) return true;
+    if (_missed[g] == names.size) return false;
+    final yes = names.matches(g);
+    if (!yes) _missed[g] = names.size;
+    return yes;
+  }
   Map<String, List<Gallery>> _results = const {};
 
   /// Source id → its results that are the title, found by another name.
@@ -323,7 +365,7 @@ class OtherNames {
     if (names == null) return;
     for (final l in [...results.values, ...found.values]) {
       for (final g in l) {
-        if (!_learned.contains(g) && names.matches(g)) {
+        if (!_learned.contains(g) && _matches(names, g)) {
           _learned.add(g);
           names.learn(g, lang: Copies.langOf(copies.sources[g.source]));
         }
@@ -332,7 +374,7 @@ class OtherNames {
     for (final MapEntry(key: id, value: l) in results.entries) {
       final s = copies.sources[id];
       if (s == null || _running.contains(id) || _failed.contains(id)) continue;
-      if (l.any(names.matches) || (found[id]?.isNotEmpty ?? false)) continue;
+      if (l.any((g) => _matches(names, g)) || (found[id]?.isNotEmpty ?? false)) continue;
       final asked = _asked.putIfAbsent(id, () => {_key});
       if (names.next(s.languages, asked, most: copies.names) == null) continue;
       _running.add(id);

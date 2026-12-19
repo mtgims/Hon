@@ -413,6 +413,58 @@ void main() {
     expect(CopyFacts(c('a', 'Solo Leveling Novel Colored')).kind, CopyFacts(c('b', 'Solo Leveling Colored Novel')).kind);
   });
 
+  test('the grouping isolate keeps the copies it was sent: answers that reuse, drop and add copies group as on the spot', () async {
+    final waits = <Completer<void>>[];
+    final grouping = VersionGrouping(changed: () {
+      for (final w in waits) {
+        if (!w.isCompleted) w.complete();
+      }
+    });
+    addTearDown(grouping.dispose);
+    Future<void> settle(Map<String, List<Gallery>> results) async {
+      final w = Completer<void>();
+      waits.add(w);
+      grouping.update(results, const {});
+      await w.future.timeout(const Duration(seconds: 10));
+    }
+
+    final solo = series('a', 'Solo Leveling'), other = series('a', 'Other'), only = series('b', 'Na Honjaman Level Up', alt: 'Solo Leveling');
+    final steps = [
+      {'a': [solo, other]},
+      {'a': [solo, other], 'b': [only]},
+      {'b': [only], 'c': [series('c', 'Other'), series('c', 'Solo Leveling')]},
+      {'a': [other], 'b': [only, series('b', 'Other')], 'd': [series('d', 'Solo Leveling')]},
+    ];
+    for (final r in steps) {
+      await settle(r);
+      List<Set<String>> keys(List<VersionGroup> gs) => [for (final g in gs) {for (final c in g.copies) c.key}];
+      expect(keys(grouping.groups), keys(groupVersions(r)));
+    }
+    expect([for (final g in grouping.groups) g.copies.map((c) => c.source).toSet()], unorderedEquals([
+      {'a', 'b'},
+      {'b', 'd'},
+    ]));
+  });
+
+  test("a row's ranking is kept while its copies stay the same, and worked out again when a setting changes", () async {
+    final dir = await Directory.systemTemp.createTemp('hon-compare');
+    addTearDown(() => dir.delete(recursive: true));
+    app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
+    app.settings.set('versions.quality', false);
+    final loader = CopyLoader(app.copies);
+    addTearDown(loader.dispose);
+    final a = series('a', 'T', numbers: [1, 2, 3]), b = series('b', 'T', numbers: [1, 2]);
+    loader.fetched
+      ..[a.key] = a
+      ..[b.key] = b;
+    final gr = VersionGroup([a, b]);
+    final first = loader.compare(gr)!;
+    expect(first.ranked.map((c) => c.$1.source), ['a', 'b']);
+    expect(identical(loader.compare(VersionGroup([a, b])), first), isTrue);
+    app.settings.set('versions.avoid', 'a');
+    expect(loader.compare(gr)!.ranked.map((c) => c.$1.source), ['b', 'a']);
+  });
+
   test('other sources are searched for copies a few at a time, as many as Settings says', () async {
     final dir = await Directory.systemTemp.createTemp('hon-others');
     addTearDown(() => dir.delete(recursive: true));

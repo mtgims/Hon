@@ -61,6 +61,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- An all-sources search does less on the screen's thread as sources answer: Best versions sends only the copies it hasn't grouped yet to the isolate that groups them, keeps each row's ranking until its copies change, and checks a result against the title's other names only when there are new ones. On a Samsung A53, these took about 40% of the frames that stalled during a search.
 - Spinners and progress bars no longer repaint what's around them every frame: during an all-sources search, the "Comparing sources…" spinner redrew the whole Best versions card, every row's text and borders, about 33 times a second.
 - Browse and Extensions no longer build every source's row when they open, only those on screen: with 167 extensions on a phone, the first frame of each took 134 ms and 94 ms.
 - An all-sources search does less work on the screen's thread each time a source answers: each copy's languages, names and edition are worked out once instead of on every update (a fifth of that thread's time during a search on a phone with 160 sources).
@@ -74,6 +75,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- `VersionGrouping` groups on an isolate of its own for the life of a search (`_Grouper`), which keeps every copy's facts it was sent; `CopyLoader.compare` keeps each row's ranking while its copies and their stats are the same objects; `OtherNames` remembers how many names a result was checked against (`NameList.size`).
 - `Spinner` takes `value` and `strokeWidth`, and `ProgressBar` (`lib/ui/kit/controls.dart`) is the kit's progress bar; each draws on a layer of its own. `test/ui_style_test.dart` refuses Flutter's progress indicators outside them.
 - `SectionList`, `LazySection` and `SectionTitle` (`lib/ui/kit/sections.dart`): a scrolling list of sections whose long ones build their rows as they're scrolled to. Browse, Extensions and a repo's page use it; a Settings page that scrolls by itself is a `_Cat.list`, given its heading.
 - `CopyFacts.of` and `chapterLanguages` (`lib/core/versions.dart`) keep a copy's facts per copy and its chapter languages per chapter list; `NameList`, `OtherNames` and Best versions' rows read them.

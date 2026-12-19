@@ -17,6 +17,9 @@ class NameList {
   final _names = <_Name>[];
   final _byKey = <String, _Name>{};
 
+  /// How many names there are: [matches] changes only when this grows.
+  int get size => _byKey.length;
+
   /// Every name so far, in the order they were found.
   List<String> get all => [for (final n in _names) n.title];
 

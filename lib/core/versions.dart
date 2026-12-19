@@ -276,6 +276,7 @@ class VersionGrouping {
   Set<String> _apart = const {};
   ({List<Gallery> copies, List<List<CopyFacts>> facts, Set<String> apart})? _next;
   var _running = false, _disposed = false;
+  _Grouper? _grouper;
 
   /// Groups [results] (source id → its results in order) unless they're the same copies as last
   /// time. Cheap to call on every build.
@@ -304,9 +305,13 @@ class VersionGrouping {
         _next = null;
         final List<List<int>> found;
         try {
-          found = await Telemetry.span('group', () => _groupAway(n.facts, n.apart), {'copies': n.copies.length});
+          final g = _grouper ??= _Grouper();
+          found = await Telemetry.span('group', () => g.group(n.facts, n.apart), {'copies': n.copies.length});
         } catch (_) {
-          // The last groups stay up, and the next answer tries again.
+          // The last groups stay up, and the next answer tries again with a new isolate, which
+          // can't have missed any copy's facts.
+          _grouper?.close();
+          _grouper = null;
           continue;
         }
         if (_disposed) return;
@@ -333,14 +338,76 @@ class VersionGrouping {
         results.entries.every((e) => sameList(_results[e.key], e.value));
   }
 
-  void dispose() => _disposed = true;
+  void dispose() {
+    _disposed = true;
+    _grouper?.close();
+  }
+}
+
+/// [groupFacts] on an isolate of its own that keeps every copy's facts it was sent: a search
+/// regroups on each answer, and sending every copy's facts each time cost the UI thread more
+/// than grouping them did. Each grouping sends only copies it hasn't seen, and the order as
+/// numbers.
+class _Grouper {
+  final _ids = Expando<int>();
+  var _sent = 0;
+  final _replies = ReceivePort();
+  late final Future<SendPort> _port = () async {
+    final ready = ReceivePort();
+    await Isolate.spawn(_groupWorker, (ready.sendPort, _replies.sendPort));
+    return await ready.first as SendPort;
+  }();
+  late final _answers = StreamIterator(_replies);
+
+  Future<List<List<int>>> group(List<List<CopyFacts>> bySources, Set<String> apart) async {
+    final fresh = <CopyFacts>[];
+    final order = [
+      for (final l in bySources)
+        [
+          for (final f in l)
+            _ids[f] ??= () {
+              fresh.add(f);
+              return _sent++;
+            }(),
+        ],
+    ];
+    (await _port).send((fresh, order, apart));
+    if (!await _answers.moveNext()) throw StateError('The grouping isolate is gone');
+    final found = _answers.current;
+    if (found is! List<List<int>>) throw StateError('$found');
+    return found;
+  }
+
+  void close() {
+    unawaited(_port.then((p) => p.send(null), onError: (_) {}));
+    unawaited(_answers.cancel());
+  }
+}
+
+void _groupWorker((SendPort, SendPort) ports) {
+  final (ready, replies) = ports;
+  final known = <CopyFacts>[];
+  final inbox = ReceivePort();
+  ready.send(inbox.sendPort);
+  inbox.listen((m) {
+    if (m is! (List<CopyFacts>, List<List<int>>, Set<String>)) {
+      inbox.close();
+      return;
+    }
+    final (fresh, order, apart) = m;
+    known.addAll(fresh);
+    try {
+      replies.send(groupFacts([for (final l in order) [for (final i in l) known[i]]], apart));
+    } catch (e) {
+      replies.send('$e');
+    }
+  });
 }
 
 List<VersionGroup> _groupsOf(List<List<int>> found, List<Gallery> copies) => [
       for (final l in found) VersionGroup([for (final i in l) copies[i]]),
     ];
 
-Future<List<List<int>>> _groupAway(List<List<CopyFacts>> facts, Set<String> apart) => Isolate.run(() => groupFacts(facts, apart));
 
 /// One title's copies in one language, for picking the best of them to read in it.
 class LanguageRow {
