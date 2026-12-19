@@ -258,9 +258,8 @@ List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
   return out;
 }
 
-/// [groupVersions] of an all-sources search as its sources answer. Each copy's [CopyFacts] are
-/// worked out once, and the grouping runs on another isolate, one at a time, on the latest
-/// results only: on the UI thread it took 13 ms a time with 160 sources, once per answer.
+/// [groupVersions] of an all-sources search as its sources answer, on another isolate, one at a
+/// time, on the latest copies only: on the UI thread it took 13 ms a time with 160 sources.
 /// [changed] is told when new [groups] are in.
 class VersionGrouping {
   VersionGrouping({required this.changed, this.away = true});
@@ -272,27 +271,22 @@ class VersionGrouping {
 
   List<VersionGroup> groups = const [];
 
-  Map<String, List<Gallery>> _results = const {};
-  Set<String> _apart = const {};
   ({List<Gallery> copies, List<List<CopyFacts>> facts, Set<String> apart})? _next;
   var _running = false, _disposed = false;
   _Grouper? _grouper;
 
-  /// Groups [results] (source id → its results in order) unless they're the same copies as last
-  /// time. Cheap to call on every build.
-  void update(Map<String, List<Gallery>> results, Set<String> apart) {
-    if (_disposed || _same(results, apart)) return;
-    _results = results;
-    _apart = {...apart};
-    final copies = [for (final l in results.values) ...l];
+  /// Groups [bySource], each source's copies in order with their facts.
+  void update(List<List<(Gallery, CopyFacts)>> bySource, Set<String> apart) {
+    if (_disposed) return;
+    final copies = [for (final l in bySource) for (final (g, _) in l) g];
     final facts = [
-      for (final l in results.values) [for (final g in l) CopyFacts.of(g)],
+      for (final l in bySource) [for (final (_, f) in l) f],
     ];
     if (!away) {
-      groups = _groupsOf(groupFacts(facts, _apart), copies);
+      groups = _groupsOf(groupFacts(facts, apart), copies);
       return;
     }
-    _next = (copies: copies, facts: facts, apart: _apart);
+    _next = (copies: copies, facts: facts, apart: apart);
     if (!_running) unawaited(_run());
   }
 
@@ -321,21 +315,6 @@ class VersionGrouping {
     } finally {
       _running = false;
     }
-  }
-
-  bool _same(Map<String, List<Gallery>> results, Set<String> apart) {
-    bool sameList(List<Gallery>? a, List<Gallery> b) {
-      if (a == null || a.length != b.length) return false;
-      for (var i = 0; i < b.length; i++) {
-        if (!identical(a[i], b[i])) return false;
-      }
-      return true;
-    }
-
-    return _apart.length == apart.length &&
-        _apart.containsAll(apart) &&
-        _results.length == results.length &&
-        results.entries.every((e) => sameList(_results[e.key], e.value));
   }
 
   void dispose() {

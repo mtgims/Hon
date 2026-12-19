@@ -17,9 +17,6 @@ class NameList {
   final _names = <_Name>[];
   final _byKey = <String, _Name>{};
 
-  /// How many names there are: [matches] changes only when this grows.
-  int get size => _byKey.length;
-
   /// Every name so far, in the order they were found.
   List<String> get all => [for (final n in _names) n.title];
 
@@ -51,10 +48,10 @@ class NameList {
 
   /// Whether [g] is this title: one of its names is one of these, and it is the same kind of
   /// edition.
-  bool matches(Gallery g) {
-    final f = CopyFacts.of(g);
-    return f.kind == _edition && f.names.keys.any(_byKey.containsKey);
-  }
+  bool matches(Gallery g) => matchesFacts(CopyFacts.of(g));
+
+  /// [matches], from a copy's facts.
+  bool matchesFacts(CopyFacts f) => f.kind == _edition && f.names.keys.any(_byKey.containsKey);
 
   /// The next name to search a source in [languages] for, after the names whose keys are in
   /// [asked]; null when none is worth a search there, or [most] were asked. The first title first; then a name in a

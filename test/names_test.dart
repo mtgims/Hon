@@ -9,7 +9,7 @@ import 'package:hon/core/names.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart' show FeedTab;
-import 'package:hon/core/versions.dart' show titleKey;
+import 'package:hon/core/versions.dart' show CopyFacts, titleKey;
 import 'package:hon/extensions/protocol.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -152,7 +152,9 @@ void main() {
     final other = OtherNames(app.copies, loader, 'Solo Leveling', changed: () {});
     addTearDown(other.stop);
     // C's result comes before B's, whose other name is the one C lists it under.
-    other.offer({'a': [seed], 'c': [korean], 'b': [bridge]});
+    other.update({
+      for (final (id, g) in [('a', seed), ('c', korean), ('b', bridge)]) id: [(g, CopyFacts.of(g))],
+    });
     await pumpEventQueue();
     expect(c.searched, isEmpty, reason: 'it has the title, under the name B brought in');
   });

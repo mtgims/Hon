@@ -518,7 +518,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
   void initState() {
     super.initState();
     sources = sortedSources();
-    session = SearchSession(sources, widget.query, settings: app.settings, library: app.library)..start();
+    session = SearchSession(sources, widget.query, settings: app.settings, library: app.library, copies: app.copies, away: app.persist, batch: app.persist ? const Duration(milliseconds: 100) : Duration.zero)..start();
   }
 
   @override
@@ -541,20 +541,14 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
     // Sections one by one, built as they scroll in: a phone can have a hundred sources.
     return GridLayout(
       layout: 'cover',
-      child: ListView.builder(
-        padding: withBarRoom(context, EdgeInsets.symmetric(vertical: edge)),
-        itemCount: sources.length + (versions ? 1 : 0),
+      child: CustomScrollView(slivers: [
+        if (versions) SliverPadding(padding: EdgeInsets.fromLTRB(edge, edge, edge, 0), sliver: BestVersions(session)),
+        SliverPadding(
+          padding: withBarRoom(context, EdgeInsets.only(top: versions ? 0 : edge, bottom: edge)),
+          sliver: SliverList.builder(
+        itemCount: sources.length,
         itemBuilder: (context, i) {
-          if (versions && i == 0) {
-            return Padding(
-              padding: EdgeInsets.symmetric(horizontal: edge),
-              child: Watch(
-                on: [session.part(SearchSession.foundPart), session.part(SearchSession.donePart)],
-                builder: (context, _) => BestVersions(session.found, query: widget.query.text, done: session.done),
-              ),
-            );
-          }
-          final s = sources[i - (versions ? 1 : 0)];
+          final s = sources[i];
           return Padding(
             padding: const EdgeInsets.only(bottom: 20),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -608,7 +602,9 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
             ]),
           );
         },
-      ),
+          ),
+        ),
+      ]),
     );
   }
 }

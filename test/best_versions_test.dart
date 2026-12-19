@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/ui/best_versions.dart';
+import 'package:hon/ui/browse.dart' show AllSourcesResults;
+import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:image/image.dart' as img;
 import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/copies.dart';
@@ -130,6 +132,11 @@ class PageSource extends SeriesSource {
 }
 
 /// Series pages wait for [gate].
+/// [results] as each source's copies with their facts, as a search session hands them to grouping.
+List<List<(Gallery, CopyFacts)>> bySource(Map<String, List<Gallery>> results) => [
+      for (final l in results.values) [for (final g in l) (g, CopyFacts.of(g))],
+    ];
+
 class GatedSeries extends Source {
   GatedSeries(this.id, this.gate);
   @override
@@ -141,6 +148,9 @@ class GatedSeries extends Source {
   bool get signedIn => false;
   @override
   bool get hasFavorites => false;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async =>
+      ResultPage([Gallery(source: id, id: '1', title: q.text, kind: 'series')]);
   @override
   Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     await gate.future;
@@ -188,20 +198,16 @@ void main() {
     final a = [series('a', 'Solo Leveling'), series('a', 'Other')];
     final results = {'a': a, 'b': [series('b', 'Na Honjaman Level Up', alt: 'Only I Level Up; Solo Leveling')]};
     final first = next();
-    grouping.update(results, const {});
+    grouping.update(bySource(results), const {});
     expect(grouping.groups, isEmpty, reason: 'nothing grouped on the calling thread');
     await first;
     expect(grouping.groups.map((g) => g.copies.map((c) => c.source)), [
       ['a', 'b']
     ]);
 
-    grouping.update({'a': [...a], 'b': results['b']!}, const {});
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    expect(told, 1, reason: 'the same copies again: not grouped again');
-
     final last = next();
     for (var i = 0; i < 10; i++) {
-      grouping.update({...results, 'c$i': [series('c$i', 'Other')]}, const {});
+      grouping.update(bySource({...results, 'c$i': [series('c$i', 'Other')]}), const {});
     }
     await last;
     await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -212,7 +218,7 @@ void main() {
     ]));
 
     grouping.dispose();
-    grouping.update({'x': [series('x', 'Solo Leveling')], 'y': [series('y', 'Solo Leveling')]}, const {});
+    grouping.update(bySource({'x': [series('x', 'Solo Leveling')], 'y': [series('y', 'Solo Leveling')]}), const {});
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect(grouping.groups.first.copies.first.source, isNot('x'), reason: 'disposed: nothing more is grouped');
   });
@@ -424,7 +430,7 @@ void main() {
     Future<void> settle(Map<String, List<Gallery>> results) async {
       final w = Completer<void>();
       waits.add(w);
-      grouping.update(results, const {});
+      grouping.update(bySource(results), const {});
       await w.future.timeout(const Duration(seconds: 10));
     }
 
@@ -444,25 +450,6 @@ void main() {
       {'a', 'b'},
       {'b', 'd'},
     ]));
-  });
-
-  test("a row's ranking is kept while its copies stay the same, and worked out again when a setting changes", () async {
-    final dir = await Directory.systemTemp.createTemp('hon-compare');
-    addTearDown(() => dir.delete(recursive: true));
-    app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
-    app.settings.set('versions.quality', false);
-    final loader = CopyLoader(app.copies);
-    addTearDown(loader.dispose);
-    final a = series('a', 'T', numbers: [1, 2, 3]), b = series('b', 'T', numbers: [1, 2]);
-    loader.fetched
-      ..[a.key] = a
-      ..[b.key] = b;
-    final gr = VersionGroup([a, b]);
-    final first = loader.compare(gr)!;
-    expect(first.ranked.map((c) => c.$1.source), ['a', 'b']);
-    expect(identical(loader.compare(VersionGroup([a, b])), first), isTrue);
-    app.settings.set('versions.avoid', 'a');
-    expect(loader.compare(gr)!.ranked.map((c) => c.$1.source), ['b', 'a']);
   });
 
   test('other sources are searched for copies a few at a time, as many as Settings says', () async {
@@ -640,6 +627,31 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets("opening one Best versions row rebuilds that row alone, not the other titles' rows or the sources' cards", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 2000), style: 'material');
+    app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false);
+    for (final id in ['a', 'b', 'c']) {
+      app.sources[id] = SeriesSource(id, id.toUpperCase(), [series(id, 'Solo Leveling', numbers: upTo(10)), series(id, 'Omniscient Reader', numbers: upTo(5))]);
+    }
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'x')))));
+    await t.pumpAndSettle();
+    expect(find.text('Solo Leveling'), findsWidgets);
+    expect(find.text('Omniscient Reader'), findsWidgets);
+    final built = <String>[];
+    debugOnRebuildDirtyWidget = (e, _) {
+      if (e.widget case CopyRow(:final gallery)) built.add('row ${gallery.title}');
+      if (e.widget case GalleryCard(:final gallery)) built.add('card ${gallery.title}');
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    final solo = find.ancestor(of: find.text('Solo Leveling').first, matching: find.byType(CopyRow));
+    await t.tap(find.descendant(of: find.ancestor(of: solo, matching: find.byType(Column)).first, matching: find.textContaining('+')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('B · 10 chapters', findRichText: true), findsOneWidget, reason: 'the row opened');
+    expect(built.where((b) => !b.contains('Solo Leveling')), isEmpty, reason: '$built');
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('“Not the same title” keeps a copy apart, with Undo, and Settings joins them again', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('versions.quality', false);
@@ -657,11 +669,12 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Best versions'), findsOneWidget);
     expect(app.settings.versionsApart, isEmpty);
+    // The search would start comparing page quality again, which Search's defaults turn on.
+    await t.pumpWidget(const SizedBox());
 
     app.settings.versionsApart = {'a:solo-leveling|b:solo-leveling'};
     app.settings.resetGroup('Search');
     expect(app.settings.versionsApart, isEmpty, reason: 'resetting Search joins them too');
-    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('copies named differently in search results group by the alternative titles on their series pages', (t) async {
@@ -732,12 +745,9 @@ void main() {
     for (final id in ['a', 'b']) {
       app.sources[id] = GatedSeries(id, gate);
     }
-    final results = {
-      for (final id in ['a', 'b']) id: [Gallery(source: id, id: '1', title: 'Kumo desu ga', kind: 'series')],
-    };
     final nav = GlobalKey<NavigatorState>();
-    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: ListView(children: [BestVersions(results, done: true)]))));
-    await t.pump();
+    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'Kumo desu ga')))));
+    await t.pump(const Duration(milliseconds: 200));
     expect(find.text('Comparing sources…'), findsWidgets);
 
     unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ColoredBox(color: Colors.black))));

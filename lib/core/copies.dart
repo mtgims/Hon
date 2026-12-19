@@ -158,10 +158,7 @@ class CopyLoader extends ChangeNotifier {
     copies.settings.addListener(_forget);
   }
 
-  void _forget() {
-    _stats.clear();
-    _compared.clear();
-  }
+  void _forget() => _stats.clear();
   final Copies copies;
 
   /// Each copy's series page, or null when it couldn't be fetched.
@@ -237,36 +234,14 @@ class CopyLoader extends ChangeNotifier {
     return (d, st);
   }
 
-  /// Each copy's stats while its page, probe and the settings stay the same: every rebuild
-  /// counted every copy's chapters again, a quarter of the UI thread in an all-sources search.
+  /// Each copy's stats while its page, probe and the settings stay the same.
   final _stats = <String, (Gallery, PageProbe?, VersionStats)>{};
 
   /// Best first, the copies that couldn't be compared, and those still loading. Null until all
   /// are in or, with [partial], until two are: a slow source shouldn't hold up the rest.
   /// [language]: the copies compared in it alone ([copy]).
-  Compared? compare(VersionGroup gr, {bool partial = false, String language = ''}) {
-    final all = [for (final g in gr.copies) (g, copy(g, language: language))];
-    final key = '$partial|$language|${gr.copies.map((g) => g.key).join('\n')}';
-    final kept = _compared[key];
-    if (kept != null && _sameCopies(kept.$1, all)) return kept.$2;
-    final r = _compare(all, partial, language);
-    _compared[key] = (all, r);
-    return r;
-  }
-
-  /// Each row's ranking while its copies and their stats stay the same objects: rows are built
-  /// again whenever a source answers.
-  final _compared = <String, (List<(Gallery, (Gallery, VersionStats?)?)>, Compared?)>{};
-
-  static bool _sameCopies(List<(Gallery, (Gallery, VersionStats?)?)> a, List<(Gallery, (Gallery, VersionStats?)?)> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      final (x, y) = (a[i].$2, b[i].$2);
-      if (!identical(a[i].$1, b[i].$1) || (x == null) != (y == null)) return false;
-      if (x != null && (!identical(x.$1, y!.$1) || !identical(x.$2, y.$2))) return false;
-    }
-    return true;
-  }
+  Compared? compare(VersionGroup gr, {bool partial = false, String language = ''}) =>
+      _compare([for (final g in gr.copies) (g, copy(g, language: language))], partial, language);
 
   Compared? _compare(List<(Gallery, (Gallery, VersionStats?)?)> all, bool partial, String language) {
     final waiting = [for (final (g, k) in all) if (k == null) g];
@@ -284,25 +259,6 @@ class CopyLoader extends ChangeNotifier {
       failed: [for (final k in known) if (k.$2 == null) k.$1],
       waiting: waiting,
     );
-  }
-
-  /// Results with the first [depth] replaced by their series pages, which list alternative
-  /// titles (search results seldom do: "So I'm a Spider, So What" is "Kumo Desu ga, Nani ka?"
-  /// only there). [ready] is false while some are on their way.
-  ({List<Gallery> items, bool ready}) withSeriesPages(List<Gallery> items, int depth) {
-    var ready = true;
-    final out = <Gallery>[];
-    for (final (i, g) in items.indexed) {
-      if (i >= depth) {
-        out.add(g);
-        continue;
-      }
-      fetch(g);
-      if (!has(g)) ready = false;
-      final d = fetched[g.key] ?? g;
-      if (copies.shown(d)) out.add(d);
-    }
-    return (items: out, ready: ready);
   }
 
   void _changed() {
@@ -327,7 +283,7 @@ class OtherNames {
   final Copies copies;
   final CopyLoader loader;
 
-  /// Called when [found] or [busy] changes, never from [offer] itself.
+  /// Called when [found] or [busy] changes, never from [update] itself.
   final void Function() changed;
   final String _key;
   final _stop = Stop();
@@ -335,19 +291,6 @@ class OtherNames {
 
   NameList? _names;
   final _asked = <String, Set<String>>{}, _running = <String>{}, _failed = <String>{};
-  final _learned = Set<Gallery>.identity();
-
-  /// How many names a result was found not to match: it can only match once there are more.
-  final _missed = Expando<int>();
-
-  bool _matches(NameList names, Gallery g) {
-    if (_learned.contains(g)) return true;
-    if (_missed[g] == names.size) return false;
-    final yes = names.matches(g);
-    if (!yes) _missed[g] = names.size;
-    return yes;
-  }
-  Map<String, List<Gallery>> _results = const {};
 
   /// Source id → its results that are the title, found by another name.
   final found = <String, List<Gallery>>{};
@@ -355,26 +298,23 @@ class OtherNames {
   /// Whether a source is being asked.
   bool get busy => _running.isNotEmpty;
 
-  /// The search's answers so far (source id → results, the first few as series pages; sources
-  /// that failed or are still searching absent). Once one is a series titled as searched, with
-  /// its series page in, the sources without it are asked by its other names.
-  void offer(Map<String, List<Gallery>> results) {
+  /// The search's answers so far: source id → its copies in order with their facts, the first
+  /// few as series pages, [found] among them; sources that failed or are still searching absent.
+  /// Once one is a series titled as searched, with its series page in, the names of every copy
+  /// that is the title are learned, and the sources without it are asked by them.
+  void update(Map<String, List<(Gallery, CopyFacts)>> results) {
     if (_stop.stopped || _key.length < 3 || copies.names < 2) return;
-    _results = results;
     final names = _names ??= _seed(results);
     if (names == null) return;
-    for (final l in [...results.values, ...found.values]) {
-      for (final g in l) {
-        if (!_learned.contains(g) && _matches(names, g)) {
-          _learned.add(g);
-          names.learn(g, lang: Copies.langOf(copies.sources[g.source]));
-        }
+    for (final l in results.values) {
+      for (final (g, f) in l) {
+        if (names.matchesFacts(f)) names.learn(g, lang: Copies.langOf(copies.sources[g.source]));
       }
     }
     for (final MapEntry(key: id, value: l) in results.entries) {
       final s = copies.sources[id];
       if (s == null || _running.contains(id) || _failed.contains(id)) continue;
-      if (l.any((g) => _matches(names, g)) || (found[id]?.isNotEmpty ?? false)) continue;
+      if ((found[id]?.isNotEmpty ?? false) || l.any((c) => names.matchesFacts(c.$2))) continue;
       final asked = _asked.putIfAbsent(id, () => {_key});
       if (names.next(s.languages, asked, most: copies.names) == null) continue;
       _running.add(id);
@@ -382,10 +322,10 @@ class OtherNames {
     }
   }
 
-  NameList? _seed(Map<String, List<Gallery>> results) {
+  NameList? _seed(Map<String, List<(Gallery, CopyFacts)>> results) {
     for (final l in results.values) {
-      for (final g in l) {
-        if (g.isSeries && loader.has(g) && CopyFacts.of(g).names.containsKey(_key)) return NameList(g, lang: Copies.langOf(copies.sources[g.source]));
+      for (final (g, f) in l) {
+        if (g.isSeries && loader.has(g) && f.names.containsKey(_key)) return NameList(g, lang: Copies.langOf(copies.sources[g.source]));
       }
     }
     return null;
@@ -402,8 +342,6 @@ class OtherNames {
     } finally {
       _running.remove(s.id);
     }
-    // Its copy may have brought names the others weren't asked in.
-    offer(_results);
     changed();
   }
 

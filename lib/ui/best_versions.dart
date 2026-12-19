@@ -10,6 +10,7 @@ import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/versions.dart';
 import '../core/copies.dart';
+import '../core/search_session.dart';
 import '../core/work.dart';
 import 'browse.dart' show sourceIcon;
 import 'detail_screen.dart' show DetailScreen;
@@ -38,121 +39,87 @@ void openVersions(BuildContext context, Gallery g) {
   Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => VersionsScreen(g, fromSeriesPage: page)));
 }
 
-/// The best copy of each title several sources have, above an all-sources search's rows.
+/// The best copy of each title several sources have, above an all-sources search's rows. A
+/// sliver whose rows are items of their own, each rebuilt only when [SearchSession] says its row
+/// changed.
 class BestVersions extends StatefulWidget {
-  /// Source id → its shown results, in order; sources still searching are absent.
-  final Map<String, List<Gallery>> results;
-
-  /// What was searched, whose title is looked for under its other names on the sources that
-  /// answered without it, and whether every source has answered.
-  final String query;
-  final bool done;
-  const BestVersions(this.results, {super.key, this.query = '', this.done = false});
+  final SearchSession session;
+  const BestVersions(this.session, {super.key});
   @override
   State<BestVersions> createState() => _BestVersionsState();
 }
 
-class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClientMixin, RebuildWhenShown {
-  // In a lazy list: scrolled away, it would forget the series pages it loaded.
-  @override
-  bool get wantKeepAlive => true;
+class _BestVersionsState extends State<BestVersions> {
+  /// Each row's widget, kept while it stays where it is, so a change to which rows there are
+  /// doesn't build the others again.
+  final _items = <(String, bool, bool), Widget>{};
 
-  final loader = CopyLoader(app.copies);
-  final open = <String>{};
-
-  @override
-  void initState() {
-    super.initState();
-    loader.addListener(_update);
-  }
-
-  void _update() => whenShown(() {});
-
-  late var _other = _otherNames();
-
-  OtherNames _otherNames() => OtherNames(app.copies, loader, widget.query, changed: () {
-        if (mounted) whenShown(() {});
-      });
+  SearchSession get session => widget.session;
 
   @override
-  void didUpdateWidget(BestVersions old) {
-    super.didUpdateWidget(old);
-    if (old.query != widget.query) {
-      _other.stop();
-      _other = _otherNames();
-    }
-  }
+  Widget build(BuildContext context) => Watch(
+        on: [session.part(SearchSession.bestPart), session.part(SearchSession.statusPart)],
+        builder: (context, _) {
+          final keys = session.bestRows, status = session.status;
+          if (keys.isEmpty) return const SliverToBoxAdapter(child: SizedBox.shrink());
+          final n = keys.length + (status == null ? 0 : 1);
+          final items = <(String, bool, bool), Widget>{
+            for (final (i, k) in keys.indexed) (k, i == 0, i == n - 1): _items[(k, i == 0, i == n - 1)] ?? _item(k, i == 0, i == n - 1),
+          };
+          _items
+            ..clear()
+            ..addAll(items);
+          return SliverList.list(children: [
+            SectionTitle(tr('Best versions')),
+            ...items.values,
+            if (status != null)
+              Padding(
+                key: const ValueKey(#status),
+                padding: const EdgeInsets.only(bottom: 24),
+                child: SectionRow(
+                  first: false,
+                  last: true,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        child: _Waiting(switch (status) {
+                          BestStatus.names => tr('Searching under its other names…'),
+                          BestStatus.comparing => tr('Comparing sources…'),
+                        })),
+                  ),
+                ),
+              ),
+          ]);
+        },
+      );
 
-  late final grouping = VersionGrouping(away: app.persist, changed: () {
-    if (mounted) whenShown(() {});
-  });
+  Widget _item(String key, bool first, bool last) => Padding(
+        key: ValueKey(key),
+        padding: EdgeInsets.only(bottom: last ? 24 : 0),
+        child: SectionRow(
+          first: first,
+          last: last,
+          child: Watch(on: [session.part(SearchSession.rowPart(key)), Motion.part], builder: (context, _) {
+            final r = session.row(key);
+            return r == null ? const SizedBox.shrink() : _row(context, r);
+          }),
+        ),
+      );
 
-  @override
-  void dispose() {
-    grouping.dispose();
-    _other.stop();
-    loader.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    final s = app.settings, depth = s.d('versions.depth').round();
-    var ready = true;
-    final results = <String, List<Gallery>>{};
-    for (final MapEntry(:key, :value) in widget.results.entries) {
-      final r = loader.withSeriesPages(value, depth);
-      results[key] = r.items;
-      ready = ready && r.ready;
-    }
-    _other.offer(results);
-    for (final MapEntry(:key, :value) in _other.found.entries) {
-      final base = results[key] ?? const <Gallery>[];
-      results[key] = [...base, for (final g in value) if (!base.any((b) => b.key == g.key)) g];
-    }
-    grouping.update(results, s.versionsApart);
-    final groups = grouping.groups.take(s.d('versions.count').round()).toList();
-    for (final gr in groups) {
-      loader.load(gr);
-    }
-    final mine = app.copies.myLanguages(chapters: true).toList();
-    final rows = [
-      for (final gr in groups)
-        for (final row in s.b('versions.byLanguage') ? languageRows(gr, loader.languagesOf, mine: mine, query: widget.query) : [LanguageRow('', gr)]) (row, gr),
-    ];
-    if (rows.isEmpty) return const SizedBox.shrink();
-    // One row for as long as anything may still change the groups: shown and hidden by each
-    // answer and series page, it blinked at the bottom.
-    final busy = _other.busy ? tr('Searching under its other names…') : (!widget.done || !ready ? tr('Comparing sources…') : null);
-    return Section(
-      title: tr('Best versions'),
-      children: [
-        for (final (row, gr) in rows) _group(context, row, gr),
-        if (busy != null)
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: _Waiting(busy))),
-      ],
-    );
-  }
-
-  /// [row]: one language's copies of the title [whole].
-  Widget _group(BuildContext context, LanguageRow row, VersionGroup whole) {
-    final gr = row.group;
+  Widget _row(BuildContext context, BestRow row) {
     // The row is there from the first answer; what's known fills it in, so nothing below moves.
-    final cmp = loader.compare(gr, partial: true, language: row.language);
+    final cmp = row.compared;
     final best = cmp?.ranked.firstOrNull;
-    final head = best?.$1 ?? gr.copies.first;
+    final head = best?.$1 ?? row.copies.first;
     final List<(Gallery, Widget)> others = cmp == null
-        ? [for (final g in gr.copies.skip(1)) (g, _Waiting(tr('Loading…')))]
+        ? [for (final g in row.copies.skip(1)) (g, _Waiting(tr('Loading…')))]
         : [
             for (final r in cmp.ranked.skip(1)) (r.$1, SourceLine(r.$1.source, versionLine(r.$2))),
             for (final g in cmp.failed) (g, SourceLine(g.source, tr('Couldn\'t compare'))),
             for (final g in cmp.waiting) (g, _Waiting(tr('Loading…'))),
           ];
-    final waiting = cmp?.waiting.length ?? gr.copies.length;
-    final expanded = open.contains(row.key);
+    final waiting = cmp?.waiting.length ?? row.copies.length;
     final Widget summary = cmp == null
         ? Text(tr('Comparing…'), key: const ValueKey(''), style: RowText.help(context))
         : SourceLine(head.source, best == null ? tr('Couldn\'t compare') : versionLine(best.$2), key: ValueKey('${head.key} ${best?.$2.chapters}'));
@@ -166,9 +133,9 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
             child: summary,
           ),
           const SizedBox(height: 4),
-          SourceStrip(gr.copies, loaded: (g) => loader.copy(g, language: row.language)?.$2 != null, best: best?.$1.key),
+          SourceStrip(row.copies, loaded: (g) => row.loaded.contains(g.key), best: best?.$1.key),
         ]),
-        menu: () => _menu(context, head, whole),
+        menu: () => _menu(context, head, row.whole),
         trailing: others.isEmpty
             ? null
             : Tooltip(
@@ -177,15 +144,15 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
                   if (waiting > 0) plural(waiting, '1 still loading', '{n} still loading'),
                 ].join(' · '),
                 child: TextButton.icon(
-                  onPressed: () => setState(() => expanded ? open.remove(row.key) : open.add(row.key)),
-                  icon: waiting > 0 ? const Spinner(size: 14) : Icon(expanded ? Icons.expand_less : Icons.expand_more),
+                  onPressed: () => session.toggle(row.key),
+                  icon: waiting > 0 ? const Spinner(size: 14) : Icon(row.open ? Icons.expand_less : Icons.expand_more),
                   label: Text('+${others.length}'),
                 ),
               ),
       ),
-      if (expanded)
+      if (row.open)
         for (final (g, line) in others)
-          CopyRow(gallery: g, cover: false, line: line, menu: cmp == null || cmp.waiting.contains(g) ? null : () => _menu(context, g, whole)),
+          CopyRow(gallery: g, cover: false, line: line, menu: cmp == null || cmp.waiting.contains(g) ? null : () => _menu(context, g, row.whole)),
     ]);
   }
 }
