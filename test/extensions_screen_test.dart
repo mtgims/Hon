@@ -6,6 +6,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/kit/kit.dart';
+import 'package:hon/extensions/extensions.dart' show Installed;
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/extension_look.dart';
@@ -196,6 +197,23 @@ void main() {
     }));
     return repo;
   }
+
+  testWidgets('hundreds of installed extensions: only the rows on screen are built, and scrolling reaches the last', (t) async {
+    await start(t, const Size(390, 844), layout: 'touch', style: 'material');
+    for (var i = 0; i < 200; i++) {
+      final id = 'site${i.toString().padLeft(3, '0')}';
+      app.extensions.installed[id] = Installed(id, '1.0.0', '', {'name': 'Site ${i.toString().padLeft(3, '0')}', 'site': 'https://$id.example/'});
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    openSettings('Extensions');
+    await t.pumpAndSettle();
+    expect(find.text('Installed'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Site \d+$'), skipOffstage: false).evaluate().length, lessThan(30));
+    await t.scrollUntilVisible(find.text('Check all'), 600, scrollable: find.byType(Scrollable).last);
+    expect(find.text('Site 199'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Site \d+$'), skipOffstage: false).evaluate().length, lessThan(30));
+  });
 
   testWidgets("a repo page offers another source's copy only as a replacement, which drops the sign-in", (t) async {
     await start(t, const Size(390, 844), layout: 'touch', style: 'material');

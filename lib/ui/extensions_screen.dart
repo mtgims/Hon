@@ -68,19 +68,14 @@ class ExtensionsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
 
-  Widget _body(BuildContext context) => Pane(
-        title: tr('Extensions'),
-        body: SingleChildScrollView(
-          padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 28 : 16)),
-          child: Align(
-              alignment: columnAlign(context),
-              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: const ExtensionsPage())),
-        ),
-      );
+  Widget _body(BuildContext context) => Pane(title: tr('Extensions'), body: const ExtensionsPage());
 }
 
+/// Scrolls by itself, building installed extensions as they're scrolled to. [heading] goes at
+/// its top.
 class ExtensionsPage extends StatefulWidget {
-  const ExtensionsPage({super.key});
+  final Widget? heading;
+  const ExtensionsPage({super.key, this.heading});
   @override
   State<ExtensionsPage> createState() => _ExtensionsPageState();
 }
@@ -246,7 +241,11 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
               OptTile(options.firstWhere((o) => o.key == 'ext.updates')),
             ],
           );
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          return SectionList(
+              padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 28 : 16)),
+              maxWidth: 820,
+              parts: [
+            ?widget.heading,
             Section(
               title: tr('Repos'),
               trailing: TextButton.icon(onPressed: _addRepo, icon: const Icon(Icons.add_link, size: 18), label: Text(tr('Add'))),
@@ -270,20 +269,32 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
               ],
             ),
             if (pending.isNotEmpty) updatesSection,
-            Section(
+            // Rows one by one: there can be hundreds.
+            LazySection(
               title: tr('Installed'),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 MenuButton(Icons.add, tr('Add extensions'), _addMenu, label: tr('Add')),
                 if (list.length > 1) MenuButton(Icons.more_horiz, tr('More'), () => _manyMenu(list)),
               ]),
-              children: [
-                if (list.isEmpty)
-                  FieldRow(
+              rows: list.isEmpty ? 1 : list.length + 1,
+              row: (context, n) {
+                if (list.isEmpty) {
+                  return FieldRow(
                     title: tr('No extensions yet'),
                     control: FilledButton(onPressed: _addRepo, child: Text(tr('Add a repo…'))),
-                  ),
-                for (final i in list)
-                  FieldRow(
+                  );
+                }
+                if (n == list.length) {
+                  return FieldRow(
+                    title: tr('Check all'),
+                    small: true,
+                    control: OutlinedButton(
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CheckupScreen())),
+                        child: Text(tr('Check'))),
+                  );
+                }
+                final i = list[n];
+                return FieldRow(
                     leading: ExtensionIcon(i.manifest, size: 40),
                     leadingWidth: 40,
                     title: _name(i),
@@ -299,16 +310,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                       final u? => FilledButton.tonal(onPressed: () => _update(u), child: Text(tr('Update'))),
                       null => const Icon(Icons.chevron_right),
                     },
-                  ),
-                if (list.isNotEmpty)
-                  FieldRow(
-                    title: tr('Check all'),
-                    small: true,
-                    control: OutlinedButton(
-                        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CheckupScreen())),
-                        child: Text(tr('Check'))),
-                  ),
-              ],
+                  );
+              },
             ),
             if (pending.isEmpty) updatesSection,
           ]);
@@ -681,21 +684,14 @@ class _RepoPageState extends State<RepoPage> {
                     builder: (context, _) {
                       final shown = r.extensions.where(_shown).toList();
                       // Rows one by one: a repo can list hundreds.
-                      return _Readable(
-                        desk: desk,
-                        rows: shown.length,
-                        row: (context, i) => Padding(
-                          padding: EdgeInsets.only(bottom: i == shown.length - 1 ? 24 : 0),
-                          child: SectionRow(first: i == 0, last: i == shown.length - 1, child: _entry(r, shown[i])),
-                        ),
-                        children: [
-                          _RepoHeader(r, widget.url),
-                          _filters(r),
-                          _actions(r, shown),
-                          if (shown.isEmpty)
-                            Section(children: [FieldRow(title: r.extensions.isEmpty ? tr('This repo is empty') : tr('None match'), control: SizedBox())]),
-                        ],
-                      );
+                      return _Readable(desk: desk, children: [
+                        _RepoHeader(r, widget.url),
+                        _filters(r),
+                        _actions(r, shown),
+                        if (shown.isEmpty)
+                          Section(children: [FieldRow(title: r.extensions.isEmpty ? tr('This repo is empty') : tr('None match'), control: SizedBox())]),
+                        LazySection(rows: shown.length, row: (_, i) => _entry(r, shown[i])),
+                      ]);
                     },
                   ),
           );
@@ -1483,22 +1479,13 @@ class _TextSettingState extends State<_TextSetting> {
 /// Capped at a readable width, centered on wide screens.
 class _Readable extends StatelessWidget {
   final bool desk;
-  final List<Widget> children;
 
-  /// Rows after [children], built only when scrolled to.
-  final int rows;
-  final IndexedWidgetBuilder? row;
-  const _Readable({required this.desk, required this.children, this.rows = 0, this.row});
+  /// Widgets and [LazySection]s.
+  final List<Object> children;
+  const _Readable({required this.desk, required this.children});
   @override
-  Widget build(BuildContext context) => WidthBuilder(builder: (context, width) {
-        final pad = desk ? 28.0 : 16.0;
-        final side = ((width - 900) / 2).clamp(pad, double.infinity);
-        return ListView.builder(
-          padding: withBarRoom(context, EdgeInsets.fromLTRB(side, pad, side, pad)),
-          itemCount: children.length + (row == null ? 0 : rows),
-          itemBuilder: (context, i) => i < children.length ? children[i] : row!(context, i - children.length),
-        );
-      });
+  Widget build(BuildContext context) => SectionList(
+      padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)), maxWidth: 900, align: Alignment.topCenter, parts: children);
 }
 
 /// "passed 2 h ago; the one before lasted about 1 day", so the user knows when to expect the next.

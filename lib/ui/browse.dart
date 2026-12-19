@@ -196,9 +196,10 @@ class _SourcesViewState extends State<SourcesView> {
                   .toList();
           final rest = [for (final s in sorted) if (!pinned.contains(s.id) && !recent.contains(s)) s];
           final edge = isDesktop(context) ? 24.0 : 16.0;
-          return ListView(
+          return SectionList(
             padding: withBarRoom(context, EdgeInsets.fromLTRB(edge, edge / 2, edge, edge)),
-            children: [
+            align: Alignment.topCenter,
+            parts: [
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
@@ -227,8 +228,8 @@ class _SourcesViewState extends State<SourcesView> {
               ),
               if (top.isNotEmpty) Section(title: tr('Pinned'), children: [for (final s in top) _SourceRow(s, mine)]),
               if (recent.isNotEmpty) Section(title: tr('Recent'), children: [for (final s in recent) _SourceRow(s, mine)]),
-              if (rest.isNotEmpty)
-                Section(title: top.isEmpty && recent.isEmpty ? null : tr('All sources'), children: [for (final s in rest) _SourceRow(s, mine)]),
+              // Rows one by one: there can be hundreds of sources.
+              LazySection(title: top.isEmpty && recent.isEmpty ? null : tr('All sources'), rows: rest.length, row: (_, i) => _SourceRow(rest[i], mine)),
               if (top.isEmpty && recent.isEmpty && rest.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(24),

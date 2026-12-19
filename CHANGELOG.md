@@ -61,6 +61,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- Browse and Extensions no longer build every source's row when they open, only those on screen: with 167 extensions on a phone, the first frame of each took 134 ms and 94 ms.
 - An all-sources search does less work on the screen's thread each time a source answers: each copy's languages, names and edition are worked out once instead of on every update (a fifth of that thread's time during a search on a phone with 160 sources).
 - Best versions treats the same edition words in another order ("Novel Colored", "Colored Novel") as the same edition when grouping copies.
 - An all-sources search no longer stutters as sources answer: Best versions groups the copies away from the screen's thread, where it took up to 13 ms each time a source answered with 160 sources.
@@ -72,6 +73,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- `SectionList`, `LazySection` and `SectionTitle` (`lib/ui/kit/sections.dart`): a scrolling list of sections whose long ones build their rows as they're scrolled to. Browse, Extensions and a repo's page use it; a Settings page that scrolls by itself is a `_Cat.list`, given its heading.
 - `CopyFacts.of` and `chapterLanguages` (`lib/core/versions.dart`) keep a copy's facts per copy and its chapter languages per chapter list; `NameList`, `OtherNames` and Best versions' rows read them.
 - `Awake` stops its ticker when the last wait is cancelled, not at the next tick, which left a timer pending at the end of a widget test.
 - `VersionGrouping` (`lib/core/versions.dart`) groups an all-sources search on another isolate, one grouping at a time on the latest answers, from each copy's `CopyFacts` worked out once; `groupFacts` is the grouping itself, and `groupVersions` runs both at once. Best versions' own throttle is gone.

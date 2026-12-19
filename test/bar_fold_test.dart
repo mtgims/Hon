@@ -26,9 +26,14 @@ void main() {
       await t.pumpAndSettle();
       nav.go('home');
       await t.pumpAndSettle();
-      final h0 = 600 + mainList(t)!.maxScrollExtent - extra;
-      t.view.physicalSize = Size(436, h0);
-      await t.pumpAndSettle();
+      // Twice: the list builds its rows as they come on screen, so its length is a guess until
+      // they all have.
+      var h0 = 600.0;
+      for (var i = 0; i < 2; i++) {
+        h0 += mainList(t)!.maxScrollExtent - extra;
+        t.view.physicalSize = Size(436, h0);
+        await t.pumpAndSettle();
+      }
       expect(mainList(t)!.maxScrollExtent, closeTo(extra, 1));
 
       final bar = find.byType(HidingBar).last;

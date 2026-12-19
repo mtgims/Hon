@@ -122,16 +122,7 @@ class Section extends StatelessWidget {
     return Padding(
       padding: margin,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (title != null)
-          Padding(
-            padding: EdgeInsets.fromLTRB(side, 0, ios ? 8 : 4, ios ? 6 : 8),
-            child: Row(children: [
-              Expanded(
-                  child: Text(title!,
-                      style: ios ? text.bodyMedium?.copyWith(color: p.muted, fontWeight: FontWeight.w500) : text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
-              ?trailing,
-            ]),
-          ),
+        if (title != null) SectionTitle(title!, trailing: trailing),
         if (help != null)
           Padding(padding: EdgeInsets.fromLTRB(side, 0, 4, 8), child: Text(help!, style: text.bodySmall?.copyWith(color: p.muted))),
         Material(
@@ -156,14 +147,7 @@ extension on Section {
     return Padding(
       padding: margin,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (title != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 4, 10),
-            child: Row(children: [
-              Expanded(child: Text(title!, style: text.titleSmall?.copyWith(color: p.s.primary, fontWeight: FontWeight.w600))),
-              ?trailing,
-            ]),
-          ),
+        if (title != null) SectionTitle(title!, trailing: trailing),
         if (help != null) Padding(padding: const EdgeInsets.fromLTRB(16, 0, 4, 10), child: Text(help!, style: text.bodySmall?.copyWith(color: p.muted))),
         for (final (i, c) in children.indexed)
           switch (c) {
@@ -174,6 +158,91 @@ extension on Section {
       ]),
     );
   }
+}
+
+/// A [Section]'s title, with [trailing] at its end.
+class SectionTitle extends StatelessWidget {
+  final String title;
+  final Widget? trailing;
+  const SectionTitle(this.title, {super.key, this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme, ios = iosStyle(context);
+    if (settingsLook(context)) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 4, 10),
+        child: Row(children: [
+          Expanded(child: Text(title, style: text.titleSmall?.copyWith(color: p.s.primary, fontWeight: FontWeight.w600))),
+          ?trailing,
+        ]),
+      );
+    }
+    // iOS: plain grey heading in line with the rows' text.
+    return Padding(
+      padding: EdgeInsets.fromLTRB(ios ? 16 : 4, 0, ios ? 8 : 4, ios ? 6 : 8),
+      child: Row(children: [
+        Expanded(
+            child: Text(title,
+                style: ios ? text.bodyMedium?.copyWith(color: p.muted, fontWeight: FontWeight.w500) : text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+        ?trailing,
+      ]),
+    );
+  }
+}
+
+/// A [Section] for a [SectionList], whose rows are built as they're scrolled to: for sections of
+/// hundreds of rows. [row] builds the row at an index below [rows].
+class LazySection {
+  final String? title;
+  final Widget? trailing;
+  final int rows;
+  final Widget Function(BuildContext context, int i) row;
+  const LazySection({this.title, this.trailing, required this.rows, required this.row});
+
+  int get _length => rows == 0 ? 0 : (title == null ? 0 : 1) + rows;
+
+  Widget _part(BuildContext context, int i) {
+    if (title != null && i-- == 0) return SectionTitle(title!, trailing: trailing);
+    final last = i == rows - 1;
+    return Padding(
+      padding: EdgeInsets.only(bottom: last ? 24 : 0),
+      child: SectionRow(first: i == 0, last: last, child: row(context, i)),
+    );
+  }
+}
+
+/// A scrolling column of [parts], each a widget or a [LazySection], that builds only what is on
+/// screen. At most [maxWidth] wide, placed as [columnAlign] says.
+class SectionList extends StatelessWidget {
+  final List<Object> parts;
+  final EdgeInsets padding;
+  final double maxWidth;
+  final Alignment? align;
+  const SectionList({super.key, required this.parts, this.padding = EdgeInsets.zero, this.maxWidth = double.infinity, this.align});
+
+  @override
+  Widget build(BuildContext context) => WidthBuilder(builder: (context, width) {
+        final room = math.max(0.0, width - padding.horizontal - maxWidth);
+        final left = switch (align ?? columnAlign(context)) { Alignment(x: < 0) => 0.0, Alignment(x: > 0) => room, _ => room / 2 };
+        final starts = <int>[];
+        var n = 0;
+        for (final part in parts) {
+          starts.add(n);
+          n += part is LazySection ? part._length : 1;
+        }
+        return ListView.builder(
+          padding: padding.copyWith(left: padding.left + left, right: padding.right + room - left),
+          itemCount: n,
+          itemBuilder: (context, i) {
+            var k = starts.length - 1;
+            while (starts[k] > i) {
+              k--;
+            }
+            return switch (parts[k]) { final LazySection s => s._part(context, i - starts[k]), final Widget w => w, _ => const SizedBox() };
+          },
+        );
+      });
 }
 
 double sectionRadius(BuildContext context) => iosStyle(context) ? Radii.group : Radii.md;

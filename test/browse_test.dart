@@ -198,6 +198,22 @@ void main() {
     });
   }
 
+  testWidgets('hundreds of sources: Browse builds only the rows on screen, and scrolling reaches the last', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    for (var i = 0; i < 200; i++) {
+      final n = 'Site ${i.toString().padLeft(3, '0')}';
+      app.sources[n] = FeedSource(n, n);
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    nav.go('home');
+    await t.pumpAndSettle();
+    final rows = find.textContaining(RegExp(r'^Site \d+$'), skipOffstage: false);
+    expect(rows.evaluate().length, lessThan(30));
+    await t.scrollUntilVisible(find.text('Site 199'), 600, scrollable: find.byType(Scrollable).last);
+    expect(rows.evaluate().length, lessThan(30));
+  });
+
   testWidgets('all sources search a few at a time, as many as Settings says, and every one gets its turn', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     final held = <Completer<void>>[];

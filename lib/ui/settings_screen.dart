@@ -38,7 +38,13 @@ class _Cat {
   final IconData icon;
   final Widget Function()? page; // null = generated from the option table
   final String ui; // like Opt.ui
-  const _Cat(this.name, this.icon, this.help, [this.page, this.ui = '']);
+
+  /// A page that scrolls by itself, with the heading to show at its top.
+  final Widget Function({Widget? heading})? list;
+  const _Cat(this.name, this.icon, this.help, [this.page, this.ui = '']) : list = null;
+  const _Cat.list(this.name, this.icon, this.help, Widget Function({Widget? heading}) this.list)
+      : page = list,
+        ui = '';
 }
 
 final _cats = <String, List<_Cat>>{
@@ -54,7 +60,7 @@ final _cats = <String, List<_Cat>>{
     _Cat(trKey('Shortcuts'), Icons.keyboard_outlined, trKey('Every key, rebindable'), KeysPage.new, 'desktop'),
   ],
   trKey('Content'): [
-    _Cat(trKey('Extensions'), Icons.extension_outlined, trKey('Sites, repos and sign-ins'), ExtensionsPage.new),
+    _Cat.list(trKey('Extensions'), Icons.extension_outlined, trKey('Sites, repos and sign-ins'), ExtensionsPage.new),
     _Cat(trKey('Search'), Icons.search, trKey('Defaults and suggestions')),
     _Cat(trKey('Filter behavior'), Icons.rule, trKey('Where your rules apply')),
   ],
@@ -411,11 +417,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _shows(_Cat c) => c.ui != (isDesktop(context) ? 'touch' : 'desktop');
   Iterable<_Cat> get _all => _cats.values.expand((c) => c).where(_shows);
 
+  Widget _heading(_Cat c) => Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Text(tr(c.name), style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)));
+
   Widget _page(_Cat c, {bool heading = false}) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (heading) ...[
-          Text(tr(c.name), style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 20),
-        ],
+        if (heading) _heading(c),
         if (c.page != null)
           c.page!()
         else ...[
@@ -511,6 +518,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 padding: withBarRoom(context, pad),
                 child: Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: w)),
               );
+          Widget page(_Cat c, {required bool heading}) => switch (c.list) {
+                final list? => KeyedSubtree(key: ValueKey(c.name), child: list(heading: heading ? _heading(c) : null)),
+                null => scroll(_page(c, heading: heading)),
+              };
           final search = SearchBox(tr('Search settings'), width: 600, onChanged: (v) => setState(() => filter = v));
 
           if (!two) {
@@ -522,7 +533,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: tr(current.name),
                   onBack: () => nav.settingsCategory.value = null,
                   actions: [if (desk) BarAction(Icons.list, tr('All settings'), () => nav.settingsCategory.value = null)],
-                  body: scroll(_page(current, heading: desk)),
+                  body: page(current, heading: desk),
                 ),
               );
             }
@@ -592,7 +603,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ]),
                 ),
               ),
-              Expanded(child: filter.isNotEmpty ? scroll(_results()) : scroll(_page(shown, heading: true))),
+              Expanded(child: filter.isNotEmpty ? scroll(_results()) : page(shown, heading: true)),
             ]),
           );
         }),
