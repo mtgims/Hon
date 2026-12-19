@@ -10,6 +10,7 @@ import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/browse.dart';
+import 'package:hon/ui/widgets.dart' show Watch;
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/lists.dart';
@@ -262,6 +263,38 @@ void main() {
     nav.currentState!.pop();
     await t.pumpAndSettle();
     expect(find.text('Held s0 result'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a covered search with Best versions builds nothing as answers come in, then each new card once', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final held = <Completer<void>>[];
+    app.sources
+      ..clear()
+      ..['s0'] = HeldSource('s0', held)
+      ..['s1'] = HeldSource('s1', held);
+    final nav = GlobalKey<NavigatorState>();
+    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'x')))));
+    await t.pump();
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ColoredBox(color: Colors.black))));
+    await t.pumpAndSettle();
+    final built = <String, int>{};
+    var underCover = 0;
+    debugOnRebuildDirtyWidget = (e, _) {
+      if (e.widget case GalleryCard(key: ValueKey(:final String value))) built[value] = (built[value] ?? 0) + 1;
+      if (e.widget is Watch) underCover++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    for (final c in [...held]) {
+      c.complete();
+      await t.pump();
+      await t.pump();
+    }
+    expect(underCover, 0, reason: 'nothing under the cover is built');
+    expect(built, isEmpty);
+    nav.currentState!.pop();
+    await t.pumpAndSettle();
+    expect(built, {for (final id in ['s0', 's1']) Gallery(source: id, id: 'g', title: '').key: 1});
     await t.pumpWidget(const SizedBox());
   });
 

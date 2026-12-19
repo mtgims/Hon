@@ -23,6 +23,23 @@ Map<String, List<String>> imports(String dir) => {
 
 bool _inside(String path, String dir) => path.startsWith('$dir/');
 
+/// The method body that starts at [at] (its `{`, or the `>` of `=>`): up to the matching brace,
+/// or for an arrow body up to the `;` that ends it outside brackets.
+String _body(String text, int at) {
+  var depth = 0;
+  final arrow = text[at] == '>';
+  for (var i = at; i < text.length; i++) {
+    final c = text[i];
+    if (c == '{' || c == '(' || c == '[') depth++;
+    if (c == '}' || c == ')' || c == ']') {
+      depth--;
+      if (!arrow && depth == 0) return text.substring(at, i + 1);
+    }
+    if (arrow && c == ';' && depth == 0) return text.substring(at, i + 1);
+  }
+  return text.substring(at);
+}
+
 // dart:ui is the engine's (sizes, locales, codecs), not the widgets'.
 bool _flutterBeyondFoundation(String uri) =>
     uri.startsWith('package:material_ui/') ||
@@ -99,13 +116,28 @@ void main() {
   });
 
   test('screens leave the search under other names and the grouping of copies to the search sessions', () {
-    final work = RegExp(r'\b(OtherNames|VersionGrouping|groupVersions|groupFacts)\b');
+    final work = RegExp(r'\b(CopyLoader|OtherNames|VersionGrouping|groupVersions|groupFacts|groupWith)\b');
     final found = [
       for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
         for (final (i, line) in f.readAsLinesSync().indexed)
           if (work.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
     ];
-    expect(found, isEmpty, reason: 'SearchSession and CompareSession work them out once per batch; a build does it on every frame');
+    expect(found, isEmpty, reason: 'SearchSession, CompareSession and BetterSources work them out once per batch; a build does it on every frame');
+  });
+
+  test('no build method makes or starts a search session', () {
+    final starts = RegExp(r'\b(SearchSession|CompareSession|BetterSources)\(|\b_?session\??\.start\(');
+    final found = <String>[];
+    for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+      final text = f.readAsStringSync();
+      for (final m in RegExp(r'Widget (build|_build\w*)\([^)]*\)\s*(\{|=>)').allMatches(text)) {
+        final body = _body(text, m.end - 1);
+        for (final hit in starts.allMatches(body)) {
+          found.add('${f.path}: ${m[1]}: ${hit[0]}');
+        }
+      }
+    }
+    expect(found, isEmpty, reason: 'a build runs every time it is drawn: sessions are made and started in initState');
   });
 
   test('hidden web pages are opened only with a limit on every call', () {

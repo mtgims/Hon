@@ -20,6 +20,9 @@ class NameList {
   /// Every name so far, in the order they were found.
   List<String> get all => [for (final n in _names) n.title];
 
+  /// Every name's [titleKey], in the same order.
+  List<String> get keys => [for (final n in _names) n.key];
+
   /// Adds [g]'s names: its main title, every other it lists with their languages, and the
   /// alternative one shown. [lang] is the language of its main title when its source has only
   /// one. The first title's own names may be asked for whatever their language; a copy's only

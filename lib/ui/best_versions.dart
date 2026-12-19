@@ -10,9 +10,7 @@ import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/versions.dart';
 import '../core/compare_session.dart';
-import '../core/copies.dart';
 import '../core/search_session.dart';
-import '../core/work.dart';
 import 'browse.dart' show sourceIcon;
 import 'detail_screen.dart' show DetailScreen;
 import 'kit/kit.dart';
@@ -311,112 +309,68 @@ class BetterSourcesScreen extends StatefulWidget {
   State<BetterSourcesScreen> createState() => _BetterSourcesScreenState();
 }
 
-enum _Check { waiting, searching, comparing, alone, best, better, moved }
-
 class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
-  final loader = CopyLoader(app.copies);
-  final _stop = Stop();
-  final state = <String, _Check>{};
-  final found = <String, ({Gallery current, (Gallery, VersionStats) best, VersionStats mine})>{};
-  final movedTo = <String, Gallery>{};
+  late final BetterSources session;
+
+  /// Built once: each row watches its own title, so a title checked redraws its row alone.
+  late final List<Widget> rows = [
+    for (final g in widget.titles)
+      Watch(key: ValueKey(g.key), on: [session.part(BetterSources.titlePart(g.key))], builder: (context, _) => _row(context, g)),
+  ];
 
   @override
   void initState() {
     super.initState();
-    for (final g in widget.titles) {
-      state[g.key] = _Check.waiting;
-    }
-    _run();
+    session = BetterSources(widget.titles, copies: app.copies, away: app.persist, batch: app.persist ? const Duration(milliseconds: 100) : Duration.zero);
+    unawaited(session.start());
   }
 
   @override
   void dispose() {
-    _stop.stop();
-    loader.dispose();
+    session.dispose();
     super.dispose();
   }
 
-  void _set(String key, _Check c) {
-    if (mounted) setState(() => state[key] = c);
-  }
-
-  Future<void> _run() async {
-    try {
-      await _check();
-    } on Stopped {
-      return;
-    }
-  }
-
-  Future<void> _check() async {
-    for (final g in widget.titles) {
-      if (!mounted) return;
-      _set(g.key, _Check.searching);
-      final mine = await loader.fetch(g, fresh: true) ?? g;
-      if (!mounted) return;
-      final r = await app.copies.searchOthers(mine, loader, stop: _stop);
-      if (!mounted) return;
-      final gr = app.copies.groupWith(mine, r);
-      if (gr == null) {
-        _set(g.key, _Check.alone);
-        continue;
-      }
-      _set(g.key, _Check.comparing);
-      await loader.load(gr, fresh: g.key, stop: _stop);
-      if (!mounted) return;
-      final cmp = loader.compare(gr);
-      final best = cmp?.ranked.firstOrNull;
-      final ours = cmp?.ranked.where((c) => c.$1.key == g.key).firstOrNull;
-      if (best == null || ours == null || best.$1.key == g.key) {
-        _set(g.key, _Check.best);
-        continue;
-      }
-      found[g.key] = (current: ours.$1, best: best, mine: ours.$2);
-      _set(g.key, _Check.better);
-    }
-  }
-
-  Future<void> _move(String key) async {
-    final f = found[key]!;
+  Future<void> _move(String key, Better f) async {
     if (!await moveTitle(context, f.current, f.best.$1) || !mounted) return;
-    setState(() {
-      state[key] = _Check.moved;
-      movedTo[key] = f.best.$1;
-    });
+    session.moved(key);
+  }
+
+  Widget _row(BuildContext context, Gallery g) {
+    final f = session.better(g.key);
+    return switch (session.state(g.key)) {
+      BetterState.waiting => CopyRow(gallery: g, line: Text(tr('Waiting'), style: RowText.help(context))),
+      BetterState.searching => CopyRow(gallery: g, line: _Waiting(tr('Searching…'))),
+      BetterState.comparing => CopyRow(gallery: g, line: _Waiting(tr('Comparing sources…'))),
+      BetterState.alone => CopyRow(gallery: g, line: Text(tr('No other source has it'), style: RowText.help(context))),
+      BetterState.best => CopyRow(gallery: g, line: Text(tr('Already the best copy'), style: RowText.help(context)), onTap: () => openVersions(context, g)),
+      BetterState.moved => CopyRow(gallery: f!.best.$1, line: SourceLine(f.best.$1.source, tr('Moved here'))),
+      BetterState.better => CopyRow(
+          gallery: g,
+          onTap: () => openVersions(context, g),
+          line: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SourceLine(f!.best.$1.source, versionLine(f.best.$2)),
+            const SizedBox(height: 2),
+            SourceLine(g.source, '${tr('in your library')} · ${versionLine(f.mine)}'),
+          ]),
+          trailing: TextButton(onPressed: () => _move(g.key, f), child: Text(tr('Move'))),
+        ),
+    };
   }
 
   @override
   Widget build(BuildContext context) {
-    final done = state.values.where((c) => c.index >= _Check.alone.index).length;
     final desk = isDesktop(context);
-    final rows = [
-      for (final g in widget.titles)
-        switch (state[g.key]!) {
-          _Check.waiting => CopyRow(gallery: g, line: Text(tr('Waiting'), style: RowText.help(context))),
-          _Check.searching => CopyRow(gallery: g, line: _Waiting(tr('Searching…'))),
-          _Check.comparing => CopyRow(gallery: g, line: _Waiting(tr('Comparing sources…'))),
-          _Check.alone => CopyRow(gallery: g, line: Text(tr('No other source has it'), style: RowText.help(context))),
-          _Check.best => CopyRow(gallery: g, line: Text(tr('Already the best copy'), style: RowText.help(context)), onTap: () => openVersions(context, g)),
-          _Check.moved => CopyRow(gallery: movedTo[g.key]!, line: SourceLine(movedTo[g.key]!.source, tr('Moved here'))),
-          _Check.better => CopyRow(
-              gallery: g,
-              onTap: () => openVersions(context, g),
-              line: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                SourceLine(found[g.key]!.best.$1.source, versionLine(found[g.key]!.best.$2)),
-                const SizedBox(height: 2),
-                SourceLine(g.source, '${tr('in your library')} · ${versionLine(found[g.key]!.mine)}'),
-              ]),
-              trailing: TextButton(onPressed: () => _move(g.key), child: Text(tr('Move'))),
-            ),
-        },
-    ];
-    return Pane(
-      title: tr('Better sources'),
-      subtitle: tr('{done} of {n} checked', {'done': done, 'n': widget.titles.length}),
-      onBack: () => Navigator.of(context).maybePop(),
-      body: ListView(padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)), children: [
-        Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: Section(children: rows))),
-      ]),
+    return Watch(
+      on: [session.part(BetterSources.checkedPart), app.settings.part('ui.layout')],
+      builder: (context, _) => Pane(
+        title: tr('Better sources'),
+        subtitle: tr('{done} of {n} checked', {'done': session.checked, 'n': widget.titles.length}),
+        onBack: () => Navigator.of(context).maybePop(),
+        body: ListView(padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)), children: [
+          Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: Section(children: rows))),
+        ]),
+      ),
     );
   }
 }

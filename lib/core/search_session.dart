@@ -80,12 +80,13 @@ class SearchSession extends ChangeNotifier with Store {
       {required this.settings, required this.library, this.copies, this.batch = const Duration(milliseconds: 100), bool away = true})
       : _pool = Pool(settings.d('search.parallel').round()) {
     _filters = Listenable.merge([for (final k in _filterParts) settings.part(k)])..addListener(_refilter);
+    _parallel = settings.part('search.parallel')..addListener(_setParallel);
     library.addListener(_libraryChanged);
     if (copies case final c?) {
       _loader = CopyLoader(c)..addListener(_bestChanged);
-      _other = OtherNames(c, _loader!, query.text, changed: _bestChanged);
+      _other = OtherNames(c, _loader!, query.text, changed: _foundChanged);
       _grouping = VersionGrouping(away: away, changed: _bestChanged);
-      _bestSettings = Listenable.merge([for (final k in _bestParts) settings.part(k)])..addListener(_bestChanged);
+      _bestSettings = Listenable.merge([for (final k in _bestParts) settings.part(k)])..addListener(_bestSettingsChanged);
     }
   }
 
@@ -122,7 +123,7 @@ class SearchSession extends ChangeNotifier with Store {
 
   final Pool _pool;
   final _stop = Stop();
-  late final Listenable _filters;
+  late final Listenable _filters, _parallel;
   final _answers = <String, SourceAnswer>{};
   final _dirty = <Object>{};
   Timer? _timer;
@@ -133,14 +134,22 @@ class SearchSession extends ChangeNotifier with Store {
   Listenable? _bestSettings;
   var _bestDirty = false;
   final _facts = HashMap<Gallery, CopyFacts>.identity();
-  var _copies = <List<(Gallery, CopyFacts)>>[];
+
+  /// Each answered source's copies for Best versions, rebuilt only when that source's change:
+  /// its answer, one of its series pages, a refilter, or what it was found to have by other names.
+  final _bySource = <String, List<(Gallery, CopyFacts)>>{};
+  final _sourcesChanged = <String>{};
+  var _copiesChanged = false;
+  final _foundSeen = <String, List<Gallery>>{};
+
+  /// Series pages asked for and not in yet.
+  final _pages = <String>{};
   var _apart = <String>{};
   var _telling = false;
   var _rows = <BestRow>[];
   final _rowsByKey = <String, BestRow>{};
   final _open = <String>{};
   BestStatus? _status;
-  var _ready = true;
 
   void start() {
     Telemetry.log('allSearch', {'sources': sources.length});
@@ -188,7 +197,10 @@ class SearchSession extends ChangeNotifier with Store {
   /// [s] again, in its turn like the others.
   void retry(Source s) {
     final was = _answers.length == sources.length;
-    if (_answers.remove(s.id) case (error: null, items: _, shown: _)) _bestChanged();
+    if (_answers.remove(s.id) case (error: null, items: _, shown: _)) {
+      _sourcesChanged.add(s.id);
+      _bestDirty = true;
+    }
     _mark([sourcePart(s.id), if (was) donePart]);
     _run(s);
   }
@@ -206,7 +218,10 @@ class SearchSession extends ChangeNotifier with Store {
   void _answer(Source s, List<Gallery> items, Object? error) {
     if (_stop.stopped) return;
     _answers[s.id] = (items: items, shown: error == null ? _shownOf(s.id, items) : const [], error: error);
-    if (error == null) _bestDirty = true;
+    if (error == null) {
+      _sourcesChanged.add(s.id);
+      _bestDirty = true;
+    }
     _mark([sourcePart(s.id), if (_answers.length == sources.length) donePart]);
   }
 
@@ -236,14 +251,21 @@ class SearchSession extends ChangeNotifier with Store {
     final parts = <Object>[];
     for (final MapEntry(key: id, value: a) in [..._answers.entries]) {
       if (a.error != null) continue;
+      // Its series pages may now be hidden or shown, whether or not its results are.
+      _sourcesChanged.add(id);
       final shown = _shownOf(id, a.items);
       if (listEquals(shown, a.shown)) continue;
       _answers[id] = (items: a.items, shown: shown, error: null);
       parts.add(sourcePart(id));
     }
-    if (parts.isEmpty) return;
     _bestDirty = true;
     _mark(parts);
+  }
+
+  void _setParallel() {
+    final n = settings.d('search.parallel').round();
+    _pool.setLimit(n);
+    _other?.setParallel(n);
   }
 
   void _bestChanged() {
@@ -252,53 +274,86 @@ class SearchSession extends ChangeNotifier with Store {
     _mark(const []);
   }
 
+  void _sourceChanged(String id) {
+    _sourcesChanged.add(id);
+    _bestChanged();
+  }
+
+  /// How deep to look or which copies count may have changed: every source's copies again.
+  void _bestSettingsChanged() {
+    _sourcesChanged.addAll(_answers.keys);
+    _bestChanged();
+  }
+
+  void _foundChanged() {
+    for (final MapEntry(key: id, value: l) in _other!.found.entries) {
+      if (identical(_foundSeen[id], l)) continue;
+      _foundSeen[id] = l;
+      _sourcesChanged.add(id);
+    }
+    _bestChanged();
+  }
+
   bool get _bestOn => _loader != null && sources.length > 1 && settings.b('versions.show');
 
   CopyFacts _factsOf(Gallery g) => _facts[g] ??= CopyFacts(g);
 
+  /// [id]'s copies: its first results as their series pages, which list alternative titles
+  /// (search results seldom do: "So I'm a Spider, So What" is "Kumo Desu ga, Nani ka?" only
+  /// there), asked for once; then the rest, and what it was found to have by other names.
+  List<(Gallery, CopyFacts)> _copiesOf(String id, List<Gallery> shown) {
+    final loader = _loader!, c = copies!;
+    final depth = settings.d('versions.depth').round();
+    final l = <(Gallery, CopyFacts)>[];
+    for (final (i, g) in shown.indexed) {
+      if (i >= depth) {
+        l.add((g, _factsOf(g)));
+        continue;
+      }
+      if (!loader.has(g) && _pages.add(g.key)) {
+        unawaited(loader.fetch(g).then((_) {
+          _pages.remove(g.key);
+          if (!_stop.stopped) _sourceChanged(id);
+        }));
+      }
+      final d = loader.fetched[g.key] ?? g;
+      if (c.shown(d)) l.add((d, _factsOf(d)));
+    }
+    final have = {for (final (g, _) in l) g.key};
+    for (final g in _other!.found[id] ?? const <Gallery>[]) {
+      if (have.add(g.key)) l.add((g, _factsOf(g)));
+    }
+    return l;
+  }
+
   /// Best versions brought up to date with everything that came in since the last batch, the
-  /// parts that changed marked.
+  /// parts that changed marked. Only the sources that changed are looked at again; grouping and
+  /// the shown rows are worked out over everything.
   void _updateBest() {
     _bestDirty = false;
     if (!_bestOn) return;
     final loader = _loader!, other = _other!, c = copies!;
-    final depth = settings.d('versions.depth').round();
-    // Each source's first results as their series pages, which list alternative titles (search
-    // results seldom do: "So I'm a Spider, So What" is "Kumo Desu ga, Nani ka?" only there).
-    var ready = true;
-    final results = <String, List<(Gallery, CopyFacts)>>{};
-    for (final s in sources) {
-      if (_answers[s.id] case (error: null, :final shown, items: _)) {
-        final l = <(Gallery, CopyFacts)>[];
-        for (final (i, g) in shown.indexed) {
-          if (i >= depth) {
-            l.add((g, _factsOf(g)));
-            continue;
-          }
-          unawaited(loader.fetch(g));
-          if (!loader.has(g)) ready = false;
-          final d = loader.fetched[g.key] ?? g;
-          if (c.shown(d)) l.add((d, _factsOf(d)));
-        }
-        results[s.id] = l;
+    for (final id in [..._sourcesChanged]) {
+      _sourcesChanged.remove(id);
+      if (_answers[id] case (error: null, :final shown, items: _)) {
+        final l = _copiesOf(id, shown);
+        _bySource[id] = l;
+        other.update(id, l);
+      } else {
+        if (_bySource.remove(id) != null) other.update(id, const []);
       }
+      _copiesChanged = true;
     }
-    for (final MapEntry(key: id, value: found) in other.found.entries) {
-      final base = results[id] ?? const [];
-      final have = {for (final (g, _) in base) g.key};
-      results[id] = [...base, for (final g in found) if (!have.contains(g.key)) (g, _factsOf(g))];
-    }
-    other.update(results);
-    final bySource = results.values.toList(), apart = settings.versionsApart;
-    if (!_sameCopies(bySource, _copies) || !setEquals(apart, _apart)) {
-      _copies = bySource;
+    final apart = settings.versionsApart;
+    if (_copiesChanged || !setEquals(apart, _apart)) {
+      _copiesChanged = false;
       _apart = apart;
-      _grouping!.update(bySource, apart);
+      _grouping!.update([for (final s in sources) ?_bySource[s.id]], apart);
     }
 
     final groups = _grouping!.groups.take(settings.d('versions.count').round()).toList();
     for (final gr in groups) {
-      unawaited(loader.load(gr));
+      unawaited(loader.load(gr, stop: _stop).catchError((Object _) {}, test: (e) => e is Stopped));
     }
     final mine = c.myLanguages(chapters: true).toList();
     final rows = [
@@ -318,25 +373,16 @@ class SearchSession extends ChangeNotifier with Store {
     _rowsByKey
       ..clear()
       ..addAll(byKey);
-    _ready = ready;
     // One line for as long as anything may still change the groups: shown and hidden by each
     // answer and series page, it blinked at the bottom.
     final status = rows.isEmpty
         ? null
         : other.busy
             ? BestStatus.names
-            : (_answers.length < sources.length || !_ready ? BestStatus.comparing : null);
+            : (_answers.length < sources.length || _pages.isNotEmpty ? BestStatus.comparing : null);
     if (status != _status) parts.add(statusPart);
     _status = status;
     _dirty.addAll(parts);
-  }
-
-  static bool _sameCopies(List<List<(Gallery, CopyFacts)>> a, List<List<(Gallery, CopyFacts)>> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (!_sameList([for (final (g, _) in a[i]) g], [for (final (g, _) in b[i]) g])) return false;
-    }
-    return true;
   }
 
   void _mark(Iterable<Object> parts) {
@@ -372,7 +418,8 @@ class SearchSession extends ChangeNotifier with Store {
     _stop.stop();
     _timer?.cancel();
     _filters.removeListener(_refilter);
-    _bestSettings?.removeListener(_bestChanged);
+    _parallel.removeListener(_setParallel);
+    _bestSettings?.removeListener(_bestSettingsChanged);
     library.removeListener(_libraryChanged);
     _other?.stop();
     _grouping?.dispose();

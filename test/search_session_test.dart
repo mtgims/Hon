@@ -1,18 +1,21 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_test/flutter_test.dart' hide Retry;
 import 'package:hon/core/app.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/compare_session.dart';
+import 'package:hon/core/copies.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/search_session.dart';
 import 'package:hon/core/secrets.dart';
+import 'package:hon/core/versions.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
 
-import 'best_versions_test.dart' show SeriesSource, series, upTo;
+import 'best_versions_test.dart' show SeriesSource, SiteLike, series, upTo;
 import 'browse_test.dart' show FeedSource, HeldSource;
 import 'library_scan_test.dart' show saveSeries;
 import 'library_screen_test.dart' as l;
@@ -31,6 +34,68 @@ class ListSource extends FeedSource {
 }
 
 Gallery g(String source, String id, String title) => Gallery(source: source, id: id, title: title, pages: 3);
+
+/// Answers once [answer] opens, with series pages once [page] opens; counts the series and
+/// sample pages asked for.
+class HeldPages extends SeriesSource {
+  HeldPages(super.id, super.name, super.full, {bool answered = false, bool paged = false}) {
+    if (answered) answer.complete();
+    if (paged) page.complete();
+  }
+  final answer = Completer<void>(), page = Completer<void>();
+  final samples = <String>[];
+  var searches = 0;
+
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
+    searches++;
+    await answer.future;
+    return super.search(q, cursor: cursor, stop: stop);
+  }
+
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
+    details.add(g.id);
+    await page.future;
+    return full.firstWhere((f) => f.id == g.id);
+  }
+
+  @override
+  Future<Gallery> chapter(Gallery series, String chapterId) async {
+    samples.add(chapterId);
+    return Gallery(source: id, id: '${series.id}/$chapterId', title: series.title);
+  }
+}
+
+/// Counts reads of its title: filtering and matching a result read it.
+class Counted extends Gallery {
+  Counted(String source, String id, String title) : super(source: source, id: id, title: title, pages: 3);
+  static var reads = 0;
+  @override
+  String get title {
+    reads++;
+    return super.title;
+  }
+}
+
+/// Counts reads of a copy's names: matching it against the title's names reads them.
+class CountedFacts extends CopyFacts {
+  CountedFacts(super.g);
+  static var reads = 0;
+  @override
+  Map<String, bool> get names {
+    reads++;
+    return super.names;
+  }
+}
+
+/// Facts no isolate can be sent, as when the grouping isolate fails.
+class Unsendable extends CopyFacts {
+  Unsendable(super.g);
+  final port = ReceivePort();
+}
+
+List<List<String>> sourcesOf(List<VersionGroup> groups) => [for (final gr in groups) [for (final c in gr.copies) c.source]];
 
 void main() {
   late Directory dir;
@@ -214,6 +279,261 @@ void main() {
     held.single.complete();
     await pumpEventQueue();
     expect(held.length, 1, reason: 'the other source is never asked');
+    expect(told, 0);
+  });
+
+  SearchSession best(List<Source> sources, String text) => SearchSession(sources, SearchQuery(text: text),
+      settings: app.settings, library: app.library, copies: app.copies, batch: Duration.zero, away: false);
+
+  List<(String, int)> ranked(SearchSession s, String key) => [for (final (c, st) in s.row(key)!.compared!.ranked) (c.source, st.chapters)];
+
+  test('answers in any order give the rows and rankings of the copies in so far', () async {
+    app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false);
+    final a = HeldPages('a', 'A', [series('a', 'Solo Leveling', numbers: upTo(10))], paged: true);
+    final b = HeldPages('b', 'B', [series('b', 'Solo Leveling', numbers: upTo(12)), series('b', 'Tower of God', numbers: upTo(5))], paged: true);
+    final c = HeldPages('c', 'C', [series('c', 'Solo Leveling', numbers: upTo(8))], paged: true);
+    app.sources
+      ..clear()
+      ..addAll({'a': a, 'b': b, 'c': c});
+    final s = best([a, b, c], 'Solo Leveling')..start();
+    a.answer.complete();
+    await pumpEventQueue();
+    expect([for (final x in s.answer('a')!.shown) x.title], ['Solo Leveling']);
+    expect(s.bestRows, isEmpty, reason: 'one copy is no comparison');
+    c.answer.complete();
+    await pumpEventQueue();
+    expect(s.bestRows.length, 1);
+    expect(s.row(s.bestRows.single)!.copies.map((x) => x.source), ['a', 'c']);
+    expect(ranked(s, s.bestRows.single), [('a', 10), ('c', 8)]);
+    expect(s.status, BestStatus.comparing, reason: 'B is still searching');
+    b.answer.complete();
+    await pumpEventQueue();
+    expect([for (final x in s.answer('b')!.shown) x.title], ['Solo Leveling', 'Tower of God']);
+    expect(s.bestRows.length, 1, reason: 'Tower of God is on one source only');
+    expect(s.row(s.bestRows.single)!.copies.map((x) => x.source), ['a', 'b', 'c']);
+    expect(ranked(s, s.bestRows.single), [('b', 12), ('a', 10), ('c', 8)]);
+    expect(s.status, isNull);
+    s.dispose();
+  });
+
+  test('a later answer reads nothing of the results that came before it', () async {
+    app.settings.rules = [BlRule(field: BlField.title, match: BlMatch.contains, pattern: 'hidden')];
+    final early = ListSource('a', [for (var i = 0; i < 3; i++) Counted('a', '$i', 'Early title $i')]);
+    final later = [ListSource('b', [g('b', '1', 'Later one')]), ListSource('c', [g('c', '1', 'Later two')])];
+    app.sources
+      ..clear()
+      ..addAll({for (final x in [early, ...later]) x.id: x});
+    final s = best([early, ...later], 'Early title')..start();
+    early.gate.complete();
+    await pumpEventQueue();
+    expect(s.answer('a')!.shown.length, 3);
+    Counted.reads = 0;
+    for (final l in later) {
+      l.gate.complete();
+      await pumpEventQueue();
+    }
+    expect(s.answer('c')!.shown.length, 1);
+    expect(Counted.reads, 0, reason: 'filtered and matched once, when they came in');
+    s.dispose();
+  });
+
+  test('a name learned later finds the results that carry it without checking the others again', () async {
+    app.sources.clear();
+    final seed = series('a', 'Solo Leveling'), korean = series('c', 'Only I Level Up');
+    final bridge = series('b', 'Solo Leveling')..names = const [AltName('Only I Level Up', 'en')];
+    final others = [for (var i = 0; i < 20; i++) series('d', 'Other title $i')];
+    app.sources['a'] = SiteLike('a', 'A', [seed]);
+    app.sources['b'] = SiteLike('b', 'B', [bridge]);
+    final c = app.sources['c'] = SiteLike('c', 'C', [korean]);
+    app.sources['d'] = SiteLike('d', 'D', others);
+    final loader = CopyLoader(app.copies);
+    addTearDown(loader.dispose);
+    loader.fetched[seed.key] = seed;
+    final other = OtherNames(app.copies, loader, 'Solo Leveling', changed: () {});
+    addTearDown(other.stop);
+    other.update('a', [(seed, CopyFacts(seed))]);
+    other.update('d', [for (final x in others) (x, CountedFacts(x))]);
+    other.update('c', [(korean, CopyFacts(korean))]);
+    CountedFacts.reads = 0;
+    other.update('b', [(bridge, CopyFacts(bridge))]);
+    await pumpEventQueue();
+    expect(CountedFacts.reads, 0, reason: "D's results carry none of the names learned");
+    expect(c.searched, isEmpty, reason: 'it has the title, under the name B brought in');
+  });
+
+  test('a grouping that fails keeps the groups it had, and the next one groups every copy again', () async {
+    final grouping = VersionGrouping(changed: () {});
+    addTearDown(grouping.dispose);
+    Future<void> settled() async {
+      await Future<void>.delayed(Duration.zero);
+      while (grouping.busy) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    List<(Gallery, CopyFacts)> of(Gallery x) => [(x, CopyFacts(x))];
+    final a = series('a', 'Solo Leveling'), b = series('b', 'Solo Leveling');
+    grouping.update([of(a), of(b)], const {});
+    await settled();
+    expect(sourcesOf(grouping.groups), [['a', 'b']]);
+    final bad = series('c', 'Solo Leveling'), facts = Unsendable(bad);
+    addTearDown(facts.port.close);
+    grouping.update([of(a), of(b), [(bad, facts)]], const {});
+    await settled();
+    expect(sourcesOf(grouping.groups), [['a', 'b']]);
+    grouping.update([of(a), of(b), of(series('c', 'Solo Leveling')), of(series('d', 'Tower of God')), of(series('e', 'Tower of God'))], const {});
+    await settled();
+    expect(sourcesOf(grouping.groups), [['a', 'b', 'c'], ['d', 'e']]);
+  });
+
+  test('closed while a series page loads: it finishes into the cache, no sample page starts, and the next search asks for it no more', () async {
+    app.settings.set('versions.byLanguage', false);
+    final a = HeldPages('a', 'A', [series('a', 'Solo Leveling', numbers: upTo(10))], answered: true);
+    final b = HeldPages('b', 'B', [series('b', 'Solo Leveling', numbers: upTo(12))], answered: true);
+    app.sources
+      ..clear()
+      ..addAll({'a': a, 'b': b});
+    final first = best([a, b], 'Solo Leveling')..start();
+    await pumpEventQueue();
+    expect(a.details, ['solo-leveling']);
+    final told = count(first, [SearchSession.bestPart, SearchSession.statusPart, SearchSession.sourcePart('a')]);
+    first.dispose();
+    a.page.complete();
+    b.page.complete();
+    await pumpEventQueue();
+    expect([...a.samples, ...b.samples], isEmpty, reason: 'nothing starts after the close');
+    expect(told, isEmpty);
+    final again = best([a, b], 'Solo Leveling')..start();
+    await pumpEventQueue();
+    expect(a.details, ['solo-leveling'], reason: 'the page from before');
+    expect(again.bestRows.length, 1);
+    again.dispose();
+  });
+
+  test('more sources searched at once as soon as the setting allows it', () async {
+    final held = <Completer<void>>[];
+    final sources = [for (var i = 0; i < 4; i++) HeldSource('s$i', held)];
+    app.settings.set('search.parallel', 1.0);
+    final s = session(sources)..start();
+    await pumpEventQueue();
+    expect(held.length, 1);
+    app.settings.set('search.parallel', 3.0);
+    await pumpEventQueue();
+    expect(held.length, 3);
+    s.dispose();
+  });
+
+  test('Best versions turned off mid-search opens no more series pages, and on again picks up every answer', () async {
+    app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false);
+    final a = HeldPages('a', 'A', [series('a', 'Solo Leveling', numbers: upTo(10))], paged: true);
+    final b = HeldPages('b', 'B', [series('b', 'Solo Leveling', numbers: upTo(12))], paged: true);
+    app.sources
+      ..clear()
+      ..addAll({'a': a, 'b': b});
+    final s = best([a, b], 'Solo Leveling')..start();
+    a.answer.complete();
+    await pumpEventQueue();
+    expect(a.details, ['solo-leveling']);
+    app.settings.set('versions.show', false);
+    b.answer.complete();
+    await pumpEventQueue();
+    expect(s.answer('b')!.shown.length, 1, reason: 'source rows go on');
+    expect(b.details, isEmpty);
+    app.settings.set('versions.show', true);
+    await pumpEventQueue();
+    expect(b.details, ['solo-leveling']);
+    expect(ranked(s, s.bestRows.single), [('b', 12), ('a', 10)]);
+    s.dispose();
+  });
+
+  test('settings changed mid-search change the rows as they would have from the start', () async {
+    app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false);
+    app.settings.set('versions.count', 1.0);
+    app.settings.set('versions.depth', 1.0);
+    final a = HeldPages('a', 'A', [series('a', 'Solo Leveling', numbers: upTo(10)), series('a', 'Tower of God', numbers: upTo(3))],
+        answered: true, paged: true);
+    final b = HeldPages('b', 'B', [series('b', 'Solo Leveling (Official)', numbers: upTo(12)), series('b', 'Tower of God', numbers: upTo(4))],
+        answered: true, paged: true);
+    final c = HeldPages('c', 'C', [series('c', 'Solo Leveling', numbers: upTo(8))], answered: true, paged: true);
+    app.sources
+      ..clear()
+      ..addAll({'a': a, 'b': b, 'c': c});
+    final s = best([a, b, c], 'Solo Leveling')..start();
+    await pumpEventQueue();
+    expect(a.details, ['solo-leveling'], reason: 'one result per source opened');
+    expect(s.bestRows.length, 1, reason: 'one title compared');
+    final solo = s.bestRows.single;
+    expect(ranked(s, solo), [('b', 12), ('a', 10), ('c', 8)]);
+
+    app.settings.set('versions.depth', 2.0);
+    await pumpEventQueue();
+    expect(a.details, ['solo-leveling', 'tower-of-god']);
+
+    app.settings.set('versions.count', 2.0);
+    await pumpEventQueue();
+    expect(s.bestRows.length, 2);
+    expect(ranked(s, s.bestRows.last), [('b', 4), ('a', 3)]);
+
+    app.settings.set('versions.avoid', 'b');
+    await pumpEventQueue();
+    expect(ranked(s, solo), [('a', 10), ('c', 8), ('b', 12)]);
+    app.settings.set('versions.avoid', '');
+
+    app.settings.rules = [BlRule(field: BlField.title, match: BlMatch.contains, pattern: 'Official')];
+    await pumpEventQueue();
+    expect(s.row(solo)!.copies.map((x) => x.source), ['a', 'c']);
+    app.settings.rules = [];
+    await pumpEventQueue();
+    expect(s.row(solo)!.copies.map((x) => x.source), ['a', 'b', 'c']);
+
+    final copies = s.row(solo)!.copies;
+    app.settings.versionsApart = {apartKey(copies[0], copies[1]), apartKey(copies[0], copies[2])};
+    await pumpEventQueue();
+    expect([for (final k in s.bestRows) s.row(k)!.copies.map((x) => x.source).toList()], [['b', 'c'], ['a', 'b']]);
+    s.dispose();
+  });
+
+  test('Better sources finds where each title is best, as Compare sources does, and which no other source has', () async {
+    app.settings.set('versions.quality', false);
+    final mine = series('a', 'Solo Leveling', numbers: upTo(10)), lone = series('a', 'Lone Title', numbers: upTo(3));
+    app.sources
+      ..clear()
+      ..addAll({
+        'a': SeriesSource('a', 'A', [mine, lone]),
+        'b': SeriesSource('b', 'B', [series('b', 'Solo Leveling', numbers: upTo(12))]),
+      });
+    final s = BetterSources([mine, lone], copies: app.copies, batch: Duration.zero, away: false);
+    await s.start();
+    expect(s.state(mine.key), BetterState.better);
+    final f = s.better(mine.key)!;
+    expect((f.best.$1.source, f.best.$2.chapters, f.mine.chapters), ('b', 12, 10));
+    expect(s.state(lone.key), BetterState.alone);
+    expect(s.checked, 2);
+    s.dispose();
+  });
+
+  test('Better sources closed mid-check checks no other title and tells nothing more', () async {
+    app.settings.set('versions.quality', false);
+    app.settings.set('search.parallel', 1.0);
+    final first = series('a', 'Solo Leveling', numbers: upTo(10)), second = series('a', 'Tower of God', numbers: upTo(3));
+    final b = HeldPages('b', 'B', [series('b', 'Solo Leveling', numbers: upTo(12))], paged: true);
+    app.sources
+      ..clear()
+      ..addAll({'a': SeriesSource('a', 'A', [first, second]), 'b': b});
+    final s = BetterSources([first, second], copies: app.copies, batch: Duration.zero, away: false);
+    final done = s.start();
+    await pumpEventQueue();
+    expect(s.state(first.key), BetterState.searching);
+    var told = 0;
+    s.addListener(() => told++);
+    s.dispose();
+    b.answer.complete();
+    await done;
+    await pumpEventQueue();
+    expect(b.searches, 1, reason: 'the second title is never searched');
     expect(told, 0);
   });
 }

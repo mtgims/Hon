@@ -116,10 +116,6 @@ class Copies {
     return got;
   }
 
-  /// The copies of [g] among [others], [g] first; null when no other source has it.
-  VersionGroup? groupWith(Gallery g, Map<String, List<Gallery>> others) =>
-      groupVersions({g.source: [g], ...others}, apart: settings.versionsApart).where((gr) => gr.copies.any((c) => c.key == g.key)).firstOrNull;
-
   /// Loads one page of [g] (a series: of its latest chapter in the user's languages) through the
   /// image cache, as the reader would, so reading it later costs nothing more.
   Future<PageProbe> probePages(Source src, Gallery g) async {
@@ -315,37 +311,83 @@ class OtherNames {
   /// Whether a source is being asked.
   bool get busy => _running.isNotEmpty;
 
-  /// The search's answers so far: source id → its copies in order with their facts, the first
-  /// few as series pages, [found] among them; sources that failed or are still searching absent.
-  /// Once one is a series titled as searched, with its series page in, the names of every copy
-  /// that is the title are learned, and the sources without it are asked by them.
-  void update(Map<String, List<(Gallery, CopyFacts)>> results) {
-    if (_stop.stopped || _key.length < 3 || copies.names < 2) return;
-    final names = _names ??= _seed(results);
-    if (names == null) return;
-    for (final l in results.values) {
-      for (final (g, f) in l) {
-        if (names.matchesFacts(f)) names.learn(g, lang: Copies.langOf(copies.sources[g.source]));
+  final _copies = <String, List<_Copy>>{};
+
+  /// Title key → the copies that carry it, so a name learned looks up the copies it makes the
+  /// title instead of checking every one again.
+  final _byKey = <String, Set<_Copy>>{};
+  final _matched = HashSet<_Copy>.identity();
+
+  /// Sources with a copy that is the title.
+  final _has = <String>{};
+
+  /// How many of the names' keys were looked up in [_byKey].
+  var _looked = 0;
+
+  /// [source]'s copies in order with their facts, replacing those it gave before: the first few
+  /// as series pages, [found] among them. Once one is a series titled as searched, with its
+  /// series page in, the names of every copy that is the title are learned, and the sources
+  /// without it are asked by them. Costs what [source]'s copies and the names they bring in do.
+  void update(String source, List<(Gallery, CopyFacts)> copies) {
+    if (_stop.stopped || _key.length < 3 || this.copies.names < 2) return;
+    for (final c in _copies[source] ?? const <_Copy>[]) {
+      _matched.remove(c);
+      for (final k in c.facts.names.keys) {
+        _byKey[k]?.remove(c);
       }
     }
-    for (final MapEntry(key: id, value: l) in results.entries) {
+    final mine = [for (final (g, f) in copies) _Copy(g, f)];
+    _copies[source] = mine;
+    _has.remove(source);
+    for (final c in mine) {
+      for (final k in c.facts.names.keys) {
+        (_byKey[k] ??= HashSet.identity()).add(c);
+      }
+    }
+    final names = _names ??= _seed(mine);
+    if (names == null) return;
+    for (final c in mine) {
+      if (names.matchesFacts(c.facts)) _match(c, names);
+    }
+    _learn(names);
+    _askMissing(names);
+  }
+
+  NameList? _seed(List<_Copy> copies) {
+    for (final c in copies) {
+      if (c.gallery.isSeries && loader.has(c.gallery) && c.facts.names.containsKey(_key)) {
+        return NameList(c.gallery, lang: Copies.langOf(this.copies.sources[c.gallery.source]));
+      }
+    }
+    return null;
+  }
+
+  void _match(_Copy c, NameList names) {
+    if (!_matched.add(c)) return;
+    _has.add(c.gallery.source);
+    names.learn(c.gallery, lang: Copies.langOf(copies.sources[c.gallery.source]));
+  }
+
+  /// Each name not yet looked up makes the copies that carry it the title, whose own names are
+  /// then looked up in turn.
+  void _learn(NameList names) {
+    for (var keys = names.keys; _looked < keys.length; keys = names.keys) {
+      for (final c in [...?_byKey[keys[_looked++]]]) {
+        if (names.matchesFacts(c.facts)) _match(c, names);
+      }
+    }
+  }
+
+  void _askMissing(NameList names) {
+    for (final id in _copies.keys) {
       final s = copies.sources[id];
-      if (s == null || _running.contains(id) || _failed.contains(id)) continue;
-      if ((found[id]?.isNotEmpty ?? false) || l.any((c) => names.matchesFacts(c.$2))) continue;
+      if (s == null || _has.contains(id) || _running.contains(id) || _failed.contains(id)) continue;
+      if (found[id]?.isNotEmpty ?? false) continue;
       final asked = _asked.putIfAbsent(id, () => {_key});
       if (names.next(s.languages, asked, most: copies.names) == null) continue;
       _running.add(id);
       unawaited(_ask(s, names, asked));
     }
-  }
-
-  NameList? _seed(Map<String, List<(Gallery, CopyFacts)>> results) {
-    for (final l in results.values) {
-      for (final (g, f) in l) {
-        if (g.isSeries && loader.has(g) && f.names.containsKey(_key)) return NameList(g, lang: Copies.langOf(copies.sources[g.source]));
-      }
-    }
-    return null;
   }
 
   Future<void> _ask(Source s, NameList names, Set<String> asked) async {
@@ -359,8 +401,20 @@ class OtherNames {
     } finally {
       _running.remove(s.id);
     }
+    // The copies it found brought their names in.
+    _learn(names);
+    _askMissing(names);
     changed();
   }
 
+  /// `search.parallel` changed.
+  void setParallel(int n) => _pool.setLimit(n);
+
   void stop() => _stop.stop();
+}
+
+class _Copy {
+  _Copy(this.gallery, this.facts);
+  final Gallery gallery;
+  final CopyFacts facts;
 }

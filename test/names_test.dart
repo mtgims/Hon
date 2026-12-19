@@ -9,7 +9,7 @@ import 'package:hon/core/names.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart' show FeedTab;
-import 'package:hon/core/versions.dart' show CopyFacts, titleKey;
+import 'package:hon/core/versions.dart' show CopyFacts, groupVersions, titleKey;
 import 'package:hon/extensions/protocol.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -152,9 +152,9 @@ void main() {
     final other = OtherNames(app.copies, loader, 'Solo Leveling', changed: () {});
     addTearDown(other.stop);
     // C's result comes before B's, whose other name is the one C lists it under.
-    other.update({
-      for (final (id, g) in [('a', seed), ('c', korean), ('b', bridge)]) id: [(g, CopyFacts(g))],
-    });
+    for (final (id, g) in [('a', seed), ('c', korean), ('b', bridge)]) {
+      other.update(id, [(g, CopyFacts(g))]);
+    }
     await pumpEventQueue();
     expect(c.searched, isEmpty, reason: 'it has the title, under the name B brought in');
   });
@@ -171,7 +171,8 @@ void main() {
     final loader = CopyLoader(app.copies);
     addTearDown(loader.dispose);
     final r = await app.copies.searchOthers(mine, loader);
-    expect(app.copies.groupWith(mine, r)?.copies.map((g) => g.source).toSet(), {'es', 'md', 'en'});
+    final group = groupVersions({mine.source: [mine], ...r}).firstWhere((gr) => gr.copies.any((c) => c.key == mine.key));
+    expect(group.copies.map((g) => g.source).toSet(), {'es', 'md', 'en'});
     expect(en.searched.length, lessThanOrEqualTo(3), reason: 'versions.names');
   });
 

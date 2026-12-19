@@ -3,6 +3,7 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
+import 'change.dart';
 import 'copies.dart';
 import 'models.dart';
 import 'settings.dart';
@@ -56,6 +57,11 @@ class CompareSession extends ChangeNotifier {
   /// [group] compared; null until two of its copies are in.
   Compared? compared;
 
+  /// Completes once nothing more can change [group] or [compared]: every source searched, the
+  /// copies grouped, and the group's copies in. Also when it's disposed first.
+  Future<void> get done => _done.future;
+  final _done = Completer<void>();
+
   Future<void> start() async {
     try {
       final d = await _loader.fetch(gallery, fresh: true);
@@ -94,6 +100,7 @@ class CompareSession extends ChangeNotifier {
     } finally {
       _working = false;
     }
+    if (!_done.isCompleted && started && !searching && (group == null || (compared?.waiting.isEmpty ?? false))) _done.complete();
     notifyListeners();
   }
 
@@ -133,10 +140,104 @@ class CompareSession extends ChangeNotifier {
   @override
   void dispose() {
     _stop.stop();
+    if (!_done.isCompleted) _done.complete();
     _timer?.cancel();
     _settings.removeListener(_changed);
     _grouping.dispose();
     _loader.dispose();
+    super.dispose();
+  }
+}
+
+/// How far [BetterSources] is with one title.
+enum BetterState { waiting, searching, comparing, alone, best, better, moved }
+
+/// A title whose best copy is on another source: its own copy and stats, and the best.
+typedef Better = ({Gallery current, (Gallery, VersionStats) best, VersionStats mine});
+
+/// Better sources: each title in turn compared on every source as Compare sources does it
+/// ([CompareSession]), so both say the same of it, and its best copy found when that isn't its own.
+class BetterSources extends ChangeNotifier with Store {
+  BetterSources(this.titles, {required this.copies, this.batch = const Duration(milliseconds: 100), this.away = true});
+
+  final List<Gallery> titles;
+  final Copies copies;
+
+  /// [CompareSession.batch].
+  final Duration batch;
+  final bool away;
+
+  static Object titlePart(String key) => ('title', key);
+
+  /// [checked] changed.
+  static const checkedPart = #checked;
+
+  final _state = <String, BetterState>{};
+  final _better = <String, Better>{};
+  final _stop = Stop();
+  CompareSession? _session;
+  var _checked = 0;
+
+  BetterState state(String key) {
+    read(titlePart(key));
+    return _state[key] ?? BetterState.waiting;
+  }
+
+  /// What [state] found: set for [BetterState.better] and [BetterState.moved].
+  Better? better(String key) {
+    read(titlePart(key));
+    return _better[key];
+  }
+
+  /// The user moved the title [key] to its best copy.
+  void moved(String key) {
+    if (_state[key] == BetterState.better) _set(key, BetterState.moved);
+  }
+
+  /// How many titles are checked.
+  int get checked {
+    read(checkedPart);
+    return _checked;
+  }
+
+  Future<void> start() async {
+    for (final g in titles) {
+      if (_stop.stopped) return;
+      _set(g.key, BetterState.searching);
+      final s = _session = CompareSession(g, copies: copies, batch: batch, away: away);
+      s.addListener(() {
+        if (!s.searching && s.group != null && _state[g.key] == BetterState.searching) _set(g.key, BetterState.comparing);
+      });
+      unawaited(s.start());
+      await s.done;
+      if (_stop.stopped) return;
+      final ranked = s.compared?.ranked ?? const [];
+      final best = ranked.firstOrNull;
+      final ours = ranked.where((c) => c.$1.key == g.key).firstOrNull;
+      _session = null;
+      s.dispose();
+      if (s.group == null) {
+        _set(g.key, BetterState.alone, checked: true);
+      } else if (best == null || ours == null || best.$1.key == g.key) {
+        _set(g.key, BetterState.best, checked: true);
+      } else {
+        _better[g.key] = (current: ours.$1, best: best, mine: ours.$2);
+        _set(g.key, BetterState.better, checked: true);
+      }
+    }
+  }
+
+  void _set(String key, BetterState state, {bool checked = false}) {
+    _state[key] = state;
+    if (checked) _checked++;
+    changed([titlePart(key), if (checked) checkedPart]);
+  }
+
+  /// No other title is checked, and nothing more is told.
+  @override
+  void dispose() {
+    _stop.stop();
+    _session?.dispose();
     super.dispose();
   }
 }
