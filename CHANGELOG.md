@@ -58,6 +58,7 @@ and the files it exports and imports (settings, rules, backups).
 - The first start after the update opens at once and says "Updating your library…" while the library and history come in; what you read meanwhile is kept.
 - History reads its list a page at a time as you scroll, and its search looks through everything read, so it opens at once however much you've read.
 - New library categories get ids that can't clash with categories made elsewhere (an older Hon's `library.json`).
+- Android: a web page a source opens out of sight (KuManga reads each chapter through one, browser checks run in one) is kept for a minute once it's done and used again, instead of a new one being made each time, which held up the screen for up to a tenth of a second.
 
 ### Fixed
 
