@@ -98,6 +98,16 @@ void main() {
     expect(found, isEmpty, reason: 'one request for everyone who asks, and the reader learns what comes next');
   });
 
+  test('screens leave the search under other names and the grouping of copies to the search sessions', () {
+    final work = RegExp(r'\b(OtherNames|VersionGrouping|groupVersions|groupFacts)\b');
+    final found = [
+      for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        for (final (i, line) in f.readAsLinesSync().indexed)
+          if (work.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'SearchSession and CompareSession work them out once per batch; a build does it on every frame');
+  });
+
   test('hidden web pages are opened only with a limit on every call', () {
     final open = RegExp(r'\.hidden\(');
     final found = [
