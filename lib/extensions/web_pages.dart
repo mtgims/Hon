@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass, BrowserRun, OnScreen;
+import 'package:extension_engine/extension_engine.dart' show Awake, AwakeTimer, BrowserCheckPass, BrowserRun, OnScreen;
 import 'package:flutter/foundation.dart';
 
 import '../core/l10n.dart';
@@ -134,11 +134,12 @@ class BrowserChecks {
     // Android and Apple pages share the app's cookies, so an old one isn't a pass.
     final before = {for (final c in await page.cookies(url)) c.name: c.value};
     await page.open(url, null);
+    AwakeTimer? until;
     try {
       var looks = 0;
       var sawCheck = false;
-      final until = DateTime.now().add(timeout);
-      while (DateTime.now().isBefore(until)) {
+      until = Awake.timer(timeout);
+      while (until.isActive) {
         await Future<void>.delayed(checkEvery);
         final now = await page.cookies(url);
         final state = readPageState(await page.eval(pageStateJs));
@@ -156,6 +157,7 @@ class BrowserChecks {
       }
       return null;
     } finally {
+      until?.cancel();
       await page.close();
     }
   }
@@ -198,9 +200,9 @@ class BrowserChecks {
         'return v===undefined||v===null?null:JSON.stringify(v);}catch(e){return null;}})()';
     final page = _hidden(cookie: cookie);
     await page.open(run.url, run.html);
+    final until = Awake.timer(run.timeout);
     try {
-      final until = DateTime.now().add(run.timeout);
-      while (DateTime.now().isBefore(until)) {
+      while (until.isActive) {
         await Future<void>.delayed(runEvery);
         final v = await page.eval(js);
         if (v == null) continue;
@@ -214,6 +216,7 @@ class BrowserChecks {
       }
       return null;
     } finally {
+      until.cancel();
       await page.close();
     }
   }
@@ -257,7 +260,7 @@ class _Answering implements HiddenPage {
 /// [call] names it in Hon Test's telemetry when it took a second or more, or never answered.
 Future<T> _within<T>(String call, Future<T> f, Duration limit, [void Function()? onLate]) {
   final took = Stopwatch()..start();
-  return f.timeout(limit, onTimeout: () {
+  return Awake.within(f, limit, onTimeout: () {
     Telemetry.log('page', {'call': call, 'ms': took.elapsedMilliseconds, 'error': 'no answer', 'running': Telemetry.running()});
     onLate?.call();
     throw TimeoutException(tr('The web page stopped answering'), limit);

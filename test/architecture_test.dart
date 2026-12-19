@@ -108,6 +108,19 @@ void main() {
     expect(found, isEmpty, reason: 'BrowserChecks._hidden: a page that stops answering must not hold up the call waiting on it');
   });
 
+  test('limits on waits outside Hon count only time the app could run', () {
+    final wall = RegExp(r'\.timeout\(|\bTimer\.periodic\(stall');
+    // Waits on Hon's own isolates, not on anything outside.
+    const own = {'packages/extension_engine/lib/src/shared_transport.dart'};
+    final found = [
+      for (final dir in ['lib', 'packages/extension_engine/lib'])
+        for (final f in Directory(dir).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart') && !own.contains(f.path)))
+          for (final (i, line) in f.readAsLinesSync().indexed)
+            if (wall.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'Awake (packages/extension_engine/lib/src/awake.dart): the wall clock runs on while Android keeps the app frozen');
+  });
+
   test('stores say what changed through the change layer, not counters of their own', () {
     final own = RegExp(r'\b(mixin|with) (Generation|PartVersions)\b');
     final found = [

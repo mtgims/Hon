@@ -35,7 +35,7 @@ class CronetTransport implements Transport {
       ..headers.addAll(headers);
     if (body != null) req.bodyBytes = body;
     try {
-      final res = await _client.send(req).timeout(timeout);
+      final res = await Awake.within(_client.send(req), timeout);
       return TransportResponse(res.statusCode, {
         for (final e in res.headersSplitValues.entries) e.key.toLowerCase(): e.value,
       }, res.stream.handleError((Object e) => throw TransportException('network', '${uri.host}: ${_why(e)}'), test: (e) => e is http.ClientException));

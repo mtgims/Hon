@@ -60,6 +60,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- Coming back to Hon after it sat in the background no longer fails sources with "did not answer in 15 s": time Android keeps the app frozen doesn't count toward a site's, a web page's or a download's limit.
 - Best versions counted no chapters for a copy whose chapter numbers also had uploads in another language when My languages was set: one upload per number was picked before the language.
 - A site stuck on its browser check no longer holds up a search for minutes: a check out of sight, or a web page that stops answering, gives up at its limit, and an extension call ends within 10 minutes. Only time you spend on a check page yourself doesn't count.
 - Best versions no longer waits for the slowest source, and its "Comparing sources…" row stays put until every source has answered instead of blinking.
@@ -67,6 +68,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- `Awake` (`packages/extension_engine/lib/src/awake.dart`): a clock that counts its own 100 ms ticks, so a freeze of any length counts one tick, and follows a fake clock in tests; every limit on a wait outside Hon uses it (transports, `readAll`, downloads, web page calls and checks, the engine's call clock, image checks in Best versions). `test/architecture_test.dart` refuses `.timeout(` in `lib` and the engine.
 - Extension engine: `Extension.steps` (`Steps`) keeps what each extension waited on that took 1 s or more or failed (requests, the rest of an answer, a free connection, rate limits, browser checks and pages); the extension's isolate tells the app only about those. Hon Test's telemetry logs them as `trace` for a call that failed or took 20 s or more, and web page calls that took 1 s or more as `page`. Its stall watchdog no longer counts time the app spent frozen in the background, and `tool/telemetry_report.py` drops those from older files.
 - Extension engine: a call has 60 s of work (`callTimeout`) and 10 min in all (`callCeiling`); rate limits and checks out of sight count only toward the second, and the app marks time a person spends on a check page with `OnScreen`. `onBrowserCheck` takes it as a third argument. `TransportResponse.readAll` fails a body that brings less than 1 KB in a stall window.
 - `BrowserChecks` gives every call to a hidden web page a limit (`answerWithin`), and closes a page that opens too late. `OtherNames` (`lib/core/copies.dart`) runs the search under other names as sources answer; `Copies.askByNames` is the one per-source loop, shared with Compare sources.

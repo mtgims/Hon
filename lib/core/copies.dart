@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:extension_engine/extension_engine.dart' show Awake;
 import 'package:flutter/foundation.dart';
 
 import '../sources/source.dart';
@@ -141,7 +142,7 @@ class Copies {
     }
 
     try {
-      return await run().timeout(const Duration(seconds: 45), onTimeout: () => (px: 0, broken: false, slow: true));
+      return await Awake.within(run(), const Duration(seconds: 45), onTimeout: () => (px: 0, broken: false, slow: true));
     } catch (_) {
       return (px: 0, broken: true, slow: false);
     }

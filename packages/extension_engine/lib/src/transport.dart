@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'awake.dart';
+
 /// One HTTP request, redirects not followed: callers check each hop themselves. The default
 /// is Dart's own client; an app can give its platform's (Cronet on Android), which sites tell
 /// apart from Dart's less often.
@@ -42,7 +44,7 @@ class TransportResponse {
     final out = BytesBuilder(copy: false);
     final done = Completer<Uint8List>();
     var arrived = 0;
-    Timer? timer;
+    AwakeTimer? timer;
     StreamSubscription<List<int>>? sub;
     void fail(Object e, [StackTrace? st]) {
       timer?.cancel();
@@ -50,7 +52,7 @@ class TransportResponse {
       if (!done.isCompleted) done.completeError(e, st);
     }
 
-    timer = Timer.periodic(stall, (_) {
+    timer = Awake.periodic(stall, () {
       if (arrived < atLeast) fail(TransportException('timeout', 'The response stopped arriving'));
       arrived = 0;
     });
@@ -141,14 +143,14 @@ class DartTransport implements Transport {
   @override
   Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async {
     try {
-      final req = await _client.openUrl(method, uri).timeout(timeout);
+      final req = await Awake.within(_client.openUrl(method, uri), timeout);
       req.followRedirects = false;
       headers.forEach(req.headers.set);
       if (body != null) {
         req.contentLength = body.length;
         req.add(body);
       }
-      final res = await req.close().timeout(timeout);
+      final res = await Awake.within(req.close(), timeout);
       final out = <String, List<String>>{};
       res.headers.forEach((name, values) => out[name] = values);
       return TransportResponse(res.statusCode, out, res.handleError((Object e) {

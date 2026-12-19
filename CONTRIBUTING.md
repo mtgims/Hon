@@ -50,7 +50,9 @@ Changes that go against these aren't accepted.
 - Every wait on something outside Hon (a site, a web page, the platform) has a limit set when
   it starts: a page that stops answering, a body that only trickles in or a stuck extension
   call fails instead of holding up what waits on it. Only time a person spends on a check page
-  is left out. Nothing that shows overall progress waits for the slowest source.
+  is left out. Limits count time the app could run (`Awake`), not the wall clock, which runs on
+  while the phone keeps the app frozen. Nothing that shows overall progress waits for the slowest
+  source.
 - A new dependency needs a reason and a licence compatible with GPL-3.0.
 - A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
   use the app (the comment at the top of that file explains the sections and versions).

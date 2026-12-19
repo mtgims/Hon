@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:qjs/qjs.dart';
 
+import 'awake.dart';
 import 'credentials.dart';
 import 'limits.dart';
 import 'net.dart';
@@ -528,13 +529,14 @@ class Extension {
 
     var used = Duration.zero, all = Duration.zero;
     const tick = Duration(milliseconds: 250);
-    final timer = Timer.periodic(tick, (t) {
+    late final AwakeTimer timer;
+    timer = Awake.periodic(tick, () {
       if (_userWaits > 0) return;
       all += tick;
       if (_checkWaits == 0 && _slotWaits == 0) used += tick;
       final limit = used >= callTimeout ? callTimeout : (all >= callCeiling ? callCeiling : null);
       if (limit != null) {
-        t.cancel();
+        timer.cancel();
         final w = steps.longestOpen;
         final waiting = w == null ? '' : ', waiting on ${w.what} for ${_time(_seconds(steps.now - w.start))}';
         giveUp(ExtensionException(ExtensionException.timeout, 'The extension took too long$waiting',
