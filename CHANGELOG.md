@@ -70,6 +70,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- `Awake` stops its ticker when the last wait is cancelled, not at the next tick, which left a timer pending at the end of a widget test.
 - `VersionGrouping` (`lib/core/versions.dart`) groups an all-sources search on another isolate, one grouping at a time on the latest answers, from each copy's `CopyFacts` worked out once; `groupFacts` is the grouping itself, and `groupVersions` runs both at once. Best versions' own throttle is gone.
 - `Awake` (`packages/extension_engine/lib/src/awake.dart`): a clock that counts its own 100 ms ticks, so a freeze of any length counts one tick, and follows a fake clock in tests; every limit on a wait outside Hon uses it (transports, `readAll`, downloads, web page calls and checks, the engine's call clock, image checks in Best versions). `test/architecture_test.dart` refuses `.timeout(` in `lib` and the engine.
 - Extension engine: `Extension.steps` (`Steps`) keeps what each extension waited on that took 1 s or more or failed (requests, the rest of an answer, a free connection, rate limits, browser checks and pages); the extension's isolate tells the app only about those. Hon Test's telemetry logs them as `trace` for a call that failed or took 20 s or more, and web page calls that took 1 s or more as `page`. Its stall watchdog no longer counts time the app spent frozen in the background, and `tool/telemetry_report.py` drops those from older files.

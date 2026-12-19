@@ -69,4 +69,24 @@ void main() {
     });
     expect(await read, hasLength(10));
   });
+
+  test('nothing keeps ticking once every wait is over', () {
+    // A ticker left running holds a widget test open, and one made under a test's fake clock
+    // would never tick in the next test.
+    final made = <Timer>[];
+    runZoned(() {
+      final a = Awake.timer(const Duration(seconds: 1)), b = Awake.timer(const Duration(seconds: 2), () {});
+      a.cancel();
+      expect(made.single.isActive, isTrue, reason: 'b still waits');
+      b.cancel();
+      expect(made.single.isActive, isFalse);
+      Awake.timer(const Duration(seconds: 1)).cancel();
+      expect(made, hasLength(2), reason: 'a new wait starts a new ticker');
+      expect(made.last.isActive, isFalse);
+    }, zoneSpecification: ZoneSpecification(createPeriodicTimer: (self, parent, zone, every, f) {
+      final t = parent.createPeriodicTimer(zone, every, f);
+      made.add(t);
+      return t;
+    }));
+  });
 }

@@ -88,10 +88,13 @@ abstract final class Awake {
     for (final t in [..._due]) {
       if (t._at <= _now && _due.contains(t)) t._fire();
     }
-    if (_due.isEmpty) {
-      _ticker?.cancel();
-      _ticker = null;
-    }
+    _idle();
+  }
+
+  static void _idle() {
+    if (_due.isNotEmpty) return;
+    _ticker?.cancel();
+    _ticker = null;
   }
 }
 
@@ -121,5 +124,7 @@ class AwakeTimer {
     _f?.call();
   }
 
-  void cancel() => Awake._due.remove(this);
+  void cancel() {
+    if (Awake._due.remove(this)) Awake._idle();
+  }
 }
