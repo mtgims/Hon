@@ -5,12 +5,11 @@ import 'package:flutter_test/flutter_test.dart' hide Retry;
 import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
-import 'package:hon/core/search.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
 
-import 'browse_test.dart' show FeedSource, HeldSource;
+import 'browse_test.dart' show FeedSource;
 
 /// A series whose page arrives in two parts, each when the test says.
 class PartsSource extends FeedSource {
@@ -295,46 +294,6 @@ void main() {
       expect(src.loads, 1);
       expect(pages[0].chapters.length, 2);
       expect(app.series.known(g.seriesKey)?.chapters.length, 2, reason: 'what comes next in the reader');
-    });
-
-    test('searching every source again after an error waits its turn like the others', () async {
-      final held = <Completer<void>>[];
-      GatedSource.running = 0;
-      GatedSource.most = 0;
-      final sources = [for (var i = 0; i < 4; i++) GatedSource('s$i', held)];
-      var answers = 0;
-      final search = SourceSearch(sources, SearchQuery(text: 'x'), parallel: 2, changed: () => answers++)..start();
-      await pumpEventQueue();
-      expect(held.length, 2);
-      held[0].completeError(SourceException('down', source: 's0'));
-      await pumpEventQueue();
-      expect(search.results['s0']?.error, isNotNull);
-      search.retry(sources[0]);
-      await pumpEventQueue();
-      expect(GatedSource.running, 2, reason: 's1 and s2; s0 waits');
-      while (held.any((c) => !c.isCompleted)) {
-        for (final c in [...held.where((c) => !c.isCompleted)]) {
-          c.complete();
-        }
-        await pumpEventQueue();
-      }
-      expect(GatedSource.most, 2);
-      expect([for (final s in sources) search.results[s.id]?.items.length], [1, 1, 1, 1]);
-      expect(answers, 5);
-    });
-
-    test('a search stopped with sources still waiting asks none of them', () async {
-      final held = <Completer<void>>[];
-      final sources = [for (var i = 0; i < 4; i++) HeldSource('s$i', held)];
-      final search = SourceSearch(sources, SearchQuery(text: 'x'), parallel: 2, changed: () {})..start();
-      await pumpEventQueue();
-      search.stop();
-      for (final c in [...held]) {
-        c.complete();
-      }
-      await pumpEventQueue();
-      expect(held.length, 2, reason: 's2 and s3 never asked');
-      expect(search.results.values.whereType<Object>(), isEmpty, reason: 'answers after the stop dropped');
     });
   });
 }

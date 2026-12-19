@@ -10,6 +10,7 @@ import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/browse.dart';
+import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/search_screen.dart';
@@ -261,6 +262,32 @@ void main() {
     nav.currentState!.pop();
     await t.pumpAndSettle();
     expect(find.text('Held s0 result'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("one source's answer rebuilds its own row, not the rows of sources that answered before", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final held = <Completer<void>>[];
+    app.sources
+      ..clear()
+      ..['s0'] = HeldSource('s0', held)
+      ..['s1'] = HeldSource('s1', held);
+    app.settings.set('versions.show', false);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'x')))));
+    await t.pump();
+    held[0].complete();
+    await t.pump(const Duration(milliseconds: 200));
+    expect(find.text('Held s0 result'), findsOneWidget);
+    final first = Gallery(source: 's0', id: 'g', title: '').key;
+    var rebuilt = 0;
+    debugOnRebuildDirtyWidget = (e, _) {
+      if (e.widget case GalleryCard(key: ValueKey(:final value)) when value == first) rebuilt++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    held[1].complete();
+    await t.pump(const Duration(milliseconds: 200));
+    expect(find.text('Held s1 result'), findsOneWidget);
+    expect(rebuilt, 0, reason: "s0's card is left alone");
     await t.pumpWidget(const SizedBox());
   });
 

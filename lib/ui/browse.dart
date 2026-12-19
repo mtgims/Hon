@@ -4,8 +4,6 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
-import '../core/blacklist.dart';
-import '../core/models.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/l10n.dart';
@@ -25,8 +23,7 @@ import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
 import 'widgets.dart';
-import '../core/search.dart';
-import '../core/telemetry.dart';
+import '../core/search_session.dart';
 import 'navigation.dart';
 
 /// Pinned first, then by name.
@@ -513,51 +510,28 @@ class AllSourcesResults extends StatefulWidget {
   State<AllSourcesResults> createState() => _AllSourcesResultsState();
 }
 
-class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenShown {
-  late final List<Source> sources = sortedSources();
-  late final search = SourceSearch(sources, widget.query, parallel: app.settings.d('search.parallel').round(), changed: () {
-    if (mounted) whenShown(() {});
-  });
-  Map<String, ({List<Gallery> items, Object? error})?> get results => search.results;
-
-  /// Each source's results minus those the user's filters hide, until the filters or the
-  /// library change: checking every result of every source on each answer cost 20–70 ms a frame.
-  final _shown = <String, List<Gallery>>{};
+class _AllSourcesResultsState extends State<AllSourcesResults> {
+  late final List<Source> sources;
+  late final SearchSession session;
 
   @override
   void initState() {
     super.initState();
-    search.start();
-    app.settings.addListener(_refilter);
-    app.library.addListener(_refilter);
+    sources = sortedSources();
+    session = SearchSession(sources, widget.query, settings: app.settings, library: app.library)..start();
   }
 
   @override
   void dispose() {
-    search.stop();
-    app.settings.removeListener(_refilter);
-    app.library.removeListener(_refilter);
+    session.dispose();
     super.dispose();
   }
 
-  void _refilter() => whenShown(_shown.clear);
-
-  List<Gallery> _shownOf(String id, List<Gallery> items) =>
-      _shown[id] ??= Telemetry.time('filter', () => [for (final g in items) if (!_hidden(g)) g], () => {'src': id, 'n': items.length});
-
-  void _retry(Source s) => setState(() {
-        _shown.remove(s.id);
-        search.retry(s);
-      });
-
-  bool _hidden(Gallery g) {
-    final s = app.settings;
-    if (s.b('grid.hideSaved') && app.library.byKey.containsKey(g.key)) return true;
-    return s.verdict(g, 'browse').action == BlAction.hide;
-  }
-
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      Watch(on: [for (final k in const ['grid.', 'versions.show', 'ui.layout']) app.settings.part(k)], builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     final edge = isDesktop(context) ? 24.0 : 16.0;
     // Narrow enough on a phone that the next cover peeks in.
     final w = math.min(app.settings.d('grid.width'), MediaQuery.sizeOf(context).width / 2.6).clamp(100.0, 180.0);
@@ -574,10 +548,10 @@ class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenS
           if (versions && i == 0) {
             return Padding(
               padding: EdgeInsets.symmetric(horizontal: edge),
-              child: BestVersions({
-                for (final s in sources)
-                  if (results[s.id] case (items: final l, error: null)) s.id: _shownOf(s.id, l),
-              }, query: widget.query.text, done: sources.every((s) => results[s.id] != null)),
+              child: Watch(
+                on: [session.part(SearchSession.foundPart), session.part(SearchSession.donePart)],
+                builder: (context, _) => BestVersions(session.found, query: widget.query.text, done: session.done),
+              ),
             );
           }
           final s = sources[i - (versions ? 1 : 0)];
@@ -592,12 +566,12 @@ class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenS
                   Expanded(child: Text(s.name, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
                   TextButton(
                     onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                        builder: (_) => SearchScreen(initial: FeedTab('', s.id, search.forEach())))),
+                        builder: (_) => SearchScreen(initial: FeedTab('', s.id, session.forEach())))),
                     child: Text(tr('More')),
                   ),
                 ]),
               ),
-              switch (results[s.id]) {
+              Watch(on: [session.part(SearchSession.sourcePart(s.id))], builder: (context, _) => switch (session.answer(s.id)) {
                 null => Padding(
                     padding: EdgeInsets.fromLTRB(edge, 8, edge, 8),
                     child: Row(children: [
@@ -605,20 +579,20 @@ class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenS
                       const SizedBox(width: 12),
                       Expanded(child: WaitingText(tr('Searching…'), s)),
                     ])),
-                (error: final Object e, items: _) => Padding(
+                (error: final Object e, items: _, shown: _) => Padding(
                     padding: EdgeInsets.symmetric(horizontal: edge),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       Text('$e', maxLines: 3, style: TextStyle(color: p.s.error)),
                       if (checkSourceOf(e) case final id?)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child: openCheckButton(id, () => _retry(s)),
+                          child: openCheckButton(id, () => session.retry(s)),
                         ),
                     ])),
-                (items: final l, error: _) => switch (_shownOf(s.id, l)) {
+                (:final items, :final shown, error: _) => switch (shown) {
                     [] => Padding(
                         padding: EdgeInsets.symmetric(horizontal: edge),
-                        child: Text(l.isEmpty ? tr('Nothing found') : tr('Only titles your filters hide'), style: TextStyle(color: p.muted))),
+                        child: Text(items.isEmpty ? tr('Nothing found') : tr('Only titles your filters hide'), style: TextStyle(color: p.muted))),
                     final shown => SizedBox(
                         height: h,
                         child: ListView.separated(
@@ -630,7 +604,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenS
                         ),
                       ),
                   },
-              },
+              }),
             ]),
           );
         },

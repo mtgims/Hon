@@ -255,6 +255,8 @@ void main() {
       }
     }
     await t.pump(const Duration(milliseconds: 100));
+    // The last answer comes in when its batch ends, and the series page it opens in the frame after.
+    await t.pump();
     seen.add(shown());
     expect(seen, isNotEmpty);
     expect(seen.last, isFalse, reason: 'gone once every source answered');
