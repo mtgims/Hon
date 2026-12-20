@@ -99,5 +99,19 @@ void main() {
       final steady = TransportResponse(200, const {}, every(gap, 600, 20));
       expect(await steady.readAll(1 << 20, stall: stall), hasLength(12000), reason: 'longer than a stall in all, never slow');
     });
+
+    test('a body that keeps arriving fails once it takes longer than its limit in all', () async {
+      const stall = Duration(milliseconds: 100), gap = Duration(milliseconds: 20);
+      final long = TransportResponse(200, const {}, every(gap, 600, 50));
+      await expectLater(long.readAll(1 << 20, stall: stall, within: const Duration(milliseconds: 300)), fails('tooSlow'));
+      final short = TransportResponse(200, const {}, every(gap, 600, 5));
+      expect(await short.readAll(1 << 20, stall: stall, within: const Duration(seconds: 2)), hasLength(3000));
+    });
+
+    test('read as it arrives, a trickle fails the same way', () async {
+      const stall = Duration(milliseconds: 100), gap = Duration(milliseconds: 20);
+      final trickle = TransportResponse(200, const {}, every(gap, 10, 1000));
+      await expectLater(trickle.arriving(stall: stall).drain<void>(), fails('timeout'));
+    });
   });
 }

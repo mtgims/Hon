@@ -38,6 +38,7 @@ const es419 = <String, Object>{
   'redirected to an insecure address': 'redirigió a una dirección no segura',
   'too many redirects': 'demasiadas redirecciones',
   'timed out': 'se agotó el tiempo de espera',
+  'took too long to arrive': 'tardó demasiado en llegar',
   'TLS handshake failed': 'falló la conexión segura (TLS)',
   'The update signature is unreadable': 'No se puede leer la firma de la actualización',
   'The update is not signed by the Hon developers, so it was not used': 'La actualización no está firmada por los desarrolladores de Hon, así que no se usó',

@@ -44,6 +44,11 @@ class Net {
   Duration timeout = const Duration(seconds: 30);
   int retries = 3;
 
+  /// How long the answer to a request for a source (a page image, a cover) may take to arrive
+  /// in all. Past it the request fails and the caller's retry asks the source again, which may
+  /// name a mirror. Waits at the [gate] don't count.
+  Duration sourceAnswer = const Duration(minutes: 5);
+
   /// The most [send] reads of one answer: past it the request fails instead of filling memory.
   int maxBytes = 64 << 20;
 
@@ -89,7 +94,7 @@ class Net {
     final site = g == null || source == null ? null : (source: source, gate: g, later: later, wanted: wanted);
     for (var attempt = 0;; attempt++) {
       try {
-        final r = await _once(method, uri, jsonBody, follow, site);
+        final r = await _once(method, uri, jsonBody, follow, site, source == null ? null : sourceAnswer);
         if (r.status == 429 && attempt < tries) continue;
         if (r.status >= 500 && attempt < tries && method == 'GET') {
           await Future.delayed(Duration(seconds: 1 << attempt));
@@ -106,8 +111,9 @@ class Net {
     }
   }
 
-  /// Without site credentials. Fails on an https to http redirect, past [maxBytes], or with no
-  /// data for [stall], leaving no partial file. [progress] gets (received, total), total 0 if unknown.
+  /// Without site credentials. Fails on an https to http redirect, past [maxBytes], or when less
+  /// than 1 KB arrives in a [stall], leaving no partial file. [progress] gets (received, total),
+  /// total 0 if unknown.
   Future<void> download(Uri uri, File into,
       {required int maxBytes, Duration stall = const Duration(seconds: 60), void Function(int done, int total)? progress}) async {
     final part = File('${into.path}.part');
@@ -124,7 +130,7 @@ class Net {
       await into.parent.create(recursive: true);
       sink = part.openWrite();
       var done = 0;
-      await for (final chunk in Awake.stalls(res.body, stall)) {
+      await for (final chunk in res.arriving(stall: stall)) {
         done += chunk.length;
         if (done > maxBytes) throw NetException(tr('{host}: the file is larger than expected', {'host': uri.host}));
         sink.add(chunk);
@@ -159,9 +165,9 @@ class Net {
   Future<TransportResponse> _plainGet(Uri uri) async =>
       (await sendFollowing(_http, 'GET', uri, (_) => {if (userAgent.isNotEmpty) 'user-agent': userAgent}, timeout: timeout, maxRedirects: 8)).$2;
 
-  Future<Uint8List> _read(TransportResponse res, Uri uri, int max) async {
+  Future<Uint8List> _read(TransportResponse res, Uri uri, int max, {Duration? within}) async {
     try {
-      return await res.readAll(max, stall: timeout);
+      return await res.readAll(max, stall: timeout, within: within);
     } on TransportException catch (e) {
       if (e.code == 'tooLarge') throw NetException(tr('{host}: reply too large', {'host': uri.host}));
       rethrow;
@@ -173,6 +179,8 @@ class Net {
         TransportException(code: 'tooManyRedirects') => tr('too many redirects'),
         TransportException(code: 'noLocation') => tr('redirect without location'),
         TransportException(code: 'insecureRedirect') => tr('redirected to an insecure address'),
+        TransportException(code: 'tooSlow') => tr('took too long to arrive'),
+        TransportException(code: 'timeout') => tr('timed out'),
         TransportException() => e.message,
         SocketException() => e.osError?.message ?? e.message,
         HandshakeException() => tr('TLS handshake failed'),
@@ -180,7 +188,7 @@ class Net {
       };
 
   Future<Resp> _once(String method, Uri uri, Object? body, bool follow,
-      ({String source, SiteGate gate, bool later, bool Function()? wanted})? site) async {
+      ({String source, SiteGate gate, bool later, bool Function()? wanted})? site, Duration? within) async {
     try {
       final (u, res) = await sendFollowing(
           _http,
@@ -202,7 +210,7 @@ class Net {
           await Future.delayed(wait > const Duration(minutes: 1) ? const Duration(minutes: 1) : wait);
         }
       }
-      return Resp(res.status, await _read(res, u, maxBytes), res.contentType?.mimeType ?? '', u);
+      return Resp(res.status, await _read(res, u, maxBytes, within: within), res.contentType?.mimeType ?? '', u);
     } on TransportException catch (e) {
       if (e.code case 'tooManyRedirects' || 'noLocation') throw NetException('${uri.host}: ${_short(e)}');
       rethrow;
