@@ -3,13 +3,14 @@
 //   tool/e2e.sh --android  (an emulator; never a phone)
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart' show NavigationBar, NavigationDestination, Scrollable, SizedBox, Text, TextField, Tooltip;
+import 'package:material_ui/material_ui.dart' show FilledButton, NavigationBar, NavigationDestination, Scrollable, SizedBox, Text, TextField, Tooltip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
+import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:hon/ui/shell.dart' show Sidebar;
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
@@ -31,6 +32,7 @@ void main() {
   });
 
   Future<App> launch(WidgetTester t) async {
+    App.testCatalogue = site.catalogueFor;
     final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null));
     await startHon(a);
     await t.pump();
@@ -72,7 +74,7 @@ void main() {
     expect(a.sources.keys, contains(FakeSite.extensionId));
 
     await search(t, 'garden');
-    await tapOn(t, find.text('Moonlit Garden'));
+    await tapOn(t, onSource('Moonlit Garden'));
     await seen(t, find.text('Chapter 3'));
 
     await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Download'))} ')));
@@ -88,6 +90,28 @@ void main() {
     await section(t, tr('History'));
     await seen(t, find.text('Moonlit Garden'));
     expect(a.library.byKey.keys, contains('${FakeSite.extensionId}:1#c2'));
+    await quit(t, a);
+  });
+
+  testWidgets("Browse opens on the catalogue; a title there is read from its best copy on the user's source and added to the library as that title", (t) async {
+    final a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+
+    await section(t, tr('Browse'));
+    await seen(t, find.text(tr('Data: MangaBaka')));
+    await tapOn(t, find.text('Iron Harbor'));
+    await seen(t, find.textContaining('${FakeSite.extensionName} · '));
+    final read = find.ancestor(of: find.text(tr('Read')), matching: find.byType(FilledButton));
+    await until(t, () => 'Read enabled', () => read.evaluate().any((e) => (e.widget as FilledButton).onPressed != null));
+    await tapOn(t, find.text(tr('Read')));
+    await until(t, () => 'the first page of Iron Harbor asked for: ${site.hits.where((x) => x.startsWith('/img/'))}', () => site.hits.contains('/img/2/c1/1.png'));
+    await t.binding.handlePopRoute();
+    await tapOn(t, find.text(tr('Add to library')));
+    await until(t, () => 'added as the catalogue title', () => a.shelf.hasCatalogue('mangabaka:102'));
+    expect(a.shelf.entries.keys, ['${FakeSite.extensionId}:2']);
     await quit(t, a);
   });
 
@@ -153,6 +177,9 @@ Future<Finder> seen(WidgetTester t, Finder f, {Duration within = const Duration(
   }
   return f.hitTestable().first;
 }
+
+/// A source's card for [title], not the catalogue's.
+Finder onSource(String title) => find.descendant(of: find.byType(GalleryCard), matching: find.text(title));
 
 /// A control by its words, as text on desktop or as the tooltip of an icon on phones.
 Finder labelled(Pattern words) => find.byWidgetPredicate((w) => switch (w) {

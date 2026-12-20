@@ -21,6 +21,7 @@ import 'kit/kit.dart';
 import 'extensions_screen.dart';
 import 'library_screen.dart';
 import 'history_screen.dart';
+import 'catalogue_screen.dart';
 import 'lists.dart';
 import 'new_chapters_screen.dart';
 import 'search_screen.dart';
@@ -554,8 +555,14 @@ class Sidebar extends StatelessWidget {
                 if (s.b('side.groups') && !collapsed) _heading(context, g) else const SizedBox(height: 8),
                 for (final n in groups[g]!) ...[
                   _section(context, n),
-                  if (n == 'home' && !collapsed && s.b('side.feeds') && feedsInBrowse)
-                    for (final i in browseTabs()) i == Navigation.sourcesTab ? _sourcesItem(context) : _feed(context, i, s.tabs[i], 'home'),
+                  if (n == 'home' && !collapsed && s.b('side.feeds') && browseTabbed)
+                    for (final i in browseTabs())
+                      if (i == Navigation.sourcesTab)
+                        _sourcesItem(context)
+                      else if (Navigation.catalogueIndex(i) case final c?)
+                        _catalogueItem(context, c)
+                      else
+                        _feed(context, i, s.tabs[i], 'home'),
                   if (n == 'feeds' && !collapsed && s.b('side.feeds'))
                     for (final i in feedTabs()) _feed(context, i, s.tabs[i], 'feeds'),
                   if (n == 'library' && !collapsed && s.b('side.categories')) _categories(context),
@@ -605,7 +612,7 @@ class Sidebar extends StatelessWidget {
 
   Widget _section(BuildContext context, String n) {
     final s = app.settings;
-    final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && feedsInBrowse && browseTabs().isNotEmpty ||
+    final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && browseTabbed && browseTabs().isNotEmpty ||
         n == 'feeds' && !collapsed && s.b('side.feeds') && feedTabs().isNotEmpty ||
         n == 'library' && !collapsed && s.b('side.categories');
     Widget item({String badge = '', double? progress}) => SideItem(
@@ -677,6 +684,21 @@ class Sidebar extends StatelessWidget {
           onMenu: (at) => showActions(context, at: at, [
             MenuAct(tr('Customize feeds…'), () => openSettings('Feeds'), icon: Icons.tab),
           ]),
+        ),
+      );
+
+  /// One of the catalogue's tabs, in Browse.
+  Widget _catalogueItem(BuildContext context, int c) => ListenableBuilder(
+        listenable: nav.homeTab,
+        builder: (context, _) => SideItem(
+          label: browseTabName(Navigation.catalogueTab(c)),
+          indent: true,
+          selected: nav.current == 'home' && shownBrowseTab() == Navigation.catalogueTab(c),
+          onTap: () {
+            nav.homeTab.value = Navigation.catalogueTab(c);
+            nav.go('home');
+          },
+          onMenu: (at) => showActions(context, at: at, catalogueTabActions(context, c)),
         ),
       );
 

@@ -417,6 +417,18 @@ class Shelf extends ChangeNotifier with Store {
   }
 
   bool contains(Gallery g) => entries.containsKey(g.seriesKey);
+
+  /// Whether a title in the library was added as the catalogue title [key].
+  bool hasCatalogue(String key) {
+    if (_catalogueAt != generation) {
+      _catalogueAt = generation;
+      _catalogueKeys = {for (final e in entries.values) if (e.gallery.catalogue.isNotEmpty) e.gallery.catalogue};
+    }
+    return _catalogueKeys.contains(key);
+  }
+
+  var _catalogueAt = -1;
+  var _catalogueKeys = <String>{};
   ShelfEntry? operator [](String seriesKey) => entries[seriesKey];
 
   /// Adds [g]'s series (or [g]), or moves it to [categories] if it's already in.
@@ -468,7 +480,10 @@ class Shelf extends ChangeNotifier with Store {
   /// downloads stay on disk and update checks leave them out. Returns what to put back for undo.
   ({ShelfEntry? old, ShelfEntry? there, bool wasLeftOut}) replace(String fromKey, Gallery to, {bool filesKept = false}) {
     final old = entries.remove(fromKey), there = entries[to.seriesKey], wasLeftOut = leftOut.contains(fromKey);
-    if (old != null) _put(to.seriesKey, to, old.added, {...?there?.categories, ...old.categories}.toList());
+    if (old != null) {
+      if (to.catalogue.isEmpty) to.catalogue = old.gallery.catalogue;
+      _put(to.seriesKey, to, old.added, {...?there?.categories, ...old.categories}.toList());
+    }
     if (filesKept) leftOut.add(fromKey);
     leftOut.remove(to.seriesKey);
     _save([fromKey, to.seriesKey]);
@@ -710,6 +725,7 @@ class Shelf extends ChangeNotifier with Store {
     final s = g.chapter.isEmpty ? Gallery.fromJson({...g.toJson(), 'chapters': null}) : g.series;
     s.chapters = [];
     if (s.thumb.isEmpty && keep != null) s.thumb = keep.thumb;
+    if (s.catalogue.isEmpty && keep != null) s.catalogue = keep.catalogue;
     return s;
   }
 

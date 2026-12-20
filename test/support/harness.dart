@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/catalogue.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/sources/source.dart';
@@ -32,6 +33,7 @@ class Harness {
   /// Hon started on this folder, as it starts on a device. Secrets stay in memory.
   Future<App> open() async {
     nav = Navigation();
+    App.testCatalogue = (net) => site.catalogueFor(net, cache: DayCache(Directory(p.join(dir.path, 'cache', 'catalogue'))));
     final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: libraryDir, secrets: Secrets(null));
     await a.start();
     _open.add(a);

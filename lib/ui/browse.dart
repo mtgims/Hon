@@ -11,6 +11,7 @@ import '../extensions/extension_source.dart';
 import '../extensions/protocol.dart' show siteOf;
 import '../sources/source.dart';
 import 'best_versions.dart';
+import 'catalogue_screen.dart' show CatalogueMatches;
 import 'blacklist_screen.dart';
 import 'kit/kit.dart';
 import 'extension_look.dart';
@@ -529,7 +530,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
 
   @override
   Widget build(BuildContext context) =>
-      Watch(on: [for (final k in const ['grid.', 'versions.show', 'ui.layout']) app.settings.part(k)], builder: (context, _) => _build(context));
+      Watch(on: [for (final k in const ['grid.', 'versions.show', 'ui.layout', 'catalogue.on']) app.settings.part(k)], builder: (context, _) => _build(context));
 
   Widget _build(BuildContext context) {
     final edge = isDesktop(context) ? 24.0 : 16.0;
@@ -542,6 +543,11 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
     return GridLayout(
       layout: 'cover',
       child: CustomScrollView(slivers: [
+        if (catalogueOn && widget.query.text.trim().isNotEmpty)
+          SliverPadding(
+            padding: EdgeInsets.only(top: edge),
+            sliver: SliverToBoxAdapter(child: CatalogueMatches(widget.query.text.trim(), edge: edge, width: w, height: h)),
+          ),
         if (versions) SliverPadding(padding: EdgeInsets.fromLTRB(edge, edge, edge, 0), sliver: BestVersions(session)),
         SliverPadding(
           padding: withBarRoom(context, EdgeInsets.only(top: versions ? 0 : edge, bottom: edge)),

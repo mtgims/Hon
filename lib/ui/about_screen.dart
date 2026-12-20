@@ -1,5 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../core/catalogue.dart' show mangaBakaSite;
 
 import '../core/app.dart';
 import '../core/changelog.dart';
@@ -24,7 +28,9 @@ class AppInfo {
   /// doesn't block later calls.
   static Future<AppInfo> get() async => _cached ??= AppInfo(
         pubspecVersion(await rootBundle.loadString('pubspec.yaml', cache: false)) ?? '0.0.0',
-        Changelog.parse(await rootBundle.loadString('CHANGELOG.md', cache: false)),
+        // Decoded here: loadString moves anything past 50 KB to an isolate, which takes longer
+        // than the decode and finishes at a different moment once the file grows past it.
+        Changelog.parse(utf8.decode((await rootBundle.load('CHANGELOG.md')).buffer.asUint8List())),
       );
 
   @visibleForTesting
@@ -145,6 +151,13 @@ class _AboutPageState extends State<AboutPage> {
                   onPressed: () =>
                       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LicensesPage(version: info?.version))),
                   child: Text(tr('Licenses…')),
+                ),
+              ),
+              FieldRow(
+                title: tr('Catalogue data'),
+                control: TextButton(
+                  onPressed: () => launchUrl(mangaBakaSite, mode: LaunchMode.externalApplication),
+                  child: const Text('MangaBaka'),
                 ),
               ),
             ]),

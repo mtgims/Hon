@@ -18,7 +18,7 @@ import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'favorites_test.dart' show start;
+import 'favorites_test.dart' as favorites show start;
 import 'package:hon/core/work.dart';
 import 'package:hon/ui/navigation.dart';
 
@@ -89,6 +89,14 @@ class CheckedSource extends FeedSource {
     }
     return super.search(q, cursor: cursor);
   }
+}
+
+
+/// Most of these are about the sources, which the catalogue comes before unless Browse is set to
+/// open on them.
+Future<void> start(WidgetTester t, {String layout = 'desktop', Size size = const Size(1400, 860), String style = 'auto'}) async {
+  await favorites.start(t, layout: layout, size: size, style: style);
+  app.settings.set('browse.openOn', 'sources');
 }
 
 void main() {
@@ -403,6 +411,9 @@ var extension = {
     await start(t);
     final s = app.settings;
     s.tabs = [FeedTab('A', 'x', SearchQuery()), FeedTab('B', 'x', SearchQuery())];
+    final catalogue = [for (var i = 0; i < 6; i++) Navigation.catalogueTab(i)];
+    expect(browseTabs(), [...catalogue, Navigation.sourcesTab], reason: 'the catalogue comes first');
+    s.set('catalogue.on', false);
     expect(browseTabs(), [Navigation.sourcesTab], reason: 'feeds in their own section');
     expect(feedTabs(), [0, 1]);
     s.set('browse.feeds', 'tabs');

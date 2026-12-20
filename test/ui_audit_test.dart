@@ -38,6 +38,10 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
+import 'support/fake_catalogue.dart';
+import 'package:hon/core/catalogue.dart';
+import 'package:hon/ui/catalogue_screen.dart';
+import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/ui/navigation.dart';
 
@@ -554,6 +558,23 @@ Future<void> tour(Audit a) async {
   await a.check('Compare sources');
   nav.keys['home']!.currentState!.pop();
   await settle(t);
+  final title = CatalogueTitle.fromMangaBaka(mbSeries(FakeTitle(9, Site.series.title,
+      genres: const ['action', 'comedy', 'school_life'], tags: const ['Long Strip', 'Time Travel'], other: const {'ko': '두 줄이 필요한 긴 제목', 'es': 'Una serie larga'})))!;
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => CatalogueTitleScreen(title)));
+  await settle(t, 6);
+  await a.check('Catalogue title');
+  await a.menusHere();
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const CatalogueQueryScreen(CatalogueQuery(genres: {'action'}))));
+  await settle(t, 6);
+  await a.check('Catalogue by genre');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  unawaited(editCatalogueTab(nav.keys['home']!.currentContext!, 0));
+  await settle(t, 3);
+  await a.check('Catalogue › filters');
+  await a.close();
   nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen([Site.series, Site.single(1)])));
   await settle(t, 6);
   await a.check('Better sources');

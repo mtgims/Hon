@@ -74,13 +74,15 @@ class Net {
     _transport = null;
   }
 
-  Map<String, String> _headers(Uri u) => {if (userAgent.isNotEmpty) 'user-agent': userAgent, ...authHeaders(u)};
+  Map<String, String> _headers(Uri u, Map<String, String> extra) =>
+      {if (userAgent.isNotEmpty) 'user-agent': userAgent, ...authHeaders(u), ...extra};
 
   /// [maxRetries] 0 when the caller tries again itself. With [source], each hop waits for the
   /// [gate] ([later] when nobody looks at it yet) and fails with [SlotDropped] once [wanted]
   /// turns false.
-  Future<Resp> get(Uri uri, {String? source, bool later = false, bool Function()? wanted, bool follow = true, int maxRetries = -1}) =>
-      send('GET', uri, source: source, later: later, wanted: wanted, follow: follow, maxRetries: maxRetries);
+  Future<Resp> get(Uri uri,
+          {String? source, bool later = false, bool Function()? wanted, bool follow = true, int maxRetries = -1, Map<String, String> headers = const {}}) =>
+      send('GET', uri, source: source, later: later, wanted: wanted, follow: follow, maxRetries: maxRetries, headers: headers);
 
   Future<Resp> send(String method, Uri uri,
       {Object? jsonBody,
@@ -88,13 +90,14 @@ class Net {
       bool later = false,
       bool Function()? wanted,
       bool follow = true,
-      int maxRetries = -1}) async {
+      int maxRetries = -1,
+      Map<String, String> headers = const {}}) async {
     final tries = maxRetries < 0 ? retries : maxRetries;
     final g = gate;
     final site = g == null || source == null ? null : (source: source, gate: g, later: later, wanted: wanted);
     for (var attempt = 0;; attempt++) {
       try {
-        final r = await _once(method, uri, jsonBody, follow, site, source == null ? null : sourceAnswer);
+        final r = await _once(method, uri, jsonBody, follow, site, source == null ? null : sourceAnswer, headers);
         if (r.status == 429 && attempt < tries) continue;
         if (r.status >= 500 && attempt < tries && method == 'GET') {
           await Future.delayed(Duration(seconds: 1 << attempt));
@@ -188,13 +191,13 @@ class Net {
       };
 
   Future<Resp> _once(String method, Uri uri, Object? body, bool follow,
-      ({String source, SiteGate gate, bool later, bool Function()? wanted})? site, Duration? within) async {
+      ({String source, SiteGate gate, bool later, bool Function()? wanted})? site, Duration? within, Map<String, String> extra) async {
     try {
       final (u, res) = await sendFollowing(
           _http,
           method,
           uri,
-          (u) => {..._headers(u), if (body != null) 'content-type': 'application/json; charset=utf-8'},
+          (u) => {..._headers(u, extra), if (body != null) 'content-type': 'application/json; charset=utf-8'},
           body: body == null ? null : utf8.encode(jsonEncode(body)), // some APIs ignore chunked bodies
           timeout: timeout,
           maxRedirects: follow ? 5 : 0,

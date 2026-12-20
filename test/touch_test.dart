@@ -1515,7 +1515,7 @@ void main() {
         ..set('ui.hideBars', true)
         ..set('ui.style', style)
         ..nav = ['history', 'home', 'search', 'settings'];
-      final tags = [for (var i = 0; i < 60; i++) Tag.parse('tag:t$i')];
+      final tags = [for (var i = 0; i < 100; i++) Tag.parse('tag:t$i')];
       app.history.record(Gallery(source: 'none', id: '0', title: 'Gallery 0', pages: 9, tags: tags), 0);
       await t.pumpWidget(const ReaderApp());
       await t.pumpAndSettle();
@@ -1527,6 +1527,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Gallery 0'));
       await t.pumpAndSettle();
+      await openTags(t);
       await t.drag(find.text('t5'), const Offset(0, -400));
       await t.pumpAndSettle();
       expect(nav.bars.hidden, 1);
@@ -1542,12 +1543,13 @@ void main() {
         ..set('ui.hideBars', true)
         ..set('ui.style', style)
         ..nav = ['history', 'home', 'search', 'settings'];
-      final tags = [for (var i = 0; i < 60; i++) Tag.parse('tag:t$i')];
+      final tags = [for (var i = 0; i < 100; i++) Tag.parse('tag:t$i')];
       app.history.record(Gallery(source: 'none', id: '0', title: 'Gallery 0', pages: 9, tags: tags), 0);
       await t.pumpWidget(const ReaderApp());
       await t.pumpAndSettle();
       await t.tap(find.text('Gallery 0'));
       await t.pumpAndSettle();
+      await openTags(t);
       final buttons = find.descendant(of: find.byType(UncoveredBottom), matching: find.byType(FilledButton));
       final bar = find.byType(HidingBar);
       expect(t.getBottomLeft(buttons).dy, lessThanOrEqualTo(t.getTopLeft(bar).dy), reason: 'above the shown bar');
@@ -1568,7 +1570,7 @@ void main() {
         ..set('ui.hideBars', true)
         ..set('ui.style', style)
         ..nav = ['history', 'home', 'search', 'settings'];
-      final tags = [for (var i = 0; i < 60; i++) Tag.parse('tag:t$i')];
+      final tags = [for (var i = 0; i < 100; i++) Tag.parse('tag:t$i')];
       for (var i = 0; i < 2; i++) {
         app.history.record(Gallery(source: 'none', id: '$i', title: 'Gallery $i', pages: 9, tags: tags), 0);
       }
@@ -1576,6 +1578,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Gallery 0'));
       await t.pumpAndSettle();
+      await openTags(t);
       await t.drag(find.text('t5'), const Offset(0, -500));
       await t.pumpAndSettle();
       expect(nav.bars.value, isFalse, reason: 'the gallery page hides the bar while scrolling down');
@@ -1826,4 +1829,10 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
+}
+
+/// All of a gallery page's tags, as More under them shows them.
+Future<void> openTags(WidgetTester t) async {
+  await t.tap(find.descendant(of: find.byType(FoldLink), matching: find.text('More')));
+  await t.pumpAndSettle();
 }

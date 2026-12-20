@@ -155,6 +155,27 @@ void main() {
       expect(most, 2);
     });
 
+    test('newest first: the last job asked for starts as soon as a place frees', () async {
+      final pool = Pool(1, newestFirst: true), order = <int>[], gates = [for (var i = 0; i < 4; i++) Completer<void>()];
+      final jobs = [
+        for (var i = 0; i < 4; i++)
+          pool.run(() async {
+            order.add(i);
+            await gates[i].future;
+          }),
+      ];
+      await pumpEventQueue();
+      expect(order, [0]);
+      gates[0].complete();
+      await pumpEventQueue();
+      expect(order, [0, 3]);
+      for (final g in gates) {
+        if (!g.isCompleted) g.complete();
+      }
+      await Future.wait(jobs);
+      expect(order, [0, 3, 2, 1]);
+    });
+
     test('a job stopped while it waits never starts, and gives its place to the next', () async {
       final pool = Pool(1), hold = Completer<void>(), stop = Stop();
       final started = <String>[];

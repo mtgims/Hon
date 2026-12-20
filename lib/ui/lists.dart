@@ -11,6 +11,7 @@ import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
 import 'browse.dart';
+import 'catalogue_screen.dart';
 import 'kit/kit.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
@@ -26,12 +27,21 @@ import 'navigation.dart';
 /// Feeds as tabs in Browse, beside Sources, instead of a section of their own.
 bool get feedsInBrowse => app.settings.s('browse.feeds') == 'tabs';
 
-/// The user's feeds (by index) and [Navigation.sourcesTab] where `browse.sources` puts it. Only Sources
+/// Whether Browse shows the catalogue.
+bool get catalogueOn => app.settings.b('catalogue.on');
+
+/// Browse has tabs: the catalogue's, or feeds beside Sources.
+bool get browseTabbed => catalogueOn || feedsInBrowse;
+
+/// The catalogue's tabs ([Navigation.catalogueTab]) when it's on, then the user's feeds (by index)
+/// and [Navigation.sourcesTab] where `browse.sources` puts it. Only Sources after the catalogue
 /// while feeds have their own section.
 List<int> browseTabs() {
-  if (!feedsInBrowse) return const [Navigation.sourcesTab];
+  final catalogue = [if (catalogueOn) for (var i = 0; i < app.settings.catalogueTabs.length; i++) Navigation.catalogueTab(i)];
+  if (!feedsInBrowse) return [...catalogue, Navigation.sourcesTab];
   final n = app.settings.tabs.length, place = app.settings.s('browse.sources');
   return [
+    ...catalogue,
     if (place == 'first') Navigation.sourcesTab,
     for (var i = 0; i < n; i++) i,
     if (place == 'last') Navigation.sourcesTab,
@@ -40,7 +50,13 @@ List<int> browseTabs() {
 
 List<int> feedTabs() => [for (var i = 0; i < app.settings.tabs.length; i++) i];
 
-int _shown(ValueNotifier<int> at, List<int> l) => l.contains(at.value) ? at.value : l.firstOrNull ?? 0;
+int _shown(ValueNotifier<int> at, List<int> l) {
+  if (l.contains(at.value)) return at.value;
+  if (at.value == Navigation.openOn && app.settings.s('browse.openOn') == 'sources' && l.contains(Navigation.sourcesTab)) {
+    return Navigation.sourcesTab;
+  }
+  return l.firstOrNull ?? 0;
+}
 
 /// [nav.homeTab] if it still exists, else the first.
 int shownBrowseTab() => _shown(nav.homeTab, browseTabs());
@@ -81,8 +97,8 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.settings, app.extensions]),
         builder: (context, _) {
-          if (app.sources.isEmpty) return Pane(title: tr('Browse'), body: NoSources());
-          if (!feedsInBrowse) return const BrowseSources();
+          if (app.sources.isEmpty && !catalogueOn) return Pane(title: tr('Browse'), body: NoSources());
+          if (!browseTabbed) return const BrowseSources();
           return const _Tabbed(browse: true);
         },
       );
@@ -130,7 +146,7 @@ class _TabbedState extends State<_Tabbed> {
           }
           final shown = browse ? shownBrowseTab() : shownFeedTab();
           final desk = isDesktop(context);
-          if (!desk) return _TouchHome(tabs, order, at, browse: browse, key: ValueKey('${tabs.length} ${order.first}'));
+          if (!desk) return _TouchHome(tabs, order, at, browse: browse, key: ValueKey(order.join(' ')));
           visited.add(shown);
           final inSidebar = app.settings.b('side.feeds') && app.settings.s('side.mode') != 'icons' && MediaQuery.sizeOf(context).width >= 900;
           final chips = inSidebar
@@ -139,9 +155,9 @@ class _TabbedState extends State<_Tabbed> {
                   alignment: Alignment.centerLeft,
                   child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
                     for (final i in order)
-                      ChoiceChip(
-                          label: Text(i == Navigation.sourcesTab ? tr('Sources') : tabs[i].name), selected: i == shown, onSelected: (_) => at.value = i),
-                    ActionChip(avatar: const Icon(Icons.edit_outlined, size: 16), label: Text(tr('Feeds')), onPressed: edit),
+                      ChoiceChip(label: Text(browseTabName(i)), selected: i == shown, onSelected: (_) => at.value = i),
+                    if (feedsInBrowse || !browse)
+                      ActionChip(avatar: const Icon(Icons.edit_outlined, size: 16), label: Text(tr('Feeds')), onPressed: edit),
                   ]),
                 );
           final body = IndexedStack(
@@ -152,11 +168,23 @@ class _TabbedState extends State<_Tabbed> {
                     ? const SizedBox()
                     : i == Navigation.sourcesTab
                         ? const SourcesView()
-                        : TickerMode(
-                            enabled: i == shown && TickerMode.valuesOf(context).enabled,
-                            child: feedFor(tabs[i], key: ValueKey('${tabs[i].source}${tabs[i].query.toJson()}'))),
+                        : TickerMode(enabled: i == shown && TickerMode.valuesOf(context).enabled, child: browseTabBody(i, tabs)),
             ],
           );
+          if (Navigation.catalogueIndex(shown) case final c?) {
+            return Pane(
+              title: catalogueTabName(app.settings.catalogueTabs[c]),
+              actions: [
+                BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
+                MenuButton(moreIcon(context), tr('More'), () => catalogueTabActions(context, c)),
+              ],
+              toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (app.settings.b('nav.search')) const Padding(padding: EdgeInsets.only(bottom: 10), child: SearchLauncher()),
+                ?chips,
+              ]),
+              body: body,
+            );
+          }
           if (shown == Navigation.sourcesTab) {
             return Pane(
                 title: tr('Sources'),
@@ -184,6 +212,28 @@ class _TabbedState extends State<_Tabbed> {
         },
       );
 }
+
+/// A Browse or Feeds tab's name: a catalogue tab's, Sources, or a feed's.
+String browseTabName(int i) {
+  if (i == Navigation.sourcesTab) return tr('Sources');
+  if (Navigation.catalogueIndex(i) case final c?) {
+    final tabs = app.settings.catalogueTabs;
+    return c < tabs.length ? catalogueTabName(tabs[c]) : '';
+  }
+  final tabs = app.settings.tabs;
+  return i < tabs.length ? tabs[i].name : '';
+}
+
+/// What a catalogue or feed tab shows.
+Widget browseTabBody(int i, List<FeedTab> tabs) {
+  if (Navigation.catalogueIndex(i) case final c?) {
+    final q = app.settings.catalogueTabs[c].query;
+    return CatalogueGrid(q, header: CatalogueFilterBar(c), key: ValueKey('catalogue $c ${q.toJson()}'));
+  }
+  return feedFor(tabs[i], key: ValueKey('${tabs[i].source}${tabs[i].query.toJson()}'));
+}
+
+int shownBrowseOrFeed(bool browse) => browse ? shownBrowseTab() : shownFeedTab();
 
 /// [at] is the selection of the screen showing it.
 List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at) {
@@ -261,8 +311,11 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
           MenuAct(tr('Refresh'), () => nav.refreshSignal.value++, icon: Icons.refresh),
           ...layoutActions(),
           const MenuAct.divider(),
-          MenuAct(tr('Add a feed'), () => addFeed(context, at), icon: Icons.add),
-          MenuAct(tr('Customize feeds'), () => openSettings('Feeds'), icon: Icons.tab),
+          if (Navigation.catalogueIndex(at.value) case final c?) ...catalogueTabActions(context, c).skip(1) else ...[
+            if (widget.browse && catalogueOn) MenuAct(tr('New catalogue tab…'), () => addCatalogueTab(context), icon: Icons.add),
+            MenuAct(tr('Add a feed'), () => addFeed(context, at), icon: Icons.add),
+            MenuAct(tr('Customize feeds'), () => openSettings('Feeds'), icon: Icons.tab),
+          ],
         ]);
     final searchBar = widget.browse && s.b('nav.search');
     final bar = TabBar(
@@ -279,9 +332,12 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
               behavior: HitTestBehavior.opaque,
               onLongPress: () {
                 haptic();
-                showActions(c, feedActions(context, i, at));
+                showActions(c, switch (Navigation.catalogueIndex(i)) {
+                  final ci? => catalogueTabActions(context, ci),
+                  null => feedActions(context, i, at),
+                });
               },
-              child: Tab(text: tabs[i].name, height: 42),
+              child: Tab(text: browseTabName(i), height: 42),
             )),
       ],
     );
@@ -291,10 +347,10 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
         child: Column(children: [
           if (searchBar)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 8, 2),
-              child: Row(children: [const Expanded(child: SearchLauncher()), more()]),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+              child: const SearchLauncher(),
             ),
-          Row(children: [Expanded(child: bar), if (!searchBar) more()]),
+          Row(children: [Expanded(child: bar), more()]),
           Expanded(
             child: ListenableBuilder(
               listenable: at,
@@ -302,9 +358,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
                 for (final i in order)
                   i == Navigation.sourcesTab
                       ? const SourcesView()
-                      : TickerMode(
-                          enabled: i == at.value && TickerMode.valuesOf(context).enabled,
-                          child: feedFor(tabs[i], key: ValueKey('${tabs[i].source}${tabs[i].query.toJson()}'))),
+                      : TickerMode(enabled: i == shownBrowseOrFeed(widget.browse) && TickerMode.valuesOf(context).enabled, child: browseTabBody(i, tabs)),
               ]),
             ),
           ),

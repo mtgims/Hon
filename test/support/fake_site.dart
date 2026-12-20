@@ -8,7 +8,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:hon/core/catalogue.dart';
+import 'package:hon/core/net.dart';
 import 'package:image/image.dart' as img;
+
+import 'fake_catalogue.dart';
 
 class FakeSeries {
   final String id, title;
@@ -26,6 +30,18 @@ class FakeSite {
     FakeSeries('2', 'Iron Harbor', ['genre:action'], chapters: 2, pages: 3),
     FakeSeries('3', 'Paper Lanterns', ['genre:horror'], chapters: 1, pages: 2),
   ];
+
+  /// The same series as the catalogue knows them, MangaBaka's ids from 101, MangaUpdates' from
+  /// 5001; newest release first.
+  static const titles = [
+    FakeTitle(101, 'Moonlit Garden', genres: ['romance', 'drama'], mu: 5001, other: {'ko': '달빛 정원'}),
+    FakeTitle(102, 'Iron Harbor', genres: ['action'], type: 'manga', mu: 5002),
+    FakeTitle(103, 'Paper Lanterns', genres: ['horror'], type: 'manhua', mu: 5003),
+  ];
+
+  /// MangaBaka on this site, for [App.testCatalogue].
+  MangaBaka catalogueFor(Net net, {DayCache? cache}) =>
+      MangaBaka(netFetch(net), cache: cache, api: base.resolve('/mb'), releasesApi: base.resolve('/mu'));
 
   final HttpServer _server;
   final Uri base;
@@ -139,6 +155,42 @@ var extension = {
               for (var c = 1; c <= s.chapters; c++) {'id': 'c$c', 'title': 'Chapter $c', 'number': c, 'pages': s.pages}
             ],
           });
+        case ['mb', 'v1', 'series', 'search']:
+          final q = r.uri.queryParameters;
+          final types = r.uri.queryParametersAll['type'] ?? const [];
+          final shown = [
+            for (final t in titles)
+              if ((q['q'] == null || t.title.toLowerCase().contains(q['q']!.toLowerCase())) &&
+                  (types.isEmpty || types.contains(t.type)) &&
+                  (r.uri.queryParametersAll['genre'] ?? const []).every(t.genres.contains))
+                t,
+          ];
+          _json(res, mbSearch(shown, int.parse(q['page'] ?? '1'), int.parse(q['limit'] ?? '50'), base: '$base/mb'));
+        case ['mb', 'v1', 'series', final id]:
+          final t = titles.where((t) => '${t.id}' == id).firstOrNull;
+          if (t == null) {
+            res.statusCode = 404;
+            return;
+          }
+          _json(res, {'status': 200, 'data': mbSeries(t, base: '$base/mb')});
+        case ['mb', 'v1', 'series', final id, 'similar']:
+          _json(res, {
+            'status': 200,
+            'data': [for (final t in titles) if ('${t.id}' != id) {'score': 0.5, 'series': mbSeries(t, base: '$base/mb')}],
+          });
+        case ['mb', 'v1', 'source', 'manga-updates', final id]:
+          _json(res, mbSource(titles.where((t) => t.muId == id).firstOrNull, base: '$base/mb'));
+        case ['mu', 'v1', 'releases', 'search'] when r.method == 'POST':
+          await utf8.decoder.bind(r).join();
+          _json(res, muReleases([for (final t in titles) t.mu], 1));
+        case ['mb', 'cover', final width, final file] when width.startsWith('w') && file.endsWith('.jpg'):
+          final id = int.tryParse(file.substring(0, file.length - 4));
+          if (id == null || !titles.any((t) => t.id == id)) {
+            res.statusCode = 404;
+            return;
+          }
+          res.headers.contentType = ContentType('image', 'jpeg');
+          res.add(_images['mb-$width-$id'] ??= img.encodeJpg(_draw(id, 0, cover: true)));
         case ['img', final id, 'cover.png']:
           _png(res, 'cover-$id', () => _draw(id.hashCode, 0, cover: true));
         case ['img', final id, final chapter, final file] when file.endsWith('.png'):

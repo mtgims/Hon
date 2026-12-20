@@ -132,11 +132,15 @@ class Retry {
   }
 }
 
-/// Runs at most [limit] jobs at once, the others in the order they came. A job given [apart]
-/// keys waits while one running has keys that [clash] with them, and lets later jobs go first
-/// meanwhile.
+/// Runs at most [limit] jobs at once, the others in the order they came, or with [newestFirst]
+/// the last to come first. A job given [apart] keys waits while one running has keys that
+/// [clash] with them, and lets later jobs go first meanwhile.
 class Pool {
-  Pool(this.limit, {bool Function(Set<String> a, Set<String> b)? clash}) : _clash = clash ?? _overlap;
+  Pool(this.limit, {bool Function(Set<String> a, Set<String> b)? clash, this.newestFirst = false}) : _clash = clash ?? _overlap;
+
+  /// Whether the job asked for last starts first: what was asked for long ago may not be
+  /// wanted any more.
+  final bool newestFirst;
 
   /// A lower limit lets running jobs finish; a higher one starts waiting jobs at once.
   int limit;
@@ -163,7 +167,7 @@ class Pool {
       _take(apart);
     } else {
       final turn = (Completer<void>(), apart);
-      _waiting.add(turn);
+      newestFirst ? _waiting.insert(0, turn) : _waiting.add(turn);
       stop?.onStop(() {
         if (_waiting.remove(turn)) turn.$1.completeError(Stopped(stop.reason!));
       });

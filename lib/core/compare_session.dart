@@ -14,7 +14,8 @@ import 'work.dart';
 /// names ([Copies.searchOthers]), its copies grouped on another isolate and compared as they come
 /// in. Worked out at most every [batch], never while drawing.
 class CompareSession extends ChangeNotifier {
-  CompareSession(this.gallery, {required this.copies, this.batch = const Duration(milliseconds: 100), bool away = true}) {
+  CompareSession(this.gallery,
+      {required this.copies, this.batch = const Duration(milliseconds: 100), bool away = true, this.own = true}) {
     _loader = CopyLoader(copies)..addListener(_changed);
     _grouping = VersionGrouping(away: away, changed: _changed);
     _settings = Listenable.merge([for (final k in const ['versions.', Settings.chapterPart, 'browse.languages']) copies.settings.part(k)])
@@ -23,6 +24,10 @@ class CompareSession extends ChangeNotifier {
 
   final Gallery gallery;
   final Copies copies;
+
+  /// Whether [gallery] is a copy on a source. A catalogue title isn't: it only brings the names
+  /// its copies are found by, and is never among them.
+  final bool own;
 
   /// How long changes gather before they're worked out; zero works each out at once. Widget tests
   /// pass zero: their fake clock settles at the first frame with nothing to draw.
@@ -49,7 +54,7 @@ class CompareSession extends ChangeNotifier {
   bool get searching => _searching || _grouping.busy;
 
   /// Sources not yet searched.
-  int get left => copies.sources.length - 1 - (_results?.length ?? 0);
+  int get left => copies.sources.length - (own ? 1 : 0) - (_results?.length ?? 0);
 
   /// The title's copies, [current] among them; null while no other source has it.
   VersionGroup? group;
@@ -64,7 +69,7 @@ class CompareSession extends ChangeNotifier {
 
   Future<void> start() async {
     try {
-      final d = await _loader.fetch(gallery, fresh: true);
+      final d = own ? await _loader.fetch(gallery, fresh: true) : null;
       _stop.check();
       _results = {};
       _changed();
@@ -118,9 +123,11 @@ class CompareSession extends ChangeNotifier {
       _apart = apart;
       _grouping.update([for (final l in bySource) [for (final g in l) (g, _facts[g] ??= CopyFacts(g))]], apart);
     }
-    final gr = _grouping.groups.where((g) => g.copies.any((c) => c.key == mine.key)).firstOrNull;
+    final found = _grouping.groups.where((g) => g.copies.any((c) => c.key == mine.key)).firstOrNull;
+    final others = found == null || own ? found : VersionGroup([for (final c in found.copies) if (c.key != mine.key) c]);
+    final gr = others == null || others.copies.isEmpty ? null : others;
     group = gr;
-    if (gr != null) unawaited(_loader.load(gr, fresh: gallery.key, stop: _stop).catchError((Object _) {}, test: (e) => e is Stopped));
+    if (gr != null) unawaited(_loader.load(gr, fresh: own ? gallery.key : null, stop: _stop).catchError((Object _) {}, test: (e) => e is Stopped));
     compared = gr == null ? null : _loader.compare(gr, partial: true);
   }
 

@@ -29,8 +29,17 @@ class Navigation extends ChangeNotifier {
   final libraryTab = ValueNotifier<String>(Shelf.allId);
 
   /// An index into the user's feeds, or [sourcesTab].
-  final homeTab = ValueNotifier<int>(sourcesTab);
+  final homeTab = ValueNotifier<int>(openOn);
   static const sourcesTab = -1;
+
+  /// Where Browse opens until the user picks a tab: `browse.openOn`.
+  static const openOn = -2;
+
+  /// The catalogue's tab [i].
+  static int catalogueTab(int i) => -100 - i;
+
+  /// Which of the catalogue's tabs [tab] is, or null when it isn't one.
+  static int? catalogueIndex(int tab) => tab <= -100 ? -100 - tab : null;
   final feedsTab = ValueNotifier<int>(0);
 
   /// `queue` or `saved`. Null until first opened, then the queue if anything is downloading.

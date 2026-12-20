@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/blacklist.dart';
+import '../core/catalogue.dart' show catalogueSource;
 import '../core/l10n.dart';
 import '../platform/save_file.dart';
 import '../sources/source.dart';
@@ -109,14 +110,14 @@ class _RuleEditorState extends State<RuleEditor> {
                   onSelected: (_) => setState(() => r.action = a),
                 ),
             ]),
-            if (app.sources.isNotEmpty || r.sources.isNotEmpty) ...[
+            if (app.sources.isNotEmpty || r.sources.isNotEmpty || app.settings.b('catalogue.on')) ...[
               const SizedBox(height: 12),
               Text(tr('Only on (none selected = everywhere)')),
               const SizedBox(height: 6),
               Wrap(spacing: Gaps.min, children: [
-                for (final id in {...app.sources.keys, ...r.sources})
+                for (final id in {if (app.settings.b('catalogue.on')) catalogueSource, ...app.sources.keys, ...r.sources})
                   FilterChip(
-                    label: Text(app.sources[id]?.name ?? id),
+                    label: Text(ruleSourceName(id)),
                     selected: r.sources.contains(id),
                     onSelected: (on) => setState(() => on ? r.sources.add(id) : r.sources.remove(id)),
                   ),
@@ -255,7 +256,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
             r.field.name,
             numericFields.contains(r.field) ? 'number' : r.match.name,
             if (r.caseSensitive) tr('case sensitive'),
-            r.sources.isEmpty ? tr('all sites') : r.sources.map((x) => app.sources[x]?.name ?? x).join(', '),
+            r.sources.isEmpty ? tr('all sites') : r.sources.map(ruleSourceName).join(', '),
           ].join('  ·  ');
     void menu(Offset? at) => showActions(context, at: at, [
           MenuAct.header(r.pattern),
@@ -401,3 +402,6 @@ Future<void> importAccountBlacklist(BuildContext context, Source s) async {
     if (context.mounted) toast(context, '$e');
   }
 }
+
+/// A rule's place: a source's name, or the catalogue.
+String ruleSourceName(String id) => id == catalogueSource ? tr('Catalogue') : app.sources[id]?.name ?? id;

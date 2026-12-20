@@ -540,10 +540,6 @@ class _DetailScreenState extends State<DetailScreen> {
     }
     final labels = {'artist': tr('Artist'), 'group': tr('Circle'), 'parody': tr('Parody'), 'character': tr('Characters'), 'language': tr('Language'), 'category': tr('Category'), 'female': tr('Female'), 'male': tr('Male'), 'mixed': tr('Mixed'), 'other': tr('Other'), 'tag': tr('Tags')};
 
-    // A repaint boundary per chip: hundreds of tags repainted every frame made long series lag,
-    // and one layer for all of them was too big for the phone and stayed blank.
-    Widget chips(List<Tag> l) =>
-        Wrap(spacing: desk ? 6 : 0, runSpacing: desk ? 6 : 0, children: [for (final t in l) RepaintBoundary(child: TagChip(t, g.source))]);
     final above = !desk && app.settings.s('detail.tagLabels') == 'above';
     final infoTop = <Widget>[
       if (desk) SelectableText(displayTitle(g), style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.25)),
@@ -571,40 +567,30 @@ class _DetailScreenState extends State<DetailScreen> {
             TextButton(onPressed: _load, child: Text(tr('Retry'))),
           ]),
         ),
-      if (g.description.isNotEmpty) Section(title: tr('About'), children: [_About(g.description)]),
-    ];
-    final help = app.settings.s('detail.tagTap') == 'menu'
-        ? null
-        : desk ? tr('Click to search. Right-click to filter.') : tr('Tap to search. Long-press for more, including your filters.');
-    // Built row by row: tags sit below the chapters, and building hundreds of chips up front
-    // dropped frames on open.
-    final infoBottom = <Widget>[
-      if (groups.isNotEmpty) ...[
+      if (groups.isNotEmpty)
         Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text(tr('Tags'), style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
-        if (help != null) Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: Text(help, style: text.bodySmall?.copyWith(color: p.muted))),
-        for (final (i, e) in groups.entries.indexed)
-          SectionRow(
-            first: i == 0,
-            last: i == groups.length - 1,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: above
-                  ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(labels[e.key] ?? e.key, style: text.labelMedium?.copyWith(color: p.muted)),
-                      const SizedBox(height: 7),
-                      chips(e.value),
-                    ])
-                  : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      SizedBox(
-                          width: desk ? 110 : 84,
-                          child: Padding(padding: const EdgeInsets.only(top: 5), child: Text(labels[e.key] ?? e.key, style: TextStyle(color: p.muted)))),
-                      Expanded(child: chips(e.value)),
-                    ]),
-            ),
+          padding: const EdgeInsets.only(bottom: 16),
+          child: FoldChips(
+            rows: app.settings.d('detail.tagRows').round(),
+            labelWidth: above ? null : (desk ? 110 : 84),
+            groups: [
+              for (final e in groups.entries)
+                ChipGroup(
+                  label: labels[e.key] ?? e.key,
+                  count: e.value.length,
+                  width: (context, i) => SmallChip.widthOf(context, e.value[i].name, leading: TagChip.listed(e.value[i], g.source) ? 13 : 0),
+                  chip: (i) => TagChip(e.value[i], g.source),
+                ),
+            ],
           ),
-        const SizedBox(height: 24),
-      ],
+        ),
+      if (g.description.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 24),
+          child: FoldText(g.description, limit: app.settings.d('detail.aboutLength').round(), style: text.bodyMedium),
+        ),
+    ];
+    final infoBottom = <Widget>[
       Section(title: tr('Information'), children: [
         _info(context, tr('Source'), [src?.name ?? tr('Local'), if (g.source != 'local') '#${g.shortId}'].join('  ')),
         if (g.pages > 0 && !g.isSeries) _info(context, tr('Pages'), '${g.pages}'),
@@ -804,108 +790,39 @@ class TagChip extends StatelessWidget {
   final String source;
   const TagChip(this.tag, this.source, {super.key});
 
+  static Verdict _verdict(Tag tag, String source) => app.settings.b('bl.enabled')
+      ? judge(Gallery(source: source, id: '', title: '', tags: [tag]), [for (final r in app.settings.rules) if (r.field == BlField.tag) r],
+          app.settings.disabledLists)
+      : const Verdict();
+
+  /// Whether one of the user's rules matches [tag], which marks it.
+  static bool listed(Tag tag, String source) => _verdict(tag, source).action != null;
+
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context), text = Theme.of(context).textTheme;
-    final v = app.settings.b('bl.enabled')
-        ? judge(Gallery(source: source, id: '', title: '', tags: [tag]),
-            [for (final r in app.settings.rules) if (r.field == BlField.tag) r], app.settings.disabledLists)
-        : const Verdict();
+    final p = Palette(context);
+    final v = _verdict(tag, source);
     final listed = v.action != null;
     final strong = const {'artist', 'group', 'parody', 'character'}.contains(tag.ns);
-    final desk = isDesktop(context);
     final color = listed ? p.s.errorContainer : strong ? p.s.secondaryContainer : p.raised;
-    // On touch the chip answers 4 px around itself too, so with the gap it's a 48 px target.
-    final gap = desk ? 0.0 : 4.0;
     return Tooltip(
       message: listed ? tr('{tag}: in your filters ({action})', {'tag': tag.key, 'action': tr(v.action!.name, const {}, 'action')}) : tag.key,
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          // Rounded without clipping: a clip per chip, hundreds on a long series, made scrolling lag.
-          customBorder: _Inset(gap, Radii.sm),
-          onTap: app.settings.s('detail.tagTap') == 'menu'
-              ? () => showTagMenu(context, tag, source)
-              : app.sources.containsKey(source) ? () => openSearch(context, source, include: [tag.key]) : null,
-          onLongPress: isDesktop(context)
-              ? null
-              : () {
-                  haptic();
-                  showTagMenu(context, tag, source);
-                },
-          onSecondaryTapUp: (d) => showTagMenu(context, tag, source, at: d.globalPosition),
-          child: Padding(
-            padding: EdgeInsets.all(gap),
-            child: Ink(
-              decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(Radii.sm)),
-              padding: desk ? const EdgeInsets.symmetric(horizontal: 9, vertical: 5) : const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (listed) ...[Icon(Icons.filter_alt, size: 13, color: p.s.onErrorContainer), const SizedBox(width: 4)],
-                Text(tag.name,
-                    style: text.bodyMedium?.copyWith(
-                        color: listed ? p.s.onErrorContainer : strong ? p.s.onSecondaryContainer : p.s.onSurface)),
-              ]),
-            ),
-          ),
-        ),
+      child: SmallChip(
+        tag.name,
+        color: color,
+        textColor: listed ? p.s.onErrorContainer : strong ? p.s.onSecondaryContainer : p.s.onSurface,
+        leading: listed ? Icon(Icons.filter_alt, size: 13, color: p.s.onErrorContainer) : null,
+        onTap: app.settings.s('detail.tagTap') == 'menu'
+            ? () => showTagMenu(context, tag, source)
+            : app.sources.containsKey(source) ? () => openSearch(context, source, include: [tag.key]) : null,
+        onLongPress: isDesktop(context)
+            ? null
+            : () {
+                haptic();
+                showTagMenu(context, tag, source);
+              },
+        onSecondaryTapUp: (d) => showTagMenu(context, tag, source, at: d.globalPosition),
       ),
-    );
-  }
-}
-
-/// A rounded rectangle [inset] inside the box, so ink stays on the chip, not its margin.
-class _Inset extends ShapeBorder {
-  final double inset, radius;
-  const _Inset(this.inset, this.radius);
-  RRect _r(Rect r) => RRect.fromRectAndRadius(r.deflate(inset), Radius.circular(radius));
-  @override
-  EdgeInsetsGeometry get dimensions => EdgeInsets.zero;
-  @override
-  Path getInnerPath(Rect rect, {TextDirection? textDirection}) => Path()..addRRect(_r(rect));
-  @override
-  Path getOuterPath(Rect rect, {TextDirection? textDirection}) => Path()..addRRect(_r(rect));
-  @override
-  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {}
-  @override
-  ShapeBorder scale(double t) => _Inset(inset * t, radius * t);
-}
-
-/// A few lines until expanded.
-class _About extends StatefulWidget {
-  final String text;
-  const _About(this.text);
-  @override
-  State<_About> createState() => _AboutState();
-}
-
-class _AboutState extends State<_About> {
-  bool open = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final style = Theme.of(context).textTheme.bodyMedium;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-      child: LayoutBuilder(builder: (context, box) {
-        final long = (TextPainter(
-                text: TextSpan(text: widget.text, style: style),
-                maxLines: 5,
-                textDirection: Directionality.of(context),
-                textScaler: MediaQuery.textScalerOf(context))
-              ..layout(maxWidth: box.maxWidth))
-            .didExceedMaxLines;
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          open || !long ? SelectableText(widget.text, style: style) : Text(widget.text, style: style, maxLines: 5, overflow: TextOverflow.ellipsis),
-          if (long)
-            TextButton(
-              style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
-              onPressed: () => setState(() => open = !open),
-              child: Text(open ? tr('Less') : tr('More')),
-            )
-          else
-            const SizedBox(height: 4),
-        ]);
-      }),
     );
   }
 }

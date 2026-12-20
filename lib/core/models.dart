@@ -107,6 +107,9 @@ class Gallery {
   /// `series` or `gallery`.
   String kind;
 
+  /// The catalogue title it was added as (`mangabaka:613566`); empty otherwise.
+  String catalogue;
+
   /// In reading order, as the source lists them.
   List<Chapter> chapters;
 
@@ -138,6 +141,7 @@ class Gallery {
     this.chapterTitle = '',
     this.chapterNumber,
     List<AltName>? names,
+    this.catalogue = '',
   })  : names = names ?? const [],
         tags = tags ?? [],
         chapters = chapters ?? [];
@@ -169,6 +173,7 @@ class Gallery {
         chapter: c.id,
         chapterTitle: c.label,
         chapterNumber: c.number,
+        catalogue: catalogue,
       );
 
   Gallery get series => Gallery.fromJson({
@@ -206,6 +211,7 @@ class Gallery {
         'tags': [for (final t in tags) t.key],
         if (isSeries) 'kind': kind,
         if (chapters.isNotEmpty) 'chapters': [for (final c in chapters) c.toJson()],
+        if (catalogue.isNotEmpty) 'catalogue': catalogue,
         if (chapter.isNotEmpty) ...{
           'chapter': chapter,
           'chapterTitle': chapterTitle,
@@ -243,6 +249,7 @@ class Gallery {
         chapter: j['chapter'] is String ? j['chapter'] as String : '',
         chapterTitle: j['chapterTitle'] is String ? j['chapterTitle'] as String : '',
         chapterNumber: (j['chapterNumber'] as num?)?.toDouble(),
+        catalogue: j['catalogue'] is String ? j['catalogue'] as String : '',
       );
 
   String encode() => const JsonEncoder.withIndent('  ').convert(toJson());

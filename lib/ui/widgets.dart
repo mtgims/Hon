@@ -166,31 +166,90 @@ class AppImage extends ImageProvider<AppImage> {
 
   /// The source it's for, whose rate limits it keeps.
   final String? source;
-  const AppImage(this.key, this.url, {this.fix, this.wanted, this.check, this.source});
 
-  factory AppImage.url(String u, {String? source}) => AppImage(u, (_) async => Uri.parse(u), source: source);
+  /// A cover: fetched and decoded a few at a time, newest first, and dropped if nothing shows it
+  /// any more by its turn. Only its first frame is drawn.
+  final bool cover;
+  const AppImage(this.key, this.url, {this.fix, this.wanted, this.check, this.source, this.cover = false});
+
+  factory AppImage.url(String u, {String? source}) => AppImage(u, (_) async => Uri.parse(u), source: source, cover: true);
 
   @override
   Future<AppImage> obtainKey(ImageConfiguration c) => SynchronousFuture(this);
 
   @override
-  ImageStreamCompleter loadImage(AppImage key, ImageDecoderCallback decode) =>
-      MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1);
+  ImageStreamCompleter loadImage(AppImage key, ImageDecoderCallback decode) => loadAs(this, decode);
 
-  Future<ui.Codec> _load(ImageDecoderCallback decode) async {
+  /// Loads it for the image cache's [cacheKey], which a failure takes out so it's asked for
+  /// again next time ([BoxImage] keeps it under a key of its own).
+  ImageStreamCompleter loadAs(Object cacheKey, ImageDecoderCallback decode) {
+    if (!cover) return MultiFrameImageStreamCompleter(codec: _load(cacheKey, decode), scale: 1);
+    final done = Completer<ImageInfo>();
+    final c = _CoverCompleter(done.future);
+    done.complete(_cover(cacheKey, decode, () => c.shown));
+    return c;
+  }
+
+  Future<ImageInfo> _cover(Object cacheKey, ImageDecoderCallback decode, bool Function() shown) async {
     try {
-      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, wanted: wanted, check: check, source: source)));
+      return await app.covers.run(() async {
+        if (!shown()) throw const NotWanted();
+        final bytes = await app.images.get(key, url, fix: fix, wanted: shown, check: check, source: source);
+        if (!shown()) throw const NotWanted();
+        final codec = await decode(await imageBuffer(bytes));
+        try {
+          return ImageInfo(image: (await codec.getNextFrame()).image);
+        } finally {
+          codec.dispose();
+        }
+      });
+    } on NotWanted {
+      // Nothing shows it to tell: it's forgotten, and asked for anew when shown again.
+      _forget(cacheKey);
+      return Completer<ImageInfo>().future;
     } catch (_) {
-      // Don't keep failures in memory, so retry works.
-      Future.microtask(() => PaintingBinding.instance.imageCache.evict(this));
+      _forget(cacheKey);
       rethrow;
     }
   }
+
+  Future<ui.Codec> _load(Object cacheKey, ImageDecoderCallback decode) async {
+    try {
+      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, wanted: wanted, check: check, source: source)));
+    } catch (_) {
+      _forget(cacheKey);
+      rethrow;
+    }
+  }
+
+  /// Not kept, so it's asked for again when shown again (or on Retry after a failure).
+  static void _forget(Object cacheKey) => Future.microtask(() => PaintingBinding.instance.imageCache.evict(cacheKey));
 
   @override
   bool operator ==(Object other) => other is AppImage && other.key == key;
   @override
   int get hashCode => key.hashCode;
+}
+
+/// A cover's completer, which knows whether anything still shows it. The image cache listens to
+/// every image until it has loaded, so a cover with only that one listener is on no screen.
+class _CoverCompleter extends OneFrameImageStreamCompleter {
+  _CoverCompleter(super.image);
+  var _listeners = 0;
+
+  bool get shown => _listeners != 1;
+
+  @override
+  void addListener(ImageStreamListener listener) {
+    _listeners++;
+    super.addListener(listener);
+  }
+
+  @override
+  void removeListener(ImageStreamListener listener) {
+    _listeners--;
+    super.removeListener(listener);
+  }
 }
 
 /// Files' own sizes in pixels, seen by [BoxImage] before it decodes them smaller: the reader joins
@@ -234,6 +293,7 @@ class BoxImage extends ImageProvider<BoxImageKey> {
           if (s >= 1) return ui.TargetImageSize();
           return ui.TargetImageSize(width: (w * s).ceil().clamp(1, w), height: (h * s).ceil().clamp(1, h));
         });
+    if (image case final AppImage a) return a.loadAs(key, sized);
     // ignore: invalid_use_of_protected_member
     return image.loadImage(key.inner, sized);
   }
