@@ -3,7 +3,7 @@
 //   tool/e2e.sh --android  (an emulator; never a phone)
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart' show NavigationBar, NavigationDestination, SizedBox, Text, TextField, Tooltip;
+import 'package:material_ui/material_ui.dart' show NavigationBar, NavigationDestination, Scrollable, SizedBox, Text, TextField, Tooltip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
@@ -143,6 +143,8 @@ void main() {
 Future<Finder> seen(WidgetTester t, Finder f, {Duration within = const Duration(seconds: 30)}) async {
   final end = DateTime.now().add(within);
   while (f.hitTestable().evaluate().isEmpty) {
+    // Below the fold on a small screen: scrolled to, as a person would.
+    if (f.evaluate().isNotEmpty) await Scrollable.ensureVisible(f.evaluate().first, alignment: .5);
     if (DateTime.now().isAfter(end)) {
       final shown = [for (final e in find.byType(Text).hitTestable().evaluate()) (e.widget as Text).data ?? ''];
       fail('Never saw $f; on screen: ${shown.where((s) => s.isNotEmpty).join(' | ')}');
