@@ -171,7 +171,16 @@ Future<void> section(WidgetTester t, String name) async {
   await tapOn(t, find.text(name));
 }
 
+/// Taps [f] once it has come to rest: a dialog or page still sliding in moves its controls
+/// away from where a tap would land, longest on a slow emulator.
 Future<void> tapOn(WidgetTester t, Finder f) async {
+  var at = t.getRect(await seen(t, f));
+  for (var still = 0; still < 3;) {
+    await t.pump(const Duration(milliseconds: 50));
+    final now = t.getRect(await seen(t, f));
+    still = now == at ? still + 1 : 0;
+    at = now;
+  }
   await t.tap(await seen(t, f));
   await t.pump(const Duration(milliseconds: 300));
 }
