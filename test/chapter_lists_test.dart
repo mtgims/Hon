@@ -11,7 +11,7 @@ import 'package:hon/core/models.dart';
 import 'package:hon/core/net.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
-import 'package:hon/core/store.dart';
+import 'package:hon/core/summaries.dart';
 import 'package:hon/sources/source.dart';
 
 class _Src extends Fake implements Source {}
@@ -27,7 +27,7 @@ void main() {
   setUp(() {
     dir = Directory.systemTemp.createTempSync('hon_chapters');
     settings = Settings();
-    history = History(JsonFile('${dir.path}/history.json', persist: false), settings);
+    history = History.memory(settings);
     library = Library(() => dir.path);
     sources = {'site': _Src()};
     chapters = ChapterLists(library, history, settings, Downloads(Net(), settings, library, sources), sources);
@@ -77,7 +77,7 @@ void main() {
     expect(chapters.progress(s).at?.entry.chapter.id, 'c3', reason: 'at its end again');
     history
       ..record(c(1), 0)
-      ..markUnread([c(1).key]);
+      ..markUnread([c(1)]);
     expect(chapters.finished(chapters.of(s)[1]), isFalse, reason: 'marked unread');
     history.record(c(1), 3);
     expect(chapters.finished(chapters.of(s)[1]), isFalse, reason: 'never finished since');
@@ -148,12 +148,25 @@ void main() {
   group('library rows', () {
     late Shelf shelf;
     late LibraryRows rows;
+    // Summaries are worked out where hon.db is: asked for, then read once they're in.
+    Future<List<LibraryRow>> rowsOf(ShelfCategory c) async {
+      rows.rows(c, '');
+      await pumpEventQueue();
+      return rows.rows(c, '');
+    }
+
+    Future<int?> unreadOf(LibraryTitle t) async {
+      rows.unreadOf(t);
+      await pumpEventQueue();
+      return rows.unreadOf(t);
+    }
+
     setUp(() {
-      shelf = Shelf();
-      rows = LibraryRows(shelf, library, history, settings, sources);
+      shelf = Shelf(db: history.db);
+      rows = LibraryRows(shelf, library, history, Summaries(history.db, shelf, history, settings, library), settings, sources);
     });
 
-    test('Most unread puts the title with the most unread chapters first, and the Unread filter drops the read ones', () {
+    test('Most unread puts the title with the most unread chapters first, and the Unread filter drops the read ones', () async {
       final few = series('few', [ch('c1', 1), ch('c2', 2)]), many = series('many', [ch('c1', 1), ch('c2', 2), ch('c3', 3)]);
       final done = series('done', [ch('c1', 1)]);
       for (final g in [few, many, done]) {
@@ -161,13 +174,13 @@ void main() {
       }
       history.record(done.chapterOf(done.chapters.single), 9);
       final c = shelf.all..sort = 'unread';
-      expect([for (final r in rows.rows(c, '')) (r.title.key, r.unread)], [('site:many', 3), ('site:few', 2), ('site:done', 0)]);
+      expect([for (final r in await rowsOf(c)) (r.title.key, r.unread)], [('site:many', 3), ('site:few', 2), ('site:done', 0)]);
       c.filter['unread'] = true;
       shelf.categoryChanged(c);
-      expect([for (final r in rows.rows(c, '')) r.title.key], ['site:many', 'site:few']);
+      expect([for (final r in await rowsOf(c)) r.title.key], ['site:many', 'site:few']);
     });
 
-    test('opening a chapter read before, from the one before it, leaves the unread count as it was', () {
+    test('opening a chapter read before, from the one before it, leaves the unread count as it was', () async {
       final s = series('s', [ch('c1', 1), ch('c2', 2), ch('c3', 3), ch('c4', 4)]);
       shelf.add(s);
       Gallery c(int i) => s.chapterOf(s.chapters[i]);
@@ -175,28 +188,28 @@ void main() {
         ..record(c(0), 9)
         ..record(c(1), 9);
       final t = rows.titlesFor(shelf.all).single;
-      expect(rows.unreadOf(t), 2);
+      expect(await unreadOf(t), 2);
       history
         ..record(c(0), 9)
         ..record(c(1), 0);
-      expect(rows.unreadOf(t), 2);
+      expect(await unreadOf(t), 2);
     });
 
-    test('a title\'s unread count is counted again only when its own reading changes', () {
+    test('a title\'s unread count is counted again only when its own reading changes', () async {
       final a = series('a', [ch('c1', 1), ch('c2', 2)]), b = series('b', [ch('c1', 1)]);
       shelf
         ..add(a)
         ..add(b);
       final titles = rows.titlesFor(shelf.all);
       final ta = titles.firstWhere((t) => t.key == a.seriesKey);
-      expect(rows.unreadOf(ta), 2);
-      final before = rows.unreadCounted;
+      expect(await unreadOf(ta), 2);
+      final before = rows.summaries.worked;
       history.record(b.chapterOf(b.chapters.single), 9);
-      expect(rows.unreadOf(ta), 2);
-      expect(rows.unreadCounted, before);
+      expect(await unreadOf(ta), 2);
+      expect(rows.summaries.worked, before);
       history.record(a.chapterOf(a.chapters.first), 9);
-      expect(rows.unreadOf(ta), 1);
-      expect(rows.unreadCounted, before + 1);
+      expect(await unreadOf(ta), 1);
+      expect(rows.summaries.worked, before + 1);
     });
   });
 }

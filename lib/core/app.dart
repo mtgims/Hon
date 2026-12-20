@@ -23,10 +23,13 @@ import 'updates.dart';
 import 'chapter_filter.dart';
 import 'chapter_lists.dart';
 import 'library_rows.dart';
+import 'db.dart';
+import 'hon_db.dart';
 import 'history.dart';
 import 'image_cache.dart';
 import 'copies.dart';
 import 'series.dart';
+import 'summaries.dart';
 import 'work.dart';
 
 export 'chapter_lists.dart';
@@ -57,7 +60,29 @@ class App {
   Duration get waiting => [Duration.zero, for (final s in sources.values) s.waiting].reduce((a, b) => a > b ? a : b);
   late Updater updates;
   late final chapters = ChapterLists(library, history, settings, downloads, sources);
-  late final libraryRows = LibraryRows(shelf, library, history, settings, sources);
+  late final Summaries summaries;
+  late final libraryRows = LibraryRows(shelf, library, history, summaries, settings, sources);
+
+  /// While library.json and history.json are brought into hon.db, on the first start after it.
+  final bringingIn = ValueNotifier(false);
+
+  /// Done when [bringingIn] is over.
+  Future<void> broughtIn = Future.value();
+
+  Future<void> _bringIn() async {
+    try {
+      await Telemetry.span('bringIn', () async {
+        await history.bringIn();
+        await shelf.bringIn();
+      });
+    } on Object {
+      // What couldn't be read is set aside and told by the save banner.
+    }
+    await history.reload();
+    await shelf.reload();
+    await summaries.load();
+    bringingIn.value = false;
+  }
   late final series = SeriesPages(shelf);
   late final copies = Copies(sources, settings, series, images);
   Timer? _updateTimer;
@@ -73,8 +98,8 @@ class App {
     _web = pages;
     final c = checks?.call(pages) ?? BrowserChecks(pages);
     extensions
-      ..browserCheck = ((name, url, cookies, {required show}) =>
-          c.pass(name, url, cookies, show: show, openWhenNeeded: settings.s('ext.checkShow') == 'open'))
+      ..browserCheck = ((name, url, cookies, {required show, required onScreen}) =>
+          c.pass(name, url, cookies, show: show, openWhenNeeded: settings.s('ext.checkShow') == 'open', onScreen: onScreen))
       ..browserRun = c.run;
   }
 
@@ -88,7 +113,8 @@ class App {
 
   /// Hon Test only: a library.json or history.json pushed to files/seed/ replaces its own (the
   /// first one kept as .bak), to try a big library on a phone; an empty files/seed/restore puts
-  /// the kept ones back.
+  /// the kept ones back. Both are brought in again from the JSON files then there: hon.db is
+  /// removed, with what changed since it was made.
   static Future<void> _seed(String data, String lib) async {
     final restore = File(p.join(p.dirname(lib), 'seed', 'restore'));
     if (await restore.exists()) {
@@ -96,6 +122,7 @@ class App {
         final bak = File(p.join(data, '$n.bak'));
         if (await bak.exists()) await bak.rename(p.join(data, n));
       }
+      await _dropDb(data);
       await restore.delete();
     }
     for (final n in ['library.json', 'history.json']) {
@@ -105,6 +132,14 @@ class App {
       if (await to.exists() && !await bak.exists()) await to.rename(bak.path);
       await f.copy(to.path);
       await f.delete();
+      await _dropDb(data);
+    }
+  }
+
+  static Future<void> _dropDb(String data) async {
+    for (final end in ['', '-wal', '-shm', '.bak']) {
+      final f = File(p.join(data, 'hon.db$end'));
+      if (await f.exists()) await f.delete();
     }
   }
 
@@ -157,13 +192,21 @@ class App {
     final library = Library(() => a.root);
     if (persist) unawaited(Library.dropOldCaches(cache));
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
-    final history = History(jf('history.json'), settings);
-    final shelf = Shelf(jf('library.json'));
-    await Future.wait([history.load(), shelf.load()]);
+    final db = persist ? await Db.open(p.join(data, 'hon.db'), honSchema) : Db.memory(honSchema);
+    final history = History(db, settings, json: p.join(data, 'history.json'));
+    final shelf = Shelf(db: db, json: p.join(data, 'library.json'));
+    // The first start after hon.db came in (or after an older Hon wrote the JSON files): the app
+    // opens meanwhile, empty, and fills in when they're in.
+    final bringIn = await history.toBringIn() || await shelf.toBringIn();
+    if (!bringIn) {
+      await history.load();
+      await shelf.load();
+    }
     final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
     final extDir = Directory(p.join(data, 'extensions'));
     final extensions = Extensions(extDir, sec, settings, sources, platform: platformTransport,
         file: JsonFile(p.join(data, 'extensions.json'), persist: persist, away: true),
+        checksFile: JsonFile(p.join(data, 'browser-checks.json'), persist: persist),
         storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
     await extensions.load();
     net.authHeaders = extensions.headersFor;
@@ -176,6 +219,13 @@ class App {
       unawaited(extensions.reconfigure());
     });
     a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions, lib)..persist = persist;
+    a.summaries = Summaries(db, shelf, history, settings, library);
+    if (bringIn) {
+      a.bringingIn.value = true;
+      a.broughtIn = a._bringIn();
+    } else {
+      await a.summaries.load();
+    }
     if (Platform.isAndroid && persist) {
       var media = (a.root, settings.b('dl.nomedia'));
       settings.addListener(() {
@@ -186,16 +236,20 @@ class App {
       });
       downloads.beforeWrite = () => markNoMedia(a.root, settings.b('dl.nomedia'));
     }
-    shelf.onNewChapters = (e, fresh) {
+    shelf.onNewChapters = (e, fresh) async {
       if (!shelf.autoDownloads(e)) return;
       final s = e.gallery;
+      await history.loadSeries(s.seriesKey);
       for (final c in pickChapters(fresh, settings.chapterFilterFor(s.key), (c) => c,
           isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key))) {
         downloads.add(s.chapterOf(c));
       }
     };
-    downloads.chaptersToGet = (s) => pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
-        isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
+    downloads.chaptersToGet = (s) async {
+      await history.loadSeries(s.seriesKey);
+      return pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
+          isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
+    };
     final exe = Platform.resolvedExecutable, image = Platform.environment['APPIMAGE'] ?? '';
     List<String> keep() => [a.root, data, cache];
     final UpdateTarget? target = switch (Platform.operatingSystem) {
@@ -255,18 +309,7 @@ class App {
   }
 
   Future<void> start() async {
-    final loaded = _load();
-    if (history.file.persist) {
-      // After the scan, one after the other. History's saves wait for both from the start: one
-      // made meanwhile (a chapter opened while the library is scanned) would encode every entry
-      // on the UI thread.
-      history.file.waitFor = loaded
-          .then((_) => Telemetry.span('warmShelf', shelf.warmSave))
-          .catchError((Object _) {})
-          .then((_) => Telemetry.span('warmHistory', history.warmSave))
-          .catchError((Object _) {});
-    }
-    await loaded;
+    await _load();
     unawaited(images.trim());
     unawaited(shelf.pullImports(sources));
     void checkIfDue({bool starting = false}) {
@@ -289,12 +332,12 @@ class App {
           downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only, parallel: settings.d('upd.parallel').round());
 
   /// The files Hon keeps its state in, each with what it holds in the user's words.
-  List<(String, JsonFile)> get stores => [
+  List<(String, Saved)> get stores => [
         if (settings.store case final f?) (tr('your settings'), f),
-        if (shelf.file case final f?) (tr('your library'), f),
-        (tr('your history'), history.file),
+        (tr('your library and history'), history.db),
         if (downloads.file case final f?) (tr('your download list'), f),
         (tr('your extensions'), extensions.file),
+        if (extensions.checksFile case final f?) (tr('your extensions'), f),
       ];
 
   /// Each file on its own, so one that fails doesn't keep the rest from being saved. What failed
@@ -305,6 +348,8 @@ class App {
     } catch (_) {
       // In extensions.file.error.
     }
+    // Changes to a series whose readings were still on their way are made first.
+    await history.settled();
     for (final (_, f) in stores) {
       try {
         await f.flush();

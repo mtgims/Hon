@@ -83,16 +83,47 @@ class Telemetry {
   /// What [span] has open, for a record of what was running when something lagged.
   static List<String> running() => [for (final (n, a, s) in _open.values) '$n${a['src'] != null ? ' ${a['src']}' : ''} ${((_us - s) / 1000).round()}ms'];
 
+  static final _stalls = StallClock(0);
+
+  /// The app came to the front or left it ([AppLifecycleState] by name).
+  static void life(String state) {
+    _stalls.life(front: state == 'resumed', now: _us);
+    log('life', {'state': state});
+  }
+
   /// The UI thread was busy: a 10 ms timer came late.
   static void _watchdog() {
-    var last = _us;
+    _stalls.reset(_us);
     Timer.periodic(const Duration(milliseconds: 10), (_) {
-      final now = _us, late = (now - last) / 1000 - 10;
-      last = now;
-      if (late >= 40) log('stall', {'ms': late.round(), 'screen': screen, 'action': action, 'running': running()});
+      if (_stalls.tick(_us) case final ms?) log('stall', {'ms': ms, 'screen': screen, 'action': action, 'running': running()});
     });
   }
 
   /// The shell section in front.
   static String Function() section = () => '';
+}
+
+/// How late a 10 ms timer came, counted only while the app was in front the whole time. In the
+/// background Android freezes the process, and the first tick after it comes minutes late
+/// without anything having kept the UI thread busy.
+class StallClock {
+  StallClock(int nowUs) : _last = nowUs;
+  int _last;
+  int _lifeAt = -1;
+  bool _front = true;
+
+  void reset(int nowUs) => _last = nowUs;
+
+  void life({required bool front, required int now}) {
+    _front = front;
+    _lifeAt = now;
+  }
+
+  /// The stall in ms, or null for none, or for a gap the app spent (partly) out of the front.
+  int? tick(int nowUs) {
+    final late = (nowUs - _last) / 1000 - 10;
+    final counted = _front && _lifeAt < _last;
+    _last = nowUs;
+    return counted && late >= 40 ? late.round() : null;
+  }
 }

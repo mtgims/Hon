@@ -1,7 +1,10 @@
+import 'dart:async';
+import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'chapter_filter.dart';
 import 'models.dart';
+import 'telemetry.dart';
 
 /// Copies of one title on several sources, from an all-sources search.
 
@@ -12,7 +15,8 @@ const _accents = {
 };
 final _brackets = RegExp(r'\([^)]*\)|\[[^\]]*\]|【[^】]*】');
 final _notWord = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
-final _altSplit = RegExp(r'\s*(?:[;|\n]|\s/\s)\s*');
+/// Between the names in an alternative title: "Na Honjaman Level-Up; 나 혼자만 레벨업".
+final altSeparators = RegExp(r'\s*(?:[;|\n]|\s/\s)\s*');
 
 /// Bracketed words that say nothing about which work or edition it is: "(Official)", "[English]".
 const _neutral = {
@@ -28,9 +32,11 @@ String _clean(String s) {
 }
 
 /// "Solo Leveling (Official)" and "solo-leveling" are the same key; "(Doujinshi)" or "[Web Novel]"
-/// stay, since they name another work.
+/// stay, since they name another work. Spaces don't count: sites split words their own way
+/// ("The Extra'sAcademy", "Level Up" / "LevelUp", "Re:Zero" / "Re Zero").
 String titleKey(String title) {
-  // An all-sources search regroups every result each time another source answers.
+  // Best versions' language rows and the names it searches by look the same titles up in every
+  // batch of a search.
   if (_keys.length > 20000) _keys.clear();
   return _keys[title] ??= _titleKey(title);
 }
@@ -42,12 +48,12 @@ String _titleKey(String title) {
     final words = _clean(m[0]!).split(' ').where((w) => w.isNotEmpty);
     return words.every(_neutral.contains) ? ' ' : ' ${m[0]} ';
   }));
-  return key.isEmpty ? _clean(title) : key;
+  return (key.isEmpty ? _clean(title) : key).replaceAll(' ', '');
 }
 
 /// The main title and each alternative one, as keys.
 Set<String> titleKeys(Gallery g) => {
-      for (final t in [g.title, ...g.titleAlt.split(_altSplit)])
+      for (final t in [g.title, ...g.titleAlt.split(altSeparators), for (final n in g.names) n.title])
         if (titleKey(t) case final k when k.length >= 3) k,
     };
 
@@ -68,6 +74,8 @@ Set<String> edition(Gallery g) {
   };
 }
 
+final _parens = RegExp(r'\([^)]*\)');
+
 const _notNames = {'studio', 'studios', 'desconocido', 'unknown', 'media', 'comics', 'webtoon', 'official'};
 
 /// Author and artist names as loose word sets: "Urasawa Naoki" = "naoki urasawa", "Kentarou" =
@@ -77,7 +85,7 @@ Set<String> authorWords(Gallery g) {
   for (final t in g.tags) {
     if (t.ns != 'author' && t.ns != 'artist') continue;
     final w = [
-      for (final x in _clean(t.name.replaceAll(RegExp(r'\([^)]*\)'), ' ')).split(' '))
+      for (final x in _clean(t.name.replaceAll(_parens, ' ')).split(' '))
         if (x.replaceAll('ou', 'o').replaceAll('uu', 'u') case final y when y.isNotEmpty && !_notNames.contains(y)) y,
     ];
     out.addAll(w.where((x) => x.length >= 3));
@@ -96,7 +104,9 @@ class VersionGroup {
 }
 
 /// How [apart] stores two copies the user said are different titles.
-String apartKey(Gallery a, Gallery b) => a.key.compareTo(b.key) < 0 ? '${a.key}|${b.key}' : '${b.key}|${a.key}';
+String apartKey(Gallery a, Gallery b) => _apartKey(a.key, b.key);
+
+String _apartKey(String a, String b) => a.compareTo(b) < 0 ? '$a|$b' : '$b|$a';
 
 /// Results that share a title (or an alternative one) across two or more sources, the titles
 /// near the top of a source's results first. [results] is source id → results in order; [apart]
@@ -108,15 +118,42 @@ String apartKey(Gallery a, Gallery b) => a.key.compareTo(b.key) < 0 ? '${a.key}|
 /// A name one source gives only as an alternative title to two of its titles (a franchise's) links
 /// nothing; one that is a main title there links only the first title it heads.
 List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String> apart = const {}}) {
-  final copies = <Gallery>[], rank = <int>[];
-  for (final list in results.values) {
+  final copies = [for (final l in results.values) ...l];
+  final groups = groupFacts([for (final l in results.values) [for (final g in l) CopyFacts(g)]], apart);
+  return [for (final l in groups) VersionGroup([for (final i in l) copies[i]])];
+}
+
+/// What grouping needs to know of a copy: worked out once per copy, and sendable to another
+/// isolate.
+class CopyFacts {
+  CopyFacts(Gallery g)
+      : key = g.key,
+        source = g.source,
+        series = g.isSeries,
+        names = {for (final k in titleKeys(g)) k: k == titleKey(g.title)},
+        authors = authorWords(g),
+        kind = (edition(g).toList()..sort()).join(',');
+
+  final String key, source, kind;
+  final bool series;
+
+  /// Each title key, and whether it's the main title's.
+  final Map<String, bool> names;
+  final Set<String> authors;
+}
+
+/// [groupVersions] of [bySources], each source's copies in order: each group as indexes into all
+/// the copies in that order.
+List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
+  final copies = <CopyFacts>[], rank = <int>[];
+  for (final list in bySources) {
     for (final (i, g) in list.indexed) {
       copies.add(g);
       rank.add(i);
     }
   }
   // Names per copy: key → main title or not.
-  final names = [for (final g in copies) {for (final k in titleKeys(g)) k: k == titleKey(g.title)}];
+  final names = [for (final c in copies) {...c.names}];
   final banned = <String>{};
   final bySource = <String, Map<String, List<int>>>{};
   for (final (i, g) in copies.indexed) {
@@ -148,7 +185,7 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
     for (var a = 0; a < l.length; a++) {
       for (var b = a + 1; b < l.length; b++) {
         final i = l[a], j = l[b];
-        if (copies[i].source == copies[j].source || copies[i].isSeries != copies[j].isSeries) continue;
+        if (copies[i].source == copies[j].source || copies[i].series != copies[j].series) continue;
         edges.add((i, j, (names[i][k]! ? 0 : 1) + (names[j][k]! ? 0 : 1)));
       }
     }
@@ -165,14 +202,14 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
   final parent = List<int>.generate(copies.length, (i) => i);
   int root(int i) => parent[i] == i ? i : parent[i] = root(parent[i]);
   final members = [for (var i = 0; i < copies.length; i++) [i]];
-  final authors = [for (final g in copies) authorWords(g)];
-  final kinds = [for (final g in copies) edition(g).join(',')];
+  final authors = [for (final c in copies) c.authors];
+  final kinds = [for (final c in copies) c.kind];
   bool fits(int a, int b) {
     if (a == b || kinds[a] != kinds[b]) return false;
     if (authors[a].isNotEmpty && authors[b].isNotEmpty && !authors[a].any(authors[b].contains)) return false;
     final sources = {for (final m in members[a]) copies[m].source};
     if (members[b].any((m) => sources.contains(copies[m].source))) return false;
-    return !members[a].any((x) => members[b].any((y) => apart.contains(apartKey(copies[x], copies[y]))));
+    return apart.isEmpty || !members[a].any((x) => members[b].any((y) => apart.contains(_apartKey(copies[x].key, copies[y].key))));
   }
 
   void join(int a, int b) {
@@ -183,7 +220,7 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
 
   // Copies that list authors first; a copy without them could otherwise tie two groups' fate to
   // whichever it met first.
-  final credited = [for (final g in copies) authorWords(g).isNotEmpty];
+  final credited = [for (final c in copies) c.authors.isNotEmpty];
   for (final (i, j, _) in edges) {
     if (credited[i] && credited[j] && fits(root(i), root(j))) join(root(i), root(j));
   }
@@ -215,7 +252,189 @@ List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String
     final r = best(a).compareTo(best(b));
     return r != 0 ? r : b.length.compareTo(a.length);
   });
-  return [for (final l in out) VersionGroup([for (final i in l) copies[i]])];
+  return out;
+}
+
+/// [groupVersions] of an all-sources search as its sources answer, on another isolate, one at a
+/// time, on the latest copies only: on the UI thread it took 13 ms a time with 160 sources.
+/// [changed] is told when new [groups] are in.
+class VersionGrouping {
+  VersionGrouping({required this.changed, this.away = true});
+  final void Function() changed;
+
+  /// Off, it groups at once on this isolate, for widget tests, whose fake clock never lets
+  /// another isolate answer.
+  final bool away;
+
+  List<VersionGroup> groups = const [];
+
+  /// Whether copies it was given aren't in [groups] yet.
+  bool get busy => _running || _next != null;
+
+  ({List<Gallery> copies, List<List<CopyFacts>> facts, Set<String> apart})? _next;
+  var _running = false, _disposed = false;
+  _Grouper? _grouper;
+
+  /// Groups [bySource], each source's copies in order with their facts.
+  void update(List<List<(Gallery, CopyFacts)>> bySource, Set<String> apart) {
+    if (_disposed) return;
+    final copies = [for (final l in bySource) for (final (g, _) in l) g];
+    final facts = [
+      for (final l in bySource) [for (final (_, f) in l) f],
+    ];
+    if (!away) {
+      groups = _groupsOf(groupFacts(facts, apart), copies);
+      return;
+    }
+    _next = (copies: copies, facts: facts, apart: apart);
+    if (!_running) unawaited(_run());
+  }
+
+  Future<void> _run() async {
+    _running = true;
+    try {
+      while (!_disposed) {
+        final n = _next;
+        if (n == null) break;
+        _next = null;
+        final List<List<int>> found;
+        try {
+          final g = _grouper ??= _Grouper();
+          found = await Telemetry.span('group', () => g.group(n.facts, n.apart), {'copies': n.copies.length});
+        } catch (_) {
+          // The last groups stay up, and the next answer tries again with a new isolate, which
+          // can't have missed any copy's facts.
+          _grouper?.close();
+          _grouper = null;
+          continue;
+        }
+        if (_disposed) return;
+        groups = _groupsOf(found, n.copies);
+        changed();
+      }
+    } finally {
+      _running = false;
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _grouper?.close();
+  }
+}
+
+/// [groupFacts] on an isolate of its own that keeps every copy's facts it was sent: a search
+/// regroups on each answer, and sending every copy's facts each time cost the UI thread more
+/// than grouping them did. Each grouping sends only copies it hasn't seen, and the order as
+/// numbers.
+class _Grouper {
+  final _ids = Expando<int>();
+  var _sent = 0;
+  final _replies = ReceivePort();
+  late final Future<SendPort> _port = () async {
+    final ready = ReceivePort();
+    await Isolate.spawn(_groupWorker, (ready.sendPort, _replies.sendPort));
+    return await ready.first as SendPort;
+  }();
+  late final _answers = StreamIterator(_replies);
+
+  Future<List<List<int>>> group(List<List<CopyFacts>> bySources, Set<String> apart) async {
+    final fresh = <CopyFacts>[];
+    final order = [
+      for (final l in bySources)
+        [
+          for (final f in l)
+            _ids[f] ??= () {
+              fresh.add(f);
+              return _sent++;
+            }(),
+        ],
+    ];
+    (await _port).send((fresh, order, apart));
+    if (!await _answers.moveNext()) throw StateError('The grouping isolate is gone');
+    final found = _answers.current;
+    if (found is! List<List<int>>) throw StateError('$found');
+    return found;
+  }
+
+  void close() {
+    unawaited(_port.then((p) => p.send(null), onError: (_) {}));
+    unawaited(_answers.cancel());
+  }
+}
+
+void _groupWorker((SendPort, SendPort) ports) {
+  final (ready, replies) = ports;
+  final known = <CopyFacts>[];
+  final inbox = ReceivePort();
+  ready.send(inbox.sendPort);
+  inbox.listen((m) {
+    if (m is! (List<CopyFacts>, List<List<int>>, Set<String>)) {
+      inbox.close();
+      return;
+    }
+    final (fresh, order, apart) = m;
+    known.addAll(fresh);
+    try {
+      replies.send(groupFacts([for (final l in order) [for (final i in l) known[i]]], apart));
+    } catch (e) {
+      replies.send('$e');
+    }
+  });
+}
+
+List<VersionGroup> _groupsOf(List<List<int>> found, List<Gallery> copies) => [
+      for (final l in found) VersionGroup([for (final i in l) copies[i]]),
+    ];
+
+
+/// One title's copies in one language, for picking the best of them to read in it.
+class LanguageRow {
+  /// A base code ("es"); empty when no copy says.
+  final String language;
+  final VersionGroup group;
+  const LanguageRow(this.language, this.group);
+  String get key => '${group.key}|$language';
+}
+
+/// [gr] split by the language each copy's chapters are in ([languagesOf]: base codes, null or
+/// empty when unknown), a copy with chapters in several in each of them. The user's languages
+/// ([mine], in order) come first; then the language of the copies titled as [query]; then the
+/// language most copies are in. Only languages with two copies or more make a row (one copy is
+/// nothing to choose from); copies of unknown language join the first row.
+List<LanguageRow> languageRows(VersionGroup gr, Set<String>? Function(Gallery) languagesOf, {List<String> mine = const [], String query = ''}) {
+  final by = <String, List<Gallery>>{};
+  final unknown = <Gallery>[];
+  final key = titleKey(query);
+  final asked = <String, int>{};
+  for (final g in gr.copies) {
+    final l = languagesOf(g) ?? const {};
+    if (l.isEmpty) unknown.add(g);
+    for (final x in l) {
+      by.putIfAbsent(x, () => []).add(g);
+      if (key.length >= 3 && titleKey(g.title) == key) asked[x] = (asked[x] ?? 0) + 1;
+    }
+  }
+  if (by.isEmpty) return [LanguageRow('', gr)];
+  final seen = by.keys.toList();
+  int rank(String l) => mine.contains(l) ? mine.indexOf(l) : mine.length;
+  final order = [...seen]..sort((a, b) {
+      final steps = [
+        rank(a).compareTo(rank(b)),
+        (asked[b] ?? 0).compareTo(asked[a] ?? 0),
+        by[b]!.length.compareTo(by[a]!.length),
+        seen.indexOf(a).compareTo(seen.indexOf(b)),
+      ];
+      return steps.firstWhere((s) => s != 0, orElse: () => 0);
+    });
+  final rows = [for (final l in order) if (by[l]!.length >= 2) l];
+  // Copies of unknown language join the first row of two known copies or, when there's none, the
+  // first language's one copy.
+  final joins = rows.isNotEmpty ? rows.first : (by[order.first]!.length + unknown.length >= 2 ? order.first : null);
+  return [
+    for (final l in [...rows, if (rows.isEmpty && joins != null) joins])
+      LanguageRow(l, VersionGroup([for (final g in gr.copies) if (by[l]!.contains(g) || (l == joins && unknown.contains(g))) g])),
+  ];
 }
 
 /// What a copy holds, counting only chapters the user's chapter filter shows (a chapter not in
@@ -246,16 +465,22 @@ class VersionStats {
 typedef PageProbe = ({int px, bool broken, bool slow});
 
 /// "es-419" → "es".
-String baseLanguage(String code) => code.toLowerCase().split(RegExp('[-_]')).first;
+String baseLanguage(String code) => code.toLowerCase().split(_subtag).first;
+final _subtag = RegExp('[-_]');
+
+/// The languages [g]'s chapters name, as base codes.
+Set<String> chapterLanguages(Gallery g) => {for (final c in g.chapters) if (c.language.isNotEmpty) baseLanguage(c.language)};
 
 /// [languages] (base codes, like Browse's My languages) count when [filter] names none.
 VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Set<String> languages = const {}}) {
   final p = probe ?? (px: 0, broken: false, slow: false);
   if (!g.isSeries) return VersionStats(pages: g.pages, updated: g.posted, px: p.px, broken: p.broken, slow: p.slow);
-  var shown = readable(g, filter);
-  if (filter.languages.isEmpty && languages.isNotEmpty) {
-    shown = [for (final c in shown) if (c.language.isEmpty || languages.contains(baseLanguage(c.language))) c];
-  }
+  // As the series' own codes ("es-419" for "es"), before one upload per number is picked: picked
+  // first, a number's Russian upload could win and then not count.
+  final f = filter.languages.isEmpty && languages.isNotEmpty
+      ? filter.copyWith(languages: {...languages, for (final c in g.chapters) if (c.language.isNotEmpty && languages.contains(baseLanguage(c.language))) c.language})
+      : filter;
+  final shown = readable(g, f);
   // Whole numbers: some sites number a chapter's parts 12.1, 12.2…
   final numbers = {for (final c in shown) if (c.number != null) c.number!};
   final whole = {for (final n in numbers) n.floor()};

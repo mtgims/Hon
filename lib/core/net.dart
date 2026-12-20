@@ -124,7 +124,7 @@ class Net {
       await into.parent.create(recursive: true);
       sink = part.openWrite();
       var done = 0;
-      await for (final chunk in res.body.timeout(stall)) {
+      await for (final chunk in Awake.stalls(res.body, stall)) {
         done += chunk.length;
         if (done > maxBytes) throw NetException(tr('{host}: the file is larger than expected', {'host': uri.host}));
         sink.add(chunk);

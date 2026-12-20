@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/ui/best_versions.dart';
+import 'package:hon/ui/browse.dart' show AllSourcesResults;
+import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:image/image.dart' as img;
 import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/copies.dart';
@@ -84,8 +86,11 @@ class SiteLike extends Source {
 
   /// Lists everything for any search, as a site's loose matching may.
   final bool loose;
-  SiteLike(this._id, this._name, this.pages, {this.loose = false});
+  final List<String> langs;
+  SiteLike(this._id, this._name, this.pages, {this.loose = false, this.langs = const []});
   final searched = <String>[];
+  @override
+  List<String> get languages => langs;
   @override
   String get id => _id;
   @override
@@ -127,6 +132,13 @@ class PageSource extends SeriesSource {
 }
 
 /// Series pages wait for [gate].
+/// [results] as each source's copies with their facts, as a search session hands them to grouping:
+/// worked out once per copy.
+List<List<(Gallery, CopyFacts)>> bySource(Map<String, List<Gallery>> results) => [
+      for (final l in results.values) [for (final g in l) (g, _facts[g] ??= CopyFacts(g))],
+    ];
+final _facts = Expando<CopyFacts>();
+
 class GatedSeries extends Source {
   GatedSeries(this.id, this.gate);
   @override
@@ -138,6 +150,9 @@ class GatedSeries extends Source {
   bool get signedIn => false;
   @override
   bool get hasFavorites => false;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async =>
+      ResultPage([Gallery(source: id, id: '1', title: q.text, kind: 'series')]);
   @override
   Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     await gate.future;
@@ -155,6 +170,8 @@ void main() {
     expect(titleKey('Solo Leveling (Official)'), titleKey('solo-leveling'));
     expect(titleKey('Pokémon: Adventures'), titleKey('pokemon adventures'));
     expect(titleKey('[Group] '), 'group', reason: 'all brackets: kept');
+    expect(titleKey("The Extra’sAcademy Survival Guide"), titleKey("The Extra's Academy Survival Guide"), reason: 'MangaOnline.fun and Atsumaru, 2026-12-18');
+    expect(titleKey('Na Honjaman LevelUp'), titleKey('Na Honjaman Level Up'));
     final groups = groupVersions({
       'a': [series('a', 'Solo Leveling'), series('a', 'Other')],
       'b': [series('b', 'Na Honjaman Level Up', alt: 'Only I Level Up; Solo Leveling')],
@@ -163,6 +180,49 @@ void main() {
     expect(groups.map((g) => g.copies.map((c) => c.source)), [
       ['a', 'b']
     ]);
+  });
+
+  test('a search\'s groups are worked out on another isolate, on the latest answers only', () async {
+    var told = 0;
+    final waits = <Completer<void>>[];
+    final grouping = VersionGrouping(changed: () {
+      told++;
+      for (final w in waits) {
+        if (!w.isCompleted) w.complete();
+      }
+    });
+    Future<void> next() {
+      final w = Completer<void>();
+      waits.add(w);
+      return w.future.timeout(const Duration(seconds: 10));
+    }
+
+    final a = [series('a', 'Solo Leveling'), series('a', 'Other')];
+    final results = {'a': a, 'b': [series('b', 'Na Honjaman Level Up', alt: 'Only I Level Up; Solo Leveling')]};
+    final first = next();
+    grouping.update(bySource(results), const {});
+    expect(grouping.groups, isEmpty, reason: 'nothing grouped on the calling thread');
+    await first;
+    expect(grouping.groups.map((g) => g.copies.map((c) => c.source)), [
+      ['a', 'b']
+    ]);
+
+    final last = next();
+    for (var i = 0; i < 10; i++) {
+      grouping.update(bySource({...results, 'c$i': [series('c$i', 'Other')]}), const {});
+    }
+    await last;
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(told, lessThanOrEqualTo(3), reason: 'answers that came while it grouped are grouped together');
+    expect(grouping.groups.map((g) => g.copies.map((c) => c.source).toSet()), containsAll([
+      {'a', 'b'},
+      {'a', 'c9'},
+    ]));
+
+    grouping.dispose();
+    grouping.update(bySource({'x': [series('x', 'Solo Leveling')], 'y': [series('y', 'Solo Leveling')]}), const {});
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(grouping.groups.first.copies.first.source, isNot('x'), reason: 'disposed: nothing more is grouped');
   });
 
   test('series and single galleries with the same name are not the same title', () {
@@ -331,6 +391,74 @@ void main() {
     expect(rankVersions(copies, const VersionRanking()).first.$1.source, 'en');
   });
 
+  test('a title\'s copies make a row per language: yours first, then what was searched, then the most copies', () {
+    Gallery c(String src, String title) => Gallery(source: src, id: src, title: title, kind: 'series');
+    final langs = {'en1': {'en'}, 'en2': {'en'}, 'es1': {'es'}, 'es2': {'es'}, 'es3': {'es'}, 'es4': {'es'}, 'fr': {'fr'}, 'multi': {'en', 'ru'}};
+    final gr = VersionGroup([c('es1', 'Guía'), c('es2', 'Guía'), c('es3', 'Guía'), c('es4', 'Guía'), c('en1', 'The Guide'), c('en2', 'The Guide'), c('fr', 'Le Guide'), c('multi', 'The Guide'), c('unknown', 'The Guide')]);
+    List<String> rows({List<String> mine = const [], String query = ''}) =>
+        [for (final r in languageRows(gr, (g) => langs[g.source], mine: mine, query: query)) '${r.language}: ${[for (final g in r.group.copies) g.source].join(' ')}'];
+    expect(rows(query: 'The Guide'), ['en: en1 en2 multi unknown', 'es: es1 es2 es3 es4'], reason: 'one copy in French or Russian is nothing to choose from');
+    expect(rows(), ['es: es1 es2 es3 es4 unknown', 'en: en1 en2 multi'], reason: 'most copies first');
+    expect(rows(mine: ['fr', 'en'], query: 'Guía').map((r) => r.split(':').first), ['en', 'es'], reason: 'French has one copy; English is yours');
+    expect(languageRows(VersionGroup([c('a', 'T'), c('b', 'T')]), (_) => null).single.language, '', reason: 'no copy says');
+  });
+
+  test("a copy's chapter languages are kept while its chapter list stays the same, and read again for a new one", () async {
+    final dir = await Directory.systemTemp.createTemp('hon-langs');
+    addTearDown(() => dir.delete(recursive: true));
+    app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
+    final loader = CopyLoader(app.copies);
+    addTearDown(loader.dispose);
+    final g = Gallery(source: 'a', id: '1', title: 'Solo Leveling', kind: 'series', chapters: [
+      const Chapter(id: '1', title: '', number: 1, language: 'es-419'),
+      const Chapter(id: '2', title: '', number: 2, language: 'EN'),
+    ]);
+    loader.fetched[g.key] = g;
+    expect(loader.languagesOf(g), {'es', 'en'});
+    expect(identical(loader.languagesOf(g), loader.languagesOf(g)), isTrue);
+    // A series page that comes in parts gets a longer list once the rest is in.
+    g.chapters = [...g.chapters, const Chapter(id: '3', title: '', number: 3, language: 'ru')];
+    expect(loader.languagesOf(g), {'es', 'en', 'ru'});
+  });
+
+  test('the same edition words in another order are the same edition', () {
+    Gallery c(String src, String title) => Gallery(source: src, id: src, title: title, kind: 'series');
+    expect(CopyFacts(c('a', 'Solo Leveling Novel Colored')).kind, CopyFacts(c('b', 'Solo Leveling Colored Novel')).kind);
+  });
+
+  test('the grouping isolate keeps the copies it was sent: answers that reuse, drop and add copies group as on the spot', () async {
+    final waits = <Completer<void>>[];
+    final grouping = VersionGrouping(changed: () {
+      for (final w in waits) {
+        if (!w.isCompleted) w.complete();
+      }
+    });
+    addTearDown(grouping.dispose);
+    Future<void> settle(Map<String, List<Gallery>> results) async {
+      final w = Completer<void>();
+      waits.add(w);
+      grouping.update(bySource(results), const {});
+      await w.future.timeout(const Duration(seconds: 10));
+    }
+
+    final solo = series('a', 'Solo Leveling'), other = series('a', 'Other'), only = series('b', 'Na Honjaman Level Up', alt: 'Solo Leveling');
+    final steps = [
+      {'a': [solo, other]},
+      {'a': [solo, other], 'b': [only]},
+      {'b': [only], 'c': [series('c', 'Other'), series('c', 'Solo Leveling')]},
+      {'a': [other], 'b': [only, series('b', 'Other')], 'd': [series('d', 'Solo Leveling')]},
+    ];
+    for (final r in steps) {
+      await settle(r);
+      List<Set<String>> keys(List<VersionGroup> gs) => [for (final g in gs) {for (final c in g.copies) c.key}];
+      expect(keys(grouping.groups), keys(groupVersions(r)));
+    }
+    expect([for (final g in grouping.groups) g.copies.map((c) => c.source).toSet()], unorderedEquals([
+      {'a', 'b'},
+      {'b', 'd'},
+    ]));
+  });
+
   test('other sources are searched for copies a few at a time, as many as Settings says', () async {
     final dir = await Directory.systemTemp.createTemp('hon-others');
     addTearDown(() => dir.delete(recursive: true));
@@ -419,6 +547,31 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('another language\'s copies get their own row: the first row\'s best is in the language searched', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.set('versions.quality', false);
+    Gallery es(String src, int n) => series(src, 'Solo Leveling: subiendo de nivel solo', alt: 'Solo Leveling', numbers: upTo(n), lang: 'es-419');
+    app.sources['c'] = SeriesSource('c', 'Gamma', [es('c', 150)]);
+    app.sources['d'] = SeriesSource('d', 'Delta', [es('d', 90)]);
+    app.sources['a'] = SeriesSource('a', 'Alpha', [series('a', 'Solo Leveling', numbers: upTo(100))]);
+    app.sources['b'] = SeriesSource('b', 'Beta', [series('b', 'Solo Leveling', numbers: upTo(120))]);
+    final many = series('e', 'Solo Leveling', numbers: upTo(50))
+      ..chapters.addAll([for (var i = 1; i <= 140; i++) Chapter(id: 'ru$i', title: '', number: i.toDouble(), language: 'ru')]);
+    app.sources['e'] = SeriesSource('e', 'Epsilon', [many]);
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'Solo Leveling')))));
+    await t.pumpAndSettle();
+    final rows = find.textContaining(RegExp(r'^(Alpha|Beta|Gamma|Delta|Epsilon) · \d+ chapters'), findRichText: true);
+    expect(rows.evaluate().map((e) => (e.widget as RichText).text.toPlainText().split(' · ').take(2).join(' · ')).toList(), ['Beta · 120 chapters', 'Gamma · 150 chapters']);
+    expect(find.text('+2'), findsOneWidget, reason: 'Alpha and Epsilon');
+    expect(find.text('+1'), findsOneWidget, reason: 'Delta');
+    await t.tap(find.text('+2'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Epsilon · 50 chapters · no gaps · EN', findRichText: true), findsOneWidget, reason: 'its Russian chapters count in no English row');
+    expect(find.textContaining('Delta ·', findRichText: true), findsNothing);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a slow source doesn\'t hold up the rest: its copy joins when it comes; a second search asks no source again', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('versions.quality', false);
@@ -481,6 +634,31 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets("opening one Best versions row rebuilds that row alone, not the other titles' rows or the sources' cards", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 2000), style: 'material');
+    app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false);
+    for (final id in ['a', 'b', 'c']) {
+      app.sources[id] = SeriesSource(id, id.toUpperCase(), [series(id, 'Solo Leveling', numbers: upTo(10)), series(id, 'Omniscient Reader', numbers: upTo(5))]);
+    }
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'x')))));
+    await t.pumpAndSettle();
+    expect(find.text('Solo Leveling'), findsWidgets);
+    expect(find.text('Omniscient Reader'), findsWidgets);
+    final built = <String>[];
+    debugOnRebuildDirtyWidget = (e, _) {
+      if (e.widget case CopyRow(:final gallery)) built.add('row ${gallery.title}');
+      if (e.widget case GalleryCard(:final gallery)) built.add('card ${gallery.title}');
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    final solo = find.ancestor(of: find.text('Solo Leveling').first, matching: find.byType(CopyRow));
+    await t.tap(find.descendant(of: find.ancestor(of: solo, matching: find.byType(Column)).first, matching: find.textContaining('+')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('B · 10 chapters', findRichText: true), findsOneWidget, reason: 'the row opened');
+    expect(built.where((b) => !b.contains('Solo Leveling')), isEmpty, reason: '$built');
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('“Not the same title” keeps a copy apart, with Undo, and Settings joins them again', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('versions.quality', false);
@@ -498,16 +676,18 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Best versions'), findsOneWidget);
     expect(app.settings.versionsApart, isEmpty);
+    // The search would start comparing page quality again, which Search's defaults turn on.
+    await t.pumpWidget(const SizedBox());
 
     app.settings.versionsApart = {'a:solo-leveling|b:solo-leveling'};
     app.settings.resetGroup('Search');
     expect(app.settings.versionsApart, isEmpty, reason: 'resetting Search joins them too');
-    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('copies named differently in search results group by the alternative titles on their series pages', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false); // English and Spanish copies: the grouping across names is what's checked
     app.sources['wc'] = SiteLike('wc', 'Weeb Central', [
       series('wc', "So I'm a Spider, So What", alt: 'Kumo Desu ga, Nani ka?', numbers: upTo(131)),
       series('wc', "So I'm a Spider, So What - The Daily Lives of the Kumoko Sisters", alt: 'Kumo Desu ga Nani ka? Daily Life of the Four Spider Sisters', numbers: upTo(102)),
@@ -533,6 +713,7 @@ void main() {
   testWidgets('“invincible at the start”: three sites, three names, one title', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false); // English and Spanish copies: the grouping across names is what's checked
     app.sources['wt'] = SiteLike('wt', 'WebtoonClub', [series('wt', 'Invincible at the Start', alt: 'Already Invincible at the Beginning', numbers: upTo(121))]);
     app.sources['ms'] = SiteLike('ms', 'ManhwaShot', [series('ms', 'Invencible desde el principio', alt: 'Invincible at the Start', numbers: upTo(122), lang: 'es')]);
     app.sources['mb'] = SiteLike('mb', 'Manga Ball', [series('mb', 'Off to an Invincible Start', alt: 'Already Invincible at the Beginning', numbers: upTo(172))], loose: true);
@@ -571,12 +752,9 @@ void main() {
     for (final id in ['a', 'b']) {
       app.sources[id] = GatedSeries(id, gate);
     }
-    final results = {
-      for (final id in ['a', 'b']) id: [Gallery(source: id, id: '1', title: 'Kumo desu ga', kind: 'series')],
-    };
     final nav = GlobalKey<NavigatorState>();
-    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: ListView(children: [BestVersions(results)]))));
-    await t.pump();
+    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'Kumo desu ga')))));
+    await t.pump(const Duration(milliseconds: 200));
     expect(find.text('Comparing sources…'), findsWidgets);
 
     unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ColoredBox(color: Colors.black))));

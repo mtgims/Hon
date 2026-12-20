@@ -1,6 +1,7 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <pango/pangocairo.h>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "web_pages.h"
@@ -17,6 +18,27 @@ G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+}
+
+// The family of the font the desktop uses for its interface, as installed:
+// Pango resolves the name GTK gives to a font that exists. Hon asks Flutter
+// for this one family, because Flutter's own default on Linux makes fontconfig
+// look for Roboto and other families first, a search through every installed
+// font for each one that is missing, before the first frame.
+static gchar* desktop_font_family() {
+  g_autofree gchar* name = nullptr;
+  g_object_get(gtk_settings_get_default(), "gtk-font-name", &name, nullptr);
+  if (name == nullptr) return nullptr;
+  PangoFontDescription* wanted = pango_font_description_from_string(name);
+  PangoFontMap* map = pango_cairo_font_map_get_default();
+  g_autoptr(PangoContext) context = pango_font_map_create_context(map);
+  g_autoptr(PangoFont) font = pango_font_map_load_font(map, context, wanted);
+  pango_font_description_free(wanted);
+  if (font == nullptr) return nullptr;
+  PangoFontDescription* found = pango_font_describe(font);
+  gchar* family = g_strdup(pango_font_description_get_family(found));
+  pango_font_description_free(found);
+  return family;
 }
 
 // Handles hon/window: setFullscreen(bool), isFullscreen().
@@ -85,6 +107,18 @@ static void my_application_activate(GApplication* application) {
   }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  g_autofree gchar* family = desktop_font_family();
+  if (family != nullptr) {
+    // Ahead of the user's arguments (hon:// links), as --hon-ui-font=<family>.
+    guint n = g_strv_length(self->dart_entrypoint_arguments);
+    gchar** with_font = g_new0(gchar*, n + 2);
+    with_font[0] = g_strconcat("--hon-ui-font=", family, nullptr);
+    for (guint i = 0; i < n; i++) {
+      with_font[i + 1] = g_strdup(self->dart_entrypoint_arguments[i]);
+    }
+    g_strfreev(self->dart_entrypoint_arguments);
+    self->dart_entrypoint_arguments = with_font;
+  }
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 

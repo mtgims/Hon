@@ -44,6 +44,72 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Added
 
+- Best versions looks for the title you searched under its other names on the sources that didn't find it: the English, romanized or local name a site lists it under, one search per language (Settings › Search › Names to try per source). Extensions can list every name a title goes by, with its language (`altTitles`).
+
+### Changed
+
+- When each site's browser check passed is saved in `browser-checks.json` instead of `extensions.json`, which holds every extension's details (1.1 MB with 167 extensions) and was rewritten after every passed check, several times during one all-sources search. The times in an older `extensions.json` move over by themselves; an older Hon reading the new files just doesn't show them.
+- An extension that runs out of time says what it was waiting on: "The extension took too long, waiting on a browser check at www.example.com for 52 s".
+- Titles that differ only in spacing or punctuation count as the same in Best versions and Compare sources ("The Extra'sAcademy" and "The Extra's Academy").
+- Best versions shows a row per language: the first is in your languages (or, with none set, the language you searched in), and each row's best copy is the best one in that language, counting only its chapters. Settings › Search › A row per language puts them back together.
+
+- Linux: Hon uses your desktop's interface font (Adwaita Sans on GNOME, for example) instead of whichever font fontconfig picked for Roboto; Settings › Appearance › Font still sets your own.
+- Your library and reading history are kept in `hon.db`, a database, instead of `library.json` and `history.json`: with a big library Hon opens sooner and uses less memory, a page turn saves only that chapter, and a series' chapter list is read when it's opened. Both files are brought in once and left as they were, so an older Hon still opens them; if an older Hon changes them later, those changes come in again the next time this one starts.
+- The first start after the update opens at once and says "Updating your library…" while the library and history come in; what you read meanwhile is kept.
+- History reads its list a page at a time as you scroll, and its search looks through everything read, so it opens at once however much you've read.
+- New library categories get ids that can't clash with categories made elsewhere (an older Hon's `library.json`).
+- Android: a web page a source opens out of sight (KuManga reads each chapter through one, browser checks run in one) is kept for a minute once it's done and used again, instead of a new one being made each time, which held up the screen for up to a tenth of a second.
+
+### Fixed
+
+- An all-sources search no longer rebuilds every row on screen each time a source answers, only that source's row; answers that come in close together show together, at most every tenth of a second. Best versions is worked out as answers come in instead of each time the screen is drawn, and a row of it is drawn again only when it changes: opening one no longer redraws the others. Compare sources likewise groups and compares a title's copies as they come in, on another thread, instead of each time it's drawn. Better sources checks each title as Compare sources does, so the two always agree, and redraws only the row of the title it checked. A change to how many sources are searched at once applies to a search already running.
+- An all-sources search does less on the screen's thread as sources answer: Best versions sends only the copies it hasn't grouped yet to the isolate that groups them, keeps each row's ranking until its copies change, and checks a result against the title's other names only when there are new ones. On a Samsung A53, these took about 40% of the frames that stalled during a search.
+- Spinners and progress bars no longer repaint what's around them every frame: during an all-sources search, the "Comparing sources…" spinner redrew the whole Best versions card, every row's text and borders, about 33 times a second.
+- Browse and Extensions no longer build every source's row when they open, only those on screen: with 167 extensions on a phone, the first frame of each took 134 ms and 94 ms.
+- An all-sources search does less work on the screen's thread each time a source answers: each copy's languages, names and edition are worked out once instead of on every update (a fifth of that thread's time during a search on a phone with 160 sources).
+- Best versions treats the same edition words in another order ("Novel Colored", "Colored Novel") as the same edition when grouping copies.
+- An all-sources search no longer stutters as sources answer: Best versions groups the copies away from the screen's thread, where it took up to 13 ms each time a source answered with 160 sources.
+- Coming back to Hon after it sat in the background no longer fails sources with "did not answer in 15 s": time Android keeps the app frozen doesn't count toward a site's, a web page's or a download's limit.
+- Best versions counted no chapters for a copy whose chapter numbers also had uploads in another language when My languages was set: one upload per number was picked before the language.
+- A site stuck on its browser check no longer holds up a search for minutes: a check out of sight, or a web page that stops answering, gives up at its limit, and an extension call ends within 10 minutes. Only time you spend on a check page yourself doesn't count.
+- Best versions no longer waits for the slowest source, and its "Comparing sources…" row stays put until every source has answered instead of blinking.
+- Hon opens much sooner with many extensions installed: their code is read the first time each one is used, not all at startup. With 167 extensions on Linux the window showed after about 2 s, now about 0.6 s.
+
+### Internal
+
+- `SearchSession` (`lib/core/search_session.dart`) runs an all-sources search: the searches, each answer filtered once when it comes in, and a part per source told in batches (`batch`, 100 ms); the results screen's rows each watch their own. It replaces `SourceSearch`. It also works out Best versions into one `BestRow` per row, each its own part: a source's copies (series pages, the filter, `OtherNames.update`) only when that source changes, the grouping and the shown rows once per batch; `BestVersions` is a sliver that only draws them. `CopyLoader.withSeriesPages`, `OtherNames.offer` and the caches that kept rebuilds cheap (`CopyLoader.compare`'s, `OtherNames`' misses, `VersionGrouping`'s same-results check) are gone. `OtherNames` keeps an index from title key to copies, so a name learned looks up only the copies that carry it. `CompareSession` (`lib/core/compare_session.dart`) does the same for Compare sources, and `BetterSources` checks Better sources' titles one at a time on it; `Copies.groupWith` is gone. `CopyLoader.load` takes a `Stop`. `CopyFacts.of` and `chapterLanguages`' cache are gone: the sessions keep each copy's facts, and `CopyLoader` each copy's chapter languages. `test/architecture_test.dart` refuses `CopyLoader`, `OtherNames`, `VersionGrouping` and grouping in `lib/ui`, and a `build` that makes or starts a session.
+- `VersionGrouping` groups on an isolate of its own for the life of a search (`_Grouper`), which keeps every copy's facts it was sent.
+- `Spinner` takes `value` and `strokeWidth`, and `ProgressBar` (`lib/ui/kit/controls.dart`) is the kit's progress bar; each draws on a layer of its own. `test/ui_style_test.dart` refuses Flutter's progress indicators outside them.
+- `SectionList`, `LazySection` and `SectionTitle` (`lib/ui/kit/sections.dart`): a scrolling list of sections whose long ones build their rows as they're scrolled to. Browse, Extensions and a repo's page use it; a Settings page that scrolls by itself is a `_Cat.list`, given its heading.
+- `Awake` stops its ticker when the last wait is cancelled, not at the next tick, which left a timer pending at the end of a widget test.
+- `VersionGrouping` (`lib/core/versions.dart`) groups an all-sources search on another isolate, one grouping at a time on the latest answers, from each copy's `CopyFacts` worked out once; `groupFacts` is the grouping itself, and `groupVersions` runs both at once. Best versions' own throttle is gone.
+- `Awake` (`packages/extension_engine/lib/src/awake.dart`): a clock that counts its own 100 ms ticks, so a freeze of any length counts one tick, and follows a fake clock in tests; every limit on a wait outside Hon uses it (transports, `readAll`, downloads, web page calls and checks, the engine's call clock, image checks in Best versions). `test/architecture_test.dart` refuses `.timeout(` in `lib` and the engine.
+- Extension engine: `Extension.steps` (`Steps`) keeps what each extension waited on that took 1 s or more or failed (requests, the rest of an answer, a free connection, rate limits, browser checks and pages); the extension's isolate tells the app only about those. Hon Test's telemetry logs them as `trace` for a call that failed or took 20 s or more, and web page calls that took 1 s or more as `page`. Its stall watchdog no longer counts time the app spent frozen in the background, and `tool/telemetry_report.py` drops those from older files.
+- Extension engine: a call has 60 s of work (`callTimeout`) and 10 min in all (`callCeiling`); rate limits and checks out of sight count only toward the second, and the app marks time a person spends on a check page with `OnScreen`. `onBrowserCheck` takes it as a third argument. `TransportResponse.readAll` fails a body that brings less than 1 KB in a stall window.
+- `BrowserChecks` gives every call to a hidden web page a limit (`answerWithin`), and closes a page that opens too late. `OtherNames` (`lib/core/copies.dart`) runs the search under other names as sources answer; `Copies.askByNames` is the one per-source loop, shared with Compare sources.
+- `Extension` takes its code as `load`, called when its engine first starts; `Extensions.load` builds each source from its saved manifest and checks the files with one listing.
+- The Linux runner passes the desktop font's family (`--hon-ui-font=`), and the theme asks for it alone, with no fallback families. `--dart-define=HON_STARTUP=true` logs startup to the first frame.
+- `Db` (`lib/core/db.dart`): SQLite 3.55.0, built from the amalgamation in `third_party/sqlite` through the `sqlite3` package's build hook, on its own isolate. Writes are batched in one transaction, fail and retry like `JsonFile`, and a damaged file is set aside for the daily `.bak`. History keeps only each series' last reading in memory; a series' readings are read from `hon.db` when something needs them (its page, the reader, Updates, automatic downloads), and every title's unread count, downloads outside the library included, is worked out there (`Summaries`). `Db.change` and `Db.flush` keep their order in the database isolate's zone, so writes no longer wait behind a change.
+- The library's chapter lists live in hon.db (`chapters`); each title's unread count, chapter count and languages are worked out on the database's isolate and kept (`summary`), marked stale in the same transaction as a reading or chapter list that changes them. `RawJson` is gone.
+
+## [1.4.1] - 2026-12-17
+
+### Changed
+
+- Desktop: scrollbars stay hidden, also while scrolling. Settings › Appearance › Scrollbars shows them while scrolling or always.
+
+### Fixed
+
+- Desktop: Settings, Extensions and a library category's options look as they did in 1.3.0 again, with plain sections and the categories as sidebar rows, instead of the phone's separate tiles.
+
+### Internal
+
+- `tool/build_release.sh` builds with Cargo's home inside its neutral folder, so the HTML parser library no longer keeps the builder's home folder in its paths and passes the release scan.
+
+## [1.4.0] - 2026-12-17
+
+### Added
+
 - Extensions can use more page selectors, such as `:has()`, `:is()`, `:where()` and `:nth-of-type()`; one that needs them lists `selectors4` in `manifest.requires`.
 - Android: downloads go on with the screen off or another app in front, with a notice saying how many are left. Settings › Downloads › Keep downloading in the background turns it off.
 - Extensions › Add › Add a site…: add a site of your own on a theme a repo offers (Madara, MangaThemesia, Keyoapp and others): its address, name, language and the theme's options, checked with a listing before it's kept.
@@ -54,6 +120,7 @@ and the files it exports and imports (settings, rules, backups).
 - Extensions can mark a rate limit `images: true` where the site documents that its limit covers page images too: Hon's own page images, covers and downloads then share that limit with the extension's requests (`imageLimits` in `manifest.requires`).
 
 ### Changed
+- Settings has a new look in the Android style: each row is a tile of its own, rounder at the ends of a group, with icons in circles, on every settings page, the Extensions pages and Library categories. Settings › Appearance, Gallery page, Reader, Browse and Library have new icons. The iOS style keeps Apple's grouped lists.
 - Sources read their pages faster: pages are parsed in native code (Rust) instead of Dart, and what a source picks out of them goes to it without passing through the app.
 - On touch, the bottom bar floats over the page in the Android style as it already did in the iOS style: it folds with the finger without resizing the page, and comes back as you reach the end of a list. Browse's search bar no longer hides while scrolling.
 
@@ -73,6 +140,9 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 
+- On Android 14 and older, Hon draws behind the navigation bar as it does on newer Android: the gesture bar no longer sits on a band of its own under the bottom bar, and pages opened on top keep a see-through navigation bar after a theme change instead of a black one.
+- Update all, on the Extensions page and on the notice, asks about an extension update that would connect to new sites (an address that moved, say) instead of skipping it; before, only that extension's own Update button asked.
+- An update of a site on a theme where both the theme and the site would reach further asks about each in turn and then installs; it used to stop silently after the first question.
 - Exporting settings, filters, the library list or a checkup report on Android and iOS opens the system's save dialog, so you choose where the file goes. It used to be written into the library folder, which on Android is a folder the Files app can't open and that is deleted when Hon is uninstalled.
 - Turning Settings › Appearance › Search bar on Browse off or on changes Browse at once; it used to keep the old bar until Hon restarted.
 - In iOS style, the tab bar's labels no longer spill out of it at the largest text sizes: they grow with the text size up to 1.4×, as iOS's own tab bars do.
@@ -127,6 +197,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Internal
 
+- The extension engine's rate-limit tests read the spacing where `SiteLimits` lets requests go (`onStart`), not when they reach the worker's transport a message hop later: a slow hop on the macOS runner made one gap look 198 ms and failed an iOS build of 1.4.0.
 - `lib/core/work.dart` is Hon's one way to stop, limit and share background work (`Stop`, `Pool`, `Shared`). The all-sources search (`SourceSearch`), fetching series pages (`SeriesPages`) and loading copies on other sources (`Copies`, `CopyLoader`) moved out of the screens into `lib/core` on top of it. `test/architecture_test.dart` checks the dependency rules from the import lines. Checking for new chapters, Extensions › Check (`checkApart`, through a `Pool` that keeps sites sharing servers apart) and favorites sync and import use it too, and so do downloads (`Retry` is the one retry layer for a page). `lib/core/change.dart` is Hon's one way for a store to say what changed (`Store`, `Part`, `Derived`), with a `Watch` widget that rebuilds only for the parts it names and, in debug builds, fails when it reads a part it doesn't listen to. Settings is on it: a setting set to the value it has tells nobody, and the app root and the theme follow only the settings they use. History, the library on disk, the user's library (Shelf) and Downloads are on it too, each telling the series, category or task that changed; `Generation` and the side notifiers are gone. `test/settings_sweep/` changes, on every page the UI audit visits, each setting a widget there read, and fails if that widget wasn't built again. It checks a widget once for each setting it reads, and reads the page again when a change put new widgets in place of the ones it read.
 - One place keeps each extension's rate limits and the Retry-After its sites sent (`SiteLimits` in the extension engine, on the app's isolate): the extension's worker asks it before a limited request, and Hon's `Net` asks it, through the source, for page images, covers and downloads on every redirect hop. `Net`'s own unused `RateLimiter` is gone; a limit on a host the extension doesn't list is ignored.
 - Where the user is and what screens ask of each other (the section and the way back, each section's tab, search, refresh and go-to-top requests, the bottom bars, open popups) lives in one `Navigation` object (`lib/ui/navigation.dart`) in place of thirteen globals, and each test starts with a fresh one; `test/architecture_test.dart` refuses new ones. `lib/ui/desktop.dart` (2,300 lines) is now `lib/ui/kit/`, one library in nine parts (layout, pane, sections, menus, bar tools, controls, search, grid, bars), and `test/ui_style_test.dart` reads its folder too.
@@ -241,7 +312,9 @@ and the files it exports and imports (settings, rules, backups).
 - Every filter and blacklist is yours to write, import, export and turn off, and nearly everything else is a setting.
 - In English and Spanish (Latin America and Spain).
 
-[Unreleased]: https://github.com/mtgims/Hon/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/mtgims/Hon/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/mtgims/Hon/compare/v1.4.0...v1.4.1
+[1.4.0]: https://github.com/mtgims/Hon/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/mtgims/Hon/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/mtgims/Hon/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/mtgims/Hon/compare/v1.0.1...v1.1.0

@@ -149,7 +149,7 @@ class ChapterLists {
     final list = shown(series), read = history.versionOf(series.seriesKey), src = sources[series.source], last = _progress[list];
     if (last != null && last.read == read && identical(last.source, src)) return last.progress;
     progressWorkedOut++;
-    final progress = Telemetry.time('chapters.progress', () => (at: continueAt(list), started: list.any((e) => history.entries.containsKey(e.gallery.key))), () => {'n': list.length});
+    final progress = Telemetry.time('chapters.progress', () => (at: continueAt(list), started: list.any((e) => history.of(e.gallery) != null)), () => {'n': list.length});
     _progress[list] = (read: read, source: src, progress: progress);
     return progress;
   }
@@ -160,11 +160,12 @@ class ChapterLists {
     final readable = [for (final e in list) if (this.readable(e)) e];
     if (readable.isEmpty) return null;
     ChapterEntry? last;
+    Progress? lastAt;
     for (final e in readable) {
-      final h = history.entries[e.gallery.key];
-      if (h != null && !h.marked && (last == null || h.at.isAfter(history.entries[last.gallery.key]!.at))) last = e;
+      final h = history.of(e.gallery);
+      if (h != null && !h.marked && (lastAt == null || h.at.isAfter(lastAt.at))) (last, lastAt) = (e, h);
     }
-    if (last != null && !history.atEnd(last.gallery)) return (entry: last, page: history.entries[last.gallery.key]!.page);
+    if (last != null && !history.atEnd(last.gallery)) return (entry: last, page: lastAt!.page);
     final from = last == null ? 0 : readable.indexOf(last) + 1;
     final next = readable.skip(from).where((e) => !finished(e)).firstOrNull ?? readable.where((e) => !finished(e)).firstOrNull;
     return (entry: next ?? last ?? readable.first, page: 0);

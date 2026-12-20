@@ -23,6 +23,23 @@ Map<String, List<String>> imports(String dir) => {
 
 bool _inside(String path, String dir) => path.startsWith('$dir/');
 
+/// The method body that starts at [at] (its `{`, or the `>` of `=>`): up to the matching brace,
+/// or for an arrow body up to the `;` that ends it outside brackets.
+String _body(String text, int at) {
+  var depth = 0;
+  final arrow = text[at] == '>';
+  for (var i = at; i < text.length; i++) {
+    final c = text[i];
+    if (c == '{' || c == '(' || c == '[') depth++;
+    if (c == '}' || c == ')' || c == ']') {
+      depth--;
+      if (!arrow && depth == 0) return text.substring(at, i + 1);
+    }
+    if (arrow && c == ';' && depth == 0) return text.substring(at, i + 1);
+  }
+  return text.substring(at);
+}
+
 // dart:ui is the engine's (sizes, locales, codecs), not the widgets'.
 bool _flutterBeyondFoundation(String uri) =>
     uri.startsWith('package:material_ui/') ||
@@ -98,6 +115,54 @@ void main() {
     expect(found, isEmpty, reason: 'one request for everyone who asks, and the reader learns what comes next');
   });
 
+  test('screens leave the search under other names and the grouping of copies to the search sessions', () {
+    final work = RegExp(r'\b(CopyLoader|OtherNames|VersionGrouping|groupVersions|groupFacts|groupWith)\b');
+    final found = [
+      for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        for (final (i, line) in f.readAsLinesSync().indexed)
+          if (work.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'SearchSession, CompareSession and BetterSources work them out once per batch; a build does it on every frame');
+  });
+
+  test('no build method makes or starts a search session', () {
+    final starts = RegExp(r'\b(SearchSession|CompareSession|BetterSources)\(|\b_?session\??\.start\(');
+    final found = <String>[];
+    for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+      final text = f.readAsStringSync();
+      for (final m in RegExp(r'Widget (build|_build\w*)\([^)]*\)\s*(\{|=>)').allMatches(text)) {
+        final body = _body(text, m.end - 1);
+        for (final hit in starts.allMatches(body)) {
+          found.add('${f.path}: ${m[1]}: ${hit[0]}');
+        }
+      }
+    }
+    expect(found, isEmpty, reason: 'a build runs every time it is drawn: sessions are made and started in initState');
+  });
+
+  test('hidden web pages are opened only with a limit on every call', () {
+    final open = RegExp(r'\.hidden\(');
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        for (final (i, line) in f.readAsLinesSync().indexed)
+          if (open.hasMatch(line) && !line.contains('_Answering(pages.hidden(') && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'BrowserChecks._hidden: a page that stops answering must not hold up the call waiting on it');
+  });
+
+  test('limits on waits outside Hon count only time the app could run', () {
+    final wall = RegExp(r'\.timeout\(|\bTimer\.periodic\(stall');
+    // Waits on Hon's own isolates, not on anything outside.
+    const own = {'packages/extension_engine/lib/src/shared_transport.dart'};
+    final found = [
+      for (final dir in ['lib', 'packages/extension_engine/lib'])
+        for (final f in Directory(dir).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart') && !own.contains(f.path)))
+          for (final (i, line) in f.readAsLinesSync().indexed)
+            if (wall.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'Awake (packages/extension_engine/lib/src/awake.dart): the wall clock runs on while Android keeps the app frozen');
+  });
+
   test('stores say what changed through the change layer, not counters of their own', () {
     final own = RegExp(r'\b(mixin|with) (Generation|PartVersions)\b');
     final found = [
@@ -106,6 +171,17 @@ void main() {
           if (own.hasMatch(line)) '${f.path}:${i + 1}: $line',
     ];
     expect(found, isEmpty, reason: 'lib/core/change.dart: Store, Part, Derived');
+  });
+
+  test('history and unread counts stay in hon.db, not in caches in memory', () {
+    final old = RegExp(r'\bhistory\.(entries|finishedIn|finishedKey)\b|\bunreadIn\(|\bclass _Reading\b|\bMap<String, Progress> entries\b');
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        if (!f.path.endsWith('shelf.dart'))
+          for (final (i, line) in f.readAsLinesSync().indexed)
+            if (old.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'History.of/loadSeries for a series\' readings, Summaries for unread counts');
   });
 
   test('where the user is and what screens ask of each other lives in Navigation, not in globals', () {

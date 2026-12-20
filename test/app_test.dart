@@ -292,10 +292,12 @@ void main() {
     var flaky = 0;
     // Set: series covers wait for it, then fail.
     Completer<void>? coverGate;
+    // Set: pages after the first wait for it.
+    Completer<void>? pageGate;
     setUp(() async {
       HttpOverrides.global = null;
       hits = covers = flaky = 0;
-      coverGate = null;
+      coverGate = pageGate = null;
       server = await HttpServer.bind('127.0.0.1', 0);
       server.listen((r) async {
         if (r.uri.path.endsWith('/cover.png')) {
@@ -313,6 +315,7 @@ void main() {
           await r.response.close();
           return;
         }
+        if (pageGate case final g? when hits > 1) await g.future;
         await Future.delayed(const Duration(milliseconds: 40));
         r.response.add([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]);
         await r.response.close();
@@ -419,11 +422,16 @@ void main() {
         ..set('dl.folder', '{source}/{title} [{id}]')
         ..set('dl.format', 'cbz')
         ..set('dl.pages', 1.0);
+      final gate = pageGate = Completer<void>();
       a.downloads.add(Gallery(source: 'fake', id: '7', title: 'Busy', pages: 6));
       await started(a);
       final root = a.library.root(), work = a.downloads.workRoot!;
-      expect(under(root), isEmpty);
+      for (var i = 0; i < 500 && !under(work).any((f) => f.endsWith('.png')); i++) {
+        await Future.delayed(const Duration(milliseconds: 10));
+      }
       expect(under(work).where((f) => f.endsWith('.png')), isNotEmpty);
+      expect(under(root), isEmpty);
+      gate.complete();
       await settle(a);
       expect(a.downloads.tasks.single.status, DlStatus.done, reason: a.downloads.tasks.single.error);
       expect(under(root), ['fake', 'fake/Busy [7].cbz']);

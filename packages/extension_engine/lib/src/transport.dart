@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'awake.dart';
+
 /// One HTTP request, redirects not followed: callers check each hop themselves. The default
 /// is Dart's own client; an app can give its platform's (Cronet on Android), which sites tell
 /// apart from Dart's less often.
@@ -36,19 +38,37 @@ class TransportResponse {
   Future<void> drain() => body.drain<void>().catchError((_) {});
 
   /// The whole body. Throws [TransportException] `tooLarge` past [max] bytes, `timeout` when
-  /// nothing arrives for [stall].
-  Future<Uint8List> readAll(int max, {required Duration stall}) async {
+  /// less than [atLeast] bytes arrive in a [stall]: a site trickling a few bytes now and then
+  /// would otherwise keep the read, and whoever waits on it, going for good.
+  Future<Uint8List> readAll(int max, {required Duration stall, int atLeast = minArriving}) {
     final out = BytesBuilder(copy: false);
-    try {
-      await for (final chunk in body.timeout(stall)) {
-        out.add(chunk);
-        if (out.length > max) throw TransportException('tooLarge', 'The response is larger than ${_size(max)}');
-      }
-    } on TimeoutException {
-      throw TransportException('timeout', 'The response stopped arriving');
+    final done = Completer<Uint8List>();
+    var arrived = 0;
+    AwakeTimer? timer;
+    StreamSubscription<List<int>>? sub;
+    void fail(Object e, [StackTrace? st]) {
+      timer?.cancel();
+      unawaited(sub?.cancel());
+      if (!done.isCompleted) done.completeError(e, st);
     }
-    return out.takeBytes();
+
+    timer = Awake.periodic(stall, () {
+      if (arrived < atLeast) fail(TransportException('timeout', 'The response stopped arriving'));
+      arrived = 0;
+    });
+    sub = body.listen((chunk) {
+      out.add(chunk);
+      arrived += chunk.length;
+      if (out.length > max) fail(TransportException('tooLarge', 'The response is larger than ${_size(max)}'));
+    }, onError: fail, onDone: () {
+      timer?.cancel();
+      if (!done.isCompleted) done.complete(out.takeBytes());
+    }, cancelOnError: true);
+    return done.future;
   }
+
+  /// Bytes a body must bring in each stall window: 1 KB in 15 s is about 70 bytes a second.
+  static const minArriving = 1024;
 
   static String _size(int n) => n >= 1 << 20 ? '${n >> 20} MB' : '${n >> 10} KB';
 }
@@ -123,14 +143,14 @@ class DartTransport implements Transport {
   @override
   Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async {
     try {
-      final req = await _client.openUrl(method, uri).timeout(timeout);
+      final req = await Awake.within(_client.openUrl(method, uri), timeout);
       req.followRedirects = false;
       headers.forEach(req.headers.set);
       if (body != null) {
         req.contentLength = body.length;
         req.add(body);
       }
-      final res = await req.close().timeout(timeout);
+      final res = await Awake.within(req.close(), timeout);
       final out = <String, List<String>>{};
       res.headers.forEach((name, values) => out[name] = values);
       return TransportResponse(res.statusCode, out, res.handleError((Object e) {

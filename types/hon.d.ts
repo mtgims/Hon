@@ -48,6 +48,8 @@ declare namespace Hon {
     id: string;
     title: string;
     altTitle?: string;
+    /** Every other name the site lists, for finding the title on other sources (Hon 1.5). */
+    altTitles?: Array<string | { title: string; lang?: string }>;
     thumb?: Image;
     url?: string;
     kind?: 'gallery' | 'series' | 'image';

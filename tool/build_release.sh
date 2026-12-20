@@ -81,8 +81,11 @@ rm -rf "$work"
 mkdir -p "$work"
 git archive "$commit" | tar -x -C "$work" --one-top-level=src
 ln -s "$jdk" "$work/jdk"
+# Cargo's home too: rustc keeps the paths of the crates it compiles (panic
+# messages), and they sit under it.
+ln -s "${CARGO_HOME:-$HOME/.cargo}" "$work/cargo"
 
-export PATH="$flutter_root/bin:$PATH" JAVA_HOME="$work/jdk" ANDROID_HOME="$android_home"
+export PATH="$flutter_root/bin:$PATH" JAVA_HOME="$work/jdk" ANDROID_HOME="$android_home" CARGO_HOME="$work/cargo"
 cd "$work/src"
 flutter pub get >/dev/null
 

@@ -38,23 +38,29 @@ class _Cat {
   final IconData icon;
   final Widget Function()? page; // null = generated from the option table
   final String ui; // like Opt.ui
-  const _Cat(this.name, this.icon, this.help, [this.page, this.ui = '']);
+
+  /// A page that scrolls by itself, with the heading to show at its top.
+  final Widget Function({Widget? heading})? list;
+  const _Cat(this.name, this.icon, this.help, [this.page, this.ui = '']) : list = null;
+  const _Cat.list(this.name, this.icon, this.help, Widget Function({Widget? heading}) this.list)
+      : page = list,
+        ui = '';
 }
 
 final _cats = <String, List<_Cat>>{
   trKey('Interface'): [
-    _Cat(trKey('Appearance'), Icons.palette_outlined, trKey('Theme, colors, fonts, sidebar')),
+    _Cat(trKey('Appearance'), Icons.contrast, trKey('Theme, colors, fonts, sidebar')),
     _Cat(trKey('Gallery grid'), Icons.grid_view, trKey('Covers, titles and badges')),
-    _Cat(trKey('Gallery page'), Icons.article_outlined, trKey('Cover, buttons and tags of one gallery')),
-    _Cat(trKey('Reader'), Icons.menu_book_outlined, trKey('Modes, fit, taps and mouse')),
+    _Cat(trKey('Gallery page'), Icons.web_stories_outlined, trKey('Cover, buttons and tags of one gallery')),
+    _Cat(trKey('Reader'), Icons.auto_stories_outlined, trKey('Modes, fit, taps and mouse')),
     _Cat(trKey('Navigation'), Icons.menu_open, trKey('Order and visibility of sections'), NavPage.new),
-    _Cat(trKey('Browse'), Icons.explore_outlined, trKey('Order of sources')),
+    _Cat(trKey('Browse'), Icons.travel_explore, trKey('Order of sources')),
     _Cat(trKey('Feeds'), Icons.dynamic_feed_outlined, trKey('Lists and searches you keep'), TabsPage.new),
-    _Cat(trKey('Library'), Icons.collections_bookmark_outlined, trKey('Categories and adding titles'), LibraryPage.new),
+    _Cat(trKey('Library'), Icons.shelves, trKey('Categories and adding titles'), LibraryPage.new),
     _Cat(trKey('Shortcuts'), Icons.keyboard_outlined, trKey('Every key, rebindable'), KeysPage.new, 'desktop'),
   ],
   trKey('Content'): [
-    _Cat(trKey('Extensions'), Icons.extension_outlined, trKey('Sites, repos and sign-ins'), ExtensionsPage.new),
+    _Cat.list(trKey('Extensions'), Icons.extension_outlined, trKey('Sites, repos and sign-ins'), ExtensionsPage.new),
     _Cat(trKey('Search'), Icons.search, trKey('Defaults and suggestions')),
     _Cat(trKey('Filter behavior'), Icons.rule, trKey('Where your rules apply')),
   ],
@@ -411,11 +417,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _shows(_Cat c) => c.ui != (isDesktop(context) ? 'touch' : 'desktop');
   Iterable<_Cat> get _all => _cats.values.expand((c) => c).where(_shows);
 
+  Widget _heading(_Cat c) => Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Text(tr(c.name), style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)));
+
   Widget _page(_Cat c, {bool heading = false}) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (heading) ...[
-          Text(tr(c.name), style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
-          const SizedBox(height: 20),
-        ],
+        if (heading) _heading(c),
         if (c.page != null)
           c.page!()
         else ...[
@@ -495,12 +502,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => KeyedSubtree(key: PageStorageKey(_visit), child: _build(context));
+  Widget build(BuildContext context) => SettingsLook(child: KeyedSubtree(key: PageStorageKey(_visit), child: _build(context)));
 
   Widget _build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.settings, nav.settingsCategory]),
         builder: (context, _) => WidthBuilder(builder: (context, width) {
-          final p = Palette(context), desk = isDesktop(context);
+          final p = Palette(context), desk = isDesktop(context), tiled = settingsLook(context);
           final two = desk ? width > 720 : touchColumns(context, width, min: 800);
           final current = _all.where((c) => c.name == nav.settingsCategory.value).firstOrNull;
           final pad = EdgeInsets.all(desk ? 28 : 16);
@@ -511,6 +518,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 padding: withBarRoom(context, pad),
                 child: Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: w)),
               );
+          Widget page(_Cat c, {required bool heading}) => switch (c.list) {
+                final list? => KeyedSubtree(key: ValueKey(c.name), child: list(heading: heading ? _heading(c) : null)),
+                null => scroll(_page(c, heading: heading)),
+              };
           final search = SearchBox(tr('Search settings'), width: 600, onChanged: (v) => setState(() => filter = v));
 
           if (!two) {
@@ -522,7 +533,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: tr(current.name),
                   onBack: () => nav.settingsCategory.value = null,
                   actions: [if (desk) BarAction(Icons.list, tr('All settings'), () => nav.settingsCategory.value = null)],
-                  body: scroll(_page(current, heading: desk)),
+                  body: page(current, heading: desk),
                 ),
               );
             }
@@ -535,7 +546,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       for (final g in _cats.entries)
                         Section(title: tr(g.key), children: [
                           for (final c in g.value.where(_shows))
-                            ListTile(
+                            if (tiled) _catTile(context, c) else ListTile(
                                 leading: Icon(c.icon, color: desk ? null : p.s.primary),
                                 title: Text(tr(c.name), style: desk ? null : RowText.title(context)?.copyWith(fontWeight: FontWeight.w600)),
                                 trailing: const Icon(Icons.chevron_right),
@@ -546,9 +557,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           }
 
           final shown = current ?? _all.firstWhere((c) => c.name == 'Appearance');
-          Widget item(_Cat c) {
+          Widget item(_Cat c, {required bool first, required bool last}) {
             final on = filter.isEmpty && c == shown;
             if (desk) return SideItem(icon: c.icon, label: tr(c.name), tooltip: tr(c.help), selected: on, onTap: () => _open(c));
+            if (tiled) return SettingsTile(first: first, last: last, selected: on, child: _catTile(context, c, selected: on));
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 1),
               child: ListTile(
@@ -577,23 +589,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: ListView(controller: _list, padding: withBarRoom(context, const EdgeInsets.fromLTRB(8, 4, 8, 16)), children: [
                         for (final g in _cats.entries) ...[
                           Padding(
-                            padding: EdgeInsets.fromLTRB(desk ? 10 : 14, desk ? 14 : 18, 10, desk ? 4 : 6),
+                            padding: EdgeInsets.fromLTRB(desk ? 10 : tiled ? 16 : 14, desk ? 14 : 18, 10, desk ? 4 : tiled ? 10 : 6),
                             child: desk
                                 ? Text(tr(g.key).toUpperCase(),
                                     style: Theme.of(context).textTheme.labelSmall?.copyWith(color: p.muted, fontWeight: FontWeight.w700, letterSpacing: .8))
-                                : Text(tr(g.key), style: Theme.of(context).textTheme.titleSmall?.copyWith(color: p.muted, fontWeight: FontWeight.w700)),
+                                : Text(tr(g.key),
+                                    style: Theme.of(context).textTheme.titleSmall?.copyWith(color: tiled ? p.s.primary : p.muted, fontWeight: tiled ? FontWeight.w600 : FontWeight.w700)),
                           ),
-                          for (final c in g.value.where(_shows)) item(c),
+                          for (final (i, c) in g.value.where(_shows).indexed) item(c, first: i == 0, last: i == g.value.where(_shows).length - 1),
                         ],
                       ]),
                     ),
                   ]),
                 ),
               ),
-              Expanded(child: filter.isNotEmpty ? scroll(_results()) : scroll(_page(shown, heading: true))),
+              Expanded(child: filter.isNotEmpty ? scroll(_results()) : page(shown, heading: true)),
             ]),
           );
         }),
+      );
+}
+
+extension on _SettingsScreenState {
+  Widget _catTile(BuildContext context, _Cat c, {bool selected = false}) => ListTile(
+        minTileHeight: 64,
+        selected: selected,
+        selectedColor: Palette(context).s.onPrimaryContainer,
+        leading: settingsIcon(context, c.icon),
+        title: Text(tr(c.name), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w500)),
+        onTap: () => _open(c),
       );
 }
 
@@ -627,7 +651,7 @@ class BackupPage extends StatelessWidget {
 
   Future<void> _exportLibrary(BuildContext context) async {
     try {
-      final p = await saveText('hon_library.json', const JsonEncoder.withIndent('  ').convert(app.shelf.toJson()));
+      final p = await saveText('hon_library.json', const JsonEncoder.withIndent('  ').convert(await app.shelf.exportJson()));
       if (p != null && context.mounted) toast(context, tr('Saved to {path}', {'path': p}));
     } catch (e) {
       if (context.mounted) toast(context, '$e');
@@ -714,10 +738,11 @@ class TabsPage extends StatelessWidget {
             },
             child: Text(tr('Reset…'))),
         children: [
-          ReorderableListView(
+          TiledRows(child: ReorderableListView(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             buildDefaultDragHandles: false,
+            proxyDecorator: settingsLook(context) ? settingsDragProxy : null,
             onReorderItem: (a, b) {
               final l = [...tabs];
               l.insert(b, l.removeAt(a));
@@ -728,6 +753,7 @@ class TabsPage extends StatelessWidget {
                 _DragRow(
                   key: ValueKey('$i ${t.name}'),
                   index: i,
+                  last: i == tabs.length - 1,
                   title: t.name,
                   help: describe(t),
                   onTap: () => edit(i),
@@ -737,7 +763,7 @@ class TabsPage extends StatelessWidget {
                   ],
                 ),
             ],
-          ),
+          )),
         ],
       ),
       Align(
@@ -843,23 +869,26 @@ class CategoryEditor extends StatelessWidget {
                 // Lined up with the rows below, past their drag handles; it's always first so it has none.
                 FieldRow(title: tr('All'), help: help(app.shelf.all), small: true, leading: const SizedBox(width: 16), control: options(app.shelf.all)),
                 if (cats.isNotEmpty)
-                  ReorderableListView(
+                  TiledRows(child: ReorderableListView(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     buildDefaultDragHandles: false,
+                    proxyDecorator: settingsLook(context) ? settingsDragProxy : null,
                     onReorderItem: (a, b) => app.shelf.moveCategory(a, b),
                     children: [
                       for (final (i, c) in cats.indexed)
                         _DragRow(
                           key: ValueKey(c.id),
                           index: i,
+                          first: false,
+                          last: i == cats.length - 1,
                           title: c.name,
                           help: help(c),
                           onTap: () => renameCategory(context, c),
                           actions: [options(c)],
                         ),
                     ],
-                  ),
+                  )),
               ],
             ),
           ]);
@@ -872,7 +901,9 @@ class CategoriesScreen extends StatelessWidget {
   const CategoriesScreen({super.key});
 
   @override
-  Widget build(BuildContext context) => Pane(
+  Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) => Pane(
         title: tr('Categories'),
         onBack: () => Navigator.of(context).maybePop(),
         body: ListView(
@@ -888,16 +919,20 @@ class _DragRow extends StatelessWidget {
   final IconData? icon;
   final VoidCallback? onTap;
   final List<Widget> actions;
-  const _DragRow({super.key, required this.index, required this.title, this.help = '', this.icon, this.onTap, this.actions = const []});
+  /// Its place in its settings group, for the tile's corners; first defaults to index 0.
+  final bool? first;
+  final bool last;
+  const _DragRow(
+      {super.key, required this.index, this.first, required this.last, required this.title, this.help = '', this.icon, this.onTap, this.actions = const []});
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context);
-    return Material(
-      color: p.card,
-      child: InkWell(
+    final p = Palette(context), tiled = settingsLook(context);
+    final Widget row = Builder(
+      builder: (context) => InkWell(
+        customBorder: tiled ? ListTileTheme.of(context).shape : null,
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+          padding: EdgeInsets.fromLTRB(8, tiled ? 8 : 4, 8, tiled ? 8 : 4),
           child: Row(children: [
             ReorderableDragStartListener(
               index: index,
@@ -905,7 +940,7 @@ class _DragRow extends StatelessWidget {
                   cursor: SystemMouseCursors.grab,
                   child: Padding(padding: const EdgeInsets.all(8), child: Icon(Icons.drag_indicator, size: 20, color: p.muted))),
             ),
-            if (icon != null) Padding(padding: const EdgeInsets.only(right: 12), child: Icon(icon, size: 19)),
+            if (icon != null) Padding(padding: EdgeInsets.only(right: tiled ? 16 : 12), child: tiled ? settingsIcon(context, icon!) : Icon(icon, size: 19)),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
@@ -918,6 +953,8 @@ class _DragRow extends StatelessWidget {
         ),
       ),
     );
+    if (tiled) return SettingsTile(first: first ?? index == 0, last: last, child: row);
+    return Material(color: p.card, child: row);
   }
 }
 
@@ -932,10 +969,11 @@ class NavPage extends StatelessWidget {
         title: tr('Shown'),
         trailing: TextButton(onPressed: () => app.settings.set('nav', null), child: Text(tr('Reset'))),
         children: [
-          ReorderableListView(
+          TiledRows(child: ReorderableListView(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             buildDefaultDragHandles: false,
+            proxyDecorator: settingsLook(context) ? settingsDragProxy : null,
             onReorderItem: (a, b) {
               final l = [...order];
               l.insert(b, l.removeAt(a));
@@ -943,11 +981,11 @@ class NavPage extends StatelessWidget {
             },
             children: [
               for (final (i, n) in order.indexed)
-                _DragRow(key: ValueKey(n), index: i, icon: sections[n]!.$2, title: sections[n]!.$1, actions: [
+                _DragRow(key: ValueKey(n), index: i, last: i == order.length - 1, icon: sections[n]!.$2, title: sections[n]!.$1, actions: [
                   AppSwitch(label: tr('Show {section}', {'section': sections[n]!.$1}), value: true, onChanged: n == 'settings' || order.length <= 2 ? null : (_) => app.settings.nav = [...order]..remove(n)),
                 ]),
             ],
-          ),
+          )),
         ],
       ),
       if (off.isNotEmpty)

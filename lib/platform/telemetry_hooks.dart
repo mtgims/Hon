@@ -19,7 +19,7 @@ class TelemetryHooks {
     _errors();
     Timer.periodic(const Duration(seconds: 5), (_) => _snapshot());
     AppLifecycleListener(onStateChange: (s) {
-      Telemetry.log('life', {'state': s.name});
+      Telemetry.life(s.name);
       if (s == AppLifecycleState.paused) Telemetry.flush();
     });
   }

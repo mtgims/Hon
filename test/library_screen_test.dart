@@ -476,6 +476,19 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('while library.json comes in, the library says it\'s updating, then shows its titles', (t) async {
+    await start(t);
+    app.bringingIn.value = true;
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    expect(find.text('Updating your library…'), findsOneWidget);
+    app.shelf.add(series('s1', 'Alpha'));
+    app.bringingIn.value = false;
+    await t.pumpAndSettle();
+    expect(find.text('Updating your library…'), findsNothing);
+    expect(find.text('Alpha'), findsOneWidget);
+  });
+
   testWidgets('filters, sort and unread counts are per category', (t) async {
     await start(t, layout: 'desktop', size: const Size(1400, 860));
     app.settings.set('side.categories', false);

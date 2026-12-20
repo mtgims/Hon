@@ -84,6 +84,9 @@ Everything Hon shows is an item:
   id: '123/abc',                // stable; Hon stores it and passes it back
   title: 'Title',
   altTitle: 'Original title',
+  // Every other name the site lists, each a string or { title, lang }; Hon searches other
+  // sources with them to find the same title there.
+  altTitles: [{ title: '나 혼자만 레벨업', lang: 'ko' }, { title: 'Solo Leveling', lang: 'en' }],
   thumb: 'https://…',           // or { url, headers }
   url: 'https://example.com/g/123/abc/',   // the item's page on the site
   kind: 'gallery',              // 'gallery' (default), 'series' or 'image'

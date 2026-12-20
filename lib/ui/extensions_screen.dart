@@ -66,19 +66,16 @@ Future<void> openLink(BuildContext context, String link) async {
 class ExtensionsScreen extends StatelessWidget {
   const ExtensionsScreen({super.key});
   @override
-  Widget build(BuildContext context) => Pane(
-        title: tr('Extensions'),
-        body: SingleChildScrollView(
-          padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 28 : 16)),
-          child: Align(
-              alignment: columnAlign(context),
-              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: const ExtensionsPage())),
-        ),
-      );
+  Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) => Pane(title: tr('Extensions'), body: const ExtensionsPage());
 }
 
+/// Scrolls by itself, building installed extensions as they're scrolled to. [heading] goes at
+/// its top.
 class ExtensionsPage extends StatefulWidget {
-  const ExtensionsPage({super.key});
+  final Widget? heading;
+  const ExtensionsPage({super.key, this.heading});
   @override
   State<ExtensionsPage> createState() => _ExtensionsPageState();
 }
@@ -95,22 +92,23 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(ext.checkIfDue(every: const Duration(minutes: 10))));
   }
 
-  // The spinner shows while it installs, not while it asks.
-  Future<void> _update(ExtensionUpdate u) => _guard(() => updateAsking(context, (ok) async {
-        setState(() => updating.add(u.installed.id));
+  Future<void> _update(ExtensionUpdate u) => _guard(() async {
+        void busy(bool on) => mounted ? setState(() => on ? updating.add(u.installed.id) : updating.remove(u.installed.id)) : null;
+        busy(true);
         try {
-          await ext.update(u, approved: ok);
+          await ext.update(u, ask: askReach(context, busy));
         } finally {
-          if (mounted) setState(() => updating.remove(u.installed.id));
+          busy(false);
         }
-      }));
+      });
 
   Future<void> _updateAll() async {
-    setState(() => updating.addAll(ext.pending.map((u) => u.installed.id)));
+    void busy(bool on) => mounted ? setState(() => on ? updating.addAll(ext.pending.map((u) => u.installed.id)) : updating.clear()) : null;
+    busy(true);
     try {
-      await ext.updateAll();
+      await ext.updateAll(ask: askReach(context, busy));
     } finally {
-      if (mounted) setState(updating.clear);
+      busy(false);
     }
   }
 
@@ -232,7 +230,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                   title: tr('{name} theme {version}', {'name': t.installed.name, 'version': t.theme.version}),
                   help: [plural(ext.sitesOn(t.installed.id), 'For 1 site', 'For {n} sites'), if (ext.held.containsKey(t.installed.id)) tr('Needs your OK')].join(' · '),
                   control: FilledButton.tonal(
-                      onPressed: updating.isEmpty ? () => _guard(() => updateAsking(context, (ok) => ext.updateTheme(t, approved: ok))) : null,
+                      onPressed: updating.isEmpty ? () => _guard(() => ext.updateTheme(t, ask: askReach(context))) : null,
                       child: Text(tr('Update'))),
                 ),
               if (problems.isNotEmpty)
@@ -243,7 +241,11 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
               OptTile(options.firstWhere((o) => o.key == 'ext.updates')),
             ],
           );
-          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          return SectionList(
+              padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 28 : 16)),
+              maxWidth: 820,
+              parts: [
+            ?widget.heading,
             Section(
               title: tr('Repos'),
               trailing: TextButton.icon(onPressed: _addRepo, icon: const Icon(Icons.add_link, size: 18), label: Text(tr('Add'))),
@@ -267,27 +269,39 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
               ],
             ),
             if (pending.isNotEmpty) updatesSection,
-            Section(
+            // Rows one by one: there can be hundreds.
+            LazySection(
               title: tr('Installed'),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 MenuButton(Icons.add, tr('Add extensions'), _addMenu, label: tr('Add')),
                 if (list.length > 1) MenuButton(Icons.more_horiz, tr('More'), () => _manyMenu(list)),
               ]),
-              children: [
-                if (list.isEmpty)
-                  FieldRow(
+              rows: list.isEmpty ? 1 : list.length + 1,
+              row: (context, n) {
+                if (list.isEmpty) {
+                  return FieldRow(
                     title: tr('No extensions yet'),
                     control: FilledButton(onPressed: _addRepo, child: Text(tr('Add a repo…'))),
-                  ),
-                for (final i in list)
-                  FieldRow(
+                  );
+                }
+                if (n == list.length) {
+                  return FieldRow(
+                    title: tr('Check all'),
+                    small: true,
+                    control: OutlinedButton(
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CheckupScreen())),
+                        child: Text(tr('Check'))),
+                  );
+                }
+                final i = list[n];
+                return FieldRow(
                     leading: ExtensionIcon(i.manifest, size: 40),
                     leadingWidth: 40,
                     title: _name(i),
                     help: [
                       _summary(i),
                       if (pending[i.id] case final u?) tr('Version {version} is out', {'version': u.entry.version}),
-                      if (pending.containsKey(i.id) && ext.held.containsKey(i.id)) tr('Needs your OK'),
+                      if (pending.containsKey(i.id) && ext.waitsForOk(i.id)) tr('Needs your OK'),
                     ].join(' · '),
                     small: true,
                     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(i.id))),
@@ -296,16 +310,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                       final u? => FilledButton.tonal(onPressed: () => _update(u), child: Text(tr('Update'))),
                       null => const Icon(Icons.chevron_right),
                     },
-                  ),
-                if (list.isNotEmpty)
-                  FieldRow(
-                    title: tr('Check all'),
-                    small: true,
-                    control: OutlinedButton(
-                        onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CheckupScreen())),
-                        child: Text(tr('Check'))),
-                  ),
-              ],
+                  );
+              },
             ),
             if (pending.isEmpty) updatesSection,
           ]);
@@ -326,14 +332,14 @@ Future<bool> confirmReach(BuildContext context, WiderReach w) => confirm(
       cancel: tr('Keep current'),
     );
 
-/// Runs [update]; one that would reach further is asked about, then run again with the OK.
-Future<void> updateAsking(BuildContext context, Future<void> Function(WiderReach? approved) update) async {
-  try {
-    await update(null);
-  } on WiderReach catch (w) {
-    if (context.mounted && await confirmReach(context, w)) await update(w);
-  }
-}
+/// Asks with [confirmReach] for an update that would reach further. [busy], when given, is
+/// turned off while the question is open: a spinner shows while it installs, not while it asks.
+AskReach askReach(BuildContext context, [void Function(bool on)? busy]) => (w) async {
+      busy?.call(false);
+      final yes = context.mounted && await confirmReach(context, w);
+      if (yes) busy?.call(true);
+      return yes;
+    };
 
 /// Before code from somewhere else takes [name]'s place.
 Future<bool> confirmReplace(BuildContext context, String name) =>
@@ -410,7 +416,7 @@ class _Header extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: () async {
                     try {
-                      await updateAsking(context, (ok) => app.extensions.update(u, approved: ok));
+                      await app.extensions.update(u, ask: askReach(context));
                     } on Exception catch (e) {
                       if (context.mounted) toast(context, '$e');
                     }
@@ -610,17 +616,14 @@ class _RepoPageState extends State<RepoPage> {
 
   Future<bool> _install(Repo r, RepoEntry e, {bool replace = false}) async {
     var done = false;
+    void spin(bool on) => mounted ? setState(() => on ? busy.add(e.id) : busy.remove(e.id)) : null;
     try {
-      // The spinner shows while it installs, not while it asks.
-      await updateAsking(context, (ok) async {
-        setState(() => busy.add(e.id));
-        try {
-          await app.extensions.install(e, r, replace: replace, approved: ok);
-          done = true;
-        } finally {
-          if (mounted) setState(() => busy.remove(e.id));
-        }
-      });
+      spin(true);
+      try {
+        done = await app.extensions.install(e, r, replace: replace, ask: askReach(context, spin));
+      } finally {
+        spin(false);
+      }
     } on RepoException catch (x) {
       if (mounted) toast(context, '${e.name}: ${x.message}');
     } on ExtensionException catch (x) {
@@ -661,7 +664,9 @@ class _RepoPageState extends State<RepoPage> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<Repo>(
+  Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) => FutureBuilder<Repo>(
         future: repo,
         builder: (context, snap) {
           final r = snap.data, desk = isDesktop(context);
@@ -679,21 +684,14 @@ class _RepoPageState extends State<RepoPage> {
                     builder: (context, _) {
                       final shown = r.extensions.where(_shown).toList();
                       // Rows one by one: a repo can list hundreds.
-                      return _Readable(
-                        desk: desk,
-                        rows: shown.length,
-                        row: (context, i) => Padding(
-                          padding: EdgeInsets.only(bottom: i == shown.length - 1 ? 24 : 0),
-                          child: SectionRow(first: i == 0, last: i == shown.length - 1, child: _entry(r, shown[i])),
-                        ),
-                        children: [
-                          _RepoHeader(r, widget.url),
-                          _filters(r),
-                          _actions(r, shown),
-                          if (shown.isEmpty)
-                            Section(children: [FieldRow(title: r.extensions.isEmpty ? tr('This repo is empty') : tr('None match'), control: SizedBox())]),
-                        ],
-                      );
+                      return _Readable(desk: desk, children: [
+                        _RepoHeader(r, widget.url),
+                        _filters(r),
+                        _actions(r, shown),
+                        if (shown.isEmpty)
+                          Section(children: [FieldRow(title: r.extensions.isEmpty ? tr('This repo is empty') : tr('None match'), control: SizedBox())]),
+                        LazySection(rows: shown.length, row: (_, i) => _entry(r, shown[i])),
+                      ]);
                     },
                   ),
           );
@@ -846,7 +844,9 @@ class _ExtensionPageState extends State<ExtensionPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) => ListenableBuilder(
         listenable: ext,
         builder: (context, _) {
           final i = ext.installed[widget.id];
@@ -1335,7 +1335,9 @@ class _AddSiteScreenState extends State<AddSiteScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
+
+  Widget _body(BuildContext context) {
     final list = choices;
     final t = list?.where((c) => c.id == theme).firstOrNull;
     Widget field(TextEditingController c, {String? hint, TextInputType? type}) => TextField(
@@ -1477,22 +1479,13 @@ class _TextSettingState extends State<_TextSetting> {
 /// Capped at a readable width, centered on wide screens.
 class _Readable extends StatelessWidget {
   final bool desk;
-  final List<Widget> children;
 
-  /// Rows after [children], built only when scrolled to.
-  final int rows;
-  final IndexedWidgetBuilder? row;
-  const _Readable({required this.desk, required this.children, this.rows = 0, this.row});
+  /// Widgets and [LazySection]s.
+  final List<Object> children;
+  const _Readable({required this.desk, required this.children});
   @override
-  Widget build(BuildContext context) => WidthBuilder(builder: (context, width) {
-        final pad = desk ? 28.0 : 16.0;
-        final side = ((width - 900) / 2).clamp(pad, double.infinity);
-        return ListView.builder(
-          padding: withBarRoom(context, EdgeInsets.fromLTRB(side, pad, side, pad)),
-          itemCount: children.length + (row == null ? 0 : rows),
-          itemBuilder: (context, i) => i < children.length ? children[i] : row!(context, i - children.length),
-        );
-      });
+  Widget build(BuildContext context) => SectionList(
+      padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)), maxWidth: 900, align: Alignment.topCenter, parts: children);
 }
 
 /// "passed 2 h ago; the one before lasted about 1 day", so the user knows when to expect the next.

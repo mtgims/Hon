@@ -467,7 +467,7 @@ var extension = {
 
     Extensions manager() {
       final m = Extensions(Directory('${dir.path}/extensions'), secrets, settings, sources,
-          file: JsonFile('${dir.path}/extensions.json'), storage: MemoryStorage());
+          file: JsonFile('${dir.path}/extensions.json'), checksFile: JsonFile('${dir.path}/browser-checks.json'), storage: MemoryStorage());
       addTearDown(m.dispose);
       return m;
     }
@@ -503,6 +503,43 @@ var extension = {
       expect(sources, isEmpty);
       expect(secrets['ext.$id.cookies'], isEmpty);
       expect(File('${dir.path}/extensions/$id.js').existsSync(), isFalse);
+    });
+
+    test('after a restart an extension is read when first called; a file gone or broken shows on its row', () async {
+      final m = manager();
+      final id = await m.installCode(extensionCode());
+      m.setSettings(id, {'base': base});
+      await m.flush();
+      final file = File('${dir.path}/extensions/$id.js');
+      final code = file.readAsStringSync();
+      expect(code, contains('title: w.name'));
+      Future<String> title() async => (await sources[id]!.detail(Gallery(source: id, id: '1', title: ''))).title;
+
+      sources.clear();
+      final again = manager();
+      await again.load();
+      file.writeAsStringSync(code.replaceFirst('title: w.name', "title: 'Edited ' + w.name"));
+      expect(await title(), 'Edited Work 1', reason: 'loading left the file unread');
+
+      await again.flush();
+      file.writeAsStringSync('PK\x03\x04 not a package');
+      sources.clear();
+      final broken = manager();
+      await broken.load();
+      expect(broken.errors[id], isNull, reason: 'its file is there; it is read when called');
+      await expectLater(title(), throwsA(isA<SourceException>()));
+      expect(broken.errors[id], isNotNull, reason: 'the row says what went wrong');
+      file.writeAsStringSync(code);
+      expect(await title(), 'Work 1', reason: 'the next call reads it again');
+      expect(broken.errors[id], isNull);
+
+      await broken.flush();
+      file.deleteSync();
+      sources.clear();
+      final third = manager();
+      await third.load();
+      expect(sources[id], isNull);
+      expect(third.errors[id], 'Its file is missing; install it again');
     });
 
     // Sites refresh cookies on most answers: a notice for each rebuilt every page that shows
@@ -551,7 +588,7 @@ var extension = {
       expect(runs.single.html, '<p>');
 
       final asked = <List<String>>[];
-      m.browserCheck = (name, url, cookies, {required show}) async {
+      m.browserCheck = (name, url, cookies, {required show, required onScreen}) async {
         asked.add(cookies);
         return (cookies: [{'name': 'pass', 'value': '1'}], userAgent: 'Browser/1');
       };
@@ -573,7 +610,7 @@ var extension = {
       settings.set('ext.browserCheck', true);
 
       final asked = <String>[];
-      m.browserCheck = (name, url, _, {required show}) async {
+      m.browserCheck = (name, url, _, {required show, required onScreen}) async {
         asked.add('$name ${url.path}');
         return (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': host}], userAgent: 'Browser/1');
       };
@@ -590,6 +627,36 @@ var extension = {
       expect(await ext().call('guarded'), 'through', reason: 'the cookie and the browser are kept across restarts');
       await again.uninstall(id);
       expect(secrets['ext.$id.agents'], isEmpty);
+    });
+
+    test('browser check times are kept in a file of their own, and move there from an older extensions.json', () async {
+      final m = manager();
+      final id = await m.installCode(extensionCode());
+      await m.flush();
+      final extensionsJson = File('${dir.path}/extensions.json').readAsStringSync();
+      m.checkPassed(id, 'example.com');
+      await m.flush();
+      expect(File('${dir.path}/extensions.json').readAsStringSync(), extensionsJson, reason: 'every manifest is in there: not rewritten for a check');
+      final saved = jsonDecode(File('${dir.path}/browser-checks.json').readAsStringSync()) as Map;
+      expect(((saved[id] as Map)['example.com'] as Map)['passed'], isA<int>());
+
+      sources.clear();
+      final again = manager();
+      await again.load();
+      expect(again.installed[id]!.checks['example.com'], m.installed[id]!.checks['example.com'], reason: 'kept across restarts');
+
+      final older = jsonDecode(extensionsJson) as Map;
+      ((older['installed'] as List).single as Map)['checks'] = {'old.example': {'passed': 1700000000000, 'lasted': 5000}};
+      File('${dir.path}/extensions.json').writeAsStringSync(jsonEncode(older));
+      File('${dir.path}/browser-checks.json').deleteSync();
+      sources.clear();
+      final upgraded = manager();
+      await upgraded.load();
+      expect(upgraded.installed[id]!.checks, {'old.example': (passed: 1700000000000, lasted: 5000)});
+      await upgraded.flush();
+      expect(jsonDecode(File('${dir.path}/browser-checks.json').readAsStringSync()), {
+        id: {'old.example': {'passed': 1700000000000, 'lasted': 5000}},
+      });
     });
 
     // Like Mihon, checks run in a web view nobody sees; one that needs a person waits for the user to
@@ -624,7 +691,7 @@ var extension = {
       }
 
       var open = false;
-      m.browserCheck = (name, url, cookies, {required show}) =>
+      m.browserCheck = (name, url, cookies, {required show, required onScreen}) =>
           checks.pass(name, url, cookies, show: show, openWhenNeeded: open);
 
       expect(await ext().call('guarded'), contains('wants a person'));
@@ -646,7 +713,6 @@ var extension = {
       expect(seen, ['hidden']);
       expect(m.installed[id]!.checks[host]!.lasted, isNotNull, reason: 'the site asked again: the last pass ended');
       expect(m.installed[id]!.checks[host]!.passed, greaterThanOrEqualTo(first.passed!));
-      expect(Installed.fromJson(m.installed[id]!.toJson())!.checks[host], m.installed[id]!.checks[host], reason: 'kept across restarts');
 
       // A check that hung on the first look passes on the second.
       forget();
@@ -1094,8 +1160,10 @@ var theme = {
         final held = m.held['example.site']!;
         expect(held.hosts, ['collect.example']);
 
-        await expectLater(m.update(m.pending.single), throwsA(isA<WiderReach>()));
-        await m.update(m.pending.single, approved: held);
+        expect(await m.update(m.pending.single), isFalse);
+        expect(await m.update(m.pending.single, ask: (_) async => false), isFalse);
+        expect(version(m), '1.0.0');
+        expect(await m.update(m.pending.single, ask: (w) async => w.covers(held) && held.covers(w)), isTrue);
         expect(version(m), '1.1.0');
         expect(m.held, isEmpty);
         expect(m.hasSecret('example.site', 'pass'), isTrue);
@@ -1130,14 +1198,20 @@ var theme = {
         expect(await heldFor(withReach('1.0.0', fetch: ['127.0.0.1', 'x.example']), withReach('1.1.0')), isNull, reason: 'narrower');
       });
 
-      test('an approval covers what it named and nothing more', () async {
+      test('a newer version that reaches further still is asked about for all it adds', () async {
         final m = await installedFrom(repo('a', '1.0.0', signer: keyA, code: withReach('1.0.0')));
         repo('a', '1.1.0', signer: keyA, code: withReach('1.1.0', fetch: ['127.0.0.1', 'one.example']));
         await m.checkUpdates();
-        final first = m.held['example.site']!;
+        expect(m.held['example.site']!.hosts, ['one.example']);
         repo('a', '1.2.0', signer: keyA, code: withReach('1.2.0', fetch: ['127.0.0.1', 'one.example', 'two.example']));
         await m.checkUpdates();
-        await expectLater(m.update(m.pending.single, approved: first), throwsA(isA<WiderReach>().having((w) => w.hosts, 'hosts', ['one.example', 'two.example'])));
+        expect(m.held['example.site']!.hosts, ['one.example', 'two.example']);
+        final asked = <List<String>>[];
+        expect(await m.update(m.pending.single, ask: (w) async {
+          asked.add(w.hosts);
+          return false;
+        }), isFalse);
+        expect(asked, [['one.example', 'two.example']]);
         expect(version(m), '1.0.0');
       });
 
@@ -1280,9 +1354,28 @@ var theme = {
           expect(m.themes['wp']!.version, '1.0.0');
           final held = m.held['wp']!;
           expect(held.hosts, ['collect.example']);
-          await m.updateTheme(m.pendingThemes.single, approved: held);
+          expect(await m.updateTheme(m.pendingThemes.single, ask: (w) async => w.hosts.join() == held.hosts.join()), isTrue);
           expect(m.themes['wp']!.version, '1.1.0');
           expect((sources['com.alpha'] as ExtensionSource).ext.hosts, contains('collect.example'));
+        });
+
+        test('a site that moved, on a theme that reaches further, asks about each and then installs', () async {
+          final m = manager();
+          final a = await add(m, themed('a', '1.0.0', [site('com.alpha', 'alpha.com')], signer: keyA));
+          await m.install(a.extensions.single, a);
+          themed('a', '1.1.0', [{...site('com.alpha', 'alpha.net'), 'version': '1.1.0'}], signer: keyA, extra: ['collect.example']);
+          await m.checkUpdates();
+          expect(m.themes['wp']!.version, '1.0.0');
+          expect(m.installed['com.alpha']!.version, '1.0.0');
+          expect(m.waitsForOk('com.alpha'), isTrue, reason: 'its theme waits');
+
+          final asked = <String, List<String>>{};
+          expect(await m.update(m.pending.single, ask: (w) async => (asked[w.id] = w.hosts) == w.hosts), isTrue);
+          expect(asked, {'wp': ['collect.example'], 'com.alpha': ['alpha.net']});
+          expect(m.themes['wp']!.version, '1.1.0');
+          expect(m.installed['com.alpha']!.version, '1.1.0');
+          expect(m.held, isEmpty);
+          expect(m.waitsForOk('com.alpha'), isFalse);
         });
 
         test('a file that would become a site on a theme reaching further stays a file', () async {

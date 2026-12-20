@@ -32,7 +32,35 @@ Widget segments(ValueNotifier<String> v) => SizedBox(
       ),
     );
 
+class _Counted extends CustomPainter {
+  int paints = 0;
+  @override
+  void paint(Canvas canvas, Size size) => paints++;
+  @override
+  bool shouldRepaint(_Counted old) => false;
+}
+
 void main() {
+  for (final style in ['material', 'ios']) {
+    testWidgets('a spinner or a running bar repaints only itself as it turns ($style)', (t) async {
+      final beside = _Counted();
+      await host(
+          t,
+          style,
+          Column(mainAxisSize: MainAxisSize.min, children: [
+            CustomPaint(painter: beside, size: const Size(200, 40)),
+            const Spinner(size: 14),
+            const SizedBox(width: 200, child: ProgressBar()),
+          ]));
+      final first = beside.paints;
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      expect(beside.paints, first);
+    });
+  }
+
+
   testWidgets('iOS segments: a capsule whose thumb follows taps and a sliding finger', (t) async {
     final v = ValueNotifier('a');
     await host(t, 'ios', segments(v));

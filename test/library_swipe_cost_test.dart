@@ -121,8 +121,9 @@ void main() {
     await l.start(t);
     app.settings.set('theme.animations', true);
     final fmc = app.shelf.addCategory('FMC'), manhwa = app.shelf.addCategory('Manhwa');
-    for (var i = 0; i < 60; i++) {
-      app.shelf.add(l.series('s$i', 'Title $i', chapters: 150), categories: [i.isEven ? fmc.id : manhwa.id]);
+    final added = [for (var i = 0; i < 60; i++) l.series('s$i', 'Title $i', chapters: 150)];
+    for (final (i, g) in added.indexed) {
+      app.shelf.add(g, categories: [i.isEven ? fmc.id : manhwa.id]);
     }
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
@@ -141,7 +142,7 @@ void main() {
     expect(app.libraryRows.unreadCounted, unread);
     expect(app.settings.generation, settings, reason: 'saving the category told every settings listener');
 
-    final s = app.shelf.entries.values.first.gallery;
+    final s = added.first;
     app.history.record(s.chapterOf(s.chapters.first.withPages(4)), 3);
     await t.pump();
     expect(app.libraryRows.unreadCounted, lessThanOrEqualTo(unread + 1), reason: 'reading one chapter counted other series again');
@@ -262,9 +263,9 @@ void main() {
     h.record(a.chapterOf(a.chapters[1].withPages(4)), 1);
     h.record(a.chapterOf(a.chapters[1].withPages(4)), 2); // same chapter again
     expect((h.anyIn(a.seriesKey), h.anyIn(b.seriesKey)), (true, false));
-    h.remove(a.chapterOf(a.chapters[0]).key);
+    h.markUnread([a.chapterOf(a.chapters[0])]);
     expect(h.anyIn(a.seriesKey), isTrue);
-    h.remove(a.chapterOf(a.chapters[1]).key);
+    h.markUnread([a.chapterOf(a.chapters[1])]);
     expect(h.anyIn(a.seriesKey), isFalse);
     h.record(b.chapterOf(b.chapters[0].withPages(4)), 1);
     expect(h.anyIn(b.seriesKey), isTrue);

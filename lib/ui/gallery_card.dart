@@ -63,7 +63,8 @@ Future<Widget> readerFor(Gallery g, {LibraryItem? item, int? page}) async {
     }
     if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
   }
-  final h = app.history.entries[g.key];
+  await app.history.loadSeries(g.seriesKey);
+  final h = app.history.of(g);
   final start = page ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.page : 0);
   final saved = app.chapters.savedSeries(g.key);
   final next = g.chapter.isNotEmpty || saved != null ? nextChapter(g) : null;
@@ -679,6 +680,8 @@ class _NoCtrlScroll extends AlwaysScrollableScrollPhysics {
 
 /// "12 ch": saved chapters in the library, else what the source lists.
 String _chapterCount(Gallery g) {
-  final n = app.library.byKey[g.key]?.chapters.length ?? g.chapters.length;
+  final n = app.library.byKey[g.key]?.chapters.length ??
+      (g.chapters.isEmpty ? app.summaries.chaptersIn(g.seriesKey) : null) ??
+      g.chapters.length;
   return n == 0 ? tr('Series') : tr('{n} ch', {'n': n});
 }

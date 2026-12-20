@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:math';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
@@ -14,6 +13,32 @@ import 'telemetry.dart';
 /// file was moved.
 typedef Recovery = ({DateTime? copyFrom, String keptAs});
 
+/// Where some of Hon's state is kept, as [App.stores] lists it and the save banner shows it.
+abstract interface class Saved implements Listenable {
+  /// Why the last write failed, in words for the user; null once one works.
+  String? get error;
+
+  /// Why it couldn't be opened, in words for the user. Nothing is written then.
+  String? get unreadable;
+
+  /// Set when a damaged copy was set aside, until [dismissRecovery].
+  Recovery? get recovered;
+  void dismissRecovery();
+
+  /// Whether something waits to be written that couldn't be.
+  bool get unsaved;
+
+  /// Writes what waits now; throws when that fails.
+  Future<void> flush();
+
+  /// Now, instead of waiting for the next try.
+  Future<void> retry();
+
+  /// For screenshots of what the user sees.
+  @visibleForTesting
+  void show({String? error, String? unreadable, Recovery? recovered});
+}
+
 /// Debounced, atomic writes (temp file + rename) that never overwrite what couldn't be read.
 ///
 /// A file that reads but doesn't decode, or whose parse throws, is damaged: it's moved to
@@ -21,7 +46,7 @@ typedef Recovery = ({DateTime? copyFrom, String keptAs});
 /// instead, if that one reads. A file that's there but can't be opened (permissions, I/O) is left
 /// alone and never saved over in this run. A failed write keeps the data to write, says why in
 /// [error], and tries again by itself.
-class JsonFile extends ChangeNotifier {
+class JsonFile extends ChangeNotifier implements Saved {
   final File file;
   Timer? _timer;
   Object? Function()? _pending;
@@ -42,17 +67,21 @@ class JsonFile extends ChangeNotifier {
   final List<Duration> retryAfter;
 
   /// Why the last write failed, in words for the user; null once one works.
+  @override
   String? error;
 
   /// When the last write worked.
   DateTime? savedAt;
 
   /// Set when the file couldn't be opened: why, in words for the user. Nothing is written then.
+  @override
   String? unreadable;
 
   /// Set when a damaged file was set aside, until [dismissRecovery].
+  @override
   Recovery? recovered;
 
+  @override
   void dismissRecovery() {
     recovered = null;
     notifyListeners();
@@ -109,10 +138,6 @@ class JsonFile extends ChangeNotifier {
     return value;
   }
 
-  /// A write waits for this first: the work that makes encoding the file cheap (a warm-up after
-  /// start), or a big file would be encoded on the UI thread.
-  Future<void>? waitFor;
-
   /// Written [after] this, or sooner if a write is already due sooner. Leaving the app saves
   /// at once ([App.flush]), so a long wait only risks what a crash takes.
   void schedule(Object? Function() data, {Duration after = const Duration(milliseconds: 400)}) {
@@ -131,9 +156,11 @@ class JsonFile extends ChangeNotifier {
   void _auto() => unawaited(flush().then((_) {}, onError: (Object _) {}));
 
   /// Whether something waits to be written that couldn't be.
+  @override
   bool get unsaved => _pending != null && (error != null || unreadable != null);
 
   /// Throws when the write fails; [error] says why until one works.
+  @override
   Future<void> flush() {
     _timer?.cancel();
     _timer = null;
@@ -144,6 +171,7 @@ class JsonFile extends ChangeNotifier {
   }
 
   /// Now, instead of waiting for the next try.
+  @override
   Future<void> retry() {
     _retry?.cancel();
     _retry = null;
@@ -154,6 +182,7 @@ class JsonFile extends ChangeNotifier {
   int _failures = 0;
 
   /// For screenshots of what the user sees.
+  @override
   @visibleForTesting
   void show({String? error, String? unreadable, Recovery? recovered}) {
     this.error = error;
@@ -166,7 +195,6 @@ class JsonFile extends ChangeNotifier {
     final tmp = File('${file.path}.tmp');
     try {
       await file.parent.create(recursive: true);
-      if (waitFor case final w?) await w;
       if (_readOk && !_backedUp) {
         final next = File('${_bak.path}.tmp');
         await file.copy(next.path);
@@ -175,16 +203,11 @@ class JsonFile extends ChangeNotifier {
       }
       final data = p();
       final name = file.uri.pathSegments.last;
-      final Object? payload = switch (data) {
-        RawJson(:final parts?) => parts,
-        RawJson(:final text) => text,
-        _ => data,
-      };
-      if (data is RawJson && (data.parts != null || data.text.length > 1 << 20) || data is! RawJson && away) {
+      if (away) {
         final path = tmp.path;
-        await Telemetry.span('encode', () => Isolate.run(() => _writeInChunks(path, payload)), {'src': name});
+        await Telemetry.span('encode', () => Isolate.run(() => _writeInChunks(path, data)), {'src': name});
       } else {
-        final bytes = Telemetry.time('encode', () => utf8.encode(payload is String ? payload : jsonEncode(payload)), () => {'src': name});
+        final bytes = Telemetry.time('encode', () => utf8.encode(jsonEncode(data)), () => {'src': name});
         await tmp.writeAsBytes(bytes, flush: true);
       }
       await tmp.rename(file.path);
@@ -293,17 +316,6 @@ Future<void> inSlices<T>(List<T> items, void Function(T) f) async {
   }
 }
 
-/// Already encoded, for files that keep each part's JSON between saves.
-class RawJson {
-  final String text;
-  final List<String>? parts;
-  const RawJson(this.text) : parts = null;
-
-  /// Joined and encoded on an isolate. Strings reach it without a copy, so the UI thread only
-  /// lists them.
-  const RawJson.parts(List<String> this.parts) : text = '';
-}
-
 Object? _same(Object? j) => j;
 
 // Big files are written a piece at a time, never as one string or one byte array: allocating
@@ -312,24 +324,9 @@ void _writeInChunks(String path, Object? data) {
   final f = File(path).openSync(mode: FileMode.write);
   try {
     final out = _ChunkSink(f);
-    switch (data) {
-      case List<String> parts:
-        final utf = utf8.encoder.startChunkedConversion(out);
-        for (final p in parts) {
-          utf.add(p);
-        }
-        utf.close();
-      case String text:
-        final utf = utf8.encoder.startChunkedConversion(out);
-        for (var i = 0; i < text.length; i += _ChunkSink.size) {
-          utf.addSlice(text, i, min(i + _ChunkSink.size, text.length), false);
-        }
-        utf.close();
-      default:
-        JsonUtf8Encoder(null, null, _ChunkSink.size).startChunkedConversion(out)
-          ..add(data)
-          ..close();
-    }
+    JsonUtf8Encoder(null, null, _ChunkSink.size).startChunkedConversion(out)
+      ..add(data)
+      ..close();
     f.flushSync();
   } finally {
     f.closeSync();

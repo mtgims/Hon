@@ -143,18 +143,30 @@ class _IosSegments<T> extends StatelessWidget {
 
 /// Something loading with no end known: Apple's activity indicator in the iOS style, Material's
 /// ring otherwise. [size] fits it in a row.
+/// A ring that spins, or fills to [value] when it's known. On a layer of its own, as is
+/// [ProgressBar]: one that spins would otherwise repaint everything painted with it, every frame.
 class Spinner extends StatelessWidget {
-  final double? size;
+  final double? size, value, strokeWidth;
   final Color? color;
-  const Spinner({super.key, this.size, this.color});
+  const Spinner({super.key, this.size, this.color, this.value, this.strokeWidth});
 
   @override
   Widget build(BuildContext context) {
-    final ring = iosStyle(context)
+    final ring = iosStyle(context) && value == null
         ? CircularProgressIndicator.adaptive(valueColor: color == null ? null : AlwaysStoppedAnimation(color!))
-        : CircularProgressIndicator(color: color, strokeWidth: size == null ? 4 : 2);
-    return size == null ? ring : SizedBox.square(dimension: size, child: ring);
+        : CircularProgressIndicator(color: color, value: value, strokeWidth: strokeWidth ?? (size == null ? 4 : 2));
+    return RepaintBoundary(child: size == null ? ring : SizedBox.square(dimension: size, child: ring));
   }
+}
+
+/// A bar that fills to [value], or runs back and forth while it isn't known.
+class ProgressBar extends StatelessWidget {
+  final double? value, height;
+  final BorderRadius? radius;
+  const ProgressBar({super.key, this.value, this.height, this.radius});
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(child: LinearProgressIndicator(value: value, minHeight: height, borderRadius: radius));
 }
 
 /// Scrolls sideways on touch, wraps on desktop.

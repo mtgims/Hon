@@ -5,10 +5,12 @@ import 'dart:typed_data';
 
 import 'package:qjs/qjs.dart';
 
+import 'awake.dart';
 import 'credentials.dart';
 import 'limits.dart';
 import 'net.dart';
 import 'repo.dart' show isSemVer;
+import 'steps.dart';
 import 'storage.dart';
 
 /// [code] is one of the constants below, or whatever the script passed to
@@ -203,16 +205,33 @@ class _Running {
   bool abandoned = false;
 }
 
-class Extension {
-  final String code;
+/// Runs [wait], time a person spends on a check page, without counting it against any call.
+typedef OnScreen = Future<T> Function<T>(Future<T> Function() wait);
 
-  /// Package data files by path under `files/`, for `host.files`.
-  final Map<String, Uint8List> files;
+Duration _seconds(Duration d) => Duration(seconds: d.inSeconds);
+
+String _time(Duration d) => d >= const Duration(minutes: 2) && d.inSeconds % 60 == 0
+    ? '${d.inMinutes} min'
+    : '${d.inMilliseconds % 1000 == 0 ? d.inSeconds : d.inMilliseconds / 1000} s';
+
+/// What an engine runs: the script, and the package's data files by path under `files/`, for
+/// `host.files`.
+typedef ExtensionCode = ({String code, Map<String, Uint8List> files});
+
+class Extension {
+  final Future<ExtensionCode> Function() _load;
+  ExtensionCode? _code;
   final Map<String, Object?> manifest;
   final ExtensionCache cache;
   final NetConfig net;
   final JsLimits limits;
+  /// The most a call may work. Waits that end by themselves (a rate limit, a check in a page
+  /// nobody sees) don't count against it.
   final Duration callTimeout;
+
+  /// The most a call may take, those waits included. Only time a person spends on a check page
+  /// is left out.
+  final Duration callCeiling;
   final Duration idleTimeout;
   final IdleEngines idleEngines;
   final void Function(String line)? onLog;
@@ -222,8 +241,10 @@ class Extension {
 
   /// Passes a browser check for [url], usually in a real browser, and returns what it left, or
   /// null. [cookies] names the cookies that mean it passed, for `host.browser.check`; empty for
-  /// Cloudflare and DDoS-Guard. Without this, those requests fail with `browserCheck`.
-  final Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? onBrowserCheck;
+  /// Cloudflare and DDoS-Guard. Without this, those requests fail with `browserCheck`. Whatever
+  /// waits on a person (a check page on screen) goes through [onScreen]; the rest must end by
+  /// itself.
+  final Future<BrowserCheckPass?> Function(Uri url, List<String> cookies, OnScreen onScreen)? onBrowserCheck;
 
   /// Runs `host.browser.run` and returns the JSON text of its value, or null if none came in
   /// time. Without this the call fails with `browser`.
@@ -236,15 +257,31 @@ class Extension {
   /// `limited` (429), `challenged` (a browser check), `unavailable` (5xx), `timeouts`,
   /// `unreachable`, and `elsewhere` (redirected off its hosts). Counted, never notified.
   final netTrouble = <String, int>{};
+
+  /// What this extension waited on lately, for a call that failed or took long.
+  final steps = Steps();
+
+  /// The running engine's open steps, by its own ids.
+  final _workerSteps = <int, int>{};
   Map<String, String> _agents;
   final _checks = <String, Future<BrowserCheckPass>>{};
 
-  /// Check pages open right now. Calls don't time out while the user is on one.
+  /// Check pages a person is on right now: no call's time runs meanwhile. A script's requests
+  /// don't say which call made them, so this holds for all of them.
   int _userWaits = 0;
 
-  /// Requests held back by a rate limit or Retry-After. That wait doesn't count against
-  /// [callTimeout] either.
-  int _slotWaits = 0;
+  /// Checks being passed out of sight, and requests held back by a rate limit or Retry-After:
+  /// they don't count against [callTimeout], only against [callCeiling].
+  int _checkWaits = 0, _slotWaits = 0;
+
+  Future<T> _onScreen<T>(Future<T> Function() wait) async {
+    _userWaits++;
+    try {
+      return await wait();
+    } finally {
+      _userWaits--;
+    }
+  }
   final ExtensionStorage storage;
   Map<String, Object?> _settings;
   Map<String, String> _secrets;
@@ -291,7 +328,14 @@ class Extension {
             _workerPort = worker;
           case ['slot', final int id, final String url, final SendPort worker]:
             _slotWaits++;
-            siteLimits.slot(Uri.parse(url), owner: worker).then((_) => worker.send([id, null]), onError: (Object _) => worker.send([id, 'dropped'])).whenComplete(() => _slotWaits--);
+            final u = Uri.parse(url), step = steps.begin('rate limit', u.host);
+            siteLimits.slot(u, owner: worker).then((_) {
+              steps.end(step);
+              worker.send([id, null]);
+            }, onError: (Object _) {
+              steps.end(step, 'dropped');
+              worker.send([id, 'dropped']);
+            }).whenComplete(() => _slotWaits--);
           case ['blocked', final String host, final int ms]:
             siteLimits.retryAfter(host, Duration(milliseconds: ms));
         }
@@ -304,10 +348,14 @@ class Extension {
   int _inFlight = 0;
   bool _disposed = false;
 
+  /// Give the script as [code] (with [files]), or as [load], which is called when the engine
+  /// first starts, so an extension nobody calls is never read. A [load] that throws fails that
+  /// call and is tried again on the next.
   Extension({
-    required this.code,
+    String? code,
+    Map<String, Uint8List> files = const {},
+    Future<ExtensionCode> Function()? load,
     required this.manifest,
-    this.files = const {},
     required this.cache,
     Map<String, Object?> settings = const {},
     Map<String, String> secrets = const {},
@@ -316,6 +364,7 @@ class Extension {
     this.net = const NetConfig(),
     this.limits = const JsLimits(),
     this.callTimeout = const Duration(seconds: 60),
+    this.callCeiling = const Duration(minutes: 10),
     this.idleTimeout = const Duration(minutes: 2),
     IdleEngines? idleEngines,
     this.onLog,
@@ -324,7 +373,10 @@ class Extension {
     this.onBrowserRun,
     this.onAgents,
     Map<String, String> agents = const {},
-  })  : idleEngines = idleEngines ?? IdleEngines.shared,
+  })  : assert((code == null) != (load == null), 'code or load, not both'),
+        _code = code == null ? null : (code: code, files: files),
+        _load = load ?? (() => throw StateError('no code')),
+        idleEngines = idleEngines ?? IdleEngines.shared,
         _agents = {...agents},
         _settings = settings,
         _secrets = secrets,
@@ -462,27 +514,33 @@ class Extension {
     }
   }
 
-  /// Time on a browser check page or waiting for a rate limit doesn't count against
-  /// [callTimeout]. A call that timed out or was cancelled is given up at once.
+  /// Gives up a call past [callTimeout] or [callCeiling]. A call that timed out or was
+  /// cancelled is given up at once.
   Future<Object?> _timed(Future<Object?> call, String path, Future<void>? cancel) {
     final c = Completer<Object?>();
     final running = _Running();
     _running.add(running);
-    void giveUp(JsException e) {
+    void giveUp(Exception e) {
       if (c.isCompleted) return;
       running.abandoned = true;
       c.completeError(e);
       _stopAbandoned();
     }
 
-    var used = Duration.zero;
+    var used = Duration.zero, all = Duration.zero;
     const tick = Duration(milliseconds: 250);
-    final timer = Timer.periodic(tick, (t) {
-      if (_userWaits > 0 || _slotWaits > 0) return;
-      used += tick;
-      if (used >= callTimeout) {
-        t.cancel();
-        giveUp(JsException(JsStatus.timeout, '$path took longer than ${callTimeout.inSeconds} s'));
+    late final AwakeTimer timer;
+    timer = Awake.periodic(tick, () {
+      if (_userWaits > 0) return;
+      all += tick;
+      if (_checkWaits == 0 && _slotWaits == 0) used += tick;
+      final limit = used >= callTimeout ? callTimeout : (all >= callCeiling ? callCeiling : null);
+      if (limit != null) {
+        timer.cancel();
+        final w = steps.longestOpen;
+        final waiting = w == null ? '' : ', waiting on ${w.what} for ${_time(_seconds(steps.now - w.start))}';
+        giveUp(ExtensionException(ExtensionException.timeout, 'The extension took too long$waiting',
+            details: '$path took longer than ${_time(limit)}$waiting'));
       }
     });
     cancel?.then((_) => giveUp(JsException(JsStatus.stopped, '$path was stopped')));
@@ -554,6 +612,7 @@ class Extension {
     // Its waiting requests went with it.
     if (_workerPort case final p?) siteLimits.drop(p);
     _workerPort = null;
+    _dropWorkerSteps();
     await w?.dispose();
   }
 
@@ -571,6 +630,19 @@ class Extension {
     final starting = _starting;
     if (starting != null) return starting;
     final gen = ++_gen;
+    return _starting = (_code != null ? Future.value(_code!) : _load().then((c) => _code = c)).then((c) => _spawnWith(c, gen)).then((w) {
+      _worker = w;
+      _starting = null;
+      return w;
+    }, onError: (Object e) {
+      _starting = null;
+      throw e;
+    });
+  }
+
+  Future<JsWorker> _spawnWith(ExtensionCode c, int gen) {
+    if (_disposed) throw StateError('Extension disposed');
+    _dropWorkerSteps();
     final creds = _credentials();
     final shown = {
       ...settings,
@@ -579,12 +651,14 @@ class Extension {
     final setup = NetSetup(net.copyWith(rateLimits: siteLimits.limits), _jar.toJson(), creds,
         agents: _agents,
         reach: reach,
-        files: files,
+        files: c.files,
         slots: _slots(),
         blocked: {for (final e in siteLimits.blocked.entries) e.key: e.value.millisecondsSinceEpoch});
-    return _starting = _spawn(code, manifest, shown, setup, limits, _host, onLog, onLocal: (m) {
+    return _spawn(c.code, manifest, shown, setup, limits, _host, onLog, onLocal: (m) {
       if (gen != _gen || m is! List) return;
       switch (m.firstOrNull) {
+        case 'step':
+          _workerStep(m);
         case 'cookies':
           _jar = CookieJar.fromJson(m[1]);
           onCookies?.call(_jar.toJson());
@@ -595,14 +669,25 @@ class Extension {
           final kind = '${m[1]}';
           netTrouble[kind] = (netTrouble[kind] ?? 0) + 1;
       }
-    }).then((w) {
-      _worker = w;
-      _starting = null;
-      return w;
-    }, onError: (Object e) {
-      _starting = null;
-      throw e;
     });
+  }
+
+  void _workerStep(List<Object?> m) {
+    switch (m) {
+      case ['step', 'begin', final int id, final String kind, final String host, final int ms]:
+        _workerSteps[id] = steps.begin(kind, host, ago: Duration(milliseconds: ms));
+      case ['step', 'end', final int id, final String? outcome]:
+        if (_workerSteps.remove(id) case final s?) steps.end(s, outcome);
+      case ['step', 'done', final String kind, final String host, final int ms, final String outcome]:
+        steps.done(kind, host, Duration(milliseconds: ms), outcome);
+    }
+  }
+
+  void _dropWorkerSteps() {
+    for (final s in _workerSteps.values) {
+      steps.end(s, 'the engine stopped');
+    }
+    _workerSteps.clear();
   }
 
   Credentials _credentials() => Credentials(
@@ -636,7 +721,8 @@ class Extension {
         await storage.write(id, values);
         return null;
       case 'browserRun':
-        return _browserRun((args.elementAtOrNull(0) as Map?) ?? const {});
+        final o = (args.elementAtOrNull(0) as Map?) ?? const {};
+        return steps.run('browser page', Uri.tryParse('${o['url']}')?.host ?? '', () => _browserRun(o));
       case 'browserCheck':
         final names = [for (final n in (args.elementAtOrNull(1) as List?) ?? const []) '$n'];
         final url = names.isEmpty ? Uri.parse('${args[0]}') : _browserUrl(args[0]);
@@ -648,15 +734,15 @@ class Extension {
         // Several requests can hit the check at once; one browser for all of them.
         final pass = await (_checks[url.host] ??= () async {
           final BrowserCheckPass? p;
-          _userWaits++;
+          _checkWaits++;
           try {
-            p = await solve(url, names);
+            p = await steps.run('browser check', url.host, () => solve(url, names, _onScreen));
           } on JsHostError {
             rethrow;
           } catch (e) {
             throw JsHostError('browserCheck', e is StateError ? e.message : '$e');
           } finally {
-            _userWaits--;
+            _checkWaits--;
           }
           if (p == null) throw JsHostError('browserCheck', '${url.host} asks to check the browser first$who, and the check was not passed');
           return p;

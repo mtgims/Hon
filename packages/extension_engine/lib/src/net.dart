@@ -10,6 +10,7 @@ import 'package:hon_html/hon_html.dart';
 import 'package:qjs/qjs.dart';
 
 import 'credentials.dart';
+import 'steps.dart';
 import 'transport.dart';
 import 'crypto.dart';
 
@@ -222,6 +223,7 @@ class NetHost extends JsLocalHost {
   final _answers = ReceivePort();
   final _asked = <int, Completer<void>>{};
   int _nextAsk = 0;
+  int _nextStep = 0;
 
   /// Retry-After the sites sent, by host: requests there ask before they go.
   final _blocked = <String, DateTime>{};
@@ -457,7 +459,7 @@ class NetHost extends JsLocalHost {
         }
         continue;
       }
-      final bytes = await _readBody(res, timeout);
+      final bytes = await _readBody(res, uri, timeout);
       final secrets = _secretValues();
       final (text, wasUtf8) = _decode(bytes, res.contentType);
       final masked = creds.mask(text, secrets);
@@ -493,6 +495,10 @@ class NetHost extends JsLocalHost {
   /// What a site did to this network, for whoever judges a failure (the checkup): only the
   /// unusual answers cross to the main isolate, so a healthy run sends nothing.
   void _trouble(String kind) => post(['net', kind]);
+
+  /// A step for the extension's [Steps], told to the app's isolate only once it took a while or
+  /// failed, so here too a healthy run sends nothing.
+  _Step _step(String kind, String host) => _Step(post, _nextStep++, kind, host);
 
   void _checkReach(Uri uri) {
     if (Credentials.listed(_reach, uri.host)) return;
@@ -559,7 +565,15 @@ class NetHost extends JsLocalHost {
       }
     }
     try {
-      final res = await _client.send(method, uri, sent, body, timeout);
+      final step = _step('request', uri.host);
+      final TransportResponse res;
+      try {
+        res = await _client.send(method, uri, sent, body, timeout);
+      } catch (e) {
+        step.end(e is TransportException ? e.message : Steps.firstLine(e));
+        rethrow;
+      }
+      step.end(res.status >= 400 ? '${res.status}' : null);
       if (useJar) _changed(_jar.save(uri, res.headers['set-cookie'] ?? const []));
       return res;
     } on TransportException catch (e) {
@@ -568,10 +582,15 @@ class NetHost extends JsLocalHost {
     }
   }
 
-  Future<Uint8List> _readBody(TransportResponse res, Duration timeout) async {
+  Future<Uint8List> _readBody(TransportResponse res, Uri uri, Duration timeout) async {
+    final step = _step('body', uri.host);
     try {
-      return await res.readAll(config.maxBody, stall: timeout);
-    } on TransportException catch (e) {
+      final bytes = await res.readAll(config.maxBody, stall: timeout);
+      step.end();
+      return bytes;
+    } catch (e) {
+      step.end(e is TransportException ? e.message : Steps.firstLine(e));
+      if (e is! TransportException) rethrow;
       if (e.code != 'tooLarge') _trouble(e.code == 'timeout' ? 'timeouts' : 'unreachable');
       throw JsHostError(e.code, e.message);
     }
@@ -626,7 +645,9 @@ class NetHost extends JsLocalHost {
   Future<T> _limited<T>(Uri uri, Future<T> Function() f) {
     final h = uri.host.toLowerCase();
     final site = config.rateLimits.where((l) => l.path == null && l.covers(h)).firstOrNull;
+    final queued = _step('connection', h);
     return _hosts.putIfAbsent(site?.host ?? h, () => _HostQueue(config.perHost)).run(() async {
+      queued.end();
       if (_mayWait(uri)) await _ask(uri);
       return f();
     });
@@ -717,6 +738,34 @@ class NetHost extends JsLocalHost {
     _strings.insert(0, (html: html, doc: doc));
     if (_strings.length > 2) _strings.removeLast().doc?.dispose();
     return doc ?? (throw PageTooComplex());
+  }
+}
+
+class _Step {
+  _Step(this._post, this._id, this._kind, this._host) {
+    _timer = Timer(stepWorth, () {
+      _told = true;
+      _post(['step', 'begin', _id, _kind, _host, _took.elapsedMilliseconds]);
+    });
+  }
+
+  /// [Steps.worth]'s default: shorter steps that end well are never sent.
+  static const stepWorth = Duration(seconds: 1);
+
+  final void Function(Object?) _post;
+  final int _id;
+  final String _kind, _host;
+  final _took = Stopwatch()..start();
+  late final Timer _timer;
+  var _told = false;
+
+  void end([String? outcome]) {
+    _timer.cancel();
+    if (_told) {
+      _post(['step', 'end', _id, outcome]);
+    } else if (outcome != null) {
+      _post(['step', 'done', _kind, _host, _took.elapsedMilliseconds, outcome]);
+    }
   }
 }
 

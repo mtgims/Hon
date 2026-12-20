@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:ui' show AppExitResponse, FramePhase, PointerDeviceKind;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -33,12 +34,21 @@ import 'ui/navigation.dart';
 
 final _navigator = GlobalKey<NavigatorState>();
 
+/// The desktop's interface font, which the Linux runner passes as `--hon-ui-font=<family>`;
+/// Settings › Appearance › Font replaces it.
+String? desktopFont;
+
 /// hon:// links Hon was started with (Linux and Windows pass them as arguments).
 var _launchLinks = const <String>[];
 
 Future<void> main(List<String> args) async {
   _launchLinks = linksIn(args);
+  desktopFont = desktopFontIn(args);
   HonBinding.ensureInitialized();
+  // Startup in the log, from Hon's first line to its first frame: --dart-define=HON_STARTUP=true
+  const startup = bool.fromEnvironment('HON_STARTUP');
+  final since = Stopwatch()..start();
+  void step(String what) => startup ? debugPrint('HONSTART ${since.elapsedMilliseconds} ms $what') : null;
   // Frame times in the log, for measuring on a phone: --dart-define=HON_FRAMES=true
   if (const bool.fromEnvironment('HON_FRAMES')) {
     SchedulerBinding.instance.addTimingsCallback((l) {
@@ -48,6 +58,7 @@ Future<void> main(List<String> args) async {
     });
   }
   app = await App.create(platformTransport: platformTransport, folders: systemFolders);
+  step('loaded settings, history, library and extensions');
   if (Telemetry.on) {
     Telemetry.section = () => nav.current;
     await Telemetry.start((await adbFolder(app.settings.file!.parent))!);
@@ -58,6 +69,10 @@ Future<void> main(List<String> args) async {
   // Checks open on top of wherever the user is.
   app.useWeb(DeviceWebPages(() => _navigator.currentContext));
   runApp(const ReaderApp());
+  if (startup) {
+    unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => step('first frame')));
+    if (app.bringingIn.value) unawaited(app.broughtIn.then((_) => step('library and history brought in')));
+  }
   // Android's scheduled check waits for this: before it, the library isn't read yet.
   unawaited(app.start().then((_) => AndroidBackground.ready()));
 }
@@ -129,7 +144,12 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
         surfaceContainer: const Color(0xFF111113),
         surfaceContainerHigh: const Color(0xFF191A1C));
   }
-  final font = s.s('theme.font').trim();
+  final chosen = s.s('theme.font').trim();
+  // On Linux Flutter's text styles ask for Roboto and four more families in turn, and fontconfig
+  // searches every installed font for each one missing, before the first frame. Ask for one
+  // family that exists instead; characters it lacks still fall back one by one.
+  final linux = defaultTargetPlatform == TargetPlatform.linux;
+  final font = chosen.isNotEmpty ? chosen : linux ? desktopFont ?? '' : '';
   final compact = s.b('theme.density');
   final r = BorderRadius.circular(Radii.sm);
   final shape = RoundedRectangleBorder(borderRadius: r);
@@ -147,6 +167,7 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
   return ThemeData(
     colorScheme: c,
     fontFamily: font.isEmpty ? null : font,
+    fontFamilyFallback: linux && font.isNotEmpty ? const [] : null,
     // Inputs and dropdowns use these; 16 px looks oversized on desktop. Tablets and iOS get
     // Apple's sizes (17 pt body), read at arm's length.
     textTheme: large
@@ -291,7 +312,7 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
         : null,
     scrollbarTheme: desktop
         ? ScrollbarThemeData(
-            thumbVisibility: const WidgetStatePropertyAll(true),
+            thumbVisibility: WidgetStatePropertyAll(s.s('theme.scrollbars') == 'always'),
             thickness: const WidgetStatePropertyAll(9),
             radius: const Radius.circular(Radii.xs),
             thumbColor: WidgetStateProperty.resolveWith((st) => c.onSurface.withValues(
@@ -299,6 +320,12 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
           )
         : null,
   );
+}
+
+class _NoScrollbars extends MaterialScrollBehavior {
+  const _NoScrollbars();
+  @override
+  Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) => child;
 }
 
 class _NoTransition extends PageTransitionsBuilder {
@@ -402,18 +429,21 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
             supportedLocales: const [Locale('en'), Locale('es'), Locale('es', '419'), Locale('es', 'ES')],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
             debugShowCheckedModeBanner: false,
+            scrollBehavior: app.settings.s('theme.scrollbars') == 'off' ? const _NoScrollbars() : null,
             themeMode: ThemeMode.values.byName(app.settings.s('theme.mode')),
             theme: buildTheme(Brightness.light, desktop: d, large: large, ios: ios),
             darkTheme: buildTheme(Brightness.dark, desktop: d, large: large, ios: ios),
             themeAnimationDuration: app.settings.b('theme.animations') ? kThemeAnimationDuration : Duration.zero,
-            builder: (c, child) => MediaQuery(
-              data: MediaQuery.of(c).copyWith(
-                  textScaler: TextScaler.linear(MediaQuery.textScalerOf(c).scale(1) * app.settings.d('theme.textScale'))),
-              child: UiScale(app.settings.d('theme.uiScale'), child: Actions(actions: _tapOutside, child: child!)),
+            builder: (c, child) => _SystemBars(
+              child: MediaQuery(
+                data: MediaQuery.of(c).copyWith(
+                    textScaler: TextScaler.linear(MediaQuery.textScalerOf(c).scale(1) * app.settings.d('theme.textScale'))),
+                child: UiScale(app.settings.d('theme.uiScale'), child: Actions(actions: _tapOutside, child: child!)),
+              ),
             ),
             navigatorKey: _navigator,
             navigatorObservers: [nav.popups, if (Telemetry.on) TelemetryHooks.pagesFor('root')],
-            home: const _SystemBars(child: Shell()),
+            home: const Shell(),
           );
         },
       );
@@ -477,7 +507,9 @@ final _tapOutside = <Type, Action<Intent>>{
   }),
 };
 
-/// Draws behind transparent system bars, icons matching the theme.
+/// Transparent system bars, icons matching the theme, under every page: MaterialApp asks for a
+/// black navigation bar each time it builds, and the style found at the screen's bottom after a
+/// frame wins. Android 14 and older draw behind the bars from MainActivity.onCreate.
 class _SystemBars extends StatelessWidget {
   final Widget child;
   const _SystemBars({required this.child});
@@ -489,6 +521,7 @@ class _SystemBars extends StatelessWidget {
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: icons,
         systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
         systemNavigationBarIconBrightness: icons,
         systemNavigationBarContrastEnforced: false,
       ),

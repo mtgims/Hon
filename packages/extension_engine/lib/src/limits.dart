@@ -35,6 +35,10 @@ class SiteLimits {
   Timer? _timer;
   DateTime? _waitUntil;
 
+  /// Told each start as it's counted, which is when the request is let go. Tests read the
+  /// spacing here: the worker it goes back to sends it a message hop later.
+  void Function(Uri u, DateTime at)? onStart;
+
   /// Until when the last request waiting may start; null when none waits.
   DateTime? get waitingUntil => _waitUntil;
 
@@ -56,7 +60,7 @@ class SiteLimits {
     ];
     final host = u.host.toLowerCase();
     if (windows.isEmpty && !_blocked.containsKey(host)) return Future.value();
-    final w = _Waiter(windows, host, wanted, owner);
+    final w = _Waiter(u, windows, host, wanted, owner);
     _queue[(later ? 1 : 0, _seq++)] = w;
     _pump();
     return w.done.future;
@@ -106,6 +110,7 @@ class SiteLimits {
           _windows[i]!.take(now);
         }
         _queue.remove(key);
+        onStart?.call(w.uri, now);
         w.done.complete();
         continue;
       }
@@ -138,12 +143,13 @@ class SiteLimits {
 }
 
 class _Waiter {
+  final Uri uri;
   final List<int> windows;
   final String host;
   final bool Function()? wanted;
   final Object? owner;
   final done = Completer<void>();
-  _Waiter(this.windows, this.host, this.wanted, this.owner);
+  _Waiter(this.uri, this.windows, this.host, this.wanted, this.owner);
 }
 
 /// At most [RateLimit.requests] starts per [RateLimit.per].

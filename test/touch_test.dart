@@ -247,7 +247,7 @@ void main() {
     final scrolled = offset();
     expect(scrolled, greaterThan(0));
     // Back from a page keeps the list's place.
-    await t.tap(find.byIcon(Icons.chevron_right).hitTestable().first);
+    await t.tap(find.descendant(of: find.byType(SettingsTile), matching: find.byType(ListTile)).hitTestable().first);
     await t.pumpAndSettle();
     expect(nav.settingsCategory.value, isNotNull);
     await t.binding.handlePopRoute();
@@ -902,10 +902,10 @@ void main() {
     await drag.moveTo(t.getTopRight(s) + const Offset(-4, 20));
     await t.pump();
     expect(t.widget<Slider>(s).value, 5);
-    expect(app.history.entries.values.single.page, 1); // not yet
+    expect((await app.history.everything()).values.single.page, 1); // not yet
     await drag.up();
     await settle(t);
-    expect(app.history.entries.values.single.page, 5);
+    expect((await app.history.everything()).values.single.page, 5);
 
     app.settings.set('reader.orientation', 'landscape');
     await t.pump();
@@ -929,11 +929,11 @@ void main() {
     expect(find.text('Gallery 1'), findsNothing);
     expect(find.text('Gallery 0'), findsOneWidget);
     expect(find.text('Gallery 2'), findsOneWidget);
-    expect(app.history.entries[g(1).key]!.hidden, isTrue, reason: 'off the list, progress kept');
+    expect((await app.history.everything())[g(1).key]!.hidden, isTrue, reason: 'off the list, progress kept');
     await t.tap(find.text('Undo'));
     await t.pumpAndSettle();
     expect(find.text('Gallery 1'), findsOneWidget);
-    expect(app.history.entries[g(1).key]?.page, 1);
+    expect((await app.history.everything())[g(1).key]?.page, 1);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -960,11 +960,36 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('Long series'), findsNothing);
     expect(app.history.finished(series.chapterOf(series.chapters[2])), isTrue, reason: 'chapter 3 still read');
-    expect(app.history.entries[series.chapterOf(series.chapters[1]).key]!.page, 4);
+    expect((await app.history.everything())[series.chapterOf(series.chapters[1]).key]!.page, 4);
 
     app.history.record(series.chapterOf(series.chapters[2]), 2); // reading it again lists it again
     await t.pumpAndSettle();
     expect(find.textContaining('Chapter 3 · p. 3/20 · '), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('history: a long list is read a page at a time as it scrolls, and search finds past the first page', (t) async {
+    await start(t);
+    for (var i = 0; i < 120; i++) {
+      app.history.record(g(i), 0);
+    }
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: const HistoryScreen())));
+    await t.pumpAndSettle();
+    int listed() => (t.widget<ListView>(find.byType(ListView)).childrenDelegate as SliverChildBuilderDelegate).childCount!;
+    expect(find.text('Gallery 119'), findsOneWidget, reason: 'newest first');
+    expect(listed(), 1 + 50 + 1, reason: 'a heading, the first 50, and the end that reads more');
+    for (var i = 0; i < 40 && find.text('Gallery 0').evaluate().isEmpty; i++) {
+      await t.drag(find.byType(ListView), const Offset(0, -2000));
+      await t.pumpAndSettle();
+    }
+    expect(find.text('Gallery 0'), findsOneWidget, reason: 'the oldest comes in at the end');
+    expect(listed(), 1 + 120);
+
+    await t.tap(find.byTooltip('Search history'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'gallery 3');
+    await t.pumpAndSettle();
+    expect(find.text('Gallery 3'), findsOneWidget, reason: 'older than the first page, found anyway');
     await t.pumpWidget(const SizedBox());
   });
 
@@ -973,8 +998,8 @@ void main() {
     for (var i = 0; i < 3; i++) {
       app.history.record(g(i), i);
     }
-    app.history.entries[g(0).key]!.at = DateTime.now().subtract(const Duration(days: 1));
-    app.history.entries[g(1).key]!.at = DateTime(2020, 3, 4, 10, 30);
+    (await app.history.everything())[g(0).key]!.at = DateTime.now().subtract(const Duration(days: 1));
+    (await app.history.everything())[g(1).key]!.at = DateTime(2020, 3, 4, 10, 30);
     await t.pumpWidget(MaterialApp(home: Scaffold(body: const HistoryScreen())));
     await t.pumpAndSettle();
     expect(find.text('Today'), findsOneWidget);
@@ -1645,13 +1670,13 @@ void main() {
       await t.tap(find.byTooltip('Mark as read'));
       await settle(t);
       expect(find.textContaining('selected'), findsNothing);
-      expect(app.history.entries.values.map((e) => e.marked), [true, true]);
-      expect(app.history.sorted, isEmpty, reason: 'History lists readings, not marks');
+      expect((await app.history.everything()).values.map((e) => e.marked), [true, true]);
+      expect(app.history.latest, isEmpty, reason: 'History lists readings, not marks');
       expect(readLabel('Continue: Chapter 3'), findsOneWidget, reason: 'the first chapter not read');
 
       // A chapter being read is picked up again, even before marked ones.
       app.history.record(s.chapterOf(s.chapters[2]), 1);
-      app.history.markUnread([s.chapterOf(s.chapters[1]).key]);
+      app.history.markUnread([s.chapterOf(s.chapters[1])]);
       await settle(t);
       expect(readLabel('Continue: Chapter 3'), findsOneWidget);
       expect(find.text('2026-03-01  ·  Page 2 of 4'), findsOneWidget);
@@ -1661,7 +1686,7 @@ void main() {
       await t.tap(find.byTooltip('Mark as read'));
       await settle(t);
       app.settings.set('detail.chapterLongPress', 'menu');
-      expect(app.history.entries[s.chapterOf(s.chapters[2]).key]!.page, 3, reason: 'a reading moves to its end');
+      expect((await app.history.everything())[s.chapterOf(s.chapters[2]).key]!.page, 3, reason: 'a reading moves to its end');
       expect(readLabel('Continue: The middle one'), findsOneWidget, reason: 'unread again, so next after the last reading');
 
       // The menu (long-press, or right-click on a computer) marks everything before a chapter.
@@ -1671,7 +1696,7 @@ void main() {
       await settle(t);
       await t.tap(find.text('Mark earlier ones as read'));
       await settle(t);
-      expect(app.history.entries.keys.toSet(), {for (final c in s.chapters.take(2)) s.chapterOf(c).key});
+      expect((await app.history.everything()).keys.toSet(), {for (final c in s.chapters.take(2)) s.chapterOf(c).key});
 
       // Select all from the list's header.
       await t.tap(find.text('Select all'));
@@ -1679,14 +1704,14 @@ void main() {
       expect(find.text('3 selected'), findsOneWidget);
       await t.tap(find.byTooltip('Mark as unread'));
       await settle(t);
-      expect(app.history.entries, isEmpty);
+      expect((await app.history.everything()), isEmpty);
 
       app.settings.set('priv.history', false);
       await t.longPress(find.text('Chapter 1'));
       await settle(t);
       await t.tap(find.text('Mark as read'));
       await settle(t);
-      expect(app.history.entries, isEmpty);
+      expect((await app.history.everything()), isEmpty);
       expect(find.textContaining('History is off'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     });
@@ -1736,7 +1761,7 @@ void main() {
       expect(heard, 1, reason: 'a new entry changes the order, so it is heard at once');
       app.history.record(g, 1, quiet: true);
       app.history.record(g, 2, quiet: true);
-      expect((heard, app.history.entries[g.key]!.page), (1, 2));
+      expect((heard, (await app.history.everything())[g.key]!.page), (1, 2));
       app.history.settle();
       app.history.settle();
       expect(heard, 2);

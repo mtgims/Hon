@@ -1,11 +1,13 @@
 export 'package:qjs/qjs.dart' show JsLimits;
 
-export 'src/extension.dart' show BrowserCheckPass, BrowserRun, Extension, ExtensionCache, ExtensionException, IdleEngines, SelfTestResult;
+export 'src/extension.dart' show BrowserCheckPass, BrowserRun, Extension, ExtensionCache, ExtensionCode, ExtensionException, IdleEngines, OnScreen, SelfTestResult;
 export 'src/package.dart' show ExtensionPackage;
 export 'src/limits.dart' show SiteLimits, SlotDropped;
 export 'src/net.dart' show CookieJar, NetConfig, RateLimit, RoutedTransport, StoredCookie, netTransport, retryAfter;
 export 'src/transport.dart' show DartTransport, Transport, TransportException, TransportResponse, sendFollowing;
 export 'src/shared_transport.dart' show SharedTransport;
+export 'src/awake.dart' show Awake, AwakeTimer;
+export 'src/steps.dart' show Step, Steps;
 export 'src/storage.dart' show ExtensionStorage, FileStorage, MemoryStorage;
 export 'src/repo.dart' show DownloadedExtension, DownloadedTheme, Repo, RepoClient, RepoEntry, RepoException, RepoTheme, compareVersions, isSemVer, keyFingerprint;
 export 'src/dev.dart' show devUri, isLocalHost, watchExtension;

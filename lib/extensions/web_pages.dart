@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
-import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass, BrowserRun;
+import 'package:extension_engine/extension_engine.dart' show Awake, AwakeTimer, BrowserCheckPass, BrowserRun, OnScreen;
 import 'package:flutter/foundation.dart';
 
 import '../core/l10n.dart';
+import '../core/telemetry.dart';
 
 typedef PageCookie = ({String name, String value, String domain, String path});
 
@@ -106,11 +108,20 @@ class BrowserChecks {
   final List<Duration> tries;
   final Duration retryPause;
   final Duration checkEvery, runEvery;
+
+  /// The most one call to the web engine may take (opening a page, reading it): one that stops
+  /// answering would otherwise hold up the extension's call, and its whole search, for good.
+  final Duration answerWithin;
   BrowserChecks(this.pages,
       {this.tries = const [Duration(seconds: 30), Duration(seconds: 20)],
       this.retryPause = const Duration(seconds: 3),
       this.checkEvery = const Duration(milliseconds: 500),
-      this.runEvery = const Duration(milliseconds: 250)});
+      this.runEvery = const Duration(milliseconds: 250),
+      this.answerWithin = const Duration(seconds: 15)});
+
+  HiddenPage _hidden({bool check = false, String cookie = ''}) => _Answering(pages.hidden(check: check, cookie: cookie), answerWithin);
+
+  Future<void> _look() => _within('look', pages.look(), answerWithin, () {});
 
   /// Tries the check in a page the user doesn't see, like Mihon: most checks only want a real
   /// browser to run their script. Done once a check cookie is newly set, or, with [cookies]
@@ -119,15 +130,16 @@ class BrowserChecks {
   Future<BrowserCheckPass?> hidden(Uri url,
       {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) async {
     final needed = cookies.isEmpty ? checkCookies : cookies;
-    final page = pages.hidden(check: true);
+    final page = _hidden(check: true);
     // Android and Apple pages share the app's cookies, so an old one isn't a pass.
     final before = {for (final c in await page.cookies(url)) c.name: c.value};
     await page.open(url, null);
+    AwakeTimer? until;
     try {
       var looks = 0;
       var sawCheck = false;
-      final until = DateTime.now().add(timeout);
-      while (DateTime.now().isBefore(until)) {
+      until = Awake.timer(timeout);
+      while (until.isActive) {
         await Future<void>.delayed(checkEvery);
         final now = await page.cookies(url);
         final state = readPageState(await page.eval(pageStateJs));
@@ -145,14 +157,17 @@ class BrowserChecks {
       }
       return null;
     } finally {
+      until?.cancel();
       await page.close();
     }
   }
 
   /// Out of sight first, then on screen if it wants a person and [openWhenNeeded]. Otherwise it
-  /// fails and the user can open it from the error, which asks with [show].
-  Future<BrowserCheckPass?> pass(String name, Uri url, List<String> cookies, {required bool show, required bool openWhenNeeded}) async {
-    await pages.look();
+  /// fails and the user can open it from the error, which asks with [show]. The time on screen
+  /// goes through [onScreen].
+  Future<BrowserCheckPass?> pass(String name, Uri url, List<String> cookies,
+      {required bool show, required bool openWhenNeeded, OnScreen? onScreen}) async {
+    await _look();
     if (pages.missing case final missing?) {
       throw StateError('${tr("{host} asks to check the browser first, and Hon can't show it here", {'host': url.host})}: $missing. '
           '${tr("Or open the site in your browser and paste its cookies on the extension's page")}');
@@ -171,22 +186,23 @@ class BrowserChecks {
       }
       if (!openWhenNeeded) throw StateError(tr('{host} wants a person to pass its browser check. Open it to answer it', {'host': url.host}));
     }
-    return pages.showCheck(name: name, url: url, cookies: cookies);
+    Future<BrowserCheckPass?> shown() => pages.showCheck(name: name, url: url, cookies: cookies);
+    return onScreen == null ? shown() : onScreen(shown);
   }
 
   /// `host.browser.run`: opens the page out of sight and evaluates the expression until it gives
   /// a value, returned as JSON text. Desktop pages have their own profile and start with [cookie]
   /// (a `Cookie` header); elsewhere they share the app's cookies.
   Future<String?> run(BrowserRun run, [String cookie = '']) async {
-    await pages.look();
+    await _look();
     if (pages.missing case final missing?) throw StateError('${tr('{host} needs a web page to run in', {'host': run.url.host})}: $missing');
     final js = '(function(){try{var v=(${run.expression});'
         'return v===undefined||v===null?null:JSON.stringify(v);}catch(e){return null;}})()';
-    final page = pages.hidden(cookie: cookie);
+    final page = _hidden(cookie: cookie);
     await page.open(run.url, run.html);
+    final until = Awake.timer(run.timeout);
     try {
-      final until = DateTime.now().add(run.timeout);
-      while (DateTime.now().isBefore(until)) {
+      while (until.isActive) {
         await Future<void>.delayed(runEvery);
         final v = await page.eval(js);
         if (v == null) continue;
@@ -200,7 +216,55 @@ class BrowserChecks {
       }
       return null;
     } finally {
+      until.cancel();
       await page.close();
     }
   }
+}
+
+/// [page] with every call given at most [limit], so a page that stops answering fails the call
+/// instead of holding up whoever waits on it. One that opens too late is closed when it does.
+class _Answering implements HiddenPage {
+  _Answering(this.page, this.limit);
+  final HiddenPage page;
+  final Duration limit;
+  var _gone = false;
+
+  @override
+  Future<void> open(Uri url, String? html) {
+    final opening = page.open(url, html);
+    return _within('open', opening, limit, () {
+      _gone = true;
+      unawaited(opening.then((_) => page.close(), onError: (Object _) {}));
+    });
+  }
+
+  @override
+  Future<String?> eval(String js) => _within('eval', page.eval(js), limit);
+
+  @override
+  Future<void> close() async {
+    if (_gone) return;
+    _gone = true;
+    // Best effort: a page that never closes can't hold up the caller.
+    await _within('close', page.close(), limit).catchError((Object _) {}, test: (e) => e is TimeoutException);
+  }
+
+  @override
+  Future<List<PageCookie>> cookies(Uri url) => _within('cookies', page.cookies(url), limit);
+
+  @override
+  Future<String?> userAgent() => _within('userAgent', page.userAgent(), limit);
+}
+
+/// [call] names it in Hon Test's telemetry when it took a second or more, or never answered.
+Future<T> _within<T>(String call, Future<T> f, Duration limit, [void Function()? onLate]) {
+  final took = Stopwatch()..start();
+  return Awake.within(f, limit, onTimeout: () {
+    Telemetry.log('page', {'call': call, 'ms': took.elapsedMilliseconds, 'error': 'no answer', 'running': Telemetry.running()});
+    onLate?.call();
+    throw TimeoutException(tr('The web page stopped answering'), limit);
+  }).whenComplete(() {
+    if (took.elapsed >= const Duration(seconds: 1) && took.elapsed < limit) Telemetry.log('page', {'call': call, 'ms': took.elapsedMilliseconds, 'running': Telemetry.running()});
+  });
 }

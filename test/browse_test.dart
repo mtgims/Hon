@@ -10,6 +10,8 @@ import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/browse.dart';
+import 'package:hon/ui/widgets.dart' show Watch;
+import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/lists.dart';
 import 'package:hon/ui/search_screen.dart';
@@ -198,6 +200,22 @@ void main() {
     });
   }
 
+  testWidgets('hundreds of sources: Browse builds only the rows on screen, and scrolling reaches the last', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    for (var i = 0; i < 200; i++) {
+      final n = 'Site ${i.toString().padLeft(3, '0')}';
+      app.sources[n] = FeedSource(n, n);
+    }
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    nav.go('home');
+    await t.pumpAndSettle();
+    final rows = find.textContaining(RegExp(r'^Site \d+$'), skipOffstage: false);
+    expect(rows.evaluate().length, lessThan(30));
+    await t.scrollUntilVisible(find.text('Site 199'), 600, scrollable: find.byType(Scrollable).last);
+    expect(rows.evaluate().length, lessThan(30));
+  });
+
   testWidgets('all sources search a few at a time, as many as Settings says, and every one gets its turn', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     final held = <Completer<void>>[];
@@ -245,6 +263,64 @@ void main() {
     nav.currentState!.pop();
     await t.pumpAndSettle();
     expect(find.text('Held s0 result'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a covered search with Best versions builds nothing as answers come in, then each new card once', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final held = <Completer<void>>[];
+    app.sources
+      ..clear()
+      ..['s0'] = HeldSource('s0', held)
+      ..['s1'] = HeldSource('s1', held);
+    final nav = GlobalKey<NavigatorState>();
+    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'x')))));
+    await t.pump();
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ColoredBox(color: Colors.black))));
+    await t.pumpAndSettle();
+    final built = <String, int>{};
+    var underCover = 0;
+    debugOnRebuildDirtyWidget = (e, _) {
+      if (e.widget case GalleryCard(key: ValueKey(:final String value))) built[value] = (built[value] ?? 0) + 1;
+      if (e.widget is Watch) underCover++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    for (final c in [...held]) {
+      c.complete();
+      await t.pump();
+      await t.pump();
+    }
+    expect(underCover, 0, reason: 'nothing under the cover is built');
+    expect(built, isEmpty);
+    nav.currentState!.pop();
+    await t.pumpAndSettle();
+    expect(built, {for (final id in ['s0', 's1']) Gallery(source: id, id: 'g', title: '').key: 1});
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("one source's answer rebuilds its own row, not the rows of sources that answered before", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final held = <Completer<void>>[];
+    app.sources
+      ..clear()
+      ..['s0'] = HeldSource('s0', held)
+      ..['s1'] = HeldSource('s1', held);
+    app.settings.set('versions.show', false);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'x')))));
+    await t.pump();
+    held[0].complete();
+    await t.pump(const Duration(milliseconds: 200));
+    expect(find.text('Held s0 result'), findsOneWidget);
+    final first = Gallery(source: 's0', id: 'g', title: '').key;
+    var rebuilt = 0;
+    debugOnRebuildDirtyWidget = (e, _) {
+      if (e.widget case GalleryCard(key: ValueKey(:final value)) when value == first) rebuilt++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    held[1].complete();
+    await t.pump(const Duration(milliseconds: 200));
+    expect(find.text('Held s1 result'), findsOneWidget);
+    expect(rebuilt, 0, reason: "s0's card is left alone");
     await t.pumpWidget(const SizedBox());
   });
 

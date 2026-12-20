@@ -29,12 +29,16 @@ class SaveBanner extends StatelessWidget {
           if (rows.isNotEmpty)
             SafeArea(
               bottom: false,
-              // Several at once on a small screen scroll, so the page keeps most of it.
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height / 3),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(Gaps.min, Gaps.min, Gaps.min, 0),
-                  child: Column(children: rows),
+              // Several at once on a small screen scroll, so the page keeps most of it. The gap
+              // below stays outside, or a list cut short ends right on the page's controls.
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: Gaps.min),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height / 3),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(Gaps.min, Gaps.min, Gaps.min, 0),
+                    child: Column(spacing: Gaps.min, children: rows),
+                  ),
                 ),
               ),
             ),
@@ -44,18 +48,18 @@ class SaveBanner extends StatelessWidget {
     );
   }
 
-  Widget? _row(BuildContext context, String what, JsonFile f) {
+  Widget? _row(BuildContext context, String what, Saved f) {
     final (text, action) = switch (f) {
-      JsonFile(:final unreadable?) => (tr("Couldn't open {what}: {reason}. Hon leaves it as it is.", {'what': what, 'reason': unreadable}), null),
-      JsonFile(:final error?) => (
+      Saved(:final unreadable?) => (tr("Couldn't open {what}: {reason}. Hon leaves it as it is.", {'what': what, 'reason': unreadable}), null),
+      Saved(:final error?) => (
           tr("Couldn't save {what}: {reason}.", {'what': what, 'reason': error}),
           TextButton(onPressed: () => f.retry().catchError((Object _) {}), child: Text(tr('Retry'))),
         ),
-      JsonFile(recovered: (:final copyFrom?, keptAs: _)) => (
+      Saved(recovered: (:final copyFrom?, keptAs: _)) => (
           tr("Couldn't read {what}. Hon opened the copy saved {when} and kept the damaged file.", {'what': what, 'when': timeAgo(copyFrom)}),
           TextButton(onPressed: f.dismissRecovery, child: Text(tr('OK'))),
         ),
-      JsonFile(recovered: (copyFrom: null, keptAs: _)) => (
+      Saved(recovered: (copyFrom: null, keptAs: _)) => (
           tr("Couldn't read {what}. Hon started it empty and kept the damaged file.", {'what': what}),
           TextButton(onPressed: f.dismissRecovery, child: Text(tr('OK'))),
         ),
@@ -66,20 +70,17 @@ class SaveBanner extends StatelessWidget {
 
   Widget _card(BuildContext context, String text, Widget? action) {
     final p = Palette(context), theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: Gaps.min),
-      child: Material(
-        color: p.card,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(16, 10, action == null ? 16 : 8, 10),
-          child: Row(children: [
-            Icon(Icons.error_outline, color: StatusColors.bad(context), size: 20),
-            const SizedBox(width: 12),
-            Expanded(child: Text(text, style: theme.textTheme.bodyMedium)),
-            if (action != null) ...[const SizedBox(width: 8), action],
-          ]),
-        ),
+    return Material(
+      color: p.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16, 10, action == null ? 16 : 8, 10),
+        child: Row(children: [
+          Icon(Icons.error_outline, color: StatusColors.bad(context), size: 20),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: theme.textTheme.bodyMedium)),
+          if (action != null) ...[const SizedBox(width: 8), action],
+        ]),
       ),
     );
   }

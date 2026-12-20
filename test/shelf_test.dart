@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -9,7 +10,8 @@ import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
-import 'package:hon/core/store.dart';
+import 'package:hon/core/db.dart';
+import 'package:hon/core/hon_db.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
 import 'package:path/path.dart' as p;
@@ -135,6 +137,19 @@ void main() {
   setUp(() async => dir = await Directory.systemTemp.createTemp('shelf'));
   tearDown(() async => dir.delete(recursive: true));
 
+  // hon.db in the test's folder, opened again as on a restart.
+  Future<Shelf> opened({String? json}) async {
+    final db = await Db.open(p.join(dir.path, 'hon.db'), honSchema);
+    addTearDown(db.close);
+    return Shelf(db: db, json: json);
+  }
+
+  Future<Shelf> restarted() async {
+    final s = await opened();
+    await s.load();
+    return s;
+  }
+
   test('starts empty', () {
     final s = Shelf();
     expect(s.entries, isEmpty);
@@ -142,33 +157,138 @@ void main() {
   });
 
   test('keeps titles and categories across a restart', () async {
-    final path = p.join(dir.path, 'library.json');
-    final s = Shelf(JsonFile(path));
+    final s = await opened();
+    await s.load();
     final c = s.addCategory(' Reading ');
     s.add(series('1', chapters: ['a', 'b']), categories: [c.id]);
     s.add(single('2'));
     c.sort = 'title';
     s.categoryChanged(c);
-    await s.file!.flush();
+    await s.db.flush();
 
-    final t = Shelf(JsonFile(path));
-    await t.load();
+    final t = await restarted();
     expect(t.categories.single.name, 'Reading');
     expect(t.categories.single.sort, 'title');
     expect(t.entries.keys, ['site:1', 'site:2']);
     expect(t['site:1']!.categories, [c.id]);
-    expect(t['site:1']!.gallery.chapters.map((c) => c.id), ['a', 'b']);
+    expect(t['site:1']!.gallery.chapters, isEmpty, reason: 'chapter lists stay in hon.db');
+    expect((await t.chaptersOf('site:1')).map((c) => c.id), ['a', 'b']);
   });
 
-  test('an unreadable file is kept aside and, with no copy, the library starts empty and says so', () async {
+  test('a library.json that doesn\'t read is set aside when brought in, and its last good copy comes in', () async {
     final path = p.join(dir.path, 'library.json');
+    final good = Shelf()..add(single('1'));
+    File('$path.bak').writeAsStringSync(jsonEncode(await good.exportJson()));
     await File(path).writeAsString('{not json');
-    final s = Shelf(JsonFile(path));
+    final s = await opened(json: path);
     await s.load();
-    expect(s.entries, isEmpty);
-    final kept = s.file!.recovered!.keptAs;
-    expect(File(kept).readAsStringSync(), '{not json');
-    expect(s.file!.recovered!.copyFrom, isNull);
+    expect(s.entries.keys, ['site:1']);
+    final kept = dir.listSync().where((f) => p.basename(f.path).startsWith('library.json.damaged-')).single;
+    expect(File(kept.path).readAsStringSync(), '{not json');
+  });
+
+  test('a library.json from before comes in whole, and is what hon.db gives back after a restart', () async {
+    final path = p.join(dir.path, 'library.json');
+    File('test/fixtures/library_before.json').copySync(path);
+    final s = await opened(json: path);
+    await s.load();
+    await s.db.flush();
+    final t = await restarted();
+    expect(await t.exportJson(), jsonDecode(File('test/fixtures/library_before.json').readAsStringSync()));
+  });
+
+  test('a library.json an older Hon wrote after the move comes in again and joins what hon.db has', () async {
+    final path = p.join(dir.path, 'library.json');
+    final before = File('test/fixtures/library_before.json').readAsStringSync();
+    File(path).writeAsStringSync(before);
+    final s = await opened(json: path);
+    await s.load();
+    final mine = s.addCategory('Mine');
+    s.add(series('new', chapters: ['n1']), categories: [mine.id]);
+    s.setCategories(['s:dup'], [mine.id]);
+    await s.db.flush();
+
+    final j = jsonDecode(before) as Map<String, dynamic>;
+    final dup = (j['entries'] as List).cast<Map<String, dynamic>>().firstWhere((e) => e['gallery']['id'] == 'dup');
+    final third = {'id': '3a', 'title': '', 'number': 3, 'posted': '2025-04-01T00:00:00.000', 'groups': ['A'], 'language': 'en'};
+    dup['categories'] = ['c1'];
+    (dup['gallery']['chapters'] as List).add(third);
+    (j['updates'] as List).insert(0, {'key': 's:dup', 'chapter': third, 'at': '2025-04-01T00:00:00.000'});
+    j['lastCheck'] = '2025-04-01T00:00:00.000';
+    // The older Hon numbers its categories: the next is c2.
+    (j['categories'] as List).add({'id': 'c2', 'name': 'Old'});
+    File(path).writeAsStringSync(jsonEncode(j));
+
+    final t = await opened(json: path);
+    expect(await t.toBringIn(), isTrue);
+    await t.load();
+    expect(t.entries.keys, containsAll(['s:dup', 's:lang', 'site:new']));
+    expect(t.categories.map((c) => c.name), unorderedEquals(['X', 'Mine', 'Old']));
+    expect(t['s:dup']!.categories, unorderedEquals(['c1', mine.id]));
+    expect(t['site:new']!.categories, [mine.id]);
+    expect((await t.chaptersOf('s:dup')).map((c) => c.id), ['1a', '1b', '2a', '2b', '3a']);
+    expect([for (final u in t.updates) u.chapter.id], ['3a', '2b']);
+    expect(t.lastCheck, DateTime.parse('2025-04-01T00:00:00.000'));
+    await t.db.flush();
+
+    final u = await opened(json: path);
+    expect(await u.toBringIn(), isFalse, reason: 'the same library.json came in again');
+  });
+
+  test('titles and categories added while library.json was brought in are still there when Hon reads hon.db after it', () async {
+    final path = p.join(dir.path, 'library.json');
+    File('test/fixtures/library_before.json').copySync(path);
+    final s = await opened(json: path);
+    await s.bringIn();
+    final mine = s.addCategory('Mine');
+    s.add(series('new', chapters: ['a']), categories: [mine.id]);
+    await s.db.flush();
+    await s.reload();
+    expect(s.entries.keys, containsAll(['s:dup', 'site:new']));
+    expect(s.categories.map((c) => c.name), unorderedEquals(['X', 'Mine']));
+    expect((await s.chaptersOf('site:new')).map((c) => c.id), ['a']);
+  });
+
+  test('the library\'s header joins what this run changed with what hon.db has, and leaves the rest to it', () {
+    final base = {
+      'all': {'id': 'all', 'name': 'All'},
+      'categories': [
+        {'id': 'a', 'name': 'A'},
+        {'id': 'b', 'name': 'B'},
+      ],
+      'leftOut': ['k1'],
+    };
+    final mine = {
+      'all': {'id': 'all', 'name': 'All', 'sort': 'title'},
+      'categories': [
+        {'id': 'b', 'name': 'B renamed'},
+        {'id': 'n', 'name': 'New'},
+      ],
+      'lastCheck': '2026-01-02T00:00:00.000',
+      'leftOut': ['k2'],
+    };
+    final theirs = {
+      'all': {'id': 'all', 'name': 'All'},
+      'saved': {'id': 'saved', 'name': 'Saved', 'sort': 'added'},
+      'categories': [
+        {'id': 'x', 'name': 'X'},
+        {'id': 'a', 'name': 'A'},
+        {'id': 'b', 'name': 'B'},
+      ],
+      'lastCheck': '2026-01-01T00:00:00.000',
+      'leftOut': ['k1', 'k3'],
+    };
+    expect(mergeHead(base, mine, theirs), {
+      'all': {'id': 'all', 'name': 'All', 'sort': 'title'},
+      'saved': {'id': 'saved', 'name': 'Saved', 'sort': 'added'},
+      'categories': [
+        {'id': 'x', 'name': 'X'},
+        {'id': 'b', 'name': 'B renamed'},
+        {'id': 'n', 'name': 'New'},
+      ],
+      'lastCheck': '2026-01-02T00:00:00.000',
+      'leftOut': unorderedEquals(['k3', 'k2']),
+    });
   });
 
   test('a chapter adds its series, once', () {
@@ -181,26 +301,26 @@ void main() {
     expect(s.contains(x.chapterOf(x.chapters.last)), isTrue);
   });
 
-  test('refresh updates titles in the library only, and only when something changed', () {
+  test('refresh updates titles in the library only, and only when something changed', () async {
     final s = Shelf();
     s.add(series('1', chapters: ['a']));
     var calls = 0;
     s.addListener(() => calls++);
 
-    s.refresh(series('9', chapters: ['a']));
+    await s.refresh(series('9', chapters: ['a']));
     expect(s.entries.keys, ['site:1']);
 
-    s.refresh(series('1', chapters: ['a']));
+    await s.refresh(series('1', chapters: ['a']));
     expect(calls, 0);
 
-    s.refresh(series('1', chapters: ['a', 'b']));
+    await s.refresh(series('1', chapters: ['a', 'b']));
     expect(calls, 1);
-    expect(s['site:1']!.gallery.chapters.map((c) => c.id), ['a', 'b']);
+    expect((await s.chaptersOf('site:1')).map((c) => c.id), ['a', 'b']);
 
     // A card from a search has no chapter list: the known one stays.
-    s.refresh(series('1')..title = 'Renamed');
+    await s.refresh(series('1')..title = 'Renamed');
     expect(s['site:1']!.gallery.title, 'Renamed');
-    expect(s['site:1']!.gallery.chapters, hasLength(2));
+    expect(await s.chaptersOf('site:1'), hasLength(2));
   });
 
   test('deleting a category keeps its titles; unknown categories are dropped', () {
@@ -223,11 +343,11 @@ void main() {
     expect(s.contains(single('1')), isTrue);
   });
 
-  test('import replaces the list and refuses other files', () {
+  test('import replaces the list and refuses other files', () async {
     final s = Shelf();
     s.add(single('1'));
     final other = Shelf()..add(single('2'));
-    s.import(other.toJson());
+    s.import(await other.exportJson());
     expect(s.entries.keys, ['site:2']);
     expect(() => s.import({'theme.mode': 'dark'}), throwsFormatException);
     expect(s.entries.keys, ['site:2']);
@@ -260,14 +380,10 @@ void main() {
       final s = Shelf();
       final x = series('1', chapters: ['a', 'b', 'c']);
       s.add(x);
-      s.add(series('2'));
-      s.add(single('3'));
-      final read = {'site:1': {'a'}, 'site:3': {''}};
+      final read = {'site:1': {'a'}};
       bool Function(String, int)? finished(String series) => switch (read[series]) { final ids? => (id, _) => ids.contains(id), null => null };
-      final l = {for (final t in libraryTitles(s, Library(() => dir.path))) t.key: t};
-      expect(unreadIn(l['site:1']!, finished: finished('site:1'), filter: const ChapterFilter()), 2);
-      expect(unreadIn(l['site:2']!, finished: finished('site:2'), filter: const ChapterFilter()), isNull);
-      expect(unreadIn(l['site:3']!, finished: finished('site:3'), filter: const ChapterFilter()), 0);
+      expect(countUnread(x.chapters, const ChapterFilter(), const {}, finished('site:1')), 2);
+      expect(countUnread(series('2').chapters, const ChapterFilter(), const {}, finished('site:2')), isNull, reason: 'no chapters known');
     });
   });
 
@@ -324,8 +440,8 @@ void main() {
     });
 
     test('pullImports runs kept imports for signed-in sources only, and they are saved', () async {
-      final path = p.join(dir.path, 'library.json');
-      final s = Shelf(JsonFile(path)), src = FavSource();
+      final s = await opened(), src = FavSource();
+      await s.load();
       final c = s.addCategory('Site favs')..imports.add(ShelfImport('site', keep: true));
       s.categoryChanged(c);
       src.signed = false;
@@ -334,20 +450,19 @@ void main() {
       src.signed = true;
       await s.pullImports({'site': src});
       expect(s.entries, hasLength(5));
-      await s.file!.flush();
-      final t = Shelf(JsonFile(path));
-      await t.load();
+      await s.db.flush();
+      final t = await restarted();
       expect(t.categories.single.imports.single.keep, isTrue);
     });
   });
 
   group('updates', () {
-    test('new chapters are recorded, newest first; a series seen for the first time records none', () {
+    test('new chapters are recorded, newest first; a series seen for the first time records none', () async {
       final s = Shelf();
       s.add(series('1'));
-      s.refresh(series('1', chapters: ['a', 'b']));
+      await s.refresh(series('1', chapters: ['a', 'b']));
       expect(s.updates, isEmpty);
-      s.refresh(series('1', chapters: ['a', 'b', 'c', 'd']));
+      await s.refresh(series('1', chapters: ['a', 'b', 'c', 'd']));
       expect(s.updates.map((u) => u.chapter.id), ['d', 'c']);
       expect(s.unseen, 2);
       s.markSeen();
@@ -417,7 +532,7 @@ void main() {
       };
       expect(await s.checkUpdates({'site': src}), 0);
       expect(s.contains(series('1')), isFalse);
-      expect(s['site:2']!.gallery.chapters, hasLength(1));
+      expect(await s.chaptersOf('site:2'), hasLength(1));
       expect(s.lastCheck, isNull, reason: 'a stopped check does not count');
     });
 
@@ -515,14 +630,13 @@ void main() {
       });
 
       test('check times survive a restart', () async {
-        final path = p.join(dir.path, 'library.json');
-        final t = Shelf(JsonFile(path));
+        final t = await opened();
+        await t.load();
         t.add(series('1', chapters: ['a']));
         await t.checkUpdates({'site': src});
         final at = t['site:1']!.checked;
-        await t.file!.flush();
-        final again = Shelf(JsonFile(path));
-        await again.load();
+        await t.db.flush();
+        final again = await restarted();
         expect(again['site:1']!.checked, at);
       });
     });
@@ -531,7 +645,7 @@ void main() {
       final s = Shelf(), src = SeriesSource();
       s.add(series('1', chapters: ['a']));
       expect(await s.checkUpdates({'site': src}), 0);
-      expect(s['site:1']!.gallery.chapters, hasLength(1));
+      expect(await s.chaptersOf('site:1'), hasLength(1));
     });
 
     test('downloaded series join the library on a check, unless removed keeping the files', () async {
@@ -580,17 +694,16 @@ void main() {
     });
 
     test('updates and category choices survive a restart', () async {
-      final path = p.join(dir.path, 'library.json');
-      final s = Shelf(JsonFile(path));
+      final s = await opened();
+      await s.load();
       final c = s.addCategory('A')..autoDownload = true..check = false;
       s.categoryChanged(c);
       s.add(series('1', chapters: ['a']));
-      s.refresh(series('1', chapters: ['a', 'b']));
+      await s.refresh(series('1', chapters: ['a', 'b']));
       s.markSeen();
       s.remove('site:9', filesKept: true);
-      await s.file!.flush();
-      final t = Shelf(JsonFile(path));
-      await t.load();
+      await s.db.flush();
+      final t = await restarted();
       expect(t.updates.single.chapter.id, 'b');
       expect(t.unseen, 0);
       expect((t.categories.single.check, t.categories.single.autoDownload), (false, true));

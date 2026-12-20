@@ -5,7 +5,10 @@ import 'extensions.dart';
 /// Once for each set of updates: what was installed automatically, or what's waiting.
 class ExtensionUpdateNotices {
   final Extensions extensions;
-  ExtensionUpdateNotices(this.extensions);
+
+  /// Asks about updates that would reach further, for the notice's "Update all".
+  final AskReach? ask;
+  ExtensionUpdateNotices(this.extensions, {this.ask});
   final _told = <String>{};
 
   Notice? next() {
@@ -27,7 +30,7 @@ class ExtensionUpdateNotices {
       return Notice(
         p.length == 1 ? tr('{name} {version} is out', {'name': p.single.entry.name, 'version': p.single.entry.version}) : plural(p.length, '1 extension update', '{n} extension updates'),
         p.length == 1 ? tr('Update') : tr('Update all'),
-        run: ext.updateAll,
+        run: () => ext.updateAll(ask: ask),
       );
     }
     return null;

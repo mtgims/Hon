@@ -76,6 +76,9 @@ abstract final class Gaps {
 
   /// Between different tools in one toolbar (a segmented choice, a search box, a menu).
   static const wide = 12.0;
+
+  /// Between the tiles of one settings group.
+  static const tile = 2.0;
 }
 
 abstract final class Motion {

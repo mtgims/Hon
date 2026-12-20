@@ -263,7 +263,7 @@ class _WebLoginPageState extends State<_WebLoginPage> {
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
           ),
         ),
-        if (ready && progress < 100) LinearProgressIndicator(value: progress / 100, minHeight: 2),
+        if (ready && progress < 100) ProgressBar(value: progress / 100, height: 2),
         if (_notice case final notice?)
           Material(
             color: p.s.errorContainer,

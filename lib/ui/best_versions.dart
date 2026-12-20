@@ -9,15 +9,14 @@ import '../core/migrate.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
 import '../core/versions.dart';
-import '../core/copies.dart';
-import '../core/work.dart';
+import '../core/compare_session.dart';
+import '../core/search_session.dart';
 import 'browse.dart' show sourceIcon;
 import 'detail_screen.dart' show DetailScreen;
 import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
 import 'widgets.dart';
-import '../core/telemetry.dart';
 
 /// Moves the library's [from] to [to] (a series page with chapters) after asking. Undo in the toast.
 Future<bool> moveTitle(BuildContext context, Gallery from, Gallery to) async {
@@ -29,7 +28,7 @@ Future<bool> moveTitle(BuildContext context, Gallery from, Gallery to) async {
       [tr('Progress, categories and reading settings go with it.'), if (saved) tr('Downloaded chapters stay in Downloads.')].join(' '),
       ok: tr('Move'));
   if (!ok) return false;
-  final m = migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings, filesKept: saved);
+  final m = await migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings, filesKept: saved);
   if (context.mounted) toast(context, tr('Moved to {site}', {'site': site}), undo: m.undo);
   return true;
 }
@@ -39,112 +38,87 @@ void openVersions(BuildContext context, Gallery g) {
   Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => VersionsScreen(g, fromSeriesPage: page)));
 }
 
-/// The best copy of each title several sources have, above an all-sources search's rows.
+/// The best copy of each title several sources have, above an all-sources search's rows. A
+/// sliver whose rows are items of their own, each rebuilt only when [SearchSession] says its row
+/// changed.
 class BestVersions extends StatefulWidget {
-  /// Source id → its shown results, in order; sources still searching are absent.
-  final Map<String, List<Gallery>> results;
-  const BestVersions(this.results, {super.key});
+  final SearchSession session;
+  const BestVersions(this.session, {super.key});
   @override
   State<BestVersions> createState() => _BestVersionsState();
 }
 
-class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClientMixin, RebuildWhenShown {
-  // In a lazy list: scrolled away, it would forget the series pages it loaded.
-  @override
-  bool get wantKeepAlive => true;
+class _BestVersionsState extends State<BestVersions> {
+  /// Each row's widget, kept while it stays where it is, so a change to which rows there are
+  /// doesn't build the others again.
+  final _items = <(String, bool, bool), Widget>{};
 
-  final loader = CopyLoader(app.copies);
-  final open = <String>{};
-
-  @override
-  void initState() {
-    super.initState();
-    loader.addListener(_update);
-  }
-
-  void _update() => whenShown(() {});
-
-  /// The last grouping, kept while the same copies come back: this rebuilds on every answer.
-  ({Map<String, List<Gallery>> results, Set<String> apart, List<VersionGroup> groups})? _last;
-
-  List<VersionGroup> _groups(Map<String, List<Gallery>> results, Set<String> apart) {
-    final l = _last;
-    bool same(List<Gallery>? a, List<Gallery> b) => a != null && a.length == b.length && [for (var i = 0; i < b.length; i++) identical(a[i], b[i])].every((x) => x);
-    if (l != null && l.apart.length == apart.length && l.apart.containsAll(apart) && l.results.length == results.length && results.entries.every((e) => same(l.results[e.key], e.value))) {
-      return l.groups;
-    }
-    // Many sources answer within seconds and grouping is slow with many: once it's slow, it
-    // waits ten times as long as it took, the last answers included.
-    final wait = _took < const Duration(milliseconds: 8) ? Duration.zero : _took * 10;
-    final since = DateTime.now().difference(_grouped);
-    if (l != null && since < wait) {
-      _later ??= Timer(wait - since, () {
-        _later = null;
-        if (mounted) whenShown(() {});
-      });
-      return l.groups;
-    }
-    final w = Stopwatch()..start();
-    final groups = Telemetry.time('group', () => groupVersions(results, apart: apart), () => {'sources': results.length, 'copies': results.values.fold<int>(0, (a, l) => a + l.length)});
-    _took = w.elapsed;
-    _grouped = DateTime.now();
-    _last = (results: results, apart: {...apart}, groups: groups);
-    return groups;
-  }
-
-  DateTime _grouped = DateTime(0);
-  Duration _took = Duration.zero;
-  Timer? _later;
+  SearchSession get session => widget.session;
 
   @override
-  void dispose() {
-    _later?.cancel();
-    loader.dispose();
-    super.dispose();
-  }
+  Widget build(BuildContext context) => Watch(
+        on: [session.part(SearchSession.bestPart), session.part(SearchSession.statusPart)],
+        builder: (context, _) {
+          final keys = session.bestRows, status = session.status;
+          if (keys.isEmpty) return const SliverToBoxAdapter(child: SizedBox.shrink());
+          final n = keys.length + (status == null ? 0 : 1);
+          final items = <(String, bool, bool), Widget>{
+            for (final (i, k) in keys.indexed) (k, i == 0, i == n - 1): _items[(k, i == 0, i == n - 1)] ?? _item(k, i == 0, i == n - 1),
+          };
+          _items
+            ..clear()
+            ..addAll(items);
+          return SliverList.list(children: [
+            SectionTitle(tr('Best versions')),
+            ...items.values,
+            if (status != null)
+              Padding(
+                key: const ValueKey(#status),
+                padding: const EdgeInsets.only(bottom: 24),
+                child: SectionRow(
+                  first: false,
+                  last: true,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        child: _Waiting(switch (status) {
+                          BestStatus.names => tr('Searching under its other names…'),
+                          BestStatus.comparing => tr('Comparing sources…'),
+                        })),
+                  ),
+                ),
+              ),
+          ]);
+        },
+      );
 
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    final s = app.settings, depth = s.d('versions.depth').round();
-    var ready = true;
-    final results = <String, List<Gallery>>{};
-    for (final MapEntry(:key, :value) in widget.results.entries) {
-      final r = loader.withSeriesPages(value, depth);
-      results[key] = r.items;
-      ready = ready && r.ready;
-    }
-    final groups = _groups(results, s.versionsApart).take(s.d('versions.count').round()).toList();
-    if (groups.isEmpty && ready) return const SizedBox.shrink();
-    for (final gr in groups) {
-      loader.load(gr);
-    }
-    return Section(
-      title: tr('Best versions'),
-      children: [
-        for (final gr in groups) _group(context, gr),
-        if (!ready)
-          ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: _Waiting(tr('Comparing sources…')))),
-      ],
-    );
-  }
+  Widget _item(String key, bool first, bool last) => Padding(
+        key: ValueKey(key),
+        padding: EdgeInsets.only(bottom: last ? 24 : 0),
+        child: SectionRow(
+          first: first,
+          last: last,
+          child: Watch(on: [session.part(SearchSession.rowPart(key)), Motion.part], builder: (context, _) {
+            final r = session.row(key);
+            return r == null ? const SizedBox.shrink() : _row(context, r);
+          }),
+        ),
+      );
 
-  Widget _group(BuildContext context, VersionGroup gr) {
+  Widget _row(BuildContext context, BestRow row) {
     // The row is there from the first answer; what's known fills it in, so nothing below moves.
-    final cmp = loader.compare(gr, partial: true);
+    final cmp = row.compared;
     final best = cmp?.ranked.firstOrNull;
-    final head = best?.$1 ?? gr.copies.first;
+    final head = best?.$1 ?? row.copies.first;
     final List<(Gallery, Widget)> others = cmp == null
-        ? [for (final g in gr.copies.skip(1)) (g, _Waiting(tr('Loading…')))]
+        ? [for (final g in row.copies.skip(1)) (g, _Waiting(tr('Loading…')))]
         : [
             for (final r in cmp.ranked.skip(1)) (r.$1, SourceLine(r.$1.source, versionLine(r.$2))),
             for (final g in cmp.failed) (g, SourceLine(g.source, tr('Couldn\'t compare'))),
             for (final g in cmp.waiting) (g, _Waiting(tr('Loading…'))),
           ];
-    final waiting = cmp?.waiting.length ?? gr.copies.length;
-    final expanded = open.contains(gr.key);
+    final waiting = cmp?.waiting.length ?? row.copies.length;
     final Widget summary = cmp == null
         ? Text(tr('Comparing…'), key: const ValueKey(''), style: RowText.help(context))
         : SourceLine(head.source, best == null ? tr('Couldn\'t compare') : versionLine(best.$2), key: ValueKey('${head.key} ${best?.$2.chapters}'));
@@ -158,9 +132,9 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
             child: summary,
           ),
           const SizedBox(height: 4),
-          SourceStrip(gr.copies, loaded: (g) => loader.copy(g)?.$2 != null, best: best?.$1.key),
+          SourceStrip(row.copies, loaded: (g) => row.loaded.contains(g.key), best: best?.$1.key),
         ]),
-        menu: () => _menu(context, head, gr),
+        menu: () => _menu(context, head, row.whole),
         trailing: others.isEmpty
             ? null
             : Tooltip(
@@ -169,15 +143,15 @@ class _BestVersionsState extends State<BestVersions> with AutomaticKeepAliveClie
                   if (waiting > 0) plural(waiting, '1 still loading', '{n} still loading'),
                 ].join(' · '),
                 child: TextButton.icon(
-                  onPressed: () => setState(() => expanded ? open.remove(gr.key) : open.add(gr.key)),
-                  icon: waiting > 0 ? const Spinner(size: 14) : Icon(expanded ? Icons.expand_less : Icons.expand_more),
+                  onPressed: () => session.toggle(row.key),
+                  icon: waiting > 0 ? const Spinner(size: 14) : Icon(row.open ? Icons.expand_less : Icons.expand_more),
                   label: Text('+${others.length}'),
                 ),
               ),
       ),
-      if (expanded)
+      if (row.open)
         for (final (g, line) in others)
-          CopyRow(gallery: g, cover: false, line: line, menu: cmp == null || cmp.waiting.contains(g) ? null : () => _menu(context, g, gr)),
+          CopyRow(gallery: g, cover: false, line: line, menu: cmp == null || cmp.waiting.contains(g) ? null : () => _menu(context, g, row.whole)),
     ]);
   }
 }
@@ -265,30 +239,13 @@ class VersionsScreen extends StatefulWidget {
 }
 
 class _VersionsScreenState extends State<VersionsScreen> {
-  final loader = CopyLoader(app.copies);
-  final _stop = Stop();
-  Map<String, List<Gallery>>? results;
-  bool searching = true;
-  late final Gallery current = widget.gallery;
-
-  @override
-  void initState() {
-    super.initState();
-    loader.addListener(() => setState(() {}));
-    loader.fetch(current, fresh: true).then((d) {
-      if (mounted) setState(() => results = {});
-      return app.copies.searchOthers(d ?? current, loader, stop: _stop, each: (id, l) {
-        if (mounted) setState(() => results = {...?results, id: l});
-      });
-    }).then((r) {
-      if (mounted) setState(() => searching = false);
-    });
-  }
+  late final session = CompareSession(widget.gallery,
+      copies: app.copies, away: app.persist, batch: app.persist ? const Duration(milliseconds: 100) : Duration.zero)
+    ..start();
 
   @override
   void dispose() {
-    _stop.stop();
-    loader.dispose();
+    session.dispose();
     super.dispose();
   }
 
@@ -299,25 +256,21 @@ class _VersionsScreenState extends State<VersionsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      Watch(on: [for (final k in const ['versions.', Settings.chapterPart, 'grid.titleLang', 'browse.languages', 'ui.layout']) app.settings.part(k)], builder: (context, _) => _build(context));
+  Widget build(BuildContext context) => Watch(
+      on: [session, for (final k in const ['versions.', Settings.chapterPart, 'grid.titleLang', 'browse.languages', 'ui.layout']) app.settings.part(k)],
+      builder: (context, _) => _build(context));
 
   Widget _build(BuildContext context) {
-    final r = results;
-    final gr = r == null ? null : app.copies.groupWith(loader.fetched[current.key] ?? current, r);
-    if (gr != null) loader.load(gr, fresh: current.key);
-    final cmp = gr == null ? null : loader.compare(gr, partial: true);
+    final gr = session.group, cmp = session.compared, current = session.current;
     final Widget body;
-    final left = app.sources.length - 1 - (r?.length ?? 0);
-    final searchingRow = _Waiting(tr('Searching {n} sources…', {'n': left}));
-    if (r == null || (gr == null && searching)) {
+    final searchingRow = _Waiting(tr('Searching {n} sources…', {'n': session.left}));
+    if (!session.started || (gr == null && session.searching)) {
       body = searchingRow;
     } else if (gr == null) {
       body = EmptyState(Icons.search_off, tr('No other source has it'));
     } else if (cmp == null) {
       body = _Waiting(tr('Comparing {n} sources…', {'n': gr.copies.length}));
     } else {
-      final mine = loader.fetched[current.key] ?? current;
       body = Section(children: [
         for (final (g, st) in cmp.ranked)
           CopyRow(
@@ -326,17 +279,18 @@ class _VersionsScreenState extends State<VersionsScreen> {
             menu: g.key == current.key ? null : () => _menu(context, g, gr),
             trailing: g.key == current.key
                 ? Padding(padding: const EdgeInsets.only(right: 8), child: Text(tr('Current'), style: RowText.help(context)))
-                : TextButton(onPressed: () => _move(mine, g), child: Text(tr('Move here'))),
+                : TextButton(onPressed: () => _move(current, g), child: Text(tr('Move here'))),
           ),
         for (final g in cmp.failed) CopyRow(gallery: g, line: SourceLine(g.source, tr('Couldn\'t compare'))),
         for (final g in cmp.waiting) CopyRow(gallery: g, line: _Waiting(tr('Loading…'))),
-        if (searching && left > 0) ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: searchingRow)),
+        if (session.searching && session.left > 0)
+          ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: searchingRow)),
       ]);
     }
     final desk = isDesktop(context);
     return Pane(
       title: tr('Compare sources'),
-      subtitle: displayTitle(current),
+      subtitle: displayTitle(widget.gallery),
       onBack: () => Navigator.of(context).maybePop(),
       body: body is EmptyState
           ? body
@@ -355,104 +309,68 @@ class BetterSourcesScreen extends StatefulWidget {
   State<BetterSourcesScreen> createState() => _BetterSourcesScreenState();
 }
 
-enum _Check { waiting, searching, comparing, alone, best, better, moved }
-
 class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
-  final loader = CopyLoader(app.copies);
-  final _stop = Stop();
-  final state = <String, _Check>{};
-  final found = <String, ({Gallery current, (Gallery, VersionStats) best, VersionStats mine})>{};
-  final movedTo = <String, Gallery>{};
+  late final BetterSources session;
+
+  /// Built once: each row watches its own title, so a title checked redraws its row alone.
+  late final List<Widget> rows = [
+    for (final g in widget.titles)
+      Watch(key: ValueKey(g.key), on: [session.part(BetterSources.titlePart(g.key))], builder: (context, _) => _row(context, g)),
+  ];
 
   @override
   void initState() {
     super.initState();
-    for (final g in widget.titles) {
-      state[g.key] = _Check.waiting;
-    }
-    _run();
+    session = BetterSources(widget.titles, copies: app.copies, away: app.persist, batch: app.persist ? const Duration(milliseconds: 100) : Duration.zero);
+    unawaited(session.start());
   }
 
   @override
   void dispose() {
-    _stop.stop();
-    loader.dispose();
+    session.dispose();
     super.dispose();
   }
 
-  void _set(String key, _Check c) {
-    if (mounted) setState(() => state[key] = c);
-  }
-
-  Future<void> _run() async {
-    for (final g in widget.titles) {
-      if (!mounted) return;
-      _set(g.key, _Check.searching);
-      final mine = await loader.fetch(g, fresh: true) ?? g;
-      if (!mounted) return;
-      final r = await app.copies.searchOthers(mine, loader, stop: _stop);
-      if (!mounted) return;
-      final gr = app.copies.groupWith(mine, r);
-      if (gr == null) {
-        _set(g.key, _Check.alone);
-        continue;
-      }
-      _set(g.key, _Check.comparing);
-      await loader.load(gr, fresh: g.key);
-      if (!mounted) return;
-      final cmp = loader.compare(gr);
-      final best = cmp?.ranked.firstOrNull;
-      final ours = cmp?.ranked.where((c) => c.$1.key == g.key).firstOrNull;
-      if (best == null || ours == null || best.$1.key == g.key) {
-        _set(g.key, _Check.best);
-        continue;
-      }
-      found[g.key] = (current: ours.$1, best: best, mine: ours.$2);
-      _set(g.key, _Check.better);
-    }
-  }
-
-  Future<void> _move(String key) async {
-    final f = found[key]!;
+  Future<void> _move(String key, Better f) async {
     if (!await moveTitle(context, f.current, f.best.$1) || !mounted) return;
-    setState(() {
-      state[key] = _Check.moved;
-      movedTo[key] = f.best.$1;
-    });
+    session.moved(key);
+  }
+
+  Widget _row(BuildContext context, Gallery g) {
+    final f = session.better(g.key);
+    return switch (session.state(g.key)) {
+      BetterState.waiting => CopyRow(gallery: g, line: Text(tr('Waiting'), style: RowText.help(context))),
+      BetterState.searching => CopyRow(gallery: g, line: _Waiting(tr('Searching…'))),
+      BetterState.comparing => CopyRow(gallery: g, line: _Waiting(tr('Comparing sources…'))),
+      BetterState.alone => CopyRow(gallery: g, line: Text(tr('No other source has it'), style: RowText.help(context))),
+      BetterState.best => CopyRow(gallery: g, line: Text(tr('Already the best copy'), style: RowText.help(context)), onTap: () => openVersions(context, g)),
+      BetterState.moved => CopyRow(gallery: f!.best.$1, line: SourceLine(f.best.$1.source, tr('Moved here'))),
+      BetterState.better => CopyRow(
+          gallery: g,
+          onTap: () => openVersions(context, g),
+          line: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SourceLine(f!.best.$1.source, versionLine(f.best.$2)),
+            const SizedBox(height: 2),
+            SourceLine(g.source, '${tr('in your library')} · ${versionLine(f.mine)}'),
+          ]),
+          trailing: TextButton(onPressed: () => _move(g.key, f), child: Text(tr('Move'))),
+        ),
+    };
   }
 
   @override
   Widget build(BuildContext context) {
-    final done = state.values.where((c) => c.index >= _Check.alone.index).length;
     final desk = isDesktop(context);
-    final rows = [
-      for (final g in widget.titles)
-        switch (state[g.key]!) {
-          _Check.waiting => CopyRow(gallery: g, line: Text(tr('Waiting'), style: RowText.help(context))),
-          _Check.searching => CopyRow(gallery: g, line: _Waiting(tr('Searching…'))),
-          _Check.comparing => CopyRow(gallery: g, line: _Waiting(tr('Comparing sources…'))),
-          _Check.alone => CopyRow(gallery: g, line: Text(tr('No other source has it'), style: RowText.help(context))),
-          _Check.best => CopyRow(gallery: g, line: Text(tr('Already the best copy'), style: RowText.help(context)), onTap: () => openVersions(context, g)),
-          _Check.moved => CopyRow(gallery: movedTo[g.key]!, line: SourceLine(movedTo[g.key]!.source, tr('Moved here'))),
-          _Check.better => CopyRow(
-              gallery: g,
-              onTap: () => openVersions(context, g),
-              line: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                SourceLine(found[g.key]!.best.$1.source, versionLine(found[g.key]!.best.$2)),
-                const SizedBox(height: 2),
-                SourceLine(g.source, '${tr('in your library')} · ${versionLine(found[g.key]!.mine)}'),
-              ]),
-              trailing: TextButton(onPressed: () => _move(g.key), child: Text(tr('Move'))),
-            ),
-        },
-    ];
-    return Pane(
-      title: tr('Better sources'),
-      subtitle: tr('{done} of {n} checked', {'done': done, 'n': widget.titles.length}),
-      onBack: () => Navigator.of(context).maybePop(),
-      body: ListView(padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)), children: [
-        Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: Section(children: rows))),
-      ]),
+    return Watch(
+      on: [session.part(BetterSources.checkedPart), app.settings.part('ui.layout')],
+      builder: (context, _) => Pane(
+        title: tr('Better sources'),
+        subtitle: tr('{done} of {n} checked', {'done': session.checked, 'n': widget.titles.length}),
+        onBack: () => Navigator.of(context).maybePop(),
+        body: ListView(padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)), children: [
+          Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: Section(children: rows))),
+        ]),
+      ),
     );
   }
 }

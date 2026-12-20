@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -141,6 +142,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Android 15+ always draws behind the system bars; 14 and older only when asked, else the
+        // gesture bar sits on a band of its own. Here, not from Dart: the engine can run before
+        // this window exists, and the first frame is already laid out behind them.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         val filter = IntentFilter(INSTALL_STATUS)
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(installStatus, filter, Context.RECEIVER_NOT_EXPORTED)

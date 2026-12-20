@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'dart:math';
 
 import 'package:flutter/services.dart';
@@ -55,12 +57,20 @@ class _DetailScreenState extends State<DetailScreen> {
   void initState() {
     super.initState();
     nav.refreshSignal.addListener(_onRefresh);
+    // What was read in it comes from hon.db beside the chapter list, not after it.
+    unawaited(app.history.loadSeries(widget.gallery.seriesKey));
     // Saved galleries open offline from their own metadata.
     if (item != null) {
       g = item!.gallery;
       // Saved series still ask the source for new chapters.
       if (g.isSeries) _load();
     } else {
+      // A library card's series: its chapters as last listed, until the site answers.
+      if (g.isSeries && g.chapters.isEmpty && app.shelf.contains(g)) {
+        unawaited(app.shelf.withStoredChapters(g).then((s) {
+          if (mounted && g.chapters.isEmpty && s.chapters.isNotEmpty) setState(() => g = s);
+        }));
+      }
       _load();
     }
   }
@@ -272,7 +282,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 busy
                     ? _BarButton(
                         Stack(alignment: Alignment.center, children: [
-                          SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 3, value: t.done == 0 || total == 0 ? null : t.done / total)),
+                          SizedBox(width: 30, height: 30, child: Spinner(strokeWidth: 3, value: t.done == 0 || total == 0 ? null : t.done / total)),
                           const Icon(Icons.close, size: 16),
                         ]),
                         tr('Cancel download ({done} of {n})', {'done': t.done, 'n': total}),
@@ -326,7 +336,7 @@ class _DetailScreenState extends State<DetailScreen> {
             child: Row(children: [
               Expanded(
                 child: ClipRRect(
-                    borderRadius: BorderRadius.circular(Radii.xs), child: LinearProgressIndicator(value: (progress + 1) / g.pages, minHeight: 5)),
+                    borderRadius: BorderRadius.circular(Radii.xs), child: ProgressBar(value: (progress + 1) / g.pages, height: 5)),
               ),
               const SizedBox(width: 12),
               Text('${progress + 1} / ${g.pages}', style: text.labelMedium?.copyWith(color: p.muted)),
@@ -459,7 +469,7 @@ class _DetailScreenState extends State<DetailScreen> {
   Widget _build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final desk = isDesktop(context);
-    final progress = app.history.entries[g.key]?.page ?? 0;
+    final progress = app.history.of(g)?.page ?? 0;
     final it = item;
     // A placeholder of a usual cover's shape until it loads, so nothing around it jumps.
     Widget coverSpace(BoxConstraints box, {bool remote = true}) {
@@ -540,7 +550,7 @@ class _DetailScreenState extends State<DetailScreen> {
       if (desk && g.titleAlt.isNotEmpty && g.titleAlt != displayTitle(g))
         Padding(padding: const EdgeInsets.only(top: 6), child: SelectableText(g.titleAlt, style: text.titleSmall?.copyWith(color: p.muted))),
       if (desk) const SizedBox(height: 20),
-      if (loading) const Padding(padding: EdgeInsets.only(bottom: 16), child: LinearProgressIndicator()),
+      if (loading) const Padding(padding: EdgeInsets.only(bottom: 16), child: ProgressBar()),
       if (error != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 16),

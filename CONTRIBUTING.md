@@ -47,6 +47,17 @@ Changes that go against these aren't accepted.
   `test/architecture_test.dart` checks these. Screens don't do background work themselves:
   searches, series pages and the like live in `lib/core`, and limit, stop and share their work
   with `lib/core/work.dart` (`Pool`, `Stop`, `Shared`).
+- Every wait on something outside Hon (a site, a web page, the platform) has a limit set when
+  it starts: a page that stops answering, a body that only trickles in or a stuck extension
+  call fails instead of holding up what waits on it. Only time a person spends on a check page
+  is left out. Limits count time the app could run (`Awake`), not the wall clock, which runs on
+  while the phone keeps the app frozen. Nothing that shows overall progress waits for the slowest
+  source.
+- The library and reading history live in `hon.db`, written only through `Db`
+  (`lib/core/db.dart`); settings, downloads and extensions through `JsonFile`
+  (`lib/core/store.dart`). Both keep a failed write, retry it and show it in the app, so don't
+  write those files any other way. A breaking change to one of these formats is listed in the
+  CHANGELOG's header comment, and comes with a test that the old format still reads.
 - A new dependency needs a reason and a licence compatible with GPL-3.0.
 - A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
   use the app (the comment at the top of that file explains the sections and versions).
@@ -60,6 +71,7 @@ Changes that go against these aren't accepted.
   numbers. Dialog buttons name their action (“Delete”, not “OK”). Rows are a title and a
   control: help text only for live state, a field's format or a real consequence, not to
   explain.
+- No comment that excuses a shortcut ("for now", "for simplicity", TODO, FIXME, hack): make the real fix, or say in the pull request what's left. `test/comments_test.dart` checks it.
 - Please don't run `dart format` over the project; keep the style of the code around you.
 
 ## Extensions

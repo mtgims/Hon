@@ -33,7 +33,7 @@ pkg=$("$aapt2" dump packagename "$apk")
 # Never install anything else: the real package over an installed Hon could wipe its data.
 [ "$pkg" = io.reader.hon.test ] || { echo "Built $pkg, not io.reader.hon.test; not installing" >&2; exit 1; }
 mkdir -p dist/test
-out=dist/test/hon-test-$(git rev-parse --short HEAD).apk
+out=dist/test/hon-test-$commit.apk
 cp "$apk" "$out"
 ln -sfn "$(basename "$symbols")" build/symbols/test-latest
 echo "Built $out ($pkg)"

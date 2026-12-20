@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
 import 'package:test/test.dart';
@@ -325,7 +326,7 @@ void main() {
   test('rate limits from the manifest are enforced', () async {
     final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
     addTearDown(limited.dispose);
-    final gaps = await sentGaps(limited, 4);
+    final gaps = await startGaps(limited, 4);
     expect(gaps, everyElement(greaterThanOrEqualTo(199)));
   });
 
@@ -340,11 +341,11 @@ void main() {
   test('a rate limit can cover only some paths', () async {
     final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
     addTearDown(limited.dispose);
-    final burst = await sentGaps(limited, 3, '/burst');
+    final burst = await startGaps(limited, 3, '/burst');
     // Two may go in any 1.2 s, each still 0.2 s apart (the host's limit).
     expect(burst[0], inInclusiveRange(199, 600));
     expect(burst[0] + burst[1], greaterThanOrEqualTo(1199));
-    expect((await sentGaps(limited, 2)).single, inInclusiveRange(199, 600));
+    expect((await startGaps(limited, 2)).single, inInclusiveRange(199, 600));
   });
 
   test('a rate limit can hold only while signed in, or only while not', () async {
@@ -365,7 +366,7 @@ void main() {
           secrets: secrets,
           net: const NetConfig(platform: _SendTimes.new));
       addTearDown(ext2.dispose);
-      return (await sentGaps(ext2, 2)).single;
+      return (await startGaps(ext2, 2)).single;
     }
 
     expect(await gap(const {}), greaterThanOrEqualTo(799));
@@ -462,6 +463,29 @@ void main() {
     cancel.complete();
     await expectLater(dropped, throwsA(isA<ExtensionException>()));
     expect(await kept, 'awake');
+  });
+
+  test('a call that runs out of time says what it was waiting on', () async {
+    final slow = Extension(code: ext, manifest: e.manifest, cache: cache, callTimeout: const Duration(milliseconds: 1500));
+    addTearDown(slow.dispose);
+    await expectLater(
+        slow.call('text', ['$base/slow']),
+        throwsA(isA<ExtensionException>()
+            .having((x) => x.code, 'code', ExtensionException.timeout)
+            .having((x) => x.message, 'message', contains('waiting on an answer from 127.0.0.1 for 1 s'))));
+  });
+
+  test('its steps show where a call\'s time went: slow requests and unusual answers', () async {
+    final from = e.steps.now;
+    expect(await e.call('text', ['$base/missing']), [404, false, 'nope']);
+    expect(await e.call('text', ['$base/slow']), [200, true, 'late']);
+    expect(await e.call('text', ['$base/json']), [200, true, contains('"q"')]);
+    final trace = e.steps.since(from);
+    expect([for (final s in trace) [s['step'], s['host'], s['outcome']]], [
+      ['request', '127.0.0.1', '404'],
+      ['request', '127.0.0.1', null],
+    ], reason: 'the quick answer that went well is left out');
+    expect(trace[1]['ms'], inInclusiveRange(2900, 4000));
   });
 
   test('a call that timed out stops its script when nothing else runs', () async {
@@ -595,6 +619,27 @@ void main() {
     expect(r, List.filled(5, 'awake'));
   });
 
+  test('code given as load is read when the engine first starts, once, and a failed read fails only that call', () async {
+    var reads = 0;
+    var fail = true;
+    final lazy = Extension(
+        load: () async {
+          reads++;
+          if (fail) throw ExtensionException(ExtensionException.load, 'Its file is missing');
+          return (code: ext, files: const <String, Uint8List>{});
+        },
+        manifest: e.manifest,
+        cache: cache);
+    addTearDown(lazy.dispose);
+    expect(reads, 0);
+    await expectLater(lazy.call('sleepy', [1]), throwsA(isA<ExtensionException>().having((x) => x.message, 'message', 'Its file is missing')));
+    fail = false;
+    expect(await Future.wait([lazy.call('sleepy', [1]), lazy.call('sleepy', [1])]), ['awake', 'awake']);
+    await lazy.shutdown();
+    expect(await lazy.call('sleepy', [1]), 'awake');
+    expect(reads, 2, reason: 'once for the failed call, once for the engine that started; a restart reuses it');
+  });
+
   test('a big listing parses in the worker', () async {
     final sw = Stopwatch()..start();
     final r = await e.call('list', [base, 2400]) as Map;
@@ -604,17 +649,16 @@ void main() {
   });
 }
 
-/// Stands in for Cronet: answers every HTTPS request itself.
-/// Milliseconds between the requests' sends, as [_SendTimes] saw them.
-Future<List<int>> sentGaps(Extension x, int n, [String path = '/limited']) async {
-  final t = [for (final v in await x.call('sent', [n, path]) as List) (v as num).toInt()]..sort();
-  // The first request's own way from the limiter to the transport, which the later ones also
-  // take, can count up to a millisecond against the first gap.
-  return [for (var i = 1; i < t.length; i++) (t[i] - t[i - 1]) ~/ 1000];
+/// Milliseconds between the starts the rate limiter counted for [n] requests to [path].
+Future<List<int>> startGaps(Extension x, int n, [String path = '/limited']) async {
+  final t = <DateTime>[];
+  x.siteLimits.onStart = (_, at) => t.add(at);
+  await x.call('sent', [n, path]);
+  x.siteLimits.onStart = null;
+  return [for (var i = 1; i < t.length; i++) t[i].difference(t[i - 1]).inMicroseconds ~/ 1000];
 }
 
-/// Answers each request with the time it reached the transport, in microseconds: when the rate
-/// limiter let it go, without a connection or a server in between.
+/// Stands in for Cronet: answers every HTTPS request with the time it reached the transport.
 class _SendTimes implements Transport {
   @override
   Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async =>

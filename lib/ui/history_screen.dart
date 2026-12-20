@@ -20,6 +20,52 @@ class _HistoryScreenState extends State<HistoryScreen> {
   bool searching = false;
   String query = '';
 
+  // The rows read so far with their galleries, a page at a time as the list reaches its end, for
+  // a version of the history and a search; the last ones stay up while newer ones are read.
+  List<HistoryEntry>? _rows;
+  // Where in the history's list the next page starts; null at its end.
+  int? _next;
+  (int, String)? _rowsOf, _reading;
+  bool _more = false;
+
+  static const _page = 50;
+
+  void _read() {
+    final at = (app.history.generation, query.trim().toLowerCase());
+    if (_rowsOf == at || _reading == at) return;
+    _reading = at;
+    // As many as are up, so the list doesn't shrink under the finger when something is read.
+    final count = (_rowsOf?.$2 == at.$2 ? _rows?.length ?? 0 : 0).clamp(_page, 1 << 30);
+    app.history.latestEntries(count: count, query: at.$2).then((r) {
+      if (!mounted || _reading != at) return;
+      setState(() {
+        _rows = r.$1;
+        _next = r.$2;
+        _rowsOf = at;
+        _more = false;
+      });
+    }, onError: (Object _) {
+      // Shown by the save banner when the database is the problem; the last rows stay.
+      if (_reading == at) _reading = null;
+    });
+  }
+
+  void _readMore() {
+    final at = _rowsOf, from = _next;
+    if (_more || at == null || from == null || _reading != at) return;
+    _more = true;
+    app.history.latestEntries(from: from, count: _page, query: at.$2).then((r) {
+      if (!mounted || _rowsOf != at || !_more) return;
+      setState(() {
+        _rows = [...?_rows, ...r.$1];
+        _next = r.$2;
+        _more = false;
+      });
+    }, onError: (Object _) {
+      if (_rowsOf == at) _more = false;
+    });
+  }
+
   @override
   void dispose() {
     _focus.dispose();
@@ -29,10 +75,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.history, app.settings, app.library]),
+        listenable: Listenable.merge([app.history, app.settings, app.library, app.bringingIn]),
         builder: (context, _) {
-          final all = app.history.latest, q = query.trim().toLowerCase();
-          final l = q.isEmpty ? all : all.where((e) => '${e.gallery.title} ${e.gallery.titleAlt}'.toLowerCase().contains(q)).toList();
+          final all = app.history.latest;
+          _read();
+          final l = _rows ?? const <HistoryEntry>[];
           // Headings and rows in one flat list, for a lazy builder.
           final rows = <Object>[];
           DateTime? day;
@@ -65,17 +112,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 }, iconOnly: true),
             ],
             body: all.isEmpty
-                ? EmptyState(Icons.history, app.settings.b('priv.history') ? tr('Nothing read yet') : tr('History is off (Settings › Privacy)'))
-                : l.isEmpty
+                ? app.bringingIn.value
+                    ? EmptyState(Icons.sync, tr('Updating your library…'))
+                    : EmptyState(Icons.history, app.settings.b('priv.history') ? tr('Nothing read yet') : tr('History is off (Settings › Privacy)'))
+                : _rows == null
+                    ? const SizedBox()
+                    : l.isEmpty
                     ? EmptyState(Icons.search_off, tr('No matches'))
                     : WidthBuilder(builder: (context, width) {
                         final pad = desk ? 24.0 : 8.0, side = ((width - 860) / 2).clamp(pad, double.infinity);
                         return ListView.builder(
                           padding: withBarRoom(context, EdgeInsets.fromLTRB(side, 8, side, 16)),
-                          itemCount: rows.length,
-                          itemBuilder: (context, i) => switch (rows[i]) {
+                          itemCount: rows.length + (_next == null ? 0 : 1),
+                          itemBuilder: (context, i) => switch (i < rows.length ? rows[i] : null) {
                             final DateTime d => _Day(d),
                             final HistoryEntry e => _Row(e, key: ValueKey(e.gallery.seriesKey)),
+                            null => _More(_readMore),
                             _ => const SizedBox(),
                           },
                         );
@@ -83,6 +135,35 @@ class _HistoryScreenState extends State<HistoryScreen> {
           );
         },
       );
+}
+
+/// The end of what's read so far: reaching it reads the next page.
+class _More extends StatefulWidget {
+  final VoidCallback more;
+  const _More(this.more);
+  @override
+  State<_More> createState() => _MoreState();
+}
+
+class _MoreState extends State<_More> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.more();
+    });
+  }
+
+  @override
+  void didUpdateWidget(_More old) {
+    super.didUpdateWidget(old);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.more();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox(height: 64);
 }
 
 /// "Today", "Yesterday", the weekday this past week, else the date.
@@ -117,9 +198,9 @@ class _Row extends StatelessWidget {
     final item = app.library.byKey[g.key], readItem = app.library.byKey[read.key];
     final page = read.pages > 0 ? 'p. ${e.page + 1}/${read.pages}' : 'p. ${e.page + 1}';
     final line = [if (chapter) read.chapterTitle, page, TimeOfDay.fromDateTime(e.at).format(context)].join(' · ');
-    void remove() {
-      final keys = app.history.hide(g.seriesKey);
-      if (keys.isNotEmpty) toast(context, tr('Removed from history'), undo: () => app.history.unhide(keys));
+    Future<void> remove() async {
+      final chapters = await app.history.hide(g.seriesKey);
+      if (chapters.isNotEmpty && context.mounted) toast(context, tr('Removed from history'), undo: () => app.history.unhide(g.seriesKey, chapters));
     }
 
     void resume() => openReader(context, read, item: readItem);

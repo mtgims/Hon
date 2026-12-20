@@ -84,5 +84,20 @@ void main() {
       await expectLater(res.readAll(1000, stall: const Duration(milliseconds: 50)), fails('timeout'));
       await never.close();
     });
+
+    Stream<List<int>> every(Duration gap, int bytes, int times) async* {
+      for (var i = 0; i < times; i++) {
+        await Future<void>.delayed(gap);
+        yield Uint8List(bytes);
+      }
+    }
+
+    test('a body that only trickles in fails; one that keeps arriving does not', () async {
+      const stall = Duration(milliseconds: 100), gap = Duration(milliseconds: 20);
+      final trickle = TransportResponse(200, const {}, every(gap, 10, 1000));
+      await expectLater(trickle.readAll(1 << 20, stall: stall), fails('timeout'));
+      final steady = TransportResponse(200, const {}, every(gap, 600, 20));
+      expect(await steady.readAll(1 << 20, stall: stall), hasLength(12000), reason: 'longer than a stall in all, never slow');
+    });
   });
 }

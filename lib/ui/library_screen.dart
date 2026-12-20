@@ -192,7 +192,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, nav.libraryTab]),
+        listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, app.summaries, nav.libraryTab]),
         builder: (context, _) {
           final desk = isDesktop(context), saved = widget.saved;
           final tabs = libraryTabs(), c = saved ? app.shelf.saved : shownCategory();
@@ -309,8 +309,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               layout: c.display,
               child: rows.isEmpty
                   ? Watch(
-                      on: [app.library.scanningPart],
-                      builder: (_, _) => app.library.scanning
+                      on: [app.library.scanningPart, app.bringingIn],
+                      builder: (_, _) => app.bringingIn.value
+                          ? withHeader(EmptyState(Icons.sync, tr('Updating your library…')))
+                          : app.library.scanning
                           ? withHeader(const Center(child: Spinner()))
                           : withHeader(EmptyState(Icons.collections_bookmark_outlined, empty,
                               action: filters > 0 ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters'))) : null)))
