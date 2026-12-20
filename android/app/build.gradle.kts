@@ -30,10 +30,12 @@ android {
     defaultConfig {
         // Never change this after a release: Android treats a new id as another app.
         // HON_TEST_APP=true (tool/test_apk.sh) builds "Hon Test", which installs beside the
-        // owner's Hon with its own data, so trying a build never touches theirs.
+        // owner's Hon with its own data, so trying a build never touches theirs. HON_E2E=true
+        // (tool/e2e.sh) builds "Hon E2E" for emulators, beside both.
         val testApp = System.getenv("HON_TEST_APP") == "true"
-        applicationId = if (testApp) "io.reader.hon.test" else "io.reader.hon"
-        manifestPlaceholders["appLabel"] = if (testApp) "Hon Test" else "Hon"
+        val e2e = System.getenv("HON_E2E") == "true"
+        applicationId = if (e2e) "io.reader.hon.e2e" else if (testApp) "io.reader.hon.test" else "io.reader.hon"
+        manifestPlaceholders["appLabel"] = if (e2e) "Hon E2E" else if (testApp) "Hon Test" else "Hon"
         manifestPlaceholders["profileable"] = if (testApp) "true" else "false"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion

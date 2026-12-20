@@ -1,0 +1,183 @@
+// Hon itself, built and running, driven only through its screens against a site on this machine:
+//   tool/e2e.sh            (Linux, under a virtual display)
+//   tool/e2e.sh --android  (an emulator; never a phone)
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart' show NavigationBar, NavigationDestination, SizedBox, Text, TextField, Tooltip;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/core/downloads.dart';
+import 'package:hon/core/l10n.dart';
+import 'package:hon/core/secrets.dart';
+import 'package:hon/main.dart' show startHon;
+import 'package:hon/ui/shell.dart' show Sidebar;
+import 'package:integration_test/integration_test.dart';
+import 'package:path/path.dart' as p;
+
+import '../test/support/fake_site.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  late FakeSite site;
+  late Directory dir;
+  setUp(() async {
+    site = await FakeSite.start();
+    dir = await Directory.systemTemp.createTemp('hon_e2e');
+  });
+  tearDown(() async {
+    await site.close();
+    await dir.delete(recursive: true);
+  });
+
+  Future<App> launch(WidgetTester t) async {
+    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null));
+    await startHon(a);
+    await t.pump();
+    return a;
+  }
+
+  Future<void> quit(WidgetTester t, App a) async {
+    await t.pumpWidget(const SizedBox());
+    await a.flush();
+    await a.history.db.close();
+  }
+
+  Future<void> firstStart(WidgetTester t) async {
+    await seen(t, find.text(tr('Language')));
+    await tapOn(t, find.text(tr('Continue')));
+  }
+
+  Future<void> search(WidgetTester t, String text) async {
+    await section(t, tr('Browse'));
+    final field = find.byType(TextField), opener = find.text(tr('Search {site}', {'site': FakeSite.extensionName}));
+    await until(t, () => 'a search field', () => field.hitTestable().evaluate().isNotEmpty || opener.hitTestable().evaluate().isNotEmpty);
+    if (field.hitTestable().evaluate().isEmpty) await tapOn(t, opener);
+    await t.enterText(await seen(t, field), text);
+    await t.testTextInput.receiveAction(TextInputAction.search);
+  }
+
+  testWidgets('a first start through to reading a downloaded chapter, and all of it there after a restart', (t) async {
+    var a = await launch(t);
+
+    // The first start asks for a language; then the repo and its source, as a new user adds them.
+    await firstStart(t);
+    await section(t, tr('Extensions'));
+    await tapOn(t, find.text(tr('Add a repo…')));
+    await t.enterText(await seen(t, find.byType(TextField)), site.repoUrl);
+    await tapOn(t, find.text(tr('Continue')));
+    await tapOn(t, find.text(tr('Add')));
+    await tapOn(t, find.text(tr('Install')));
+    await seen(t, find.textContaining(' · ${tr('Installed', const {}, 'one')} · '));
+    expect(a.sources.keys, contains(FakeSite.extensionId));
+
+    await search(t, 'garden');
+    await tapOn(t, find.text('Moonlit Garden'));
+    await seen(t, find.text('Chapter 3'));
+
+    await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Download'))} ')));
+    await until(t, () => 'downloaded: ${a.downloads.tasks.map((x) => '${x.gallery.chapter} ${x.status.name} ${x.error}')}', () => a.downloads.tasks.length == 3 && a.downloads.tasks.every((x) => x.status == DlStatus.done));
+
+    await tapOn(t, find.text('Chapter 2'));
+    await until(t, () => 'read chapter 2', () => a.history.of(a.library.byKey['${FakeSite.extensionId}:1#c2']!.gallery) != null);
+    await quit(t, a);
+
+    // Opened again with the site gone: the reading and the download are still there.
+    await site.close();
+    a = await launch(t);
+    await section(t, tr('History'));
+    await seen(t, find.text('Moonlit Garden'));
+    expect(a.library.byKey.keys, contains('${FakeSite.extensionId}:1#c2'));
+    await quit(t, a);
+  });
+
+  testWidgets('a filter the user adds hides what it matches, and deleting it shows it again', (t) async {
+    final a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+
+    await search(t, 'r');
+    await seen(t, find.text('Paper Lanterns'));
+    expect(a.settings.rules, isEmpty, reason: 'nothing is filtered until the user says so');
+
+    await section(t, tr('Filters'));
+    final quickAdd = find.byWidgetPredicate((w) => w is TextField && (w.decoration?.hintText ?? '').contains('artist=name'));
+    await t.enterText(await seen(t, quickAdd), 'title=Lanterns');
+    await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Add'))}\$')));
+    await seen(t, find.text('Lanterns'));
+    await search(t, 'r');
+    await seen(t, find.text('Iron Harbor'));
+    await seen(t, find.text('Moonlit Garden'));
+    expect(find.text('Paper Lanterns').hitTestable(), findsNothing);
+
+    await section(t, tr('Filters'));
+    await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Delete'))}\$')));
+    await until(t, () => 'the rule deleted', () => a.settings.rules.isEmpty);
+    await search(t, 'r');
+    await seen(t, find.text('Paper Lanterns'));
+    await quit(t, a);
+  });
+
+  testWidgets('a search the site refuses says why, and Retry shows the results once the site is back', (t) async {
+    final a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+
+    site.failing['/api/search'] = 503;
+    await search(t, 'lanterns');
+    await seen(t, find.textContaining('Fake Site answered 503'));
+    expect(find.text('Paper Lanterns').hitTestable(), findsNothing);
+
+    site.failing.clear();
+    await tapOn(t, labelled(RegExp('^(${RegExp.escape(tr('Retry'))}|${RegExp.escape(tr('Try again'))})\$')));
+    await seen(t, find.text('Paper Lanterns'));
+    await quit(t, a);
+  });
+}
+
+/// Waits until [f] is on screen and can be tapped; real time, since the app runs for real.
+Future<Finder> seen(WidgetTester t, Finder f, {Duration within = const Duration(seconds: 30)}) async {
+  final end = DateTime.now().add(within);
+  while (f.hitTestable().evaluate().isEmpty) {
+    if (DateTime.now().isAfter(end)) {
+      final shown = [for (final e in find.byType(Text).hitTestable().evaluate()) (e.widget as Text).data ?? ''];
+      fail('Never saw $f; on screen: ${shown.where((s) => s.isNotEmpty).join(' | ')}');
+    }
+    await t.pump(const Duration(milliseconds: 100));
+  }
+  return f.hitTestable().first;
+}
+
+/// A control by its words, as text on desktop or as the tooltip of an icon on phones.
+Finder labelled(Pattern words) => find.byWidgetPredicate((w) => switch (w) {
+      Text(:final data?) => words.allMatches(data).isNotEmpty,
+      Tooltip(:final message?) => words.allMatches(message).isNotEmpty,
+      _ => false,
+    });
+
+/// A section from the sidebar, or on phones from the bottom bar, whose last slot opens the rest.
+Future<void> section(WidgetTester t, String name) async {
+  final bars = find.byWidgetPredicate((w) => w is Sidebar || w is NavigationBar);
+  await seen(t, bars);
+  final direct = find.descendant(of: bars, matching: find.text(name));
+  if (direct.hitTestable().evaluate().isNotEmpty) return tapOn(t, direct);
+  await tapOn(t, find.descendant(of: find.byType(NavigationBar), matching: find.byType(NavigationDestination)).last);
+  await tapOn(t, find.text(name));
+}
+
+Future<void> tapOn(WidgetTester t, Finder f) async {
+  await t.tap(await seen(t, f));
+  await t.pump(const Duration(milliseconds: 300));
+}
+
+Future<void> until(WidgetTester t, String Function() what, bool Function() test, {Duration within = const Duration(seconds: 60)}) async {
+  final end = DateTime.now().add(within);
+  while (!test()) {
+    if (DateTime.now().isAfter(end)) fail('Never ${what()}');
+    await t.pump(const Duration(milliseconds: 100));
+  }
+}

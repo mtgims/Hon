@@ -31,11 +31,20 @@ Changes that go against these aren't accepted.
 
 ## Before a pull request
 
-- CI (`.github/workflows/checks.yml`) runs the analyzer, the whole test suite, the packages'
-  tests and a credential scan on every pull request; all four must pass before it is merged.
+- CI (`.github/workflows/checks.yml`) runs the analyzer, the whole test suite, the end-to-end
+  tests on Linux, the packages' tests and a credential scan on every pull request; all must
+  pass before it is merged. `e2e-android.yml` runs the end-to-end tests on an Android emulator
+  for `main`, `test-builds` and tags.
 - `flutter analyze` and `flutter test` pass, and `dart test` in each package under `packages/`
   you changed (plus `cargo test` in `packages/hon_html/native` for its Rust). A fix comes with
   a test that fails without it.
+- Three layers of tests. Unit and widget tests (`test/`) for one piece at a time. Integration
+  tests (`test/integration/`) run the app's parts together, with no screens: a real extension
+  from a repo, QuickJS, HTTP, the disk and `hon.db`, against `test/support/fake_site.dart`, a
+  made-up site on 127.0.0.1. End-to-end tests (`integration_test/`) build Hon and use it only
+  through its screens against the same site: `tool/e2e.sh` on Linux, `tool/e2e.sh --android`
+  on an emulator (it refuses a phone). A change to a user's path (installing, searching,
+  reading, downloading, filters) keeps its end-to-end test passing, and a new path gets one.
   Tests make no live network calls, and a flaky test gets fixed at its cause, never by
   loosening a timing or threshold.
 - A test's expected value comes from somewhere other than the code it tests (a literal, a
