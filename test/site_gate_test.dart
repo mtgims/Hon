@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/image_cache.dart';
 import 'package:hon/core/net.dart';
 import 'package:hon/core/settings.dart';
+import 'package:hon/core/work.dart';
 
 /// One source's limits, as an extension keeps them (Extension.slot, Extension.retryAfter).
 class _OneSource implements SiteGate {
@@ -83,12 +84,12 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final images = ImageCacheDisk(dir, net, Settings());
     await images.get('first', (_) async => Uri.parse('$base/1.jpg'), source: 'site');
-    var wanted = true;
-    final second = images.get('second', (_) async => Uri.parse('$base/2.jpg'), source: 'site', wanted: () => wanted);
+    final unseen = Stop();
+    final second = images.get('second', (_) async => Uri.parse('$base/2.jpg'), source: 'site', stop: unseen);
     await Future<void>.delayed(const Duration(milliseconds: 100));
-    wanted = false;
+    unseen.stop();
     final sw = Stopwatch()..start();
-    await expectLater(second, throwsA(isA<NotWanted>()));
+    await expectLater(second, throwsA(isA<Stopped>()));
     expect(sw.elapsedMilliseconds, lessThan(1000));
     expect(hits, ['/1.jpg']);
   });

@@ -93,8 +93,8 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
           color: p.raised,
           child: t.cover.isEmpty
               ? Icon(Icons.image_outlined, color: p.s.outline)
-              : Image(
-                  image: BoxImage.of(context, AppImage.url(t.coverAt((coverW * MediaQuery.devicePixelRatioOf(context)).ceil())),
+              : CoverImage(
+                  BoxImage.of(context, AppImage.url(t.coverAt((coverW * MediaQuery.devicePixelRatioOf(context)).ceil())),
                       const Size(coverW, coverW / .7), BoxFit.cover),
                   fit: BoxFit.cover,
                   errorBuilder: (_, _, _) => Icon(Icons.image_outlined, color: p.s.outline)),

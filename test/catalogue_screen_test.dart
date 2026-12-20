@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -11,6 +12,7 @@ import 'package:hon/ui/browse.dart' show AllSourcesResults;
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/ui/kit/kit.dart' show FadeOut, FoldLink, FoldText;
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
 import 'best_versions_test.dart' show SiteLike;
@@ -271,6 +273,82 @@ void main() {
     await t.pump();
     expect(t.widget<SelectableText>(text).data, endsWith('…'));
     await t.pumpWidget(const SizedBox());
+  });
+
+  test("an unnamed tab is called by its sort and what narrows it, so two on one sort read apart; a named one by its name", () {
+    expect(catalogueTabName(const CatalogueTab('', CatalogueQuery(sort: CatalogueSort.topRated))), 'Top rated');
+    expect(catalogueTabName(const CatalogueTab('', CatalogueQuery(sort: CatalogueSort.topRated, types: {'manhwa'}))), 'Top rated · Manhwa');
+    expect(
+        catalogueTabName(const CatalogueTab('', CatalogueQuery(sort: CatalogueSort.popular, types: {'manga'}, genresNot: {'romance'}))),
+        'Popular all time · Manga · −Romance');
+    expect(
+        catalogueTabName(const CatalogueTab('',
+            CatalogueQuery(sort: CatalogueSort.latestUpdates, types: {'manhua'}, genres: {'action', 'slice_of_life'}, statuses: {'completed'}))),
+        'Latest updates · Manhua · Action +2');
+    expect(catalogueTabName(const CatalogueTab('', CatalogueQuery(sort: CatalogueSort.newSeries, yearFrom: 2020, yearTo: 2024))), 'New series · 2020–2024');
+    expect(catalogueTabName(const CatalogueTab('', CatalogueQuery(sort: CatalogueSort.az, yearFrom: 2020))), 'A–Z · ≥2020');
+    expect(catalogueTabName(const CatalogueTab('  Weekend  ', CatalogueQuery(sort: CatalogueSort.topRated, types: {'manhwa'}))), 'Weekend');
+  });
+
+  testWidgets("after the filters change, the new titles' covers come in the order they're on screen, top left first", (t) async {
+    // flutter_test answers every HttpClient request with 400; covers come from a real server here.
+    final mock = HttpOverrides.current;
+    HttpOverrides.global = null;
+    addTearDown(() => HttpOverrides.global = mock);
+    final jpg = img.encodeJpg(img.Image(width: 28, height: 40));
+    final asked = <int>[];
+    late HttpServer server;
+    await t.runAsync(() async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((r) async {
+        asked.add(int.parse(r.uri.pathSegments.last.split('.').first));
+        r.response
+          ..headers.contentType = ContentType('image', 'jpeg')
+          ..add(jpg);
+        await r.response.close();
+      });
+    });
+    addTearDown(() => server.close(force: true));
+    final titles = [
+      for (var i = 1; i <= 60; i++) FakeTitle(i, 'Title $i', type: 'manhwa'),
+      for (var i = 101; i <= 160; i++) FakeTitle(i, 'Title $i', type: 'manga'),
+    ];
+    final base = 'http://127.0.0.1:${server.port}';
+    App.testCatalogue = (_) => MangaBaka(
+          FakeFetch((uri, body) {
+            final types = uri.queryParametersAll['type'] ?? const [];
+            return mbSearch([for (final x in titles) if (types.contains(x.type)) x], int.parse(uri.queryParameters['page']!),
+                int.parse(uri.queryParameters['limit']!), base: base);
+          }).call,
+          api: Uri.parse('https://api.example.test'),
+          releasesApi: Uri.parse('https://releases.example.test'),
+          away: false,
+        );
+    await start(t, size: const Size(1000, 800));
+    app.covers.setLimit(1);
+    Widget grid(String type) => MaterialApp(home: Scaffold(body: CatalogueGrid(CatalogueQuery(types: {type}), key: ValueKey(type))));
+    Future<void> settle() async {
+      for (var i = 0; i < 500 && (asked.isEmpty || app.covers.running + app.covers.waiting > 0); i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+        await t.pump();
+      }
+    }
+
+    await t.pumpWidget(grid('manhwa'));
+    await settle();
+    asked.clear();
+    await t.pumpWidget(grid('manga'));
+    await settle();
+    final shown = [
+      for (final e in find.byType(CatalogueTile).evaluate())
+        if (t.getRect(find.byWidget(e.widget)).overlaps(Offset.zero & const Size(1000, 800))) (e.widget as CatalogueTile).title.id
+    ];
+    expect(shown.length, greaterThan(6));
+    final fresh = [for (final id in asked) if (id > 100) id];
+    expect(fresh.take(shown.length), shown, reason: 'the titles on screen first, in reading order');
+    expect(fresh, [for (var i = 0; i < fresh.length; i++) 101 + i]);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 16));
   });
 }
 

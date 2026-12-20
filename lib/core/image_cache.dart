@@ -5,15 +5,9 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:extension_engine/extension_engine.dart' show SlotDropped;
-
 import 'net.dart';
 import 'settings.dart';
-
-/// An image nobody waits for any more.
-class NotWanted implements Exception {
-  const NotWanted();
-}
+import 'work.dart';
 
 /// For thumbnails and streamed pages.
 class ImageCacheDisk {
@@ -21,35 +15,43 @@ class ImageCacheDisk {
   final Net net;
   final Settings settings;
   ImageCacheDisk(this.dir, this.net, this.settings);
-  // Each with whether any of its callers still wants it.
-  final _inflight = <String, ({Future<Uint8List> bytes, List<bool Function()> wanted})>{};
+  final _inflight = <String, _Fetch>{};
 
   File _f(String key) => File(p.join(dir.path, sha1.convert(key.codeUnits).toString()));
 
   /// [key] stays stable when the URL doesn't (some sites sign image URLs that expire). [fix]
-  /// turns the download into the picture to keep (see [Source.fixPage]). Once no caller is
-  /// [wanted] any more (the reader closed), nothing more is asked of the site: it fails with
-  /// [NotWanted].
+  /// turns the download into the picture to keep (see [Source.fixPage]). Once every caller's
+  /// [stop] has stopped (the reader closed, the cover left the screen), the download ends where
+  /// it is and fails with [Stopped]; a caller without one keeps it going.
   ///
   /// With [check], a cached file is used only if it came from the address [check] gives now
   /// (compared by file name, as servers and signatures change), so a wrong file put there once
   /// doesn't stay. When [check] fails (offline) the cached file is used. [source], the source it
   /// is for, holds the request to that source's limits (see [SiteGate]).
+  ///
+  /// It tries as [tries] says, the first try being [attempt] (each asks [url] for the address
+  /// again): a caller that tries again itself asks for one try at a time.
   Future<Uint8List> get(String key, Future<Uri> Function(int attempt) url,
-      {Future<Uint8List> Function(Uri, Uint8List)? fix, bool Function()? wanted, Future<Uri?> Function()? check, String? source}) {
-    final w = wanted ?? () => true;
-    if (_inflight[key] case final going?) {
-      going.wanted.add(w);
+      {Future<Uint8List> Function(Uri, Uint8List)? fix,
+      Stop? stop,
+      Future<Uri?> Function()? check,
+      String? source,
+      Retry tries = retries,
+      int attempt = 0}) {
+    if (_inflight[key] case final going? when !going.stop.stopped) {
+      going.join(stop);
       return going.bytes;
     }
-    final all = [w];
-    final bytes = _get(key, url, fix, () => all.any((w) => w()), check, source).whenComplete(() => _inflight.remove(key));
-    _inflight[key] = (bytes: bytes, wanted: all);
-    return bytes;
+    final going = _Fetch()..join(stop);
+    _inflight[key] = going;
+    going.bytes = _get(key, url, fix, going.stop, check, source, tries, attempt).whenComplete(() {
+      if (_inflight[key] == going) _inflight.remove(key);
+    });
+    return going.bytes;
   }
 
   Future<Uint8List> _get(String key, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix,
-      bool Function() wanted, Future<Uri?> Function()? check, String? source) async {
+      Stop stop, Future<Uri?> Function()? check, String? source, Retry tries, int attempt) async {
     final f = _f(key), disk = settings.i('net.cacheMb') > 0;
     _Cached? kept;
     if (disk && await f.exists()) {
@@ -64,8 +66,8 @@ class ImageCacheDisk {
       if (now == null || kept.from == _name(now)) return kept.bytes;
     }
     try {
-      return await _fetch(f, url, fix, wanted, disk, source);
-    } on NotWanted {
+      return await _fetch(f, url, fix, stop, disk, source, tries, attempt);
+    } on Stopped {
       rethrow;
     } on Exception {
       // A file from before files said where they came from is kept when it can't be replaced;
@@ -75,22 +77,20 @@ class ImageCacheDisk {
     }
   }
 
+  /// Three tries, 1 s and 2 s apart, again only when the network failed.
+  static const retries = Retry(3, when: _netFailed);
+  static bool _netFailed(Object e) => e is NetException;
+
   Future<Uint8List> _fetch(File f, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix,
-      bool Function() wanted, bool disk, String? source) async {
-    for (var attempt = 0;; attempt++) {
-      try {
-        if (!wanted()) throw const NotWanted();
-        final u = await url(attempt);
-        if (!wanted()) throw const NotWanted();
+          Stop stop, bool disk, String? source, Retry tries, int first) =>
+      tries.run((n) async {
+        final attempt = first + n;
+        final u = await stop.step(url(attempt));
         // These tries are the only ones: each asks the source for the address again.
-        final Resp r;
-        try {
-          r = await net.get(u, source: source, wanted: wanted, maxRetries: 0);
-        } on SlotDropped {
-          throw const NotWanted();
-        }
+        final r = await net.get(u, source: source, stop: stop, maxRetries: 0);
         if (r.status >= 400 || r.bytes.isEmpty) throw NetException('Image error ${r.status}');
         final bytes = fix == null ? r.bytes : await fix(u, r.bytes);
+        stop.check();
         if (disk) {
           await dir.create(recursive: true);
           final tmp = File('${f.path}.part');
@@ -104,12 +104,7 @@ class ImageCacheDisk {
           await tmp.rename(f.path);
         }
         return bytes;
-      } on NetException {
-        if (attempt >= 2) rethrow;
-        await Future<void>.delayed(Duration(seconds: 1 << attempt));
-      }
-    }
-  }
+      }, stop: stop);
 
   /// What a cached file's address is compared by: its file name, without the server or query.
   static String _name(Uri u) => u.path.split('/').lastWhere((s) => s.isNotEmpty, orElse: () => u.path);
@@ -161,5 +156,27 @@ class _Cached {
     final end = all.indexOf(10, _magic.length);
     if (end < 0) return _Cached(all, null);
     return _Cached(Uint8List.sublistView(all, end + 1), utf8.decode(Uint8List.sublistView(all, _magic.length, end), allowMalformed: true));
+  }
+}
+
+/// One download and everyone waiting for it. Its [stop] stops once every caller's has; a caller
+/// without one keeps it going.
+class _Fetch {
+  final stop = Stop();
+  late final Future<Uint8List> bytes;
+  final _callers = <Stop>[];
+  var _kept = false;
+
+  void join(Stop? caller) {
+    if (caller == null) {
+      _kept = true;
+      return;
+    }
+    _callers.add(caller);
+    caller.onStop(_left);
+  }
+
+  void _left() {
+    if (!_kept && _callers.every((c) => c.stopped)) stop.stop();
   }
 }

@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../core/reader_session.dart';
 import '../core/reading_mode.dart';
 import '../core/settings.dart';
+import '../core/work.dart' show Stop;
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
@@ -126,6 +127,10 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
   bool menu = false, zoomed = false, edge = false, ctrl = false, madeFullscreen = false;
   DateTime lastWheel = DateTime(0);
 
+  /// Stops when the chapter's pages aren't wanted any more (another chapter, the reader closed):
+  /// those still downloading or waiting end there.
+  var _pagesWanted = Stop();
+
   final _fingers = <int, Offset>{}; // touches on the page
   double wz = 1, wx = 0; // continuous mode
   double? seek; // page under the slider thumb
@@ -177,6 +182,8 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
   void didUpdateWidget(ReaderScreen old) {
     super.didUpdateWidget(old);
     if (old.gallery.key == widget.gallery.key) return;
+    _pagesWanted.stop();
+    _pagesWanted = Stop();
     session.seriesKey = widget.gallery.seriesKey;
     _mode = null;
     if (_shapeWanted) WidgetsBinding.instance.addPostFrameCallback((_) => mounted && _shapeWanted ? _measureShape() : null);
@@ -190,8 +197,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
         fix: (u, b) => _source.fixPage(u, b),
         check: () => _source.listedPageUrl(g, i),
         source: _source.id,
-        // Preloaded pages of a chapter left behind aren't fetched.
-        wanted: () => mounted && widget.gallery.key == g.key);
+        stop: _pagesWanted);
   }
 
   /// What a page is drawn, preloaded and measured from, all one decode: no bigger than the
@@ -303,6 +309,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
 
   @override
   void dispose() {
+    _pagesWanted.stop();
     HardwareKeyboard.instance.removeHandler(_watchCtrl);
     _route?.animation?.removeStatusListener(_routeMoved);
     _route?.navigator?.userGestureInProgressNotifier.removeListener(_routeMoved);

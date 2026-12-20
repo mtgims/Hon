@@ -762,13 +762,13 @@ void main() {
         return Uri.parse('http://127.0.0.1:${server.port}/p.png');
       }
 
-      var left = false;
-      final alone = a.images.get('alone', url, wanted: () => !left);
-      final closed = a.images.get('shared', url, wanted: () => !left);
-      final reopened = a.images.get('shared', url, wanted: () => true);
-      left = true;
+      final left = Stop();
+      final alone = a.images.get('alone', url, stop: left);
+      final closed = a.images.get('shared', url, stop: left);
+      final reopened = a.images.get('shared', url, stop: Stop());
+      left.stop();
       gate.complete();
-      await expectLater(alone, throwsA(isA<NotWanted>()));
+      await expectLater(alone, throwsA(isA<Stopped>()));
       expect(await reopened, isNotEmpty);
       expect(await closed, isNotEmpty);
       expect(hits, 1);

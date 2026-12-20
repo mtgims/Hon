@@ -480,13 +480,13 @@ class _DetailScreenState extends State<DetailScreen> {
           width: w,
           height: box.maxHeight.isFinite ? min(h, box.maxHeight) : h,
           color: p.raised,
-          child: !remote || small.isEmpty || small == g.thumb ? null : Image(image: AppImage.url(small, source: g.source), fit: BoxFit.cover, gaplessPlayback: true));
+          child: !remote || small.isEmpty || small == g.thumb ? null : CoverImage(AppImage.url(small, source: g.source), fit: BoxFit.cover, gaplessPlayback: true));
     }
 
     Widget sized(ImageProvider i, {bool remote = true}) => LayoutBuilder(builder: (context, box) {
           final w = box.maxWidth.isFinite ? box.maxWidth : 400.0;
-          return Image(
-              image: BoxImage.of(context, i, Size(w, box.maxHeight.isFinite ? box.maxHeight : w * 2), BoxFit.contain),
+          return CoverImage(
+              BoxImage.of(context, i, Size(w, box.maxHeight.isFinite ? box.maxHeight : w * 2), BoxFit.contain),
               fit: BoxFit.contain,
               filterQuality: FilterQuality.medium,
               frameBuilder: (_, child, frame, sync) => frame != null || sync ? child : coverSpace(box, remote: remote),

@@ -87,6 +87,18 @@ void main() {
       expect(stop.child().reason, StopReason.paused);
     });
 
+    test('dropped stops when the work is removed or gone, even after a pause, but not for the pause', () {
+      final paused = Stop(), gone = Stop();
+      final d = paused.dropped;
+      paused.stop(StopReason.paused);
+      expect(d.stopped, isFalse);
+      paused.stop(StopReason.removed);
+      expect(d.reason, StopReason.removed);
+      gone.stop();
+      expect(gone.dropped.reason, StopReason.gone, reason: 'asked for after it stopped');
+      expect((Stop()..stop(StopReason.paused)).dropped.stopped, isFalse);
+    });
+
     test('a wait ends as soon as it is stopped', () async {
       final stop = Stop(), clock = Stopwatch()..start();
       final wait = stop.wait(const Duration(hours: 1));
@@ -157,14 +169,14 @@ void main() {
 
     test('newest first: the last job asked for starts as soon as a place frees', () async {
       final pool = Pool(1, newestFirst: true), order = <int>[], gates = [for (var i = 0; i < 4; i++) Completer<void>()];
-      final jobs = [
-        for (var i = 0; i < 4; i++)
-          pool.run(() async {
-            order.add(i);
-            await gates[i].future;
-          }),
-      ];
-      await pumpEventQueue();
+      final jobs = <Future<void>>[];
+      for (var i = 0; i < 4; i++) {
+        jobs.add(pool.run(() async {
+          order.add(i);
+          await gates[i].future;
+        }));
+        await pumpEventQueue();
+      }
       expect(order, [0]);
       gates[0].complete();
       await pumpEventQueue();
@@ -174,6 +186,41 @@ void main() {
       }
       await Future.wait(jobs);
       expect(order, [0, 3, 2, 1]);
+    });
+
+    test('newest first: jobs asked for together keep their order, ahead of those asked before', () async {
+      final pool = Pool(1, newestFirst: true), order = <String>[], hold = Completer<void>();
+      Future<void> job(String name) => pool.run(() async {
+            order.add(name);
+            if (name == 'held') await hold.future;
+          });
+      final jobs = [job('held')];
+      await pumpEventQueue();
+      jobs.addAll([job('a1'), job('a2'), job('a3')]);
+      await pumpEventQueue();
+      jobs.addAll([job('b1'), job('b2'), job('b3')]);
+      await pumpEventQueue();
+      hold.complete();
+      await Future.wait(jobs);
+      expect(order, ['held', 'b1', 'b2', 'b3', 'a1', 'a2', 'a3']);
+    });
+
+    test('newest first: a job stopped while it waits leaves the order of the others as it was', () async {
+      final pool = Pool(1, newestFirst: true), order = <String>[], hold = Completer<void>(), stop = Stop();
+      Future<void> job(String name, {Stop? s}) => pool.run(() async {
+            order.add(name);
+            if (name == 'held') await hold.future;
+          }, stop: s);
+      final jobs = [job('held')];
+      await pumpEventQueue();
+      final gone = job('a1', s: stop);
+      jobs.addAll([job('a2'), job('a3')]);
+      stop.stop();
+      jobs.add(job('a4'));
+      await expectLater(gone, throwsA(isA<Stopped>()));
+      hold.complete();
+      await Future.wait(jobs);
+      expect(order, ['held', 'a2', 'a3', 'a4']);
     });
 
     test('a job stopped while it waits never starts, and gives its place to the next', () async {

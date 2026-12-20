@@ -15,8 +15,26 @@ import 'navigation.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
-/// What a tab is called: the name the user gave it, or its sort's.
-String catalogueTabName(CatalogueTab t) => t.name.trim().isNotEmpty ? t.name.trim() : sortName(t.query.sort);
+/// What a tab is called: the name the user gave it, or its sort's followed by the first of what
+/// narrows it and how many more, so two tabs on one sort read apart.
+String catalogueTabName(CatalogueTab t) {
+  if (t.name.trim().isNotEmpty) return t.name.trim();
+  final q = t.query;
+  final parts = [
+    if (q.text.trim().isNotEmpty) '“${q.text.trim()}”',
+    ...q.types.map(typeName),
+    ...q.genres.map(genreName),
+    ...q.genresNot.map((g) => '−${genreName(g)}'),
+    ...q.tags,
+    ...q.authors,
+    ...q.statuses.map(statusName),
+    ...q.ratings.map(ratingName),
+    ...q.languages,
+    if (q.yearFrom case final from?) q.yearTo == null ? '≥$from' : '$from–${q.yearTo}' else if (q.yearTo case final to?) '≤$to',
+  ];
+  final more = parts.length - 2;
+  return [sortName(q.sort), ...parts.take(2)].join(' · ') + (more > 0 ? ' +$more' : '');
+}
 
 String sortName(CatalogueSort s) => switch (s) {
       CatalogueSort.trendingWeek => tr('Trending this week'),
@@ -293,8 +311,8 @@ class CatalogueTile extends StatelessWidget {
       color: p.raised,
       child: url.isEmpty
           ? Center(child: Icon(Icons.image_outlined, color: p.s.outline))
-          : Image(
-              image: BoxImage.of(context, AppImage.url(url), Size(coverPx / MediaQuery.devicePixelRatioOf(context),
+          : CoverImage(
+              BoxImage.of(context, AppImage.url(url), Size(coverPx / MediaQuery.devicePixelRatioOf(context),
                   coverPx / MediaQuery.devicePixelRatioOf(context) / s.d('grid.aspect')), BoxFit.cover),
               fit: BoxFit.cover,
               filterQuality: FilterQuality.medium,
@@ -575,7 +593,7 @@ class _CatalogueEditorState extends State<_CatalogueEditor> {
               padding: const EdgeInsets.all(20),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 _label(tr('Name')),
-                TextField(controller: name, decoration: InputDecoration(hintText: sortName(q.sort))),
+                TextField(controller: name, decoration: InputDecoration(hintText: catalogueTabName(CatalogueTab('', q)))),
                 _label(tr('Sort')),
                 Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
                   for (final s in CatalogueSort.values)

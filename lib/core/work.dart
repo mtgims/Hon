@@ -39,6 +39,15 @@ class Stop {
   StopReason? _reason;
   final _onStop = <void Function()>[];
   final _children = <Stop>[];
+  Stop? _dropped;
+
+  /// Stops once the work is dropped (removed, or gone), not while it's only paused: what is
+  /// on its way then may still arrive and be kept.
+  Stop get dropped {
+    final d = _dropped ??= Stop();
+    if (_reason case final r? when r != StopReason.paused) d.stop(r);
+    return d;
+  }
 
   StopReason? get reason => _reason;
   bool get stopped => _reason != null;
@@ -51,6 +60,7 @@ class Stop {
       for (final c in _children) {
         c.stop(reason);
       }
+      _dropped?.stop(reason);
       return;
     }
     if (_reason != null) return;
@@ -62,6 +72,7 @@ class Stop {
     for (final c in _children) {
       c.stop(reason);
     }
+    if (reason != StopReason.paused) _dropped?.stop(reason);
   }
 
   /// Throws [Stopped] once stopped.
@@ -138,9 +149,14 @@ class Retry {
 class Pool {
   Pool(this.limit, {bool Function(Set<String> a, Set<String> b)? clash, this.newestFirst = false}) : _clash = clash ?? _overlap;
 
-  /// Whether the job asked for last starts first: what was asked for long ago may not be
-  /// wanted any more.
+  /// Whether the jobs asked for last start first: what was asked for long ago may not be
+  /// wanted any more. Jobs asked for in one go (one frame's covers, laid out top to bottom)
+  /// keep their own order among themselves.
   final bool newestFirst;
+
+  /// How many waiting jobs at the front were asked for in this go, in the order they came.
+  int _fresh = 0;
+  bool _goEnds = false;
 
   /// A lower limit lets running jobs finish; a higher one starts waiting jobs at once.
   int limit;
@@ -167,9 +183,23 @@ class Pool {
       _take(apart);
     } else {
       final turn = (Completer<void>(), apart);
-      newestFirst ? _waiting.insert(0, turn) : _waiting.add(turn);
+      if (newestFirst) {
+        _waiting.insert(_fresh++, turn);
+        if (!_goEnds) {
+          _goEnds = true;
+          scheduleMicrotask(() {
+            _fresh = 0;
+            _goEnds = false;
+          });
+        }
+      } else {
+        _waiting.add(turn);
+      }
       stop?.onStop(() {
-        if (_waiting.remove(turn)) turn.$1.completeError(Stopped(stop.reason!));
+        final i = _waiting.indexOf(turn);
+        if (i < 0) return;
+        _removeAt(i);
+        turn.$1.completeError(Stopped(stop.reason!));
       });
       _next();
       await turn.$1.future; // the place is taken by _next
@@ -197,10 +227,15 @@ class Pool {
         i++;
         continue;
       }
-      _waiting.removeAt(i);
+      _removeAt(i);
       _take(apart);
       turn.complete();
     }
+  }
+
+  void _removeAt(int i) {
+    _waiting.removeAt(i);
+    if (i < _fresh) _fresh--;
   }
 }
 

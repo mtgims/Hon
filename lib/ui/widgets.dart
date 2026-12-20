@@ -10,6 +10,7 @@ import '../core/app.dart';
 import '../core/change.dart';
 import '../core/images.dart';
 import '../core/library.dart';
+import '../core/work.dart' show Retry, Stop, Stopped;
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
@@ -158,8 +159,8 @@ class AppImage extends ImageProvider<AppImage> {
   final Future<Uri> Function(int attempt) url;
   final Future<Uint8List> Function(Uri, Uint8List)? fix;
 
-  /// False once whoever asked doesn't need it any more: what isn't fetched yet isn't.
-  final bool Function()? wanted;
+  /// Stops once whoever asked doesn't need it any more: its download ends where it is.
+  final Stop? stop;
 
   /// Where the picture comes from now, to tell whether the cached file is still it.
   final Future<Uri?> Function()? check;
@@ -167,10 +168,10 @@ class AppImage extends ImageProvider<AppImage> {
   /// The source it's for, whose rate limits it keeps.
   final String? source;
 
-  /// A cover: fetched and decoded a few at a time, newest first, and dropped if nothing shows it
-  /// any more by its turn. Only its first frame is drawn.
+  /// A cover: fetched and decoded a few at a time, newest first, and dropped, or its download
+  /// ended, once nothing shows it. Only its first frame is drawn.
   final bool cover;
-  const AppImage(this.key, this.url, {this.fix, this.wanted, this.check, this.source, this.cover = false});
+  const AppImage(this.key, this.url, {this.fix, this.stop, this.check, this.source, this.cover = false});
 
   factory AppImage.url(String u, {String? source}) => AppImage(u, (_) async => Uri.parse(u), source: source, cover: true);
 
@@ -186,24 +187,25 @@ class AppImage extends ImageProvider<AppImage> {
     if (!cover) return MultiFrameImageStreamCompleter(codec: _load(cacheKey, decode), scale: 1);
     final done = Completer<ImageInfo>();
     final c = _CoverCompleter(done.future);
-    done.complete(_cover(cacheKey, decode, () => c.shown));
+    done.complete(_cover(cacheKey, decode, c.unseen));
     return c;
   }
 
-  Future<ImageInfo> _cover(Object cacheKey, ImageDecoderCallback decode, bool Function() shown) async {
+  Future<ImageInfo> _cover(Object cacheKey, ImageDecoderCallback decode, Stop unseen) async {
     try {
-      return await app.covers.run(() async {
-        if (!shown()) throw const NotWanted();
-        final bytes = await app.images.get(key, url, fix: fix, wanted: shown, check: check, source: source);
-        if (!shown()) throw const NotWanted();
-        final codec = await decode(await imageBuffer(bytes));
-        try {
-          return ImageInfo(image: (await codec.getNextFrame()).image);
-        } finally {
-          codec.dispose();
-        }
-      });
-    } on NotWanted {
+      // A try that failed gives its place back while it waits to try again.
+      return await ImageCacheDisk.retries.run(
+          (attempt) => app.covers.run(() async {
+                final bytes = await app.images.get(key, url, fix: fix, stop: unseen, check: check, source: source, tries: const Retry(1), attempt: attempt);
+                final codec = await unseen.step(decode(await imageBuffer(bytes)));
+                try {
+                  return ImageInfo(image: (await codec.getNextFrame()).image);
+                } finally {
+                  codec.dispose();
+                }
+              }, stop: unseen),
+          stop: unseen);
+    } on Stopped {
       // Nothing shows it to tell: it's forgotten, and asked for anew when shown again.
       _forget(cacheKey);
       return Completer<ImageInfo>().future;
@@ -215,7 +217,7 @@ class AppImage extends ImageProvider<AppImage> {
 
   Future<ui.Codec> _load(Object cacheKey, ImageDecoderCallback decode) async {
     try {
-      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, wanted: wanted, check: check, source: source)));
+      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, stop: stop, check: check, source: source)));
     } catch (_) {
       _forget(cacheKey);
       rethrow;
@@ -231,13 +233,56 @@ class AppImage extends ImageProvider<AppImage> {
   int get hashCode => key.hashCode;
 }
 
+/// A cover that is asked for only while its page is on screen. Flutter's [Image] keeps waiting
+/// for a picture it hasn't drawn yet even on a hidden page (another section, a tab behind,
+/// a page under the reader), which would keep that cover wanted and fetched ahead of the ones in
+/// sight. Until its first picture, a hidden one is left out; once drawn, it stays.
+class CoverImage extends StatefulWidget {
+  const CoverImage(this.image,
+      {super.key, this.fit, this.filterQuality = FilterQuality.medium, this.gaplessPlayback = false, this.frameBuilder, this.errorBuilder});
+  final ImageProvider image;
+  final BoxFit? fit;
+  final FilterQuality filterQuality;
+  final bool gaplessPlayback;
+  final ImageFrameBuilder? frameBuilder;
+  final ImageErrorWidgetBuilder? errorBuilder;
+
+  @override
+  State<CoverImage> createState() => _CoverImageState();
+}
+
+class _CoverImageState extends State<CoverImage> {
+  ImageProvider? _drawn;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = TickerMode.valuesOf(context).enabled;
+    if (!shown && _drawn != widget.image) {
+      const empty = SizedBox.expand();
+      return widget.frameBuilder?.call(context, empty, null, false) ?? empty;
+    }
+    return Image(
+      image: widget.image,
+      fit: widget.fit,
+      filterQuality: widget.filterQuality,
+      gaplessPlayback: widget.gaplessPlayback,
+      errorBuilder: widget.errorBuilder,
+      frameBuilder: (context, child, frame, sync) {
+        if (frame != null || sync) _drawn = widget.image;
+        return widget.frameBuilder?.call(context, child, frame, sync) ?? child;
+      },
+    );
+  }
+}
+
 /// A cover's completer, which knows whether anything still shows it. The image cache listens to
-/// every image until it has loaded, so a cover with only that one listener is on no screen.
+/// every image until it has loaded, so a cover left with only that one listener is on no screen:
+/// [unseen] stops then. A widget handing the cover to another in one frame removes its listener
+/// after the other added one, so the count is looked at once the frame's work is done.
 class _CoverCompleter extends OneFrameImageStreamCompleter {
   _CoverCompleter(super.image);
+  final unseen = Stop();
   var _listeners = 0;
-
-  bool get shown => _listeners != 1;
 
   @override
   void addListener(ImageStreamListener listener) {
@@ -249,6 +294,7 @@ class _CoverCompleter extends OneFrameImageStreamCompleter {
   void removeListener(ImageStreamListener listener) {
     _listeners--;
     super.removeListener(listener);
+    if (_listeners <= 1) scheduleMicrotask(() => _listeners <= 1 ? unseen.stop() : null);
   }
 }
 
@@ -270,6 +316,11 @@ class BoxImage extends ImageProvider<BoxImageKey> {
     int up(double v) => ((v * dpr / 64).ceil() * 64).clamp(64, 8192);
     return BoxImage(image, width: up(box.width), height: up(box.height), fit: fit);
   }
+
+  @override
+  bool operator ==(Object other) => other is BoxImage && other.image == image && other.width == width && other.height == height && other.fit == fit;
+  @override
+  int get hashCode => Object.hash(image, width, height, fit);
 
   @override
   Future<BoxImageKey> obtainKey(ImageConfiguration c) {

@@ -252,8 +252,8 @@ class GalleryCover extends StatelessWidget {
     Widget img(ImageProvider i) => LayoutBuilder(builder: (context, box) {
           final w = box.maxWidth.isFinite ? box.maxWidth : width;
           final h = box.maxHeight.isFinite ? box.maxHeight : w * 2;
-          return Image(
-              image: BoxImage.of(context, i, Size(w, h), fit),
+          return CoverImage(
+              BoxImage.of(context, i, Size(w, h), fit),
               fit: fit,
               gaplessPlayback: true,
               filterQuality: FilterQuality.medium,

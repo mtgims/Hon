@@ -37,6 +37,9 @@ class TransportResponse {
 
   Future<void> drain() => body.drain<void>().catchError((_) {});
 
+  /// Lets go of the body unread: the transport stops downloading it.
+  Future<void> cancel() => body.listen(null, onError: (_) {}).cancel();
+
   /// The body as it arrives. Fails with [TransportException] `timeout` when less than
   /// [atLeast] bytes arrive in a [stall]: a site trickling a few bytes now and then would
   /// otherwise keep the read, and whoever waits on it, going for good. With [within], also
