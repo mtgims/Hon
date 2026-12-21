@@ -82,6 +82,9 @@ class FakeWebPages implements WebPages {
   /// The next hidden page, given what it's for.
   FakeHiddenPage Function({required bool check, required String cookie})? next;
 
+  /// Whose each page was, in order.
+  final owners = <String>[];
+
   /// What the user did on a sign-in page or a shown check: null is backing out.
   Future<SignedIn?> Function(Uri start)? signedIn;
   Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? checked;
@@ -94,7 +97,8 @@ class FakeWebPages implements WebPages {
   Future<void> look() async {}
 
   @override
-  HiddenPage hidden({bool check = false, String cookie = ''}) {
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''}) {
+    owners.add(owner);
     final p = next!(check: check, cookie: cookie);
     pages.add(p);
     return p;

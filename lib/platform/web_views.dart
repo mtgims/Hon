@@ -10,8 +10,8 @@ import '../core/l10n.dart';
 import '../extensions/web_pages.dart';
 
 /// A page nobody sees, in this device's web engine.
-HiddenPage hiddenPage({bool check = false, String cookie = ''}) => Platform.isAndroid
-    ? _AndroidHidden(check: check, cookie: cookie)
+HiddenPage hiddenPage({bool check = false, String cookie = '', String owner = ''}) => Platform.isAndroid
+    ? _AndroidHidden(check: check, cookie: cookie, owner: owner)
     : DesktopWeb.here
         ? _DesktopHidden(cookie)
         : _AppleHidden();
@@ -43,13 +43,17 @@ class _AndroidHidden implements HiddenPage {
 
   /// A `Cookie` header: the page has a profile of its own and starts with these.
   final String cookie;
-  _AndroidHidden({this.check = false, this.cookie = ''});
+
+  /// The extension: its pages share a WebView profile of their own (WebService.kt).
+  final String owner;
+  _AndroidHidden({this.check = false, this.cookie = '', this.owner = ''});
 
   @override
   Future<void> open(Uri url, String? html) async => _id = await _ch.invokeMethod<int>('open', {
         'url': '$url',
         'html': html,
         'check': check,
+        'profile': owner,
         'cookies': [for (final part in cookie.split(';')) if (part.contains('=')) part.trim()],
       });
 
@@ -62,7 +66,8 @@ class _AndroidHidden implements HiddenPage {
   }
 
   @override
-  Future<List<PageCookie>> cookies(Uri url) async => _AndroidWeb.parseCookies(await _ch.invokeMethod<String>('cookies', {'url': '$url'}) ?? '', url);
+  Future<List<PageCookie>> cookies(Uri url) async =>
+      _AndroidWeb.parseCookies(await _ch.invokeMethod<String>('cookies', {'url': '$url', 'profile': owner}) ?? '', url);
 
   @override
   Future<String?> userAgent() => _ch.invokeMethod<String>('userAgent', {'id': _id});

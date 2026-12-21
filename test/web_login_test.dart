@@ -272,7 +272,7 @@ void main() {
     expect(webPagesMissing, isNotNull);
     expect(DesktopWeb.missing, 'This needs WebKitGTK');
     expect(
-        () => app.extensions.browserRun!((url: Uri.parse('https://comix.to/'), html: null, expression: '1', timeout: const Duration(seconds: 1)), ''),
+        () => app.extensions.browserRun!((url: Uri.parse('https://comix.to/'), html: null, expression: '1', timeout: const Duration(seconds: 1)), '', 'checked.site'),
         throwsA(isA<StateError>().having((e) => e.message, 'message', contains('This needs WebKitGTK'))));
   }, skip: !desktop);
 }

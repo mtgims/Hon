@@ -238,7 +238,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
 
   /// Hidden page for `host.browser.run`, with `cookie` being what the extension's jar sends there
   /// (a passed check, say). Null where the device has no web view.
-  Future<String?> Function(BrowserRun run, String cookie)? browserRun;
+  Future<String?> Function(BrowserRun run, String cookie, String owner)? browserRun;
 
   /// Cronet or URLSession, made where the extensions' requests run.
   final PlatformClient platformTransport;
@@ -579,7 +579,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
           throw StateError(tr('{host} needs a web page to run in, and Hon has none on this device', {'host': r.url.host}));
         }
         final src = sources[id];
-        return run(r, src is ExtensionSource ? src.ext.cookieHeader(r.url) : '');
+        if (src is! ExtensionSource) return run(r, '', '');
+        // A page given a sign-in gets a profile of its own, so no other extension's page sees it.
+        return run(r, src.ext.cookieHeader(r.url), src.ext.sendsSignIn(r.url) ? id : '');
       },
       onChallenge: (host, {required hadPass, passAge, required agent}) => Telemetry.log('challenge', {
         'src': id, 'host': host, 'hadPass': hadPass, if (passAge != null) 'passAgeS': passAge.inSeconds, 'agent': agent, //

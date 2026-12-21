@@ -305,8 +305,10 @@ as if it came from `url`) where the user doesn't see it, evaluates `expression` 
 something other than null, and returns that value. A value over 16 MB as JSON, as much as a
 request may bring, fails with the code `browser`. Every platform has such pages. On Linux,
 Windows and Android each one starts with the extension's own cookies for `url` (a passed
-browser check, say) and skips images; Linux and Windows also skip media and fonts. On Apple
-devices it shares the app's web view cookies. Where the web engine is missing the call
+browser check, say) and skips images; Linux and Windows also skip media and fonts. On
+Android, a page given one of the extension's sign-in cookies opens in a cookie store of the
+extension's own, so no other extension's page sees them; other pages share one store, as on
+WebView versions without profiles. On Apple devices it shares the app's web view cookies. Where the web engine is missing the call
 fails with the code `browser` and a message that says what to install. See the engine
 README for the details.
 

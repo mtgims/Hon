@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/extensions/web_pages.dart';
 import 'package:hon/platform/web_views.dart';
@@ -20,8 +21,8 @@ Future<String?> _webProcess() async {
   return pid.isEmpty ? null : pid;
 }
 
-Future<String?> _run(String html, String expression, {Duration timeout = const Duration(seconds: 10), String cookie = ''}) =>
-    _checks.run((url: _site, html: html, expression: expression, timeout: timeout), cookie);
+Future<String?> _run(String html, String expression, {Duration timeout = const Duration(seconds: 10), String cookie = '', String owner = ''}) =>
+    _checks.run((url: _site, html: html, expression: expression, timeout: timeout), cookie, owner);
 
 bool _sameCookies(PageSeen a, PageSeen b) => '${a.cookies}' == '${b.cookies}';
 
@@ -96,5 +97,18 @@ void main() {
     expect(await _webProcess(), isNotNull);
     await Future<void>.delayed(const Duration(seconds: 20));
     expect(await _webProcess(), isNull);
+  });
+
+  testWidgets("one extension's pages never see another's cookies, where the WebView has profiles", (t) async {
+    final apart = await const MethodChannel('hon/hidden-web').invokeMethod<bool>('apart');
+    Future<String> sees(String owner, [String cookie = '']) async =>
+        jsonDecode((await _run('<p>', '"[" + document.cookie + "]"', cookie: cookie, owner: owner))!) as String;
+    expect(await sees('site.one', 'session=one'), '[session=one]');
+    if (apart != true) {
+      markTestSkipped('This WebView has no profiles: every hidden page shares one cookie store');
+      return;
+    }
+    expect(await sees('site.two'), '[]', reason: 'another extension, the same site, at once');
+    expect(await sees('site.one'), '[session=one]', reason: "the extension's own pages share theirs");
   });
 }

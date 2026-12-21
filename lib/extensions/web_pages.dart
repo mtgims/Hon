@@ -78,7 +78,10 @@ abstract class WebPages {
 
   /// [check]: laid out and drawn, with images, as check scripts wait for a page that renders.
   /// [cookie]: a `Cookie` header to start with where pages don't share the app's cookies.
-  HiddenPage hidden({bool check = false, String cookie = ''});
+  /// [owner]: an extension's id when the page is given its sign-in: such pages get a profile of
+  /// the extension's own where the device has profiles, so no other extension's page sees it.
+  /// Empty: the shared profile.
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''});
 
   /// Opens [start] and returns the cookies then held for each of [hosts], or null if the user
   /// backed out. Finishes by itself once every cookie in [needed] is set. Cookies and storage
@@ -98,7 +101,7 @@ class NoWebPages implements WebPages {
   @override
   Future<void> look() async {}
   @override
-  HiddenPage hidden({bool check = false, String cookie = ''}) => throw StateError(missing);
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''}) => throw StateError(missing);
   @override
   Future<SignedIn?> signIn({required String name, required Uri start, required List<String> hosts, required List<String> needed}) async => null;
   @override
@@ -129,7 +132,8 @@ class BrowserChecks {
       this.answerWithin = const Duration(seconds: 15),
       this.maxAnswer = 16 << 20});
 
-  HiddenPage _hidden({bool check = false, String cookie = ''}) => _Answering(pages.hidden(check: check, cookie: cookie), answerWithin);
+  HiddenPage _hidden({bool check = false, String cookie = '', String owner = ''}) =>
+      _Answering(pages.hidden(check: check, cookie: cookie, owner: owner), answerWithin);
 
   Future<void> _look() => _within('look', pages.look(), answerWithin, () {});
 
@@ -214,13 +218,13 @@ class BrowserChecks {
 
   /// `host.browser.run`: opens the page out of sight and evaluates the expression until it gives
   /// a value, returned as JSON text. Desktop and Android pages have their own profile and start with [cookie]
-  /// (a `Cookie` header); on Apple devices they share the app's cookies.
-  Future<String?> run(BrowserRun run, [String cookie = '']) async {
+  /// (a `Cookie` header); on Apple devices they share the app's cookies. [owner]: as for [WebPages.hidden].
+  Future<String?> run(BrowserRun run, [String cookie = '', String owner = '']) async {
     await _look();
     if (pages.missing case final missing?) throw StateError('${tr('{host} needs a web page to run in', {'host': run.url.host})}: $missing');
     final js = '(function(){try{var v=(${run.expression});'
         'return v===undefined||v===null?null:JSON.stringify(v);}catch(e){return null;}})()';
-    final page = _hidden(cookie: cookie);
+    final page = _hidden(cookie: cookie, owner: owner);
     await page.open(run.url, run.html);
     final done = Completer<String?>();
     final until = Awake.timer(run.timeout, () {

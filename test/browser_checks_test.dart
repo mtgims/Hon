@@ -178,4 +178,11 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(page.evals, asked);
   });
+
+  test("a run's page opens under the owner it was given, a check's in the shared profile", () async {
+    final pages = FakeWebPages(next: ({required check, required cookie}) => FakeHiddenPage(answer: (_) => '1'));
+    await checks(pages).pass('Site', url, const [], show: false, openWhenNeeded: true);
+    await checks(pages).run((url: url, html: null, expression: '1', timeout: const Duration(seconds: 1)), '', 'site.two');
+    expect(pages.owners, ['', 'site.two']);
+  });
 }

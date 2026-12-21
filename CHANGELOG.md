@@ -90,6 +90,10 @@ and the files it exports and imports (settings, rules, backups).
 - Best versions no longer waits for the slowest source, and its "Comparing sources…" row stays put until every source has answered instead of blinking.
 - Hon opens much sooner with many extensions installed: their code is read the first time each one is used, not all at startup. With 167 extensions on Linux the window showed after about 2 s, now about 0.6 s.
 
+### Security
+
+- Android: a hidden page an extension opens with your sign-in for its site keeps its cookies in a store of that extension's own, so another extension's page on the same site can't read them. Other hidden pages still share one store, which costs no extra memory. Needs a WebView with profiles: older ones keep sharing.
+
 ### Internal
 - `HiddenPage.watch`: a page that reports what changed on it (Android's, from its own process) instead of being asked every tick; `BrowserChecks` asks the others. Strings over 64 KB between Hon and the pages' process go through a file in the cache, since Binder refuses a message over 1 MB. `host.browser.run` refuses an answer over 16 MB. When the pages' renderer ends, their calls fail and the process stays, instead of the process crashing. `integration_test/hidden_pages_android_test.dart` runs on the Android emulator in CI.
 

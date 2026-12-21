@@ -574,13 +574,18 @@ class Extension {
 
   /// For requests the app makes itself (images): what a browser would send from this jar, with
   /// sign-in cookies over HTTPS only.
-  String cookieHeader(Uri uri) {
+  String cookieHeader(Uri uri) => [for (final c in _sent(uri, _credentials())) '${c.name}=${c.value}'].join('; ');
+
+  /// Whether [cookieHeader] for [uri] carries a sign-in cookie (`login.cookies`).
+  bool sendsSignIn(Uri uri) {
     final creds = _credentials();
-    return [
-      for (final c in _jar.matching(uri))
-        if (!creds.mentions(c.value) && (uri.isScheme('https') || !creds.isLoginCookie(c.name, c.domain))) '${c.name}=${c.value}',
-    ].join('; ');
+    return _sent(uri, creds).any((c) => creds.isLoginCookie(c.name, c.domain));
   }
+
+  Iterable<({String name, String value, String domain})> _sent(Uri uri, Credentials creds) => [
+        for (final c in _jar.matching(uri))
+          if (!creds.mentions(c.value) && (uri.isScheme('https') || !creds.isLoginCookie(c.name, c.domain))) (name: c.name, value: c.value, domain: c.domain),
+      ];
 
   /// Runs the extension's `tests` in order (all, or [only]); a test passes unless it throws.
   /// They usually hit the live site, so only run them when the user asks.

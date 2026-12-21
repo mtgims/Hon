@@ -111,6 +111,7 @@ object HiddenWeb {
                             ask(WebService.OPEN, data.apply {
                                 putString("url", args["url"] as String)
                                 putBoolean("check", args["check"] == true)
+                                putString("profile", args["profile"] as String?)
                                 putStringArrayList("cookies", ArrayList((args["cookies"] as? List<*>)?.map { "$it" } ?: emptyList()))
                             }) { b ->
                                 if (b.containsKey("error")) closed()
@@ -146,9 +147,21 @@ object HiddenWeb {
                     result.success(null)
                 }
                 // "a=1; b=2" for that URL, HttpOnly ones included.
-                "cookies" -> ask(WebService.COOKIES, Bundle().apply { putString("url", args["url"] as String) }) { b -> answer(b) { it.getString("value") } }
+                "cookies" -> ask(WebService.COOKIES, Bundle().apply {
+                    putString("url", args["url"] as String)
+                    putString("profile", args["profile"] as String?)
+                }) { b -> answer(b) { it.getString("value") } }
                 // What the page sends, kept with a check's cookie: Cloudflare ties the two.
                 "userAgent" -> ask(WebService.AGENT, Bundle().apply { putInt("id", args["id"] as Int) }) { b -> answer(b) { it.getString("value") } }
+                // Whether one extension's pages are kept from another's (WebView profiles).
+                "apart" -> {
+                    open++
+                    main.removeCallbacks(letGo)
+                    ask(WebService.APART, Bundle()) { b ->
+                        closed()
+                        answer(b) { it.getBoolean("value") }
+                    }
+                }
                 "close" -> {
                     val id = args["id"] as Int
                     watching.remove(id)?.let { asked.remove(it) }

@@ -23,6 +23,10 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.webkit.Profile
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 // Pages nobody sees (HiddenWeb.kt asks for them), in a process of their own (":web" in the
 // manifest). WebView does its browser work on the main thread of the process it is in, and in
@@ -36,11 +40,12 @@ class WebService : Service() {
         const val AGENT = 4
         const val CLOSE = 5
         const val WATCH = 6
+        const val APART = 7
     }
 
     // Looks at a page for Hon and tells it only what changed, so a search's pages cost Hon's
     // main thread nothing while they load.
-    private inner class Watch(val page: Int, val js: String, val url: String?, val every: Long, val to: Messenger, val ask: Int) : Runnable {
+    private inner class Watch(val page: Int, val js: String, val url: String?, val every: Long, val to: Messenger, val ask: Int, val jar: CookieManager) : Runnable {
         var busy = false
         var said: Pair<String?, String>? = null
 
@@ -52,7 +57,7 @@ class WebService : Service() {
                 web.evaluateJavascript(js) { v ->
                     busy = false
                     if (watches[page] !== this) return@evaluateJavascript
-                    val now = v to (url?.let { CookieManager.getInstance().getCookie(it) } ?: "")
+                    val now = v to (url?.let { jar.getCookie(it) } ?: "")
                     if (now != said) {
                         said = now
                         say { Handover.put(this@WebService, this, "value", now.first); putString("cookies", now.second) }
@@ -68,6 +73,18 @@ class WebService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val watches = HashMap<Int, Watch>()
     private val pages = HashMap<Int, WebView>()
+    private val jars = HashMap<Int, CookieManager>()
+
+    // Each extension's pages get a WebView profile of their own (cookies, storage, cache), so one
+    // extension's page never sees another's cookies, sign-ins included. A WebView too old for
+    // profiles keeps every page in the default one.
+    private val profiles by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
+
+    private fun profile(owner: String?): String? =
+        if (owner.isNullOrEmpty() || !profiles) null else "ext-" + owner.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+    private fun jar(profile: String?): CookieManager =
+        profile?.let { ProfileStore.getInstance().getOrCreateProfile(it).cookieManager } ?: CookieManager.getInstance()
     private var next = 1
     private var stage: FrameLayout? = null
     private var shown: Presentation? = null
@@ -83,6 +100,10 @@ class WebService : Service() {
         WebView.setDataDirectorySuffix("web")
         CookieManager.getInstance().removeAllCookies(null)
         WebStorage.getInstance().deleteAllData()
+        if (profiles) {
+            val store = ProfileStore.getInstance()
+            store.allProfileNames.filter { it != Profile.DEFAULT_PROFILE_NAME }.forEach { store.deleteProfile(it) }
+        }
     }
 
     override fun onBind(intent: Intent): IBinder = messenger.binder
@@ -116,11 +137,13 @@ class WebService : Service() {
                 WATCH -> {
                     val id = data.getInt("id")
                     if (pages[id] == null) return reply { putString("error", "gone") }
-                    val w = Watch(id, data.getString("js") ?: "", data.getString("url"), data.getLong("every").coerceAtLeast(50), to, ask)
+                    val w = Watch(id, data.getString("js") ?: "", data.getString("url"), data.getLong("every").coerceAtLeast(50), to, ask,
+                        jars[id] ?: CookieManager.getInstance())
                     watches.put(id, w)?.let { main.removeCallbacks(it) }
                     w.run()
                 }
-                COOKIES -> reply { putString("value", CookieManager.getInstance().getCookie(data.getString("url")) ?: "") }
+                APART -> reply { putBoolean("value", profiles) }
+                COOKIES -> reply { putString("value", jar(profile(data.getString("profile"))).getCookie(data.getString("url")) ?: "") }
                 AGENT -> reply { putString("value", pages[data.getInt("id")]?.settings?.userAgentString) }
                 CLOSE -> {
                     drop(data.getInt("id"))
@@ -134,6 +157,7 @@ class WebService : Service() {
 
     private fun drop(id: Int) {
         watches.remove(id)?.let { main.removeCallbacks(it) }
+        jars.remove(id)
         pages.remove(id)?.let { web ->
             (web.parent as? ViewGroup)?.removeView(web)
             web.stopLoading()
@@ -146,7 +170,8 @@ class WebService : Service() {
         val id = next++
         val url = data.getString("url")!!
         val check = data.getBoolean("check")
-        val jar = CookieManager.getInstance()
+        val own = profile(data.getString("profile"))
+        val jar = jar(own)
         jar.setAcceptCookie(true)
         data.getStringArrayList("cookies")?.forEach { jar.setCookie(url, it) }
         // A check is drawn, as on screen: Cloudflare's waits on a page that renders.
@@ -171,6 +196,9 @@ class WebService : Service() {
             }
             if (check) webChromeClient = WebChromeClient()
         }
+        // Before it loads anything: a page's profile can't change after.
+        own?.let { WebViewCompat.setProfile(web, it) }
+        jars[id] = jar
         // Its frame from challenges.cloudflare.com never finishes without its cookie.
         jar.setAcceptThirdPartyCookies(web, check)
         if (check) stage().addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))

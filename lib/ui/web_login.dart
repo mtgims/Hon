@@ -22,7 +22,7 @@ class DeviceWebPages implements WebPages {
   Future<void> look() => DesktopWeb.look();
 
   @override
-  HiddenPage hidden({bool check = false, String cookie = ''}) => hiddenPage(check: check, cookie: cookie);
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''}) => hiddenPage(check: check, cookie: cookie, owner: owner);
 
   NavigatorState _navigator(String host) {
     final c = context();
