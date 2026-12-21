@@ -229,6 +229,21 @@ class Gallery {
     }
   }
 
+  /// A saved chapter's info.json repeats its series' tags and description, so the download
+  /// stands on its own. In memory it holds the series' copy instead of its own.
+  void shareWith(Gallery series) {
+    final theirs = series.tags;
+    if (!identical(tags, theirs) && tags.length == theirs.length) {
+      var same = true;
+      for (var i = 0; same && i < tags.length; i++) {
+        same = tags[i] == theirs[i];
+      }
+      if (same) tags = theirs;
+    }
+    if (description == series.description) description = series.description;
+  }
+
+
   factory Gallery.fromJson(Map<String, dynamic> j) => Gallery(
         source: j['source'] as String? ?? 'local',
         id: '${j['id'] ?? ''}',

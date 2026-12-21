@@ -39,6 +39,25 @@ Future<void> load(WidgetTester t) async {
 int shownWidth(WidgetTester t) => t.widget<RawImage>(find.byType(RawImage).first).image!.width;
 
 void main() {
+  testWidgets('pages preloaded ahead stay decoded when the image cache is emptied', (t) async {
+    t.view
+      ..physicalSize = const Size(400, 800)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final files = await pages(t, [for (var i = 0; i < 6; i++) (400, 600)]);
+    app.settings.set('reader.preload', 3);
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'x', title: 'X', pages: 6), pages: files)));
+    await load(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await load(t);
+    // Covers loading elsewhere push older pictures out of the cache; here, all at once.
+    imageCache.clear();
+    expect(imageCache.liveImageCount, greaterThanOrEqualTo(4), reason: 'the page shown and the 3 after it');
+    await t.pumpWidget(const SizedBox());
+    await load(t);
+    expect(imageCache.liveImageCount, 0, reason: 'let go when the reader closes');
+  });
+
   testWidgets('a page bigger than the screen decodes to it; zoomed in or at Original size, in full', (t) async {
     t.view
       ..physicalSize = const Size(400, 800)

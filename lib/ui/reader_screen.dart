@@ -341,6 +341,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (_awake ?? false) AppWindow.keepAwake(false);
     if (_orientation != 'auto') SystemChrome.setPreferredOrientations(const []);
     auto?.cancel();
+    for (final (stream, held) in _ahead.values) {
+      stream.removeListener(held);
+    }
     disposeStrip();
     disposePager();
     // Not under the next chapter's reader, which has its own.
@@ -366,9 +369,23 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         _measureAhead();
       });
 
+  /// Pages decoded ahead, held until the reader moves past them: a page only in the image
+  /// cache could be pushed out by covers before it is shown.
+  final _ahead = <ImageProvider, (ImageStream, ImageStreamListener)>{};
+
   void _preload() {
-    for (final (c, i) in reading.ahead(app.settings.i('reader.preload'))) {
-      precacheImage(_decoded(c, i), context, onError: (_, _) {});
+    final want = {for (final (c, i) in reading.ahead(app.settings.i('reader.preload'))) _decoded(c, i)};
+    _ahead.removeWhere((provider, held) {
+      if (want.contains(provider)) return false;
+      held.$1.removeListener(held.$2);
+      return true;
+    });
+    final config = createLocalImageConfiguration(context);
+    for (final provider in want) {
+      if (_ahead.containsKey(provider)) continue;
+      final stream = provider.resolve(config), held = ImageStreamListener((info, _) => info.dispose(), onError: (_, _) {});
+      stream.addListener(held);
+      _ahead[provider] = (stream, held);
     }
     _measureAhead();
   }

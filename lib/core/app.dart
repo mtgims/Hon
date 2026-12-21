@@ -193,9 +193,11 @@ class App {
     final sec = secrets ?? Secrets();
     await sec.load();
     final net = Net();
+    // Until the extensions' shared client runs, then theirs: one engine for all of Hon.
+    var client = platformTransport;
     void applyNet() {
       final proxy = settings.s('net.proxy').trim();
-      final platform = platformTransport(settings.b('net.cronet'));
+      final platform = client(settings.b('net.cronet'));
       if (proxy != net.proxy || platform != net.platform) net.reset();
       net
         ..proxy = proxy
@@ -228,6 +230,10 @@ class App {
         file: JsonFile(p.join(data, 'extensions.json'), persist: persist, away: true),
         checksFile: JsonFile(p.join(data, 'browser-checks.json'), persist: persist),
         storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
+    extensions.onClientChanged = () {
+      client = extensions.client;
+      applyNet();
+    };
     await extensions.load();
     net.authHeaders = extensions.headersFor;
     net.gate = extensions;

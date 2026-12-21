@@ -260,17 +260,25 @@ class Extensions extends ChangeNotifier implements SiteGate {
 
   NetConfig get net {
     final proxy = settings.s('net.proxy').trim();
-    final platform = platformTransport(settings.b('net.cronet'));
     return NetConfig(
         userAgent: settings.agentFor('ext.ua'),
         proxy: proxyOverride ?? (proxy.isEmpty ? null : proxy),
         trustedCertificates: trustedCertificates,
         rateLimited: rateLimited,
-        platform: platform == null ? null : (_shared?.factory ?? platform));
+        platform: client(settings.b('net.cronet')));
   }
 
-  /// The platform's client (Cronet, URLSession) once for every extension, not once per isolate.
+  /// The platform's client (Cronet, URLSession) once for all of Hon, extensions and the app's
+  /// own requests alike: one engine, one connection pool, closed while nothing is asked of it.
   SharedTransport? _shared;
+  Transport Function()? _sharedClient;
+
+  /// [platformTransport] through the shared isolate once it runs; the same function each time,
+  /// so a caller can tell when it changed.
+  Transport Function()? client(bool enabled) => !enabled ? null : (_sharedClient ?? platformTransport(true));
+
+  /// Called when [client] gives another function: the shared isolate started or died.
+  void Function()? onClientChanged;
 
   Future<void> _share() async {
     final make = platformTransport(true);
@@ -279,8 +287,12 @@ class Extensions extends ChangeNotifier implements SiteGate {
       _shared = await SharedTransport.start(make, onDied: () {
         // Each extension makes its own from here on; running ones restart to drop the dead one.
         _shared = null;
+        _sharedClient = null;
+        onClientChanged?.call();
         unawaited(reconfigure());
       });
+      _sharedClient = _shared!.factory;
+      onClientChanged?.call();
     } catch (e) {
       // Each extension makes its own then.
       debugPrint('Shared network client failed to start: $e');

@@ -31,6 +31,30 @@ Future<void> saveChapter(String home, Gallery g, Chapter c) async {
 }
 
 void main() {
+  test("saved chapters hold their series' tags and description, not copies, and keep their own on disk", () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    final a = l.series('a', 'Alpha', chapters: 3)
+      ..tags = [const Tag('genre', 'action'), const Tag('artist', 'someone')]
+      ..description = 'A long description of the series.';
+    final home = await saveSeries(d.path, a);
+    // One chapter saved when the series had other tags: it keeps them.
+    final odd = a.chapterOf(a.chapters[2])..tags = [const Tag('genre', 'drama')];
+    await File(p.join(home, '003', 'info.json')).writeAsString(odd.encode());
+    final lib = Library(() => d.path);
+    await lib.scan();
+    final alpha = lib.items.single;
+    expect(alpha.chapters, hasLength(3));
+    expect(alpha.chapters[0].gallery.tags, same(alpha.gallery.tags));
+    expect(alpha.chapters[1].gallery.tags, same(alpha.gallery.tags));
+    expect(alpha.chapters[2].gallery.tags.map((t) => t.key), ['genre:drama']);
+    expect(alpha.chapters[0].gallery.description, same(alpha.gallery.description));
+
+    final onDisk = Gallery.decode(await File(p.join(home, '001', 'info.json')).readAsString())!;
+    expect(onDisk.tags.map((t) => t.key), ['genre:action', 'artist:someone']);
+    expect(onDisk.description, 'A long description of the series.');
+  });
+
   test('a scan keeps what did not change and reads again only what did', () async {
     final d = await Directory.systemTemp.createTemp();
     addTearDown(() => d.delete(recursive: true));
