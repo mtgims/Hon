@@ -801,8 +801,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
                 // Apart from the next tool's label when both fill their width.
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis,
-                      style: text.labelSmall?.copyWith(color: on ? p.s.primary : p.muted)),
+                  child: SlotLabel(label, style: text.labelSmall?.copyWith(color: on ? p.s.primary : p.muted)),
                 ),
               ]),
             ),

@@ -73,11 +73,7 @@ class _IosSegments<T> extends StatelessWidget {
       // Equal segments, as wide as the longest label when nothing sets the width.
       var width = box.maxWidth;
       if (!width.isFinite) {
-        final scaler = MediaQuery.textScalerOf(context);
-        final widest = segments.fold(0.0, (w, s) {
-          final t = TextPainter(text: TextSpan(text: s.$2, style: on), textScaler: scaler, textDirection: TextDirection.ltr, maxLines: 1)..layout();
-          return math.max(w, t.width);
-        });
+        final widest = segments.fold(0.0, (w, s) => math.max(w, measureText(context, s.$2, on, maxLines: 1).width));
         width = (widest + 32) * segments.length + 2 * Glass.inset;
       }
       final each = (width - 2 * Glass.inset) / segments.length;

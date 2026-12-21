@@ -710,14 +710,7 @@ class ReadLabel extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final style = DefaultTextStyle.of(context).style;
         final cut = text.indexOf(': ');
-        final fits = (TextPainter(
-                    text: TextSpan(text: text, style: style),
-                    maxLines: 1,
-                    textScaler: MediaQuery.textScalerOf(context),
-                    textDirection: Directionality.of(context))
-                  ..layout(maxWidth: box.maxWidth))
-                .didExceedMaxLines ==
-            false;
+        final fits = !measureText(context, text, null, maxLines: 1, maxWidth: box.maxWidth).cut;
         if (fits || cut < 0) return Text(text, maxLines: 2, overflow: TextOverflow.ellipsis);
         return Text.rich(
             TextSpan(children: [

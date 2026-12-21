@@ -17,6 +17,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
     ### Internal    only matters to developers (hidden in the app unless the user turns it on;
                     Hon's own addition to Keep a Changelog's six)
 
+- Text that sizes a layout is measured through `measureText`, as `Text` draws it (bold text included); the UI audit tours a bold, large-text layout and flags any word broken across lines.
+- No word of a label breaks across lines any more. With the system's bold text on, the credits on a catalogue title split "Story" over two lines, and text measured to size a column, a fold or a bar came out narrower than drawn in eleven more places. In Spanish with large text or at a large App size, the bottom bar's "Configuración", the card menu's "Seleccionar", the reader's "Automático" and a settings value beside its title broke mid-word too. Now such a label is drawn a little smaller, a settings value or a Move here button goes under its text, and the Navigation settings leave out a row's icon when its name needs the room.
 - A catalogue tab you haven't named is called by its sort and what narrows it, such as “Top rated · Manhwa” or “Latest updates · Manhua · Action +2”, so two tabs on one sort no longer look the same.
 - One "- " line per change. Write it for someone who uses the app, not for
   someone who reads the code: say what they will notice, and where.

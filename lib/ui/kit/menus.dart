@@ -136,7 +136,7 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
                                 child: Column(children: [
                                   Icon(q.icon, color: p.s.primary),
                                   const SizedBox(height: 5),
-                                  Text(q.short ?? q.label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: text.labelMedium),
+                                  SlotLabel(q.short ?? q.label, style: text.labelMedium),
                                 ]),
                               ),
                             ),
@@ -274,7 +274,7 @@ Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<Me
                           child: Column(children: [
                             Icon(q.icon, size: 22, color: q.danger ? p.s.error : p.s.onSurface),
                             const SizedBox(height: 4),
-                            Text(q.short ?? q.label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: text.labelMedium),
+                            SlotLabel(q.short ?? q.label, style: text.labelMedium),
                           ]),
                         ),
                       ),
@@ -300,7 +300,7 @@ Future<MenuAct?> _popover(BuildContext context, Offset? at, Widget? top, List<Me
                                 child: Column(children: [
                                   Icon(q.icon, size: 21, color: p.s.primary),
                                   const SizedBox(height: 4),
-                                  Text(q.short ?? q.label, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: text.labelMedium),
+                                  SlotLabel(q.short ?? q.label, style: text.labelMedium),
                                 ]),
                               ),
                             ),

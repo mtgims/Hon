@@ -21,19 +21,14 @@ class SmallChip extends StatelessWidget {
   /// The height of one row of chips.
   static double rowHeight(BuildContext context) {
     final desk = isDesktop(context);
-    final line = (TextPainter(text: TextSpan(text: 'A', style: _style(context)), textDirection: TextDirection.ltr, textScaler: MediaQuery.textScalerOf(context))
-          ..layout())
-        .height;
+    final line = measureText(context, 'A', _style(context)).height;
     return line + _padding(desk).vertical + _gap(desk).vertical;
   }
 
   /// How wide a chip with [label] is laid out, with [leading] the width of what goes before it.
   static double widthOf(BuildContext context, String label, {double leading = 0}) {
     final desk = isDesktop(context);
-    final text = TextPainter(
-        text: TextSpan(text: label, style: _style(context)), textDirection: Directionality.of(context), textScaler: MediaQuery.textScalerOf(context))
-      ..layout();
-    return text.width + (leading > 0 ? leading + 4 : 0) + _padding(desk).horizontal + _gap(desk).horizontal;
+    return measureText(context, label, _style(context)).width + (leading > 0 ? leading + 4 : 0) + _padding(desk).horizontal + _gap(desk).horizontal;
   }
 
   /// How many of [count] chips, [width] giving each one's, fit in [rows] rows of a [Wrap] [maxWidth]

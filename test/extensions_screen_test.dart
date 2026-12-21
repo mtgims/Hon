@@ -17,6 +17,7 @@ import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 
 import 'fake_web_pages.dart';
+import 'support/fonts.dart';
 import 'package:hon/ui/navigation.dart';
 
 const code = r'''
@@ -467,6 +468,7 @@ var extension = {
 
   for (final style in ['material', 'ios']) {
     testWidgets('a choice shows its value where a control goes, not as a link under the title ($style)', (t) async {
+      await realFonts(t);
       await start(t, const Size(390, 844), layout: 'touch', style: style);
       await t.pumpWidget(const ReaderApp());
       await t.pump();

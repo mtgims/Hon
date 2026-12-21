@@ -112,23 +112,26 @@ class OtherSite extends Site {
 
 /// [scale] is Settings › Appearance › App size.
 /// [lang] is Settings › Appearance › Language.
-typedef Config = ({String name, Size size, double dpr, String layout, String style, String theme, double text, double scale, String lang});
+/// [bold] is the system's bold text (Android's Accessibility › Bold text, iOS's Bold Text).
+typedef Config = ({String name, Size size, double dpr, String layout, String style, String theme, double text, double scale, String lang, bool bold});
 
 const configs = <Config>[
-  (name: 'desktop-1400', size: Size(1400, 860), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'en'),
-  (name: 'desktop-940-light', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'light', text: 1, scale: 1, lang: 'en'),
-  (name: 'desktop-640', size: Size(640, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'en'),
-  (name: 'android', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'en'),
-  (name: 'android-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'en'),
-  (name: 'ios', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en'),
-  (name: 'tablet', size: Size(1024, 1366), dpr: 1, layout: 'touch', style: 'ios', theme: 'light', text: 1, scale: 1, lang: 'en'),
-  (name: 'tablet-landscape', size: Size(1366, 1024), dpr: 1, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en'),
-  (name: 'android-app-size-150', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1.5, lang: 'en'),
+  (name: 'desktop-1400', size: Size(1400, 860), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'desktop-940-light', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'light', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'desktop-640', size: Size(640, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'android', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'android-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'en', bold: false),
+  (name: 'ios', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'tablet', size: Size(1024, 1366), dpr: 1, layout: 'touch', style: 'ios', theme: 'light', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'tablet-landscape', size: Size(1366, 1024), dpr: 1, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'android-app-size-150', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1.5, lang: 'en', bold: false),
   // Spanish runs longer than English.
-  (name: 'android-es', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'es-419'),
-  (name: 'android-es-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'es-419'),
-  (name: 'ios-es-ES', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'es-ES'),
-  (name: 'desktop-940-es', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'es-419'),
+  (name: 'android-es', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'es-419', bold: false),
+  (name: 'android-es-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'es-419', bold: false),
+  // Bold text draws wider than the same text measured without it.
+  (name: 'android-bold-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1.3, scale: 1, lang: 'en', bold: true),
+  (name: 'ios-es-ES', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'es-ES', bold: false),
+  (name: 'desktop-940-es', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'es-419', bold: false),
 ];
 
 Future<void> settle(WidgetTester t, [int n = 4]) async {
@@ -315,6 +318,7 @@ class Audit {
             .length;
         if (lines >= 3 && words <= lines * 1.2) add('squeezed to a word per line: "$s"');
       }
+      if (_brokenWord(r) case final w?) add('a word broken across lines: "$w" in "$s"');
       if (!r.didExceedMaxLines || s.length > 32) continue;
       // Titles of galleries and of pages in the top bar may be cut; labels may not.
       if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is NavigationToolbar)).evaluate().isNotEmpty) {
@@ -323,6 +327,32 @@ class Audit {
       add('cut off: "$s"');
     }
   }
+
+  /// A word of a label split across two lines, as when its box was sized by text measured
+  /// without what the screen draws it with. Gallery titles, which may be long words in a narrow
+  /// card, and scripts written without spaces are left out.
+  String? _brokenWord(RenderParagraph r) {
+    final s = r.text.toPlainText();
+    if (s.length > 80 || !s.contains(_letter)) return null;
+    final e = find.byElementPredicate((x) => x.renderObject == r).evaluate();
+    if (e.isEmpty ||
+        find.ancestor(of: find.byElementPredicate((x) => x == e.first), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
+      return null;
+    }
+    final painter = TextPainter(
+        text: r.text, textDirection: r.textDirection, textScaler: r.textScaler, maxLines: r.maxLines, locale: r.locale, strutStyle: r.strutStyle, textWidthBasis: r.textWidthBasis, textHeightBehavior: r.textHeightBehavior)
+      ..layout(maxWidth: r.size.width);
+    if (painter.computeLineMetrics().length < 2) return null;
+    double top(int i) => painter.getBoxesForSelection(TextSelection(baseOffset: i, extentOffset: i + 1)).first.top;
+    for (var i = 1; i < s.length; i++) {
+      if (!_letter.hasMatch(s[i - 1]) || !_letter.hasMatch(s[i])) continue;
+      if (painter.getBoxesForSelection(TextSelection(baseOffset: i - 1, extentOffset: i)).isEmpty || painter.getBoxesForSelection(TextSelection(baseOffset: i, extentOffset: i + 1)).isEmpty) continue;
+      if (top(i) > top(i - 1)) return s.substring(s.lastIndexOf(RegExp(r'\s'), i) + 1).split(RegExp(r'\s')).first;
+    }
+    return null;
+  }
+
+  static final _letter = RegExp(r'[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]', unicode: true);
 
   void _buttons() {
     final seen = <String, IconData?>{};
@@ -412,6 +442,7 @@ Future<Audit> boot(WidgetTester t, Config c) async {
   t.view.physicalSize = c.size * c.dpr;
   t.view.devicePixelRatio = c.dpr;
   t.platformDispatcher.textScaleFactorTestValue = c.text;
+  t.platformDispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(boldText: c.bold);
   // Tests draw shadows as solid outlines unless told otherwise.
   debugDisableShadows = false;
   addTearDown(() => debugDisableShadows = true);

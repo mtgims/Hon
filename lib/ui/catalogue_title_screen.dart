@@ -148,10 +148,8 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
         onPressed: best == null ? null : () => _add(best.$1),
       );
       return LayoutBuilder(builder: (context, box) {
-        final style = Theme.of(context).textTheme.labelLarge, scaler = MediaQuery.textScalerOf(context);
-        double label(String s) => (TextPainter(text: TextSpan(text: s, style: style), textDirection: Directionality.of(context), textScaler: scaler)
-              ..layout())
-            .width;
+        final style = Theme.of(context).textTheme.labelLarge;
+        double label(String s) => measureText(context, s, style).width;
         // A button with an icon: 16 before it, the icon, 8, the label, then 24.
         double width(String s) => 16 + 20 + 8 + label(s) + 24;
         // Measured with Read's longer label, so the two don't move when it changes.
@@ -230,10 +228,7 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
     );
   }
 
-  static double _lineHeight(BuildContext context, TextStyle? style) =>
-      (TextPainter(text: TextSpan(text: 'A', style: style), textDirection: TextDirection.ltr, textScaler: MediaQuery.textScalerOf(context))
-            ..layout())
-          .height;
+  static double _lineHeight(BuildContext context, TextStyle? style) => measureText(context, 'A', style).height;
 
   /// As many lines as fit in the height it's given; cut short, a tap shows it all, and another
   /// cuts it again.
@@ -241,13 +236,7 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
         final name = catalogueName(t);
         if (!box.maxHeight.isFinite) return SelectableText(name, style: style, onTap: () => setState(() => _titleOpen = false));
         final lines = math.max(2, box.maxHeight ~/ _lineHeight(context, style));
-        final cut = (TextPainter(
-                text: TextSpan(text: name, style: style),
-                textDirection: Directionality.of(context),
-                textScaler: MediaQuery.textScalerOf(context),
-                maxLines: lines)
-              ..layout(maxWidth: box.maxWidth))
-            .didExceedMaxLines;
+        final cut = measureText(context, name, style, maxLines: lines, maxWidth: box.maxWidth).cut;
         final shown = Text(name, style: style, maxLines: lines, overflow: TextOverflow.ellipsis);
         return cut ? GestureDetector(onTap: () => setState(() => _titleOpen = true), child: shown) : shown;
       });
@@ -411,10 +400,7 @@ class _Credits extends StatelessWidget {
       if (authors.where((a) => !both.contains(a)).toList() case final l when l.isNotEmpty) (tr('Story'), l),
       if (artists.where((a) => !both.contains(a)).toList() case final l when l.isNotEmpty) (tr('Art'), l),
     ];
-    final scaler = MediaQuery.textScalerOf(context), dir = Directionality.of(context);
-    final labelWidth = rows
-        .map((r) => (TextPainter(text: TextSpan(text: r.$1, style: style), textDirection: dir, textScaler: scaler)..layout()).width)
-        .fold(0.0, math.max);
+    final labelWidth = rows.map((r) => measureText(context, r.$1, style?.copyWith(color: p.muted)).width).fold(0.0, math.max);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       for (final (role, names) in rows)
         Builder(

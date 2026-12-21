@@ -306,15 +306,14 @@ extension on OptTile {
               for (final e in choicesOf(o).entries) MenuAct(e.value, () => s.set(k, e.key), checked: s.s(k) == e.key),
             ]);
         return LayoutBuilder(builder: (context, box) {
-          double width(String t, TextStyle? st) =>
-              (TextPainter(text: TextSpan(text: t, style: st), textDirection: TextDirection.ltr, textScaler: MediaQuery.textScalerOf(context), maxLines: 1)
-                    ..layout())
-                  .width;
+          double width(String t, TextStyle? st) => measureText(context, t, st, maxLines: 1).width;
           // Beside the title like a dropdown, taking up to half the row, while the title keeps room
-          // for a few words; else under it, so the title isn't squeezed to a word per line.
+          // for a few words and neither breaks a word; else under it.
           final room = box.maxWidth - 16 - 8 - (changed ? 48 : 0) - 12 - 24;
           final valueRoom = math.min(width(label, text.bodyMedium), room / 2);
-          if (room - valueRoom < math.min(width(o.label, RowText.title(context)), 120)) {
+          final title = RowText.title(context);
+          if (room - valueRoom < math.max(math.min(width(o.label, title), 120), widestWord(context, o.label, title)) ||
+              valueRoom < widestWord(context, label, text.bodyMedium)) {
             return row(value: label, trailing: Padding(padding: const EdgeInsets.only(left: 8, right: 8), child: arrow), onTap: pick);
           }
           return row(
@@ -940,15 +939,20 @@ class _DragRow extends StatelessWidget {
                   cursor: SystemMouseCursors.grab,
                   child: Padding(padding: const EdgeInsets.all(8), child: Icon(Icons.drag_indicator, size: 20, color: p.muted))),
             ),
-            if (icon != null) Padding(padding: EdgeInsets.only(right: tiled ? 16 : 12), child: tiled ? settingsIcon(context, icon!) : Icon(icon, size: 19)),
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
-                if (help.isNotEmpty)
-                  Text(help, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
-              ]),
+              child: KeepWords(
+                need: widestWord(context, title, const TextStyle(fontWeight: FontWeight.w500)),
+                lead: icon == null
+                    ? null
+                    : Padding(padding: EdgeInsets.only(right: tiled ? 16 : 12), child: tiled ? settingsIcon(context, icon!) : Icon(icon, size: 19)),
+                main: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(title, style: const TextStyle(fontWeight: FontWeight.w500)),
+                  if (help.isNotEmpty)
+                    Text(help, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
+                ]),
+                side: actions.isEmpty ? null : Row(mainAxisSize: MainAxisSize.min, children: actions),
+              ),
             ),
-            ...actions,
           ]),
         ),
       ),
