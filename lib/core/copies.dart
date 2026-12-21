@@ -41,46 +41,6 @@ class Copies {
 
   bool shown(Gallery g) => settings.verdict(g, 'browse').action != BlAction.hide;
 
-  /// [g] (its series page) searched on every other source by its names until one of the results
-  /// is it ([askByNames]). A copy found brings its own names, and the sources that found nothing
-  /// are asked again with those, so a site that only lists a title in Spanish is found through a
-  /// copy elsewhere that names it in Spanish. Returns source id → the results, the first few as
-  /// series pages, hidden ones left out. Sources are asked a few at a time (`search.parallel`);
-  /// [each] gets each source's results as they come. Once [stop] is stopped, no other source is
-  /// asked.
-  Future<Map<String, List<Gallery>>> searchOthers(Gallery g, CopyLoader loader,
-      {void Function(String source, List<Gallery> results)? each, Stop? stop}) async {
-    final known = NameList(g, lang: langOf(sources[g.source]));
-    final pool = Pool(settings.d('search.parallel').round());
-    final out = <String, List<Gallery>>{}, asked = <String, Set<String>>{}, failed = <String>{};
-    Future<void> round(List<Source> list) => Future.wait([
-          for (final s in list)
-            pool.run(() async {
-              try {
-                out[s.id] = await askByNames(s, known, asked.putIfAbsent(s.id, () => {}), loader, have: out[s.id] ?? const [], stop: stop);
-              } on Stopped {
-                rethrow;
-              } catch (_) {
-                failed.add(s.id);
-                out[s.id] ??= const [];
-              }
-              each?.call(s.id, out[s.id]!);
-            }, stop: stop).catchError((Object _) {}, test: (e) => e is Stopped),
-        ]);
-
-    final others = [for (final s in sources.values) if (s.id != g.source) s];
-    await round(others);
-    while (!(stop?.stopped ?? false)) {
-      final again = [
-        for (final s in others)
-          if (!failed.contains(s.id) && !out[s.id]!.any(known.matches) && known.next(s.languages, asked[s.id]!, most: names) != null) s,
-      ];
-      if (again.isEmpty) break;
-      await round(again);
-    }
-    return out;
-  }
-
   /// `versions.names`: the most searches by name one source gets for a title.
   int get names => settings.d('versions.names').round();
 
@@ -286,59 +246,91 @@ class CopyLoader extends ChangeNotifier {
   }
 }
 
-/// An all-sources search's title looked for under its other names on the sources that answered
-/// without it, as they answer: nothing waits for the slowest source. A source is asked by the
-/// names known when it answered, and again when a copy found elsewhere brings a name it wasn't
-/// asked in ([Copies.askByNames]).
-class OtherNames {
-  OtherNames(this.copies, this.loader, String query, {required this.changed}) : _key = titleKey(query);
+/// A title looked for under its names on the sources that don't have it yet, as their answers
+/// come: nothing waits for the slowest source. A copy found brings its own names, and a source
+/// that hasn't the title is asked again by them, so a site that only lists a title in Spanish is
+/// found through a copy elsewhere that names it in Spanish ([Copies.askByNames]).
+///
+/// [NameSearch.search]: a search's title, from the sources' answers to the words searched
+/// ([update]), once one of them is a series titled as searched. [NameSearch.title]: a title
+/// already known, asked of the sources given to [askAll] from its own name on.
+class NameSearch {
+  NameSearch.search(this.copies, this.loader, String query, {required this.changed}) : _query = titleKey(query);
+
+  NameSearch.title(this.copies, this.loader, Gallery title, {required this.changed}) : _query = null {
+    _names = NameList(title, lang: Copies.langOf(copies.sources[title.source]));
+  }
 
   final Copies copies;
   final CopyLoader loader;
 
-  /// Called when [found] or [busy] changes, never from [update] itself.
+  /// Called when [results], [found] or [busy] change, never from [update] or [askAll] themselves.
   final void Function() changed;
-  final String _key;
+
+  /// The words searched, as a key; null for a known title.
+  final String? _query;
   final _stop = Stop();
   late final _pool = Pool(copies.settings.d('search.parallel').round());
 
   NameList? _names;
-  final _asked = <String, Set<String>>{}, _running = <String>{}, _failed = <String>{};
+  final _asked = <String, Set<String>>{}, _running = <String>{}, _failed = <String>{}, _sources = <String>{};
 
-  /// Source id → its results that are the title, found by another name.
+  /// Source id → every result its searches by name gave, the first few as series pages, hidden
+  /// ones left out; empty when its search failed.
+  final results = <String, List<Gallery>>{};
+
+  /// Source id → its [results] that are the title.
   final found = <String, List<Gallery>>{};
 
   /// Whether a source is being asked.
   bool get busy => _running.isNotEmpty;
 
-  final _copies = <String, List<_Copy>>{};
+  /// Each source's copies by where they came from: its answer to the search, and its searches by
+  /// name.
+  final _copies = <(String, bool), List<_Copy>>{};
 
   /// Title key → the copies that carry it, so a name learned looks up the copies it makes the
   /// title instead of checking every one again.
   final _byKey = <String, Set<_Copy>>{};
   final _matched = HashSet<_Copy>.identity();
 
-  /// Sources with a copy that is the title.
-  final _has = <String>{};
-
   /// How many of the names' keys were looked up in [_byKey].
   var _looked = 0;
 
-  /// [source]'s copies in order with their facts, replacing those it gave before: the first few
-  /// as series pages, [found] among them. Once one is a series titled as searched, with its
-  /// series page in, the names of every copy that is the title are learned, and the sources
-  /// without it are asked by them. Costs what [source]'s copies and the names they bring in do.
+  /// Completes once every source given to [askAll] has answered and none is asked any more, or
+  /// once stopped.
+  Future<void> get done => _done.future;
+  final _done = Completer<void>();
+
+  /// [source]'s answer to the search: its copies in order with their facts, replacing those it
+  /// gave before, the first few as series pages. Costs what those copies and the names they bring
+  /// in do.
   void update(String source, List<(Gallery, CopyFacts)> copies) {
-    if (_stop.stopped || _key.length < 3 || this.copies.names < 2) return;
-    for (final c in _copies[source] ?? const <_Copy>[]) {
+    if (_stop.stopped) return;
+    _sources.add(source);
+    _set(source, false, copies);
+    _go();
+  }
+
+  /// [sources] asked from the title's own name on.
+  void askAll(Iterable<Source> sources) {
+    for (final s in sources) {
+      _sources.add(s.id);
+      _asked.putIfAbsent(s.id, () => {});
+    }
+    _go();
+    _settle();
+  }
+
+  void _set(String source, bool asked, List<(Gallery, CopyFacts)> copies) {
+    for (final c in _copies[(source, asked)] ?? const <_Copy>[]) {
       _matched.remove(c);
       for (final k in c.facts.names.keys) {
         _byKey[k]?.remove(c);
       }
     }
     final mine = [for (final (g, f) in copies) _Copy(g, f)];
-    _copies[source] = mine;
-    _has.remove(source);
+    _copies[(source, asked)] = mine;
     for (final c in mine) {
       for (final k in c.facts.names.keys) {
         (_byKey[k] ??= HashSet.identity()).add(c);
@@ -349,13 +341,20 @@ class OtherNames {
     for (final c in mine) {
       if (names.matchesFacts(c.facts)) _match(c, names);
     }
+  }
+
+  void _go() {
+    final names = _names;
+    if (names == null) return;
     _learn(names);
     _askMissing(names);
   }
 
   NameList? _seed(List<_Copy> copies) {
+    final q = _query;
+    if (q == null || q.length < 3) return null;
     for (final c in copies) {
-      if (c.gallery.isSeries && loader.has(c.gallery) && c.facts.names.containsKey(_key)) {
+      if (c.gallery.isSeries && loader.has(c.gallery) && c.facts.names.containsKey(q)) {
         return NameList(c.gallery, lang: Copies.langOf(this.copies.sources[c.gallery.source]));
       }
     }
@@ -364,9 +363,10 @@ class OtherNames {
 
   void _match(_Copy c, NameList names) {
     if (!_matched.add(c)) return;
-    _has.add(c.gallery.source);
     names.learn(c.gallery, lang: Copies.langOf(copies.sources[c.gallery.source]));
   }
+
+  bool _has(String source) => _matched.any((c) => c.gallery.source == source);
 
   /// Each name not yet looked up makes the copies that carry it the title, whose own names are
   /// then looked up in turn.
@@ -379,12 +379,15 @@ class OtherNames {
   }
 
   void _askMissing(NameList names) {
-    for (final id in _copies.keys) {
+    for (final id in _sources) {
       final s = copies.sources[id];
-      if (s == null || _has.contains(id) || _running.contains(id) || _failed.contains(id)) continue;
-      if (found[id]?.isNotEmpty ?? false) continue;
-      final asked = _asked.putIfAbsent(id, () => {_key});
-      if (names.next(s.languages, asked, most: copies.names) == null) continue;
+      if (s == null || _running.contains(id) || _failed.contains(id) || _has(id)) continue;
+      final asked = _asked.putIfAbsent(id, () => {?_query});
+      if (names.next(s.languages, asked, most: copies.names) == null) {
+        // No name worth a search there: it answered nothing.
+        results[id] ??= const [];
+        continue;
+      }
       _running.add(id);
       unawaited(_ask(s, names, asked));
     }
@@ -392,25 +395,35 @@ class OtherNames {
 
   Future<void> _ask(Source s, NameList names, Set<String> asked) async {
     try {
-      final got = await _pool.run(() => copies.askByNames(s, names, asked, loader, stop: _stop), stop: _stop);
+      final got = await _pool.run(() => copies.askByNames(s, names, asked, loader, have: results[s.id] ?? const [], stop: _stop), stop: _stop);
+      results[s.id] = got;
       found[s.id] = [for (final g in got) if (names.matches(g)) g];
+      _set(s.id, true, [for (final g in got) (g, CopyFacts(g))]);
     } on Stopped {
       return;
     } catch (_) {
       _failed.add(s.id);
+      results[s.id] ??= const [];
     } finally {
       _running.remove(s.id);
     }
     // The copies it found brought their names in.
-    _learn(names);
-    _askMissing(names);
+    _go();
+    _settle();
     changed();
+  }
+
+  void _settle() {
+    if (!_done.isCompleted && !busy && _sources.every(results.containsKey)) _done.complete();
   }
 
   /// `search.parallel` changed.
   void setParallel(int n) => _pool.setLimit(n);
 
-  void stop() => _stop.stop();
+  void stop() {
+    _stop.stop();
+    if (!_done.isCompleted) _done.complete();
+  }
 }
 
 class _Copy {

@@ -350,7 +350,7 @@ void main() {
     final loader = CopyLoader(app.copies);
     addTearDown(loader.dispose);
     loader.fetched[seed.key] = seed;
-    final other = OtherNames(app.copies, loader, 'Solo Leveling', changed: () {});
+    final other = NameSearch.search(app.copies, loader, 'Solo Leveling', changed: () {});
     addTearDown(other.stop);
     other.update('a', [(seed, CopyFacts(seed))]);
     other.update('d', [for (final x in others) (x, CountedFacts(x))]);

@@ -18,6 +18,7 @@ import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
 
 import 'best_versions_test.dart' show SiteLike, series, upTo;
+import 'browse_test.dart' show HeldSource;
 import 'favorites_test.dart' show start;
 
 // What MangaDex's API answered for this series on 2026-12-18: its main title is the romanized
@@ -133,7 +134,8 @@ void main() {
     final down = app.sources['down'] = _Down();
     final loader = CopyLoader(app.copies);
     addTearDown(loader.dispose);
-    await app.copies.searchOthers(mine, loader);
+    final search = NameSearch.title(app.copies, loader, mine, changed: () {})..askAll([down]);
+    await search.done;
     expect(down.searched, ['Academy eseo Saranamgi']);
   });
 
@@ -149,7 +151,7 @@ void main() {
     final loader = CopyLoader(app.copies);
     addTearDown(loader.dispose);
     loader.fetched[seed.key] = seed;
-    final other = OtherNames(app.copies, loader, 'Solo Leveling', changed: () {});
+    final other = NameSearch.search(app.copies, loader, 'Solo Leveling', changed: () {});
     addTearDown(other.stop);
     // C's result comes before B's, whose other name is the one C lists it under.
     for (final (id, g) in [('a', seed), ('c', korean), ('b', bridge)]) {
@@ -170,10 +172,42 @@ void main() {
     final en = app.sources['en'] = SiteLike('en', 'English site', [series('en', "The Extra's Academy Survival Guide", numbers: upTo(140))], langs: ['en']);
     final loader = CopyLoader(app.copies);
     addTearDown(loader.dispose);
-    final r = await app.copies.searchOthers(mine, loader);
+    final search = NameSearch.title(app.copies, loader, mine, changed: () {})..askAll([for (final s in app.sources.values) if (s.id != mine.source) s]);
+    await search.done;
+    final r = search.results;
     final group = groupVersions({mine.source: [mine], ...r}).firstWhere((gr) => gr.copies.any((c) => c.key == mine.key));
     expect(group.copies.map((g) => g.source).toSet(), {'es', 'md', 'en'});
     expect(en.searched.length, lessThanOrEqualTo(3), reason: 'versions.names');
+  });
+
+  test('Compare sources asks a site again by a name another copy brought in without waiting for the slowest site', () async {
+    final dir = await Directory.systemTemp.createTemp('hon-names');
+    addTearDown(() => dir.delete(recursive: true));
+    app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
+    app.sources.clear();
+    app.settings.set('search.parallel', 4.0);
+    final mine = series('es', 'Guía de supervivencia del extra de la academia', numbers: upTo(120), lang: 'es');
+    app.sources['es'] = SiteLike('es', 'Spanish site', [mine], langs: ['es']);
+    app.sources['md'] = SiteLike('md', 'MangaDex', [_onMangaDex()]);
+    app.sources['en'] = SiteLike('en', 'English site', [series('en', "The Extra's Academy Survival Guide", numbers: upTo(140))], langs: ['en']);
+    final held = <Completer<void>>[];
+    app.sources['slow'] = HeldSource('slow', held);
+    final loader = CopyLoader(app.copies);
+    addTearDown(loader.dispose);
+    final search = NameSearch.title(app.copies, loader, mine, changed: () {})
+      ..askAll([for (final s in app.sources.values) if (s.id != mine.source) s]);
+    addTearDown(search.stop);
+    await pumpEventQueue();
+    expect(held.where((c) => !c.isCompleted), isNotEmpty, reason: 'the slow site still searching');
+    expect(search.found['en'], isNotEmpty, reason: 'found by the English name MangaDex brought in');
+    var finished = false;
+    unawaited(search.done.then((_) => finished = true));
+    while (!finished) {
+      for (final c in [...held.where((c) => !c.isCompleted)]) {
+        c.complete();
+      }
+      await pumpEventQueue();
+    }
   });
 
   testWidgets('an all-sources search by one name finds the copies listed under others', (t) async {

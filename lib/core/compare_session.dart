@@ -11,7 +11,7 @@ import 'versions.dart';
 import 'work.dart';
 
 /// Compare sources for one title: its own series page, every other source searched for it by its
-/// names ([Copies.searchOthers]), its copies grouped on another isolate and compared as they come
+/// names ([NameSearch]), its copies grouped on another isolate and compared as they come
 /// in. Worked out at most every [batch], never while drawing.
 class CompareSession extends ChangeNotifier {
   CompareSession(this.gallery,
@@ -37,6 +37,7 @@ class CompareSession extends ChangeNotifier {
   late final VersionGrouping _grouping;
   late final Listenable _settings;
   final _stop = Stop();
+  NameSearch? _names;
   final _facts = HashMap<Gallery, CopyFacts>.identity();
   Map<String, List<Gallery>>? _results;
   var _searching = true, _dirty = false, _working = false;
@@ -71,17 +72,23 @@ class CompareSession extends ChangeNotifier {
     try {
       final d = own ? await _loader.fetch(gallery, fresh: true) : null;
       _stop.check();
+      final names = _names = NameSearch.title(copies, _loader, d ?? gallery, changed: () => _found(_names!));
       _results = {};
       _changed();
-      await copies.searchOthers(d ?? gallery, _loader, stop: _stop, each: (id, l) {
-        _results = {...?_results, id: l};
-        _changed();
-      });
+      names.askAll([for (final s in copies.sources.values) if (s.id != gallery.source) s]);
+      _found(names);
+      await names.done;
       _searching = false;
       _changed();
     } on Stopped {
       return;
     }
+  }
+
+  void _found(NameSearch names) {
+    if (_stop.stopped) return;
+    _results = {...names.results};
+    _changed();
   }
 
   void _changed() {
@@ -147,6 +154,7 @@ class CompareSession extends ChangeNotifier {
   @override
   void dispose() {
     _stop.stop();
+    _names?.stop();
     if (!_done.isCompleted) _done.complete();
     _timer?.cancel();
     _settings.removeListener(_changed);

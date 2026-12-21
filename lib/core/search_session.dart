@@ -84,7 +84,7 @@ class SearchSession extends ChangeNotifier with Store {
     library.addListener(_libraryChanged);
     if (copies case final c?) {
       _loader = CopyLoader(c)..addListener(_bestChanged);
-      _other = OtherNames(c, _loader!, query.text, changed: _foundChanged);
+      _other = NameSearch.search(c, _loader!, query.text, changed: _foundChanged);
       _grouping = VersionGrouping(away: away, changed: _bestChanged);
       _bestSettings = Listenable.merge([for (final k in _bestParts) settings.part(k)])..addListener(_bestSettingsChanged);
     }
@@ -129,7 +129,7 @@ class SearchSession extends ChangeNotifier with Store {
   Timer? _timer;
 
   CopyLoader? _loader;
-  OtherNames? _other;
+  NameSearch? _other;
   VersionGrouping? _grouping;
   Listenable? _bestSettings;
   var _bestDirty = false;
