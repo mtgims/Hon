@@ -246,6 +246,53 @@ class CopyLoader extends ChangeNotifier {
   }
 }
 
+/// Copies from every source grouped by title, for Best versions and Compare sources: each copy's
+/// facts worked out once, the copies grouped on another isolate only when they or the titles kept
+/// apart changed, and a group's series and sample pages loaded when asked for.
+class CopyGroups {
+  CopyGroups(this.loader, {required void Function() changed, bool away = true}) : _grouping = VersionGrouping(away: away, changed: changed);
+
+  final CopyLoader loader;
+  final VersionGrouping _grouping;
+  final _facts = HashMap<Gallery, CopyFacts>.identity();
+  List<List<Gallery>>? _sent;
+  Set<String> _apart = const {};
+
+  CopyFacts factsOf(Gallery g) => _facts[g] ??= CopyFacts(g);
+
+  /// The titles found on two sources or more, as of the last grouping.
+  List<VersionGroup> get groups => _grouping.groups;
+
+  /// Whether copies it was given aren't in [groups] yet.
+  bool get busy => _grouping.busy;
+
+  /// [bySource], each source's copies in order, grouped again unless they (the same objects) and
+  /// [apart] are what was grouped last.
+  void update(List<List<Gallery>> bySource, Set<String> apart) {
+    if (_same(bySource, _sent) && setEquals(apart, _apart)) return;
+    _sent = bySource;
+    _apart = apart;
+    _grouping.update([for (final l in bySource) [for (final g in l) (g, factsOf(g))]], apart);
+  }
+
+  /// [gr]'s copies loaded for comparing ([CopyLoader.load]); stopping ends it quietly.
+  void load(VersionGroup gr, {String? fresh, Stop? stop}) =>
+      unawaited(loader.load(gr, fresh: fresh, stop: stop).catchError((Object _) {}, test: (e) => e is Stopped));
+
+  static bool _same(List<List<Gallery>> a, List<List<Gallery>>? b) {
+    if (b == null || a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].length != b[i].length) return false;
+      for (var j = 0; j < a[i].length; j++) {
+        if (!identical(a[i][j], b[i][j])) return false;
+      }
+    }
+    return true;
+  }
+
+  void dispose() => _grouping.dispose();
+}
+
 /// A title looked for under its names on the sources that don't have it yet, as their answers
 /// come: nothing waits for the slowest source. A copy found brings its own names, and a source
 /// that hasn't the title is asked again by them, so a site that only lists a title in Spanish is

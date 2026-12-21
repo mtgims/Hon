@@ -288,3 +288,45 @@ class Shared<K, V> {
 
   void forget(K key) => _kept.remove(key);
 }
+
+/// Changes gathered for [every] and then worked out together by [work]; with zero, each at once.
+/// A change made while [work] runs (a page already loaded answers at once) runs it again once
+/// it's done, never inside itself. Widget tests pass zero: their fake clock settles at the first
+/// frame with nothing to draw, before a batch ends.
+class Batch {
+  Batch(this.every, this.work);
+  final Duration every;
+  final void Function() work;
+  Timer? _timer;
+  var _working = false, _again = false, _closed = false;
+
+  void mark() {
+    if (_closed) return;
+    if (_working) {
+      _again = true;
+      return;
+    }
+    if (every == Duration.zero) return _run();
+    _timer ??= Timer(every, _run);
+  }
+
+  void _run() {
+    _timer = null;
+    if (_closed || _working) return;
+    _working = true;
+    try {
+      do {
+        _again = false;
+        work();
+      } while (_again && !_closed);
+    } finally {
+      _working = false;
+    }
+  }
+
+  /// Nothing more is worked out.
+  void close() {
+    _closed = true;
+    _timer?.cancel();
+  }
+}

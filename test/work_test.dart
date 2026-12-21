@@ -364,4 +364,45 @@ void main() {
       expect(app.series.known(g.seriesKey)?.chapters.length, 2, reason: 'what comes next in the reader');
     });
   });
+
+  group('Batch', () {
+    test('changes within the window are worked out once, after it', () async {
+      var runs = 0;
+      final b = Batch(const Duration(milliseconds: 40), () => runs++);
+      b.mark();
+      b.mark();
+      expect(runs, 0);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(runs, 1);
+      b.mark();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(runs, 2);
+    });
+
+    test('a change made while working runs it again once done, not inside itself', () {
+      final calls = <String>[];
+      late final Batch b;
+      var first = true;
+      b = Batch(Duration.zero, () {
+        calls.add('start');
+        if (first) {
+          first = false;
+          b.mark();
+        }
+        calls.add('end');
+      });
+      b.mark();
+      expect(calls, ['start', 'end', 'start', 'end']);
+    });
+
+    test('closed, nothing more is worked out', () async {
+      var runs = 0;
+      final b = Batch(const Duration(milliseconds: 20), () => runs++);
+      b.mark();
+      b.close();
+      b.mark();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(runs, 0);
+    });
+  });
 }
