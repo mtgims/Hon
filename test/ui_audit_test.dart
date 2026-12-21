@@ -534,6 +534,16 @@ Future<void> tour(Audit a) async {
   await settle(t, 6);
   await a.check('Series page');
   await a.menusHere();
+  await t.ensureVisible(find.text(tr('About')).first);
+  await settle(t);
+  await t.tap(find.text(tr('About')).hitTestable().first);
+  await settle(t, 2);
+  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
+  await settle(t);
+  await a.check('Series page › About');
+  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, -600));
+  await settle(t);
+  await a.check('Series page, scrolled', targets: false);
   nav.keys['library']!.currentState!.pop();
   await settle(t);
 
@@ -595,6 +605,19 @@ Future<void> tour(Audit a) async {
   await settle(t, 6);
   await a.check('Catalogue title');
   await a.menusHere();
+  for (final tab in ['Versions', 'Similar']) {
+    await t.ensureVisible(find.textContaining(tr(tab)).first);
+    await settle(t);
+    await t.tap(find.textContaining(tr(tab)).hitTestable().first);
+    await settle(t, 2);
+    // Back to the top: a control scrolled under the pinned bar has no room to be tapped.
+    await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
+    await settle(t);
+    await a.check('Catalogue title › $tab');
+  }
+  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, -600));
+  await settle(t);
+  await a.check('Catalogue title, scrolled', targets: false);
   nav.keys['home']!.currentState!.pop();
   await settle(t);
   nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const CatalogueQueryScreen(CatalogueQuery(genres: {'action'}))));

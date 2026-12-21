@@ -1,0 +1,1061 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app.dart';
+import '../core/l10n.dart';
+import 'kit/kit.dart';
+import 'tokens.dart';
+import 'widgets.dart';
+
+/// One of the figures in the line under a title.
+class TitleFigure {
+  const TitleFigure(this.text, {this.bold = '', this.icon, this.spoken = '', this.onTap});
+  final String text;
+
+  /// What a screen reader says for it, when [text] alone doesn't say what it is.
+  final String spoken;
+
+  /// The part of [text] drawn bold, the number in "20 chapters".
+  final String bold;
+
+  /// Drawn before it in the accent, as the star before a score.
+  final IconData? icon;
+  final VoidCallback? onTap;
+}
+
+/// A tab under the title, its content as slivers, and a count beside its name that follows
+/// [TitlePage.counts].
+class TitleTab {
+  const TitleTab(this.label, this.slivers, {this.badge});
+  final String label;
+  final String Function()? badge;
+  final List<Widget> Function(BuildContext context) slivers;
+}
+
+/// Whether a title's page [width] wide lays the cover beside the title, rather than across the top.
+bool titleWide(BuildContext c, double width) => isDesktop(c) ? width >= 600 : touchColumns(c, width, min: 600);
+
+/// Whether a tab's content [width] wide goes in two columns.
+bool aboutColumns(BuildContext c, double width) => isDesktop(c) ? width >= 860 : touchColumns(c, width, min: 860);
+
+/// How the cover is shown: across the top with the title over it, beside the title, or not.
+enum CoverLook { poster, side, none }
+
+/// A title's page, for a catalogue title and a series or gallery alike: the cover (across the top
+/// on a phone, beside the title with the cover blurred behind on wider screens), the title, what
+/// it's like in a row of [figures], the page's [buttons], then [tabs] that stay under the bar as
+/// the page scrolls. Its accent comes from the cover when the user wants it.
+class TitlePage extends StatefulWidget {
+  const TitlePage({
+    super.key,
+    required this.title,
+    this.altTitle = '',
+    this.cover,
+    this.coverAspect = .7,
+    this.colors,
+    this.look = CoverLook.poster,
+    this.pills = const [],
+    this.people,
+    this.figures = const [],
+    this.buttons,
+    this.actions = const [],
+    required this.tabs,
+    this.tab = 0,
+    this.notice,
+    this.onRefresh,
+    this.onCoverTap,
+    this.controller,
+    this.wrapScroll,
+    this.bottomRoom = 0,
+    this.counts,
+  });
+
+  final String title, altTitle;
+
+  /// The cover drawn in a box of the size given, as [fit] fits it; null for none.
+  final Widget Function(BuildContext context, Size box, BoxFit fit)? cover;
+
+  /// The cover's width to height, for the box it's drawn beside the title in.
+  final double coverAspect;
+
+  /// The cover and the key its colour is kept under, to take the page's accent from.
+  final (String, ImageProvider)? colors;
+  final CoverLook look;
+  final List<String> pills;
+  final Widget? people;
+  final List<TitleFigure> figures;
+  final Widget? buttons;
+  final List<Widget> actions;
+  final List<TitleTab> tabs;
+  final int tab;
+
+  /// Shown above the tabs' content: loading, or what went wrong.
+  final Widget? notice;
+  final Future<void> Function()? onRefresh;
+  final VoidCallback? onCoverTap;
+  final ScrollController? controller;
+
+  /// Wraps the scrolling part (a selection bar over it).
+  final Widget Function(Widget scroll)? wrapScroll;
+
+  /// Room left free at the page's end, for buttons floating over it.
+  final double bottomRoom;
+
+  /// When the tabs' counts change: only the tabs are built again.
+  final Listenable? counts;
+
+  @override
+  State<TitlePage> createState() => TitlePageState();
+}
+
+class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixin {
+  late final ScrollController _own = ScrollController();
+  ScrollController get scroll => widget.controller ?? _own;
+  late int tab = widget.tab.clamp(0, math.max(0, widget.tabs.length - 1));
+  late final _fade = AnimationController(vsync: this, value: 1, duration: Motion.of(Motion.fast));
+
+  /// The scroll offset at which the tabs' content starts under the bar.
+  double _tabsPin = double.infinity;
+
+  static const _tabsHeight = 70.0;
+
+  @override
+  void didUpdateWidget(TitlePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (tab >= widget.tabs.length) tab = math.max(0, widget.tabs.length - 1);
+  }
+
+  @override
+  void dispose() {
+    _own.dispose();
+    _fade.dispose();
+    super.dispose();
+  }
+
+  /// Shows tab [i]; past the tabs, the new content starts under them.
+  void show(int i) {
+    if (i == tab) return;
+    setState(() => tab = i);
+    _fade.duration = Motion.of(Motion.fast);
+    _fade.forward(from: 0);
+    if (scroll.hasClients && scroll.offset > _tabsPin) scroll.jumpTo(_tabsPin);
+  }
+
+  List<String> get _labels => [
+        for (final t in widget.tabs)
+          if (t.badge?.call() case final b? when b.isNotEmpty) '${t.label} $b' else t.label,
+      ];
+
+  @override
+  Widget build(BuildContext context) => _CoverTheme(colors: widget.colors, child: Builder(builder: _build));
+
+  Widget _build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final wide = titleWide(context, box.maxWidth);
+        final look = widget.cover == null
+            ? CoverLook.none
+            : wide && widget.look == CoverLook.poster
+                ? CoverLook.side
+                : widget.look;
+        final top = MediaQuery.paddingOf(context).top;
+        final ios = iosStyle(context);
+        final barH = top + (ios ? Glass.bar + 4 : kToolbarHeight);
+        final pad = wide ? 32.0 : 20.0;
+        final room = math.max(pad, (box.maxWidth - 1180) / 2);
+        final heroH = look == CoverLook.poster ? math.min(box.maxWidth * 1.15, math.max(380.0, box.maxHeight * .64)).clamp(340.0, 560.0) : 0.0;
+        final coverW = look == CoverLook.side ? (wide ? (box.maxWidth * .24).clamp(170.0, 250.0) : 118.0) : 0.0;
+        final coverH = coverW / widget.coverAspect;
+        final backH = switch (look) {
+          CoverLook.poster => heroH,
+          CoverLook.side => barH + coverH + 160,
+          CoverLook.none => 0.0,
+        };
+        // Where the bar has filled in, and where its title shows: as the hero's title passes under it.
+        final (fill, titleAt) = switch (look) {
+          // Filled in before the title over the cover reaches the bar, so the two never cross.
+          CoverLook.poster => (math.max(0.0, heroH - barH - 300), heroH - barH - 120),
+          CoverLook.side => (math.max(0.0, backH - barH - 200), coverH * .6),
+          CoverLook.none => (0.0, 40.0),
+        };
+
+        Widget head;
+        if (look == CoverLook.poster) {
+          head = GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: widget.onCoverTap,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: heroH - barH),
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: Padding(padding: EdgeInsets.fromLTRB(room, 0, room, 4), child: _titleBlock(context, onImage: true)),
+              ),
+            ),
+          );
+        } else {
+          final cover = look == CoverLook.none
+              ? null
+              : Semantics(
+                  button: widget.onCoverTap != null,
+                  label: widget.onCoverTap == null ? null : tr('Read'),
+                  child: GestureDetector(
+                    onTap: widget.onCoverTap,
+                    child: Container(
+                      width: coverW,
+                      height: coverH,
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(Radii.md), boxShadow: const [
+                        BoxShadow(color: Color.fromARGB(110, 0, 0, 0), blurRadius: 36, offset: Offset(0, 14)),
+                      ]),
+                      child: ClipRRect(
+                          borderRadius: BorderRadius.circular(Radii.md), child: widget.cover!(context, Size(coverW, coverH), BoxFit.cover)),
+                    ),
+                  ),
+                );
+          final info = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            _titleBlock(context, onImage: false),
+            if (wide) ..._afterTitle(context, wide: true),
+          ]);
+          head = Padding(
+            padding: EdgeInsets.fromLTRB(room, 8, room, 0),
+            child: cover == null
+                ? info
+                : Row(crossAxisAlignment: wide ? CrossAxisAlignment.end : CrossAxisAlignment.center, children: [
+                    cover,
+                    SizedBox(width: wide ? 36 : 16),
+                    Expanded(child: info),
+                  ]),
+          );
+        }
+        final below = look == CoverLook.poster || !wide;
+        final multi = widget.tabs.length > 1;
+        // Outside the iOS style the tabs scroll under the bar and show in it from there.
+        final inBar = multi && !ios;
+        final end = 24 + widget.bottomRoom + BarRoom.of(context);
+        final slivers = <Widget>[
+          SliverPersistentHeader(
+            pinned: true,
+            delegate: _BarDelegate(
+              height: barH,
+              top: top,
+              scroll: scroll,
+              fill: fill,
+              titleAt: titleAt,
+              onImage: look == CoverLook.poster,
+              title: widget.title,
+              actions: widget.actions,
+              ios: ios,
+              page: inBar ? this : null,
+              tab: tab,
+            ),
+          ),
+          SliverToBoxAdapter(child: head),
+          if (below)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(room, 0, room, 0),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _afterTitle(context, wide: false)),
+              ),
+            ),
+          if (multi)
+            SliverLayoutBuilder(builder: (context, c) {
+              _tabsPin = math.max(0, c.precedingScrollExtent - barH + (inBar ? _tabsHeight : 0));
+              return SliverPersistentHeader(pinned: !inBar, delegate: _TabsDelegate(this, room: room, height: _tabsHeight));
+            })
+          else
+            const SliverToBoxAdapter(child: SizedBox(height: 12)),
+          if (widget.notice != null) SliverToBoxAdapter(child: Padding(padding: EdgeInsets.fromLTRB(room, 8, room, 0), child: widget.notice)),
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(room, 8, room, 0),
+            sliver: SliverFadeTransition(
+              opacity: _fade,
+              sliver: SliverMainAxisGroup(slivers: widget.tabs.isEmpty ? const [SliverToBoxAdapter()] : widget.tabs[tab].slivers(context)),
+            ),
+          ),
+          // A short tab, picked once the tabs are under the bar, keeps them there.
+          if (multi)
+            SliverLayoutBuilder(builder: (context, c) {
+              final need = _tabsPin + c.viewportMainAxisExtent - c.precedingScrollExtent - end;
+              return SliverToBoxAdapter(child: SizedBox(height: math.max(0, need)));
+            }),
+          SliverToBoxAdapter(child: SizedBox(height: end)),
+        ];
+        Widget view = CustomScrollView(controller: scroll, physics: const AlwaysScrollableScrollPhysics(), slivers: slivers);
+        if (widget.onRefresh != null) view = RefreshIndicator(onRefresh: widget.onRefresh!, edgeOffset: barH, child: view);
+        if (widget.wrapScroll != null) view = widget.wrapScroll!(view);
+        final p = Palette(context);
+        return ColoredBox(
+          color: p.page,
+          child: Stack(children: [
+            if (look != CoverLook.none)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: backH,
+                child: _Backdrop(scroll: scroll, look: look, height: backH, cover: widget.cover!),
+              ),
+            Positioned.fill(child: view),
+          ]),
+        );
+      });
+
+  Widget _titleBlock(BuildContext context, {required bool onImage}) {
+    final text = Theme.of(context).textTheme, p = Palette(context);
+    final shadow = onImage ? [Shadow(color: p.page.withValues(alpha: .7), blurRadius: 18)] : null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      if (widget.pills.isNotEmpty) ...[
+        Wrap(spacing: Gaps.min / 2, runSpacing: Gaps.min / 2, children: [
+          for (final (i, s) in widget.pills.indexed) _Pill(s, strong: i == 0),
+        ]),
+        const SizedBox(height: 10),
+      ],
+      Semantics(
+        header: true,
+        child: SelectableText(widget.title,
+            style: (onImage ? text.headlineMedium : text.headlineSmall)
+                ?.copyWith(fontWeight: FontWeight.w800, height: 1.12, letterSpacing: -.2, shadows: shadow)),
+      ),
+      if (widget.altTitle.isNotEmpty && widget.altTitle != widget.title)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(widget.altTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted, shadows: shadow)),
+        ),
+      if (widget.people != null) Padding(padding: const EdgeInsets.only(top: 6), child: widget.people!),
+    ]);
+  }
+
+  List<Widget> _afterTitle(BuildContext context, {required bool wide}) => [
+        if (widget.figures.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.only(top: wide ? 18 : 16),
+            child: wide ? ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: _Figures(widget.figures)) : _Figures(widget.figures),
+          ),
+        if (widget.buttons != null)
+          Padding(
+            padding: EdgeInsets.only(top: wide ? 18 : 16),
+            child: wide ? ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: widget.buttons) : widget.buttons,
+          ),
+      ];
+}
+
+/// The cover behind the page's top, scrolling with it: sharp across the top of a phone (more slowly
+/// than the page), blurred behind the title on wider screens.
+class _Backdrop extends StatelessWidget {
+  const _Backdrop({required this.scroll, required this.look, required this.height, required this.cover});
+  final ScrollController scroll;
+  final CoverLook look;
+  final double height;
+  final Widget Function(BuildContext, Size, BoxFit) cover;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), width = MediaQuery.sizeOf(context).width;
+    final poster = look == CoverLook.poster;
+    Widget image = cover(context, Size(width, height), BoxFit.cover);
+    if (!poster) {
+      // Blurred from a small picture: the blur hides the detail a large one would cost.
+      image = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: 36, sigmaY: 36, tileMode: TileMode.decal), child: image);
+    }
+    final layers = Stack(fit: StackFit.expand, children: [
+      if (poster) image else Transform.scale(scale: 1.25, child: image),
+      if (poster)
+        const DecoratedBox(
+            decoration: BoxDecoration(
+                gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: [0, .1, .3],
+                    colors: [Color.fromARGB(170, 0, 0, 0), Color.fromARGB(90, 0, 0, 0), Color.fromARGB(0, 0, 0, 0)])))
+      else
+        ColoredBox(color: p.page.withValues(alpha: .5)),
+      DecoratedBox(
+          decoration: BoxDecoration(
+              gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: poster ? const [.4, .72, 1] : const [.45, .8, 1],
+                  colors: [p.page.withValues(alpha: 0), p.page.withValues(alpha: .82), p.page]))),
+    ]);
+    return ClipRect(
+      child: ListenableBuilder(
+        listenable: scroll,
+        child: RepaintBoundary(child: ExcludeSemantics(child: layers)),
+        builder: (context, child) {
+          final at = scroll.hasClients && scroll.positions.length == 1 ? scroll.offset : 0.0;
+          if (at * (poster ? .5 : 1) >= height) return const SizedBox.shrink();
+          // Pulled down past the top: the picture grows to fill.
+          if (at < 0) return Transform.scale(scale: 1 - at / height, alignment: Alignment.topCenter, child: child);
+          return Transform.translate(offset: Offset(0, -at * (poster ? .5 : 1)), child: child);
+        },
+      ),
+    );
+  }
+}
+
+/// The page's bar: clear over the cover, filling in as the title scrolls under it, which then
+/// shows in it.
+class _BarDelegate extends SliverPersistentHeaderDelegate {
+  _BarDelegate({
+    required this.height,
+    required this.top,
+    required this.scroll,
+    required this.fill,
+    required this.titleAt,
+    required this.onImage,
+    required this.title,
+    required this.actions,
+    required this.ios,
+    required this.page,
+    required this.tab,
+  });
+  final double height, top, fill, titleAt;
+  final ScrollController scroll;
+  final bool onImage, ios;
+  final String title;
+  final List<Widget> actions;
+
+  /// The page whose tabs show in the bar once they've scrolled under it; null to keep its title.
+  final TitlePageState? page;
+  final int tab;
+
+  @override
+  double get minExtent => height;
+  @override
+  double get maxExtent => height;
+
+  @override
+  bool shouldRebuild(_BarDelegate old) =>
+      old.height != height || old.top != top || old.fill != fill || old.titleAt != titleAt || old.onImage != onImage || old.title != title || old.actions != actions || old.ios != ios || old.scroll != scroll || old.page != page || old.tab != tab;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) => ListenableBuilder(
+        listenable: Listenable.merge([scroll, page?.widget.counts ?? const _Never()]),
+        builder: (context, _) {
+          final p = Palette(context), theme = Theme.of(context);
+          final at = scroll.hasClients && scroll.positions.length == 1 ? scroll.offset : 0.0;
+          final f = ((at - fill) / 80).clamp(0.0, 1.0);
+          final t = ((at - titleAt) / 40).clamp(0.0, 1.0);
+          // The tabs taking the title's place, as they pass under the bar.
+          final k = page == null ? 0.0 : ((at - page!._tabsPin + 40) / 40).clamp(0.0, 1.0);
+          // The bar itself comes in sooner, from clear to solid as the buttons above the tabs pass under it.
+          final solid = page == null ? 0.0 : ((at - page!._tabsPin + 130) / 90).clamp(0.0, 1.0);
+          final light = onImage && f < .5;
+          final fg = light ? Colors.white : p.s.onSurface;
+          final circle = onImage ? Color.fromARGB((90 * (1 - f)).round(), 0, 0, 0) : Colors.transparent;
+          final dark = light || theme.brightness == Brightness.dark;
+          final back = hasPageBelow(context);
+          final titleStyle = theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700, color: p.s.onSurface);
+          Widget middle;
+          if (ios) {
+            // A capsule of glass over the content, as iOS shows a title the page scrolled away.
+            middle = t == 0
+                ? const SizedBox.shrink()
+                : Opacity(
+                    opacity: t,
+                    child: Center(
+                      child: glass(context, const StadiumBorder(),
+                          height: Glass.control,
+                          shadow: .12,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Center(
+                              widthFactor: 1,
+                              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)))),
+                    ),
+                  );
+          } else if (page != null) {
+            middle = k == 0
+                ? const SizedBox.shrink()
+                : Opacity(opacity: k, child: IgnorePointer(ignoring: k < .5, child: _BarTabs(labels: page!._labels, current: tab, onTap: page!.show)));
+          } else {
+            middle = Opacity(opacity: t, child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: titleStyle));
+          }
+          final Widget ground;
+          if (ios) {
+            // No bar: the content fades out under the status bar and the buttons.
+            ground = Opacity(
+              opacity: f,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: [0, top / height, 1],
+                    // Carried on under the tabs, to nothing at their bottom.
+                    colors: [p.page.withValues(alpha: .97), p.page.withValues(alpha: .92), p.page.withValues(alpha: .85)],
+                  ),
+                ),
+              ),
+            );
+          } else {
+            ground = Stack(fit: StackFit.expand, children: [
+              // Until the tabs reach it, the page scrolls under clear buttons: one bar, not one before it.
+              if (page == null)
+                Opacity(opacity: f, child: ColoredBox(color: p.s.surfaceContainer))
+              else if (solid > 0)
+                Opacity(opacity: solid, child: ColoredBox(color: p.s.surfaceContainer)),
+            ]);
+          }
+          // Off the cover and before the tabs, the buttons sit on circles of their own.
+          final tonal = !ios && page != null && f > 0 && solid < 1
+              ? Color.lerp(circle, p.s.surfaceContainerHigh, f * (1 - solid))!
+              : circle;
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+            child: Stack(fit: StackFit.expand, children: [
+              ground,
+              Padding(
+                padding: EdgeInsets.only(top: top, left: 4, right: ios ? Glass.margin : 4),
+                child: IconButtonTheme(
+                  data: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: fg, backgroundColor: tonal)),
+                  child: Row(children: [
+                    if (back) (ios ? SizedBox(width: Glass.leadingWidth - 4, child: glassBack(context)) : BackButton(color: fg)),
+                    if (!back) const SizedBox(width: 12),
+                    Expanded(child: middle),
+                    if (actions.isNotEmpty) barActions(context, actions),
+                  ]),
+                ),
+              ),
+            ]),
+          );
+        },
+      );
+}
+
+/// The tabs in the bar: the current one underlined, as Android's.
+class _BarTabs extends StatelessWidget {
+  const _BarTabs({required this.labels, required this.current, required this.onTap});
+  final List<String> labels;
+  final int current;
+  final void Function(int) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), style = Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600);
+    final n = labels.length;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: LayoutBuilder(builder: (context, box) {
+          final w = box.maxWidth / n;
+          return Stack(children: [
+            Row(children: [
+              for (var i = 0; i < n; i++)
+                Expanded(
+                  child: Semantics(
+                    selected: i == current,
+                    button: true,
+                    child: InkWell(
+                      onTap: () => onTap(i),
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: SlotLabel(labels[i], style: style?.copyWith(color: i == current ? p.s.onSurface : p.muted)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+            AnimatedPositioned(
+              duration: Motion.of(Motion.medium),
+              curve: Curves.easeOutCubic,
+              left: w * current + 12,
+              width: w - 24,
+              bottom: 0,
+              height: 3,
+              child: DecoratedBox(
+                  decoration: BoxDecoration(color: p.s.primary, borderRadius: const BorderRadius.vertical(top: Radius.circular(Radii.xs)))),
+            ),
+          ]);
+        }),
+      ),
+    );
+  }
+}
+
+/// The tabs, kept under the bar once they reach it.
+class _TabsDelegate extends SliverPersistentHeaderDelegate {
+  _TabsDelegate(this.page, {required this.room, required this.height});
+  final TitlePageState page;
+  final double room, height;
+
+  @override
+  double get minExtent => height;
+  @override
+  double get maxExtent => height;
+
+  @override
+  bool shouldRebuild(_TabsDelegate old) => true;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    final p = Palette(context);
+    final pinned = overlapsContent || shrinkOffset > 0;
+    return DecoratedBox(
+      // Outside the iOS style the tabs scroll under the bar; in it the bar's fade carries on behind them.
+      decoration: BoxDecoration(
+        gradient: pinned
+            ? LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [p.page.withValues(alpha: .85), p.page.withValues(alpha: .6), p.page.withValues(alpha: 0)])
+            : null,
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(room, 8, room, 8),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: ListenableBuilder(
+              listenable: page.widget.counts ?? const _Never(),
+              builder: (context, _) => _Segments(
+                labels: page._labels,
+                current: page.tab,
+                onTap: page.show,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Equal tabs on a track, the current one on a thumb that slides to it.
+class _Segments extends StatelessWidget {
+  const _Segments({required this.labels, required this.current, required this.onTap});
+  final List<String> labels;
+  final int current;
+  final void Function(int) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), style = Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600);
+    final n = labels.length;
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.lg));
+    Widget track(Widget child) => iosStyle(context)
+        ? glass(context, shape, height: 48 + 2 * Glass.inset, padding: const EdgeInsets.all(Glass.inset), shadow: .12, child: child)
+        : Container(
+            height: 48 + 2 * Glass.inset,
+            padding: const EdgeInsets.all(Glass.inset),
+            decoration: ShapeDecoration(color: p.s.surfaceContainerHigh, shape: shape),
+            child: child);
+    return track(LayoutBuilder(builder: (context, box) {
+        final w = box.maxWidth / n;
+        return Stack(children: [
+          AnimatedPositioned(
+            duration: Motion.of(Motion.medium),
+            curve: Curves.easeOutCubic,
+            left: w * current,
+            width: w,
+            top: 0,
+            bottom: 0,
+            child: DecoratedBox(
+                decoration: BoxDecoration(color: p.s.surfaceContainerHighest, borderRadius: BorderRadius.circular(Radii.md))),
+          ),
+          Row(children: [
+            for (var i = 0; i < n; i++)
+              Expanded(
+                child: Semantics(
+                  selected: i == current,
+                  button: true,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(Radii.md),
+                    onTap: () => onTap(i),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: SlotLabel(labels[i],
+                            maxLines: 2, style: style?.copyWith(color: i == current ? p.s.onSurface : p.muted)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ]),
+        ]);
+      }));
+  }
+}
+
+/// The figures under a title, in one line: spread across it when they fit, drawn smaller when
+/// they don't, so none goes to a line of its own.
+class _Figures extends StatelessWidget {
+  const _Figures(this.figures);
+  final List<TitleFigure> figures;
+
+  static const _gap = 16.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme;
+    final base = text.bodyLarge?.copyWith(color: p.muted);
+    final strong = text.titleMedium?.copyWith(fontWeight: FontWeight.w700, color: p.s.onSurface);
+    final iconSize = (strong?.fontSize ?? 16) * MediaQuery.textScalerOf(context).scale(1);
+    InlineSpan span(TitleFigure f) {
+      final at = f.bold.isEmpty ? -1 : f.text.indexOf(f.bold);
+      return TextSpan(style: base, children: [
+        if (at < 0)
+          TextSpan(text: f.text)
+        else ...[
+          TextSpan(text: f.text.substring(0, at)),
+          TextSpan(text: f.bold, style: strong),
+          TextSpan(text: f.text.substring(at + f.bold.length)),
+        ],
+      ]);
+    }
+
+    double width(TitleFigure f) => measureText(context, f.text, f.bold.isEmpty ? base : strong).width + (f.icon == null ? 0 : iconSize + 4);
+    Widget item(TitleFigure f) => Semantics(
+          label: f.spoken.isEmpty ? f.text : f.spoken,
+          excludeSemantics: true,
+          button: f.onTap != null,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(Radii.sm),
+            onTap: f.onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (f.icon != null) ...[Icon(f.icon, size: iconSize, color: p.s.primary), const SizedBox(width: 4)],
+                Text.rich(span(f), maxLines: 1, softWrap: false),
+              ]),
+            ),
+          ),
+        );
+    return LayoutBuilder(builder: (context, box) {
+      final need = figures.fold(0.0, (w, f) => w + width(f)) + _gap * (figures.length - 1);
+      final row = Row(
+        mainAxisSize: need <= box.maxWidth ? MainAxisSize.max : MainAxisSize.min,
+        // A few are centred; more spread from edge to edge.
+        mainAxisAlignment: figures.length > 2 ? MainAxisAlignment.spaceBetween : MainAxisAlignment.center,
+        spacing: _gap,
+        children: [for (final f in figures) item(f)],
+      );
+      return need <= box.maxWidth ? row : FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: row);
+    });
+  }
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill(this.text, {required this.strong});
+  final String text;
+  final bool strong;
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: strong ? p.s.primary : p.s.onSurface.withValues(alpha: .14),
+        borderRadius: BorderRadius.circular(Radii.xs),
+      ),
+      child: Text(text,
+          style: Theme.of(context).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w700, color: strong ? p.s.onPrimary : p.s.onSurface)),
+    );
+  }
+}
+
+/// The page under it in the cover's colours, once they're known, when the user wants them.
+class _CoverTheme extends StatefulWidget {
+  const _CoverTheme({required this.colors, required this.child});
+  final (String, ImageProvider)? colors;
+  final Widget child;
+  @override
+  State<_CoverTheme> createState() => _CoverThemeState();
+}
+
+class _CoverThemeState extends State<_CoverTheme> {
+  int? _seed;
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+
+  @override
+  void initState() {
+    super.initState();
+    _find();
+  }
+
+  @override
+  void didUpdateWidget(_CoverTheme oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.colors?.$1 != widget.colors?.$1) _find();
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  void _stop() {
+    if (_listener != null) _stream?.removeListener(_listener!);
+    _stream = _listener = null;
+  }
+
+  void _find() {
+    final c = widget.colors;
+    if (c == null || c.$1.isEmpty) return;
+    final (known, seed) = app.coverColors.known(c.$1);
+    if (known) {
+      _seed = seed;
+      return;
+    }
+    app.coverColors.of(c.$1, () => _pixels(c.$2)).then((s) {
+      if (mounted && widget.colors?.$1 == c.$1 && s != null) setState(() => _seed = s);
+    });
+  }
+
+  /// The cover's pixels, decoded small.
+  Future<Uint8List?> _pixels(ImageProvider image) async {
+    _stop();
+    final done = Completer<ui.Image?>();
+    _stream = BoxImage(image, width: 48, height: 48, fit: BoxFit.contain).resolve(ImageConfiguration.empty);
+    _listener = ImageStreamListener((info, _) {
+      if (!done.isCompleted) done.complete(info.image.clone());
+    }, onError: (_, _) {
+      if (!done.isCompleted) done.complete(null);
+    });
+    _stream!.addListener(_listener!);
+    final img = await done.future;
+    _stop();
+    if (img == null) return null;
+    try {
+      return (await img.toByteData(format: ui.ImageByteFormat.rawRgba))?.buffer.asUint8List();
+    } finally {
+      img.dispose();
+    }
+  }
+
+  static final _themes = <(ThemeData, int), ThemeData>{};
+
+  static ThemeData _themed(ThemeData base, int seed) {
+    final key = (base, seed);
+    final kept = _themes[key];
+    if (kept != null) return kept;
+    final s = ColorScheme.fromSeed(seedColor: Color(seed), brightness: base.brightness, dynamicSchemeVariant: DynamicSchemeVariant.vibrant);
+    final t = base.copyWith(
+      colorScheme: base.colorScheme.copyWith(
+        primary: s.primary,
+        onPrimary: s.onPrimary,
+        primaryContainer: s.primaryContainer,
+        onPrimaryContainer: s.onPrimaryContainer,
+        secondaryContainer: s.secondaryContainer,
+        onSecondaryContainer: s.onSecondaryContainer,
+        surfaceTint: s.primary,
+      ),
+    );
+    if (_themes.length > 16) _themes.remove(_themes.keys.first);
+    return _themes[key] = t;
+  }
+
+  @override
+  Widget build(BuildContext context) => Watch(
+        on: [app.settings.part('detail.coverColors')],
+        builder: (context, _) {
+          final seed = _seed;
+          if (seed == null || !app.settings.b('detail.coverColors')) return widget.child;
+          return Theme(data: _themed(Theme.of(context), seed), child: widget.child);
+        },
+      );
+}
+
+/// A cover from an address [at] gives for a width in pixels, drawn as [TitlePage.cover] asks.
+Widget Function(BuildContext, Size, BoxFit) urlCover(String Function(int px) at, {String? source}) => (context, box, fit) {
+      final p = Palette(context);
+      final px = (box.width * MediaQuery.devicePixelRatioOf(context)).ceil();
+      final url = at(px);
+      if (url.isEmpty) return ColoredBox(color: p.raised, child: Center(child: Icon(Icons.image_outlined, color: p.s.outline)));
+      return ColoredBox(
+        color: p.raised,
+        child: CoverImage(BoxImage.of(context, AppImage.url(url, source: source), box, fit),
+            fit: fit, errorBuilder: (_, _, _) => Center(child: Icon(Icons.image_outlined, color: p.s.outline))),
+      );
+    };
+
+/// What a title is, a row each: what it is, then its value, with a rule between rows.
+class DetailsTable extends StatelessWidget {
+  const DetailsTable(this.rows, {super.key});
+  final List<(String, Widget)> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), style = Theme.of(context).textTheme.bodyMedium;
+    final label = style?.copyWith(color: p.muted);
+    final width = rows.map((r) => measureText(context, r.$1, label).width).fold(0.0, math.max).ceilToDouble();
+    return LayoutBuilder(builder: (context, box) {
+      // A label column wider than a third of the row puts each label over its value.
+      final above = width > box.maxWidth / 3;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final (i, (name, value)) in rows.indexed)
+          DecoratedBox(
+            decoration: BoxDecoration(border: i == 0 ? null : Border(top: BorderSide(color: p.border.withValues(alpha: .6)))),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: DefaultTextStyle.merge(
+                  style: style,
+                  child: above
+                      ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(name, style: label), const SizedBox(height: 2), value])
+                      : Row(children: [
+                          SizedBox(width: width, child: Text(name, style: label)),
+                          const SizedBox(width: 20),
+                          Expanded(child: value),
+                        ]),
+                ),
+              ),
+            ),
+          ),
+      ]);
+    });
+  }
+}
+
+/// A heading over a part of a tab.
+class TitleHeading extends StatelessWidget {
+  const TitleHeading(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 20, bottom: 6),
+        child: Semantics(
+          header: true,
+          child: Text(text, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+        ),
+      );
+}
+
+/// One of [TitleButtons]' buttons after the main one: [on] fills it with the accent. [onTap]
+/// gets the button's own context, for a menu to come from it.
+class TitleButton {
+  const TitleButton(this.icon, this.label, this.onTap, {this.on = false});
+  final Widget icon;
+  final String label;
+  final void Function(BuildContext button)? onTap;
+  final bool on;
+}
+
+/// The page's buttons: [main] across the row and [side] after it, each with its label when
+/// there's room and only its icon when not. In the iOS style, the main one is a capsule and the
+/// rest share a glass one, as Apple's toolbars.
+class TitleButtons extends StatelessWidget {
+  const TitleButtons({super.key, required this.main, this.side = const [], this.blur = false});
+  final Widget main;
+  final List<TitleButton> side;
+
+  /// Whether the glass blurs what passes under it (when the buttons float over the page).
+  final bool blur;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final ios = iosStyle(context), p = Palette(context);
+        if (ios) {
+          final group = side.isEmpty
+              ? null
+              : GlassGroup([
+                  for (final b in side)
+                    Builder(
+                      builder: (at) => Tooltip(
+                      message: b.label,
+                      child: Semantics(
+                        button: true,
+                        label: b.label,
+                        excludeSemantics: true,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: b.onTap == null ? null : () => b.onTap!(at),
+                          child: SizedBox.square(
+                              dimension: Glass.toolbar,
+                              child: Center(child: IconTheme.merge(data: IconThemeData(color: b.on ? p.s.primary : null), child: b.icon))),
+                        ),
+                      ),
+                    ),
+                    ),
+                ], size: Glass.toolbar, blur: blur);
+          final mainCapsule = FilledButtonTheme(
+              data: FilledButtonThemeData(
+                  style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(Glass.toolbar), shape: const StadiumBorder())),
+              child: main);
+          if (group != null && box.maxWidth - side.length * Glass.toolbar < 160) {
+            return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              mainCapsule,
+              const SizedBox(height: Gaps.min),
+              Center(child: group),
+            ]);
+          }
+          return Row(children: [Expanded(child: mainCapsule), if (group != null) ...[const SizedBox(width: Gaps.min), group]]);
+        }
+        final style = Theme.of(context).textTheme.labelLarge;
+        // A button with an icon: 16 before it, the icon, 8, the label, then 24.
+        double width(String s) => 16 + 20 + 8 + measureText(context, s, style).width + 24;
+        final labelled = side.fold(220.0, (w, b) => w + Gaps.min + width(b.label)) <= box.maxWidth;
+        final mainButton = FilledButtonTheme(
+            data: FilledButtonThemeData(
+                style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.lg)))),
+            child: main);
+        // Too narrow for the main button beside the others' icons (a small phone, a large app
+        // size): it gets the row to itself.
+        if (!labelled && box.maxWidth - side.length * 60 < 160) {
+          return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            mainButton,
+            const SizedBox(height: Gaps.min),
+            Row(children: [for (final (i, b) in side.indexed) ...[if (i > 0) const SizedBox(width: Gaps.min), Expanded(child: _side(context, b, false))]]),
+          ]);
+        }
+        return Row(children: [
+          Expanded(child: mainButton),
+          for (final b in side) ...[const SizedBox(width: Gaps.min), _side(context, b, labelled)],
+        ]);
+      });
+
+  Widget _side(BuildContext context, TitleButton b, bool labelled) => Builder(builder: (at) => _sideAt(at, b, labelled));
+
+  Widget _sideAt(BuildContext context, TitleButton b, bool labelled) {
+    final p = Palette(context);
+    final onTap = b.onTap == null ? null : () => b.onTap!(context);
+    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.lg));
+    final colors = b.on
+        ? FilledButton.styleFrom(backgroundColor: p.s.primaryContainer, foregroundColor: p.s.onPrimaryContainer)
+        : FilledButton.styleFrom(backgroundColor: p.s.surfaceContainerHighest, foregroundColor: p.s.onSurface);
+    if (labelled) {
+      return FilledButton.icon(
+        style: colors.merge(FilledButton.styleFrom(minimumSize: const Size(0, 52), shape: shape)),
+        icon: IconTheme.merge(data: const IconThemeData(size: 20), child: b.icon),
+        label: Text(b.label),
+        onPressed: onTap,
+      );
+    }
+    return Tooltip(
+      message: b.label,
+      child: Semantics(
+        button: true,
+        label: b.label,
+        excludeSemantics: true,
+        child: FilledButton(
+          style: colors.merge(FilledButton.styleFrom(minimumSize: const Size(52, 52), padding: EdgeInsets.zero, shape: shape)),
+          onPressed: onTap,
+          child: b.icon,
+        ),
+      ),
+    );
+  }
+}
+
+/// A count short enough for a figure: 950, 12.3k, 4.1M.
+String shortCount(int n) => n < 1000
+    ? '$n'
+    : n < 1000000
+        ? '${(n / 1000).toStringAsFixed(n < 10000 ? 1 : 0)}k'
+        : '${(n / 1000000).toStringAsFixed(1)}M';
+
+class _Never implements Listenable {
+  const _Never();
+  @override
+  void addListener(VoidCallback listener) {}
+  @override
+  void removeListener(VoidCallback listener) {}
+}

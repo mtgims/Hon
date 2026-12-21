@@ -14,6 +14,8 @@ import 'package:hon/ui/settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hon/core/work.dart';
 
+import 'shelf_ui_test.dart' show button;
+
 class FolderSource extends Source {
   final String _id;
   FolderSource([this._id = 'folders']);
@@ -103,20 +105,20 @@ void main() {
     final g = Gallery(source: s.id, id: '5', title: 'Five', pages: 3);
     await t.pumpWidget(MaterialApp(home: DetailScreen(g)));
     await t.pumpAndSettle();
-    await t.tap(find.text('Add to favorites').first);
+    await t.tap(button('Add to favorites'));
     await t.pumpAndSettle();
     expect(find.text('Add to which folder?'), findsOneWidget);
     await t.tap(find.text('Later'));
     await t.pumpAndSettle();
     expect(s.added, [('5', '1')]);
 
-    await t.tap(find.text('Remove favorite').first);
+    await t.tap(button('Remove favorite'));
     await t.pumpAndSettle();
     expect(find.text('Add to which folder?'), findsNothing);
     expect(s.added.last, ('5', ''));
 
     app.settings.set('fav.askFolder', false);
-    await t.tap(find.text('Add to favorites').first);
+    await t.tap(button('Add to favorites'));
     await t.pumpAndSettle();
     expect(find.text('Add to which folder?'), findsNothing);
     expect(s.added.last, ('5', ''));

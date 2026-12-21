@@ -103,13 +103,15 @@ void main() {
     await section(t, tr('Browse'));
     await seen(t, find.text(tr('Data: MangaBaka')));
     await tapOn(t, find.text('Iron Harbor'));
+    await tapOn(t, find.textContaining(tr('Versions')));
     await seen(t, find.textContaining('${FakeSite.extensionName} · '));
     final read = find.ancestor(of: find.text(tr('Read')), matching: find.byType(FilledButton));
     await until(t, () => 'Read enabled', () => read.evaluate().any((e) => (e.widget as FilledButton).onPressed != null));
     await tapOn(t, find.text(tr('Read')));
     await until(t, () => 'the first page of Iron Harbor asked for: ${site.hits.where((x) => x.startsWith('/img/'))}', () => site.hits.contains('/img/2/c1/1.png'));
     await t.binding.handlePopRoute();
-    await tapOn(t, find.text(tr('Add to library')));
+    // Its name beside Read where there's room, its icon alone on a phone.
+    await tapOn(t, find.byWidgetPredicate((w) => (w is Text && w.data == tr('Add to library')) || (w is Tooltip && w.message == tr('Add to library'))));
     await until(t, () => 'added as the catalogue title', () => a.shelf.hasCatalogue('mangabaka:102'));
     expect(a.shelf.entries.keys, ['${FakeSite.extensionId}:2']);
     await quit(t, a);

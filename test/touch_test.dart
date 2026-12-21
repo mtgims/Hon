@@ -1202,36 +1202,33 @@ void main() {
 
     double readWidth(WidgetTester t) => t.getSize(find.widgetWithText(FilledButton, 'Read')).width;
 
-    testWidgets('gallery page: cover and buttons beside the details when there is room', (t) async {
+    testWidgets('gallery page: cover beside the title and the buttons under it when there is room', (t) async {
       await start(t, size: const Size(1180, 820));
-      await t.pumpWidget(MaterialApp(home: DetailScreen(g(1))));
+      final one = Gallery(source: 'none', id: '1', title: 'Gallery 1', pages: 9, thumb: 'http://127.0.0.1:9/cover.jpg');
+      await t.pumpWidget(MaterialApp(home: DetailScreen(one)));
       await t.pumpAndSettle();
-      expect(readWidth(t), lessThan(400));
-      expect(t.widget<Scaffold>(find.byType(Scaffold)).bottomNavigationBar, isNull);
-      // The cover may take 58 % of the page, app bar and status bar included.
-      t.view.padding = const FakeViewPadding(top: 24);
-      await t.pumpAndSettle();
-      final caps = t.widgetList<ConstrainedBox>(find.byType(ConstrainedBox)).map((c) => c.constraints.maxHeight);
-      expect(caps, contains(closeTo(820 * .58, .01)));
-      t.view.resetPadding();
+      Finder title() => find.byWidgetPredicate((w) => w is SelectableText && w.data == one.title);
+      final cover = find.byType(Image).last;
+      expect(t.getRect(title()).left, greaterThan(t.getRect(cover).right), reason: 'beside the cover');
+      expect(t.getRect(find.widgetWithText(FilledButton, 'Read')).top, greaterThan(t.getRect(title()).bottom));
+      expect(readWidth(t), lessThan(760));
+      expect(t.widget<Scaffold>(find.byType(Scaffold)).bottomNavigationBar, isNull, reason: 'in sight already');
       await resize(t, const Size(820, 1180));
-      expect(readWidth(t), lessThan(400));
+      expect(t.widget<Scaffold>(find.byType(Scaffold)).bottomNavigationBar, isNull);
       // A phone keeps the bar at the bottom.
-      await resize(t, const Size(600, 900));
+      await resize(t, const Size(560, 900));
       expect(t.widget<Scaffold>(find.byType(Scaffold)).bottomNavigationBar, isNotNull);
       await resize(t, const Size(1180, 820));
-      for (final (k, v) in [('ui.columns', false), ('detail.cover', 'none')]) {
-        app.settings
-          ..set('ui.columns', true)
-          ..set('detail.cover', 'side')
-          ..set(k, v);
-        await t.pumpAndSettle();
-        expect(readWidth(t), greaterThan(600), reason: '$k $v');
-      }
+      app.settings.set('ui.columns', false);
+      await t.pumpAndSettle();
+      expect(t.widget<Scaffold>(find.byType(Scaffold)).bottomNavigationBar, isNotNull, reason: 'one column, as a phone');
+      app.settings.set('ui.columns', true);
       app.settings.set('theme.textScale', 1.8);
       for (final size in const [Size(1180, 820), Size(820, 1180), Size(1366, 1024)]) {
-        app.settings.set('detail.cover', 'side');
-        await resize(t, size);
+        for (final look in const ['large', 'side', 'none']) {
+          app.settings.set('detail.cover', look);
+          await resize(t, size);
+        }
       }
       await t.pumpWidget(const SizedBox());
     });
@@ -1550,7 +1547,7 @@ void main() {
       await t.tap(find.text('Gallery 0'));
       await t.pumpAndSettle();
       await openTags(t);
-      final buttons = find.descendant(of: find.byType(UncoveredBottom), matching: find.byType(FilledButton));
+      final buttons = find.descendant(of: find.byType(UncoveredBottom), matching: find.byType(FilledButton)).first;
       final bar = find.byType(HidingBar);
       expect(t.getBottomLeft(buttons).dy, lessThanOrEqualTo(t.getTopLeft(bar).dy), reason: 'above the shown bar');
       await t.drag(find.text('t5'), const Offset(0, -400));
@@ -1748,7 +1745,10 @@ void main() {
       // Newest first: chapter 1 is the last row, with the rest of the page below it.
       await t.scrollUntilVisible(find.text('Chapter 1'), 2000, scrollable: find.byType(Scrollable).last);
       expect(find.textContaining(RegExp(r'^Chapter \d+$')).evaluate().length, inInclusiveRange(1, 40));
-      await t.scrollUntilVisible(find.text('Information'), 300, scrollable: find.byType(Scrollable).last);
+      await t.tap(find.text('About').hitTestable());
+      await settle(t);
+      expect(find.textContaining(RegExp(r'^Chapter \d+$')), findsNothing, reason: 'About shows no chapters');
+      expect(find.text('Information'), findsOneWidget);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });
@@ -1833,6 +1833,6 @@ void main() {
 
 /// All of a gallery page's tags, as More under them shows them.
 Future<void> openTags(WidgetTester t) async {
-  await t.tap(find.descendant(of: find.byType(FoldLink), matching: find.text('More')));
+  await t.tap(find.descendant(of: find.byType(FoldLink), matching: find.byTooltip('More')));
   await t.pumpAndSettle();
 }

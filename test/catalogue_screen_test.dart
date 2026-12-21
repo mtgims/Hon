@@ -100,6 +100,8 @@ void main() {
     final title = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, 'Moonlit Garden', genres: ['fantasy', 'romance'])))!;
     await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
     await t.pump();
+    await t.tap(find.text('Versions'));
+    await t.pump();
     expect(find.text('Searching 4 sources…'), findsOneWidget);
 
     final rebuilt = <String>[];
@@ -123,13 +125,16 @@ void main() {
     expect(rebuilt, isEmpty);
     await t.pumpWidget(const SizedBox());
   });
-  testWidgets("a title's people are a row per role, names lined up; a row with several asks whose titles", (t) async {
+  testWidgets("a title's people show under it, and in its details a row per role, names lined up; several ask whose titles", (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     final title = CatalogueTitle.fromMangaBaka(
         mbSeries(const FakeTitle(1, 'Moonlit Garden', authors: ['kimimaro', 'Han Jiwoo'], artists: ['SAITOU Naotake', 'Han Jiwoo'])))!;
     await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
     await t.pump();
-    final both = find.text('Han Jiwoo'), story = find.text('kimimaro'), art = find.text('SAITOU Naotake');
+    expect(find.text('kimimaro, Han\u00A0Jiwoo, SAITOU\u00A0Naotake'), findsOneWidget, reason: 'everyone, once, under the title');
+    final both = find.text('Han\u00A0Jiwoo'), story = find.text('kimimaro'), art = find.text('SAITOU\u00A0Naotake');
+    await t.ensureVisible(art);
+    await t.pump();
     expect(find.text('Story & Art'), findsOneWidget);
     expect(find.text('Story'), findsOneWidget);
     expect(find.text('Art'), findsOneWidget);
@@ -142,10 +147,12 @@ void main() {
     await t.pumpAndSettle();
 
     final two = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(2, 'Iron Harbor', authors: ['kimimaro', 'Mu-Hyang'])))!;
+    await t.pumpWidget(const SizedBox());
     await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(two)));
     await t.pump();
-    expect(find.text('kimimaro, Mu-⁠Hyang'), findsOneWidget);
-    await t.tap(find.text('kimimaro, Mu-⁠Hyang'));
+    final line = find.text('kimimaro, Mu-\u2060Hyang', skipOffstage: false);
+    expect(line, findsNWidgets(2), reason: 'under the title, and as the story row');
+    await t.tap(line.hitTestable().first);
     await t.pumpAndSettle();
     await t.tap(find.text('Titles by Mu-Hyang'));
     await t.pumpAndSettle();
@@ -153,29 +160,21 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets("a long title ends beside the cover, a tap shows it all and another cuts it again", (t) async {
+  testWidgets("a long title shows whole over the cover, which grows to hold it", (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     const long = 'The Executed, Time-Rewound Sixth Prince Abandons His Homeland and Swears Revenge with the Guillotine Princess of a Neighboring Empire';
     final title = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, long)))!;
     await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
     await t.pump();
-    final cover = t.getRect(find.byType(Image).first);
-    final cut = find.byWidgetPredicate((w) => w is Text && w.data == long && (w.maxLines ?? 0) > 1);
-    expect(t.widget<Text>(cut).overflow, TextOverflow.ellipsis);
-    expect(t.getRect(find.textContaining('chapter')).bottom, lessThanOrEqualTo(cover.bottom), reason: 'title and facts fit beside the cover');
-    await t.tap(cut);
-    await t.pump();
     final whole = find.byWidgetPredicate((w) => w is SelectableText && w.data == long);
     expect(whole, findsOneWidget);
-    expect(t.getRect(find.textContaining('chapter')).bottom, greaterThan(cover.bottom));
-    await t.tap(whole);
-    await t.pump();
-    expect(cut, findsOneWidget);
+    expect(t.getRect(find.textContaining('chapters', findRichText: true)).top, greaterThan(t.getRect(whole).bottom), reason: 'the figures come after it');
+    expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Read and Add to library share a wide row, and stack full width when they would not fit', (t) async {
-    await start(t, layout: 'touch', size: const Size(640, 900), style: 'material');
+  testWidgets('Read spans the row beside the library button, which shows its name when there is room', (t) async {
+    await start(t, layout: 'touch', size: const Size(900, 900), style: 'material');
     final title = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, 'Moonlit Garden')))!;
     await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
     await t.pump();
@@ -183,24 +182,19 @@ void main() {
     final add = find.ancestor(of: find.text('Add to library'), matching: find.byType(FilledButton));
     expect(t.getRect(read).top, t.getRect(add).top);
     expect(t.getSize(read).height, 52);
-    expect(t.getRect(add).right - t.getRect(read).left, closeTo(640 - 32, .01), reason: 'the row spans the page');
+    expect(t.getRect(read).width, greaterThan(t.getRect(add).width));
 
-    // The test font's square glyphs: these two labels need 550 px side by side.
+    // The test font's square glyphs: the label needs more than a phone has beside Read.
     t.view.physicalSize = const Size(390, 844) * t.view.devicePixelRatio;
     await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
     await t.pump();
-    expect(t.getRect(add).top, greaterThan(t.getRect(read).bottom));
-    expect(t.getSize(read).width, t.getSize(add).width);
+    expect(find.text('Add to library'), findsNothing);
+    final icon = find.byTooltip('Add to library');
+    expect(t.getRect(icon).top, t.getRect(read).top);
+    expect(t.getSize(icon), const Size(52, 52));
+    expect(t.getRect(read).left, 20);
+    expect(t.getRect(icon).right, 390 - 20);
     expect(t.takeException(), isNull);
-    await t.pumpWidget(const SizedBox());
-  });
-
-  testWidgets("a short title isn't cut and can't be tapped open", (t) async {
-    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
-    final title = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, 'New Turn')))!;
-    await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
-    await t.pump();
-    expect(find.ancestor(of: find.text('New Turn').last, matching: find.byType(GestureDetector)).evaluate().where((e) => (e.widget as GestureDetector).onTap != null), isEmpty);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -218,14 +212,14 @@ void main() {
     expect(t.getRect(find.text('Tag 2')).top, greaterThan(t.getRect(find.text('Tag 1')).top));
     expect(t.getRect(find.text('Tag 4')).top, t.getRect(find.text('Tag 2')).top);
     expect(find.byType(FadeOut), findsOneWidget);
-    final more = find.descendant(of: find.byType(FoldLink), matching: find.text('More'));
+    final more = find.descendant(of: find.byType(FoldLink), matching: find.byTooltip('More'));
     await t.ensureVisible(more);
     await t.pump();
     await t.tap(more);
     await t.pump();
     expect(find.text('Tag 30'), findsOneWidget);
     expect(find.byType(FadeOut), findsNothing);
-    final less = find.descendant(of: find.byType(FoldLink), matching: find.text('Less'));
+    final less = find.descendant(of: find.byType(FoldLink), matching: find.byTooltip('Less'));
     await t.ensureVisible(less);
     await t.pump();
     await t.tap(less);
@@ -261,12 +255,12 @@ void main() {
     await t.pump();
     final text = find.byWidgetPredicate((w) => w is SelectableText && (w.data ?? '').startsWith('word word'));
     expect(t.widget<SelectableText>(text).data, '${List.filled(20, 'word').join(' ')}…', reason: '100 characters end mid-word; cut at the space before');
-    final more = find.descendant(of: find.byType(FoldText), matching: find.text('More'));
+    final more = find.descendant(of: find.byType(FoldText), matching: find.byTooltip('More'));
     await t.ensureVisible(more);
     await t.tap(more);
     await t.pump();
     expect(t.widget<SelectableText>(text).data, words);
-    final less = find.descendant(of: find.byType(FoldText), matching: find.text('Less'));
+    final less = find.descendant(of: find.byType(FoldText), matching: find.byTooltip('Less'));
     await t.ensureVisible(less);
     await t.pump();
     await t.tap(less);

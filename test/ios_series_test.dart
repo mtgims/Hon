@@ -1,6 +1,6 @@
 // A series page in the iOS style: Read as the accent capsule and the other buttons in one glass
-// capsule floating over the chapters (frosted, since the list runs under it), its facts as one
-// grey line. Android keeps its boxes. Scrolling tabs get Apple's capsule.
+// capsule floating over the chapters (frosted, since the list runs under it). Android keeps its
+// boxes. Scrolling tabs get Apple's capsule.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
@@ -17,7 +17,7 @@ import 'package:hon/ui/navigation.dart';
 
 class _Series extends ChapterSource {
   static final series = Gallery(source: 'ch', id: 's', title: 'Moon River', kind: 'series', chapters: [
-    for (var i = 1; i <= 30; i++) Chapter(id: 'c$i', title: 'Episode $i', number: i.toDouble(), pages: 4),
+    for (var i = 1; i <= 30; i++) Chapter(id: 'c$i', title: 'Episode $i', number: i.toDouble(), pages: 4, posted: i == 30 ? DateTime.now().subtract(const Duration(days: 3)) : null),
   ]);
   @override
   Future<Gallery> detail(Gallery g, {Stop? stop}) async => series;
@@ -35,10 +35,12 @@ Future<void> open(WidgetTester t, String style) async {
 
 Finder readButton() => find.ancestor(of: find.byType(ReadLabel), matching: find.byWidgetPredicate((w) => w is FilledButton));
 
+ShapeBorder? shapeOf(WidgetTester t, Finder button) => t.widget<Material>(find.descendant(of: button, matching: find.byType(Material)).first).shape;
+
 void main() {
   testWidgets('iOS: Read is a capsule, the other buttons share a frosted glass capsule', (t) async {
     await open(t, 'ios');
-    expect(t.widget<FilledButton>(readButton()).style!.shape!.resolve({}), isA<StadiumBorder>());
+    expect(shapeOf(t, readButton()), isA<StadiumBorder>());
     final group = find.ancestor(of: find.byTooltip('In library'), matching: find.byType(GlassGroup));
     expect(group, findsOneWidget);
     expect(t.getSize(group).height, Glass.toolbar);
@@ -50,21 +52,30 @@ void main() {
   testWidgets('iOS: its glass and the tab bar’s blur in one pass', (t) async {
     await open(t, 'ios');
     final filters = find.byType(BackdropFilter);
-    expect(filters, findsNWidgets(3), reason: 'tab bar, search circle, button capsule');
+    expect(filters, findsNWidgets(4), reason: 'tab bar, search circle, button capsule, the page\'s tabs');
     final groups = {
       for (final e in filters.evaluate()) e.findAncestorWidgetOfExactType<BackdropGroup>(),
     };
     expect(groups.length, 1);
   });
 
-  testWidgets('iOS: the facts under the title are one grey line', (t) async {
-    await open(t, 'ios');
-    expect(find.textContaining('  ·  '), findsOneWidget);
+  testWidgets('a series shows how many chapters it has, how many are read and when it last updated, centred', (t) async {
+    await open(t, 'material');
+    expect(find.text('30 chapters', findRichText: true), findsOneWidget);
+    expect(find.textContaining('3 days ago', findRichText: true), findsOneWidget);
+    expect(find.textContaining('read', findRichText: true), findsNothing, reason: 'nothing read yet');
+    final chapters = t.getRect(find.text('30 chapters', findRichText: true));
+    final updated = t.getRect(find.textContaining('3 days ago', findRichText: true));
+    expect((chapters.left + updated.right) / 2, closeTo(390 / 2, 12), reason: 'two figures sit in the middle');
+
+    app.history.markRead([for (final c in _Series.series.chapters.take(2)) _Series.series.chapterOf(c)]);
+    await t.pumpAndSettle();
+    expect(find.text('2 read', findRichText: true), findsOneWidget);
   });
 
   testWidgets('Android keeps its rounded Read and boxed buttons', (t) async {
     await open(t, 'material');
-    expect(t.widget<FilledButton>(readButton()).style!.shape!.resolve({}), isA<RoundedRectangleBorder>());
+    expect(shapeOf(t, readButton()), isA<RoundedRectangleBorder>());
     expect(find.byType(GlassGroup), findsNothing);
   });
 

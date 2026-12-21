@@ -28,6 +28,7 @@ import 'hon_db.dart';
 import 'history.dart';
 import 'image_cache.dart';
 import 'copies.dart';
+import 'cover_colors.dart';
 import 'catalogue.dart';
 import 'series.dart';
 import 'summaries.dart';
@@ -94,6 +95,9 @@ class App {
   /// Covers fetched and decoded at once: a fling asks for dozens, and each one's download and
   /// decode takes a CPU the screen needs. The newest asked for are the ones on screen.
   final covers = Pool(3, newestFirst: true);
+
+  /// Each cover's colour, for title pages that take theirs from it.
+  final coverColors = CoverColors();
 
   late final Catalogue catalogue = testCatalogue?.call(net) ?? MangaBaka(netFetch(net), cache: catalogueCache);
 

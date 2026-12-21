@@ -93,21 +93,20 @@ class _Inset extends ShapeBorder {
   ShapeBorder scale(double t) => _Inset(inset * t, radius * t);
 }
 
-/// "More" or "Less", under what it opens.
+/// A chevron centred under what it folds: down to open it, up to fold it again.
 class FoldLink extends StatelessWidget {
   const FoldLink({super.key, required this.open, required this.onPressed});
   final bool open;
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) => Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: TextButton(
-          style: isDesktop(context)
-              ? TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact)
-              : TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(48, 48), alignment: AlignmentDirectional.centerStart),
+  Widget build(BuildContext context) => Center(
+        child: IconButton(
+          tooltip: open ? tr('Less') : tr('More'),
+          visualDensity: isDesktop(context) ? VisualDensity.compact : null,
+          color: Palette(context).muted,
+          icon: Icon(open ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded),
           onPressed: onPressed,
-          child: Text(open ? tr('Less') : tr('More')),
         ),
       );
 }
@@ -136,8 +135,11 @@ class _FoldTextState extends State<FoldText> {
   @override
   Widget build(BuildContext context) {
     final long = widget.text.length > widget.limit;
+    Widget text = SelectableText(open || !long ? widget.text : FoldText.cut(widget.text, widget.limit), style: widget.style);
+    // Cut short, its last line fades out over the chevron, as the chips' last row does.
+    if (long && !open) text = FadeOut(fade: measureText(context, 'A', widget.style).height, child: text);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SelectableText(open || !long ? widget.text : FoldText.cut(widget.text, widget.limit), style: widget.style),
+      text,
       if (long) FoldLink(open: open, onPressed: () => setState(() => open = !open)),
     ]);
   }

@@ -120,6 +120,8 @@ void main() {
     await t.pumpAndSettle();
     nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_LongSeries.series)));
     await t.pumpAndSettle();
+    await t.tap(find.text('About'));
+    await t.pumpAndSettle();
     final pos = mainList(t)!;
     for (var last = -1.0; last != pos.maxScrollExtent;) {
       last = pos.maxScrollExtent;
@@ -172,11 +174,13 @@ void main() {
     app.sources['ch'] = _LongSeries();
     await t.pumpWidget(MaterialApp(home: DetailScreen(_LongSeries.series)));
     await t.pumpAndSettle();
+    await t.tap(find.text('About'));
+    await t.pumpAndSettle();
     final chips = find.byType(TagChip, skipOffstage: false);
     expect(chips, findsWidgets);
     expect({for (final e in chips.evaluate()) t.getRect(find.byWidget(e.widget)).top}, hasLength(2), reason: 'two rows, as the setting says');
     expect(find.text('tag 149', skipOffstage: false), findsNothing);
-    final more = find.descendant(of: find.byType(FoldLink), matching: find.text('More'));
+    final more = find.descendant(of: find.byType(FoldLink), matching: find.byTooltip('More'));
     await t.ensureVisible(more);
     await t.pump();
     await t.tap(more);
@@ -196,6 +200,8 @@ void main() {
     nav.go('search');
     await t.pumpAndSettle();
     nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_LongSeries.series)));
+    await t.pumpAndSettle();
+    await t.tap(find.text('About'));
     await t.pumpAndSettle();
     final pos = mainList(t)!;
     for (var last = -1.0; last != pos.maxScrollExtent;) {
