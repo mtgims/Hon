@@ -3,7 +3,7 @@
 //   tool/e2e.sh --android  (an emulator; never a phone)
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart' show FilledButton, NavigationBar, NavigationDestination, Scrollable, SizedBox, Text, TextField, Tooltip;
+import 'package:material_ui/material_ui.dart' show FilledButton, NavigationBar, NavigationDestination, Scaffold, Scrollable, SizedBox, Text, TextField, Tooltip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
@@ -75,7 +75,7 @@ void main() {
 
     await search(t, 'garden');
     await tapOn(t, onSource('Moonlit Garden'));
-    await seen(t, find.text('Chapter 3'));
+    await scrolledTo(t, find.text('Chapter 3'));
 
     await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Download'))} ')));
     await until(t, () => 'downloaded: ${a.downloads.tasks.map((x) => '${x.gallery.chapter} ${x.status.name} ${x.error}')}', () => a.downloads.tasks.length == 3 && a.downloads.tasks.every((x) => x.status == DlStatus.done));
@@ -178,6 +178,17 @@ Future<Finder> seen(WidgetTester t, Finder f, {Duration within = const Duration(
     await t.pump(const Duration(milliseconds: 100));
   }
   return f.hitTestable().first;
+}
+
+/// Like [seen], for something further down a page than a list builds ahead (a series' chapters,
+/// under its tags on a small screen): the page is scrolled down until it's there.
+Future<Finder> scrolledTo(WidgetTester t, Finder f, {Duration within = const Duration(seconds: 30)}) async {
+  final end = DateTime.now().add(within);
+  while (f.evaluate().isEmpty && DateTime.now().isBefore(end)) {
+    await t.dragFrom(t.getCenter(find.byType(Scaffold).last), const Offset(0, -150));
+    await t.pump(const Duration(milliseconds: 300));
+  }
+  return seen(t, f, within: end.difference(DateTime.now()) + const Duration(seconds: 1));
 }
 
 /// A source's card for [title], not the catalogue's.
