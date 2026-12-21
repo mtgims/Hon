@@ -11,6 +11,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/reading.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
@@ -674,7 +675,7 @@ void main() {
         home: ReaderScreen(Gallery(source: 'none', id: 'wheel', title: 'Wheel', pages: 6),
             pages: [for (var i = 0; i < 6; i++) FilePage(File('/nonexistent/$i.png'))])));
     await t.pump();
-    double width() => t.getSize(find.byKey(const ValueKey('0-0'))).width;
+    double width() => t.getSize(find.byKey(const ValueKey('none:wheel#0-0'))).width;
     ScrollPosition pos() => t.state<ScrollableState>(find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable))).position;
     expect(width(), closeTo(1600, 1));
     final mouse = TestPointer(1, PointerDeviceKind.mouse);
@@ -689,7 +690,7 @@ void main() {
     await settle(t);
     expect(width(), closeTo(1600 / math.pow(1.1, 8), 4));
     expect(pos().pixels, 0);
-    expect(t.getCenter(find.byKey(const ValueKey('0-0'))).dx, closeTo(800, 1));
+    expect(t.getCenter(find.byKey(const ValueKey('none:wheel#0-0'))).dx, closeTo(800, 1));
     // Without Ctrl the wheel scrolls.
     await t.sendEventToBinding(mouse.scroll(const Offset(0, 100)));
     await settle(t);
@@ -725,7 +726,7 @@ void main() {
 
     app.settings.set('reader.mode', 'webtoon');
     await settle(t);
-    double width() => t.getSize(find.byKey(const ValueKey('0-0'))).width;
+    double width() => t.getSize(find.byKey(const ValueKey('none:keys#0-0'))).width;
     await keys(LogicalKeyboardKey.minus, 3);
     expect(width(), closeTo(1600 / math.pow(1.25, 3), 4));
     await keys(LogicalKeyboardKey.digit0);
@@ -1770,28 +1771,35 @@ void main() {
       expect(heard, 2);
     });
 
-    testWidgets('the last page offers the next chapter', (t) async {
+    testWidgets('where reading stops at the end of a chapter, the gap after it opens the next', (t) async {
       await start(t);
-      var opened = 0;
-      final link = Future<ChapterLink?>.value((label: 'Chapter 2', open: (BuildContext _) async => opened++));
-      Future<void> open(int at) async {
-        await t.pumpWidget(const SizedBox());
-        await t.pumpWidget(MaterialApp(
-            home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 3), next: link, start: at,
-                pages: [for (var i = 0; i < 3; i++) FilePage(File('/nonexistent/$i.png'))])));
-        await settle(t);
-        expect(find.text('Next: Chapter 2'), findsNothing, reason: 'only with the bars');
-        await t.pump(const Duration(seconds: 1));
-        await t.tapAt(const Offset(187, 400));
-        await t.pump(const Duration(milliseconds: 400));
-        expect(find.text('Reading'), findsOneWidget);
-      }
-
-      await open(2);
+      app.settings.set('reader.runOn', false);
+      var loads = 0;
+      Future<Neighbour?> neighbours(Gallery g, int d) async => d < 0 || g.id == '2'
+          ? null
+          : (
+              label: 'Chapter 2',
+              load: () async {
+                loads++;
+                return (gallery: Gallery(source: 'none', id: '2', title: 'Second', pages: 2), pages: [for (var i = 0; i < 2; i++) FilePage(File('/nonexistent/2-$i.png'))]);
+              },
+            );
+      await t.pumpWidget(MaterialApp(
+          home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 3), chapters: neighbours, start: 2,
+              pages: [for (var i = 0; i < 3; i++) FilePage(File('/nonexistent/$i.png'))])));
+      await settle(t);
+      expect(find.text('Next: Chapter 2'), findsNothing, reason: 'on the last page, not yet past it');
+      await t.tapAt(const Offset(360, 400));
+      await settle(t);
+      expect(find.text('Next: Chapter 2'), findsOneWidget, reason: 'past the last page, the gap');
+      expect(loads, 0, reason: 'nothing loads until asked');
       await t.tap(find.text('Next: Chapter 2'));
-      expect(opened, 1);
-      await open(0);
-      expect(find.text('Next: Chapter 2'), findsNothing);
+      await settle(t);
+      expect(loads, 1);
+      await t.tapAt(const Offset(187, 400));
+      await t.pump(const Duration(milliseconds: 400));
+      expect(find.text('Second'), findsOneWidget, reason: 'the next chapter, from its first page');
+      expect(find.text('1'), findsWidgets);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });

@@ -163,6 +163,7 @@ const options = <Opt>[
   Opt('reader.fullscreen', 'Reader', 'Hide system bars while reading', SType.toggle, true),
   Opt('reader.pageNumber', 'Reader', 'Always show page number', SType.toggle, false),
   Opt('reader.resume', 'Reader', 'Resume where you left off', SType.toggle, true),
+  Opt('reader.runOn', 'Reader', 'Read on into the next chapter', SType.toggle, true),
   Opt('reader.wheel', 'Reader', 'Mouse wheel', SType.choice, 'page', ui: 'desktop',
       choices: {'page': 'Turn pages', 'zoom': 'Zoom'}),
   Opt('reader.hoverMenu', 'Reader', 'Show bars when the mouse nears an edge', SType.toggle, true, ui: 'desktop'),

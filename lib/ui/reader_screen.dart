@@ -9,18 +9,22 @@ import '../core/app.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/reader_session.dart';
+import '../core/reading.dart';
 import '../core/reading_mode.dart';
 import '../core/settings.dart';
-import '../core/work.dart' show Stop;
 import '../core/l10n.dart';
 import '../sources/source.dart';
-import 'chapters.dart';
 import 'kit/kit.dart';
 import 'gallery_card.dart' show displayTitle;
 import 'settings_screen.dart' show OptTile, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
+import 'reader_page.dart';
+
+part 'reader_strip.dart';
+part 'reader_pager.dart';
+part 'reader_bars.dart';
 
 Map<String, String> get modeNames => {'ltr': tr('Left to right'), 'rtl': tr('Right to left'), 'vertical': tr('Vertical pages'), 'webtoon': tr('Continuous')};
 
@@ -112,118 +116,135 @@ class ReaderScreen extends StatefulWidget {
   final Gallery gallery;
   final List<LocalPage>? pages; // null reads from the source
   final int start;
-  /// Offered on the last page.
-  final Future<ChapterLink?>? next;
-  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.next});
+
+  /// Finds the chapters before and after, so reading runs on from one into the next.
+  final FindNeighbour? chapters;
+  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.chapters});
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
 
-class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderStateMixin {
-  ChapterLink? _next;
-  late final session = ReaderSession(seriesKey: widget.gallery.seriesKey, count: widget.pages?.length ?? widget.gallery.pages, start: widget.start);
-  int get count => session.count;
-  int get page => session.page;
-  bool menu = false, zoomed = false, edge = false, ctrl = false, madeFullscreen = false;
-  DateTime lastWheel = DateTime(0);
+/// What the reader's parts share: the strip, the pages that turn and the bars each work from it.
+abstract class _ReaderBase extends State<ReaderScreen> with SingleTickerProviderStateMixin {
+  late Reading reading;
+  ReadChapter get chapter => reading.chapter;
+  int get page => reading.page;
+  int get count => reading.chapter.count;
 
-  /// Stops when the chapter's pages aren't wanted any more (another chapter, the reader closed):
-  /// those still downloading or waiting end there.
-  var _pagesWanted = Stop();
-
-  final _fingers = <int, Offset>{}; // touches on the page
-  double wz = 1, wx = 0; // continuous mode
-  double? seek; // page under the slider thumb
-  String? _lastMode;
-  double _lastW = 0;
-  bool? _sysBars;
-  String _orientation = '';
-  bool? _awake;
-  Offset _tapPos = Offset.zero;
-  Timer? _tapWait;
-
+  bool menu = false, zoomed = false, edge = false, ctrl = false;
   bool get bars => menu || edge;
   Timer? auto;
-  PageController? pager;
-  final scroll = ScrollController();
   double viewW = 0, viewH = 0;
-  final retryTick = <int, int>{};
+
+  /// Touches on the page.
+  final fingers = <int, Offset>{};
 
   // Read in scroll and gesture handlers: worked out again only when a setting changes.
   String? _mode;
-  String get mode => _mode ??= app.settings.modeFor(widget.gallery, tall: session.tall);
+  String get mode => _mode ??= app.settings.modeFor(widget.gallery, tall: chapter.session.tall);
+  bool get webtoon => mode == 'webtoon';
+
+  Color get background => Color(app.settings.i('reader.background'));
+
+  void act(String a);
+  void step(int d);
+  void goTo(int p);
+  void _setMenu(bool on);
+  void _setMode(String m);
+  void _toggleAuto();
+  Future<void> _fullscreen();
+  void _tap(TapUpDetails d);
+  String _actionAt(Offset p);
+  Offset _onScreen(Offset global);
+  Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false});
+  bool _two(Size view);
+  Widget _gapView(GapSlot g) => ChapterGap(reading, g, background: background);
+}
+
+class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _ReaderBars {
+  bool madeFullscreen = false;
+  DateTime lastWheel = DateTime(0);
+  bool? _sysBars;
+  String _orientation = '';
+  bool? _awake;
+  final retryTick = <String, int>{};
+
+  Reading _open(Gallery g, List<LocalPage>? pages, int start) => Reading((gallery: g, pages: pages),
+      start: start,
+      find: widget.chapters,
+      record: app.history.record,
+      runOn: () => app.settings.b('reader.runOn'))
+    ..onPrepended = _prepended
+    ..onReplaced = _replaced
+    ..addListener(_moved);
 
   /// Not known as manhwa and nothing picked: the opening page's shape decides. It is measured as
   /// it loads, so the mode changes before that page shows.
   bool get _shapeWanted =>
-      session.tall == null &&
+      chapter.session.tall == null &&
       app.settings.ownMode(widget.gallery) == null &&
       !app.settings.readsAsStrip(widget.gallery);
 
   void _measureShape() {
-    final i = page, key = session.seriesKey, stream = _decoded(i).resolve(createLocalImageConfiguration(context));
+    final c = chapter, i = page, key = c.session.seriesKey, stream = _decoded(c, i).resolve(createLocalImageConfiguration(context));
     late final ImageStreamListener l;
     void decided(void Function() how) {
       stream.removeListener(l);
-      if (session.seriesKey == key) how();
+      if (c.session.seriesKey == key) how();
       if (mounted) setState(() => _mode = null);
     }
 
     l = ImageStreamListener((info, _) {
-      final size = _fileSize(i, info);
+      final size = _fileSize(c, i, info);
       info.dispose();
-      decided(() => session.decideShape(size));
-    }, onError: (_, _) => decided(() => session.tall = false));
+      decided(() => c.session.decideShape(size));
+    }, onError: (_, _) => decided(() => c.session.tall = false));
     stream.addListener(l);
   }
+
   void _forgetMode() => _mode = null;
 
   @override
   void didUpdateWidget(ReaderScreen old) {
     super.didUpdateWidget(old);
     if (old.gallery.key == widget.gallery.key) return;
-    _pagesWanted.stop();
-    _pagesWanted = Stop();
-    session.seriesKey = widget.gallery.seriesKey;
+    reading.dispose();
+    reading = _open(widget.gallery, widget.pages, widget.start);
     _mode = null;
     if (_shapeWanted) WidgetsBinding.instance.addPostFrameCallback((_) => mounted && _shapeWanted ? _measureShape() : null);
   }
-  bool get webtoon => mode == 'webtoon';
 
-  ImageProvider image(int i) {
-    if (widget.pages != null) return pageImage(widget.pages![i]);
-    final g = widget.gallery;
-    return AppImage('${g.key}#$i', (attempt) => _source.pageUrl(g, i, attempt: attempt),
-        fix: (u, b) => _source.fixPage(u, b),
-        check: () => _source.listedPageUrl(g, i),
-        source: _source.id,
-        stop: _pagesWanted);
+  ImageProvider image(ReadChapter c, int i) {
+    if (c.pages != null) return pageImage(c.pages![i]);
+    final g = c.gallery;
+    return AppImage('${g.key}#$i', (attempt) => _source(g).pageUrl(g, i, attempt: attempt),
+        fix: (u, b) => _source(g).fixPage(u, b), check: () => _source(g).listedPageUrl(g, i), source: g.source, stop: c.stop);
   }
 
   /// What a page is drawn, preloaded and measured from, all one decode: no bigger than the
   /// reader's box for the mode, as the page is never drawn bigger than that. In full when zoomed
   /// in and at Original size.
-  ImageProvider _decoded(int i, {bool full = false}) {
+  ImageProvider _decoded(ReadChapter c, int i, {bool full = false}) {
     final fit = app.settings.s('reader.fit');
-    if (full || viewW == 0 || (!webtoon && fit == 'none')) return image(i);
+    if (full || viewW == 0 || (!webtoon && fit == 'none')) return image(c, i);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     // In steps, so resizing a window doesn't decode again for every pixel.
     int px(double v) => (v * dpr / 128).ceil() * 128;
     const any = 1 << 20;
     final w = webtoon ? viewW * app.settings.d('reader.maxWidth') / 100 : viewW;
-    return BoxImage(image(i),
+    return BoxImage(image(c, i),
         width: !webtoon && fit == 'height' ? any : px(w), height: webtoon || fit == 'width' ? any : px(viewH), fit: BoxFit.contain);
   }
 
   /// A page's size in the file, whatever it was decoded at.
-  Size _fileSize(int i, ImageInfo info) => fileSizes[image(i)] ?? Size(info.image.width.toDouble(), info.image.height.toDouble());
+  Size _fileSize(ReadChapter c, int i, ImageInfo info) => fileSizes[image(c, i)] ?? Size(info.image.width.toDouble(), info.image.height.toDouble());
 
-  Source get _source => app.sources[widget.gallery.source] ?? (throw SourceException(tr('Source not installed')));
+  Source _source(Gallery g) => app.sources[g.source] ?? (throw SourceException(tr('Source not installed')));
 
   @override
   void initState() {
     super.initState();
-    widget.next?.then((l) => mounted ? setState(() => _next = l) : null, onError: (Object _) {});
+    reading = _open(widget.gallery, widget.pages, widget.start);
     _live++;
     _system();
     app.settings.addListener(_forgetMode);
@@ -232,7 +253,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     // After the first frame: pages below (a series' chapter list) rebuild on change.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      app.history.record(widget.gallery, page);
+      reading.recordNow();
       if (_shapeWanted) _measureShape();
       _measureAhead();
     });
@@ -296,6 +317,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     }
   }
 
+  @override
   void _setMenu(bool on) {
     setState(() => menu = on);
     _system();
@@ -309,7 +331,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
 
   @override
   void dispose() {
-    _pagesWanted.stop();
+    reading.dispose();
     HardwareKeyboard.instance.removeHandler(_watchCtrl);
     _route?.animation?.removeStatusListener(_routeMoved);
     _route?.navigator?.userGestureInProgressNotifier.removeListener(_routeMoved);
@@ -318,11 +340,9 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     if (madeFullscreen) AppWindow.setFullscreen(false);
     if (_awake ?? false) AppWindow.keepAwake(false);
     if (_orientation != 'auto') SystemChrome.setPreferredOrientations(const []);
-    _tapWait?.cancel();
     auto?.cancel();
-    pager?.dispose();
-    _slide.dispose();
-    scroll.dispose();
+    disposeStrip();
+    disposePager();
     // Not under the next chapter's reader, which has its own.
     if (--_live == 0 && _sysBars != true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // After teardown, since listeners rebuild.
@@ -330,16 +350,25 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     super.dispose();
   }
 
-  void _setPage(int p) {
-    if (!session.turnTo(p)) return;
+  /// The reader moved (to another page, chapter or gap), or a chapter around it came or went.
+  void _moved() {
+    if (!mounted) return;
     setState(() {});
-    app.history.record(widget.gallery, p, quiet: true);
     _preload();
   }
 
+  /// Chapters came in front: the view stays on what it showed.
+  void _prepended(int slots) => webtoon ? stripPrepended(slots) : pagerPrepended(slots);
+
+  void _replaced() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        webtoon ? stripToReading() : pagerToReading();
+        _measureAhead();
+      });
+
   void _preload() {
-    for (final i in session.ahead(app.settings.i('reader.preload'))) {
-      precacheImage(_decoded(i), context, onError: (_, _) {});
+    for (final (c, i) in reading.ahead(app.settings.i('reader.preload'))) {
+      precacheImage(_decoded(c, i), context, onError: (_, _) {});
     }
     _measureAhead();
   }
@@ -348,103 +377,45 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
   /// page before it could show alone.
   void _measureAhead() {
     if (!app.settings.b('reader.joinStrips') || webtoon) return;
-    for (final i in session.toMeasure(app.settings.i('reader.preload'))) {
-      final stream = _decoded(i).resolve(createLocalImageConfiguration(context));
+    final c = chapter;
+    for (final i in c.session.toMeasure(app.settings.i('reader.preload'))) {
+      final stream = _decoded(c, i).resolve(createLocalImageConfiguration(context));
       late final ImageStreamListener l;
       l = ImageStreamListener((info, _) {
-        final size = _fileSize(i, info);
+        final size = _fileSize(c, i, info);
         info.dispose();
         stream.removeListener(l);
-        session.measureDone(i);
-        if (mounted) _measured(i, size);
+        c.session.measureDone(i);
+        if (mounted) _measured(c, i, size);
       }, onError: (_, _) {
         stream.removeListener(l);
-        session.measureDone(i);
+        c.session.measureDone(i);
       });
       stream.addListener(l);
     }
   }
 
-  StripLayout get _strip => (viewWidth: viewW, maxWidth: app.settings.d('reader.maxWidth'), gap: app.settings.d('reader.gap'), zoom: wz);
-
-  double _extent(int i) => session.extent(i, _strip);
-
-  void _onScroll() {
-    if (!webtoon || !scroll.hasClients) return;
-    _setPage(session.pageAt(scroll.offset + viewH / 2, _strip));
-  }
-
-  void _measured(int i, Size size) {
-    if (!mounted) return;
-    final before = _extent(i);
-    if (!session.measured(i, size)) return;
+  void _measured(ReadChapter c, int i, Size size) {
+    if (!mounted || !reading.chapters.contains(c)) return;
+    final slot = reading.slotOf(c, i), before = webtoon ? stripExtent(slot) : 0.0;
+    if (!reading.measured(c, i, size)) return;
     setState(() {});
     // Keep the current view in place when earlier pages resize.
-    if (webtoon && i < page && scroll.hasClients) {
-      scroll.position.correctBy(_extent(i) - before);
+    if (webtoon && slot < reading.at && scroll.hasClients) {
+      scroll.position.correctBy(stripExtent(slot) - before);
     }
   }
 
+  @override
   void goTo(int p) {
-    p = p.clamp(0, count - 1);
-    if (webtoon) {
-      if (scroll.hasClients) scroll.jumpTo(session.offsetOf(p, _strip).clamp(0, scroll.position.maxScrollExtent));
-      _setPage(p);
-    } else {
-      pager?.jumpToPage(session.spreadOf(p));
-    }
+    reading.turnTo(p);
+    webtoon ? stripToReading() : pagerToReading();
   }
 
-  void step(int d) {
-    if (webtoon) {
-      if (!scroll.hasClients) return;
-      // Scrolling past the end shows the bars, which offer the next chapter.
-      if (d > 0 && scroll.offset >= scroll.position.maxScrollExtent - 1) return _setMenu(true);
-      final to = (scroll.offset + d * viewH * .85).clamp(0.0, scroll.position.maxScrollExtent);
-      Motion.scroll(scroll, to, d: Motion.medium);
-      return;
-    }
-    // A tap while the last turn still slides counts from where it was going.
-    final i = (_slide.isAnimating && _turnTo != null ? _turnTo! : session.spreadOf(page)) + d;
-    if (i < 0 || i >= session.spreads.length) {
-      if (d > 0) {
-        auto?.cancel();
-        auto = null;
-        _setMenu(true);
-      }
-      return;
-    }
-    _slideTo(i);
-  }
+  @override
+  void step(int d) => webtoon ? stripStep(d) : pagerStep(d);
 
-  int? _turnTo;
-  double _slideFrom = 0, _slideBy = 0;
-
-  /// Page turns slide by jumps, frame by frame: the page view's own slide ignores taps until it
-  /// ends, so quick taps on the edge were lost, and a finger touching it stopped it halfway. A tap
-  /// meanwhile carries the slide on to the next page.
-  late final _slide = AnimationController(vsync: this, duration: Motion.medium)..addListener(_slid);
-
-  void _slideTo(int i) {
-    final p = pager;
-    if (p == null || !p.hasClients) return;
-    _turnTo = i;
-    if (!Motion.on) {
-      _slide.stop();
-      return p.jumpToPage(i);
-    }
-    final at = p.position.pixels;
-    _slideFrom = at;
-    _slideBy = i * p.position.viewportDimension - at;
-    _slide.forward(from: 0);
-  }
-
-  void _slid() {
-    final p = pager;
-    if (p == null || !p.hasClients) return _slide.stop();
-    p.position.jumpTo(_slideFrom + _slideBy * Curves.easeOut.transform(_slide.value));
-  }
-
+  @override
   void act(String a) {
     switch (a) {
       case 'next':
@@ -469,16 +440,14 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
       case 'zoomIn' || 'zoomOut' || 'zoomReset':
         final k = switch (a) { 'zoomIn' => 1.25, 'zoomOut' => 1 / 1.25, _ => 0.0 };
         if (webtoon) {
-          _zoomTo(k == 0 ? 1 : wz * k, Offset(viewW / 2, viewH / 2));
+          stripZoomTo(k == 0 ? 1 : wz * k, Offset(viewW / 2, viewH / 2));
         } else {
-          _pageZoom.page?.zoomBy(k);
+          pageZoom.page?.zoomBy(k);
         }
     }
   }
 
-  /// The zoom view of the page on screen, for the zoom keys.
-  final _pageZoom = _ZoomTarget();
-
+  @override
   Future<void> _fullscreen() async {
     final on = !await AppWindow.isFullscreen();
     madeFullscreen = on;
@@ -488,7 +457,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
   /// Wheel turns pages; Ctrl + wheel is left to the zoom viewer.
   void _wheel(PointerSignalEvent e) {
     if (e is PointerScrollEvent && webtoon && ctrl) {
-      if (e.scrollDelta.dy != 0) _zoomTo(wz * math.pow(1.1, -e.scrollDelta.dy.sign), e.localPosition);
+      if (e.scrollDelta.dy != 0) stripZoomTo(wz * math.pow(1.1, -e.scrollDelta.dy.sign), e.localPosition);
       return;
     }
     if (e is! PointerScrollEvent || ctrl || zoomed || webtoon) return;
@@ -509,6 +478,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     if (n != edge) setState(() => edge = n);
   }
 
+  @override
   void _toggleAuto() {
     setState(() {
       if (auto != null) {
@@ -522,11 +492,11 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     _system();
   }
 
+  @override
   void _setMode(String m) {
     final keep = page;
-    app.settings.pickMode(widget.gallery, m, tall: session.tall);
-    pager?.dispose();
-    pager = null;
+    app.settings.pickMode(widget.gallery, m, tall: chapter.session.tall);
+    forgetPager();
     setState(() => zoomed = false);
     WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? goTo(keep) : null);
   }
@@ -555,514 +525,88 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
     return KeyEventResult.ignored;
   }
 
+  @override
   String _actionAt(Offset p) {
     final s = app.settings, f = p.dx / viewW, z = s.d('reader.tapZone') / 100;
     return s.s(f < z ? 'reader.tapLeft' : f > 1 - z ? 'reader.tapRight' : 'reader.tapCenter');
   }
 
   // A page zoomed by touch is being panned, not turned.
+  @override
   void _tap(TapUpDetails d) => act(zoomed && !isDesktop(context) ? 'menu' : _actionAt(_onScreen(d.globalPosition)));
 
   /// Where on the reader a tap was: tap zones are the screen's, not a page's, which may be halfway
   /// in while it slides.
+  @override
   Offset _onScreen(Offset global) => (context.findRenderObject() as RenderBox?)?.globalToLocal(global) ?? global;
 
   void _fingerDown(PointerDownEvent e) {
     if (e.kind != PointerDeviceKind.touch) return;
-    _fingers[e.pointer] = e.localPosition;
+    fingers[e.pointer] = e.localPosition;
     // Two fingers never scroll or turn pages.
-    if (_fingers.length == 2) setState(() {});
+    if (fingers.length == 2) setState(() {});
   }
 
   void _fingerUp(PointerEvent e) {
-    if (_fingers.remove(e.pointer) == null || _fingers.length != 1) return;
-    if (webtoon && (wz - 1).abs() < .06) _zoomTo(1, Offset(viewW / 2, viewH / 2));
+    if (fingers.remove(e.pointer) == null || fingers.length != 1) return;
+    if (webtoon && (wz - 1).abs() < .06) stripZoomTo(1, Offset(viewW / 2, viewH / 2));
     setState(() {});
   }
 
   void _fingerMove(PointerMoveEvent e) {
-    final old = _fingers[e.pointer];
-    if (old == null) return;
-    if (!webtoon) {
-      _fingers[e.pointer] = e.localPosition;
-      return;
-    }
-    if (_fingers.length == 1) {
-      _fingers[e.pointer] = e.localPosition;
-      if (wz > 1) setState(() => wx = (wx + e.localPosition.dx - old.dx).clamp(viewW - viewW * wz, 0));
-      return;
-    }
-    final other = _fingers.entries.firstWhere((f) => f.key != e.pointer).value;
-    final before = (old - other).distance, now = (e.localPosition - other).distance;
-    final midOld = (old + other) / 2, mid = (e.localPosition + other) / 2;
-    _fingers[e.pointer] = e.localPosition;
-    if (before > 1) _zoomTo(wz * now / before, midOld, move: mid - midOld);
+    if (!fingers.containsKey(e.pointer)) return;
+    if (webtoon) return stripFingerMove(e);
+    fingers[e.pointer] = e.localPosition;
   }
 
-  /// Continuous mode: keeps [focal] under the fingers.
-  void _zoomTo(double z, Offset focal, {Offset move = Offset.zero}) {
-    if (!scroll.hasClients) return;
-    // Out to a fifth of the screen's width: a strip that fills a wide window is too big to read.
-    z = z.clamp(math.min(1.0, 20 / app.settings.d('reader.maxWidth')), 6.0);
-    final k = z / wz;
-    final y = (scroll.offset + focal.dy) * k - focal.dy - move.dy;
-    setState(() {
-      // Narrower than the screen, the strip stays centred.
-      wx = z <= 1 ? 0 : ((wx - focal.dx) * k + focal.dx + move.dx).clamp(viewW - viewW * z, 0.0);
-      wz = z;
-      zoomed = z > 1.01;
-    });
-    session.zoomedTo(z);
-    scroll.position.correctPixels(math.max(0, y));
-  }
-
-  /// Continuous mode: taps on the sides act at once; in the middle they wait for a double-tap.
-  void _stripTap(TapUpDetails d) {
-    final level = app.settings.d('reader.doubleTapZoom');
-    if (isDesktop(context) || level <= 1) return _tap(d);
-    final waits = zoomed || !app.settings.b('reader.fastTaps') || _actionAt(d.localPosition) == 'menu';
-    final twice = waits && (_tapWait?.isActive ?? false) && (d.localPosition - _tapPos).distance < kDoubleTapSlop;
-    _tapPos = d.localPosition;
-    _tapWait?.cancel();
-    if (twice) return _zoomTo(zoomed ? session.keptZoom ?? 1 : level, d.localPosition);
-    if (!waits) return _tap(d);
-    _tapWait = Timer(doubleTapWindow, () => mounted ? _tap(d) : null);
-  }
-
-  Widget _img(int i, BoxFit fit, {double? w, double? h, bool full = false}) => _PageImage(
-        key: ValueKey('$i-${retryTick[i] ?? 0}'),
-        provider: _decoded(i, full: full),
-        fit: fit,
-        width: w,
-        height: h,
-        label: '${i + 1}',
-        source: app.sources[widget.gallery.source],
-        onSize: (info) => _measured(i, _fileSize(i, info)),
-        onRetry: () => setState(() => retryTick[i] = (retryTick[i] ?? 0) + 1),
-        elsewhere: widget.pages == null ? elsewhere(widget.gallery, app.sources) : const [],
-        onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-            builder: (_) => ReaderScreen(galleryOn(widget.gallery, s), start: i))),
-      );
-
-  /// A page and its strips, one under the other, as one picture.
-  Widget _stacked(List<int> g, {bool full = false}) {
-    final ratios = [for (final i in g) session.heights[i] ?? .1];
-    return AspectRatio(
-      aspectRatio: 1 / ratios.fold(0.0, (a, b) => a + b),
-      child: Column(children: [
-        for (final (k, i) in g.indexed) Expanded(flex: math.max(1, (ratios[k] * 10000).round()), child: _img(i, BoxFit.fill, full: full)),
-      ]),
+  @override
+  Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false}) {
+    final key = '${c.gallery.key}#$i';
+    return ReaderPageImage(
+      key: ValueKey('$key-${retryTick[key] ?? 0}'),
+      provider: _decoded(c, i, full: full),
+      fit: fit,
+      label: '${i + 1}',
+      source: app.sources[c.gallery.source],
+      onSize: (info) => _measured(c, i, _fileSize(c, i, info)),
+      onRetry: () => setState(() => retryTick[key] = (retryTick[key] ?? 0) + 1),
+      elsewhere: c.pages == null ? elsewhere(c.gallery, app.sources) : const [],
+      onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+          builder: (_) => ReaderScreen(galleryOn(c.gallery, s), start: i, chapters: widget.chapters))),
     );
   }
-
-  Widget _spread(List<int> s, {bool active = false}) {
-    final fit = app.settings.s('reader.fit'), full = active && zoomed;
-    final groups = session.groupsOf(s, joinStrips: app.settings.b('reader.joinStrips'));
-    final order = mode == 'rtl' ? groups.reversed.toList() : groups;
-    Size? content;
-    final Widget page;
-    if (fit != 'contain' && groups.length == 1) {
-      final g = groups.single;
-      final c = content = session.fitSize(g, fit, Size(viewW, viewH));
-      // One gesture system: the zoom view itself moves along a tall or wide page.
-      page = SizedBox(
-        width: math.max(c.width, viewW),
-        height: math.max(c.height, viewH),
-        child: Center(child: SizedBox.fromSize(size: c, child: g.length > 1 ? _stacked(g, full: full) : _img(g[0], BoxFit.contain, full: full))),
-      );
-    } else {
-      page = Row(children: [
-        for (final g in order)
-          Expanded(
-            child: Align(
-              alignment: order.length == 1
-                  ? Alignment.center
-                  : g == order.first ? Alignment.centerRight : Alignment.centerLeft,
-              child: g.length == 1 ? SizedBox.expand(child: _img(g[0], BoxFit.contain, full: full)) : _stacked(g, full: full),
-            ),
-          ),
-      ]);
-    }
-    return _Zoom(
-      active: active ? _pageZoom : null,
-      level: app.settings.d('reader.doubleTapZoom'),
-      wheel: ctrl || app.settings.s('reader.wheel') == 'zoom',
-      onZoom: (z) => zoomed == z ? null : setState(() => zoomed = z),
-      onTap: _tap,
-      // Mouse clicks act at once. Double-click only zooms where a click toggles the bars, so fast
-      // page turns never zoom.
-      fast: isDesktop(context) || app.settings.b('reader.fastTaps') ? (g) => _actionAt(_onScreen(g)) == 'menu' : null,
-      wait: !isDesktop(context),
-      content: content == null ? null : Size(math.max(content.width, viewW), math.max(content.height, viewH)),
-      child: page,
-    );
-  }
-
-  bool get _overflows => session.overflows(
-      fit: app.settings.s('reader.fit'), mode: mode, view: Size(viewW, viewH), joinStrips: app.settings.b('reader.joinStrips'));
-
-  bool _two(Size view) => switch (app.settings.s('reader.double')) {
-        'always' => true,
-        'landscape' => view.width > view.height,
-        'tablet' => view.width > view.height && isTablet(context),
-        _ => false,
-      };
 
   Widget _content() {
     final s = app.settings;
     if (mode != _lastMode) {
       // Also hit when the mode changes in the settings sheet.
       if (_lastMode != null) {
-        pager?.dispose();
-        pager = null;
-        wz = 1;
-        wx = 0;
+        forgetPager();
+        resetStripZoom();
         zoomed = false;
       }
-      if (webtoon) wz = session.keptZoom ?? 1;
+      if (webtoon) wz = chapter.session.keptZoom ?? 1;
       _lastMode = mode;
     }
     if (webtoon) {
-      final w = viewW * s.d('reader.maxWidth') / 100 * wz;
-      final strip = ListView.builder(
-          controller: scroll,
-          // Ctrl + wheel zooms.
-          physics: _fingers.length > 1 || ctrl ? const NeverScrollableScrollPhysics() : null,
-          itemCount: count,
-          itemExtentBuilder: (i, _) => i < count ? _extent(i) : null,
-          itemBuilder: (_, i) => Align(
-            alignment: Alignment.topCenter,
-            child: SizedBox(width: w, height: _extent(i) - s.d('reader.gap') * wz, child: _img(i, BoxFit.fill, full: zoomed)),
-          ),
-        );
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        onTapUp: _stripTap,
-        child: ClipRect(
-          child: OverflowBox(
-            alignment: Alignment.topLeft,
-            minWidth: viewW * math.max(wz, 1),
-            maxWidth: viewW * math.max(wz, 1),
-            child: Transform.translate(offset: Offset(wx, 0), child: strip),
-          ),
-        ),
-      );
+      reading.arrange(paged: false);
+      return stripView();
     }
-    final two = _two(Size(viewW, viewH));
-    final was = session.spreadOf(page);
-    if (session.layOut(two: two, coverAlone: s.b('reader.coverAlone'), joinStrips: s.b('reader.joinStrips'))) {
-      // Same page view: a new one would jump, mid-swipe too. Moved only if strips joined before
-      // this page changed where it is.
-      final now = session.spreadOf(page);
-      final p = pager;
-      if (p != null && now != was) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => p.hasClients ? p.jumpToPage(now) : null);
-      }
-    }
-    pager ??= PageController(initialPage: session.spreadOf(page));
-    final pv = PageView.builder(
-      key: ValueKey(mode),
-      controller: pager,
-      scrollDirection: mode == 'vertical' ? Axis.vertical : Axis.horizontal,
-      reverse: mode == 'rtl',
-      physics: zoomed || ctrl || _fingers.length > 1 || _overflows || (mode == 'vertical' && s.s('reader.wheel') == 'page' && isDesktop(context))
-          ? const NeverScrollableScrollPhysics()
-          : null,
-      itemCount: session.spreads.length,
-      onPageChanged: (i) => _setPage(session.spreads[i].first),
-      itemBuilder: (_, i) => _spread(session.spreads[i], active: i == session.spreadOf(page)),
-    );
-    // A swipe takes over from a tap's slide.
-    return NotificationListener<ScrollStartNotification>(
-      onNotification: (n) {
-        if (n.dragDetails != null) _slide.stop();
-        return false;
-      },
-      child: pv,
-    );
+    return pagerView(two: _two(Size(viewW, viewH)), coverAlone: s.b('reader.coverAlone'), joinStrips: s.b('reader.joinStrips'));
   }
 
-  List<Widget> _touchBars(BuildContext context) {
-    final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme;
-    final bg = p.s.surface.withValues(alpha: .95);
-    final shown = (seek ?? page.toDouble()).round();
-    // f gets the button's context so its menu opens next to it.
-    Widget tool(IconData i, String label, void Function(BuildContext)? f, {bool on = false}) => Expanded(
-          child: Builder(builder: (c) => InkWell(
-            onTap: f == null ? null : () => f(c),
-            child: Opacity(
-              opacity: f == null ? .35 : 1,
-              child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(i, size: 23, color: on ? p.s.primary : p.s.onSurface),
-                const SizedBox(height: 4),
-                // Apart from the next tool's label when both fill their width.
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: SlotLabel(label, style: text.labelSmall?.copyWith(color: on ? p.s.primary : p.muted)),
-                ),
-              ]),
-            ),
-            ),
-          )),
-        );
-    void choose(BuildContext at, String key, {void Function(String)? set}) {
-      final o = opt(key);
-      final now = key == 'reader.mode' ? mode : s.s(key);
-      showActions(at, [
-        MenuAct.header(o.label),
-        for (final e in o.choiceLabels.entries)
-          MenuAct(e.value, () => (set ?? (v) => s.set(key, v))(e.key), checked: now == e.key),
-      ]);
-    }
-
-    final tools = <(IconData, String, String, void Function(BuildContext)?, bool)>[
-      (Icons.auto_stories_outlined, tr('Reading mode'), modeShortNames[mode]!, (c) => choose(c, 'reader.mode', set: _setMode), false),
-      (
-        Icons.fit_screen_outlined,
-        tr('Page fit'),
-        webtoon ? tr('Fit') : opt('reader.fit').choiceLabels[s.s('reader.fit')]!,
-        webtoon ? null : (c) => choose(c, 'reader.fit'),
-        false
-      ),
-      (
-        Icons.menu_book_outlined,
-        tr('Pages'),
-        _two(MediaQuery.sizeOf(context)) ? tr('Two pages') : tr('One page'),
-        webtoon ? null : (c) => choose(c, 'reader.double'),
-        false
-      ),
-      (
-        switch (s.s('reader.orientation')) {
-          'portrait' => Icons.stay_current_portrait,
-          'landscape' => Icons.stay_current_landscape,
-          _ => Icons.screen_rotation_outlined,
-        },
-        tr('Rotation'),
-        tr('Rotation'),
-        (c) => choose(c, 'reader.orientation'),
-        s.s('reader.orientation') != 'auto'
-      ),
-      (
-        auto == null ? Icons.play_arrow : Icons.pause,
-        auto == null ? tr('Start auto-advance') : tr('Stop auto-advance'),
-        auto == null ? tr('Auto') : tr('Stop'),
-        (_) => _toggleAuto(),
-        auto != null
-      ),
-    ];
-    // Apple's slider only in iOS style: an iPhone set to Android style keeps Material's.
-    Widget slider({bool apple = false}) => (apple ? Slider.adaptive : Slider.new)(
-          value: shown.toDouble(),
-          max: count > 1 ? (count - 1).toDouble() : 1,
-          divisions: count > 1 ? count - 1 : 1,
-          label: '${shown + 1}',
-          onChanged: count < 2 ? null : (v) => setState(() => seek = v),
-          // Pages load when the thumb is released, not while dragging.
-          onChangeEnd: (v) {
-            setState(() => seek = null);
-            goTo(v.round());
-          },
-        );
-
-    if (iosStyle(context)) {
-      // As Apple's readers: islands of glass floating over the page (one blur pass for all of
-      // them), the title between the back and settings circles, the tools in a capsule with
-      // auto-advance in a circle beside it, as the tab bar and its search. Tools are icons, named
-      // on a long press and for VoiceOver.
-      final pad = MediaQuery.paddingOf(context);
-      Widget island(Widget child, {EdgeInsets? padding}) => glass(context, const StadiumBorder(),
-          height: Glass.toolbar, padding: padding, shadow: .12, child: Material(type: MaterialType.transparency, child: child));
-      Widget toolButton((IconData, String, String, void Function(BuildContext)?, bool) t) {
-        final (icon, name, value, f, on) = t;
-        return Builder(
-          builder: (c) => Semantics(
-            value: value == name ? null : value,
-            child: IconButton(tooltip: name, icon: Icon(icon, color: on ? p.s.primary : null), onPressed: f == null ? null : () => f(c)),
-          ),
-        );
-      }
-
-      final (rest, autoTool) = (tools.sublist(0, tools.length - 1), tools.last);
-      return [
-        Positioned.fill(
-          child: BackdropGroup(
-            child: Stack(children: [
-              Positioned(
-                top: pad.top + 6,
-                left: pad.left + Glass.margin,
-                right: pad.right + Glass.margin,
-                child: Row(children: [
-                  const GlassGroup([BackButton()]),
-                  Expanded(
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: glass(
-                          context,
-                          const StadiumBorder(),
-                          height: Glass.control,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          shadow: .12,
-                          child: Center(
-                            widthFactor: 1,
-                            child: Text(displayName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  GlassGroup([IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet)]),
-                ]),
-              ),
-              Positioned(
-                bottom: math.max(pad.bottom, Glass.margin),
-                left: pad.left + Glass.margin,
-                right: pad.right + Glass.margin,
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 640),
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      island(
-                        Row(children: [
-                          Expanded(
-                            child: Directionality(
-                              textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
-                              child: slider(apple: true),
-                            ),
-                          ),
-                          // Not muted: under the glass a light page leaves grey too faint.
-                          Text(tr('Page {at} of {n}', {'at': shown + 1, 'n': count}), style: text.labelMedium),
-                        ]),
-                        padding: const EdgeInsets.fromLTRB(8, 0, 18, 0),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(children: [
-                        Expanded(
-                          child: island(Row(children: [for (final t in rest) Expanded(child: toolButton(t))]), padding: const EdgeInsets.symmetric(horizontal: 4)),
-                        ),
-                        const SizedBox(width: 10),
-                        GlassGroup([toolButton(autoTool)], size: Glass.toolbar),
-                      ]),
-                    ]),
-                  ),
-                ),
-              ),
-            ]),
-          ),
-        ),
-      ];
-    }
-
-    return [
-      Positioned(
-        top: 0, left: 0, right: 0,
-        child: Material(
-          color: bg,
-          child: SafeArea(
-            bottom: false,
-            child: SizedBox(
-              height: 56,
-              child: Row(children: [
-                const BackButton(),
-                Expanded(
-                    child: Text(displayName, maxLines: 2, overflow: TextOverflow.ellipsis,
-                        style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.25))),
-                IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet),
-                const SizedBox(width: 4),
-              ]),
-            ),
-          ),
-        ),
-      ),
-      Positioned(
-        bottom: 0, left: 0, right: 0,
-        child: Material(
-          color: bg,
-          child: SafeArea(
-            top: false,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Directionality(
-                textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-                  child: Row(children: [
-                    SizedBox(width: 34, child: Text('${shown + 1}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700))),
-                    Expanded(child: slider()),
-                    SizedBox(width: 34, child: Text('$count', textAlign: TextAlign.center, style: TextStyle(color: p.muted))),
-                  ]),
-                ),
-              ),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
-                child: Row(children: [
-                  for (final (icon, _, value, f, on) in tools) tool(icon, value, f, on: on),
-                ]),
-              ),
-            ]),
-          ),
-        ),
-      ),
-    ];
-  }
-
-  String get displayName => displayTitle(widget.gallery);
-
-  bool get _atEnd => webtoon
-      ? page >= count - 1 || (scroll.hasClients && scroll.offset >= scroll.position.maxScrollExtent - 1)
-      : session.spreads.isEmpty ? page >= count - 1 : session.spreadOf(page) >= session.spreads.length - 1;
-
-  Widget _nextChapter(ChapterLink link, double bottom) => Positioned(
-        bottom: bottom,
-        left: 0,
-        right: 0,
-        child: SafeArea(
-          top: false,
-          child: Center(
-            child: FilledButton.icon(
-              icon: const Icon(Icons.skip_next),
-              label: Text(tr('Next: {chapter}', {'chapter': link.label}), maxLines: 1, overflow: TextOverflow.ellipsis),
-              onPressed: () => link.open(context),
-            ),
-          ),
-        ),
-      );
-
-  /// Applied as they change.
-  void _sheet() => showPanel<void>(
-        context,
-        heightFactor: .62,
-        maxWidth: 640,
-        handle: true,
-        builder: (c) => Padding(
-          padding: EdgeInsets.only(top: isTablet(c) ? 16 : 0),
-          child: ListenableBuilder(
-            listenable: app.settings,
-            builder: (c, _) => ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-              Section(title: tr('Reader settings'), margin: EdgeInsets.zero, children: [
-                for (final o in options)
-                  if (o.group == 'Reader' && o.ui != 'desktop') OptTile(o, key: ValueKey(o.key)),
-              ]),
-            ]),
-          ),
-        ),
-      );
+  String? _lastMode;
+  double _lastW = 0;
 
   @override
   Widget build(BuildContext context) {
-    if (count == 0) {
+    if (count == 0 && !reading.chained) {
       return Scaffold(appBar: AppBar(), body: EmptyState(Icons.image_not_supported, tr('No pages')));
     }
     return ListenableBuilder(
       listenable: app.settings,
       builder: (context, _) => Scaffold(
-        backgroundColor: Color(app.settings.i('reader.background')),
+        backgroundColor: background,
         body: Focus(
           autofocus: true,
           onKeyEvent: _key,
@@ -1071,9 +615,8 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
             viewH = box.maxHeight;
             final turned = webtoon && _lastW > 0 && _lastW != viewW;
             _lastW = viewW;
-            if (webtoon && page > 0 && (!scroll.hasClients || turned)) {
-              final page = this.page;
-              WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? goTo(page) : null);
+            if (webtoon && reading.at > 0 && (!scroll.hasClients || turned)) {
+              WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? stripToReading() : null);
             }
             return MouseRegion(onHover: _hover, child: Listener(onPointerSignal: _wheel, child: Stack(children: [
               Positioned.fill(
@@ -1092,7 +635,7 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
                   ),
                 ),
               ),
-              if (app.settings.b('reader.pageNumber') && !bars)
+              if (app.settings.b('reader.pageNumber') && !bars && reading.gap == null)
                 Positioned(
                   bottom: 6, left: 0, right: 0,
                   child: IgnorePointer(
@@ -1101,296 +644,11 @@ class _ReaderScreenState extends State<ReaderScreen> with SingleTickerProviderSt
                         style: const TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 4), Shadow(blurRadius: 4)])),
                   ),
                 ),
-              if (bars && !isDesktop(context)) ..._touchBars(context),
-              if (bars && _next != null && _atEnd) _nextChapter(_next!, isDesktop(context) ? 64 : 150),
-              if (bars && isDesktop(context)) ...[
-                Positioned(
-                  top: 0, left: 0, right: 0,
-                  child: Material(
-                    color: Theme.of(context).colorScheme.surface.withValues(alpha: .94),
-                    child: SafeArea(
-                      bottom: false,
-                      child: Row(children: [
-                        const BackButton(),
-                        Expanded(child: Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
-                        MenuButton(Icons.auto_stories_outlined, tr('Reading mode'), label: modeNames[mode], () => [
-                              for (final e in modeNames.entries) MenuAct(e.value, () => _setMode(e.key), checked: mode == e.key),
-                            ]),
-                        MenuButton(Icons.fit_screen_outlined, tr('Page fit'), label: tr('Fit'), () => [
-                              for (final e in opt('reader.fit').choiceLabels.entries)
-                                MenuAct(e.value, () => app.settings.set('reader.fit', e.key), checked: app.settings.s('reader.fit') == e.key),
-                            ]),
-                        MenuButton(Icons.chrome_reader_mode_outlined, tr('Two pages'), label: tr('Pages'), () => [
-                              for (final e in opt('reader.double').choiceLabels.entries)
-                                MenuAct(e.value, () => app.settings.set('reader.double', e.key), checked: app.settings.s('reader.double') == e.key),
-                            ]),
-                        if (app.settings.b('reader.zoomButtons')) ...[
-                          IconButton(tooltip: tr('Zoom out'), icon: const Icon(Icons.zoom_out), onPressed: () => act('zoomOut')),
-                          IconButton(tooltip: tr('Zoom in'), icon: const Icon(Icons.zoom_in), onPressed: () => act('zoomIn')),
-                        ],
-                        IconButton(
-                            tooltip: auto == null ? tr('Start auto-advance') : tr('Stop auto-advance'),
-                            icon: Icon(auto == null ? Icons.play_arrow : Icons.pause),
-                            onPressed: _toggleAuto),
-                        if (isDesktop(context))
-                          IconButton(tooltip: tr('Full screen (F)'), icon: const Icon(Icons.fullscreen), onPressed: _fullscreen),
-                        const SizedBox(width: 8),
-                      ]),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  bottom: 0, left: 0, right: 0,
-                  child: Material(
-                    color: Theme.of(context).colorScheme.surface.withValues(alpha: .94),
-                    child: SafeArea(
-                      top: false,
-                      child: Row(children: [
-                        const SizedBox(width: 8),
-                        IconButton(tooltip: tr('Previous'), icon: const Icon(Icons.chevron_left), onPressed: () => step(mode == 'rtl' ? 1 : -1)),
-                        Text('${page + 1} / $count', style: const TextStyle(fontWeight: FontWeight.w600)),
-                        IconButton(tooltip: tr('Next'), icon: const Icon(Icons.chevron_right), onPressed: () => step(mode == 'rtl' ? -1 : 1)),
-                        Expanded(
-                          child: Directionality(
-                            textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
-                            child: Slider(
-                              value: page.toDouble(),
-                              max: count > 1 ? (count - 1).toDouble() : 1,
-                              divisions: count > 1 ? count - 1 : 1,
-                              label: '${page + 1}',
-                              onChanged: (v) => goTo(v.round()),
-                            ),
-                          ),
-                        ),
-                      ]),
-                    ),
-                  ),
-                ),
-              ],
+              if (bars) ...(isDesktop(context) ? desktopBars(context) : touchBars(context)),
             ])));
           }),
         ),
       ),
     );
   }
-}
-
-class _PageImage extends StatefulWidget {
-  final ImageProvider provider;
-  final BoxFit fit;
-  final double? width, height;
-  final String label;
-  final Source? source;
-  final void Function(ImageInfo info) onSize;
-  final VoidCallback onRetry;
-
-  /// Sources with the same gallery, offered when this one doesn't have it.
-  final List<Source> elsewhere;
-  final void Function(Source) onElsewhere;
-  const _PageImage(
-      {super.key,
-      required this.provider,
-      required this.fit,
-      this.width,
-      this.height,
-      required this.label,
-      this.source,
-      required this.onSize,
-      required this.onRetry,
-      this.elsewhere = const [],
-      required this.onElsewhere});
-  @override
-  State<_PageImage> createState() => _PageImageState();
-}
-
-class _PageImageState extends State<_PageImage> {
-  ImageStream? _stream;
-  bool _drawn = false;
-  late final _listener = ImageStreamListener((i, _) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onSize(i);
-      i.dispose();
-    });
-  }, onError: (_, _) {});
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _stream?.removeListener(_listener);
-    _stream = widget.provider.resolve(createLocalImageConfiguration(context))..addListener(_listener);
-  }
-
-  @override
-  void dispose() {
-    _stream?.removeListener(_listener);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Image(
-        image: widget.provider,
-        fit: widget.fit,
-        width: widget.width,
-        height: widget.height,
-        gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
-        // Switching to the sharp copy when zooming starts over at no frame, while the old
-        // picture stays: only the first load shows the spinner.
-        frameBuilder: (_, child, frame, sync) => (_drawn |= frame != null || sync)
-            ? child
-            : Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(40),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const Spinner(),
-                    const SizedBox(height: 10),
-                    Text(widget.label, style: const TextStyle(color: Colors.white60)),
-                    if (widget.source != null) ...[
-                      const SizedBox(height: 6),
-                      WaitLine(widget.source, style: const TextStyle(color: Colors.white60)),
-                    ],
-                  ]),
-                ),
-              ),
-        errorBuilder: (_, e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(tr('Page {page}: {error}', {'page': widget.label, 'error': e}), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
-              const SizedBox(height: 8),
-              Wrap(alignment: WrapAlignment.center, spacing: Gaps.min, runSpacing: Gaps.min, children: [
-                if (e is SourceException && e.code == 'notFound')
-                  for (final s in widget.elsewhere)
-                    FilledButton(onPressed: () => widget.onElsewhere(s), child: Text(tr('Open in {site}', {'site': s.name}))),
-                FilledButton.tonal(onPressed: widget.onRetry, child: Text(tr('Retry'))),
-              ]),
-            ]),
-          ),
-        ),
-      );
-}
-
-/// How long a tap waits to become a double-tap.
-const doubleTapWindow = Duration(milliseconds: 260);
-
-/// Which page's zoom view the zoom keys move: the one on screen.
-class _ZoomTarget {
-  _ZoomState? page;
-}
-
-class _Zoom extends StatefulWidget {
-  final _ZoomTarget? active;
-  final Widget child;
-  final double level;
-  final bool wheel;
-  final void Function(bool) onZoom;
-  final void Function(TapUpDetails) onTap;
-  final bool Function(Offset)? fast; // where a double click zooms, given a global position
-  final bool wait; // hold taps there until they can't become one
-  final Size? content; // a page bigger than the screen, moved by the zoom view; null: the screen
-  const _Zoom({this.active, this.fast, this.wait = false, this.content, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
-  @override
-  State<_Zoom> createState() => _ZoomState();
-}
-
-class _ZoomState extends State<_Zoom> {
-  final t = TransformationController();
-  Offset at = Offset.zero;
-  bool z = false;
-
-  @override
-  void initState() {
-    super.initState();
-    t.addListener(() {
-      final n = t.value.getMaxScaleOnAxis() > 1.01;
-      if (n != z) {
-        setState(() => z = n);
-        widget.onZoom(n);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    if (widget.active?.page == this) widget.active!.page = null;
-    pending?.cancel();
-    t.dispose();
-    super.dispose();
-  }
-
-  /// Zooms by [k] around the middle of the screen, kept inside the page; 0 goes back to the fit.
-  void zoomBy(double k) {
-    final view = context.size ?? Size.zero, c = widget.content ?? view, mid = view.center(Offset.zero);
-    final s = t.value.getMaxScaleOnAxis(), n = k == 0 ? 1.0 : (s * k).clamp(1.0, 8.0);
-    final p = t.toScene(mid);
-    t.value = Matrix4.identity()
-      ..translateByDouble((mid.dx - p.dx * n).clamp(math.min(0.0, view.width - c.width * n), 0.0),
-          (mid.dy - p.dy * n).clamp(math.min(0.0, view.height - c.height * n), 0.0), 0, 1)
-      ..scaleByDouble(n, n, n, 1);
-  }
-
-  DateTime lastTap = DateTime(0);
-  Timer? pending;
-
-  void _fastTap(TapUpDetails d) {
-    if (widget.wait) {
-      final waits = widget.level > 1 && (z || widget.fast!(d.globalPosition));
-      final twice = waits && (pending?.isActive ?? false) && (d.localPosition - at).distance < kDoubleTapSlop;
-      at = d.localPosition;
-      pending?.cancel();
-      if (twice) return _double();
-      if (!waits) return widget.onTap(d);
-      pending = Timer(doubleTapWindow, () => mounted ? widget.onTap(d) : null);
-      return;
-    }
-    final now = DateTime.now();
-    final twice = widget.level > 1 &&
-        widget.fast!(d.globalPosition) &&
-        now.difference(lastTap) < kDoubleTapTimeout &&
-        (d.localPosition - at).distance < kDoubleTapSlop;
-    lastTap = twice ? DateTime(0) : now;
-    at = d.localPosition;
-    if (twice) _double();
-    widget.onTap(d); // the second toggle puts the bars back
-  }
-
-  void _double() {
-    final view = context.size ?? Size.zero, c = widget.content ?? view;
-    final p = t.toScene(at);
-    if (z) {
-      // Back to scale 1 with the same spot under the finger, kept inside the page.
-      t.value = Matrix4.translationValues(
-          (at.dx - p.dx).clamp(math.min(0.0, view.width - c.width), 0.0), (at.dy - p.dy).clamp(math.min(0.0, view.height - c.height), 0.0), 0);
-      return;
-    }
-    final l = widget.level;
-    t.value = Matrix4.identity()
-      ..translateByDouble(at.dx - p.dx * l, at.dy - p.dy * l, 0, 1)
-      ..scaleByDouble(l, l, l, 1);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.active != null) widget.active!.page = this;
-    return _gestures();
-  }
-
-  Widget _gestures() => GestureDetector(
-        // The reader's page area speaks for it.
-        excludeFromSemantics: true,
-        behavior: HitTestBehavior.opaque,
-        onTapUp: widget.fast != null ? _fastTap : widget.onTap,
-        onDoubleTapDown: widget.level > 1 && widget.fast == null ? (d) => at = d.localPosition : null,
-        onDoubleTap: widget.level > 1 && widget.fast == null ? _double : null,
-        child: InteractiveViewer(
-          transformationController: t,
-          constrained: widget.content == null,
-          minScale: 1,
-          maxScale: 8,
-          // A huge factor turns the wheel off while pinch still works.
-          scaleFactor: widget.wheel ? 300 : 1e12,
-          panEnabled: z || widget.content != null,
-          child: widget.child,
-        ),
-      );
 }

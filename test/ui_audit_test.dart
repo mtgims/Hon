@@ -708,6 +708,23 @@ Future<void> tour(Audit a) async {
   root.pop();
   await settle(t);
 
+  // Past a chapter's last page, where reading waits at the gap: what ended and what comes next.
+  app.settings.set('reader.runOn', false);
+  final chapter = Site.series.chapterOf(Site.series.chapters[1]);
+  root.push(MaterialPageRoute<void>(
+      builder: (_) => ReaderScreen(chapter, pages: pages, start: pages.length - 1, chapters: (g, d) async {
+            final c = Site.series.chapters[d > 0 ? 2 : 0];
+            return (label: c.label, load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
+          })));
+  await settle(t, 6);
+  await t.drag(find.byType(PageView), Offset(-t.getSize(find.byType(PageView)).width * .8, 0));
+  await settle(t, 6);
+  expect(find.textContaining(Site.series.chapters[2].label), findsOneWidget);
+  await a.check('Reader › end of a chapter');
+  root.pop();
+  await settle(t);
+  app.settings.set('reader.runOn', true);
+
   // Opened before its chapter came: a spinner, or what went wrong.
   unawaited(root.push(MaterialPageRoute<void>(builder: (_) => ReaderLoading(title: Site.series.title, load: () => Completer<Widget>().future))));
   await settle(t);

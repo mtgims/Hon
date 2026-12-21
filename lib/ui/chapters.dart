@@ -6,6 +6,7 @@ import '../core/chapter_filter.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/models.dart';
+import '../core/reading.dart' show ChapterPages, Neighbour;
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import 'chapter_filter_sheet.dart';
@@ -128,10 +129,8 @@ Future<Widget> seriesReader(Gallery series) async {
 }
 
 
-typedef ChapterLink = ({String label, Future<void> Function(BuildContext) open});
-
-/// For the reader's last page.
-Future<ChapterLink?> nextChapter(Gallery chapter) async {
+/// The chapter after ([direction] 1) or before (-1) [chapter] among those shown, to read on into.
+Future<Neighbour?> neighbourChapter(Gallery chapter, int direction) async {
   final saved = app.chapters.savedSeries(chapter.key);
   Gallery? series = app.series.known(chapter.seriesKey) ?? saved?.gallery;
   if (series == null || series.chapters.isEmpty) {
@@ -152,10 +151,29 @@ Future<ChapterLink?> nextChapter(Gallery chapter) async {
   // Position among all chapters: the current one may be filtered out by now.
   final list = app.chapters.of(series), shown = {for (final e in app.chapters.shown(series)) e.gallery.key};
   final i = list.indexWhere((e) => e.gallery.key == chapter.key);
-  final next = i < 0 ? null : list.skip(i + 1).where((e) => app.chapters.readable(e) && shown.contains(e.gallery.key)).firstOrNull;
+  if (i < 0) return null;
+  final run = direction > 0 ? list.skip(i + 1) : list.take(i).toList().reversed;
+  final next = run.where((e) => app.chapters.readable(e) && shown.contains(e.gallery.key)).firstOrNull;
   if (next == null) return null;
   final s = series;
-  return (label: next.chapter.label, open: (BuildContext c) => openChapter(c, s, next, page: 0, replace: true));
+  return (label: next.chapter.label, load: () => chapterPages(s, next));
+}
+
+/// A chapter's pages: its saved copy's, or else its source's.
+Future<ChapterPages> chapterPages(Gallery series, ChapterEntry e) async {
+  if (e.item case final item?) {
+    final List<LocalPage> pages;
+    try {
+      pages = await app.library.pages(item);
+    } catch (err) {
+      throw ReaderProblem(tr('Could not open: {error}', {'error': err}));
+    }
+    if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
+    return (gallery: e.gallery, pages: pages);
+  }
+  final src = app.sources[series.source];
+  if (src == null) throw ReaderProblem(tr('Not saved, and {site} is not installed', {'site': series.source}));
+  return (gallery: await src.chapter(series, e.chapter.id), pages: null);
 }
 
 List<ChapterEntry>? _ordered, _orderedFrom;

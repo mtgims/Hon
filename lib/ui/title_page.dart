@@ -62,6 +62,7 @@ class TitlePage extends StatefulWidget {
     this.people,
     this.figures = const [],
     this.buttons,
+    this.tags,
     this.actions = const [],
     required this.tabs,
     this.tab = 0,
@@ -89,6 +90,9 @@ class TitlePage extends StatefulWidget {
   final Widget? people;
   final List<TitleFigure> figures;
   final Widget? buttons;
+
+  /// Under the buttons, before the tabs.
+  final Widget? tags;
   final List<Widget> actions;
   final List<TitleTab> tabs;
   final int tab;
@@ -337,6 +341,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
             padding: EdgeInsets.only(top: wide ? 18 : 16),
             child: wide ? ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: widget.buttons) : widget.buttons,
           ),
+        if (widget.tags != null) Padding(padding: EdgeInsets.only(top: wide ? 18 : 16), child: widget.tags),
       ];
 }
 

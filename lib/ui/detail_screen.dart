@@ -240,7 +240,12 @@ class _DetailScreenState extends State<DetailScreen> {
         TitleFigure(shortCount(g.favorites), bold: shortCount(g.favorites), icon: Icons.favorite_rounded, spoken: '${tr('Favorites')}: ${g.favorites}'),
       if (language.isNotEmpty) TitleFigure(language[0].toUpperCase() + language.substring(1)),
     ].take(4).toList();
-    final people = [for (final t in g.tags) if (t.ns == 'artist' || t.ns == 'group' || t.ns == 'author') t];
+    // Each person once: who wrote it often drew it too.
+    final named = <String>{};
+    final people = [
+      for (final t in g.tags)
+        if ((t.ns == 'artist' || t.ns == 'group' || t.ns == 'author') && named.add(t.name.toLowerCase())) t,
+    ];
     final pills = [src?.name ?? tr('Local'), if (g.category.isNotEmpty) g.category];
     // Beside the cover on a wide page, they're in sight already.
     final below = !desk && s.b('detail.bar') && !titleWide(context, MediaQuery.sizeOf(context).width);
@@ -309,6 +314,7 @@ class _DetailScreenState extends State<DetailScreen> {
       people: people.isEmpty ? null : _People(people, g.source),
       figures: figures,
       buttons: below ? null : buttons,
+      tags: _tags(context),
       actions: actions,
       tabs: [
         if (g.isSeries) TitleTab(tr('Chapters'), (context) => [_NextFrame(ChapterList(g, selection: _sel))]),
@@ -395,8 +401,9 @@ class _DetailScreenState extends State<DetailScreen> {
         },
       );
 
-  Widget _about(BuildContext context, Widget? resume) {
-    final text = Theme.of(context).textTheme, desk = isDesktop(context), it = item;
+  /// The tags, cut to the rows Settings › Gallery page › Tag rows allows until opened.
+  Widget? _tags(BuildContext context) {
+    final desk = isDesktop(context);
     final groups = <String, List<Tag>>{};
     const order = ['artist', 'group', 'parody', 'character', 'language', 'category', 'female', 'male', 'mixed', 'other', 'tag'];
     final sorted = [...g.tags]..sort((a, b) {
@@ -408,6 +415,24 @@ class _DetailScreenState extends State<DetailScreen> {
     }
     final labels = {'artist': tr('Artist'), 'group': tr('Circle'), 'parody': tr('Parody'), 'character': tr('Characters'), 'language': tr('Language'), 'category': tr('Category'), 'female': tr('Female'), 'male': tr('Male'), 'mixed': tr('Mixed'), 'other': tr('Other'), 'tag': tr('Tags')};
     final above = !desk && app.settings.s('detail.tagLabels') == 'above';
+    if (groups.isEmpty) return null;
+    return FoldChips(
+      rows: app.settings.d('detail.tagRows').round(),
+      labelWidth: above ? null : (desk ? 110 : 84),
+      groups: [
+        for (final e in groups.entries)
+          ChipGroup(
+            label: labels[e.key] ?? e.key,
+            count: e.value.length,
+            width: (context, i) => SmallChip.widthOf(context, e.value[i].name, leading: TagChip.listed(e.value[i], g.source) ? 13 : 0),
+            chip: (i) => TagChip(e.value[i], g.source),
+          ),
+      ],
+    );
+  }
+
+  Widget _about(BuildContext context, Widget? resume) {
+    final text = Theme.of(context).textTheme, it = item;
     Widget value(String v) => SelectableText(v);
     final rows = <(String, Widget)>[
       (tr('Source'), value([src?.name ?? tr('Local'), if (g.source != 'local') '#${g.shortId}'].join('  '))),
@@ -425,20 +450,6 @@ class _DetailScreenState extends State<DetailScreen> {
         Padding(
           padding: const EdgeInsets.only(bottom: 16),
           child: FoldText(g.description, limit: app.settings.d('detail.aboutLength').round(), style: text.bodyMedium?.copyWith(height: 1.5)),
-        ),
-      if (groups.isNotEmpty)
-        FoldChips(
-          rows: app.settings.d('detail.tagRows').round(),
-          labelWidth: above ? null : (desk ? 110 : 84),
-          groups: [
-            for (final e in groups.entries)
-              ChipGroup(
-                label: labels[e.key] ?? e.key,
-                count: e.value.length,
-                width: (context, i) => SmallChip.widthOf(context, e.value[i].name, leading: TagChip.listed(e.value[i], g.source) ? 13 : 0),
-                chip: (i) => TagChip(e.value[i], g.source),
-              ),
-          ],
         ),
     ];
     final right = [TitleHeading(tr('Information')), DetailsTable(rows)];

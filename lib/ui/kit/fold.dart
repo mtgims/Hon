@@ -66,7 +66,8 @@ class SmallChip extends StatelessWidget {
             padding: _padding(desk),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (leading != null) ...[leading!, const SizedBox(width: 4)],
-              Text(label, style: _style(context)?.copyWith(color: textColor ?? p.s.onSurface)),
+              // A name longer than the row (several people a site gives as one) wraps inside the chip.
+              Flexible(child: Text(label, style: _style(context)?.copyWith(color: textColor ?? p.s.onSurface))),
             ]),
           ),
         ),
