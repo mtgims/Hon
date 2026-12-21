@@ -11,7 +11,7 @@ import '../extensions/web_pages.dart';
 
 /// A page nobody sees, in this device's web engine.
 HiddenPage hiddenPage({bool check = false, String cookie = ''}) => Platform.isAndroid
-    ? _AndroidHidden(check: check)
+    ? _AndroidHidden(check: check, cookie: cookie)
     : DesktopWeb.here
         ? _DesktopHidden(cookie)
         : _AppleHidden();
@@ -38,13 +38,20 @@ class _AndroidHidden implements HiddenPage {
   static const _ch = MethodChannel('hon/hidden-web');
   int? _id;
 
-  /// Lay the page out and draw it (unseen, under Hon) with images: check scripts wait for a
-  /// page that renders.
+  /// Lay the page out and draw it (unseen) with images: check scripts wait for a page that renders.
   final bool check;
-  _AndroidHidden({this.check = false});
+
+  /// A `Cookie` header: the page has a profile of its own and starts with these.
+  final String cookie;
+  _AndroidHidden({this.check = false, this.cookie = ''});
 
   @override
-  Future<void> open(Uri url, String? html) async => _id = await _ch.invokeMethod<int>('open', {'url': '$url', 'html': html, 'check': check});
+  Future<void> open(Uri url, String? html) async => _id = await _ch.invokeMethod<int>('open', {
+        'url': '$url',
+        'html': html,
+        'check': check,
+        'cookies': [for (final part in cookie.split(';')) if (part.contains('=')) part.trim()],
+      });
 
   @override
   Future<String?> eval(String js) async => unquote(await _ch.invokeMethod<String>('eval', {'id': _id, 'js': js}));
@@ -55,7 +62,7 @@ class _AndroidHidden implements HiddenPage {
   }
 
   @override
-  Future<List<PageCookie>> cookies(Uri url) => _AndroidWeb.cookiesOf(url);
+  Future<List<PageCookie>> cookies(Uri url) async => _AndroidWeb.parseCookies(await _ch.invokeMethod<String>('cookies', {'url': '$url'}) ?? '', url);
 
   @override
   Future<String?> userAgent() => _ch.invokeMethod<String>('userAgent', {'id': _id});
@@ -366,9 +373,10 @@ class _AndroidWeb implements WebView {
   Future<List<PageCookie>> cookies(Uri url) => cookiesOf(url);
 
   /// Shared by every web view in the app.
-  static Future<List<PageCookie>> cookiesOf(Uri url) async {
-    final raw = await _jar.invokeMethod<String>('get', url.toString()) ?? '';
-    return [
+  static Future<List<PageCookie>> cookiesOf(Uri url) async => parseCookies(await _jar.invokeMethod<String>('get', url.toString()) ?? '', url);
+
+  /// Android's "a=1; b=2" for [url].
+  static List<PageCookie> parseCookies(String raw, Uri url) => [
       for (final part in raw.split(';'))
         if (part.trim().isNotEmpty)
           (
@@ -377,8 +385,7 @@ class _AndroidWeb implements WebView {
             domain: url.host,
             path: '/',
           ),
-    ];
-  }
+      ];
 
   @override
   Future<void> wipe() async {

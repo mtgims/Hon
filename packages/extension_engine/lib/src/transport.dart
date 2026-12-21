@@ -3,12 +3,14 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'awake.dart';
+import 'client_hints.dart';
 
 /// One HTTP request, redirects not followed: callers check each hop themselves. The default
 /// is Dart's own client; an app can give its platform's (Cronet on Android), which sites tell
 /// apart from Dart's less often.
 abstract class Transport {
-  /// Throws [TransportException]. [headers] are lowercase names.
+  /// Throws [TransportException]. [headers] are lowercase names. A transport sends a Chromium
+  /// User-Agent's browser hints with it ([withClientHints]), as that browser would.
   Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout);
 
   void close();
@@ -178,7 +180,7 @@ class DartTransport implements Transport {
     try {
       final req = await Awake.within(_client.openUrl(method, uri), timeout);
       req.followRedirects = false;
-      headers.forEach(req.headers.set);
+      withClientHints(uri, headers).forEach(req.headers.set);
       if (body != null) {
         req.contentLength = body.length;
         req.add(body);

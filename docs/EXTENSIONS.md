@@ -302,10 +302,10 @@ shows that page and returns once one of the named cookies is set.
 Some sites hide what a request needs, such as a signing key, in code that only runs in a
 browser. `await host.browser.run({ url, html?, expression, timeout? })` opens `url` (or `html`
 as if it came from `url`) where the user doesn't see it, evaluates `expression` until it gives
-something other than null, and returns that value. Every platform has such pages. On Linux
-and Windows each one has a fresh profile that starts with the extension's own cookies for
-`url` (a passed browser check, say), and skips images, media and fonts; on Android and
-Apple devices it shares the app's web view cookies. Where the web engine is missing the call
+something other than null, and returns that value. Every platform has such pages. On Linux,
+Windows and Android each one starts with the extension's own cookies for `url` (a passed
+browser check, say) and skips images; Linux and Windows also skip media and fonts. On Apple
+devices it shares the app's web view cookies. Where the web engine is missing the call
 fails with the code `browser` and a message that says what to install. See the engine
 README for the details.
 

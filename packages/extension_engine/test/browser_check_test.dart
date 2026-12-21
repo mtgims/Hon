@@ -54,6 +54,39 @@ void main() {
   Future<Extension> make({Future<BrowserCheckPass?> Function(Uri, List<String>)? solve, Map<String, String>? agents, void Function(Map<String, String>)? onAgents}) async =>
       Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserCheck: solve == null ? null : (u, c, _) => solve(u, c), agents: agents ?? const {}, onAgents: onAgents);
 
+  test('a check met while carrying a pass says how old the pass was', () async {
+    final met = <(String, bool, Duration?, String)>[];
+    final earned = DateTime.now().subtract(const Duration(hours: 2));
+    final e = Extension(
+      code: _code,
+      manifest: await Extension.readManifest(_code),
+      cache: ExtensionCache(),
+      cookies: [
+        {'name': 'cf_clearance', 'value': 'turned down', 'domain': '127.0.0.1', 'path': '/', 'expires': earned.add(const Duration(days: 365)).millisecondsSinceEpoch},
+      ],
+      agents: const {'127.0.0.1': _browser},
+      onBrowserCheck: (u, _, _) async => (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser),
+      onChallenge: (host, {required hadPass, passAge, required agent}) => met.add((host, hadPass, passAge, agent)),
+    );
+    addTearDown(e.dispose);
+    expect(await e.call('page', ['$base/a']), [200, 'page /a']);
+    expect(met, hasLength(1), reason: 'the pass from the check went through');
+    final (host, hadPass, age, agent) = met.single;
+    expect((host, hadPass, agent), ('127.0.0.1', true, _browser));
+    expect(age!.inMinutes, inInclusiveRange(119, 121));
+
+    final none = <bool>[];
+    final f = Extension(
+      code: _code,
+      manifest: await Extension.readManifest(_code),
+      cache: ExtensionCache(),
+      onChallenge: (host, {required hadPass, passAge, required agent}) => none.add(hadPass && passAge == null),
+    );
+    addTearDown(f.dispose);
+    await f.call('page', ['$base/a']);
+    expect(none, [false], reason: 'a request with no pass met the check');
+  });
+
   test('a passed check gives the cookie and the browser identity, then the request goes through', () async {
     final asked = <Uri>[];
     Map<String, String>? kept;

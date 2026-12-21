@@ -549,9 +549,17 @@ class Extensions extends ChangeNotifier implements SiteGate {
         }
         final asked = _showCheck.remove(id);
         _checkNeeded(id, url.host);
-        final got = await pass(name, url, cookies, show: asked != null && asked.isAfter(DateTime.now()), onScreen: onScreen);
-        if (got != null) checkPassed(id, url.host);
-        return got;
+        final took = Stopwatch()..start();
+        final shown = asked != null && asked.isAfter(DateTime.now());
+        try {
+          final got = await pass(name, url, cookies, show: shown, onScreen: onScreen);
+          Telemetry.log('check', {'src': id, 'host': url.host, 'ms': took.elapsedMilliseconds, 'shown': shown, 'passed': got != null, if (got != null) 'agent': got.userAgent});
+          if (got != null) checkPassed(id, url.host);
+          return got;
+        } catch (e) {
+          Telemetry.log('check', {'src': id, 'host': url.host, 'ms': took.elapsedMilliseconds, 'shown': shown, 'passed': false, 'error': '$e'});
+          rethrow;
+        }
       },
       onBrowserRun: (r) async {
         final run = browserRun;
@@ -561,6 +569,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
         final src = sources[id];
         return run(r, src is ExtensionSource ? src.ext.cookieHeader(r.url) : '');
       },
+      onChallenge: (host, {required hadPass, passAge, required agent}) => Telemetry.log('challenge', {
+        'src': id, 'host': host, 'hadPass': hadPass, if (passAge != null) 'passAgeS': passAge.inSeconds, 'agent': agent, //
+      }),
       onLog: kDebugMode ? (line) => debugPrint('[$id] $line') : null,
     );
   }

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:extension_engine/extension_engine.dart' show Awake, AwakeTimer, BrowserCheckPass, BrowserRun, OnScreen;
+import 'package:extension_engine/extension_engine.dart' show Awake, AwakeTimer, BrowserCheckPass, BrowserRun, OnScreen, passCookies, passKept;
 import 'package:flutter/foundation.dart';
 
 import '../core/l10n.dart';
@@ -12,7 +12,7 @@ typedef PageCookie = ({String name, String value, String domain, String path});
 /// Cookies for a jar, by host.
 typedef SignedIn = Map<String, List<Map<String, Object?>>>;
 
-/// Web views don't say when a cookie expires, so keep it a year like pasted ones.
+/// Web views don't say when a cookie expires, so it is kept [passKept] like pasted ones.
 Map<String, Object?> jarCookie(PageCookie c, String host) {
   final domain = c.domain.replaceFirst(RegExp(r'^\.'), '').toLowerCase();
   return {
@@ -21,12 +21,10 @@ Map<String, Object?> jarCookie(PageCookie c, String host) {
     'domain': domain.isEmpty || !(host == domain || host.endsWith('.$domain')) ? host : domain,
     'path': c.path.startsWith('/') ? c.path : '/',
     'secure': true,
-    'maxAge': 365 * 86400,
+    'maxAge': passKept.inSeconds,
   };
 }
 
-/// Cloudflare's and DDoS-Guard's.
-const checkCookies = ['cf_clearance', '__ddg2_', '__ddg1_'];
 
 /// `check` while a browser check is showing, `blank` when there's nothing to read or press,
 /// otherwise `page`. Cloudflare's "you have been blocked" counts as a page.
@@ -129,9 +127,9 @@ class BrowserChecks {
   /// often let browsers straight through. Null after [timeout], when it usually wants a person.
   Future<BrowserCheckPass?> hidden(Uri url,
       {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) async {
-    final needed = cookies.isEmpty ? checkCookies : cookies;
+    final needed = cookies.isEmpty ? passCookies : cookies;
     final page = _hidden(check: true);
-    // Android and Apple pages share the app's cookies, so an old one isn't a pass.
+    // Apple pages share the app's cookies, and an Android one keeps its process's, so an old one isn't a pass.
     final before = {for (final c in await page.cookies(url)) c.name: c.value};
     await page.open(url, null);
     AwakeTimer? until;
@@ -191,8 +189,8 @@ class BrowserChecks {
   }
 
   /// `host.browser.run`: opens the page out of sight and evaluates the expression until it gives
-  /// a value, returned as JSON text. Desktop pages have their own profile and start with [cookie]
-  /// (a `Cookie` header); elsewhere they share the app's cookies.
+  /// a value, returned as JSON text. Desktop and Android pages have their own profile and start with [cookie]
+  /// (a `Cookie` header); on Apple devices they share the app's cookies.
   Future<String?> run(BrowserRun run, [String cookie = '']) async {
     await _look();
     if (pages.missing case final missing?) throw StateError('${tr('{host} needs a web page to run in', {'host': run.url.host})}: $missing');
