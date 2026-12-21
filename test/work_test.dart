@@ -363,6 +363,19 @@ void main() {
       expect(pages[0].chapters.length, 2);
       expect(app.series.known(g.seriesKey)?.chapters.length, 2, reason: 'what comes next in the reader');
     });
+
+    test('a series page seen recently is given again without a request when the caller allows it', () async {
+      final src = PartsSource(), g = Gallery(source: 'p', id: 's', title: 'S', kind: 'series');
+      final first = app.series.get(src, g);
+      src.first.complete();
+      src.rest.complete();
+      await first;
+      expect((await app.series.get(src, g, within: const Duration(minutes: 10))).chapters.length, 2);
+      expect(src.loads, 1, reason: 'seen a moment ago');
+      final again = app.series.get(src, g);
+      expect(src.loads, 2, reason: 'a caller that names no window always asks the site');
+      await again;
+    });
   });
 
   group('Batch', () {

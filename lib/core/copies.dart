@@ -30,7 +30,6 @@ class Copies {
   /// Series pages and sample pages loaded in the last few minutes: searching again, or
   /// comparing a title just seen in a search, needs no new requests.
   static const keepFor = Duration(minutes: 10);
-  final _recentSeries = Shared<String, Gallery>(keep: keepFor);
   final _recentProbes = Shared<String, PageProbe>(keep: keepFor);
 
   /// Browse's My languages as base codes; with [chapters], Chapter languages first when set.
@@ -134,7 +133,7 @@ class CopyLoader extends ChangeNotifier {
         Gallery? d = src == null ? null : g;
         if (src != null && g.isSeries && (fresh || g.chapters.isEmpty)) {
           try {
-            d = await copies._recentSeries.get(g.key, () => copies.series.get(src, g), fresh: fresh);
+            d = await copies.series.get(src, g, within: fresh ? null : Copies.keepFor);
           } catch (_) {
             d = null;
           }
