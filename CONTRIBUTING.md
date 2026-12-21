@@ -34,7 +34,7 @@ Changes that go against these aren't accepted.
 - CI (`.github/workflows/checks.yml`) runs the analyzer, the whole test suite, the end-to-end
   tests on Linux, the packages' tests and a credential scan on every pull request; all must
   pass before it is merged. `e2e-android.yml` runs the end-to-end tests on an Android emulator
-  for `main`, `test-builds` and tags.
+  for every pull request too, and must pass as well.
 - `flutter analyze` and `flutter test` pass, and `dart test` in each package under `packages/`
   you changed (plus `cargo test` in `packages/hon_html/native` for its Rust). A fix comes with
   a test that fails without it.

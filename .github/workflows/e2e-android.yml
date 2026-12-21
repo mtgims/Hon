@@ -1,12 +1,13 @@
 # Hon built for Android and driven through its screens (integration_test/) on an emulator, as
-# tool/e2e.sh --android runs it on a PC. Slower than the Linux run in checks.yml, so it runs on
-# main, test-builds and tags rather than on every pull request.
+# tool/e2e.sh --android runs it on a PC. It runs beside checks.yml, which takes longer, and main
+# requires it before a pull request merges.
 name: E2E Android
 
 on:
   push:
     branches: [main, test-builds]
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -20,7 +21,7 @@ env:
   FLUTTER_VERSION: 3.50.2
 
 jobs:
-  emulator:
+  e2e-android:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
