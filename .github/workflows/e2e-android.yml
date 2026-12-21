@@ -55,4 +55,4 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect
-          script: JAVA_HOME="$JAVA_HOME" ANDROID_HOME="$ANDROID_HOME" tool/e2e.sh --android
+          script: JAVA_HOME="$JAVA_HOME" ANDROID_HOME="$ANDROID_HOME" tool/e2e.sh --android integration_test/journey_test.dart integration_test/hidden_pages_android_test.dart

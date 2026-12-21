@@ -16,8 +16,27 @@ class FakeHiddenPage implements HiddenPage {
   /// stops responding; [opening], when given, is when `open` answers.
   final Set<String> silent;
   final Future<void>? opening;
+
+  /// What a page that watches itself (Android's) reports; null for one Hon asks every tick.
+  final Stream<PageSeen>? reports;
   FakeHiddenPage(
-      {this.state = 'page', this.before = const [], this.after = const [], this.answer, this.userAgentIs = 'Browser/1', this.silent = const {}, this.opening});
+      {this.state = 'page',
+      this.before = const [],
+      this.after = const [],
+      this.answer,
+      this.userAgentIs = 'Browser/1',
+      this.silent = const {},
+      this.opening,
+      this.reports});
+
+  final watched = <(String js, Uri? url)>[];
+
+  @override
+  Stream<PageSeen>? watch(String js, Uri? url, Duration every) {
+    if (reports == null) return null;
+    watched.add((js, url));
+    return reports;
+  }
 
   Uri? opened;
   bool closed = false;
@@ -29,8 +48,11 @@ class FakeHiddenPage implements HiddenPage {
     opened = url;
   }
 
+  var evals = 0;
+
   @override
   Future<String?> eval(String js) async {
+    evals++;
     await _answer('eval');
     return js == pageStateJs ? state : answer?.call(js);
   }

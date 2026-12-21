@@ -128,7 +128,7 @@ declare namespace ExtensionHost {
   }
 
   interface Browser {
-    /** A value from a page the user doesn't see; null if none came in time. */
+    /** A value from a page the user doesn't see; null if none came in time. Over 16 MB as JSON fails (`browser`). */
     run<T = Json>(options: BrowserRunOptions): Promise<T | null>;
     /** Shows the site's own check page (HTTPS, on one of the hosts) until one of `cookies` is
      * set; then keeps those cookies and the browser's User-Agent for the site. */

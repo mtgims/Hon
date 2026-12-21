@@ -1018,6 +1018,7 @@ const es419 = <String, Object>{
   '{host} needs a web page to run in, and Hon has none on this device': '{host} necesita una página web donde ejecutarse, y Hon no tiene ninguna en este dispositivo',
   'Could not reload from {path}: {error}': 'No se pudo recargar desde {path}: {error}',
   '{host} needs a web page to run in': '{host} necesita una página web donde ejecutarse',
+  "{host}'s page gave an answer over {mb} MB": 'La página de {host} dio una respuesta de más de {mb} MB',
   'Follow system': 'Según el sistema',
   'Theme': 'Tema',
   'Light': 'Claro',

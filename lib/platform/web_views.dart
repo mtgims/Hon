@@ -66,6 +66,44 @@ class _AndroidHidden implements HiddenPage {
 
   @override
   Future<String?> userAgent() => _ch.invokeMethod<String>('userAgent', {'id': _id});
+
+  /// The page's process looks at it and says what changed (WebService.kt), by page id.
+  static final _watches = <int, ({StreamController<PageSeen> out, Uri? url})>{};
+  static var _told = false;
+
+  @override
+  Stream<PageSeen> watch(String js, Uri? url, Duration every) {
+    final id = _id!;
+    late final StreamController<PageSeen> out;
+    out = StreamController<PageSeen>(
+      onListen: () async {
+        if (!_told) {
+          _told = true;
+          _ch.setMethodCallHandler((call) async {
+            final a = call.arguments as Map;
+            final w = _watches[a['id']];
+            if (w == null) return;
+            if (call.method == 'gone') {
+              _watches.remove(a['id']);
+              w.out.addError(StateError(tr('The hidden page stopped working')));
+            } else {
+              final at = w.url;
+              w.out.add((value: unquote(a['value'] as String?), cookies: at == null ? const [] : _AndroidWeb.parseCookies('${a['cookies'] ?? ''}', at)));
+            }
+          });
+        }
+        _watches[id] = (out: out, url: url);
+        try {
+          await _ch.invokeMethod('watch', {'id': id, 'js': js, 'url': url?.toString(), 'every': every.inMilliseconds});
+        } on PlatformException catch (e) {
+          _watches.remove(id);
+          out.addError(StateError(e.message ?? e.code));
+        }
+      },
+      onCancel: () => _watches.remove(id),
+    );
+    return out.stream;
+  }
 }
 
 /// Native pages on Linux (linux/runner/web_pages.cc) and Windows over one channel, reporting
@@ -161,6 +199,9 @@ class _DesktopHidden implements HiddenPage {
 
   @override
   Future<String?> userAgent() async => _id == null ? null : DesktopWeb.ch.invokeMethod<String>('userAgent', {'id': _id});
+
+  @override
+  Stream<PageSeen>? watch(String js, Uri? url, Duration every) => null;
 }
 
 Future<List<PageCookie>> _desktopCookies(int id, Uri url) async => [
@@ -171,29 +212,32 @@ Future<List<PageCookie>> _desktopCookies(int id, Uri url) async => [
 PageCookie _page(WebViewCookie c) => (name: c.name, value: c.value, domain: c.domain, path: c.path);
 
 class _AppleHidden implements HiddenPage {
-  final _web = PlatformWebViewController(const PlatformWebViewControllerCreationParams());
+  // Let go on close: WebKit releases the page and its content process once Dart drops it.
+  PlatformWebViewController? _web = PlatformWebViewController(const PlatformWebViewControllerCreationParams());
   final _jar = PlatformWebViewCookieManager(const PlatformWebViewCookieManagerCreationParams());
 
   @override
   Future<List<PageCookie>> cookies(Uri url) async => [for (final c in await _jar.getCookies(url)) _page(c)];
 
   @override
-  Future<String?> userAgent() => _web.getUserAgent();
+  Future<String?> userAgent() async => _web?.getUserAgent();
 
   @override
   Future<void> open(Uri url, String? html) async {
-    await _web.setJavaScriptMode(JavaScriptMode.unrestricted);
+    final web = _web;
+    if (web == null) return;
+    await web.setJavaScriptMode(JavaScriptMode.unrestricted);
     if (html != null) {
-      await _web.loadHtmlString(html, baseUrl: '$url');
+      await web.loadHtmlString(html, baseUrl: '$url');
     } else {
-      await _web.loadRequest(LoadRequestParams(uri: url));
+      await web.loadRequest(LoadRequestParams(uri: url));
     }
   }
 
   @override
   Future<String?> eval(String js) async {
     try {
-      final v = await _web.runJavaScriptReturningResult(js);
+      final v = await _web?.runJavaScriptReturningResult(js);
       return v is String ? v : null;
     } catch (_) {
       return null;
@@ -202,10 +246,16 @@ class _AppleHidden implements HiddenPage {
 
   @override
   Future<void> close() async {
+    final web = _web;
+    _web = null;
     try {
-      await _web.loadHtmlString('<html></html>');
+      // Stops its scripts now, not whenever it's collected.
+      await web?.loadHtmlString('<html></html>');
     } catch (_) {}
   }
+
+  @override
+  Stream<PageSeen>? watch(String js, Uri? url, Duration every) => null;
 }
 
 abstract class WebView {

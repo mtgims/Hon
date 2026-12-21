@@ -17,6 +17,7 @@ import android.os.Messenger
 import android.os.Process
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebStorage
 import android.webkit.WebView
@@ -34,8 +35,38 @@ class WebService : Service() {
         const val COOKIES = 3
         const val AGENT = 4
         const val CLOSE = 5
+        const val WATCH = 6
     }
 
+    // Looks at a page for Hon and tells it only what changed, so a search's pages cost Hon's
+    // main thread nothing while they load.
+    private inner class Watch(val page: Int, val js: String, val url: String?, val every: Long, val to: Messenger, val ask: Int) : Runnable {
+        var busy = false
+        var said: Pair<String?, String>? = null
+
+        override fun run() {
+            main.removeCallbacks(this)
+            val web = pages[page] ?: return
+            if (!busy) {
+                busy = true
+                web.evaluateJavascript(js) { v ->
+                    busy = false
+                    if (watches[page] !== this) return@evaluateJavascript
+                    val now = v to (url?.let { CookieManager.getInstance().getCookie(it) } ?: "")
+                    if (now != said) {
+                        said = now
+                        say { Handover.put(this@WebService, this, "value", now.first); putString("cookies", now.second) }
+                    }
+                }
+            }
+            main.postDelayed(this, every)
+        }
+
+        fun say(fill: Bundle.() -> Unit) = to.send(Message.obtain(null, WATCH, ask, 0).apply { data = Bundle().apply(fill) })
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val watches = HashMap<Int, Watch>()
     private val pages = HashMap<Int, WebView>()
     private var next = 1
     private var stage: FrameLayout? = null
@@ -57,6 +88,8 @@ class WebService : Service() {
     override fun onBind(intent: Intent): IBinder = messenger.binder
 
     override fun onDestroy() {
+        watches.values.forEach { main.removeCallbacks(it) }
+        watches.clear()
         pages.values.forEach { it.destroy() }
         pages.clear()
         shown?.dismiss()
@@ -78,16 +111,19 @@ class WebService : Service() {
                 OPEN -> reply { putInt("id", open(data)) }
                 EVAL -> {
                     val web = pages[data.getInt("id")] ?: return reply { putString("value", null) }
-                    web.evaluateJavascript(data.getString("js") ?: "") { v -> reply { putString("value", v) } }
+                    web.evaluateJavascript(data.getString("js") ?: "") { v -> reply { Handover.put(this@WebService, this, "value", v) } }
+                }
+                WATCH -> {
+                    val id = data.getInt("id")
+                    if (pages[id] == null) return reply { putString("error", "gone") }
+                    val w = Watch(id, data.getString("js") ?: "", data.getString("url"), data.getLong("every").coerceAtLeast(50), to, ask)
+                    watches.put(id, w)?.let { main.removeCallbacks(it) }
+                    w.run()
                 }
                 COOKIES -> reply { putString("value", CookieManager.getInstance().getCookie(data.getString("url")) ?: "") }
                 AGENT -> reply { putString("value", pages[data.getInt("id")]?.settings?.userAgentString) }
                 CLOSE -> {
-                    pages.remove(data.getInt("id"))?.let { web ->
-                        (web.parent as? ViewGroup)?.removeView(web)
-                        web.stopLoading()
-                        web.destroy()
-                    }
+                    drop(data.getInt("id"))
                     reply {}
                 }
             }
@@ -96,8 +132,18 @@ class WebService : Service() {
         }
     }
 
+    private fun drop(id: Int) {
+        watches.remove(id)?.let { main.removeCallbacks(it) }
+        pages.remove(id)?.let { web ->
+            (web.parent as? ViewGroup)?.removeView(web)
+            web.stopLoading()
+            web.destroy()
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun open(data: Bundle): Int {
+        val id = next++
         val url = data.getString("url")!!
         val check = data.getBoolean("check")
         val jar = CookieManager.getInstance()
@@ -109,16 +155,28 @@ class WebService : Service() {
             settings.domStorageEnabled = true
             // Only the site's scripts are needed, except by a check, which wants a whole page.
             settings.blockNetworkImage = !check
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String?) {
+                    watches[id]?.run()
+                }
+
+                // Its renderer ended (Android took the memory back, or it crashed). Left to the
+                // default, that ends this whole process too.
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    val w = watches[id]
+                    drop(id)
+                    w?.say { putString("error", "gone") }
+                    return true
+                }
+            }
             if (check) webChromeClient = WebChromeClient()
         }
         // Its frame from challenges.cloudflare.com never finishes without its cookie.
         jar.setAcceptThirdPartyCookies(web, check)
         if (check) stage().addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val html = data.getString("html")
-        if (html != null) web.loadDataWithBaseURL(url, html, "text/html", "utf-8", null) else web.loadUrl(url)
-        val id = next++
+        val html = Handover.take(data, "html")
         pages[id] = web
+        if (html != null) web.loadDataWithBaseURL(url, html, "text/html", "utf-8", null) else web.loadUrl(url)
         return id
     }
 
