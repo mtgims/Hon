@@ -67,3 +67,10 @@ Future<ui.Codec> _codec(ui.ImmutableBuffer pixels, int width, int height, ui.Tar
 
 AvifImage _decode(Uint8List bytes) => decodeAvif(bytes);
 AvifFile? _decodeToFile(Uint8List bytes) => decodeAvifToFile(bytes);
+
+/// An image cache key that may be a page the reader shows. Hon's image cache keeps pages apart
+/// from covers: one long strip decoded for the reader filled the whole cache and pushed out every
+/// cover, which were then read and decoded again on the way back.
+abstract interface class ImageShelf {
+  bool get page;
+}
