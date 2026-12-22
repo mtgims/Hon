@@ -171,7 +171,9 @@ void main() {
     other
       ..execute('COMMIT')
       ..close();
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    for (var i = 0; i < 100 && h.db.error != null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
     expect(h.db.error, isNull, reason: 'tried again by itself');
     expect(h.db.unsaved, isFalse);
     final check = sqlite3.open(path('hon.db'), mode: OpenMode.readOnly);

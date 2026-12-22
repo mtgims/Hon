@@ -65,6 +65,9 @@ jobs:
       - run: flutter --disable-analytics && flutter pub get
       - name: Updater tests (including the Windows helper)
         run: flutter test test/updates_test.dart --reporter expanded
+      - name: Saving and hon.db on a real disk (SQLite built with MSVC)
+        timeout-minutes: 10
+        run: flutter test test/store_test.dart test/history_db_test.dart test/saves_test.dart --reporter expanded
       - name: Web pages in WebView2 (the real runner)
         timeout-minutes: 15
         run: flutter test integration_test/web_pages_test.dart -d windows --reporter expanded
@@ -172,6 +175,9 @@ jobs:
       - name: AVIF through Hon's image path (macOS)
         timeout-minutes: 10
         run: flutter test test/avif_images_test.dart --reporter expanded
+      - name: Saving and hon.db on a real disk (SQLite built with Apple clang)
+        timeout-minutes: 10
+        run: flutter test test/store_test.dart test/history_db_test.dart test/saves_test.dart --reporter expanded
       - run: flutter build ios --release --no-codesign --dart-define=HON_UPDATES=true
       - name: Package
         run: |
