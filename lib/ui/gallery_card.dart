@@ -47,12 +47,12 @@ Future<void> openLoading(BuildContext context, String title, Future<Widget> Func
   return replace ? navigator.pushReplacement<void, void>(route) : navigator.push<void>(route);
 }
 
-/// Opens the reader, resuming unless [page] is given. Series open where they were left off.
-Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int? page, bool replace = false}) =>
-    openLoading(context, g.title, () => readerFor(g, item: item, page: page), replace: replace);
+/// Opens the reader, resuming unless [at] is given. Series open where they were left off.
+Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, Spot? at, bool replace = false}) =>
+    openLoading(context, g.title, () => readerFor(g, item: item, at: at), replace: replace);
 
 /// The reader for [g], once its pages are known.
-Future<Widget> readerFor(Gallery g, {LibraryItem? item, int? page}) async {
+Future<Widget> readerFor(Gallery g, {LibraryItem? item, Spot? at}) async {
   if (g.isSeries) return seriesReader(item?.gallery ?? g);
   List<LocalPage>? pages;
   if (item != null) {
@@ -65,9 +65,9 @@ Future<Widget> readerFor(Gallery g, {LibraryItem? item, int? page}) async {
   }
   await app.history.loadSeries(g.seriesKey);
   final h = app.history.of(g);
-  final start = page ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.page : 0);
+  final spot = at ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.spot : chapterStart);
   final saved = app.chapters.savedSeries(g.key);
-  return ReaderScreen(g, pages: pages, start: start, chapters: g.chapter.isNotEmpty || saved != null ? neighbourChapter : null);
+  return ReaderScreen(g, pages: pages, start: spot.page, within: spot.within, chapters: g.chapter.isNotEmpty || saved != null ? neighbourChapter : null);
 }
 
 void queueDownloads(BuildContext context, Iterable<Gallery> gs) {

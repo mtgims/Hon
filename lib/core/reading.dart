@@ -16,7 +16,7 @@ typedef Neighbour = ({String label, Future<ChapterPages> Function() load});
 /// Finds the chapter after ([direction] 1) or before (-1) [chapter]; null where there is none.
 typedef FindNeighbour = Future<Neighbour?> Function(Gallery chapter, int direction);
 
-typedef RecordPage = void Function(Gallery chapter, int page, {bool quiet});
+typedef RecordPage = void Function(Gallery chapter, int page, {double? within, bool quiet});
 
 /// One chapter in the reader.
 class ReadChapter {
@@ -74,7 +74,7 @@ final class GapSlot extends Slot {
 /// gap between each two; where the reader is in it; and the chapters before and after, found and
 /// loaded as the reader nears them. Without [find] it holds one chapter and no gaps.
 class Reading extends ChangeNotifier {
-  Reading(ChapterPages first, {int start = 0, String label = '', this.find, required this.record, bool Function()? runOn})
+  Reading(ChapterPages first, {int start = 0, this._within, String label = '', this.find, required this.record, bool Function()? runOn})
       : _runOn = runOn ?? _always {
     final c = ReadChapter(first, label: label, start: start);
     chapters.add(c);
@@ -111,6 +111,12 @@ class Reading extends ChangeNotifier {
 
   ReadChapter get chapter => _chapter;
   int get page => _chapter.session.page;
+
+  /// How far down the page the strip is ([Spot.within]); null where pages turn, and at a page
+  /// opened from its top.
+  double? get within => _within;
+  double? _within;
+  bool _unrecorded = false;
 
   /// The gap being read, when the reader is between chapters.
   GapSlot? get gap => _gap;
@@ -180,23 +186,30 @@ class Reading extends ChangeNotifier {
   // --- Where the reader is
 
   /// Slot [i] is the one being read: a swipe landed on it, or the strip scrolled it across the
-  /// middle. A gap counts as the end of the chapter before it, or the start of the one after.
-  void show(int i) {
+  /// middle, [within] of the way down it. A gap counts as the end of the chapter before it, or the
+  /// start of the one after.
+  void show(int i, {double? within}) {
     if (i < 0 || i >= slots.length) return;
+    if (within == null && i == at) return;
     switch (slots[i]) {
       case PageSlot(:final chapter, :final pages):
-        _moveTo(chapter, pages.first, null);
+        _moveTo(chapter, pages.first, null, within);
       case final GapSlot g:
         final b = g.before;
         b != null ? _moveTo(b, b.count - 1, g) : _moveTo(g.after!, 0, g);
     }
   }
 
-  /// To [page] of the chapter being read (the slider, the first and last page keys).
-  void turnTo(int page) => _moveTo(_chapter, page.clamp(0, _chapter.count > 0 ? _chapter.count - 1 : 0), null);
+  /// To [page] of the chapter being read (the slider, the first and last page keys), at its top
+  /// or [within] it.
+  void turnTo(int page, {double? within}) => _moveTo(_chapter, page.clamp(0, _chapter.count > 0 ? _chapter.count - 1 : 0), null, within);
 
-  void _moveTo(ReadChapter c, int p, GapSlot? gap) {
-    if (identical(c, _chapter) && p == page && gap == _gap) return;
+  void _moveTo(ReadChapter c, int p, GapSlot? gap, [double? within]) {
+    if (identical(c, _chapter) && p == page && gap == _gap) {
+      _unrecorded = _unrecorded || within != _within;
+      _within = within;
+      return;
+    }
     final from = chapters.indexOf(_chapter), to = chapters.indexOf(c);
     // Read on past a chapter: the ones passed were read to their end.
     for (var k = from; k < to; k++) {
@@ -205,14 +218,23 @@ class Reading extends ChangeNotifier {
     }
     _chapter = c;
     _gap = gap;
+    _within = within;
     c.session.turnTo(p);
-    record(c.gallery, page, quiet: true);
+    _record(quiet: true);
     _reach();
     notifyListeners();
   }
 
   /// Records where the reader is, heard at once.
-  void recordNow() => record(_chapter.gallery, page);
+  void recordNow() => _record();
+
+  /// Records how far down the page the reader is, if that moved since the page was recorded.
+  void recordWithin() => _unrecorded ? _record(quiet: true) : null;
+
+  void _record({bool quiet = false}) {
+    _unrecorded = false;
+    record(_chapter.gallery, page, within: _within, quiet: quiet);
+  }
 
   /// Loads the chapter next to the reader's position when it is near enough to read on into it.
   void _reach() {
@@ -298,6 +320,7 @@ class Reading extends ChangeNotifier {
       ..add(c);
     _chapter = c;
     _gap = null;
+    _within = null;
     _build();
     recordNow();
     _find(-1);
@@ -363,6 +386,19 @@ class Reading extends ChangeNotifier {
 
   /// Where slot [i] starts on the strip.
   double offsetOf(int i, StripLayout l, double gapHeight) => _prefix(l, gapHeight)[i.clamp(0, slots.length)];
+
+  /// Where the strip scrolls to show what's being read, in a view [view] high: the page's top, or
+  /// what was in the middle of the screen back in the middle.
+  double offsetToRead(double view, StripLayout l, double gapHeight) {
+    final i = at, top = offsetOf(i, l, gapHeight), w = _within;
+    if (w == null || _gap != null) return top;
+    final y = top + w * extentOf(i, l, gapHeight) - view / 2;
+    return y > 0 ? y : 0;
+  }
+
+  /// How far down slot [i] the middle of a view [view] high is, scrolled to [offset].
+  double withinAt(double offset, double view, int i, StripLayout l, double gapHeight) =>
+      ((offset + view / 2 - offsetOf(i, l, gapHeight)) / extentOf(i, l, gapHeight)).clamp(0.0, 1.0);
 
   /// The slot at [y] on the strip.
   int slotAt(double y, StripLayout l, double gapHeight) {

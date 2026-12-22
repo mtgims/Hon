@@ -116,10 +116,11 @@ class ReaderScreen extends StatefulWidget {
   final Gallery gallery;
   final List<LocalPage>? pages; // null reads from the source
   final int start;
+  final double? within; // how far down that page, in continuous scroll
 
   /// Finds the chapters before and after, so reading runs on from one into the next.
   final FindNeighbour? chapters;
-  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.chapters});
+  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.within, this.chapters});
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
@@ -169,8 +170,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   bool? _awake;
   final retryTick = <String, int>{};
 
-  Reading _open(Gallery g, List<LocalPage>? pages, int start) => Reading((gallery: g, pages: pages),
-      start: start,
+  Reading _open() => Reading((gallery: widget.gallery, pages: widget.pages),
+      start: widget.start,
+      within: widget.within,
       find: widget.chapters,
       record: app.history.record,
       runOn: () => app.settings.b('reader.runOn'))
@@ -208,8 +210,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   void didUpdateWidget(ReaderScreen old) {
     super.didUpdateWidget(old);
     if (old.gallery.key == widget.gallery.key) return;
-    reading.dispose();
-    reading = _open(widget.gallery, widget.pages, widget.start);
+    reading
+      ..recordWithin()
+      ..dispose();
+    reading = _open();
     _mode = null;
     if (_shapeWanted) WidgetsBinding.instance.addPostFrameCallback((_) => mounted && _shapeWanted ? _measureShape() : null);
   }
@@ -244,7 +248,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   @override
   void initState() {
     super.initState();
-    reading = _open(widget.gallery, widget.pages, widget.start);
+    reading = _open();
     _live++;
     _system();
     app.settings.addListener(_forgetMode);
@@ -349,7 +353,11 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     // Not under the next chapter's reader, which has its own.
     if (--_live == 0 && _sysBars != true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // After teardown, since listeners rebuild.
-    scheduleMicrotask(app.history.settle);
+    final left = reading;
+    scheduleMicrotask(() {
+      left.recordWithin();
+      app.history.settle();
+    });
     super.dispose();
   }
 
@@ -417,10 +425,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     final slot = reading.slotOf(c, i), before = webtoon ? stripExtent(slot) : 0.0;
     if (!reading.measured(c, i, size)) return;
     setState(() {});
-    // Keep the current view in place when earlier pages resize.
-    if (webtoon && slot < reading.at && scroll.hasClients) {
-      scroll.position.correctBy(stripExtent(slot) - before);
-    }
+    if (webtoon) stripResized(slot, stripExtent(slot) - before);
   }
 
   @override
@@ -511,11 +516,15 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   @override
   void _setMode(String m) {
-    final keep = page;
+    final keep = page, within = reading.within;
     app.settings.pickMode(widget.gallery, m, tall: chapter.session.tall);
     forgetPager();
     setState(() => zoomed = false);
-    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? goTo(keep) : null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      reading.turnTo(keep, within: within);
+      webtoon ? stripToReading() : pagerToReading();
+    });
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
@@ -632,7 +641,8 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
             viewH = box.maxHeight;
             final turned = webtoon && _lastW > 0 && _lastW != viewW;
             _lastW = viewW;
-            if (webtoon && reading.at > 0 && (!scroll.hasClients || turned)) {
+            if (webtoon && (reading.at > 0 || reading.within != null) && (!scroll.hasClients || turned)) {
+              _placing = true;
               WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? stripToReading() : null);
             }
             return MouseRegion(onHover: _hover, child: Listener(onPointerSignal: _wheel, child: Stack(children: [

@@ -14,10 +14,17 @@ import 'settings.dart';
 import 'store.dart';
 import 'telemetry.dart';
 
+/// Where a chapter was left: the page, and in continuous scroll how far down it the middle of the
+/// screen was (0 to 1), which holds on any screen and at any zoom; null for the page as a whole.
+typedef Spot = ({int page, double? within});
+
+const Spot chapterStart = (page: 0, within: null);
+
 /// A reading with its gallery: what the reader records and the History screen shows.
 class HistoryEntry {
   final Gallery gallery;
   int page;
+  double? within;
   DateTime at;
 
   /// Marked read by hand: counts as read, but History doesn't list it.
@@ -28,7 +35,7 @@ class HistoryEntry {
 
   /// Read to its end before and opened again: still read, wherever [page] is now.
   bool read;
-  HistoryEntry(this.gallery, this.page, this.at, {this.marked = false, this.hidden = false, this.read = false});
+  HistoryEntry(this.gallery, this.page, this.at, {this.within, this.marked = false, this.hidden = false, this.read = false});
 
   /// Read, not only marked, and on History's list: what "last read" goes by.
   bool get shown => !marked && !hidden;
@@ -39,18 +46,21 @@ class HistoryEntry {
 class Progress {
   final String seriesKey, chapter;
   int page;
+  double? within;
 
   /// The chapter's page count when it was read; 0 when unknown.
   final int pages;
   final double? number;
   DateTime at;
   bool marked, hidden, read;
-  Progress(this.seriesKey, this.chapter, this.page, this.at, {this.pages = 0, this.number, this.marked = false, this.hidden = false, this.read = false});
+  Progress(this.seriesKey, this.chapter, this.page, this.at, {this.within, this.pages = 0, this.number, this.marked = false, this.hidden = false, this.read = false});
 
   factory Progress.of(HistoryEntry e) => Progress(e.gallery.seriesKey, e.gallery.chapter, e.page, e.at,
-      pages: e.gallery.pages, number: e.gallery.chapterNumber, marked: e.marked, hidden: e.hidden, read: e.read);
+      within: e.within, pages: e.gallery.pages, number: e.gallery.chapterNumber, marked: e.marked, hidden: e.hidden, read: e.read);
 
-  Progress copy() => Progress(seriesKey, chapter, page, at, pages: pages, number: number, marked: marked, hidden: hidden, read: read);
+  Progress copy() => Progress(seriesKey, chapter, page, at, within: within, pages: pages, number: number, marked: marked, hidden: hidden, read: read);
+
+  Spot get spot => (page: page, within: within);
 
   String get key => chapter.isEmpty ? seriesKey : '$seriesKey#$chapter';
   bool get shown => !marked && !hidden;
@@ -63,16 +73,16 @@ class _Head {
 }
 
 const _upsertRow = '''
-INSERT INTO history (series, chapter, page, at, pages, title, number, posted, gallery, marked, hidden, read)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO history (series, chapter, page, at, pages, title, number, posted, gallery, marked, hidden, read, spot)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (series, chapter) DO UPDATE SET page = excluded.page, at = excluded.at, pages = excluded.pages,
   title = excluded.title, number = excluded.number, posted = excluded.posted, gallery = excluded.gallery,
-  marked = excluded.marked, hidden = excluded.hidden, read = excluded.read''';
+  marked = excluded.marked, hidden = excluded.hidden, read = excluded.read, spot = excluded.spot''';
 
 // Brought in from a history.json an older Hon wrote after this one moved it: what was read later wins.
 const _mergeRow = '$_upsertRow WHERE excluded.at > history.at';
 
-const _progressRow = 'UPDATE history SET page = ?, at = ?, marked = ?, hidden = ?, read = ? WHERE series = ? AND chapter = ?';
+const _progressRow = 'UPDATE history SET page = ?, at = ?, marked = ?, hidden = ?, read = ?, spot = ? WHERE series = ? AND chapter = ?';
 const _deleteRow = 'DELETE FROM history WHERE series = ? AND chapter = ?';
 const _upsertSeries = 'INSERT INTO series (key, details) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET details = excluded.details';
 const _keepSeries = 'INSERT INTO series (key, details) VALUES (?, ?) ON CONFLICT (key) DO NOTHING';
@@ -377,7 +387,7 @@ class History extends ChangeNotifier with Store {
     return (
       [
         for (final (i, g) in rows)
-          if (l[from + i] case final p) HistoryEntry(g, p.page, p.at, marked: p.marked, hidden: p.hidden, read: p.read),
+          if (l[from + i] case final p) HistoryEntry(g, p.page, p.at, within: p.within, marked: p.marked, hidden: p.hidden, read: p.read),
       ],
       next == null ? null : from + next,
     );
@@ -392,7 +402,7 @@ class History extends ChangeNotifier with Store {
     final (rows, _) = await db.read(_page, (keys: [for (final p in mine) (p.seriesKey, p.chapter)], count: mine.length, query: ''));
     return {
       for (final (i, g) in rows)
-        if (mine[i] case final p) p.key: HistoryEntry(g, p.page, p.at, marked: p.marked, hidden: p.hidden, read: p.read),
+        if (mine[i] case final p) p.key: HistoryEntry(g, p.page, p.at, within: p.within, marked: p.marked, hidden: p.hidden, read: p.read),
     };
   }
 
@@ -469,7 +479,7 @@ class History extends ChangeNotifier with Store {
     final g = e.gallery;
     return (_upsertRow, [
       g.seriesKey, g.chapter, e.page, e.at.microsecondsSinceEpoch, g.pages, g.chapterTitle, g.chapterNumber, g.posted?.toIso8601String(),
-      g.chapter.isEmpty ? encodedGallery(g) : null, e.marked ? 1 : 0, e.hidden ? 1 : 0, e.read ? 1 : 0,
+      g.chapter.isEmpty ? encodedGallery(g) : null, e.marked ? 1 : 0, e.hidden ? 1 : 0, e.read ? 1 : 0, e.within,
     ]);
   }
 
@@ -510,13 +520,14 @@ class History extends ChangeNotifier with Store {
         }
         e
           ..page = p.page
+          ..within = p.within
           ..at = p.at
           ..marked = p.marked
           ..hidden = p.hidden
           ..read = p.read;
         ops.add(_row(e));
       } else {
-        ops.add((_progressRow, [p.page, p.at.microsecondsSinceEpoch, p.marked ? 1 : 0, p.hidden ? 1 : 0, p.read ? 1 : 0, series, chapter]));
+        ops.add((_progressRow, [p.page, p.at.microsecondsSinceEpoch, p.marked ? 1 : 0, p.hidden ? 1 : 0, p.read ? 1 : 0, p.within, series, chapter]));
       }
     }
     for (final series in {for (final (series, _) in _dirty.keys) series}) {
@@ -567,14 +578,14 @@ class History extends ChangeNotifier with Store {
 
   /// [quiet] is for page turns: saved, but listeners only hear at [settle], so turning a page
   /// doesn't rebuild everything showing progress.
-  void record(Gallery g, int page, {bool quiet = false}) {
+  void record(Gallery g, int page, {double? within, bool quiet = false}) {
     if (!settings.b('priv.history')) return;
     final at = DateTime.now();
     var known = false;
     final now = _edit(g.seriesKey, (m) {
       final old = m[g.chapter];
       known = old != null;
-      final e = HistoryEntry(g, page, at);
+      final e = HistoryEntry(g, page, at, within: within);
       final p = Progress.of(e);
       p.read = e.read = old != null && _finished(old, g.pages) && !_atEnd(p, g.pages);
       _putFresh(m, e, p);
@@ -627,6 +638,7 @@ class History extends ChangeNotifier with Store {
       if (pages > 0) {
         e
           ..page = pages - 1
+          ..within = null
           ..read = false;
       } else {
         e.marked = true;
@@ -731,10 +743,10 @@ class History extends ChangeNotifier with Store {
 
 Progress _progressFrom(Row r, String series) => Progress(series, r['chapter'] as String, r['page'] as int,
     DateTime.fromMicrosecondsSinceEpoch(r['at'] as int),
-    pages: r['pages'] as int, number: (r['number'] as num?)?.toDouble(),
+    within: (r['spot'] as num?)?.toDouble(), pages: r['pages'] as int, number: (r['number'] as num?)?.toDouble(),
     marked: r['marked'] != 0, hidden: r['hidden'] != 0, read: r['read'] != 0);
 
-const _cols = 'series, chapter, page, pages, number, at, marked, hidden, read';
+const _cols = 'series, chapter, page, pages, number, at, marked, hidden, read, spot';
 
 /// Every series with anything read, with its [_Head]. Made where the database is: sending it
 /// costs the UI thread nothing, building it would.

@@ -6,7 +6,14 @@ mixin _StripView on _ReaderBase {
 
   /// The strip's zoom and how far it is moved sideways when zoomed in.
   double wz = 1, wx = 0;
-  Timer? _tapWait;
+  Timer? _tapWait, _rest;
+
+  /// The strip is on its way to where reading is: where it passes isn't being read.
+  bool _placing = false;
+
+  /// The strip was put [Reading.within] a page and not scrolled since: it stays on that spot as
+  /// the pages load and get their real heights.
+  bool _held = false;
   Offset _tapPos = Offset.zero;
 
   StripLayout get _strip => (viewWidth: viewW, maxWidth: app.settings.d('reader.maxWidth'), gap: app.settings.d('reader.gap'), zoom: wz);
@@ -18,6 +25,7 @@ mixin _StripView on _ReaderBase {
 
   void disposeStrip() {
     _tapWait?.cancel();
+    _rest?.cancel();
     scroll.dispose();
   }
 
@@ -27,13 +35,34 @@ mixin _StripView on _ReaderBase {
   }
 
   void _onScroll() {
-    if (!webtoon || !scroll.hasClients) return;
-    reading.show(reading.slotShown(scroll.offset, viewH, scroll.position.maxScrollExtent, _strip, _gapHeight));
+    if (!webtoon || !scroll.hasClients || _placing) return;
+    _held = false;
+    final i = reading.slotShown(scroll.offset, viewH, scroll.position.maxScrollExtent, _strip, _gapHeight);
+    reading.show(i, within: reading.withinAt(scroll.offset, viewH, i, _strip, _gapHeight));
+    _rest?.cancel();
+    _rest = Timer(const Duration(milliseconds: 300), reading.recordWithin);
   }
 
-  /// To the slot being read.
+  double get _toRead => reading.offsetToRead(viewH, _strip, _gapHeight);
+
+  /// To what's being read.
   void stripToReading() {
-    if (scroll.hasClients) scroll.jumpTo(reading.offsetOf(reading.at, _strip, _gapHeight).clamp(0, scroll.position.maxScrollExtent));
+    if (scroll.hasClients) {
+      _placing = true;
+      scroll.jumpTo(_toRead.clamp(0, scroll.position.maxScrollExtent));
+      _held = reading.within != null;
+    }
+    _placing = false;
+  }
+
+  /// [slot] got its real height, [by] more than it had: what's being read stays where it was.
+  void stripResized(int slot, double by) {
+    if (!scroll.hasClients) return;
+    if (_held && slot <= reading.at) {
+      scroll.position.correctPixels(_toRead);
+    } else if (slot < reading.at) {
+      scroll.position.correctBy(by);
+    }
   }
 
   /// [slots] came in front of the strip: what was on screen stays there.

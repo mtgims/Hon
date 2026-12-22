@@ -75,7 +75,7 @@ void main() {
     app.history.record(s.chapterOf(s.chapters[2]), 1);
     final read = app.chapters.progress(s);
     expect(read.started, isTrue);
-    expect((read.at!.entry.chapter.id, read.at!.page), ('c2', 1));
+    expect((read.at!.entry.chapter.id, read.at!.spot.page), ('c2', 1));
 
     // A page turn in the reader is quiet until the reader closes.
     app.history.record(s.chapterOf(s.chapters[2]), 4, quiet: true);
