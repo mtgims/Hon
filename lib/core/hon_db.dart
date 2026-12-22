@@ -78,19 +78,23 @@ void runOps(Database db, List<Op> ops) {
   }
 }
 
-Chapter chapterFrom(Row r) {
-  final groups = r['groups'] as String?;
+Chapter chapterFrom(Row r, [ChapterRepeats? repeats]) {
+  final json = r['groups'] as String?, language = r['language'] as String;
+  final groups = json == null ? const <String>[] : [for (final g in jsonDecode(json) as List) '$g'];
   return Chapter(
     id: r['id'] as String,
     title: r['title'] as String,
     number: (r['number'] as num?)?.toDouble(),
     posted: r['posted'] == null ? null : DateTime.tryParse(r['posted'] as String),
     pages: r['pages'] as int,
-    language: r['language'] as String,
-    groups: groups == null ? const [] : [for (final g in jsonDecode(groups) as List) '$g'],
+    language: repeats?.language(language) ?? language,
+    groups: repeats?.groups(groups) ?? groups,
   );
 }
 
-List<Chapter> readChapters(Database db, String series) => [
-      for (final r in db.select('SELECT id, title, number, posted, pages, language, groups FROM chapters WHERE series = ? ORDER BY pos', [series])) chapterFrom(r),
-    ];
+List<Chapter> readChapters(Database db, String series) {
+  final repeats = ChapterRepeats();
+  return [
+    for (final r in db.select('SELECT id, title, number, posted, pages, language, groups FROM chapters WHERE series = ? ORDER BY pos', [series])) chapterFrom(r, repeats),
+  ];
+}

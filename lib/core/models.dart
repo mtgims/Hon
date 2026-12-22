@@ -46,16 +46,18 @@ class Chapter {
         if (groups.isNotEmpty) 'groups': groups,
       };
 
-  static Chapter? fromJson(Object? j) {
+  static Chapter? fromJson(Object? j, [ChapterRepeats? repeats]) {
     if (j is! Map || j['id'] == null || '${j['id']}'.isEmpty) return null;
+    final language = j['language'] is String ? j['language'] as String : '';
+    final groups = [for (final g in j['groups'] is List ? j['groups'] as List : const []) if (g is String) g];
     return Chapter(
       id: '${j['id']}',
       title: j['title'] is String ? j['title'] as String : '',
       number: (j['number'] as num?)?.toDouble(),
       posted: j['posted'] == null ? null : DateTime.tryParse('${j['posted']}'),
       pages: (j['pages'] as num?)?.toInt() ?? 0,
-      language: j['language'] is String ? j['language'] as String : '',
-      groups: [for (final g in j['groups'] is List ? j['groups'] as List : const []) if (g is String) g],
+      language: repeats?.language(language) ?? language,
+      groups: repeats?.groups(groups) ?? groups,
     );
   }
 
@@ -65,6 +67,21 @@ class Chapter {
     if (title.trim().isNotEmpty) return title.trim();
     return tr('Chapter {n}', {'n': n.isEmpty ? id : n});
   }
+}
+
+/// The languages and group lists already read in one series' chapters. Most of its chapters have the
+/// same ones, so they hold one copy instead of one each.
+class ChapterRepeats {
+  final _languages = <String, String>{};
+  final _groups = <String, List<String>>{};
+
+  String language(String l) => _languages[l] ??= l;
+  List<String> groups(List<String> g) => g.isEmpty ? const [] : _groups[g.join('\n')] ??= List.unmodifiable(g);
+}
+
+List<Chapter> _chaptersFrom(List<Object?> list) {
+  final repeats = ChapterRepeats();
+  return [for (final c in list) ?Chapter.fromJson(c, repeats)];
 }
 
 /// [g]'s JSON, encoded once: the library and history save thousands of them, and a gallery
@@ -260,7 +277,7 @@ class Gallery {
         posted: DateTime.tryParse('${j['posted']}'),
         tags: [for (final t in (j['tags'] as List? ?? [])) Tag.parse('$t')],
         kind: j['kind'] == 'series' ? 'series' : 'gallery',
-        chapters: [for (final c in (j['chapters'] as List? ?? [])) ?Chapter.fromJson(c)],
+        chapters: _chaptersFrom(j['chapters'] as List? ?? const []),
         chapter: j['chapter'] is String ? j['chapter'] as String : '',
         chapterTitle: j['chapterTitle'] is String ? j['chapterTitle'] as String : '',
         chapterNumber: (j['chapterNumber'] as num?)?.toDouble(),
