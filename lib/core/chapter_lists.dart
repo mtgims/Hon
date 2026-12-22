@@ -154,6 +154,17 @@ class ChapterLists {
     return progress;
   }
 
+  final _finished = Expando<({Object read, int n})>();
+
+  /// How many of the chapters shown are read to the end. Kept until they or history change.
+  int finishedCount(Gallery series) {
+    final list = shown(series), read = history.versionOf(series.seriesKey), last = _finished[list];
+    if (last != null && last.read == read) return last.n;
+    final n = list.where(finished).length;
+    _finished[list] = (read: read, n: n);
+    return n;
+  }
+
   /// The chapter read last, or once that's finished the next unfinished one, else the first
   /// unfinished one. Null when nothing can be opened.
   ({ChapterEntry entry, int page})? continueAt(List<ChapterEntry> list) {

@@ -38,6 +38,10 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
+import 'support/fake_catalogue.dart';
+import 'package:hon/core/catalogue.dart';
+import 'package:hon/ui/catalogue_screen.dart';
+import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/ui/navigation.dart';
 
@@ -108,23 +112,26 @@ class OtherSite extends Site {
 
 /// [scale] is Settings › Appearance › App size.
 /// [lang] is Settings › Appearance › Language.
-typedef Config = ({String name, Size size, double dpr, String layout, String style, String theme, double text, double scale, String lang});
+/// [bold] is the system's bold text (Android's Accessibility › Bold text, iOS's Bold Text).
+typedef Config = ({String name, Size size, double dpr, String layout, String style, String theme, double text, double scale, String lang, bool bold});
 
 const configs = <Config>[
-  (name: 'desktop-1400', size: Size(1400, 860), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'en'),
-  (name: 'desktop-940-light', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'light', text: 1, scale: 1, lang: 'en'),
-  (name: 'desktop-640', size: Size(640, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'en'),
-  (name: 'android', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'en'),
-  (name: 'android-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'en'),
-  (name: 'ios', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en'),
-  (name: 'tablet', size: Size(1024, 1366), dpr: 1, layout: 'touch', style: 'ios', theme: 'light', text: 1, scale: 1, lang: 'en'),
-  (name: 'tablet-landscape', size: Size(1366, 1024), dpr: 1, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en'),
-  (name: 'android-app-size-150', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1.5, lang: 'en'),
+  (name: 'desktop-1400', size: Size(1400, 860), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'desktop-940-light', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'light', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'desktop-640', size: Size(640, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'android', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'android-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'en', bold: false),
+  (name: 'ios', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'tablet', size: Size(1024, 1366), dpr: 1, layout: 'touch', style: 'ios', theme: 'light', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'tablet-landscape', size: Size(1366, 1024), dpr: 1, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'en', bold: false),
+  (name: 'android-app-size-150', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1.5, lang: 'en', bold: false),
   // Spanish runs longer than English.
-  (name: 'android-es', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'es-419'),
-  (name: 'android-es-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'es-419'),
-  (name: 'ios-es-ES', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'es-ES'),
-  (name: 'desktop-940-es', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'es-419'),
+  (name: 'android-es', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1, scale: 1, lang: 'es-419', bold: false),
+  (name: 'android-es-light-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'light', text: 1.3, scale: 1, lang: 'es-419', bold: false),
+  // Bold text draws wider than the same text measured without it.
+  (name: 'android-bold-large-text', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'material', theme: 'dark', text: 1.3, scale: 1, lang: 'en', bold: true),
+  (name: 'ios-es-ES', size: Size(390, 844), dpr: 2, layout: 'touch', style: 'ios', theme: 'dark', text: 1, scale: 1, lang: 'es-ES', bold: false),
+  (name: 'desktop-940-es', size: Size(940, 760), dpr: 1, layout: 'desktop', style: 'auto', theme: 'dark', text: 1, scale: 1, lang: 'es-419', bold: false),
 ];
 
 Future<void> settle(WidgetTester t, [int n = 4]) async {
@@ -311,6 +318,7 @@ class Audit {
             .length;
         if (lines >= 3 && words <= lines * 1.2) add('squeezed to a word per line: "$s"');
       }
+      if (_brokenWord(r) case final w?) add('a word broken across lines: "$w" in "$s"');
       if (!r.didExceedMaxLines || s.length > 32) continue;
       // Titles of galleries and of pages in the top bar may be cut; labels may not.
       if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is NavigationToolbar)).evaluate().isNotEmpty) {
@@ -319,6 +327,32 @@ class Audit {
       add('cut off: "$s"');
     }
   }
+
+  /// A word of a label split across two lines, as when its box was sized by text measured
+  /// without what the screen draws it with. Gallery titles, which may be long words in a narrow
+  /// card, and scripts written without spaces are left out.
+  String? _brokenWord(RenderParagraph r) {
+    final s = r.text.toPlainText();
+    if (s.length > 80 || !s.contains(_letter)) return null;
+    final e = find.byElementPredicate((x) => x.renderObject == r).evaluate();
+    if (e.isEmpty ||
+        find.ancestor(of: find.byElementPredicate((x) => x == e.first), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
+      return null;
+    }
+    final painter = TextPainter(
+        text: r.text, textDirection: r.textDirection, textScaler: r.textScaler, maxLines: r.maxLines, locale: r.locale, strutStyle: r.strutStyle, textWidthBasis: r.textWidthBasis, textHeightBehavior: r.textHeightBehavior)
+      ..layout(maxWidth: r.size.width);
+    if (painter.computeLineMetrics().length < 2) return null;
+    double top(int i) => painter.getBoxesForSelection(TextSelection(baseOffset: i, extentOffset: i + 1)).first.top;
+    for (var i = 1; i < s.length; i++) {
+      if (!_letter.hasMatch(s[i - 1]) || !_letter.hasMatch(s[i])) continue;
+      if (painter.getBoxesForSelection(TextSelection(baseOffset: i - 1, extentOffset: i)).isEmpty || painter.getBoxesForSelection(TextSelection(baseOffset: i, extentOffset: i + 1)).isEmpty) continue;
+      if (top(i) > top(i - 1)) return s.substring(s.lastIndexOf(RegExp(r'\s'), i) + 1).split(RegExp(r'\s')).first;
+    }
+    return null;
+  }
+
+  static final _letter = RegExp(r'[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]', unicode: true);
 
   void _buttons() {
     final seen = <String, IconData?>{};
@@ -408,6 +442,7 @@ Future<Audit> boot(WidgetTester t, Config c) async {
   t.view.physicalSize = c.size * c.dpr;
   t.view.devicePixelRatio = c.dpr;
   t.platformDispatcher.textScaleFactorTestValue = c.text;
+  t.platformDispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(boldText: c.bold);
   // Tests draw shadows as solid outlines unless told otherwise.
   debugDisableShadows = false;
   addTearDown(() => debugDisableShadows = true);
@@ -499,6 +534,16 @@ Future<void> tour(Audit a) async {
   await settle(t, 6);
   await a.check('Series page');
   await a.menusHere();
+  await t.ensureVisible(find.text(tr('About')).first);
+  await settle(t);
+  await t.tap(find.text(tr('About')).hitTestable().first);
+  await settle(t, 2);
+  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
+  await settle(t);
+  await a.check('Series page › About');
+  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, -600));
+  await settle(t);
+  await a.check('Series page, scrolled', targets: false);
   nav.keys['library']!.currentState!.pop();
   await settle(t);
 
@@ -554,6 +599,36 @@ Future<void> tour(Audit a) async {
   await a.check('Compare sources');
   nav.keys['home']!.currentState!.pop();
   await settle(t);
+  final title = CatalogueTitle.fromMangaBaka(mbSeries(FakeTitle(9, Site.series.title,
+      genres: const ['action', 'comedy', 'school_life'], tags: const ['Long Strip', 'Time Travel'], other: const {'ko': '두 줄이 필요한 긴 제목', 'es': 'Una serie larga'})))!;
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => CatalogueTitleScreen(title)));
+  await settle(t, 6);
+  await a.check('Catalogue title');
+  await a.menusHere();
+  for (final tab in ['Versions', 'Similar']) {
+    await t.ensureVisible(find.textContaining(tr(tab)).first);
+    await settle(t);
+    await t.tap(find.textContaining(tr(tab)).hitTestable().first);
+    await settle(t, 2);
+    // Back to the top: a control scrolled under the pinned bar has no room to be tapped.
+    await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
+    await settle(t);
+    await a.check('Catalogue title › $tab');
+  }
+  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, -600));
+  await settle(t);
+  await a.check('Catalogue title, scrolled', targets: false);
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const CatalogueQueryScreen(CatalogueQuery(genres: {'action'}))));
+  await settle(t, 6);
+  await a.check('Catalogue by genre');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  unawaited(editCatalogueTab(nav.keys['home']!.currentContext!, 0));
+  await settle(t, 3);
+  await a.check('Catalogue › filters');
+  await a.close();
   nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen([Site.series, Site.single(1)])));
   await settle(t, 6);
   await a.check('Better sources');
@@ -632,6 +707,23 @@ Future<void> tour(Audit a) async {
   await a.menusHere();
   root.pop();
   await settle(t);
+
+  // Past a chapter's last page, where reading waits at the gap: what ended and what comes next.
+  app.settings.set('reader.runOn', false);
+  final chapter = Site.series.chapterOf(Site.series.chapters[1]);
+  root.push(MaterialPageRoute<void>(
+      builder: (_) => ReaderScreen(chapter, pages: pages, start: pages.length - 1, chapters: (g, d) async {
+            final c = Site.series.chapters[d > 0 ? 2 : 0];
+            return (label: c.label, load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
+          })));
+  await settle(t, 6);
+  await t.drag(find.byType(PageView), Offset(-t.getSize(find.byType(PageView)).width * .8, 0));
+  await settle(t, 6);
+  expect(find.textContaining(Site.series.chapters[2].label), findsOneWidget);
+  await a.check('Reader › end of a chapter');
+  root.pop();
+  await settle(t);
+  app.settings.set('reader.runOn', true);
 
   // Opened before its chapter came: a spinner, or what went wrong.
   unawaited(root.push(MaterialPageRoute<void>(builder: (_) => ReaderLoading(title: Site.series.title, load: () => Completer<Widget>().future))));

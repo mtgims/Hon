@@ -153,8 +153,8 @@ Future<void> _runRequest(Directory dir, File req, Extensions ext, Net net, Strin
       };
     }
     if (browse != null) {
-      ext.browserRun = (r, cookie) async {
-        final got = await browse(r, cookie);
+      ext.browserRun = (r, cookie, owner) async {
+        final got = await browse(r, cookie, owner);
         await rec.tell('run', {'url': '${r.url}', 'expression': r.expression, 'result': got});
         return got;
       };

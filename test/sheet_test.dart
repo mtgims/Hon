@@ -132,13 +132,14 @@ void main() {
   // Before its cover arrived, a gallery's title sat where the cover goes, then jumped aside.
   testWidgets("the title beside the cover doesn't move while the cover loads", (t) async {
     await start(t, size: const Size(412, 915));
+    app.settings.set('detail.cover', 'side');
     app.sources['ch'] = _AsIs();
     final g = Gallery(source: 'ch', id: 'late', title: 'Slow cover', thumb: 'http://127.0.0.1:9/never.jpg', pages: 3);
     await t.pumpWidget(MaterialApp(home: DetailScreen(g)));
     await t.pump(const Duration(milliseconds: 100));
-    final title = find.text('Slow cover').first;
-    expect(t.getTopLeft(title).dx, greaterThan(124 + 14), reason: 'the cover keeps its place while it loads');
-    expect(t.getSize(find.byType(Image).first).width, 124);
+    final title = find.byWidgetPredicate((w) => w is SelectableText && w.data == 'Slow cover');
+    expect(t.getTopLeft(title).dx, greaterThan(20 + 118 + 16 - 1), reason: 'the cover keeps its place while it loads');
+    expect(t.getSize(find.byType(Image).last).width, 118);
   });
 }
 

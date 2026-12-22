@@ -28,6 +28,8 @@ import 'hon_db.dart';
 import 'history.dart';
 import 'image_cache.dart';
 import 'copies.dart';
+import 'cover_colors.dart';
+import 'catalogue.dart';
 import 'series.dart';
 import 'summaries.dart';
 import 'work.dart';
@@ -85,6 +87,24 @@ class App {
   }
   late final series = SeriesPages(shelf);
   late final copies = Copies(sources, settings, series, images);
+
+  /// The app's cache folder; empty when nothing is written.
+  String cacheDir = '';
+
+  late final catalogueCache = DayCache(persist && cacheDir.isNotEmpty ? Directory(p.join(cacheDir, 'catalogue')) : null);
+  /// Covers fetched and decoded at once: a fling asks for dozens, and each one's download and
+  /// decode takes a CPU the screen needs. The newest asked for are the ones on screen.
+  final covers = Pool(3, newestFirst: true);
+
+  /// Each cover's colour, for title pages that take theirs from it.
+  final coverColors = CoverColors();
+
+  late final Catalogue catalogue = testCatalogue?.call(net) ?? MangaBaka(netFetch(net), cache: catalogueCache);
+
+  /// Tests put a catalogue that answers from memory or from a made-up site here: the default
+  /// suites never reach MangaBaka.
+  @visibleForTesting
+  static Catalogue Function(Net net)? testCatalogue;
   Timer? _updateTimer;
 
   /// False in tests: nothing is written, and first-start questions aren't asked.
@@ -173,9 +193,11 @@ class App {
     final sec = secrets ?? Secrets();
     await sec.load();
     final net = Net();
+    // Until the extensions' shared client runs, then theirs: one engine for all of Hon.
+    var client = platformTransport;
     void applyNet() {
       final proxy = settings.s('net.proxy').trim();
-      final platform = platformTransport(settings.b('net.cronet'));
+      final platform = client(settings.b('net.cronet'));
       if (proxy != net.proxy || platform != net.platform) net.reset();
       net
         ..proxy = proxy
@@ -208,6 +230,10 @@ class App {
         file: JsonFile(p.join(data, 'extensions.json'), persist: persist, away: true),
         checksFile: JsonFile(p.join(data, 'browser-checks.json'), persist: persist),
         storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
+    extensions.onClientChanged = () {
+      client = extensions.client;
+      applyNet();
+    };
     await extensions.load();
     net.authHeaders = extensions.headersFor;
     net.gate = extensions;
@@ -218,7 +244,9 @@ class App {
       extNet = now;
       unawaited(extensions.reconfigure());
     });
-    a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions, lib)..persist = persist;
+    a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions, lib)
+      ..persist = persist
+      ..cacheDir = cache;
     a.summaries = Summaries(db, shelf, history, settings, library);
     if (bringIn) {
       a.bringingIn.value = true;
@@ -291,6 +319,7 @@ class App {
   static String defaultLibrary(String docs) => p.join(docs, 'Hon');
 
   Future<void> _load() async {
+    unawaited(catalogueCache.trim());
     if (Platform.isAndroid && settings.b('dl.nomedia') && await Directory(root).exists()) {
       await markNoMedia(root, true);
     }

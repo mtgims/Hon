@@ -16,6 +16,59 @@ class HonBinding extends WidgetsFlutterBinding {
   }
 
   @override
+  ImageCache createImageCache() => HonImageCache();
+
+  @override
   Future<ui.Codec> instantiateImageCodecWithSize(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) =>
       decodeImageBuffer(buffer, getTargetSize: getTargetSize);
+}
+
+/// Covers and the reader's pages on shelves of their own, each with its own room, so pages never
+/// push covers out. Covers are decoded to their box, and the reader holds the pages it shows or
+/// preloads, so the room bounds only pictures nothing shows any more: Flutter's 100 MB kept that
+/// many decoded covers around after every search.
+class HonImageCache extends ImageCache {
+  HonImageCache() {
+    maximumSizeBytes = coverBytes;
+  }
+
+  static const coverBytes = 48 << 20, pageBytes = 32 << 20;
+  final pages = ImageCache()..maximumSizeBytes = pageBytes;
+
+  static bool _page(Object key) => key is ImageShelf && key.page;
+
+  @override
+  ImageStreamCompleter? putIfAbsent(Object key, ImageStreamCompleter Function() loader, {ImageErrorListener? onError}) =>
+      _page(key) ? pages.putIfAbsent(key, loader, onError: onError) : super.putIfAbsent(key, loader, onError: onError);
+
+  @override
+  bool evict(Object key, {bool includeLive = true}) =>
+      _page(key) ? pages.evict(key, includeLive: includeLive) : super.evict(key, includeLive: includeLive);
+
+  @override
+  ImageCacheStatus statusForKey(Object key) => _page(key) ? pages.statusForKey(key) : super.statusForKey(key);
+
+  @override
+  bool containsKey(Object key) => _page(key) ? pages.containsKey(key) : super.containsKey(key);
+
+  @override
+  void clear() {
+    pages.clear();
+    super.clear();
+  }
+
+  @override
+  void clearLiveImages() {
+    pages.clearLiveImages();
+    super.clearLiveImages();
+  }
+
+  @override
+  int get currentSize => super.currentSize + pages.currentSize;
+  @override
+  int get currentSizeBytes => super.currentSizeBytes + pages.currentSizeBytes;
+  @override
+  int get liveImageCount => super.liveImageCount + pages.liveImageCount;
+  @override
+  int get pendingImageCount => super.pendingImageCount + pages.pendingImageCount;
 }

@@ -12,11 +12,24 @@ import 'package:path/path.dart' as p;
 void main() {
   late Directory dir;
   setUp(() async => dir = await Directory.systemTemp.createTemp('hon-saves'));
-  tearDown(() => dir.delete(recursive: true));
+  final opened = <App>[];
+  // Windows deletes no folder with an open file in it.
+  tearDown(() async {
+    for (final a in opened) {
+      await a.history.db.close();
+    }
+    opened.clear();
+    await dir.delete(recursive: true);
+  });
 
   File data(String name) => File(p.join(dir.path, name));
-  Future<App> start() async {
+  Future<App> create() async {
     final a = await App.create(dataDir: dir.path, libraryDir: p.join(dir.path, 'lib'), secrets: Secrets(null));
+    opened.add(a);
+    return a;
+  }
+  Future<App> start() async {
+    final a = await create();
     await a.broughtIn;
     return a;
   }
@@ -52,7 +65,7 @@ void main() {
   test('Hon opens before library.json and history.json are brought in, and what is read meanwhile is kept', () async {
     File('test/fixtures/library_before.json').copySync(data('library.json').path);
     File('test/fixtures/history_hard.json').copySync(data('history.json').path);
-    var a = await App.create(dataDir: dir.path, libraryDir: p.join(dir.path, 'lib'), secrets: Secrets(null));
+    var a = await create();
     expect(a.bringingIn.value, isTrue);
     final read = Gallery(source: 'site', id: 'new', title: 'New', pages: 5);
     a.history.record(read, 2);

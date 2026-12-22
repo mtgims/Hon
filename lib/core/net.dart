@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
 import 'l10n.dart';
+import 'work.dart';
 
 class NetException implements Exception {
   final String message;
@@ -44,6 +45,11 @@ class Net {
   Duration timeout = const Duration(seconds: 30);
   int retries = 3;
 
+  /// How long the answer to a request for a source (a page image, a cover) may take to arrive
+  /// in all. Past it the request fails and the caller's retry asks the source again, which may
+  /// name a mirror. Waits at the [gate] don't count.
+  Duration sourceAnswer = const Duration(minutes: 5);
+
   /// The most [send] reads of one answer: past it the request fails instead of filling memory.
   int maxBytes = 64 << 20;
 
@@ -69,45 +75,56 @@ class Net {
     _transport = null;
   }
 
-  Map<String, String> _headers(Uri u) => {if (userAgent.isNotEmpty) 'user-agent': userAgent, ...authHeaders(u)};
+  Map<String, String> _headers(Uri u, Map<String, String> extra) =>
+      {if (userAgent.isNotEmpty) 'user-agent': userAgent, ...authHeaders(u), ...extra};
 
   /// [maxRetries] 0 when the caller tries again itself. With [source], each hop waits for the
-  /// [gate] ([later] when nobody looks at it yet) and fails with [SlotDropped] once [wanted]
-  /// turns false.
-  Future<Resp> get(Uri uri, {String? source, bool later = false, bool Function()? wanted, bool follow = true, int maxRetries = -1}) =>
-      send('GET', uri, source: source, later: later, wanted: wanted, follow: follow, maxRetries: maxRetries);
+  /// [gate] ([later] when nobody looks at it yet). Once [stop] stops, a request still waiting
+  /// at the gate never goes; one already sent ends where it is (waiting for the answer, reading
+  /// it) once the work is dropped, while a paused one may arrive and be kept. Throws [Stopped].
+  Future<Resp> get(Uri uri,
+          {String? source, bool later = false, Stop? stop, bool follow = true, int maxRetries = -1, Map<String, String> headers = const {}}) =>
+      send('GET', uri, source: source, later: later, stop: stop, follow: follow, maxRetries: maxRetries, headers: headers);
 
   Future<Resp> send(String method, Uri uri,
       {Object? jsonBody,
       String? source,
       bool later = false,
-      bool Function()? wanted,
+      Stop? stop,
       bool follow = true,
-      int maxRetries = -1}) async {
+      int maxRetries = -1,
+      Map<String, String> headers = const {}}) async {
     final tries = maxRetries < 0 ? retries : maxRetries;
     final g = gate;
-    final site = g == null || source == null ? null : (source: source, gate: g, later: later, wanted: wanted);
+    final site = g == null || source == null ? null : (source: source, gate: g, later: later, wanted: stop == null ? null : () => !stop.stopped);
+    Future<void> pause(Duration d) => stop == null ? Future.delayed(d) : stop.wait(d);
     for (var attempt = 0;; attempt++) {
+      stop?.check();
       try {
-        final r = await _once(method, uri, jsonBody, follow, site);
+        final r = await _once(method, uri, jsonBody, follow, site, source == null ? null : sourceAnswer, headers, stop?.dropped);
         if (r.status == 429 && attempt < tries) continue;
         if (r.status >= 500 && attempt < tries && method == 'GET') {
-          await Future.delayed(Duration(seconds: 1 << attempt));
+          await pause(Duration(seconds: 1 << attempt));
           continue;
         }
         return r;
+      } on Stopped {
+        rethrow;
+      } on SlotDropped {
+        throw Stopped(stop?.reason ?? StopReason.gone);
       } on Exception catch (e) {
-        if (e is NetException || e is SlotDropped) rethrow;
+        if (e is NetException) rethrow;
         if (attempt >= tries || method != 'GET') {
           throw NetException('${uri.host}: ${_short(e)}');
         }
-        await Future.delayed(Duration(seconds: 1 << attempt));
+        await pause(Duration(seconds: 1 << attempt));
       }
     }
   }
 
-  /// Without site credentials. Fails on an https to http redirect, past [maxBytes], or with no
-  /// data for [stall], leaving no partial file. [progress] gets (received, total), total 0 if unknown.
+  /// Without site credentials. Fails on an https to http redirect, past [maxBytes], or when less
+  /// than 1 KB arrives in a [stall], leaving no partial file. [progress] gets (received, total),
+  /// total 0 if unknown.
   Future<void> download(Uri uri, File into,
       {required int maxBytes, Duration stall = const Duration(seconds: 60), void Function(int done, int total)? progress}) async {
     final part = File('${into.path}.part');
@@ -124,7 +141,7 @@ class Net {
       await into.parent.create(recursive: true);
       sink = part.openWrite();
       var done = 0;
-      await for (final chunk in Awake.stalls(res.body, stall)) {
+      await for (final chunk in res.arriving(stall: stall)) {
         done += chunk.length;
         if (done > maxBytes) throw NetException(tr('{host}: the file is larger than expected', {'host': uri.host}));
         sink.add(chunk);
@@ -159,9 +176,9 @@ class Net {
   Future<TransportResponse> _plainGet(Uri uri) async =>
       (await sendFollowing(_http, 'GET', uri, (_) => {if (userAgent.isNotEmpty) 'user-agent': userAgent}, timeout: timeout, maxRedirects: 8)).$2;
 
-  Future<Uint8List> _read(TransportResponse res, Uri uri, int max) async {
+  Future<Uint8List> _read(TransportResponse res, Uri uri, int max, {Duration? within, Stop? stop}) async {
     try {
-      return await res.readAll(max, stall: timeout);
+      return await (stop == null ? res : TransportResponse(res.status, res.headers, _cut(res.body, stop))).readAll(max, stall: timeout, within: within);
     } on TransportException catch (e) {
       if (e.code == 'tooLarge') throw NetException(tr('{host}: reply too large', {'host': uri.host}));
       rethrow;
@@ -173,6 +190,8 @@ class Net {
         TransportException(code: 'tooManyRedirects') => tr('too many redirects'),
         TransportException(code: 'noLocation') => tr('redirect without location'),
         TransportException(code: 'insecureRedirect') => tr('redirected to an insecure address'),
+        TransportException(code: 'tooSlow') => tr('took too long to arrive'),
+        TransportException(code: 'timeout') => tr('timed out'),
         TransportException() => e.message,
         SocketException() => e.osError?.message ?? e.message,
         HandshakeException() => tr('TLS handshake failed'),
@@ -180,19 +199,19 @@ class Net {
       };
 
   Future<Resp> _once(String method, Uri uri, Object? body, bool follow,
-      ({String source, SiteGate gate, bool later, bool Function()? wanted})? site) async {
+      ({String source, SiteGate gate, bool later, bool Function()? wanted})? site, Duration? within, Map<String, String> extra, Stop? stop) async {
     try {
-      final (u, res) = await sendFollowing(
+      final (u, res) = await _unless(stop, sendFollowing(
           _http,
           method,
           uri,
-          (u) => {..._headers(u), if (body != null) 'content-type': 'application/json; charset=utf-8'},
+          (u) => {..._headers(u, extra), if (body != null) 'content-type': 'application/json; charset=utf-8'},
           body: body == null ? null : utf8.encode(jsonEncode(body)), // some APIs ignore chunked bodies
           timeout: timeout,
           maxRedirects: follow ? 5 : 0,
           // Sites move images to plain http; credentials only go to https (Extensions.headersFor).
           allowInsecure: true,
-          before: site == null ? null : (u) => site.gate.slot(site.source, u, later: site.later, wanted: site.wanted));
+          before: site == null ? null : (u) => site.gate.slot(site.source, u, later: site.later, wanted: site.wanted)), (late) => late.$2.cancel());
       if (res.status == 429) {
         final wait = retryAfter(res.header('retry-after')) ?? const Duration(seconds: 15);
         if (site != null) {
@@ -202,10 +221,58 @@ class Net {
           await Future.delayed(wait > const Duration(minutes: 1) ? const Duration(minutes: 1) : wait);
         }
       }
-      return Resp(res.status, await _read(res, u, maxBytes), res.contentType?.mimeType ?? '', u);
+      return Resp(res.status, await _read(res, u, maxBytes, within: within, stop: stop), res.contentType?.mimeType ?? '', u);
     } on TransportException catch (e) {
       if (e.code case 'tooManyRedirects' || 'noLocation') throw NetException('${uri.host}: ${_short(e)}');
       rethrow;
     }
+  }
+
+  /// [f]'s value, or [Stopped] as soon as [stop] stops; what [f] brings after that is handed to
+  /// [late], to let go of.
+  static Future<T> _unless<T>(Stop? stop, Future<T> f, void Function(T) late) {
+    if (stop == null) return f;
+    stop.check();
+    final out = Completer<T>();
+    final off = stop.onStop(() {
+      if (!out.isCompleted) out.completeError(Stopped(stop.reason!));
+    });
+    f.then((v) {
+      off();
+      out.isCompleted ? late(v) : out.complete(v);
+    }, onError: (Object e, StackTrace st) {
+      off();
+      if (!out.isCompleted) out.completeError(e, st);
+    });
+    return out.future;
+  }
+
+  /// [body], ended with [Stopped] once [stop] stops; the transport's read is cancelled then, so
+  /// the rest isn't downloaded.
+  static Stream<List<int>> _cut(Stream<List<int>> body, Stop stop) {
+    late final StreamController<List<int>> out;
+    StreamSubscription<List<int>>? sub;
+    void Function()? off;
+    out = StreamController<List<int>>(
+      onListen: () {
+        sub = body.listen(out.add, onError: out.addError, onDone: () {
+          off?.call();
+          unawaited(out.close());
+        });
+        off = stop.onStop(() {
+          unawaited(sub?.cancel());
+          if (out.isClosed) return;
+          out.addError(Stopped(stop.reason!));
+          unawaited(out.close());
+        });
+      },
+      onPause: () => sub?.pause(),
+      onResume: () => sub?.resume(),
+      onCancel: () {
+        off?.call();
+        return sub?.cancel();
+      },
+    );
+    return out.stream;
   }
 }

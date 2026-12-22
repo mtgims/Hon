@@ -395,6 +395,12 @@ class SourceLine extends StatelessWidget {
   final String source, text;
   const SourceLine(this.source, this.text, {super.key});
 
+  /// The width a line of [source]'s takes without breaking the source's name.
+  static double need(BuildContext context, String source) {
+    final src = app.sources[source];
+    return (src == null ? 0 : 16 + 6) + widestWord(context, src?.name ?? source, RowText.help(context)?.copyWith(fontWeight: FontWeight.w600));
+  }
+
   @override
   Widget build(BuildContext context) {
     final src = app.sources[source];
@@ -451,15 +457,18 @@ class CopyRow extends StatelessWidget {
               const SizedBox(width: 12),
             ],
             Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                if (cover) ...[
-                  Text(displayTitle(gallery), maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
-                  const SizedBox(height: 3),
-                ],
-                line,
-              ]),
+              child: KeepWords(
+                need: math.max(cover ? widestWord(context, displayTitle(gallery), RowText.title(context)) : 0, SourceLine.need(context, gallery.source)),
+                main: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  if (cover) ...[
+                    Text(displayTitle(gallery), maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
+                    const SizedBox(height: 3),
+                  ],
+                  line,
+                ]),
+                side: trailing,
+              ),
             ),
-            ?trailing,
           ]),
         ),
       ),

@@ -67,8 +67,7 @@ Future<Widget> readerFor(Gallery g, {LibraryItem? item, int? page}) async {
   final h = app.history.of(g);
   final start = page ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.page : 0);
   final saved = app.chapters.savedSeries(g.key);
-  final next = g.chapter.isNotEmpty || saved != null ? nextChapter(g) : null;
-  return ReaderScreen(g, pages: pages, start: start, next: next);
+  return ReaderScreen(g, pages: pages, start: start, chapters: g.chapter.isNotEmpty || saved != null ? neighbourChapter : null);
 }
 
 void queueDownloads(BuildContext context, Iterable<Gallery> gs) {
@@ -252,8 +251,8 @@ class GalleryCover extends StatelessWidget {
     Widget img(ImageProvider i) => LayoutBuilder(builder: (context, box) {
           final w = box.maxWidth.isFinite ? box.maxWidth : width;
           final h = box.maxHeight.isFinite ? box.maxHeight : w * 2;
-          return Image(
-              image: BoxImage.of(context, i, Size(w, h), fit),
+          return CoverImage(
+              BoxImage.of(context, i, Size(w, h), fit),
               fit: fit,
               gaplessPlayback: true,
               filterQuality: FilterQuality.medium,

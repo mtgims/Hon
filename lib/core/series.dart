@@ -4,20 +4,25 @@ import 'shelf.dart';
 import 'work.dart';
 
 /// Series pages from their sites: one request for everyone who asks while it's on its way, and
-/// the last one seen of each series, so the reader knows what comes next.
+/// the last one seen of each series, so the reader knows what comes next and a page seen a few
+/// minutes ago needn't be asked for again.
 class SeriesPages {
   SeriesPages(this.shelf);
   final Shelf shelf;
 
   final _going = <String, _Load>{};
-  final _seen = <String, Gallery>{};
+  final _seen = <String, (Gallery, DateTime)>{};
 
   /// [g]'s page from [src]. [onPart] gets the first part of a long series as soon as it's in;
   /// asked while the same page is on its way (the series page and its Read button), both get
   /// the one answer. The site is told to stop only once every caller's [stop] has stopped (a
   /// caller without one always wants it); a load given up that way is never joined again.
-  Future<Gallery> get(Source src, Gallery g, {void Function(Gallery first)? onPart, Stop? stop}) {
+  /// [within]: the page seen last, when it was seen that recently.
+  Future<Gallery> get(Source src, Gallery g, {void Function(Gallery first)? onPart, Stop? stop, Duration? within}) {
     final key = g.key;
+    if (within != null && g.isSeries) {
+      if (_seen[g.seriesKey] case (final seen, final at) when DateTime.now().difference(at) <= within) return Future.value(seen);
+    }
     var load = _going[key];
     if (load == null || load.stop.stopped) {
       final l = load = _going[key] = _Load();
@@ -45,11 +50,11 @@ class SeriesPages {
   }
 
   /// The last page seen of the series [seriesKey] this run, with its chapters.
-  Gallery? known(String seriesKey) => _seen[seriesKey];
+  Gallery? known(String seriesKey) => _seen[seriesKey]?.$1;
 
   /// Keeps [series] as the latest seen, and brings the library's copy up to date.
   void remember(Gallery series) {
-    if (series.isSeries && series.chapters.isNotEmpty) _seen[series.seriesKey] = series;
+    if (series.isSeries && series.chapters.isNotEmpty) _seen[series.seriesKey] = (series, DateTime.now());
     shelf.refresh(series);
   }
 }

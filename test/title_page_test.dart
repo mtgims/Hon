@@ -1,0 +1,180 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/ui/title_page.dart';
+import 'package:hon/ui/tokens.dart';
+import 'package:image/image.dart' as img;
+import 'package:material_ui/material_ui.dart';
+
+import 'favorites_test.dart' show start;
+
+/// A cover all one deep red.
+Uint8List redCover() => img.encodePng(img.Image(width: 40, height: 56)..clear(img.ColorRgb8(200, 30, 40)));
+
+Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, List<TitleFigure> figures = const [TitleFigure('40 chapters', bold: '40')]}) => MaterialApp(
+      theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2050E0), brightness: Brightness.dark)),
+      home: Scaffold(
+        body: TitlePage(
+          title: 'Moonlit Garden',
+          cover: (context, box, fit) => Image.memory(cover, fit: fit),
+          colors: ('red', MemoryImage(cover)),
+          figures: figures,
+          buttons: Builder(builder: (context) => FilledButton(onPressed: () {}, child: const Text('Read'))),
+          controller: scroll,
+          tabs: tabs ??
+              [
+                TitleTab('About', (_) => [SliverToBoxAdapter(child: Column(children: [for (var i = 0; i < 60; i++) Text('line $i')]))]),
+                TitleTab('Similar', (_) => const [SliverToBoxAdapter(child: Text('similar titles'))]),
+              ],
+        ),
+      ),
+    );
+
+Color accent(WidgetTester t) => Theme.of(t.element(find.text('Read'))).colorScheme.primary;
+
+Future<void> colours(WidgetTester t) async {
+  for (var i = 0; i < 20; i++) {
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.pump();
+  }
+}
+
+void main() {
+  testWidgets("the page's accent comes from its cover, unless turned off", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final cover = redCover();
+    await t.pumpWidget(page(cover));
+    final theme = accent(t);
+    await colours(t);
+    final red = HSLColor.fromColor(accent(t));
+    expect(accent(t), isNot(theme));
+    expect(red.hue, anyOf(lessThan(30), greaterThan(330)), reason: 'a red, from the red cover');
+    expect(Theme.of(t.element(find.text('Read'))).colorScheme.surface, ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2050E0), brightness: Brightness.dark)).colorScheme.surface,
+        reason: 'only the accent changes, not the page');
+
+    app.settings.set('detail.coverColors', false);
+    await t.pump();
+    expect(accent(t), theme);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('on Android the tabs move into the bar as they reach it, and a switch starts the content under it', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await t.pumpWidget(page(redCover(), scroll: scroll));
+    await t.pump();
+    expect(find.text('Similar'), findsOneWidget, reason: 'the bar has no tabs at the top');
+    scroll.jumpTo(2000);
+    await t.pump();
+    final inBar = find.text('Similar').hitTestable();
+    expect(inBar, findsOneWidget, reason: 'the ones in the bar, over those scrolled under it');
+    expect(t.getRect(inBar).bottom, lessThanOrEqualTo(kToolbarHeight + 1), reason: 'in the bar');
+    expect(find.text('Moonlit Garden').hitTestable(), findsNothing, reason: 'the tabs take the title\'s place');
+
+    await t.tap(inBar);
+    await t.pumpAndSettle();
+    expect(t.getRect(find.text('Similar').hitTestable()).bottom, lessThanOrEqualTo(kToolbarHeight + 1), reason: 'still in the bar');
+    expect(t.getRect(find.text('similar titles')).top, greaterThanOrEqualTo(kToolbarHeight), reason: 'the new tab starts under the bar');
+    expect(t.getRect(find.text('similar titles')).top, lessThan(kToolbarHeight + 40));
+
+    scroll.jumpTo(0);
+    await t.pump();
+    expect(find.text('Similar'), findsOneWidget, reason: 'back at the top, only the page\'s own');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('on Android, scrolled past the title, the cover is still there and no bar covers the page before the buttons reach it', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await t.pumpWidget(page(redCover(), scroll: scroll));
+    await t.pump();
+    final tabsTop = t.getRect(find.text('Similar')).top;
+    // Past the cover's height, the buttons above the tabs just below the bar: the cover, scrolling
+    // at half speed, is still on screen.
+    scroll.jumpTo(tabsTop - kToolbarHeight - 95);
+    expect(scroll.offset, greaterThan(t.getSize(find.byType(TitlePage)).width * 1.15));
+    await t.pump();
+    expect(find.byType(Image), findsWidgets, reason: 'the cover is still drawn');
+    final scheme = Theme.of(t.element(find.byType(TitlePage))).colorScheme;
+    final covering = find.byWidgetPredicate((w) =>
+        (w is ColoredBox && w.color == scheme.surfaceContainer) ||
+        (w is DecoratedBox && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).gradient != null && t.widgetList(find.ancestor(of: find.byWidget(w), matching: find.byType(Opacity))).any((o) => (o as Opacity).opacity > 0)));
+    expect(find.descendant(of: find.byType(AnnotatedRegion<SystemUiOverlayStyle>), matching: covering), findsNothing, reason: 'no bar yet');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('in the iOS style the tabs stay under the bar, which fades the content out and shows the title in a capsule', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await t.pumpWidget(page(redCover(), scroll: scroll));
+    await t.pump();
+    final tabs = find.text('Similar');
+    final before = t.getRect(tabs).top;
+    scroll.jumpTo(2000);
+    await t.pump();
+    final pinned = t.getRect(tabs).top;
+    expect(pinned, lessThan(before));
+    expect(pinned, greaterThan(Glass.bar), reason: 'under the bar, not behind it');
+    final title = find.text('Moonlit Garden').last;
+    expect(find.ancestor(of: title, matching: find.byType(BackdropFilter)), findsOneWidget, reason: 'on glass');
+
+    await t.tap(tabs);
+    await t.pumpAndSettle();
+    expect(t.getRect(tabs).top, pinned, reason: 'the tabs stay where they are');
+    expect(t.getRect(find.text('similar titles')).top, greaterThan(pinned), reason: 'the new tab starts under them');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a figure that has nothing to say is left out, and one page has no tabs to pick', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    await t.pumpWidget(page(redCover(), tabs: [TitleTab('About', (_) => const [SliverToBoxAdapter(child: Text('all of it'))])]));
+    await t.pump();
+    expect(find.text('About'), findsNothing);
+    expect(find.text('all of it'), findsOneWidget);
+    expect(find.text('40 chapters', findRichText: true), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the figures are one line, their numbers bold; too many for the width are drawn smaller, never on a line of their own', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    const figures = [
+      TitleFigure('3.6', bold: '3.6', icon: Icons.star_rounded, spoken: 'Score: 3.6'),
+      TitleFigure('20 chapters', bold: '20'),
+      TitleFigure('2026', bold: '2026'),
+      TitleFigure('10 names', bold: '10'),
+    ];
+    await t.pumpWidget(page(redCover(), figures: figures));
+    await t.pump();
+    Finder shown(TitleFigure f) => find.textContaining(f.text, findRichText: true);
+    final tops = {for (final f in figures) t.getCenter(shown(f)).dy};
+    expect(tops, hasLength(1), reason: 'one line');
+    final chapters = t.widget<RichText>(find.text('20 chapters', findRichText: true));
+    FontWeight? weight;
+    chapters.text.visitChildren((s) {
+      if (s is TextSpan && s.text == '20') weight = s.style?.fontWeight;
+      return true;
+    });
+    expect(weight, FontWeight.w700);
+    expect(t.getRect(find.byIcon(Icons.star_rounded)).left, 20, reason: 'from the start, star first');
+    expect(t.getRect(shown(figures.first)).left, greaterThan(t.getRect(find.byIcon(Icons.star_rounded)).right));
+    expect(t.getRect(find.text('10 names', findRichText: true)).right, closeTo(390 - 20, 1), reason: 'to the end');
+    expect(find.bySemanticsLabel('Score: 3.6'), findsOneWidget);
+
+    app.settings.set('theme.textScale', 2.0);
+    await t.pumpAndSettle();
+    expect({for (final f in figures) t.getCenter(shown(f)).dy}, hasLength(1), reason: 'still one line');
+    expect(t.getRect(find.text('10 names', findRichText: true)).right, lessThanOrEqualTo(390 - 20 + .5));
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  test('counts too long for a figure are shortened', () {
+    expect(shortCount(950), '950');
+    expect(shortCount(1234), '1.2k');
+    expect(shortCount(56789), '57k');
+    expect(shortCount(4100000), '4.1M');
+  });
+}

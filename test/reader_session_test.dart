@@ -65,11 +65,6 @@ void main() {
     // Page 0: 400 * 3 + 10 = 1210. Page 1 (A4): 400 * 1.414 + 10 = 575.6.
     expect(s.extent(0, l), 1210);
     expect(s.extent(1, l), closeTo(575.6, .001));
-    expect(s.offsetOf(2, l), closeTo(1785.6, .001));
-    expect(s.pageAt(0, l), 0);
-    expect(s.pageAt(1209, l), 0);
-    expect(s.pageAt(1211, l), 1);
-    expect(s.pageAt(99999, l), 2);
     const half = (viewWidth: 400.0, maxWidth: 50.0, gap: 10.0, zoom: 2.0);
     expect(s.extent(0, half), 1220, reason: '(200 * 3 + 10) * 2');
   });

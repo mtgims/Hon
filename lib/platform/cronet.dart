@@ -32,7 +32,7 @@ class CronetTransport implements Transport {
   Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async {
     final req = http.Request(method, uri)
       ..followRedirects = false
-      ..headers.addAll(headers);
+      ..headers.addAll(withClientHints(uri, headers));
     if (body != null) req.bodyBytes = body;
     try {
       final res = await Awake.within(_client.send(req), timeout);

@@ -50,7 +50,11 @@ class LibraryItem {
   /// From a scan: the same as the item already known at [path].
   final bool unchanged;
   LibraryItem(this.gallery, this.path, this.added, {this.first, this.art, this.chapters = const [], this.stamp = ''})
-      : unchanged = false;
+      : unchanged = false {
+    for (final c in chapters) {
+      c.gallery.shareWith(gallery);
+    }
+  }
   LibraryItem.unchanged(this.path, this.added, this.stamp)
       : gallery = Gallery(source: '', id: '', title: ''),
         first = null,

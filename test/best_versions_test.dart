@@ -473,7 +473,7 @@ void main() {
     app.settings.set('search.parallel', 2.0);
     final loader = CopyLoader(app.copies);
     addTearDown(loader.dispose);
-    final done = app.copies.searchOthers(Gallery(source: 'mine', id: 'x', title: 'Some title'), loader);
+    final search = NameSearch.title(app.copies, loader, Gallery(source: 'mine', id: 'x', title: 'Some title'), changed: () {})..askAll(app.sources.values);
     await pumpEventQueue();
     expect(held.length, 2);
     while (held.any((c) => !c.isCompleted)) {
@@ -482,7 +482,8 @@ void main() {
       }
       await pumpEventQueue();
     }
-    expect((await done).length, 9, reason: 'each source searched');
+    await search.done;
+    expect(search.results.length, 9, reason: 'each source searched');
     expect(HeldSource.most, 2);
   });
 

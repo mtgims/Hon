@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:extension_engine/extension_engine.dart' show Awake, AwakeTimer, BrowserCheckPass, BrowserRun, OnScreen;
+import 'package:extension_engine/extension_engine.dart' show Awake, AwakeTimer, BrowserCheckPass, BrowserRun, OnScreen, passCookies, passKept;
 import 'package:flutter/foundation.dart';
 
 import '../core/l10n.dart';
@@ -12,7 +12,7 @@ typedef PageCookie = ({String name, String value, String domain, String path});
 /// Cookies for a jar, by host.
 typedef SignedIn = Map<String, List<Map<String, Object?>>>;
 
-/// Web views don't say when a cookie expires, so keep it a year like pasted ones.
+/// Web views don't say when a cookie expires, so it is kept [passKept] like pasted ones.
 Map<String, Object?> jarCookie(PageCookie c, String host) {
   final domain = c.domain.replaceFirst(RegExp(r'^\.'), '').toLowerCase();
   return {
@@ -21,12 +21,10 @@ Map<String, Object?> jarCookie(PageCookie c, String host) {
     'domain': domain.isEmpty || !(host == domain || host.endsWith('.$domain')) ? host : domain,
     'path': c.path.startsWith('/') ? c.path : '/',
     'secure': true,
-    'maxAge': 365 * 86400,
+    'maxAge': passKept.inSeconds,
   };
 }
 
-/// Cloudflare's and DDoS-Guard's.
-const checkCookies = ['cf_clearance', '__ddg2_', '__ddg1_'];
 
 /// `check` while a browser check is showing, `blank` when there's nothing to read or press,
 /// otherwise `page`. Cloudflare's "you have been blocked" counts as a page.
@@ -51,6 +49,9 @@ String? readPageState(Object? v) {
   return const {'check', 'blank', 'page'}.contains(v) ? v : null;
 }
 
+/// What a watched page shows: the expression's value as JSON text (or null), and its cookies.
+typedef PageSeen = ({String? value, List<PageCookie> cookies});
+
 /// A page nobody sees.
 abstract class HiddenPage {
   Future<void> open(Uri url, String? html);
@@ -60,6 +61,11 @@ abstract class HiddenPage {
   Future<void> close();
   Future<List<PageCookie>> cookies(Uri url);
   Future<String?> userAgent();
+
+  /// [js]'s value and, given [url], the cookies for it: once, then each time either changes,
+  /// looked at as the page loads and every [every]. Fails if the page stops working. Null where
+  /// the page can't watch itself, and Hon asks it every [every] instead.
+  Stream<PageSeen>? watch(String js, Uri? url, Duration every);
 }
 
 /// What the device can do with web pages.
@@ -72,7 +78,10 @@ abstract class WebPages {
 
   /// [check]: laid out and drawn, with images, as check scripts wait for a page that renders.
   /// [cookie]: a `Cookie` header to start with where pages don't share the app's cookies.
-  HiddenPage hidden({bool check = false, String cookie = ''});
+  /// [owner]: an extension's id when the page is given its sign-in: such pages get a profile of
+  /// the extension's own where the device has profiles, so no other extension's page sees it.
+  /// Empty: the shared profile.
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''});
 
   /// Opens [start] and returns the cookies then held for each of [hosts], or null if the user
   /// backed out. Finishes by itself once every cookie in [needed] is set. Cookies and storage
@@ -92,7 +101,7 @@ class NoWebPages implements WebPages {
   @override
   Future<void> look() async {}
   @override
-  HiddenPage hidden({bool check = false, String cookie = ''}) => throw StateError(missing);
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''}) => throw StateError(missing);
   @override
   Future<SignedIn?> signIn({required String name, required Uri start, required List<String> hosts, required List<String> needed}) async => null;
   @override
@@ -112,14 +121,19 @@ class BrowserChecks {
   /// The most one call to the web engine may take (opening a page, reading it): one that stops
   /// answering would otherwise hold up the extension's call, and its whole search, for good.
   final Duration answerWithin;
+
+  /// The longest `host.browser.run` answer, in characters: as much as an extension may fetch.
+  final int maxAnswer;
   BrowserChecks(this.pages,
       {this.tries = const [Duration(seconds: 30), Duration(seconds: 20)],
       this.retryPause = const Duration(seconds: 3),
       this.checkEvery = const Duration(milliseconds: 500),
       this.runEvery = const Duration(milliseconds: 250),
-      this.answerWithin = const Duration(seconds: 15)});
+      this.answerWithin = const Duration(seconds: 15),
+      this.maxAnswer = 16 << 20});
 
-  HiddenPage _hidden({bool check = false, String cookie = ''}) => _Answering(pages.hidden(check: check, cookie: cookie), answerWithin);
+  HiddenPage _hidden({bool check = false, String cookie = '', String owner = ''}) =>
+      _Answering(pages.hidden(check: check, cookie: cookie, owner: owner), answerWithin);
 
   Future<void> _look() => _within('look', pages.look(), answerWithin, () {});
 
@@ -129,38 +143,50 @@ class BrowserChecks {
   /// often let browsers straight through. Null after [timeout], when it usually wants a person.
   Future<BrowserCheckPass?> hidden(Uri url,
       {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) async {
-    final needed = cookies.isEmpty ? checkCookies : cookies;
+    final needed = cookies.isEmpty ? passCookies : cookies;
     final page = _hidden(check: true);
-    // Android and Apple pages share the app's cookies, so an old one isn't a pass.
+    // Apple pages share the app's cookies, and an Android one keeps its process's, so an old one isn't a pass.
     final before = {for (final c in await page.cookies(url)) c.name: c.value};
     await page.open(url, null);
-    AwakeTimer? until;
-    try {
-      var looks = 0;
-      var sawCheck = false;
-      until = Awake.timer(timeout);
-      while (until.isActive) {
-        await Future<void>.delayed(checkEvery);
-        final now = await page.cookies(url);
-        final state = readPageState(await page.eval(pageStateJs));
-        if (state == 'check' && !sawCheck) {
-          sawCheck = true;
-          sawChallenge?.call();
-        }
-        looks = state == 'page' ? looks + 1 : 0;
-        final fresh = now.any((c) => needed.contains(c.name) && before[c.name] != c.value);
-        if (fresh || cookies.isEmpty && !sawCheck && looks >= 2) {
-          final ua = await page.userAgent();
-          if (ua == null || ua.isEmpty) return null;
-          return (cookies: [for (final c in now) if (c.name.isNotEmpty) jarCookie(c, url.host)], userAgent: ua);
-        }
+    final done = Completer<BrowserCheckPass?>();
+    var sawCheck = false;
+    var latest = const <PageCookie>[];
+    AwakeTimer? settled;
+    void finish(List<PageCookie>? now) {
+      if (done.isCompleted) return;
+      done.complete(now == null
+          ? null
+          : page.userAgent().then((ua) => ua == null || ua.isEmpty
+              ? null
+              : (cookies: [for (final c in now) if (c.name.isNotEmpty) jarCookie(c, url.host)], userAgent: ua)));
+    }
+
+    final until = Awake.timer(timeout, () => finish(null));
+    final watching = _seen(page, pageStateJs, url, checkEvery).listen((seen) {
+      latest = seen.cookies;
+      final state = readPageState(seen.value);
+      if (state == 'check' && !sawCheck) {
+        sawCheck = true;
+        sawChallenge?.call();
       }
-      return null;
+      settled?.cancel();
+      if (seen.cookies.any((c) => needed.contains(c.name) && before[c.name] != c.value)) return finish(seen.cookies);
+      // A page that stays a page, with no challenge coming up on it.
+      if (cookies.isEmpty && !sawCheck && state == 'page') settled = Awake.timer(checkEvery * 2, () => finish(latest));
+    }, onError: (Object e, StackTrace s) {
+      if (!done.isCompleted) done.completeError(e, s);
+    });
+    try {
+      return await done.future;
     } finally {
-      until?.cancel();
+      until.cancel();
+      settled?.cancel();
+      unawaited(watching.cancel());
       await page.close();
     }
   }
+
+  Stream<PageSeen> _seen(HiddenPage page, String js, Uri? url, Duration every) => page.watch(js, url, every) ?? _asking(page, js, url, every);
 
   /// Out of sight first, then on screen if it wants a person and [openWhenNeeded]. Otherwise it
   /// fails and the user can open it from the error, which asks with [show]. The time on screen
@@ -191,36 +217,72 @@ class BrowserChecks {
   }
 
   /// `host.browser.run`: opens the page out of sight and evaluates the expression until it gives
-  /// a value, returned as JSON text. Desktop pages have their own profile and start with [cookie]
-  /// (a `Cookie` header); elsewhere they share the app's cookies.
-  Future<String?> run(BrowserRun run, [String cookie = '']) async {
+  /// a value, returned as JSON text. Desktop and Android pages have their own profile and start with [cookie]
+  /// (a `Cookie` header); on Apple devices they share the app's cookies. [owner]: as for [WebPages.hidden].
+  Future<String?> run(BrowserRun run, [String cookie = '', String owner = '']) async {
     await _look();
     if (pages.missing case final missing?) throw StateError('${tr('{host} needs a web page to run in', {'host': run.url.host})}: $missing');
     final js = '(function(){try{var v=(${run.expression});'
         'return v===undefined||v===null?null:JSON.stringify(v);}catch(e){return null;}})()';
-    final page = _hidden(cookie: cookie);
+    final page = _hidden(cookie: cookie, owner: owner);
     await page.open(run.url, run.html);
-    final until = Awake.timer(run.timeout);
-    try {
-      while (until.isActive) {
-        await Future<void>.delayed(runEvery);
-        final v = await page.eval(js);
-        if (v == null) continue;
-        // Only JSON goes to the extension: WebKit on iOS can hand back the page's HTML here.
-        try {
-          jsonDecode(v);
-          return v;
-        } on FormatException {
-          debugPrint('browser.run ${run.url.host}: not JSON, still waiting (${v.length > 80 ? '${v.substring(0, 80)}…' : v})');
-        }
+    final done = Completer<String?>();
+    final until = Awake.timer(run.timeout, () {
+      if (!done.isCompleted) done.complete(null);
+    });
+    final watching = _seen(page, js, null, runEvery).listen((seen) {
+      final v = seen.value;
+      if (v == null || done.isCompleted) return;
+      if (v.length > maxAnswer) {
+        return done.completeError(StateError(tr("{host}'s page gave an answer over {mb} MB", {'host': run.url.host, 'mb': '${maxAnswer >> 20}'})));
       }
-      return null;
+      // Only JSON goes to the extension: WebKit on iOS can hand back the page's HTML here.
+      try {
+        jsonDecode(v);
+        done.complete(v);
+      } on FormatException {
+        debugPrint('browser.run ${run.url.host}: not JSON, still waiting (${v.length > 80 ? '${v.substring(0, 80)}…' : v})');
+      }
+    }, onError: (Object e, StackTrace s) {
+      if (!done.isCompleted) done.completeError(e, s);
+    });
+    try {
+      return await done.future;
     } finally {
       until.cancel();
+      unawaited(watching.cancel());
       await page.close();
     }
   }
 }
+
+/// [page] asked every [every], reporting only what changed. Stops asking once nobody listens.
+Stream<PageSeen> _asking(HiddenPage page, String js, Uri? url, Duration every) {
+  var stopped = false;
+  late final StreamController<PageSeen> out;
+  Future<void> ask() async {
+    PageSeen? last;
+    try {
+      while (!stopped) {
+        await Future<void>.delayed(every);
+        if (stopped) return;
+        final cookies = url == null ? const <PageCookie>[] : await page.cookies(url);
+        if (stopped) return;
+        final value = await page.eval(js);
+        if (stopped) return;
+        final now = (value: value, cookies: cookies);
+        if (last == null || !_same(last, now)) out.add(last = now);
+      }
+    } catch (e, s) {
+      if (!stopped) out.addError(e, s);
+    }
+  }
+
+  out = StreamController<PageSeen>(onListen: () => unawaited(ask()), onCancel: () => stopped = true);
+  return out.stream;
+}
+
+bool _same(PageSeen a, PageSeen b) => a.value == b.value && listEquals(a.cookies, b.cookies);
 
 /// [page] with every call given at most [limit], so a page that stops answering fails the call
 /// instead of holding up whoever waits on it. One that opens too late is closed when it does.
@@ -255,6 +317,9 @@ class _Answering implements HiddenPage {
 
   @override
   Future<String?> userAgent() => _within('userAgent', page.userAgent(), limit);
+
+  @override
+  Stream<PageSeen>? watch(String js, Uri? url, Duration every) => page.watch(js, url, every);
 }
 
 /// [call] names it in Hon Test's telemetry when it took a second or more, or never answered.

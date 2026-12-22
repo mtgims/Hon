@@ -184,6 +184,13 @@ Duration? retryAfter(String? header, {DateTime? now}) {
   return wait > const Duration(minutes: 5) ? const Duration(minutes: 5) : wait;
 }
 
+/// The cookies a passed check leaves: Cloudflare's and DDoS-Guard's.
+const passCookies = ['cf_clearance', '__ddg2_', '__ddg1_'];
+
+/// How long a pass is kept, since web views don't say when its cookie expires. The site decides
+/// how long it is honoured.
+const passKept = Duration(days: 365);
+
 /// Cloudflare's "Just a moment…" / "Verify you are human" instead of the page.
 bool isBrowserCheck(int status, String? Function(String name) header, String body) {
   if (status != 403 && status != 503 && status != 429) return false;
@@ -467,6 +474,7 @@ class NetHost extends JsLocalHost {
       final check = isBrowserCheck(res.status, res.header, text);
       if (check) {
         _trouble('challenged');
+        _challenged(uri, headers['user-agent'] ?? '');
       } else if (const {401, 403, 451}.contains(res.status)) {
         _trouble('refused');
       } else if (res.status == 429) {
@@ -495,6 +503,14 @@ class NetHost extends JsLocalHost {
   /// What a site did to this network, for whoever judges a failure (the checkup): only the
   /// unusual answers cross to the main isolate, so a healthy run sends nothing.
   void _trouble(String kind) => post(['net', kind]);
+
+  /// A check met with a pass already in the jar means the site didn't take it: it ran out, or
+  /// the request no longer looks like the browser that earned it.
+  void _challenged(Uri uri, String agent) {
+    final pass = _jar.matching(uri).where((c) => passCookies.contains(c.name) && !c.expired).firstOrNull;
+    final at = pass?.expires?.subtract(passKept);
+    post(['challenge', uri.host.toLowerCase(), pass != null, at == null ? null : DateTime.now().difference(at).inSeconds, agent]);
+  }
 
   /// A step for the extension's [Steps], told to the app's isolate only once it took a while or
   /// failed, so here too a healthy run sends nothing.

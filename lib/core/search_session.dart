@@ -79,13 +79,14 @@ class SearchSession extends ChangeNotifier with Store {
   SearchSession(this.sources, this.query,
       {required this.settings, required this.library, this.copies, this.batch = const Duration(milliseconds: 100), bool away = true})
       : _pool = Pool(settings.d('search.parallel').round()) {
+    _tellBatch = Batch(batch, _tell);
     _filters = Listenable.merge([for (final k in _filterParts) settings.part(k)])..addListener(_refilter);
     _parallel = settings.part('search.parallel')..addListener(_setParallel);
     library.addListener(_libraryChanged);
     if (copies case final c?) {
       _loader = CopyLoader(c)..addListener(_bestChanged);
-      _other = OtherNames(c, _loader!, query.text, changed: _foundChanged);
-      _grouping = VersionGrouping(away: away, changed: _bestChanged);
+      _other = NameSearch.search(c, _loader!, query.text, changed: _foundChanged);
+      _groups = CopyGroups(_loader!, away: away, changed: _bestChanged);
       _bestSettings = Listenable.merge([for (final k in _bestParts) settings.part(k)])..addListener(_bestSettingsChanged);
     }
   }
@@ -99,8 +100,7 @@ class SearchSession extends ChangeNotifier with Store {
   final Library library;
   final Copies? copies;
 
-  /// How long changes gather before they're told; zero tells each at once. Widget tests pass
-  /// zero: their fake clock settles at the first frame with nothing to draw, before a batch ends.
+  /// How long changes gather before they're told ([Batch]).
   final Duration batch;
 
   static Object sourcePart(String id) => ('source', id);
@@ -126,26 +126,22 @@ class SearchSession extends ChangeNotifier with Store {
   late final Listenable _filters, _parallel;
   final _answers = <String, SourceAnswer>{};
   final _dirty = <Object>{};
-  Timer? _timer;
+  late final Batch _tellBatch;
 
   CopyLoader? _loader;
-  OtherNames? _other;
-  VersionGrouping? _grouping;
+  NameSearch? _other;
+  CopyGroups? _groups;
   Listenable? _bestSettings;
   var _bestDirty = false;
-  final _facts = HashMap<Gallery, CopyFacts>.identity();
 
   /// Each answered source's copies for Best versions, rebuilt only when that source's change:
   /// its answer, one of its series pages, a refilter, or what it was found to have by other names.
   final _bySource = <String, List<(Gallery, CopyFacts)>>{};
   final _sourcesChanged = <String>{};
-  var _copiesChanged = false;
   final _foundSeen = <String, List<Gallery>>{};
 
   /// Series pages asked for and not in yet.
   final _pages = <String>{};
-  var _apart = <String>{};
-  var _telling = false;
   var _rows = <BestRow>[];
   final _rowsByKey = <String, BestRow>{};
   final _open = <String>{};
@@ -296,8 +292,6 @@ class SearchSession extends ChangeNotifier with Store {
 
   bool get _bestOn => _loader != null && sources.length > 1 && settings.b('versions.show');
 
-  CopyFacts _factsOf(Gallery g) => _facts[g] ??= CopyFacts(g);
-
   /// [id]'s copies: its first results as their series pages, which list alternative titles
   /// (search results seldom do: "So I'm a Spider, So What" is "Kumo Desu ga, Nani ka?" only
   /// there), asked for once; then the rest, and what it was found to have by other names.
@@ -307,7 +301,7 @@ class SearchSession extends ChangeNotifier with Store {
     final l = <(Gallery, CopyFacts)>[];
     for (final (i, g) in shown.indexed) {
       if (i >= depth) {
-        l.add((g, _factsOf(g)));
+        l.add((g, _groups!.factsOf(g)));
         continue;
       }
       if (!loader.has(g) && _pages.add(g.key)) {
@@ -317,11 +311,11 @@ class SearchSession extends ChangeNotifier with Store {
         }));
       }
       final d = loader.fetched[g.key] ?? g;
-      if (c.shown(d)) l.add((d, _factsOf(d)));
+      if (c.shown(d)) l.add((d, _groups!.factsOf(d)));
     }
     final have = {for (final (g, _) in l) g.key};
     for (final g in _other!.found[id] ?? const <Gallery>[]) {
-      if (have.add(g.key)) l.add((g, _factsOf(g)));
+      if (have.add(g.key)) l.add((g, _groups!.factsOf(g)));
     }
     return l;
   }
@@ -342,18 +336,16 @@ class SearchSession extends ChangeNotifier with Store {
       } else {
         if (_bySource.remove(id) != null) other.update(id, const []);
       }
-      _copiesChanged = true;
     }
-    final apart = settings.versionsApart;
-    if (_copiesChanged || !setEquals(apart, _apart)) {
-      _copiesChanged = false;
-      _apart = apart;
-      _grouping!.update([for (final s in sources) ?_bySource[s.id]], apart);
-    }
+    final grouping = _groups!;
+    grouping.update([
+      for (final s in sources)
+        if (_bySource[s.id] case final l?) [for (final (g, _) in l) g],
+    ], settings.versionsApart);
 
-    final groups = _grouping!.groups.take(settings.d('versions.count').round()).toList();
+    final groups = grouping.groups.take(settings.d('versions.count').round()).toList();
     for (final gr in groups) {
-      unawaited(loader.load(gr, stop: _stop).catchError((Object _) {}, test: (e) => e is Stopped));
+      grouping.load(gr, stop: _stop);
     }
     final mine = c.myLanguages(chapters: true).toList();
     final rows = [
@@ -388,22 +380,12 @@ class SearchSession extends ChangeNotifier with Store {
   void _mark(Iterable<Object> parts) {
     if (_stop.stopped) return;
     _dirty.addAll(parts);
-    if (batch == Duration.zero) return _tell();
-    _timer ??= Timer(batch, _tell);
+    _tellBatch.mark();
   }
 
   void _tell() {
-    _timer = null;
-    // A series page already loaded comes back while Best versions is worked out: once that's
-    // done, it goes round again.
-    if (_stop.stopped || _telling) return;
-    _telling = true;
-    try {
-      while (_bestDirty) {
-        _updateBest();
-      }
-    } finally {
-      _telling = false;
+    while (_bestDirty && !_stop.stopped) {
+      _updateBest();
     }
     if (_dirty.isEmpty) return;
     final parts = [..._dirty];
@@ -416,13 +398,13 @@ class SearchSession extends ChangeNotifier with Store {
   @override
   void dispose() {
     _stop.stop();
-    _timer?.cancel();
+    _tellBatch.close();
     _filters.removeListener(_refilter);
     _parallel.removeListener(_setParallel);
     _bestSettings?.removeListener(_bestSettingsChanged);
     library.removeListener(_libraryChanged);
     _other?.stop();
-    _grouping?.dispose();
+    _groups?.dispose();
     _loader?.dispose();
     super.dispose();
   }

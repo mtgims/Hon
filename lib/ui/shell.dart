@@ -21,6 +21,7 @@ import 'kit/kit.dart';
 import 'extensions_screen.dart';
 import 'library_screen.dart';
 import 'history_screen.dart';
+import 'catalogue_screen.dart';
 import 'lists.dart';
 import 'new_chapters_screen.dart';
 import 'search_screen.dart';
@@ -413,6 +414,14 @@ class _ShellState extends State<Shell> {
               final b = badgeOf(ns);
               return Badge(isLabelVisible: b.isNotEmpty, label: Text(b), child: Icon(i));
             }
+            // NavigationBar shares its width out equally, and draws labels at no more than 1.3 times
+            // their size; a label smaller still when a word of it wouldn't fit.
+            final mq = MediaQuery.of(context);
+            final slotWidth = (mq.size.width - mq.padding.horizontal) / (bar.length + (rest.isEmpty ? 0 : 1));
+            final labelScale = mq.textScaler.clamp(maxScaleFactor: 1.3);
+            Widget slot(String label, Widget destination) => MediaQuery(
+                data: mq.copyWith(textScaler: wordsFit(context, label, Theme.of(context).textTheme.labelMedium, slotWidth, base: labelScale)),
+                child: destination);
             return NavigationBar(
               labelBehavior: labels ? NavigationDestinationLabelBehavior.alwaysShow : NavigationDestinationLabelBehavior.alwaysHide,
               selectedIndex: idx < 0 ? bar.length : idx,
@@ -439,15 +448,19 @@ class _ShellState extends State<Shell> {
               },
               destinations: [
                 for (final n in bar)
-                  NavigationDestination(
-                      icon: icon(sections[n]!.$2, [n]),
-                      selectedIcon: icon(_filled[n]!, [n]),
-                      label: sections[n]!.$1),
+                  slot(
+                      sections[n]!.$1,
+                      NavigationDestination(
+                          icon: icon(sections[n]!.$2, [n]),
+                          selectedIcon: icon(_filled[n]!, [n]),
+                          label: sections[n]!.$1)),
                 if (rest.isNotEmpty)
-                  NavigationDestination(
-                      icon: icon(Icons.more_horiz, rest),
-                      selectedIcon: icon(_filled[nav.current] ?? Icons.more_horiz, rest),
-                      label: idx < 0 ? sections[nav.current]!.$1 : tr('More')),
+                  slot(
+                      idx < 0 ? sections[nav.current]!.$1 : tr('More'),
+                      NavigationDestination(
+                          icon: icon(Icons.more_horiz, rest),
+                          selectedIcon: icon(_filled[nav.current] ?? Icons.more_horiz, rest),
+                          label: idx < 0 ? sections[nav.current]!.$1 : tr('More'))),
               ],
             );
           },
@@ -554,8 +567,14 @@ class Sidebar extends StatelessWidget {
                 if (s.b('side.groups') && !collapsed) _heading(context, g) else const SizedBox(height: 8),
                 for (final n in groups[g]!) ...[
                   _section(context, n),
-                  if (n == 'home' && !collapsed && s.b('side.feeds') && feedsInBrowse)
-                    for (final i in browseTabs()) i == Navigation.sourcesTab ? _sourcesItem(context) : _feed(context, i, s.tabs[i], 'home'),
+                  if (n == 'home' && !collapsed && s.b('side.feeds') && browseTabbed)
+                    for (final i in browseTabs())
+                      if (i == Navigation.sourcesTab)
+                        _sourcesItem(context)
+                      else if (Navigation.catalogueIndex(i) case final c?)
+                        _catalogueItem(context, c)
+                      else
+                        _feed(context, i, s.tabs[i], 'home'),
                   if (n == 'feeds' && !collapsed && s.b('side.feeds'))
                     for (final i in feedTabs()) _feed(context, i, s.tabs[i], 'feeds'),
                   if (n == 'library' && !collapsed && s.b('side.categories')) _categories(context),
@@ -605,7 +624,7 @@ class Sidebar extends StatelessWidget {
 
   Widget _section(BuildContext context, String n) {
     final s = app.settings;
-    final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && feedsInBrowse && browseTabs().isNotEmpty ||
+    final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && browseTabbed && browseTabs().isNotEmpty ||
         n == 'feeds' && !collapsed && s.b('side.feeds') && feedTabs().isNotEmpty ||
         n == 'library' && !collapsed && s.b('side.categories');
     Widget item({String badge = '', double? progress}) => SideItem(
@@ -677,6 +696,21 @@ class Sidebar extends StatelessWidget {
           onMenu: (at) => showActions(context, at: at, [
             MenuAct(tr('Customize feeds…'), () => openSettings('Feeds'), icon: Icons.tab),
           ]),
+        ),
+      );
+
+  /// One of the catalogue's tabs, in Browse.
+  Widget _catalogueItem(BuildContext context, int c) => ListenableBuilder(
+        listenable: nav.homeTab,
+        builder: (context, _) => SideItem(
+          label: browseTabName(Navigation.catalogueTab(c)),
+          indent: true,
+          selected: nav.current == 'home' && shownBrowseTab() == Navigation.catalogueTab(c),
+          onTap: () {
+            nav.homeTab.value = Navigation.catalogueTab(c);
+            nav.go('home');
+          },
+          onMenu: (at) => showActions(context, at: at, catalogueTabActions(context, c)),
         ),
       );
 
@@ -847,13 +881,10 @@ class _Tabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final text = Theme.of(context).textTheme, s = app.settings;
-        final labels = s.b('nav.labels'), scaler = MediaQuery.textScalerOf(context);
+        final labels = s.b('nav.labels');
         final wideStyle = text.labelLarge!.copyWith(fontWeight: FontWeight.w600);
         final tallStyle = text.labelSmall!.copyWith(fontWeight: FontWeight.w600);
-        double measure(String n, TextStyle st) =>
-            (TextPainter(text: TextSpan(text: sections[n]!.$1, style: st), textScaler: scaler, textDirection: TextDirection.ltr, maxLines: 1)
-                  ..layout())
-                .width;
+        double measure(String n, TextStyle st) => measureText(context, sections[n]!.$1, st, maxLines: 1).width;
         // Icon beside the label when everything fits, like iPadOS; icon above it when tight; then only
         // as many tabs as fit.
         final room = box.maxWidth - 8;
@@ -1069,9 +1100,8 @@ class _IosTabBar extends StatelessWidget {
         final tabs = [for (final n in order) if (!search || n != 'search') n];
         double width(String label) {
           if (!labels) return 58;
-          final w = (TextPainter(text: TextSpan(text: label, style: style), textScaler: scaler, textDirection: TextDirection.ltr, maxLines: 1)
-                ..layout())
-              .width;
+          // As wide as the label is drawn when its tab is the current one.
+          final w = measureText(context, label, style.copyWith(fontWeight: FontWeight.w700), maxLines: 1, textScaler: scaler).width;
           return flat ? 22 + 6 + w + 26 : math.max(w + 18, 62);
         }
 

@@ -762,13 +762,13 @@ void main() {
         return Uri.parse('http://127.0.0.1:${server.port}/p.png');
       }
 
-      var left = false;
-      final alone = a.images.get('alone', url, wanted: () => !left);
-      final closed = a.images.get('shared', url, wanted: () => !left);
-      final reopened = a.images.get('shared', url, wanted: () => true);
-      left = true;
+      final left = Stop();
+      final alone = a.images.get('alone', url, stop: left);
+      final closed = a.images.get('shared', url, stop: left);
+      final reopened = a.images.get('shared', url, stop: Stop());
+      left.stop();
       gate.complete();
-      await expectLater(alone, throwsA(isA<NotWanted>()));
+      await expectLater(alone, throwsA(isA<Stopped>()));
       expect(await reopened, isNotEmpty);
       expect(await closed, isNotEmpty);
       expect(hits, 1);
@@ -901,11 +901,14 @@ void main() {
         await t.pump();
         expect(t.takeException(), isNull, reason: n);
       }
-      for (final n in ['home', 'feeds', 'search']) {
+      for (final n in ['feeds', 'search']) {
         nav.go(n);
         await t.pump();
         expect(find.textContaining('No source'), findsWidgets, reason: n);
       }
+      nav.go('home');
+      await t.pump();
+      expect(find.text('Trending this week'), findsWidgets, reason: 'the catalogue needs no source');
       for (final c in ['Privacy', 'Appearance', 'Gallery grid', 'Reader', 'Navigation', 'Feeds', 'Shortcuts', 'Extensions', 'Search', 'Filter behavior', 'Downloads', 'Network', 'Backup and reset', 'About']) {
         openSettings(c);
         await t.pump();

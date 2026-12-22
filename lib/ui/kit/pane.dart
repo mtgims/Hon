@@ -305,12 +305,8 @@ TextStyle? largeTitleStyle(BuildContext context) =>
 bool titleInBar(BuildContext context, String title, String? subtitle, List<Widget> actions) {
   if (subtitle != null) return false;
   final mq = MediaQuery.of(context);
-  final t = TextPainter(
-      text: TextSpan(text: title, style: largeTitleStyle(context)), textScaler: mq.textScaler, textDirection: Directionality.of(context), maxLines: 1)
-    ..layout();
-  final fits = t.height <= Glass.bar && 18 + t.width + 12 + barActionsWidth(actions) + Glass.margin <= mq.size.width - mq.padding.horizontal;
-  t.dispose();
-  return fits;
+  final t = measureText(context, title, largeTitleStyle(context), maxLines: 1);
+  return t.height <= Glass.bar && 18 + t.width + 12 + barActionsWidth(actions) + Glass.margin <= mq.size.width - mq.padding.horizontal;
 }
 
 Widget largeTitle(BuildContext context, String title, String? subtitle) {

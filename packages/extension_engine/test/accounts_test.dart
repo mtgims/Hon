@@ -280,6 +280,19 @@ void main() {
     });
   });
 
+  test('a page given cookies is told whether one is a sign-in, as sent', () async {
+    final e = make();
+    final page = Uri.parse('https://127.0.0.1/reader');
+    e.addCookies('https://127.0.0.1/', [{'name': 'theme', 'value': 'dark'}]);
+    expect(e.sendsSignIn(page), isFalse);
+    e.addCookies('https://127.0.0.1/', [{'name': 'uid', 'value': '1234', 'secure': true}]);
+    expect(e.sendsSignIn(page), isTrue, reason: 'one sign-in cookie is enough, signed in fully or not');
+    expect(e.signedIn, isFalse);
+    expect(e.sendsSignIn(Uri.parse('http://127.0.0.1/reader')), isFalse, reason: 'not sent over plain HTTP');
+    e.clearCookies();
+    expect(e.sendsSignIn(page), isFalse);
+  });
+
   test('the app adds cookies from a web sign-in and clears them to sign out', () async {
     final e = make();
     await e.call('settings');

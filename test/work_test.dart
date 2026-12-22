@@ -87,6 +87,18 @@ void main() {
       expect(stop.child().reason, StopReason.paused);
     });
 
+    test('dropped stops when the work is removed or gone, even after a pause, but not for the pause', () {
+      final paused = Stop(), gone = Stop();
+      final d = paused.dropped;
+      paused.stop(StopReason.paused);
+      expect(d.stopped, isFalse);
+      paused.stop(StopReason.removed);
+      expect(d.reason, StopReason.removed);
+      gone.stop();
+      expect(gone.dropped.reason, StopReason.gone, reason: 'asked for after it stopped');
+      expect((Stop()..stop(StopReason.paused)).dropped.stopped, isFalse);
+    });
+
     test('a wait ends as soon as it is stopped', () async {
       final stop = Stop(), clock = Stopwatch()..start();
       final wait = stop.wait(const Duration(hours: 1));
@@ -153,6 +165,62 @@ void main() {
       await Future.wait(jobs);
       expect(order, [0, 1, 2, 3, 4]);
       expect(most, 2);
+    });
+
+    test('newest first: the last job asked for starts as soon as a place frees', () async {
+      final pool = Pool(1, newestFirst: true), order = <int>[], gates = [for (var i = 0; i < 4; i++) Completer<void>()];
+      final jobs = <Future<void>>[];
+      for (var i = 0; i < 4; i++) {
+        jobs.add(pool.run(() async {
+          order.add(i);
+          await gates[i].future;
+        }));
+        await pumpEventQueue();
+      }
+      expect(order, [0]);
+      gates[0].complete();
+      await pumpEventQueue();
+      expect(order, [0, 3]);
+      for (final g in gates) {
+        if (!g.isCompleted) g.complete();
+      }
+      await Future.wait(jobs);
+      expect(order, [0, 3, 2, 1]);
+    });
+
+    test('newest first: jobs asked for together keep their order, ahead of those asked before', () async {
+      final pool = Pool(1, newestFirst: true), order = <String>[], hold = Completer<void>();
+      Future<void> job(String name) => pool.run(() async {
+            order.add(name);
+            if (name == 'held') await hold.future;
+          });
+      final jobs = [job('held')];
+      await pumpEventQueue();
+      jobs.addAll([job('a1'), job('a2'), job('a3')]);
+      await pumpEventQueue();
+      jobs.addAll([job('b1'), job('b2'), job('b3')]);
+      await pumpEventQueue();
+      hold.complete();
+      await Future.wait(jobs);
+      expect(order, ['held', 'b1', 'b2', 'b3', 'a1', 'a2', 'a3']);
+    });
+
+    test('newest first: a job stopped while it waits leaves the order of the others as it was', () async {
+      final pool = Pool(1, newestFirst: true), order = <String>[], hold = Completer<void>(), stop = Stop();
+      Future<void> job(String name, {Stop? s}) => pool.run(() async {
+            order.add(name);
+            if (name == 'held') await hold.future;
+          }, stop: s);
+      final jobs = [job('held')];
+      await pumpEventQueue();
+      final gone = job('a1', s: stop);
+      jobs.addAll([job('a2'), job('a3')]);
+      stop.stop();
+      jobs.add(job('a4'));
+      await expectLater(gone, throwsA(isA<Stopped>()));
+      hold.complete();
+      await Future.wait(jobs);
+      expect(order, ['held', 'a2', 'a3', 'a4']);
     });
 
     test('a job stopped while it waits never starts, and gives its place to the next', () async {
@@ -294,6 +362,60 @@ void main() {
       expect(src.loads, 1);
       expect(pages[0].chapters.length, 2);
       expect(app.series.known(g.seriesKey)?.chapters.length, 2, reason: 'what comes next in the reader');
+    });
+
+    test('a series page seen recently is given again without a request when the caller allows it', () async {
+      final src = PartsSource(), g = Gallery(source: 'p', id: 's', title: 'S', kind: 'series');
+      final first = app.series.get(src, g);
+      src.first.complete();
+      src.rest.complete();
+      await first;
+      expect((await app.series.get(src, g, within: const Duration(minutes: 10))).chapters.length, 2);
+      expect(src.loads, 1, reason: 'seen a moment ago');
+      final again = app.series.get(src, g);
+      expect(src.loads, 2, reason: 'a caller that names no window always asks the site');
+      await again;
+    });
+  });
+
+  group('Batch', () {
+    test('changes within the window are worked out once, after it', () async {
+      var runs = 0;
+      final b = Batch(const Duration(milliseconds: 40), () => runs++);
+      b.mark();
+      b.mark();
+      expect(runs, 0);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(runs, 1);
+      b.mark();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(runs, 2);
+    });
+
+    test('a change made while working runs it again once done, not inside itself', () {
+      final calls = <String>[];
+      late final Batch b;
+      var first = true;
+      b = Batch(Duration.zero, () {
+        calls.add('start');
+        if (first) {
+          first = false;
+          b.mark();
+        }
+        calls.add('end');
+      });
+      b.mark();
+      expect(calls, ['start', 'end', 'start', 'end']);
+    });
+
+    test('closed, nothing more is worked out', () async {
+      var runs = 0;
+      final b = Batch(const Duration(milliseconds: 20), () => runs++);
+      b.mark();
+      b.close();
+      b.mark();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(runs, 0);
     });
   });
 }

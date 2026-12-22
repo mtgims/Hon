@@ -1,8 +1,6 @@
 // A main page's large title in the iOS style sits in the bar beside its buttons, as on Apple's
 // own main pages, and takes its own line below only when it doesn't fit there.
-import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/kit/kit.dart';
@@ -10,6 +8,7 @@ import 'package:hon/ui/tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'favorites_test.dart' show start;
+import 'support/fonts.dart';
 import 'ios_page_bar_test.dart' as bar show setUp, show;
 
 Widget page(String title) => Builder(
@@ -23,23 +22,6 @@ Widget page(String title) => Builder(
         body: ListView(children: [for (var i = 0; i < 60; i++) ListTile(title: Text('Row $i'))]),
       ),
     );
-
-// Whether a title fits is measured, so these need real letters, not the test font's squares.
-// The iOS theme asks for Apple's fonts; Roboto stands in under their names.
-final _fonts = '${File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path}/bin/cache/artifacts/material_fonts';
-var _loaded = false;
-Future<void> realFonts(WidgetTester t) => t.runAsync(() async {
-      if (_loaded) return;
-      _loaded = true;
-      Future<ByteData> f(String w) async => ByteData.sublistView(await File('$_fonts/Roboto-$w.ttf').readAsBytes());
-      for (final family in ['Roboto', 'CupertinoSystemDisplay', 'CupertinoSystemText', '.SF UI Display', '.SF UI Text']) {
-        final l = FontLoader(family);
-        for (final w in ['Regular', 'Medium', 'Bold']) {
-          l.addFont(f(w));
-        }
-        await l.load();
-      }
-    });
 
 /// The large title: the biggest text with that string.
 Finder large(String title) => find.byWidgetPredicate((w) => w is Text && w.data == title && (w.style?.fontSize ?? 0) > 30);

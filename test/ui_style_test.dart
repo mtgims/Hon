@@ -53,6 +53,11 @@ void main() {
         reason: 'one that spins repaints everything painted with it, every frame');
   });
 
+  test('text is measured through measureText, as it is drawn', () {
+    expect(lines(RegExp(r'\bTextPainter\('), except: (f, _) => f.endsWith('kit/measure.dart')), isEmpty,
+        reason: 'a TextPainter of its own misses the system bold text and the inherited style, so the box comes out narrower than the text');
+  });
+
   test('animations go through Motion, so turning them off stops them all', () {
     expect(
         lines(RegExp(r'(\bduration|transitionDuration|reverseTransitionDuration):\s*(const\s+)?Duration\(milliseconds')),

@@ -57,8 +57,16 @@ Future<void> main(List<String> args) async {
       }
     });
   }
-  app = await App.create(platformTransport: platformTransport, folders: systemFolders);
-  step('loaded settings, history, library and extensions');
+  await startHon(await App.create(platformTransport: platformTransport, folders: systemFolders), step: step);
+}
+
+/// Hon from its files read to running, as [main] starts it; end-to-end tests give it an [App] on
+/// a folder of their own.
+Future<void> startHon(App made, {void Function(String what)? step}) async {
+  const startup = bool.fromEnvironment('HON_STARTUP');
+  final say = step ?? (_) {};
+  app = made;
+  say('loaded settings, history, library and extensions');
   if (Telemetry.on) {
     Telemetry.section = () => nav.current;
     await Telemetry.start((await adbFolder(app.settings.file!.parent))!);
@@ -70,8 +78,8 @@ Future<void> main(List<String> args) async {
   app.useWeb(DeviceWebPages(() => _navigator.currentContext));
   runApp(const ReaderApp());
   if (startup) {
-    unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => step('first frame')));
-    if (app.bringingIn.value) unawaited(app.broughtIn.then((_) => step('library and history brought in')));
+    unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => say('first frame')));
+    if (app.bringingIn.value) unawaited(app.broughtIn.then((_) => say('library and history brought in')));
   }
   // Android's scheduled check waits for this: before it, the library isn't read yet.
   unawaited(app.start().then((_) => AndroidBackground.ready()));

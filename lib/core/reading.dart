@@ -1,0 +1,399 @@
+import 'dart:ui' show Size;
+
+import 'package:flutter/foundation.dart' show ChangeNotifier;
+
+import 'library.dart' show LocalPage;
+import 'models.dart';
+import 'reader_session.dart';
+import 'work.dart';
+
+/// A chapter's pages as the reader gets them: from disk, or (null) from its source.
+typedef ChapterPages = ({Gallery gallery, List<LocalPage>? pages});
+
+/// The chapter before or after one, by its name, and its pages once asked for.
+typedef Neighbour = ({String label, Future<ChapterPages> Function() load});
+
+/// Finds the chapter after ([direction] 1) or before (-1) [chapter]; null where there is none.
+typedef FindNeighbour = Future<Neighbour?> Function(Gallery chapter, int direction);
+
+typedef RecordPage = void Function(Gallery chapter, int page, {bool quiet});
+
+/// One chapter in the reader.
+class ReadChapter {
+  final Gallery gallery;
+  final List<LocalPage>? pages;
+  final ReaderSession session;
+  final String label;
+
+  /// Its pages still loading stop here once it isn't wanted.
+  final stop = Stop();
+
+  ReadChapter(ChapterPages c, {String label = '', int start = 0})
+      : gallery = c.gallery,
+        label = c.gallery.chapterTitle.isNotEmpty ? c.gallery.chapterTitle : label,
+        pages = c.pages,
+        session = ReaderSession(seriesKey: c.gallery.seriesKey, count: c.pages?.length ?? c.gallery.pages, start: start);
+
+  int get count => session.count;
+}
+
+enum EdgeState { finding, found, loading, failed, none }
+
+/// What lies past the first or the last chapter loaded.
+class Edge {
+  EdgeState state = EdgeState.finding;
+  Neighbour? link;
+  Object? error;
+}
+
+sealed class Slot {
+  const Slot();
+}
+
+/// A page in continuous mode; where pages turn, a spread: a page, or two side by side, with
+/// the strips joined to them.
+final class PageSlot extends Slot {
+  final ReadChapter chapter;
+  final List<int> pages;
+  const PageSlot(this.chapter, this.pages);
+}
+
+/// Between two chapters, or past the first or the last one loaded ([before] or [after] null).
+final class GapSlot extends Slot {
+  final ReadChapter? before, after;
+  const GapSlot(this.before, this.after);
+
+  @override
+  bool operator ==(Object other) => other is GapSlot && identical(other.before, before) && identical(other.after, after);
+
+  @override
+  int get hashCode => Object.hash(identityHashCode(before), identityHashCode(after));
+}
+
+/// What the reader reads, apart from drawing it: a run of chapters, one after the other, with a
+/// gap between each two; where the reader is in it; and the chapters before and after, found and
+/// loaded as the reader nears them. Without [find] it holds one chapter and no gaps.
+class Reading extends ChangeNotifier {
+  Reading(ChapterPages first, {int start = 0, String label = '', this.find, required this.record, bool Function()? runOn})
+      : _runOn = runOn ?? _always {
+    final c = ReadChapter(first, label: label, start: start);
+    chapters.add(c);
+    _chapter = c;
+    if (find == null) {
+      before.state = after.state = EdgeState.none;
+    } else {
+      _find(-1);
+      _find(1);
+    }
+    _build();
+  }
+
+  static bool _always() => true;
+
+  final FindNeighbour? find;
+  final RecordPage record;
+
+  /// Whether reading runs on into the next chapter, or stops at the gap before it.
+  final bool Function() _runOn;
+
+  final chapters = <ReadChapter>[];
+  final before = Edge(), after = Edge();
+
+  /// Told how many slots came in front of those there were, so the view stays where it was.
+  void Function(int slots)? onPrepended;
+
+  /// Told when the chapters were replaced by another, which opens at its start.
+  void Function()? onReplaced;
+
+  late ReadChapter _chapter;
+  GapSlot? _gap;
+  bool _gone = false;
+
+  ReadChapter get chapter => _chapter;
+  int get page => _chapter.session.page;
+
+  /// The gap being read, when the reader is between chapters.
+  GapSlot? get gap => _gap;
+
+  /// Reading runs on into the next chapter; else it waits at the gap before it.
+  bool get runsOn => _runOn();
+
+  /// More than one chapter can be read in a row: there are gaps.
+  bool get chained => find != null;
+
+  Edge edge(int direction) => direction > 0 ? after : before;
+
+  // --- Slots
+
+  List<Slot> slots = const [];
+  final _first = <ReadChapter, int>{};
+  bool _paged = false;
+  ({bool two, bool coverAlone, bool joinStrips}) _how = (two: false, coverAlone: false, joinStrips: false);
+
+  /// Lays the chapters out: a page a slot in continuous mode, else a spread a slot. True when
+  /// the slots changed, so the one being read may have moved.
+  bool arrange({required bool paged, bool two = false, bool coverAlone = false, bool joinStrips = false}) {
+    var changed = paged != _paged;
+    _paged = paged;
+    _how = (two: two, coverAlone: coverAlone, joinStrips: joinStrips);
+    if (paged) {
+      for (final c in chapters) {
+        if (_layOut(c)) changed = true;
+      }
+    }
+    if (changed) _build();
+    return changed;
+  }
+
+  bool _layOut(ReadChapter c) => c.session.layOut(two: _how.two, coverAlone: _how.coverAlone, joinStrips: _how.joinStrips);
+
+  void _build() {
+    final out = <Slot>[];
+    _first.clear();
+    if (chained) out.add(GapSlot(null, chapters.first));
+    for (final (k, c) in chapters.indexed) {
+      if (k > 0) out.add(GapSlot(chapters[k - 1], c));
+      _first[c] = out.length;
+      if (_paged) {
+        for (final s in c.session.spreads) {
+          out.add(PageSlot(c, s));
+        }
+      } else {
+        for (var i = 0; i < c.count; i++) {
+          out.add(PageSlot(c, [i]));
+        }
+      }
+    }
+    if (chained) out.add(GapSlot(chapters.last, null));
+    slots = out;
+  }
+
+  /// The slot being read.
+  int get at => _gap != null ? slots.indexOf(_gap!) : slotOf(_chapter, page);
+
+  int slotOf(ReadChapter c, int page) {
+    final from = _first[c] ?? 0;
+    if (c.count == 0) return from;
+    return from + (_paged ? c.session.spreadOf(page) : page.clamp(0, c.count - 1));
+  }
+
+  // --- Where the reader is
+
+  /// Slot [i] is the one being read: a swipe landed on it, or the strip scrolled it across the
+  /// middle. A gap counts as the end of the chapter before it, or the start of the one after.
+  void show(int i) {
+    if (i < 0 || i >= slots.length) return;
+    switch (slots[i]) {
+      case PageSlot(:final chapter, :final pages):
+        _moveTo(chapter, pages.first, null);
+      case final GapSlot g:
+        final b = g.before;
+        b != null ? _moveTo(b, b.count - 1, g) : _moveTo(g.after!, 0, g);
+    }
+  }
+
+  /// To [page] of the chapter being read (the slider, the first and last page keys).
+  void turnTo(int page) => _moveTo(_chapter, page.clamp(0, _chapter.count > 0 ? _chapter.count - 1 : 0), null);
+
+  void _moveTo(ReadChapter c, int p, GapSlot? gap) {
+    if (identical(c, _chapter) && p == page && gap == _gap) return;
+    final from = chapters.indexOf(_chapter), to = chapters.indexOf(c);
+    // Read on past a chapter: the ones passed were read to their end.
+    for (var k = from; k < to; k++) {
+      final passed = chapters[k];
+      if (passed.count > 0 && !(k == from && page == passed.count - 1)) record(passed.gallery, passed.count - 1, quiet: true);
+    }
+    _chapter = c;
+    _gap = gap;
+    c.session.turnTo(p);
+    record(c.gallery, page, quiet: true);
+    _reach();
+    notifyListeners();
+  }
+
+  /// Records where the reader is, heard at once.
+  void recordNow() => record(_chapter.gallery, page);
+
+  /// Loads the chapter next to the reader's position when it is near enough to read on into it.
+  void _reach() {
+    if (!chained || !_runOn()) return;
+    if (identical(_chapter, chapters.last) && (page >= _chapter.count - 3 || _gap?.after == null && _gap != null)) _load(1);
+    if (identical(_chapter, chapters.first) && _gap != null && _gap!.before == null) _load(-1);
+  }
+
+  // --- The chapters around
+
+  Future<void> _find(int d) async {
+    final e = edge(d), from = d > 0 ? chapters.last : chapters.first;
+    e
+      ..state = EdgeState.finding
+      ..link = null
+      ..error = null;
+    try {
+      final n = await find!(from.gallery, d);
+      if (_gone || !identical(from, d > 0 ? chapters.last : chapters.first)) return;
+      e
+        ..link = n
+        ..state = n == null ? EdgeState.none : EdgeState.found;
+    } on Exception catch (err) {
+      if (_gone) return;
+      e
+        ..state = EdgeState.failed
+        ..error = err;
+    }
+    notifyListeners();
+    _reach();
+  }
+
+  Future<ReadChapter?> _fetch(int d) async {
+    final e = edge(d), link = e.link;
+    if (e.state != EdgeState.found || link == null) return null;
+    e.state = EdgeState.loading;
+    notifyListeners();
+    try {
+      final got = await link.load();
+      if (_gone || !identical(e.link, link)) return null;
+      return ReadChapter(got, label: link.label);
+    } on Exception catch (err) {
+      if (_gone || !identical(e.link, link)) return null;
+      e
+        ..state = EdgeState.failed
+        ..error = err;
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<void> _load(int d) async {
+    final c = await _fetch(d);
+    if (c == null) return;
+    if (_paged) _layOut(c);
+    if (d > 0) {
+      final last = chapters.last;
+      chapters.add(c);
+      _build();
+      if (_gap == GapSlot(last, null)) _gap = GapSlot(last, c);
+    } else {
+      final had = slots.length, next = chapters.first;
+      chapters.insert(0, c);
+      _build();
+      if (_gap == GapSlot(null, next)) _gap = GapSlot(c, next);
+      onPrepended?.call(slots.length - had);
+    }
+    _find(d);
+    notifyListeners();
+  }
+
+  /// Opens the chapter past an end in place of those loaded: where reading stops at a gap, and
+  /// the reader chooses to go on.
+  Future<void> open(int direction) async {
+    final c = await _fetch(direction);
+    if (c == null) return;
+    for (final old in chapters) {
+      old.stop.stop();
+    }
+    if (_paged) _layOut(c);
+    chapters
+      ..clear()
+      ..add(c);
+    _chapter = c;
+    _gap = null;
+    _build();
+    recordNow();
+    _find(-1);
+    _find(1);
+    onReplaced?.call();
+    notifyListeners();
+  }
+
+  /// Tries again where finding or loading the chapter past an end failed.
+  void retry(int direction) {
+    final e = edge(direction);
+    if (e.state != EdgeState.failed) return;
+    if (e.link == null) {
+      _find(direction);
+    } else {
+      e.state = EdgeState.found;
+      _runOn() ? _load(direction) : open(direction);
+    }
+  }
+
+  /// The [n] pages after the one being read, into the next chapter when it is loaded.
+  Iterable<(ReadChapter, int)> ahead(int n) sync* {
+    var k = chapters.indexOf(_chapter), p = page;
+    for (var left = n; left > 0; left--) {
+      p++;
+      while (p >= chapters[k].count) {
+        if (++k >= chapters.length) return;
+        p = 0;
+      }
+      yield (chapters[k], p);
+    }
+  }
+
+  // --- Continuous mode's strip
+
+  var _sizes = 0;
+  List<double>? _sums;
+  Object? _sumsFor;
+
+  /// Notes the size in the file of [chapter]'s page [i]. False when it was known already.
+  bool measured(ReadChapter chapter, int i, Size size) {
+    if (!chapter.session.measured(i, size)) return false;
+    _sizes++;
+    return true;
+  }
+
+  /// Slot [i]'s height on the strip with its gap; [gapHeight] for one between chapters.
+  double extentOf(int i, StripLayout l, double gapHeight) => switch (slots[i]) {
+        PageSlot(:final chapter, :final pages) => chapter.session.extent(pages.first, l),
+        GapSlot() => gapHeight,
+      };
+
+  List<double> _prefix(StripLayout l, double gapHeight) {
+    final key = (slots, l, gapHeight, _sizes);
+    if (_sums != null && _sumsFor == key) return _sums!;
+    final s = List<double>.filled(slots.length + 1, 0);
+    for (var i = 0; i < slots.length; i++) {
+      s[i + 1] = s[i] + extentOf(i, l, gapHeight);
+    }
+    _sumsFor = key;
+    return _sums = s;
+  }
+
+  /// Where slot [i] starts on the strip.
+  double offsetOf(int i, StripLayout l, double gapHeight) => _prefix(l, gapHeight)[i.clamp(0, slots.length)];
+
+  /// The slot at [y] on the strip.
+  int slotAt(double y, StripLayout l, double gapHeight) {
+    final s = _prefix(l, gapHeight);
+    var lo = 0, hi = slots.length - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (s[mid] <= y) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  }
+
+  /// The slot being read with the strip scrolled to [offset] of [end], in a view [view] high:
+  /// the one across the middle, the first at the top and the last at the end, however short the
+  /// slots there are.
+  int slotShown(double offset, double view, double end, StripLayout l, double gapHeight) {
+    if (offset >= end - 1) return slots.length - 1;
+    if (offset <= 0 && chained) return 0;
+    return slotAt(offset + view / 2, l, gapHeight);
+  }
+
+  @override
+  void dispose() {
+    _gone = true;
+    for (final c in chapters) {
+      c.stop.stop();
+    }
+    super.dispose();
+  }
+}

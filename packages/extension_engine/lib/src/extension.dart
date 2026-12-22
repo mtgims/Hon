@@ -253,6 +253,10 @@ class Extension {
   /// Gets [agents] whenever a passed check adds one.
   final void Function(Map<String, String> agents)? onAgents;
 
+  /// Told when a request to [host] met a browser check: [passAge] is how long ago the pass it
+  /// carried was earned (null without one, or when that isn't known), [agent] the User-Agent sent.
+  final void Function(String host, {required bool hadPass, Duration? passAge, required String agent})? onChallenge;
+
   /// Unusual answers this extension's requests met, by kind: `refused` (401, 403, 451),
   /// `limited` (429), `challenged` (a browser check), `unavailable` (5xx), `timeouts`,
   /// `unreachable`, and `elsewhere` (redirected off its hosts). Counted, never notified.
@@ -372,6 +376,7 @@ class Extension {
     this.onBrowserCheck,
     this.onBrowserRun,
     this.onAgents,
+    this.onChallenge,
     Map<String, String> agents = const {},
   })  : assert((code == null) != (load == null), 'code or load, not both'),
         _code = code == null ? null : (code: code, files: files),
@@ -569,13 +574,18 @@ class Extension {
 
   /// For requests the app makes itself (images): what a browser would send from this jar, with
   /// sign-in cookies over HTTPS only.
-  String cookieHeader(Uri uri) {
+  String cookieHeader(Uri uri) => [for (final c in _sent(uri, _credentials())) '${c.name}=${c.value}'].join('; ');
+
+  /// Whether [cookieHeader] for [uri] carries a sign-in cookie (`login.cookies`).
+  bool sendsSignIn(Uri uri) {
     final creds = _credentials();
-    return [
-      for (final c in _jar.matching(uri))
-        if (!creds.mentions(c.value) && (uri.isScheme('https') || !creds.isLoginCookie(c.name, c.domain))) '${c.name}=${c.value}',
-    ].join('; ');
+    return _sent(uri, creds).any((c) => creds.isLoginCookie(c.name, c.domain));
   }
+
+  Iterable<({String name, String value, String domain})> _sent(Uri uri, Credentials creds) => [
+        for (final c in _jar.matching(uri))
+          if (!creds.mentions(c.value) && (uri.isScheme('https') || !creds.isLoginCookie(c.name, c.domain))) (name: c.name, value: c.value, domain: c.domain),
+      ];
 
   /// Runs the extension's `tests` in order (all, or [only]); a test passes unless it throws.
   /// They usually hit the live site, so only run them when the user asks.
@@ -668,6 +678,10 @@ class Extension {
         case 'net':
           final kind = '${m[1]}';
           netTrouble[kind] = (netTrouble[kind] ?? 0) + 1;
+        case 'challenge':
+          if (m case [_, final String host, final bool hadPass, final int? age, final String agent]) {
+            onChallenge?.call(host, hadPass: hadPass, passAge: age == null ? null : Duration(seconds: age), agent: agent);
+          }
       }
     });
   }

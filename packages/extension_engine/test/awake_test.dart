@@ -41,22 +41,6 @@ void main() {
     expect(t.isActive, isFalse);
   });
 
-  test('a stream fails when nothing arrives in its window, and not because of a freeze', () async {
-    final quiet = StreamController<int>();
-    await expectLater(Awake.stalls(quiet.stream, const Duration(milliseconds: 200)).toList(), throwsA(isA<TimeoutException>()));
-    await quiet.close();
-
-    final later = StreamController<int>();
-    final read = Awake.stalls(later.stream, const Duration(milliseconds: 1500)).toList();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    freeze(const Duration(seconds: 3));
-    Timer(const Duration(milliseconds: 200), () {
-      later.add(1);
-      later.close();
-    });
-    expect(await read, [1]);
-  });
-
   test('a body read survives a freeze in the middle of it', () async {
     final body = StreamController<List<int>>();
     final res = TransportResponse(200, const {}, body.stream);

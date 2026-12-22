@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
@@ -11,12 +10,14 @@ import 'versions.dart';
 import 'work.dart';
 
 /// Compare sources for one title: its own series page, every other source searched for it by its
-/// names ([Copies.searchOthers]), its copies grouped on another isolate and compared as they come
+/// names ([NameSearch]), its copies grouped on another isolate and compared as they come
 /// in. Worked out at most every [batch], never while drawing.
 class CompareSession extends ChangeNotifier {
-  CompareSession(this.gallery, {required this.copies, this.batch = const Duration(milliseconds: 100), bool away = true}) {
+  CompareSession(this.gallery,
+      {required this.copies, this.batch = const Duration(milliseconds: 100), bool away = true, this.own = true}) {
     _loader = CopyLoader(copies)..addListener(_changed);
-    _grouping = VersionGrouping(away: away, changed: _changed);
+    _groups = CopyGroups(_loader, away: away, changed: _changed);
+    _work = Batch(batch, _update);
     _settings = Listenable.merge([for (final k in const ['versions.', Settings.chapterPart, 'browse.languages']) copies.settings.part(k)])
       ..addListener(_changed);
   }
@@ -24,20 +25,21 @@ class CompareSession extends ChangeNotifier {
   final Gallery gallery;
   final Copies copies;
 
-  /// How long changes gather before they're worked out; zero works each out at once. Widget tests
-  /// pass zero: their fake clock settles at the first frame with nothing to draw.
+  /// Whether [gallery] is a copy on a source. A catalogue title isn't: it only brings the names
+  /// its copies are found by, and is never among them.
+  final bool own;
+
+  /// How long changes gather before they're worked out ([Batch]).
   final Duration batch;
 
   late final CopyLoader _loader;
-  late final VersionGrouping _grouping;
+  late final CopyGroups _groups;
+  late final Batch _work;
   late final Listenable _settings;
   final _stop = Stop();
-  final _facts = HashMap<Gallery, CopyFacts>.identity();
+  NameSearch? _names;
   Map<String, List<Gallery>>? _results;
-  var _searching = true, _dirty = false, _working = false;
-  Timer? _timer;
-  List<List<Gallery>>? _sent;
-  Set<String> _apart = const {};
+  var _searching = true;
 
   /// The title's own copy, its series page once that's in.
   Gallery get current => _loader.fetched[gallery.key] ?? gallery;
@@ -46,10 +48,10 @@ class CompareSession extends ChangeNotifier {
   bool get started => _results != null;
 
   /// Whether some source is still being searched, or what came in is still being grouped.
-  bool get searching => _searching || _grouping.busy;
+  bool get searching => _searching || _groups.busy;
 
   /// Sources not yet searched.
-  int get left => copies.sources.length - 1 - (_results?.length ?? 0);
+  int get left => copies.sources.length - (own ? 1 : 0) - (_results?.length ?? 0);
 
   /// The title's copies, [current] among them; null while no other source has it.
   VersionGroup? group;
@@ -64,14 +66,14 @@ class CompareSession extends ChangeNotifier {
 
   Future<void> start() async {
     try {
-      final d = await _loader.fetch(gallery, fresh: true);
+      final d = own ? await _loader.fetch(gallery, fresh: true) : null;
       _stop.check();
+      final names = _names = NameSearch.title(copies, _loader, d ?? gallery, changed: () => _found(_names!));
       _results = {};
       _changed();
-      await copies.searchOthers(d ?? gallery, _loader, stop: _stop, each: (id, l) {
-        _results = {...?_results, id: l};
-        _changed();
-      });
+      names.askAll([for (final s in copies.sources.values) if (s.id != gallery.source) s]);
+      _found(names);
+      await names.done;
       _searching = false;
       _changed();
     } on Stopped {
@@ -79,60 +81,33 @@ class CompareSession extends ChangeNotifier {
     }
   }
 
-  void _changed() {
+  void _found(NameSearch names) {
     if (_stop.stopped) return;
-    _dirty = true;
-    if (batch == Duration.zero) return _work();
-    _timer ??= Timer(batch, _work);
+    _results = {...names.results};
+    _changed();
   }
 
-  void _work() {
-    _timer = null;
-    // A page already loaded comes back while the copies are compared: once that's done, it goes
-    // round again.
-    if (_stop.stopped || _working) return;
-    _working = true;
-    try {
-      while (_dirty) {
-        _dirty = false;
-        _update();
-      }
-    } finally {
-      _working = false;
-    }
-    if (!_done.isCompleted && started && !searching && (group == null || (compared?.waiting.isEmpty ?? false))) _done.complete();
-    notifyListeners();
+  void _changed() {
+    if (!_stop.stopped) _work.mark();
   }
 
   void _update() {
     final r = _results;
-    if (r == null) return;
-    final mine = current;
-    final bySource = [
-      [mine],
-      for (final l in r.values) l,
-    ];
-    final apart = copies.settings.versionsApart;
-    if (!_sameLists(bySource, _sent) || !setEquals(apart, _apart)) {
-      _sent = bySource;
-      _apart = apart;
-      _grouping.update([for (final l in bySource) [for (final g in l) (g, _facts[g] ??= CopyFacts(g))]], apart);
+    if (r != null) {
+      final mine = current;
+      _groups.update([
+        [mine],
+        for (final l in r.values) l,
+      ], copies.settings.versionsApart);
+      final found = _groups.groups.where((g) => g.copies.any((c) => c.key == mine.key)).firstOrNull;
+      final others = found == null || own ? found : VersionGroup([for (final c in found.copies) if (c.key != mine.key) c]);
+      final gr = others == null || others.copies.isEmpty ? null : others;
+      group = gr;
+      if (gr != null) _groups.load(gr, fresh: own ? gallery.key : null, stop: _stop);
+      compared = gr == null ? null : _loader.compare(gr, partial: true);
     }
-    final gr = _grouping.groups.where((g) => g.copies.any((c) => c.key == mine.key)).firstOrNull;
-    group = gr;
-    if (gr != null) unawaited(_loader.load(gr, fresh: gallery.key, stop: _stop).catchError((Object _) {}, test: (e) => e is Stopped));
-    compared = gr == null ? null : _loader.compare(gr, partial: true);
-  }
-
-  static bool _sameLists(List<List<Gallery>> a, List<List<Gallery>>? b) {
-    if (b == null || a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i].length != b[i].length) return false;
-      for (var j = 0; j < a[i].length; j++) {
-        if (!identical(a[i][j], b[i][j])) return false;
-      }
-    }
-    return true;
+    if (!_done.isCompleted && started && !searching && (group == null || (compared?.waiting.isEmpty ?? false))) _done.complete();
+    notifyListeners();
   }
 
   /// Nothing more starts, and nothing is told. Pages already loading finish into [Copies]' cache
@@ -140,10 +115,11 @@ class CompareSession extends ChangeNotifier {
   @override
   void dispose() {
     _stop.stop();
+    _names?.stop();
     if (!_done.isCompleted) _done.complete();
-    _timer?.cancel();
+    _work.close();
     _settings.removeListener(_changed);
-    _grouping.dispose();
+    _groups.dispose();
     _loader.dispose();
     super.dispose();
   }

@@ -1,0 +1,324 @@
+part of 'reader_screen.dart';
+
+/// The bars over the page: the chapter's title, its pages and the reader's tools.
+mixin _ReaderBars on _ReaderBase {
+  /// Page under the slider's thumb.
+  double? seek;
+
+  String get displayName => displayTitle(chapter.gallery);
+
+  List<Widget> touchBars(BuildContext context) {
+    final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme;
+    final bg = p.s.surface.withValues(alpha: .95);
+    final shown = (seek ?? page.toDouble()).round();
+    // f gets the button's context so its menu opens next to it.
+    Widget tool(IconData i, String label, void Function(BuildContext)? f, {bool on = false}) => Expanded(
+          child: Builder(builder: (c) => InkWell(
+            onTap: f == null ? null : () => f(c),
+            child: Opacity(
+              opacity: f == null ? .35 : 1,
+              child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(i, size: 23, color: on ? p.s.primary : p.s.onSurface),
+                const SizedBox(height: 4),
+                // Apart from the next tool's label when both fill their width.
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: SlotLabel(label, style: text.labelSmall?.copyWith(color: on ? p.s.primary : p.muted)),
+                ),
+              ]),
+            ),
+            ),
+          )),
+        );
+    void choose(BuildContext at, String key, {void Function(String)? set}) {
+      final o = opt(key);
+      final now = key == 'reader.mode' ? mode : s.s(key);
+      showActions(at, [
+        MenuAct.header(o.label),
+        for (final e in o.choiceLabels.entries)
+          MenuAct(e.value, () => (set ?? (v) => s.set(key, v))(e.key), checked: now == e.key),
+      ]);
+    }
+
+    final tools = <(IconData, String, String, void Function(BuildContext)?, bool)>[
+      (Icons.auto_stories_outlined, tr('Reading mode'), modeShortNames[mode]!, (c) => choose(c, 'reader.mode', set: _setMode), false),
+      (
+        Icons.fit_screen_outlined,
+        tr('Page fit'),
+        webtoon ? tr('Fit') : opt('reader.fit').choiceLabels[s.s('reader.fit')]!,
+        webtoon ? null : (c) => choose(c, 'reader.fit'),
+        false
+      ),
+      (
+        Icons.menu_book_outlined,
+        tr('Pages'),
+        _two(MediaQuery.sizeOf(context)) ? tr('Two pages') : tr('One page'),
+        webtoon ? null : (c) => choose(c, 'reader.double'),
+        false
+      ),
+      (
+        switch (s.s('reader.orientation')) {
+          'portrait' => Icons.stay_current_portrait,
+          'landscape' => Icons.stay_current_landscape,
+          _ => Icons.screen_rotation_outlined,
+        },
+        tr('Rotation'),
+        tr('Rotation'),
+        (c) => choose(c, 'reader.orientation'),
+        s.s('reader.orientation') != 'auto'
+      ),
+      (
+        auto == null ? Icons.play_arrow : Icons.pause,
+        auto == null ? tr('Start auto-advance') : tr('Stop auto-advance'),
+        auto == null ? tr('Auto') : tr('Stop'),
+        (_) => _toggleAuto(),
+        auto != null
+      ),
+    ];
+    // Apple's slider only in iOS style: an iPhone set to Android style keeps Material's.
+    Widget slider({bool apple = false}) => (apple ? Slider.adaptive : Slider.new)(
+          value: shown.toDouble(),
+          max: count > 1 ? (count - 1).toDouble() : 1,
+          divisions: count > 1 ? count - 1 : 1,
+          label: '${shown + 1}',
+          onChanged: count < 2 ? null : (v) => setState(() => seek = v),
+          // Pages load when the thumb is released, not while dragging.
+          onChangeEnd: (v) {
+            setState(() => seek = null);
+            goTo(v.round());
+          },
+        );
+
+    if (iosStyle(context)) {
+      // As Apple's readers: islands of glass floating over the page (one blur pass for all of
+      // them), the title between the back and settings circles, the tools in a capsule with
+      // auto-advance in a circle beside it, as the tab bar and its search. Tools are icons, named
+      // on a long press and for VoiceOver.
+      final pad = MediaQuery.paddingOf(context);
+      Widget island(Widget child, {EdgeInsets? padding}) => glass(context, const StadiumBorder(),
+          height: Glass.toolbar, padding: padding, shadow: .12, child: Material(type: MaterialType.transparency, child: child));
+      Widget toolButton((IconData, String, String, void Function(BuildContext)?, bool) t) {
+        final (icon, name, value, f, on) = t;
+        return Builder(
+          builder: (c) => Semantics(
+            value: value == name ? null : value,
+            child: IconButton(tooltip: name, icon: Icon(icon, color: on ? p.s.primary : null), onPressed: f == null ? null : () => f(c)),
+          ),
+        );
+      }
+
+      final (rest, autoTool) = (tools.sublist(0, tools.length - 1), tools.last);
+      return [
+        Positioned.fill(
+          child: BackdropGroup(
+            child: Stack(children: [
+              Positioned(
+                top: pad.top + 6,
+                left: pad.left + Glass.margin,
+                right: pad.right + Glass.margin,
+                child: Row(children: [
+                  const GlassGroup([BackButton()]),
+                  Expanded(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: glass(
+                          context,
+                          const StadiumBorder(),
+                          height: Glass.control,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          shadow: .12,
+                          child: Center(
+                            widthFactor: 1,
+                            child: Text(displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  GlassGroup([IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet)]),
+                ]),
+              ),
+              Positioned(
+                bottom: math.max(pad.bottom, Glass.margin),
+                left: pad.left + Glass.margin,
+                right: pad.right + Glass.margin,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 640),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      island(
+                        Row(children: [
+                          Expanded(
+                            child: Directionality(
+                              textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
+                              child: slider(apple: true),
+                            ),
+                          ),
+                          // Not muted: under the glass a light page leaves grey too faint.
+                          Text(tr('Page {at} of {n}', {'at': shown + 1, 'n': count}), style: text.labelMedium),
+                        ]),
+                        padding: const EdgeInsets.fromLTRB(8, 0, 18, 0),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        Expanded(
+                          child: island(Row(children: [for (final t in rest) Expanded(child: toolButton(t))]), padding: const EdgeInsets.symmetric(horizontal: 4)),
+                        ),
+                        const SizedBox(width: 10),
+                        GlassGroup([toolButton(autoTool)], size: Glass.toolbar),
+                      ]),
+                    ]),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ];
+    }
+
+    return [
+      Positioned(
+        top: 0, left: 0, right: 0,
+        child: Material(
+          color: bg,
+          child: SafeArea(
+            bottom: false,
+            child: SizedBox(
+              height: 56,
+              child: Row(children: [
+                const BackButton(),
+                Expanded(
+                    child: Text(displayName, maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.25))),
+                IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet),
+                const SizedBox(width: 4),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        bottom: 0, left: 0, right: 0,
+        child: Material(
+          color: bg,
+          child: SafeArea(
+            top: false,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Directionality(
+                textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  child: Row(children: [
+                    SizedBox(width: 34, child: Text('${shown + 1}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700))),
+                    Expanded(child: slider()),
+                    SizedBox(width: 34, child: Text('$count', textAlign: TextAlign.center, style: TextStyle(color: p.muted))),
+                  ]),
+                ),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Row(children: [
+                  for (final (icon, _, value, f, on) in tools) tool(icon, value, f, on: on),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> desktopBars(BuildContext context) => [
+    Positioned(
+      top: 0, left: 0, right: 0,
+      child: Material(
+        color: Theme.of(context).colorScheme.surface.withValues(alpha: .94),
+        child: SafeArea(
+          bottom: false,
+          child: Row(children: [
+            const BackButton(),
+            Expanded(child: Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+            MenuButton(Icons.auto_stories_outlined, tr('Reading mode'), label: modeNames[mode], () => [
+                  for (final e in modeNames.entries) MenuAct(e.value, () => _setMode(e.key), checked: mode == e.key),
+                ]),
+            MenuButton(Icons.fit_screen_outlined, tr('Page fit'), label: tr('Fit'), () => [
+                  for (final e in opt('reader.fit').choiceLabels.entries)
+                    MenuAct(e.value, () => app.settings.set('reader.fit', e.key), checked: app.settings.s('reader.fit') == e.key),
+                ]),
+            MenuButton(Icons.chrome_reader_mode_outlined, tr('Two pages'), label: tr('Pages'), () => [
+                  for (final e in opt('reader.double').choiceLabels.entries)
+                    MenuAct(e.value, () => app.settings.set('reader.double', e.key), checked: app.settings.s('reader.double') == e.key),
+                ]),
+            if (app.settings.b('reader.zoomButtons')) ...[
+              IconButton(tooltip: tr('Zoom out'), icon: const Icon(Icons.zoom_out), onPressed: () => act('zoomOut')),
+              IconButton(tooltip: tr('Zoom in'), icon: const Icon(Icons.zoom_in), onPressed: () => act('zoomIn')),
+            ],
+            IconButton(
+                tooltip: auto == null ? tr('Start auto-advance') : tr('Stop auto-advance'),
+                icon: Icon(auto == null ? Icons.play_arrow : Icons.pause),
+                onPressed: _toggleAuto),
+            if (isDesktop(context))
+              IconButton(tooltip: tr('Full screen (F)'), icon: const Icon(Icons.fullscreen), onPressed: _fullscreen),
+            const SizedBox(width: 8),
+          ]),
+        ),
+      ),
+    ),
+    Positioned(
+      bottom: 0, left: 0, right: 0,
+      child: Material(
+        color: Theme.of(context).colorScheme.surface.withValues(alpha: .94),
+        child: SafeArea(
+          top: false,
+          child: Row(children: [
+            const SizedBox(width: 8),
+            IconButton(tooltip: tr('Previous'), icon: const Icon(Icons.chevron_left), onPressed: () => step(mode == 'rtl' ? 1 : -1)),
+            Text('${page + 1} / $count', style: const TextStyle(fontWeight: FontWeight.w600)),
+            IconButton(tooltip: tr('Next'), icon: const Icon(Icons.chevron_right), onPressed: () => step(mode == 'rtl' ? -1 : 1)),
+            Expanded(
+              child: Directionality(
+                textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
+                child: Slider(
+                  value: page.toDouble(),
+                  max: count > 1 ? (count - 1).toDouble() : 1,
+                  divisions: count > 1 ? count - 1 : 1,
+                  label: '${page + 1}',
+                  onChanged: (v) => goTo(v.round()),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    ),
+      ];
+
+  /// Applied as they change.
+  void _sheet() => showPanel<void>(
+        context,
+        heightFactor: .62,
+        maxWidth: 640,
+        handle: true,
+        builder: (c) => Padding(
+          padding: EdgeInsets.only(top: isTablet(c) ? 16 : 0),
+          child: ListenableBuilder(
+            listenable: app.settings,
+            builder: (c, _) => ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+              Section(title: tr('Reader settings'), margin: EdgeInsets.zero, children: [
+                for (final o in options)
+                  if (o.group == 'Reader' && o.ui != 'desktop') OptTile(o, key: ValueKey(o.key)),
+              ]),
+            ]),
+          ),
+        ),
+      );
+
+}

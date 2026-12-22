@@ -120,6 +120,8 @@ void main() {
     await t.pumpAndSettle();
     nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_LongSeries.series)));
     await t.pumpAndSettle();
+    await t.tap(find.text('About'));
+    await t.pumpAndSettle();
     final pos = mainList(t)!;
     for (var last = -1.0; last != pos.maxScrollExtent;) {
       last = pos.maxScrollExtent;
@@ -158,7 +160,6 @@ void main() {
     expect(end, lessThanOrEqualTo(buttons), reason: 'the last chapter scrolls clear of the floating buttons');
   });
 
-  // Opening a series dropped frames building its tags, out of sight below the chapters.
   testWidgets('the tab bar keeps its labels inside the pill at the largest text size', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
     app.settings.set('theme.textScale', 1.8);
@@ -167,20 +168,24 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('a series page builds its tags only when they come near', (t) async {
+  // Building all of a long series' tags at once dropped frames on open.
+  testWidgets("a series page opens with only the tags its first rows can hold built, and the rest on More", (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
     app.sources['ch'] = _LongSeries();
     await t.pumpWidget(MaterialApp(home: DetailScreen(_LongSeries.series)));
     await t.pumpAndSettle();
-    expect(find.byType(TagChip, skipOffstage: false), findsNothing);
-    final pos = mainList(t)!;
-    for (var last = -1.0; last != pos.maxScrollExtent;) {
-      last = pos.maxScrollExtent;
-      pos.jumpTo(last);
-      await t.pumpAndSettle();
-    }
-    expect(find.text('Tags'), findsOneWidget);
-    expect(find.byType(TagChip), findsNWidgets(150));
+    await t.tap(find.text('About'));
+    await t.pumpAndSettle();
+    final chips = find.byType(TagChip, skipOffstage: false);
+    expect(chips, findsWidgets);
+    expect({for (final e in chips.evaluate()) t.getRect(find.byWidget(e.widget)).top}, hasLength(2), reason: 'two rows, as the setting says');
+    expect(find.text('tag 149', skipOffstage: false), findsNothing);
+    final more = find.descendant(of: find.byType(FoldLink), matching: find.byTooltip('More'));
+    await t.ensureVisible(more);
+    await t.pump();
+    await t.tap(more);
+    await t.pumpAndSettle();
+    expect(chips, findsNWidgets(150));
     await t.pumpWidget(const SizedBox());
   });
 
@@ -195,6 +200,8 @@ void main() {
     nav.go('search');
     await t.pumpAndSettle();
     nav.keys['search']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(_LongSeries.series)));
+    await t.pumpAndSettle();
+    await t.tap(find.text('About'));
     await t.pumpAndSettle();
     final pos = mainList(t)!;
     for (var last = -1.0; last != pos.maxScrollExtent;) {

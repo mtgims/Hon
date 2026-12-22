@@ -580,8 +580,10 @@ var extension = {
 
       expect(await ext().call('keyPage'), contains('Hon has none on this device'));
       final runs = <BrowserRun>[];
-      m.browserRun = (r, _) async {
+      final owners = <String>[];
+      m.browserRun = (r, _, owner) async {
         runs.add(r);
+        owners.add(owner);
         return '{"kid":"k"}';
       };
       expect(await ext().call('keyPage'), {'kid': 'k'});
@@ -594,7 +596,25 @@ var extension = {
       };
       expect(await ext().call('ownCheck'), 'passed');
       expect(asked, [['pass']]);
+      expect(owners, [''], reason: 'no sign-in to keep apart: the shared profile');
       expect(ext().agentFor(Uri.parse('https://127.0.0.1/x')), 'Browser/1');
+    });
+
+    test("a page given the extension's sign-in opens in the extension's own profile; others share one", () async {
+      final code = extensionCode().replaceFirst("fetchHosts: ['127.0.0.1'],", "fetchHosts: ['127.0.0.1'], hosts: ['127.0.0.1'], login: { cookies: ['sid'] },");
+      final m = manager();
+      final id = await m.installCode(code);
+      Extension ext() => (sources[id] as ExtensionSource).ext;
+      final got = <(String, String)>[];
+      m.browserRun = (r, cookie, owner) async {
+        got.add((cookie, owner));
+        return '1';
+      };
+      ext().addCookies('https://127.0.0.1/', [{'name': 'theme', 'value': 'dark'}]);
+      await ext().call('keyPage');
+      ext().addCookies('https://127.0.0.1/', [{'name': 'sid', 'value': 'abc', 'secure': true}]);
+      await ext().call('keyPage');
+      expect(got, [('theme=dark', ''), ('theme=dark; sid=abc', id)]);
     });
 
     test('browser checks: the app passes them, or says why not', () async {
@@ -1423,6 +1443,7 @@ class _HiddenFaked extends BrowserChecks {
   _HiddenFaked(super.pages, this.look) : super(retryPause: Duration.zero);
 
   @override
-  Future<BrowserCheckPass?> hidden(Uri url, {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) =>
+  Future<BrowserCheckPass?> hidden(Uri url,
+          {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) =>
       look(url, sawChallenge ?? () {});
 }

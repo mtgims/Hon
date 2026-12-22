@@ -16,8 +16,27 @@ class FakeHiddenPage implements HiddenPage {
   /// stops responding; [opening], when given, is when `open` answers.
   final Set<String> silent;
   final Future<void>? opening;
+
+  /// What a page that watches itself (Android's) reports; null for one Hon asks every tick.
+  final Stream<PageSeen>? reports;
   FakeHiddenPage(
-      {this.state = 'page', this.before = const [], this.after = const [], this.answer, this.userAgentIs = 'Browser/1', this.silent = const {}, this.opening});
+      {this.state = 'page',
+      this.before = const [],
+      this.after = const [],
+      this.answer,
+      this.userAgentIs = 'Browser/1',
+      this.silent = const {},
+      this.opening,
+      this.reports});
+
+  final watched = <(String js, Uri? url)>[];
+
+  @override
+  Stream<PageSeen>? watch(String js, Uri? url, Duration every) {
+    if (reports == null) return null;
+    watched.add((js, url));
+    return reports;
+  }
 
   Uri? opened;
   bool closed = false;
@@ -29,8 +48,11 @@ class FakeHiddenPage implements HiddenPage {
     opened = url;
   }
 
+  var evals = 0;
+
   @override
   Future<String?> eval(String js) async {
+    evals++;
     await _answer('eval');
     return js == pageStateJs ? state : answer?.call(js);
   }
@@ -60,6 +82,9 @@ class FakeWebPages implements WebPages {
   /// The next hidden page, given what it's for.
   FakeHiddenPage Function({required bool check, required String cookie})? next;
 
+  /// Whose each page was, in order.
+  final owners = <String>[];
+
   /// What the user did on a sign-in page or a shown check: null is backing out.
   Future<SignedIn?> Function(Uri start)? signedIn;
   Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? checked;
@@ -72,7 +97,8 @@ class FakeWebPages implements WebPages {
   Future<void> look() async {}
 
   @override
-  HiddenPage hidden({bool check = false, String cookie = ''}) {
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''}) {
+    owners.add(owner);
     final p = next!(check: check, cookie: cookie);
     pages.add(p);
     return p;

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass;
+import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass, passCookies;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/l10n.dart';
@@ -22,7 +22,7 @@ class DeviceWebPages implements WebPages {
   Future<void> look() => DesktopWeb.look();
 
   @override
-  HiddenPage hidden({bool check = false, String cookie = ''}) => hiddenPage(check: check, cookie: cookie);
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''}) => hiddenPage(check: check, cookie: cookie, owner: owner);
 
   NavigatorState _navigator(String host) {
     final c = context();
@@ -39,7 +39,7 @@ class DeviceWebPages implements WebPages {
 
   @override
   Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const []}) async {
-    final needed = cookies.isEmpty ? checkCookies : cookies;
+    final needed = cookies.isEmpty ? passCookies : cookies;
     final got = await _navigator(url.host).push(MaterialPageRoute<_Got>(
         builder: (_) => _WebLoginPage(name: name, start: url, hosts: [url.host], needed: needed, check: true, pageIsEnough: cookies.isEmpty)));
     if (got == null || got.userAgent == null) return null;

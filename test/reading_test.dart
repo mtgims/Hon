@@ -1,0 +1,191 @@
+import 'dart:async';
+import 'dart:ui' show Size;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/core/reading.dart';
+
+/// A series of chapters numbered 1 to [n], [pages] pages each, whose neighbours are found and
+/// loaded when the test lets them.
+class _Series {
+  final int n, pages;
+  _Series(this.n, {this.pages = 5});
+
+  late final series = Gallery(source: 'none', id: 's', title: 'S', kind: 'series', chapters: [
+    for (var i = 1; i <= n; i++) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: pages),
+  ]);
+  Gallery chapter(int i) => series.chapterOf(series.chapters[i - 1]);
+  int numberOf(Gallery g) => series.chapters.indexWhere((c) => g.key == series.chapterOf(c).key) + 1;
+
+  final finds = <(int, int)>[];
+  final loads = <int>[];
+  final loading = <int, Completer<void>>{};
+
+  /// Loads wait for [hold] until released.
+  bool hold = false;
+
+  Future<Neighbour?> find(Gallery from, int d) async {
+    final i = numberOf(from) + d;
+    finds.add((numberOf(from), d));
+    if (i < 1 || i > n) return null;
+    return (
+      label: 'Chapter $i',
+      load: () async {
+        loads.add(i);
+        if (hold) await (loading[i] = Completer<void>()).future;
+        return (gallery: chapter(i), pages: null);
+      },
+    );
+  }
+
+  final recorded = <(int, int)>[];
+  void record(Gallery g, int page, {bool quiet = false}) => recorded.add((numberOf(g), page));
+
+  Reading open(int i, {int start = 0, bool Function()? runOn}) =>
+      Reading((gallery: chapter(i), pages: null), start: start, label: 'Chapter $i', find: find, record: record, runOn: runOn);
+}
+
+Future<void> idle() => Future<void>.delayed(Duration.zero);
+
+String describe(Reading r) => [
+      for (final s in r.slots)
+        switch (s) {
+          PageSlot(:final chapter, :final pages) => '${chapter.label.split(' ').last}:${pages.join('+')}',
+          GapSlot(:final before, :final after) => '|${before?.label.split(' ').last ?? ''}-${after?.label.split(' ').last ?? ''}|',
+        },
+    ].join(' ');
+
+void main() {
+  const l = (viewWidth: 100.0, maxWidth: 100.0, gap: 0.0, zoom: 1.0);
+
+  test('one gallery alone has its pages and no gaps', () {
+    final g = Gallery(source: 'none', id: 'g', title: 'G', pages: 3);
+    final r = Reading((gallery: g, pages: null), record: (_, _, {quiet = false}) {});
+    expect(describe(r..arrange(paged: false)), ':0 :1 :2');
+    expect(r.edge(1).state, EdgeState.none);
+  });
+
+  test('chapters follow one another with a gap between, as pages and as spreads', () async {
+    final s = _Series(3, pages: 3), r = s.open(1, start: 0);
+    r.arrange(paged: false);
+    expect(describe(r), '|-1| 1:0 1:1 1:2 |1-|');
+    await idle();
+    expect(s.loads, [2], reason: 'three pages from the end of the last chapter loaded, the next one loads');
+    expect(r.edge(1).link?.label, 'Chapter 3');
+    expect(r.edge(-1).state, EdgeState.none);
+    expect(describe(r), '|-1| 1:0 1:1 1:2 |1-2| 2:0 2:1 2:2 |2-|');
+    r.arrange(paged: true, two: true, coverAlone: true);
+    expect(describe(r), '|-1| 1:0 1:1+2 |1-2| 2:0 2:1+2 |2-|');
+  });
+
+  test('reading on into the next chapter records the one left as read to its end', () async {
+    final s = _Series(3), r = s.open(1, start: 0);
+    r.arrange(paged: false);
+    await idle();
+    r.show(r.slotOf(r.chapter, 3));
+    await idle();
+    final second = r.chapters[1];
+    r.show(r.slotOf(second, 1));
+    expect(s.recorded, [(1, 3), (1, 4), (2, 1)], reason: 'page 4 was skipped by a fast scroll, still read to its end');
+    expect((r.chapter, r.page), (second, 1));
+  });
+
+  test('a gap counts as the end of the chapter before it', () async {
+    final s = _Series(2, pages: 4), r = s.open(1);
+    r.arrange(paged: true);
+    await idle();
+    r.show(r.slots.indexOf(GapSlot(r.chapter, null)));
+    expect(s.recorded.last, (1, 3));
+    expect(r.gap, isNotNull);
+    await idle();
+    expect(r.chapters, hasLength(2), reason: 'the gap after the last chapter loads the next');
+    expect(r.at, r.slots.indexOf(GapSlot(r.chapters[0], r.chapters[1])), reason: 'still on the same gap');
+  });
+
+  test('the chapter before loads at the top, in front, and the reader stays where it was', () async {
+    final s = _Series(3), r = s.open(2, start: 0);
+    r.arrange(paged: false);
+    var moved = 0;
+    r.onPrepended = (n) => moved += n;
+    await idle();
+    expect(s.loads, isEmpty, reason: 'nothing loads before it is reached');
+    r.show(0);
+    await idle();
+    expect(s.loads, [1]);
+    expect(moved, 6, reason: 'a gap and five pages');
+    expect(describe(r).split(' ').take(2), ['|-1|', '1:0']);
+    expect(r.at, r.slots.indexOf(GapSlot(r.chapters[0], r.chapters[1])), reason: 'the gap read is now the one between');
+  });
+
+  test('where reading does not run on, a gap waits, and opening replaces the chapters', () async {
+    final s = _Series(3), r = s.open(1, runOn: () => false);
+    r.arrange(paged: false);
+    var replaced = 0;
+    r.onReplaced = () => replaced++;
+    await idle();
+    r.show(r.slots.length - 1);
+    await idle();
+    expect(s.loads, isEmpty);
+    await r.open(1);
+    expect(replaced, 1);
+    expect(describe(r), '|-2| 2:0 2:1 2:2 2:3 2:4 |2-|');
+    expect((r.chapter.label, r.page), ('Chapter 2', 0));
+  });
+
+  test('a chapter still loading when the reader closes is dropped', () async {
+    final s = _Series(2)..hold = true;
+    final r = s.open(1, start: 4)..arrange(paged: false);
+    var heard = 0;
+    r.addListener(() => heard++);
+    await idle();
+    expect(r.edge(1).state, EdgeState.loading);
+    final before = heard;
+    r.dispose();
+    s.loading[2]!.complete();
+    await idle();
+    expect(r.chapters, hasLength(1));
+    expect(heard, before, reason: 'nothing heard after closing');
+  });
+
+  test('a failed load says why and loads again on retry', () async {
+    var fail = true;
+    final r = Reading((gallery: Gallery(source: 'none', id: 'a', title: 'A', pages: 2), pages: null),
+        start: 1,
+        find: (g, d) async => d < 0
+            ? null
+            : (label: 'B', load: () async => fail ? throw Exception('offline') : (gallery: Gallery(source: 'none', id: 'b', title: 'B', pages: 2), pages: null)),
+        record: (_, _, {quiet = false}) {});
+    r.arrange(paged: false);
+    await idle();
+    r.show(r.slotOf(r.chapter, 1));
+    await idle();
+    expect((r.edge(1).state, '${r.edge(1).error}'), (EdgeState.failed, 'Exception: offline'));
+    fail = false;
+    r.retry(1);
+    await idle();
+    expect(r.chapters.map((c) => c.gallery.id), ['a', 'b']);
+  });
+
+  test('the strip: where each slot starts, and the one being read', () async {
+    final s = _Series(2, pages: 2), r = s.open(1, start: 1)..arrange(paged: false);
+    r.measured(r.chapter, 0, const Size(100, 300));
+    r.measured(r.chapter, 1, const Size(100, 20));
+    await idle();
+    // Slots: gap 50, 300, 20, gap 50, then chapter 2 as A4 (141.4 each), gap 50.
+    expect(describe(r), '|-1| 1:0 1:1 |1-2| 2:0 2:1 |2-|');
+    expect(r.offsetOf(1, l, 50), 50);
+    expect(r.offsetOf(3, l, 50), 370);
+    expect(r.slotAt(369, l, 50), 2);
+    expect(r.slotShown(0, 200, 1000, l, 50), 0, reason: 'at the top: the gap above');
+    expect(r.slotShown(260, 200, 1000, l, 50), 2, reason: 'the short page across the middle');
+    expect(r.slotShown(1000, 200, 1000, l, 50), 6, reason: 'at the end: the last');
+  });
+
+  test('pages ahead run on into the next chapter', () async {
+    final s = _Series(2, pages: 3), r = s.open(1, start: 1)..arrange(paged: false);
+    await idle();
+    r.show(r.slotOf(r.chapter, 1));
+    await idle();
+    expect([for (final (c, p) in r.ahead(3)) '${c.label}:$p'], ['Chapter 1:2', 'Chapter 2:0', 'Chapter 2:1']);
+  });
+}

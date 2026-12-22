@@ -116,7 +116,7 @@ void main() {
   });
 
   test('screens leave the search under other names and the grouping of copies to the search sessions', () {
-    final work = RegExp(r'\b(CopyLoader|OtherNames|VersionGrouping|groupVersions|groupFacts|groupWith)\b');
+    final work = RegExp(r'\b(CopyLoader|NameSearch|VersionGrouping|groupVersions|groupFacts|groupWith)\b');
     final found = [
       for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
         for (final (i, line) in f.readAsLinesSync().indexed)

@@ -20,6 +20,13 @@ class _Series extends ChapterSource {
   Future<Gallery> detail(Gallery g, {Stop? stop}) async => series;
 }
 
+class _Tagged extends ChapterSource {
+  _Tagged(this.g);
+  final Gallery g;
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => this.g;
+}
+
 final _rows = find.byWidgetPredicate((w) => w is RowIconButton);
 
 void main() {
@@ -38,6 +45,29 @@ void main() {
     expect(_rows, findsWidgets);
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets("a series page opens on its tags and chapters; About has its description cut at the limit", (t) async {
+    await start(t, layout: 'touch', size: const Size(400, 900));
+    final about = List.filled(100, 'word').join(' ');
+    final g = Gallery(source: 'ch', id: 'tagged', title: 'Tagged', kind: 'series', description: about, tags: [Tag.parse('tag:sword')], chapters: [
+      for (var i = 1; i <= 30; i++) Chapter(id: 'c$i', title: 'Episode $i', number: i.toDouble(), pages: 4),
+    ]);
+    app.sources['ch'] = _Tagged(g);
+    await t.pumpWidget(MaterialApp(home: DetailScreen(g)));
+    await t.pumpAndSettle();
+    expect(find.byWidgetPredicate((w) => w is RowIconButton), findsWidgets, reason: 'the chapters first');
+    final chip = find.descendant(of: find.byType(TagChip), matching: find.byType(Ink));
+    expect(t.getRect(chip).bottom, lessThan(t.getRect(find.byWidgetPredicate((w) => w is RowIconButton).first).top), reason: 'the tags, then the chapters');
+    await t.tap(find.text('About'));
+    await t.pumpAndSettle();
+    expect(find.byWidgetPredicate((w) => w is RowIconButton), findsNothing);
+    final desc = find.byWidgetPredicate((w) => w is SelectableText && (w.data ?? '').startsWith('word'));
+    // 300 characters end inside the 61st word; the cut is at the space before it.
+    expect(t.widget<SelectableText>(desc).data, '${List.filled(60, 'word').join(' ')}…');
+    await t.tap(find.descendant(of: find.byType(FoldText), matching: find.byTooltip('More')));
+    await t.pump();
+    expect(t.widget<SelectableText>(desc).data, about);
   });
 
   test('a gallery builds its key once', () {

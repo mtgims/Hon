@@ -101,4 +101,88 @@ void main() {
     expect(page.opened, url);
     expect(page.closed, isTrue);
   });
+
+  group('a page that says what changed', () {
+    test('a check passes on the cookie it reports, and Hon never asks the page itself', () async {
+      final reports = StreamController<PageSeen>();
+      final page = FakeHiddenPage(reports: reports.stream);
+      final passing = checks(showing(page)).hidden(url, timeout: const Duration(seconds: 5));
+      await pumpEventQueue();
+      expect(page.watched, [(pageStateJs, url)]);
+      reports.add((value: 'check', cookies: const []));
+      reports.add((value: 'check', cookies: const [clearance]));
+      final pass = await passing;
+      expect(pass!.cookies.single['value'], 'new');
+      expect(page.evals, 0);
+      expect(page.closed, isTrue);
+    });
+
+    test('with no cookie asked for, a page passes once it stays a page; one a challenge comes up on does not', () async {
+      final calm = StreamController<PageSeen>();
+      final pages = checks(showing(FakeHiddenPage(reports: calm.stream)));
+      final passing = pages.hidden(url, timeout: const Duration(seconds: 5));
+      calm.add((value: 'page', cookies: const []));
+      expect(await passing, isNotNull);
+
+      final turning = StreamController<PageSeen>();
+      final failing = checks(showing(FakeHiddenPage(reports: turning.stream))).hidden(url, timeout: const Duration(milliseconds: 400));
+      turning.add((value: 'page', cookies: const []));
+      turning.add((value: 'check', cookies: const []));
+      expect(await failing, isNull);
+    });
+
+    test('browser.run returns the first JSON it reports', () async {
+      final reports = StreamController<PageSeen>();
+      final page = FakeHiddenPage(reports: reports.stream);
+      final running = checks(showing(page)).run((url: url, html: null, expression: 'window.key', timeout: const Duration(seconds: 5)));
+      await pumpEventQueue();
+      expect(page.watched.single.$2, isNull, reason: 'no cookies wanted');
+      reports.add((value: null, cookies: const []));
+      reports.add((value: '{"kid":"k"}', cookies: const []));
+      expect(await running, '{"kid":"k"}');
+      expect(page.evals, 0);
+    });
+
+    test("one that never reports ends at the call's limit", () async {
+      final started = DateTime.now();
+      final page = FakeHiddenPage(reports: StreamController<PageSeen>().stream);
+      expect(await checks(showing(page)).run((url: url, html: null, expression: '1', timeout: const Duration(seconds: 1))), isNull);
+      expect(await checks(showing(FakeHiddenPage(reports: StreamController<PageSeen>().stream))).hidden(url, timeout: const Duration(seconds: 1)), isNull);
+      expect(DateTime.now().difference(started), lessThan(const Duration(seconds: 4)));
+      expect(page.closed, isTrue);
+    });
+
+    test('a page whose process ended fails the call', () async {
+      final reports = StreamController<PageSeen>();
+      final page = FakeHiddenPage(reports: reports.stream);
+      final running = checks(showing(page)).run((url: url, html: null, expression: '1', timeout: const Duration(seconds: 5)));
+      await pumpEventQueue();
+      reports.addError(StateError('The hidden page stopped working'));
+      await expectLater(running, throwsA(isA<StateError>().having((e) => e.message, 'message', 'The hidden page stopped working')));
+      expect(page.closed, isTrue);
+    });
+  });
+
+  test('an answer over the limit fails with its size instead of reaching the extension', () async {
+    final page = FakeHiddenPage(answer: (_) => '"${'x' * (1 << 20)}"');
+    final small = BrowserChecks(showing(page), runEvery: const Duration(milliseconds: 5), maxAnswer: 1 << 20);
+    await expectLater(small.run((url: url, html: null, expression: 'big', timeout: const Duration(seconds: 1))),
+        throwsA(isA<StateError>().having((e) => e.message, 'message', "site.test's page gave an answer over 1 MB")));
+  });
+
+  test('a page Hon asks is asked no more once the call is over', () async {
+    final page = FakeHiddenPage(answer: (_) => null);
+    expect(await checks(showing(page)).run((url: url, html: null, expression: '1', timeout: const Duration(milliseconds: 200))), isNull);
+    final asked = page.evals;
+    expect(asked, greaterThan(0));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(page.evals, asked);
+  });
+
+  test("a run's page opens under the owner it was given, a check's in the shared profile", () async {
+    final pages = FakeWebPages(next: ({required check, required cookie}) => FakeHiddenPage(answer: (_) => '1'));
+    await checks(pages).pass('Site', url, const [], show: false, openWhenNeeded: true);
+    await checks(pages).run((url: url, html: null, expression: '1', timeout: const Duration(seconds: 1)), '', 'site.two');
+    expect(pages.owners, ['', 'site.two']);
+  });
 }

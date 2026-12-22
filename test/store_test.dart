@@ -19,7 +19,7 @@ void main() {
     path = p.join(dir.path, 'data.json');
   });
   tearDown(() async {
-    await readOnly(dir, false);
+    if (!Platform.isWindows) await readOnly(dir, false);
     await dir.delete(recursive: true);
   });
 

@@ -22,3 +22,5 @@ part 'controls.dart';
 part 'search.dart';
 part 'grid.dart';
 part 'bars.dart';
+part 'fold.dart';
+part 'measure.dart';

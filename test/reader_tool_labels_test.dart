@@ -14,10 +14,12 @@ void main() {
       final f = find.text(name);
       if (f.evaluate().isEmpty) continue;
       final r = f.evaluate().single.renderObject! as RenderParagraph;
-      // The text as drawn, not its box.
-      final lines = r.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: name.length));
-      final box = lines.fold<Rect>(lines.first.toRect(), (a, b) => a.expandToInclude(b.toRect()));
-      labels.add(box.shift(r.localToGlobal(Offset.zero)));
+      // The words as drawn: not the paragraph's box, nor the space a line ends in.
+      final words = [
+        for (final m in RegExp(r'\S+').allMatches(name)) ...r.getBoxesForSelection(TextSelection(baseOffset: m.start, extentOffset: m.end)),
+      ];
+      final box = words.fold<Rect>(words.first.toRect(), (a, b) => a.expandToInclude(b.toRect()));
+      labels.add(MatrixUtils.transformRect(r.getTransformTo(null), box));
     }
     expect(labels.length, greaterThanOrEqualTo(4));
     labels.sort((a, b) => a.left.compareTo(b.left));

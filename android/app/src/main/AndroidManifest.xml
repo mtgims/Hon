@@ -56,6 +56,11 @@
             android:name=".KeepRunning"
             android:exported="false"
             android:foregroundServiceType="dataSync"/>
+        <!-- Pages nobody sees, in a process of their own (WebService.kt). -->
+        <service
+            android:name=".WebService"
+            android:exported="false"
+            android:process=":web"/>
         <service
             android:name=".ChapterCheck"
             android:exported="false"

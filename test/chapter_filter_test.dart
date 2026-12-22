@@ -5,6 +5,7 @@ import 'package:hon/core/models.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/chapter_filter_sheet.dart';
 import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/ui/title_page.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'touch_test.dart' show start, ChapterSource;
@@ -103,6 +104,10 @@ void main() {
       expect(find.text('Chapters (3 of 6)'), findsOneWidget);
       expect(find.byTooltip('Filter chapters (on)'), findsOneWidget);
       expect(find.text('Capítulo 1'), findsNothing);
+      // On wide screens the download button is in the header, above the chapters.
+      final page = find.descendant(of: find.byType(TitlePage), matching: find.byType(Scrollable), skipOffstage: false).first;
+      t.state<ScrollableState>(page).position.jumpTo(0);
+      await t.pumpAndSettle();
       final label = find.byWidgetPredicate((w) =>
           (w is Text && (w.data ?? '').contains('Download 3 chapters')) || (w is Tooltip && w.message == 'Download 3 chapters'));
       expect(label, findsWidgets, reason: 'only what is shown');

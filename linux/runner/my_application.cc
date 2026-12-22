@@ -31,13 +31,17 @@ static gchar* desktop_font_family() {
   if (name == nullptr) return nullptr;
   PangoFontDescription* wanted = pango_font_description_from_string(name);
   PangoFontMap* map = pango_cairo_font_map_get_default();
-  g_autoptr(PangoContext) context = pango_font_map_create_context(map);
-  g_autoptr(PangoFont) font = pango_font_map_load_font(map, context, wanted);
+  // Freed by hand: Pango before 1.56 (Ubuntu 24.04, Debian 12) has no
+  // g_autoptr for its types.
+  PangoContext* context = pango_font_map_create_context(map);
+  PangoFont* font = pango_font_map_load_font(map, context, wanted);
   pango_font_description_free(wanted);
+  g_object_unref(context);
   if (font == nullptr) return nullptr;
   PangoFontDescription* found = pango_font_describe(font);
   gchar* family = g_strdup(pango_font_description_get_family(found));
   pango_font_description_free(found);
+  g_object_unref(font);
   return family;
 }
 

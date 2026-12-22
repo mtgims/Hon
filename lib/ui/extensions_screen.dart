@@ -15,7 +15,6 @@ import '../core/l10n.dart';
 import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
 import '../extensions/protocol.dart';
-import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'browse.dart' show languageName;
 import 'checkup_screen.dart';
@@ -1049,7 +1048,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
               OutlinedButton(
                   onPressed: () {
                     for (final c in src.ext.cookies) {
-                      if (!checkCookies.contains(c['name'])) continue;
+                      if (!passCookies.contains(c['name'])) continue;
                       src.ext.addCookies('https://${c['domain']}/', [
                         {'name': c['name'], 'value': '', 'domain': c['domain'], 'path': c['path'], 'maxAge': 0},
                       ]);

@@ -1,8 +1,10 @@
 # What every change must pass before it reaches main: the analyzer, the app's whole test suite
-# (the UI audit included), the packages' tests, and the credential scan. Linux only; the
-# Windows and iOS builds and their platform tests stay in build.yml (test-builds, tags).
+# (the UI audit and the integration tests included), Hon built for Linux and driven through its
+# screens (integration_test/), the packages' tests, and the credential scan. Linux only; the
+# Windows and iOS builds and their platform tests stay in build.yml (test-builds, tags), and the
+# Android emulator run in e2e-android.yml.
 #
-# main requires these four checks for pull requests. Private words (~/.config/hon/private-words)
+# main requires these checks for pull requests. Private words (~/.config/hon/private-words)
 # are never checked here: that list doesn't leave the owner's PC, so pull requests are merged
 # locally, where the pre-push hook sees them.
 name: Checks
@@ -73,6 +75,30 @@ jobs:
         env:
           HON_NO_KEYRING: '1'
           DBUS_SESSION_BUS_ADDRESS: unix:path=/nonexistent
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/flutter
+            ~/.pub-cache
+          key: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${{ hashFiles('**/pubspec.lock') }}
+          restore-keys: flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-
+      - name: Flutter
+        run: |
+          [ -d "$RUNNER_TEMP/flutter" ] || git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Linux build tools and a virtual display
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev xvfb
+      - run: flutter --disable-analytics && flutter pub get
+      # tool/e2e.sh gives the app a home of its own, with no keyring or session bus.
+      - run: tool/e2e.sh
 
   packages:
     runs-on: ubuntu-24.04

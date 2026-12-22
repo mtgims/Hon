@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'blacklist.dart';
+import 'catalogue.dart';
 import 'query.dart';
 import 'store.dart';
 import 'update_manifest.dart' show defaultUpdateUrl;
@@ -117,8 +118,9 @@ const options = <Opt>[
   Opt('grid.badgeLibrary', 'Gallery grid', 'Mark titles in your library', SType.toggle, true),
   Opt('grid.badgeSaved', 'Gallery grid', 'Mark downloaded galleries', SType.toggle, true),
   Opt('grid.hideSaved', 'Gallery grid', 'Hide already downloaded while browsing', SType.toggle, false),
-  Opt('detail.cover', 'Gallery page', 'Cover', SType.choice, 'side', ui: 'touch',
-      choices: {'side': 'Beside the title', 'large': 'Large, above the title', 'none': 'Hidden'}),
+  Opt('detail.cover', 'Gallery page', 'Cover', SType.choice, 'large', ui: 'touch',
+      choices: {'large': 'Large, behind the title', 'side': 'Beside the title', 'none': 'Hidden'}),
+  Opt('detail.coverColors', 'Gallery page', 'Colors from the cover', SType.toggle, true),
   Opt('detail.bar', 'Gallery page', 'Keep the buttons at the bottom', SType.toggle, true, ui: 'touch'),
   Opt('fav.askFolder', 'Gallery page', 'Ask which favorites folder', SType.toggle, true),
   Opt('detail.chapterOrder', 'Gallery page', 'Chapters', SType.choice, 'newest',
@@ -131,6 +133,8 @@ const options = <Opt>[
       choices: {'menu': 'Show actions', 'select': 'Select several'}),
   Opt('detail.tagTap', 'Gallery page', 'Tapping a tag', SType.choice, 'search',
       choices: {'search': 'Searches it', 'menu': 'Shows its actions'}),
+  Opt('detail.tagRows', 'Gallery page', 'Rows of tags shown', SType.slider, 2.0, min: 1, max: 10, divisions: 9),
+  Opt('detail.aboutLength', 'Gallery page', 'Description length', SType.slider, 300.0, min: 100, max: 1000, divisions: 18),
   Opt('detail.tagLabels', 'Gallery page', 'Tag group names', SType.choice, 'above', ui: 'touch',
       choices: {'above': 'Above the tags', 'side': 'Beside the tags'}),
   Opt('reader.mode', 'Reader', 'Reading mode', SType.choice, 'ltr', choices: {
@@ -159,6 +163,7 @@ const options = <Opt>[
   Opt('reader.fullscreen', 'Reader', 'Hide system bars while reading', SType.toggle, true),
   Opt('reader.pageNumber', 'Reader', 'Always show page number', SType.toggle, false),
   Opt('reader.resume', 'Reader', 'Resume where you left off', SType.toggle, true),
+  Opt('reader.runOn', 'Reader', 'Read on into the next chapter', SType.toggle, true),
   Opt('reader.wheel', 'Reader', 'Mouse wheel', SType.choice, 'page', ui: 'desktop',
       choices: {'page': 'Turn pages', 'zoom': 'Zoom'}),
   Opt('reader.hoverMenu', 'Reader', 'Show bars when the mouse nears an edge', SType.toggle, true, ui: 'desktop'),
@@ -170,6 +175,10 @@ const options = <Opt>[
   Opt('reader.orientation', 'Reader', 'Rotation', SType.choice, 'auto', ui: 'touch',
       choices: {'auto': 'Follow system', 'portrait': 'Portrait', 'landscape': 'Landscape'}),
   Opt('reader.autoSeconds', 'Reader', 'Auto-advance speed, seconds', SType.slider, 5.0, min: 1, max: 60, divisions: 59),
+  Opt('catalogue.on', 'Browse', 'Catalogue', SType.toggle, true),
+  Opt('catalogue.names', 'Browse', 'Titles in the catalogue', SType.choice, 'english', choices: {'english': 'English', 'original': 'Original'}),
+  Opt('browse.openOn', 'Browse', 'Browse opens on', SType.choice, 'catalogue',
+      choices: {'catalogue': 'Catalogue', 'sources': 'Sources'}),
   Opt('browse.sort', 'Browse', 'Sort sources by', SType.choice, 'name',
       choices: {'name': 'Name', 'recent': 'Last opened', 'most': 'Most opened'}),
   Opt('browse.recent', 'Browse', 'Recently opened sources at the top', SType.slider, 3.0, min: 0, max: 10, divisions: 10),
@@ -498,6 +507,15 @@ class Settings extends ChangeNotifier with Store {
   }
 
   set tabs(List<FeedTab> t) => set('tabs', [for (final x in t) x.toJson()]);
+
+  /// The catalogue's tabs, in order; its own until the user changes them.
+  List<CatalogueTab> get catalogueTabs {
+    final saved = _r('catalogue.tabs');
+    if (saved is! List) return defaultCatalogueTabs;
+    return [for (final t in saved) if (t is Map) CatalogueTab.fromJson(t)];
+  }
+
+  set catalogueTabs(List<CatalogueTab> t) => set('catalogue.tabs', [for (final x in t) x.toJson()]);
 
   List<FeedTab> get saved =>
       [for (final t in (_r('savedSearches') as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];

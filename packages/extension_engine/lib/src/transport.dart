@@ -3,12 +3,14 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'awake.dart';
+import 'client_hints.dart';
 
 /// One HTTP request, redirects not followed: callers check each hop themselves. The default
 /// is Dart's own client; an app can give its platform's (Cronet on Android), which sites tell
 /// apart from Dart's less often.
 abstract class Transport {
-  /// Throws [TransportException]. [headers] are lowercase names.
+  /// Throws [TransportException]. [headers] are lowercase names. A transport sends a Chromium
+  /// User-Agent's browser hints with it ([withClientHints]), as that browser would.
   Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout);
 
   void close();
@@ -37,40 +39,73 @@ class TransportResponse {
 
   Future<void> drain() => body.drain<void>().catchError((_) {});
 
-  /// The whole body. Throws [TransportException] `tooLarge` past [max] bytes, `timeout` when
-  /// less than [atLeast] bytes arrive in a [stall]: a site trickling a few bytes now and then
-  /// would otherwise keep the read, and whoever waits on it, going for good.
-  Future<Uint8List> readAll(int max, {required Duration stall, int atLeast = minArriving}) {
-    final out = BytesBuilder(copy: false);
-    final done = Completer<Uint8List>();
-    var arrived = 0;
-    AwakeTimer? timer;
+  /// Lets go of the body unread: the transport stops downloading it.
+  Future<void> cancel() => body.listen(null, onError: (_) {}).cancel();
+
+  /// The body as it arrives. Fails with [TransportException] `timeout` when less than
+  /// [atLeast] bytes arrive in a [stall]: a site trickling a few bytes now and then would
+  /// otherwise keep the read, and whoever waits on it, going for good. With [within], also
+  /// `tooSlow` once the whole body takes longer than that.
+  Stream<List<int>> arriving({required Duration stall, int atLeast = minArriving, Duration? within}) {
+    late final StreamController<List<int>> out;
     StreamSubscription<List<int>>? sub;
-    void fail(Object e, [StackTrace? st]) {
-      timer?.cancel();
-      unawaited(sub?.cancel());
-      if (!done.isCompleted) done.completeError(e, st);
+    AwakeTimer? window, whole;
+    void stopTimers() {
+      window?.cancel();
+      whole?.cancel();
     }
 
-    timer = Awake.periodic(stall, () {
-      if (arrived < atLeast) fail(TransportException('timeout', 'The response stopped arriving'));
-      arrived = 0;
-    });
-    sub = body.listen((chunk) {
+    void fail(Object e, [StackTrace? st]) {
+      if (out.isClosed) return;
+      stopTimers();
+      unawaited(sub?.cancel());
+      out.addError(e, st);
+      unawaited(out.close());
+    }
+
+    out = StreamController<List<int>>(
+      onListen: () {
+        var arrived = 0;
+        window = Awake.periodic(stall, () {
+          if (arrived < atLeast) fail(TransportException('timeout', 'The response stopped arriving'));
+          arrived = 0;
+        });
+        if (within != null) {
+          whole = Awake.timer(within, () => fail(TransportException('tooSlow', 'The response took longer than ${_time(within)}')));
+        }
+        sub = body.listen((chunk) {
+          arrived += chunk.length;
+          out.add(chunk);
+        }, onError: fail, onDone: () {
+          stopTimers();
+          unawaited(out.close());
+        }, cancelOnError: true);
+      },
+      onCancel: () {
+        stopTimers();
+        return sub?.cancel();
+      },
+    );
+    return out.stream;
+  }
+
+  /// The whole body, under the rules of [arriving]. Throws [TransportException] `tooLarge`
+  /// past [max] bytes.
+  Future<Uint8List> readAll(int max, {required Duration stall, int atLeast = minArriving, Duration? within}) async {
+    final out = BytesBuilder(copy: false);
+    await for (final chunk in arriving(stall: stall, atLeast: atLeast, within: within)) {
       out.add(chunk);
-      arrived += chunk.length;
-      if (out.length > max) fail(TransportException('tooLarge', 'The response is larger than ${_size(max)}'));
-    }, onError: fail, onDone: () {
-      timer?.cancel();
-      if (!done.isCompleted) done.complete(out.takeBytes());
-    }, cancelOnError: true);
-    return done.future;
+      if (out.length > max) throw TransportException('tooLarge', 'The response is larger than ${_size(max)}');
+    }
+    return out.takeBytes();
   }
 
   /// Bytes a body must bring in each stall window: 1 KB in 15 s is about 70 bytes a second.
   static const minArriving = 1024;
 
   static String _size(int n) => n >= 1 << 20 ? '${n >> 20} MB' : '${n >> 10} KB';
+
+  static String _time(Duration d) => d.inMinutes >= 1 ? '${d.inMinutes} min' : '${d.inSeconds} s';
 }
 
 const _redirects = {301, 302, 303, 307, 308};
@@ -109,7 +144,7 @@ Future<(Uri, TransportResponse)> sendFollowing(Transport t, String method, Uri u
 }
 
 class TransportException implements Exception {
-  /// `timeout` or `network` from a transport; [TransportResponse.readAll] and [sendFollowing]
+  /// `timeout` or `network` from a transport; [TransportResponse.arriving] and [sendFollowing]
   /// add their own.
   final String code;
   final String message;
@@ -145,7 +180,7 @@ class DartTransport implements Transport {
     try {
       final req = await Awake.within(_client.openUrl(method, uri), timeout);
       req.followRedirects = false;
-      headers.forEach(req.headers.set);
+      withClientHints(uri, headers).forEach(req.headers.set);
       if (body != null) {
         req.contentLength = body.length;
         req.add(body);

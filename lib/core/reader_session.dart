@@ -176,25 +176,6 @@ class ReaderSession {
   /// taken as A4.
   double extent(int i, StripLayout l) => (l.viewWidth * (l.maxWidth / 100) * (heights[i] ?? 1.414) + l.gap) * l.zoom;
 
-  /// Continuous mode: where page [p] starts on the strip.
-  double offsetOf(int p, StripLayout l) {
-    var o = 0.0;
-    for (var i = 0; i < p; i++) {
-      o += extent(i, l);
-    }
-    return o;
-  }
-
-  /// Continuous mode: the page at [at] on the strip.
-  int pageAt(double at, StripLayout l) {
-    var o = 0.0;
-    for (var i = 0; i < count; i++) {
-      o += extent(i, l);
-      if (o > at) return i;
-    }
-    return count - 1;
-  }
-
   /// The [n] pages after this one, to load before they show.
   Iterable<int> ahead(int n) sync* {
     for (var i = page + 1; i <= page + n && i < count; i++) {

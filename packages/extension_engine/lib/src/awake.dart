@@ -41,48 +41,6 @@ abstract final class Awake {
     return c.future;
   }
 
-  /// [source], failing with a [TimeoutException] (and cancelled) when [window] of awake time
-  /// passes without an event. Paused time doesn't count.
-  static Stream<T> stalls<T>(Stream<T> source, Duration window) {
-    late final StreamController<T> out;
-    StreamSubscription<T>? sub;
-    AwakeTimer? t;
-    void arm() {
-      t?.cancel();
-      t = timer(window, () {
-        out.addError(TimeoutException('Nothing arrived', window));
-        unawaited(sub?.cancel());
-        unawaited(out.close());
-      });
-    }
-
-    out = StreamController<T>(
-      onListen: () {
-        arm();
-        sub = source.listen((v) {
-          arm();
-          out.add(v);
-        }, onError: out.addError, onDone: () {
-          t?.cancel();
-          unawaited(out.close());
-        });
-      },
-      onPause: () {
-        t?.cancel();
-        sub?.pause();
-      },
-      onResume: () {
-        arm();
-        sub?.resume();
-      },
-      onCancel: () {
-        t?.cancel();
-        return sub?.cancel();
-      },
-    );
-    return out.stream;
-  }
-
   static void _check() {
     _now += tick;
     for (final t in [..._due]) {
