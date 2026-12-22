@@ -259,12 +259,21 @@ void main() {
 
   group('the day cache', () {
     late Directory dir;
+    final caches = <DayCache>[];
     setUp(() async => dir = await Directory.systemTemp.createTemp('hon_catalogue'));
-    tearDown(() => dir.delete(recursive: true));
+    tearDown(() async {
+      // Answers go to disk in the background: the folder goes once they're written.
+      for (final c in caches) {
+        await c.settled();
+      }
+      caches.clear();
+      await dir.delete(recursive: true);
+    });
 
     test('answers again from disk for a day, then asks the site', () async {
       var now = DateTime.now();
       final cache = DayCache(dir, now: () => now);
+      caches.add(cache);
       final fetch = FakeFetch((uri, body) => mbSearch(titles(3), 1, 50));
       MangaBaka baka() => MangaBaka(fetch.call, cache: cache, api: api, away: false);
       await baka().page(const CatalogueQuery(), 1);
@@ -277,6 +286,7 @@ void main() {
 
     test('a damaged file is asked for again', () async {
       final cache = DayCache(dir);
+      caches.add(cache);
       final fetch = FakeFetch((uri, body) => mbSearch(titles(3), 1, 50));
       final baka = MangaBaka(fetch.call, cache: cache, api: api, away: false);
       final uri = const CatalogueQuery().searchUri(api, 1, MangaBaka.pageSize);

@@ -505,7 +505,19 @@ class DayCache {
     }
   }
 
-  Future<void> put(String key, Uint8List bytes) async {
+  /// Writes still going.
+  final _pending = <Future<void>>{};
+
+  /// Once every answer on its way to disk is written, or failed to be.
+  Future<void> settled() => Future.wait([..._pending]);
+
+  Future<void> put(String key, Uint8List bytes) {
+    final f = _put(key, bytes);
+    _pending.add(f);
+    return f.whenComplete(() => _pending.remove(f));
+  }
+
+  Future<void> _put(String key, Uint8List bytes) async {
     if (dir == null) return;
     final entry = (_now(), bytes);
     _writing[key] = entry;
