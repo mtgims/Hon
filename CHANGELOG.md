@@ -70,6 +70,7 @@ and the files it exports and imports (settings, rules, backups).
 - Android: a web page a source opens out of sight (KuManga reads each chapter through one, browser checks run in one) is kept for a minute once it's done and used again, instead of a new one being made each time, which held up the screen for up to a tenth of a second.
 
 ### Fixed
+- Closing a chapter while a page was still loading and opening it again no longer shows “Page 1: Instance of 'NotWanted'” in place of the page, and Retry on a page that failed asks the site again instead of showing the same error.
 
 - Covers no longer go blank after reading: a long strip in the reader used to push every cover out of memory, so going back loaded them all again. Opening a title from a list shows the list's cover at once while the bigger one loads.
 - In continuous scroll, a chapter scrolled to its end is at its last page even when its last images are short (a credits banner): it counts as read. Before, the page across the middle of the screen counted, which a short last page never reaches, so the chapter stayed unread until the page slider was dragged to the end.

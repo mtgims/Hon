@@ -10,7 +10,7 @@ import '../core/app.dart';
 import '../core/change.dart';
 import '../core/images.dart';
 import '../core/library.dart';
-import '../core/work.dart' show Retry, Stop, Stopped;
+import '../core/work.dart' show Retry, SharedStop, Stop, Stopped;
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
@@ -179,7 +179,27 @@ class AppImage extends ImageProvider<AppImage> {
   Future<AppImage> obtainKey(ImageConfiguration c) => SynchronousFuture(this);
 
   @override
+  void resolveStreamForKey(ImageConfiguration configuration, ImageStream stream, AppImage key, ImageErrorListener handleError) {
+    joinLoad(key);
+    super.resolveStreamForKey(configuration, stream, key, handleError);
+  }
+
+  @override
   ImageStreamCompleter loadImage(AppImage key, ImageDecoderCallback decode) => loadAs(this, decode);
+
+  /// Pages on their way, by the image cache's key.
+  static final _loads = <Object, SharedStop>{};
+
+  /// Before the image cache is asked for [cacheKey]: it hands out a load already on its way, so
+  /// this one's [stop] joins it. One everybody left, which ends only when the site answers, is
+  /// taken out, for the page to be asked for anew.
+  void joinLoad(Object cacheKey) {
+    final going = _loads[cacheKey];
+    if (going == null) return;
+    if (!going.stop.stopped) return going.join(stop);
+    _loads.remove(cacheKey);
+    PaintingBinding.instance.imageCache.evict(cacheKey);
+  }
 
   /// Loads it for the image cache's [cacheKey], which a failure takes out so it's asked for
   /// again next time ([BoxImage] keeps it under a key of its own).
@@ -216,11 +236,15 @@ class AppImage extends ImageProvider<AppImage> {
   }
 
   Future<ui.Codec> _load(Object cacheKey, ImageDecoderCallback decode) async {
+    final going = _loads[cacheKey] = SharedStop()..join(stop);
     try {
-      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, stop: stop, check: check, source: source)));
+      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, stop: going.stop, check: check, source: source)));
     } catch (_) {
-      _forget(cacheKey);
+      // Only while it's still this load the cache has there.
+      if (_loads[cacheKey] == going) _forget(cacheKey);
       rethrow;
+    } finally {
+      if (_loads[cacheKey] == going) _loads.remove(cacheKey);
     }
   }
 
@@ -341,6 +365,12 @@ class BoxImage extends ImageProvider<BoxImageKey> {
       return SynchronousFuture(BoxImageKey(k, width, height, fit, page: page));
     }
     return inner.then((k) => BoxImageKey(k, width, height, fit, page: page));
+  }
+
+  @override
+  void resolveStreamForKey(ImageConfiguration configuration, ImageStream stream, BoxImageKey key, ImageErrorListener handleError) {
+    if (image case final AppImage a) a.joinLoad(key);
+    super.resolveStreamForKey(configuration, stream, key, handleError);
   }
 
   /// The sizes each picture was last asked for at, newest last, to find one already decoded.

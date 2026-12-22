@@ -112,6 +112,28 @@ class Stop {
   }
 }
 
+/// The stop of work several callers share: it stops once every one of them has. One without a
+/// stop of its own keeps it going.
+class SharedStop {
+  final stop = Stop();
+  final _callers = <Stop>[];
+  var _kept = false;
+
+  void join(Stop? caller) {
+    if (caller == null) {
+      _kept = true;
+      return;
+    }
+    if (_callers.contains(caller)) return;
+    _callers.add(caller);
+    caller.onStop(_left);
+  }
+
+  void _left() {
+    if (!_kept && _callers.every((c) => c.stopped)) stop.stop();
+  }
+}
+
 /// How often to try again and how long to wait in between. Use it at one layer per request,
 /// so tries don't multiply.
 class Retry {
