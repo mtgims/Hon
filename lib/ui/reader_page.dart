@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/l10n.dart';
@@ -84,9 +85,43 @@ class ChapterGap extends StatelessWidget {
   }
 }
 
+/// The pages on screen when the reader closed, kept decoded so the chapter opens on them again at
+/// once: the image cache has room for about one long strip, and drops the page being read before
+/// the ones loaded ahead. Let go when another reader shows or Hon goes to the background.
+abstract final class LastShown {
+  static final _held = <(ImageStream, ImageStreamListener)>[];
+  static AppLifecycleListener? _hidden;
+
+  static void keep(Iterable<ImageProvider> pages) {
+    drop();
+    for (final page in pages) {
+      final key = page.obtainKey(ImageConfiguration.empty);
+      if (key is! SynchronousFuture<Object>) continue;
+      late ImageCacheStatus there;
+      key.then((k) => there = PaintingBinding.instance.imageCache.statusForKey(k));
+      if (there.pending || there.untracked) continue;
+      final listener = ImageStreamListener((info, _) => info.dispose(), onError: (_, _) {});
+      _held.add((page.resolve(ImageConfiguration.empty)..addListener(listener), listener));
+    }
+    if (_held.isNotEmpty) _hidden = AppLifecycleListener(onHide: drop);
+  }
+
+  static void drop() {
+    for (final (stream, listener) in _held) {
+      stream.removeListener(listener);
+    }
+    _held.clear();
+    _hidden?.dispose();
+    _hidden = null;
+  }
+}
+
 class ReaderPageImage extends StatefulWidget {
   final ImageProvider provider;
   final BoxFit fit;
+
+  /// The box has the page's own shape; until then the picture isn't drawn in it.
+  final bool ready;
   final double? width, height;
   final String label;
   final Source? source;
@@ -100,6 +135,7 @@ class ReaderPageImage extends StatefulWidget {
       {super.key,
       required this.provider,
       required this.fit,
+      required this.ready,
       this.width,
       this.height,
       required this.label,
@@ -145,7 +181,7 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
         filterQuality: FilterQuality.medium,
         // Switching to the sharp copy when zooming starts over at no frame, while the old
         // picture stays: only the first load shows the spinner.
-        frameBuilder: (_, child, frame, sync) => (_drawn |= frame != null || sync)
+        frameBuilder: (_, child, frame, sync) => (_drawn |= frame != null || sync) && widget.ready
             ? child
             : Center(
                 child: Padding(

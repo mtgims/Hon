@@ -55,7 +55,7 @@ void main() {
     expect(imageCache.liveImageCount, greaterThanOrEqualTo(4), reason: 'the page shown and the 3 after it');
     await t.pumpWidget(const SizedBox());
     await load(t);
-    expect(imageCache.liveImageCount, 0, reason: 'let go when the reader closes');
+    expect(imageCache.liveImageCount, 1, reason: 'let go when the reader closes, but for the page it closed on');
   });
 
   testWidgets('a page bigger than the screen decodes to it; zoomed in or at Original size, in full', (t) async {

@@ -26,6 +26,15 @@ mixin _PagerView on _ReaderBase {
     pager = null;
   }
 
+  /// The pages on screen.
+  Iterable<(ReadChapter, int)> pagerShown() sync* {
+    if (reading.slots[reading.at] case PageSlot(:final chapter, :final pages)) {
+      for (final i in pages) {
+        yield (chapter, i);
+      }
+    }
+  }
+
   /// To the slot being read.
   void pagerToReading() {
     final p = pager;

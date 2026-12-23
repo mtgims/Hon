@@ -73,6 +73,9 @@ and the files it exports and imports (settings, rules, backups).
 - Android: a web page a source opens out of sight (KuManga reads each chapter through one, browser checks run in one) is kept for a minute once it's done and used again, instead of a new one being made each time, which held up the screen for up to a tenth of a second.
 
 ### Fixed
+- Opening a chapter again no longer shows its long pages squeezed flat, or another part of the chapter, while the reader slides in: it opens on the right place at the right size, in continuous scroll and with pages fitted to the width.
+- Leaving a chapter with long pages and going straight back in shows the page at once instead of a black screen while it slides in.
+- A chapter whose last pages show together (two pages side by side, or thin strips joined to a page) counts as read once you reach them.
 - Double-tapping a continuous strip you had zoomed out goes back to normal size instead of zooming far in, and zooming in a later chapter keeps your place.
 - Settings pages open at their top instead of as far down as the last page was left.
 - Extensions taken out of their repo are no longer left behind: Uninstall all on the repo's page takes them too, under “No longer in this repo”; Extensions says which they are, and its More menu uninstalls just those.

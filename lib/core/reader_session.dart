@@ -98,6 +98,12 @@ class ReaderSession {
 
   Set<int> strips = {};
 
+  /// Takes the [sizes] filled in before the chapter shows.
+  void sizesKnown() {
+    sizes.forEach((i, s) => heights[i] = s.height / s.width);
+    strips = stripsOf(sizes, count);
+  }
+
   /// Notes a page's size in the file. False when it was known already.
   bool measured(int i, Size size) {
     if (sizes[i] == size) return false;

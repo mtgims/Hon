@@ -196,6 +196,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       within: widget.within,
       find: widget.chapters,
       record: app.history.record,
+      sizeOf: (c, i) => fileSizes[image(c, i)],
       runOn: () => app.settings.b('reader.runOn'))
     ..onPrepended = _prepended
     ..onReplaced = _replaced
@@ -253,9 +254,8 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     final fit = app.settings.s('reader.fit');
     const any = 1 << 20;
     if (full || viewW == 0 || (!webtoon && fit == 'none')) return BoxImage(image(c, i), width: any, height: any, fit: BoxFit.contain, page: true);
-    final dpr = MediaQuery.devicePixelRatioOf(context);
     // In steps, so resizing a window doesn't decode again for every pixel.
-    int px(double v) => (v * dpr / 128).ceil() * 128;
+    int px(double v) => (v * _dpr / 128).ceil() * 128;
     final w = webtoon ? viewW * app.settings.d('reader.maxWidth') / 100 : viewW;
     return BoxImage(image(c, i),
         width: !webtoon && fit == 'height' ? any : px(w), height: webtoon || fit == 'width' ? any : px(viewH), fit: BoxFit.contain, page: true);
@@ -278,6 +278,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     // After the first frame: pages below (a series' chapter list) rebuild on change.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      LastShown.drop();
       reading.recordNow();
       if (_shapeWanted) _measureShape();
       _measureAhead();
@@ -289,10 +290,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   static int _live = 0;
   ModalRoute<Object?>? _route;
   bool _leaving = false;
+  double _dpr = 1;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _dpr = MediaQuery.devicePixelRatioOf(context);
     final r = ModalRoute.of(context);
     if (r == _route) return;
     _route?.animation?.removeStatusListener(_routeMoved);
@@ -355,6 +358,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   @override
+  void deactivate() {
+    LastShown.keep([for (final (c, i) in webtoon ? stripShown() : pagerShown()) _decoded(c, i)]);
+    super.deactivate();
+  }
+
+  @override
   void dispose() {
     reading.dispose();
     HardwareKeyboard.instance.removeHandler(_watchCtrl);
@@ -404,16 +413,20 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   final _ahead = <ImageProvider, (ImageStream, ImageStreamListener)>{};
 
   void _preload() {
-    final want = {for (final (c, i) in reading.ahead(app.settings.i('reader.preload'))) _decoded(c, i)};
+    final want = {for (final (c, i) in reading.ahead(app.settings.i('reader.preload'))) _decoded(c, i): (c, i)};
     _ahead.removeWhere((provider, held) {
-      if (want.contains(provider)) return false;
+      if (want.containsKey(provider)) return false;
       held.$1.removeListener(held.$2);
       return true;
     });
     final config = createLocalImageConfiguration(context);
-    for (final provider in want) {
+    for (final MapEntry(key: provider, value: (c, i)) in want.entries) {
       if (_ahead.containsKey(provider)) continue;
-      final stream = provider.resolve(config), held = ImageStreamListener((info, _) => info.dispose(), onError: (_, _) {});
+      final stream = provider.resolve(config), held = ImageStreamListener((info, _) {
+        final size = _fileSize(c, i, info);
+        info.dispose();
+        _measured(c, i, size);
+      }, onError: (_, _) {});
       stream.addListener(held);
       _ahead[provider] = (stream, held);
     }
@@ -676,6 +689,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       key: ValueKey('$key-${retryTick[key] ?? 0}'),
       provider: _decoded(c, i, full: full),
       fit: fit,
+      ready: !webtoon && app.settings.s('reader.fit') == 'contain' || c.session.heights.containsKey(i),
       label: '${i + 1}',
       source: app.sources[c.gallery.source],
       onSize: (info) => _measured(c, i, _fileSize(c, i, info)),

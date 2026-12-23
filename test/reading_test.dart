@@ -94,6 +94,15 @@ void main() {
     expect((r.chapter, r.page), (second, 1));
   });
 
+  test("a spread with the chapter's last page on it is recorded as its end, and its number stays the first's", () async {
+    final s = _Series(1, pages: 5), r = s.open(1, start: 0);
+    r.arrange(paged: true, two: true, coverAlone: true);
+    r.show(r.slotOf(r.chapter, 1));
+    r.show(r.slotOf(r.chapter, 3));
+    expect(s.recorded, [(1, 1), (1, 4)]);
+    expect(r.page, 3);
+  });
+
   test('a gap counts as the end of the chapter before it', () async {
     final s = _Series(2, pages: 4), r = s.open(1);
     r.arrange(paged: true);

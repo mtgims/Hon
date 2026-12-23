@@ -1,8 +1,18 @@
 part of 'reader_screen.dart';
 
+/// Starts at the place being read. Android's page transition shows a picture of the reader's
+/// first frame until it ends, so moving there a frame later would show as a jump.
+class _StripScroll extends ScrollController {
+  _StripScroll(this.place) : super(keepScrollOffset: false);
+  final double Function() place;
+
+  @override
+  double get initialScrollOffset => place();
+}
+
 /// Continuous mode: the chapters as one strip that scrolls, zoomed with two fingers.
 mixin _StripView on _ReaderBase {
-  final scroll = ScrollController();
+  late final scroll = _StripScroll(() => _toRead.clamp(0, _stripEnd));
 
   /// The strip's zoom and how far it is moved sideways when zoomed in.
   double wz = 1, wx = 0;
@@ -49,13 +59,25 @@ mixin _StripView on _ReaderBase {
     _rest = Timer(const Duration(milliseconds: 300), reading.recordWithin);
   }
 
+  /// How far the strip scrolls. The list's own end is a guess from the pages it has built.
+  double get _stripEnd => math.max(0, reading.offsetOf(reading.slots.length, _strip, _gapHeight) - viewH);
+
   double get _toRead => reading.offsetToRead(viewH, _strip, _gapHeight);
+
+  /// The pages on screen.
+  Iterable<(ReadChapter, int)> stripShown() sync* {
+    if (!scroll.hasClients) return;
+    final last = reading.slotAt(scroll.offset + viewH - 1, _strip, _gapHeight);
+    for (var i = reading.slotAt(scroll.offset, _strip, _gapHeight); i <= last; i++) {
+      if (reading.slots[i] case PageSlot(:final chapter, :final pages)) yield (chapter, pages.first);
+    }
+  }
 
   /// To what's being read.
   void stripToReading() {
     if (scroll.hasClients) {
       _placing = true;
-      scroll.jumpTo(_toRead.clamp(0, scroll.position.maxScrollExtent));
+      scroll.jumpTo(_toRead.clamp(0, _stripEnd));
       _held = reading.within != null;
     }
     _placing = false;
@@ -122,8 +144,7 @@ mixin _StripView on _ReaderBase {
       });
       _zoomedTo(z > 1.01, moving: _glide.moving);
       final top = reading.offsetOf(slot, _strip, _gapHeight) + down * stripExtent(slot) - focal.dy - move.dy;
-      final end = reading.offsetOf(reading.slots.length, _strip, _gapHeight) - viewH;
-      scroll.position.correctPixels(top.clamp(0.0, math.max(0.0, end)));
+      scroll.position.correctPixels(top.clamp(0.0, _stripEnd));
     }
 
     chapter.session.zoomedTo(z);

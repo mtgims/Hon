@@ -74,9 +74,9 @@ final class GapSlot extends Slot {
 /// gap between each two; where the reader is in it; and the chapters before and after, found and
 /// loaded as the reader nears them. Without [find] it holds one chapter and no gaps.
 class Reading extends ChangeNotifier {
-  Reading(ChapterPages first, {int start = 0, this._within, String label = '', this.find, required this.record, bool Function()? runOn})
+  Reading(ChapterPages first, {int start = 0, this._within, String label = '', this.find, required this.record, this.sizeOf, bool Function()? runOn})
       : _runOn = runOn ?? _always {
-    final c = ReadChapter(first, label: label, start: start);
+    final c = _sized(ReadChapter(first, label: label, start: start));
     chapters.add(c);
     _chapter = c;
     if (find == null) {
@@ -92,6 +92,20 @@ class Reading extends ChangeNotifier {
 
   final FindNeighbour? find;
   final RecordPage record;
+
+  /// A page's size in the file, when it was seen before: a chapter opened again has its pages'
+  /// heights from the start.
+  final Size? Function(ReadChapter chapter, int page)? sizeOf;
+
+  ReadChapter _sized(ReadChapter c) {
+    if (sizeOf case final of?) {
+      for (var i = 0; i < c.count; i++) {
+        if (of(c, i) case final size?) c.session.sizes[i] = size;
+      }
+      c.session.sizesKnown();
+    }
+    return c;
+  }
 
   /// Whether reading runs on into the next chapter, or stops at the gap before it.
   final bool Function() _runOn;
@@ -214,7 +228,7 @@ class Reading extends ChangeNotifier {
     // Read on past a chapter: the ones passed were read to their end.
     for (var k = from; k < to; k++) {
       final passed = chapters[k];
-      if (passed.count > 0 && !(k == from && page == passed.count - 1)) record(passed.gallery, passed.count - 1, quiet: true);
+      if (passed.count > 0 && !(k == from && _readTo == passed.count - 1)) record(passed.gallery, passed.count - 1, quiet: true);
     }
     _chapter = c;
     _gap = gap;
@@ -225,6 +239,12 @@ class Reading extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The page to record: a spread with the chapter's last page on it is the chapter's end.
+  int get _readTo {
+    final last = _chapter.count - 1;
+    return _paged && last > page && _chapter.session.spreadOf(page) == _chapter.session.spreadOf(last) ? last : page;
+  }
+
   /// Records where the reader is, heard at once.
   void recordNow() => _record();
 
@@ -233,7 +253,7 @@ class Reading extends ChangeNotifier {
 
   void _record({bool quiet = false}) {
     _unrecorded = false;
-    record(_chapter.gallery, page, within: _within, quiet: quiet);
+    record(_chapter.gallery, _readTo, within: _within, quiet: quiet);
   }
 
   /// Loads the chapter next to the reader's position when it is near enough to read on into it.
@@ -275,7 +295,7 @@ class Reading extends ChangeNotifier {
     try {
       final got = await link.load();
       if (_gone || !identical(e.link, link)) return null;
-      return ReadChapter(got, label: link.label);
+      return _sized(ReadChapter(got, label: link.label));
     } on Exception catch (err) {
       if (_gone || !identical(e.link, link)) return null;
       e
