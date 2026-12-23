@@ -135,7 +135,7 @@ void main() {
       return false;
     }(), completion(isTrue), reason: 'the rest is let go of');
     final r = await Net().getStart(Uri.parse('http://127.0.0.1:${server.port}/page'), 32768);
-    expect(r.bytes.length, inInclusiveRange(32768, 1 << 20));
+    expect(r.bytes, hasLength(32768));
     expect(range, 'bytes=0-32767');
     await hungUp;
   });

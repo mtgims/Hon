@@ -115,8 +115,10 @@ void main() {
         whole.add(List.filled(1000, i));
       }
       final start = await TransportResponse(200, const {}, whole.stream).readStart(2500, stall: wait);
-      expect(start, [...List.filled(1000, 0), ...List.filled(1000, 1), ...List.filled(1000, 2)]);
+      expect(start, [...List.filled(1000, 0), ...List.filled(1000, 1), ...List.filled(500, 2)]);
       expect(stopped, isTrue);
+      final atOnce = TransportResponse(200, const {}, Stream.value(Uint8List(3000000)));
+      expect(await atOnce.readStart(2500, stall: wait), hasLength(2500), reason: 'all of it in one piece');
       expect(utf8.decode(await ok('hi').readStart(2500, stall: wait)), 'hi', reason: 'a file shorter than that is all of it');
       final never = StreamController<List<int>>();
       await expectLater(TransportResponse(200, const {}, never.stream).readStart(10, stall: const Duration(milliseconds: 50)), fails('timeout'));
