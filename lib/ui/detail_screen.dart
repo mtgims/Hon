@@ -262,7 +262,7 @@ class _DetailScreenState extends State<DetailScreen> {
               icon: const Icon(Icons.open_in_browser),
               onPressed: () => launchUrl(src!.webUrl(g), mode: LaunchMode.externalApplication)),
       ],
-      Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: Icon(moreIcon(context)), onPressed: () => showGalleryMenu(c, g, item: it))),
+      Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: Icon(moreIcon(context)), onPressed: () => showGalleryMenu(c, g, ownPage: true, item: it))),
     ];
     final notice = loading
         ? const Padding(padding: EdgeInsets.only(bottom: 8), child: ProgressBar())

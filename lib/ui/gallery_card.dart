@@ -140,8 +140,9 @@ Future<String?> pickFavoriteFolder(BuildContext context, Source s) async {
   return picked;
 }
 
+/// [ownPage]: opened from the title's own page, which has no page of details to go to.
 Future<void> showGalleryMenu(BuildContext context, Gallery g,
-    {Offset? at, LibraryItem? item, Selection? selection, List<MenuAct> extra = const []}) {
+    {bool ownPage = false, Offset? at, LibraryItem? item, Selection? selection, List<MenuAct> extra = const []}) {
   final src = app.sources[g.source];
   final it = item ?? app.library.byKey[g.key];
   final rule = app.settings.verdict(g, 'browse').rule;
@@ -149,7 +150,7 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
   return showActions(context, at: at, top: touch ? _SheetHead(g, it) : null, [
     MenuAct.header(displayTitle(g)),
     MenuAct(tr('Read'), !canRead(g, it) ? null : () => openReader(context, g, item: it), icon: Icons.menu_book, quick: true),
-    MenuAct(tr('Details'), () => openDetail(context, g, item: it), icon: Icons.info_outline, quick: true),
+    if (!ownPage) MenuAct(tr('Details'), () => openDetail(context, g, item: it), icon: Icons.info_outline, quick: true),
     if (src != null && (it == null || g.isSeries))
       MenuAct(g.isSeries ? (it == null ? tr('Download all chapters') : tr('Download new chapters')) : tr('Download'), () => queueDownloads(context, [g]),
           icon: Icons.download, quick: true, short: g.isSeries ? (it == null ? tr('Download all') : tr('Download new')) : null),
