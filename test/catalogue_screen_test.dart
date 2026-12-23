@@ -160,15 +160,40 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets("a long title shows whole over the cover, which grows to hold it", (t) async {
+  testWidgets('a long title is cut to the title lines, a tap shows it all and another cuts it again', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     const long = 'The Executed, Time-Rewound Sixth Prince Abandons His Homeland and Swears Revenge with the Guillotine Princess of a Neighboring Empire';
     final title = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, long)))!;
     await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
     await t.pump();
+    Finder cut(int lines) => find.byWidgetPredicate((w) => w is Text && w.data == long && w.maxLines == lines && w.overflow == TextOverflow.ellipsis);
     final whole = find.byWidgetPredicate((w) => w is SelectableText && w.data == long);
+    double figures() => t.getRect(find.textContaining('chapters', findRichText: true)).top;
+    expect(cut(3), findsOneWidget);
+    expect(whole, findsNothing);
+    final folded = figures();
+    await t.tap(cut(3));
+    await t.pump();
     expect(whole, findsOneWidget);
-    expect(t.getRect(find.textContaining('chapters', findRichText: true)).top, greaterThan(t.getRect(whole).bottom), reason: 'the figures come after it');
+    expect(figures(), greaterThan(t.getRect(whole).bottom), reason: 'the cover grows to hold it, the figures come after it');
+    expect(figures(), greaterThan(folded));
+    await t.tap(whole);
+    await t.pump(const Duration(seconds: 1));
+    expect(cut(3), findsOneWidget);
+    expect(figures(), folded);
+    await t.pumpWidget(const SizedBox());
+
+    app.settings.set('detail.titleLines', 1.0);
+    await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
+    await t.pump();
+    expect(cut(1), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+
+    final short = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(2, 'Moonlit Garden')))!;
+    app.settings.set('detail.titleLines', 3.0);
+    await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(short)));
+    await t.pump();
+    expect(find.byWidgetPredicate((w) => w is SelectableText && w.data == 'Moonlit Garden'), findsOneWidget, reason: 'one that fits can be selected right away');
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });

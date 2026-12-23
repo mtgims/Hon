@@ -146,6 +146,34 @@ class _FoldTextState extends State<FoldText> {
   }
 }
 
+/// A page's title, cut to [lines]: a tap shows all of it, another cuts it again. One that fits can
+/// be selected right away.
+class FoldTitle extends StatefulWidget {
+  const FoldTitle(this.text, {super.key, required this.lines, this.style});
+  final String text;
+  final int lines;
+  final TextStyle? style;
+
+  @override
+  State<FoldTitle> createState() => _FoldTitleState();
+}
+
+class _FoldTitleState extends State<FoldTitle> {
+  var open = false;
+
+  void _toggle() => setState(() => open = !open);
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final long = measureText(context, widget.text, widget.style, maxLines: widget.lines, maxWidth: box.maxWidth).cut;
+        if (!long || open) return SelectableText(widget.text, style: widget.style, onTap: long ? _toggle : null);
+        return GestureDetector(
+          onTap: _toggle,
+          child: Text(widget.text, style: widget.style, maxLines: widget.lines, overflow: TextOverflow.ellipsis),
+        );
+      });
+}
+
 /// A row of chips of one kind, under or beside its [label].
 class ChipGroup {
   const ChipGroup({this.label, required this.count, required this.width, required this.chip});

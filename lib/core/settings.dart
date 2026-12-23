@@ -133,6 +133,7 @@ const options = <Opt>[
       choices: {'menu': 'Show actions', 'select': 'Select several'}),
   Opt('detail.tagTap', 'Title page', 'Tapping a tag', SType.choice, 'search',
       choices: {'search': 'Searches it', 'menu': 'Shows its actions'}),
+  Opt('detail.titleLines', 'Title page', 'Title lines', SType.slider, 3.0, min: 1, max: 10, divisions: 9),
   Opt('detail.tagRows', 'Title page', 'Rows of tags shown', SType.slider, 2.0, min: 1, max: 10, divisions: 9),
   Opt('detail.aboutLength', 'Title page', 'Description length', SType.slider, 300.0, min: 100, max: 1000, divisions: 18),
   Opt('detail.tagLabels', 'Title page', 'Tag group names', SType.choice, 'above', ui: 'touch',

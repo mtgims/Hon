@@ -317,7 +317,8 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
       ],
       Semantics(
         header: true,
-        child: SelectableText(widget.title,
+        child: FoldTitle(widget.title,
+            lines: app.settings.d('detail.titleLines').round(),
             style: (onImage ? text.headlineMedium : text.headlineSmall)
                 ?.copyWith(fontWeight: FontWeight.w800, height: 1.12, letterSpacing: -.2, shadows: shadow)),
       ),
