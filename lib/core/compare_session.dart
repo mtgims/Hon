@@ -98,7 +98,7 @@ class CompareSession extends ChangeNotifier {
       _groups.update([
         [mine],
         for (final l in r.values) l,
-      ], copies.settings.versionsApart);
+      ], copies.settings.versionsApart, keep: gallery.key);
       final found = _groups.groups.where((g) => g.copies.any((c) => c.key == mine.key)).firstOrNull;
       final others = found == null || own ? found : VersionGroup([for (final c in found.copies) if (c.key != mine.key) c]);
       final gr = others == null || others.copies.isEmpty ? null : others;

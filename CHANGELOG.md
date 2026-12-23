@@ -78,6 +78,7 @@ and the files it exports and imports (settings, rules, backups).
 - Android: a web page a source opens out of sight (KuManga reads each chapter through one, browser checks run in one) is kept for a minute once it's done and used again, instead of a new one being made each time, which held up the screen for up to a tenth of a second.
 
 ### Fixed
+- Your filters always apply to Best versions, Compare sources and Better sources: a copy whose own page has a tag you hide is left out wherever the source listed it, one found under another name goes as soon as a filter hides it, and Blur and Dim work there too.
 - Best versions no longer shows a title twice in one language because a source lists it twice, or because some sites credit its authors by their pen names and others by their real ones, and a copy with a misnumbered chapter (a “6235” among 640) no longer counts as the one with the most chapters.
 - Covers in a search of all sources, in the Catalogue row above them and in a catalogue title's Similar tab follow Settings › Cover grid › Layout like everywhere else, with the title over the cover by default, instead of always having it underneath.
 - Updating many extensions no longer brings up one message after another, a minute's worth of them: what's waiting is said once, what was installed or needs your OK once at the end, and a new message replaces those still waiting to show.

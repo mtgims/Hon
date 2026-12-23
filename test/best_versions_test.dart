@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/ui/best_versions.dart';
 import 'package:hon/ui/browse.dart' show AllSourcesResults;
@@ -736,6 +737,36 @@ void main() {
     String ago(int days) => timeAgo(DateTime.now().subtract(Duration(days: days, minutes: 1)));
     expect([ago(1), ago(13), ago(14), ago(60), ago(61), ago(365), ago(729), ago(740), ago(1100)],
         ['yesterday', '13 days ago', '2 weeks ago', '8 weeks ago', '2 months ago', '12 months ago', '23 months ago', '2 years ago', '3 years ago']);
+  });
+
+  testWidgets('a copy the filters blur or dim is blurred, unnamed until a tap, or dimmed', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings
+      ..set('versions.quality', false)
+      ..set('grid.badgeLibrary', false);
+    for (final id in ['a', 'b']) {
+      app.sources[id] = SeriesSource(id, 'Site $id', [series(id, 'Solo Leveling', numbers: upTo(id == 'a' ? 20 : 10))..tags.add(Tag.parse('tag:gore'))]);
+    }
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
+    await t.pumpAndSettle();
+    final card = find.byType(BestCard);
+    Finder within(Finder f) => find.descendant(of: card, matching: f);
+    expect(within(find.text('Solo Leveling')), findsOneWidget);
+    expect(within(find.byType(ImageFiltered)), findsNothing);
+
+    app.settings.rules = [BlRule(field: BlField.tag, pattern: 'gore', action: BlAction.dim)];
+    await t.pumpAndSettle();
+    expect(t.widget<Opacity>(within(find.byType(Opacity)).first).opacity, .3);
+
+    app.settings.rules = [BlRule(field: BlField.tag, pattern: 'gore', action: BlAction.blur)];
+    await t.pumpAndSettle();
+    expect(within(find.byType(ImageFiltered)), findsOneWidget);
+    expect(within(find.text('Solo Leveling')), findsNothing);
+    await t.tap(within(find.text('Blurred by your filters')));
+    await t.pumpAndSettle();
+    expect(within(find.text('Solo Leveling')), findsOneWidget);
+    expect(within(find.byType(ImageFiltered)), findsNothing);
+    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('an opened title shows the next best five, then all; the order is picked on the spot', (t) async {

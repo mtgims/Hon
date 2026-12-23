@@ -159,7 +159,7 @@ class SearchSession extends ChangeNotifier with Store {
   static const statusPart = #status;
 
   /// Everything [_hidden] reads.
-  static const _filterParts = ['bl.', 'rules', 'disabledLists', 'grid.hideSaved'];
+  static const _filterParts = [...Settings.filterParts, 'grid.hideSaved'];
 
   /// Everything Best versions reads besides the answers.
   static const _bestParts = ['versions.', Settings.chapterPart, 'browse.languages'];
@@ -340,7 +340,7 @@ class SearchSession extends ChangeNotifier with Store {
   /// (search results seldom do: "So I'm a Spider, So What" is "Kumo Desu ga, Nani ka?" only
   /// there), asked for once; then the rest, and what it was found to have by other names.
   List<(Gallery, CopyFacts)> _copiesOf(String id, List<Gallery> shown) {
-    final loader = _loader!, c = copies!;
+    final loader = _loader!;
     final depth = settings.d('versions.depth').round();
     final l = <(Gallery, CopyFacts)>[];
     for (final (i, g) in shown.indexed) {
@@ -355,11 +355,11 @@ class SearchSession extends ChangeNotifier with Store {
         }));
       }
       final d = loader.fetched[g.key] ?? g;
-      if (c.shown(d)) l.add((d, _groups!.factsOf(d)));
+      if (!_hidden(d)) l.add((d, _groups!.factsOf(d)));
     }
     final have = {for (final (g, _) in l) g.key};
     for (final g in _other!.found[id] ?? const <Gallery>[]) {
-      if (have.add(g.key)) l.add((g, _groups!.factsOf(g)));
+      if (!_hidden(g) && have.add(g.key)) l.add((g, _groups!.factsOf(g)));
     }
     return l;
   }

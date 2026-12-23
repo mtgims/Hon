@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -9,6 +7,7 @@ import '../core/catalogue.dart';
 import '../core/catalogue_session.dart';
 import '../core/l10n.dart';
 import 'catalogue_title_screen.dart';
+import 'gallery_card.dart' show blurredCover;
 import 'kit/kit.dart';
 import 'navigation.dart';
 import 'tokens.dart';
@@ -316,10 +315,7 @@ class CatalogueTile extends StatelessWidget {
               filterQuality: FilterQuality.medium,
               errorBuilder: (_, _, _) => Center(child: Icon(Icons.image_outlined, color: p.s.outline))),
     );
-    if (blurred) {
-      final b = s.d('bl.blur');
-      cover = ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover));
-    }
+    if (blurred) cover = blurredCover(cover);
     final name = blurred ? tr('Blurred by your filters') : catalogueName(title);
     final lines = s.i('grid.titleLines');
     Widget body = Stack(fit: StackFit.expand, children: [

@@ -286,13 +286,25 @@ class CopyLoader extends ChangeNotifier {
 /// facts worked out once, the copies grouped on another isolate only when they or the titles kept
 /// apart changed, and a group's series and sample pages loaded when asked for.
 class CopyGroups {
-  CopyGroups(this.loader, {required void Function() changed, bool away = true}) : _grouping = VersionGrouping(away: away, changed: changed);
+  CopyGroups(this.loader, {required void Function() changed, bool away = true}) : _grouping = VersionGrouping(away: away, changed: changed) {
+    final settings = loader.copies.settings;
+    _filters = Listenable.merge([for (final k in Settings.filterParts) settings.part(k)])
+      ..addListener(_refilter = () {
+        _shown.clear();
+        changed();
+      });
+  }
 
   final CopyLoader loader;
   final VersionGrouping _grouping;
   final _facts = HashMap<Gallery, CopyFacts>.identity();
   List<List<Gallery>>? _sent;
   Set<String> _apart = const {};
+  late final Listenable _filters;
+  late final void Function() _refilter;
+
+  /// Whether the user's filters leave each copy, until they change.
+  final _shown = HashMap<Gallery, bool>.identity();
 
   CopyFacts factsOf(Gallery g) => _facts[g] ??= CopyFacts(g);
 
@@ -304,10 +316,15 @@ class CopyGroups {
 
   /// [results], each source's copies in order, as their series pages once those are in (a group's
   /// come in when it's loaded, and may say it's one title with another), grouped again unless
-  /// they (the same objects) and [apart] are what was grouped last.
-  void update(List<List<Gallery>> results, Set<String> apart) {
+  /// they (the same objects) and [apart] are what was grouped last. A copy the user's filters
+  /// hide, by its series page too, is left out, except [keep].
+  void update(List<List<Gallery>> results, Set<String> apart, {String? keep}) {
     final bySource = [
-      for (final l in results) [for (final g in l) loader.fetched[g.key] ?? g],
+      for (final l in results)
+        [
+          for (final g in l)
+            if (loader.fetched[g.key] ?? g case final d when d.key == keep || (_shown[d] ??= loader.copies.shown(d))) d,
+        ],
     ];
     if (_same(bySource, _sent) && setEquals(apart, _apart)) return;
     _sent = bySource;
@@ -330,7 +347,10 @@ class CopyGroups {
     return true;
   }
 
-  void dispose() => _grouping.dispose();
+  void dispose() {
+    _filters.removeListener(_refilter);
+    _grouping.dispose();
+  }
 }
 
 /// A title looked for under its names on the sources that don't have it yet, as their answers

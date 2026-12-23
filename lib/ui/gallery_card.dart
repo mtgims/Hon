@@ -11,6 +11,7 @@ import '../core/blacklist.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
+import '../core/settings.dart' show Settings;
 import '../sources/source.dart';
 import 'blacklist_screen.dart';
 import 'chapters.dart';
@@ -214,10 +215,7 @@ class _SheetHead extends StatelessWidget {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final blurred = app.settings.verdict(g, 'browse').action == BlAction.blur;
     Widget cover = GalleryCover(g, item: item, width: 64);
-    if (blurred) {
-      final b = app.settings.d('bl.blur');
-      cover = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover);
-    }
+    if (blurred) cover = blurredCover(cover);
     return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
       ClipRRect(borderRadius: BorderRadius.circular(Radii.sm), child: SizedBox(width: 56, height: 78, child: cover)),
       const SizedBox(width: 14),
@@ -235,6 +233,41 @@ class _SheetHead extends StatelessWidget {
       ),
     ]);
   }
+}
+
+/// [cover] as a "Blur" filter shows it.
+Widget blurredCover(Widget cover) {
+  final b = app.settings.d('bl.blur');
+  return ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover));
+}
+
+/// A row for [gallery] as the user's filters show it: [builder] gets its cover and name, blurred
+/// and unnamed until a tap when they blur it, and what a tap does; the whole row dimmed when they
+/// dim it.
+class FilteredRow extends StatefulWidget {
+  final Gallery gallery;
+  final Widget cover;
+  final VoidCallback onTap;
+  final Widget Function(BuildContext context, Widget cover, String name, VoidCallback onTap) builder;
+  const FilteredRow(this.gallery, {super.key, required this.cover, required this.onTap, required this.builder});
+  @override
+  State<FilteredRow> createState() => _FilteredRowState();
+}
+
+class _FilteredRowState extends State<FilteredRow> {
+  var _revealed = false;
+
+  @override
+  Widget build(BuildContext context) => Watch(
+        on: [for (final k in const [...Settings.filterParts, 'grid.']) app.settings.part(k)],
+        builder: (context, _) {
+          final g = widget.gallery, action = _revealed ? null : app.settings.verdict(g, 'browse').action;
+          final row = action == BlAction.blur
+              ? widget.builder(context, blurredCover(widget.cover), tr('Blurred by your filters'), () => setState(() => _revealed = true))
+              : widget.builder(context, widget.cover, displayTitle(g), widget.onTap);
+          return action == BlAction.dim ? Opacity(opacity: app.settings.d('bl.dim'), child: row) : row;
+        },
+      );
 }
 
 /// From disk when the gallery is saved.
@@ -397,10 +430,7 @@ class _GalleryCardState extends State<GalleryCard> {
     final blurred = v == BlAction.blur;
 
     Widget cover = _cover(context);
-    if (blurred) {
-      final b = s.d('bl.blur');
-      cover = ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover));
-    }
+    if (blurred) cover = blurredCover(cover);
     final unread = s.b('grid.badgeUnread') && g.isSeries && (widget.unread ?? 0) > 0;
     final done = g.isSeries && widget.unread == 0 && !s.b('grid.badgeDone');
     final badges = <Widget>[

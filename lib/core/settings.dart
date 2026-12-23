@@ -471,6 +471,9 @@ class Settings extends ChangeNotifier with Store {
 
   List<String> get lists => {'Default', for (final r in rules) r.list}.toList();
 
+  /// Everything [verdict] reads.
+  static const filterParts = ['bl.', 'rules', 'disabledLists'];
+
   Verdict verdict(dynamic g, String where) {
     if (where == 'none' || !b('bl.enabled') || !b('bl.$where')) return const Verdict();
     final v = judge(g, rules, disabledLists);

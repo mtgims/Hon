@@ -532,6 +532,84 @@ void main() {
     s.dispose();
   });
 
+  group('a filter on what only a series page says', () {
+    Gallery tagged(String source, String id, String title, {String tag = '', String alt = ''}) => Gallery(
+        source: source, id: id, title: title, titleAlt: alt, kind: 'series', tags: [if (tag.isNotEmpty) Tag.parse('tag:$tag')],
+        chapters: [for (final n in upTo(20)) Chapter(id: '$n', title: '', number: n)]);
+    final rule = BlRule(field: BlField.tag, pattern: 'gore');
+
+    List<HeldPages> sites() {
+      app.settings
+        ..set('versions.quality', false)
+        ..set('versions.depth', 1.0);
+      final all = [
+        // B's copy comes second in its results, so its page is opened only once it's in the row.
+        HeldPages('a', 'a', [tagged('a', '1', 'Solo Leveling')], answered: true, paged: true),
+        HeldPages('b', 'b', [tagged('b', '1', 'Another Title'), tagged('b', '2', 'Solo Leveling', tag: 'gore')], answered: true, paged: true),
+        HeldPages('c', 'c', [tagged('c', '1', 'Solo Leveling')], answered: true, paged: true),
+      ];
+      app.sources
+        ..clear()
+        ..addAll({for (final s in all) s.id: s});
+      return all;
+    }
+
+    test('hides a copy further down a source\'s results from Best versions, and shows it again without the filter', () async {
+      final all = sites();
+      app.settings.rules = [rule];
+      final s = best(all, 'Solo Leveling')..start();
+      List<String> row() => s.row(s.bestRows.single)!.copies.map((x) => x.source).toList();
+      await pumpEventQueue();
+      expect(row(), ['a', 'c']);
+      app.settings.rules = [];
+      await pumpEventQueue();
+      expect(row(), ['a', 'b', 'c']);
+      app.settings.rules = [rule];
+      await pumpEventQueue();
+      expect(row(), ['a', 'c'], reason: 'a filter added while the results are up');
+      s.dispose();
+    });
+
+    test('hides it from Compare sources too, never the title compared itself', () async {
+      sites();
+      app.settings.rules = [rule];
+      final s = CompareSession(tagged('a', '1', 'Solo Leveling'), copies: app.copies, batch: Duration.zero, away: false);
+      unawaited(s.start());
+      await s.done;
+      Set<String> group() => {for (final c in s.group?.copies ?? const <Gallery>[]) c.source};
+      expect(group(), {'a', 'c'});
+      app.settings.rules = [];
+      await pumpEventQueue();
+      expect(group(), {'a', 'b', 'c'});
+      app.settings.rules = [rule, BlRule(field: BlField.id, pattern: '1')];
+      await pumpEventQueue();
+      expect(s.group, isNull, reason: 'C is hidden as well');
+      expect(s.current.source, 'a');
+      s.dispose();
+    });
+  });
+
+  test('a copy found under another name leaves its row when a filter hides it', () async {
+    app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false);
+    final md = SiteLike('md', 'MangaDex', [series('md', 'Solo Leveling', alt: 'Solo Nivelando')..names = const [AltName('Solo Nivelando', 'es')]]);
+    final en = SiteLike('en', 'English', [series('en', 'Solo Leveling')]);
+    final es = SiteLike('es', 'Spanish', [series('es', 'Solo Nivelando')..tags.add(Tag.parse('tag:gore'))], langs: ['es']);
+    app.sources
+      ..clear()
+      ..addAll({'md': md, 'en': en, 'es': es});
+    final s = best([md, en, es], 'Solo Leveling')..start();
+    for (var i = 0; i < 5; i++) {
+      await pumpEventQueue();
+    }
+    List<String> row() => s.row(s.bestRows.single)!.copies.map((x) => x.source).toList();
+    expect(row(), ['md', 'en', 'es']);
+    app.settings.rules = [BlRule(field: BlField.tag, pattern: 'gore')];
+    await pumpEventQueue();
+    expect(row(), ['md', 'en']);
+    s.dispose();
+  });
+
   test('Better sources finds where each title is best, as Compare sources does, and which no other source has', () async {
     app.settings.set('versions.quality', false);
     final mine = series('a', 'Solo Leveling', numbers: upTo(10)), lone = series('a', 'Lone Title', numbers: upTo(3));

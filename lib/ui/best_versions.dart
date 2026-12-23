@@ -143,53 +143,58 @@ class BestCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final head = row.head, stats = row.stats, item = app.library.byKey[head.key], others = row.others;
-    final title = displayTitle(head), closed = row.open == RowOpen.closed;
+    final closed = row.open == RowOpen.closed;
     void menu({Offset? at}) => showActions(context, _menu(context, head, row.whole), at: at);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      InkWell(
-        onTap: () => openDetail(context, head, item: item),
-        onLongPress: () {
-          haptic();
-          menu();
-        },
-        onSecondaryTapUp: (d) => menu(at: d.globalPosition),
-        child: Padding(
-          padding: const EdgeInsets.only(left: _pad, top: _pad),
-          child: KeepWords(
-            top: true,
-            need: math.max(widestWord(context, title, RowText.title(context)), SourceName.need(context, head.source)) + _pad,
-            lead: Padding(
-              padding: const EdgeInsets.only(right: _pad + 2, bottom: _pad),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(Radii.sm),
-                child: SizedBox.fromSize(size: _cover, child: GalleryCover(head, item: item, width: _cover.width)),
-              ),
-            ),
-            main: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: _cover.height + _pad),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                Padding(
-                  padding: const EdgeInsets.only(right: _pad),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
-                    const SizedBox(height: 4),
-                    SourceName(head.source, note: row.telling ? row.language.toUpperCase() : ''),
-                    const SizedBox(height: 2),
-                    row.compared == null
-                        ? Text(tr('Comparing…'), style: RowText.help(context))
-                        : stats == null
-                            ? Text(tr('Couldn\'t compare'), style: RowText.help(context))
-                            : CopyFigures(stats, px: !closed),
-                  ]),
+    return FilteredRow(
+      head,
+      cover: GalleryCover(head, item: item, width: _cover.width),
+      onTap: () => openDetail(context, head, item: item),
+      builder: (context, cover, title, onTap) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        InkWell(
+          onTap: onTap,
+          onLongPress: () {
+            haptic();
+            menu();
+          },
+          onSecondaryTapUp: (d) => menu(at: d.globalPosition),
+          child: Padding(
+            padding: const EdgeInsets.only(left: _pad, top: _pad),
+            child: KeepWords(
+              top: true,
+              need: math.max(widestWord(context, title, RowText.title(context)), SourceName.need(context, head.source)) + _pad,
+              lead: Padding(
+                padding: const EdgeInsets.only(right: _pad + 2, bottom: _pad),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(Radii.sm),
+                  child: SizedBox.fromSize(size: _cover, child: cover),
                 ),
-                if (others.isEmpty) const SizedBox(height: _pad) else _foot(context, others, closed),
-              ]),
+              ),
+              main: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: _cover.height + _pad),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: _pad),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
+                      const SizedBox(height: 4),
+                      SourceName(head.source, note: row.telling ? row.language.toUpperCase() : ''),
+                      const SizedBox(height: 2),
+                      row.compared == null
+                          ? Text(tr('Comparing…'), style: RowText.help(context))
+                          : stats == null
+                              ? Text(tr('Couldn\'t compare'), style: RowText.help(context))
+                              : CopyFigures(stats, px: !closed),
+                    ]),
+                  ),
+                  if (others.isEmpty) const SizedBox(height: _pad) else _foot(context, others, closed),
+                ]),
+              ),
             ),
           ),
         ),
-      ),
-      if (!closed) ..._opened(context, others),
-    ]);
+        if (!closed) ..._opened(context, others),
+      ]),
+    );
   }
 
   Widget _foot(BuildContext context, List<OtherCopy> others, bool closed) {
@@ -613,42 +618,46 @@ class CopyRow extends StatelessWidget {
   const CopyRow({super.key, required this.gallery, required this.line, this.trailing, this.menu, this.onTap});
 
   @override
-  Widget build(BuildContext context) => Watch(on: [app.settings.part('grid.')], builder: (context, _) => _build(context));
-
-  Widget _build(BuildContext context) {
+  Widget build(BuildContext context) {
     const coverW = 44.0;
     final item = app.library.byKey[gallery.key];
-    return InkWell(
+    return FilteredRow(
+      gallery,
+      key: ValueKey(gallery.key),
+      cover: GalleryCover(gallery, item: item, width: coverW),
       onTap: onTap ?? () => openDetail(context, gallery, item: item),
-      onLongPress: menu == null
-          ? null
-          : () {
-              haptic();
-              showActions(context, menu!());
-            },
-      onSecondaryTapUp: menu == null ? null : (d) => showActions(context, menu!(), at: d.globalPosition),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(12, 8, trailing == null ? 12 : 4, 8),
-          child: Row(children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(Radii.sm),
-              child: SizedBox(width: coverW, height: coverW * 1.45, child: GalleryCover(gallery, item: item, width: coverW)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: KeepWords(
-                need: math.max(widestWord(context, displayTitle(gallery), RowText.title(context)), SourceName.need(context, gallery.source)),
-                main: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  Text(displayTitle(gallery), maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
-                  const SizedBox(height: 3),
-                  line,
-                ]),
-                side: trailing,
+      builder: (context, cover, title, onTap) => InkWell(
+        onTap: onTap,
+        onLongPress: menu == null
+            ? null
+            : () {
+                haptic();
+                showActions(context, menu!());
+              },
+        onSecondaryTapUp: menu == null ? null : (d) => showActions(context, menu!(), at: d.globalPosition),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(12, 8, trailing == null ? 12 : 4, 8),
+            child: Row(children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(Radii.sm),
+                child: SizedBox(width: coverW, height: coverW * 1.45, child: cover),
               ),
-            ),
-          ]),
+              const SizedBox(width: 12),
+              Expanded(
+                child: KeepWords(
+                  need: math.max(widestWord(context, title, RowText.title(context)), SourceName.need(context, gallery.source)),
+                  main: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                    Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
+                    const SizedBox(height: 3),
+                    line,
+                  ]),
+                  side: trailing,
+                ),
+              ),
+            ]),
+          ),
         ),
       ),
     );
