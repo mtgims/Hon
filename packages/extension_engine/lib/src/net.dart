@@ -207,6 +207,13 @@ bool isBrowserCheck(int status, String? Function(String name) header, String bod
       head.contains('ddos-guard');
 }
 
+/// The page Cloudflare gives a network, address or country a site refuses, instead of the site's:
+/// "Sorry, you have been blocked", or only "error code: 1005" (1005 to 1009).
+bool isBlockPage(int status, String body) =>
+    status == 403 && (body.contains('you have been blocked') && body.contains('cf-error-details') || _blockCode.hasMatch(body));
+
+final _blockCode = RegExp(r'^\s*error code: 100[5-9]\s*$');
+
 /// Where to show the user a check that [method] [uri] ran into: that page if it was a page,
 /// else the home page, since JSON or an image in a browser means nothing to them. The
 /// clearance cookie covers the whole site anyway.
@@ -476,7 +483,7 @@ class NetHost extends JsLocalHost {
         _trouble('challenged');
         _challenged(uri, headers['user-agent'] ?? '');
       } else if (const {401, 403, 451}.contains(res.status)) {
-        _trouble('refused');
+        _trouble(isBlockPage(res.status, text) ? 'blocked' : 'refused');
       } else if (res.status == 429) {
         _trouble('limited');
         if (retryAfter(res.header('retry-after')) case final wait?) {

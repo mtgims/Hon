@@ -52,6 +52,7 @@ and the files it exports and imports (settings, rules, backups).
 - In continuous scroll, a chapter opens again exactly where you left it, partway down a long page too, instead of at the top of that page; turning the screen or changing the reading mode keeps the place as well.
 
 ### Changed
+- An extension's checkup says “Blocked”, not “Failed”, when the site refuses the network you're on, as many do with VPNs. It stops there and says so, instead of offering to report the extension.
 - Best versions is easier on the eye: bigger covers, the best copy's source with its chapters and last update, and the other sources as small icons. Tap a title to compare them in columns, the next best five first and then all, with how wide each one's pages are. The menu beside the heading picks what makes a copy the best: Most chapters, Newest or Largest pages (Settings › Search too, where Largest pages was Sharpest).
 - Best versions puts the title you searched for first, by any of its names and even with a letter wrong, instead of the one most sources have. A search with a typo or only part of a name also looks for that title under its other names, so its versions in other languages show too, when it's clear which title you meant.
 - Best versions measures pages better: by their width, so a double page doesn't pass for a sharper copy, on up to three pages from different parts of a chapter when copies are otherwise as good, and it downloads only the start of each page where the site allows it.

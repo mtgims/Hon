@@ -3,7 +3,7 @@ export 'package:qjs/qjs.dart' show JsLimits;
 export 'src/extension.dart' show BrowserCheckPass, BrowserRun, Extension, ExtensionCache, ExtensionCode, ExtensionException, IdleEngines, OnScreen, SelfTestResult;
 export 'src/package.dart' show ExtensionPackage;
 export 'src/limits.dart' show SiteLimits, SlotDropped;
-export 'src/net.dart' show CookieJar, NetConfig, RateLimit, RoutedTransport, StoredCookie, netTransport, passCookies, passKept, retryAfter;
+export 'src/net.dart' show CookieJar, NetConfig, RateLimit, RoutedTransport, StoredCookie, isBlockPage, netTransport, passCookies, passKept, retryAfter;
 export 'src/transport.dart' show DartTransport, Transport, TransportException, TransportResponse, sendFollowing;
 export 'src/client_hints.dart' show clientHints, withClientHints;
 export 'src/shared_transport.dart' show SharedTransport;

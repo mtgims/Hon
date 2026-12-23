@@ -20,6 +20,11 @@ import 'package:material_ui/material_ui.dart';
 late HttpServer server;
 late String base;
 
+// Cloudflare's, cut down to what tells it apart.
+const blockPage = '<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body><div id="cf-error-details">'
+    '<h1>Sorry, you have been blocked</h1><h2>You are unable to access site.test</h2></div>'
+    '<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script></body></html>';
+
 // A series site: three titles a page, two pages; title 1 has three chapters of four pages.
 Future<void> serve(HttpRequest r) async {
   final res = r.response..headers.contentType = ContentType.json;
@@ -48,6 +53,19 @@ Future<void> serve(HttpRequest r) async {
         ..headers.set('cf-mitigated', 'challenge');
     case '/refused':
       res.statusCode = 403;
+    case '/walled':
+      res
+        ..statusCode = 403
+        ..headers.contentType = ContentType.html
+        ..write(blockPage);
+    case '/walledsearch':
+      if ((q['q'] ?? '').isEmpty) {
+        res.write(jsonEncode({'items': [{'id': '1', 'title': 'Moon River'}, {'id': '2', 'title': 'Red Sky'}], 'more': false}));
+      } else {
+        res
+          ..statusCode = 403
+          ..write(blockPage);
+      }
   }
   await res.close();
 }
@@ -236,6 +254,43 @@ void main() {
     expect(refused.net['refused'], greaterThan(0));
     expect(refused.toJson()['net'], refused.net);
     expect(checkupText([refused], hon: 'test', platform: 'linux'), contains("The site's answers: ${refused.net['refused']} refused"));
+  });
+
+  group('a site that refuses this network', () {
+    test('is blocked, not a broken extension, and asked no more', () async {
+      final c = await checkSource(await source(code(path: '/walled')), fetch: pictures);
+      expect(statuses(c)['Listing'], 'blocked');
+      expect(c.steps.first.code, 'blocked');
+      expect(statuses(c).values.skip(1).toSet(), {'skipped'});
+      expect(c.steps.last.detail, 'the site refuses this network');
+      expect((c.status, c.needsSignIn, c.refusesNetwork), (CheckStatus.blocked, false, true));
+      expect(c.net, {'blocked': 1});
+    });
+
+    test('with only its image server: the images are blocked, the rest is still checked', () async {
+      Future<Uint8List> walled(Uri u) async => imageOf(403, utf8.encode(blockPage), u);
+      final c = await checkSource(await source(code()), fetch: walled);
+      expect({for (final MapEntry(:key, :value) in statuses(c).entries) if (value == 'blocked') key}, {'Covers', 'Pages', 'Chapters'});
+      expect(statuses(c)['Filters'], 'pass');
+      expect(c.status, CheckStatus.blocked);
+    });
+
+    test('is not taken for one that turns away only some requests: those are the extension\'s', () async {
+      final search = await checkSource(await source(code(path: '/walledsearch')), fetch: pictures);
+      expect(statuses(search)['Listing'], 'pass');
+      expect(statuses(search)['Search'], 'fail');
+      expect(search.status, CheckStatus.fail);
+
+      final pages = await checkSource(await source(code()), fetch: (u) async => u.queryParameters.containsKey('p') ? imageOf(403, utf8.encode(blockPage), u) : png);
+      expect(statuses(pages)['Covers'], 'pass');
+      expect(statuses(pages)['Pages'], 'fail', reason: 'the same server gave the covers');
+    });
+
+    test('an image the server just refuses is a failure', () async {
+      final c = await checkSource(await source(code()), fetch: (u) async => imageOf(403, Uint8List(0), u), samples: 0);
+      expect(statuses(c)['Covers'], 'fail');
+      expect(c.steps.firstWhere((x) => x.name == 'Covers').detail, contains('HTTP 403 for'));
+    });
   });
 
   test('a browser check the site asks for is blocked, not a broken extension', () async {
