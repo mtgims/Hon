@@ -232,7 +232,7 @@ void main() {
   group('a search with a typo, or part of a name', () {
     const typed = "The Extra's Academi Survival Guide";
     late SiteLike es, en, ko;
-    Future<SearchSession> search(String query, {List<Gallery> more = const [], bool slow = false}) async {
+    Future<SearchSession> search(String query, {List<Gallery> more = const [], bool slow = false, bool one = false}) async {
       final dir = await Directory.systemTemp.createTemp('hon-names');
       addTearDown(() => dir.delete(recursive: true));
       app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
@@ -245,6 +245,7 @@ void main() {
         ..['es'] = es = SiteLike('es', 'Spanish site', [series('es', 'Guía de supervivencia del extra de la academia', numbers: upTo(60), lang: 'es')], langs: ['es'])
         ..['en'] = en = SiteLike('en', 'English site', [series('en', "The Extra's Academy Survival Guide", numbers: upTo(60))], langs: ['en'])
         ..['ko'] = ko = SiteLike('ko', 'Another site', const [], langs: ['en']);
+      if (one) app.sources.remove('at');
       if (slow) {
         for (final id in ['w', 'x', 'y']) {
           app.sources[id] = _Late(id, id, const [], Completer<void>());
@@ -266,6 +267,18 @@ void main() {
       expect(found(s), {'md', 'at', 'es', 'en'});
       expect(es.searched, contains('Guía de supervivencia del extra de la academia'));
       expect(s.status, isNull);
+    });
+
+    test('only one site finds the title: the others are asked by its names, so it still gets its row', () async {
+      final s = await search(typed, one: true);
+      expect(found(s), {'md', 'es', 'en'});
+      expect(s.status, isNull);
+    });
+
+    test('only one site finds anything, two titles as close: no site is asked again', () async {
+      final s = await search('Demn Academy', one: true, more: [series('', 'Demon Academy'), series('', 'Damn Academy')]);
+      expect(s.bestRows, isEmpty);
+      expect(es.searched, ['Demn Academy']);
     });
 
     test('several titles as close: no site is asked again', () async {

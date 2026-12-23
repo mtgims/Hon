@@ -29,6 +29,11 @@ class Copies {
   /// Series pages and sample pages loaded in the last few minutes: searching again, or
   /// comparing a title just seen in a search, needs no new requests.
   static const keepFor = Duration(minutes: 10);
+
+  /// How long one source may hold up what waits for many: its search, its searches by name in
+  /// all, a series page. A call may go on far longer (a site's Retry-After, a browser check).
+  static const patience = Duration(seconds: 60);
+  Duration sourceWithin = patience;
   final _recentChecks = Shared<String, PageCheck>(keep: keepFor);
 
   /// Browse's My languages as base codes; with [chapters], Chapter languages first when set.
@@ -48,25 +53,25 @@ class Copies {
   /// [s] searched by [known]'s names, after those whose keys are in [asked] (which it adds to),
   /// until a result is the title or [NameList.next] has none left for it; [have] are results it
   /// already gave. A match's names join [known]. Returns [have] and what the searches added, the
-  /// first few as series pages, hidden ones left out. Throws when a search fails: another name
-  /// won't answer either.
+  /// first few as series pages. Those the user's filters hide are in it, for when a filter goes,
+  /// but count for nothing here. Throws when a search fails: another name won't answer either.
   Future<List<Gallery>> askByNames(Source s, NameList known, Set<String> asked, CopyLoader loader,
       {List<Gallery> have = const [], Stop? stop}) async {
     final depth = settings.d('versions.depth').round();
     var got = have;
     final facts = HashMap<Gallery, CopyFacts>.identity();
-    bool matches(Gallery g) => known.matchesFacts(facts[g] ??= CopyFacts(g));
+    bool matches(Gallery g) => shown(g) && known.matchesFacts(facts[g] ??= CopyFacts(g));
     while (!got.any(matches)) {
       final name = known.next(s.languages, asked, most: names);
       if (name == null) break;
       asked.add(titleKey(name));
       final r = await s.search(SearchQuery(text: name), stop: stop);
       stop?.check();
-      final items = r.items.where(shown).toList();
-      final opened = await Future.wait([for (final x in items.take(depth)) loader.fetch(x).then((d) => d ?? x)]);
+      final open = {for (final x in r.items.where(shown).take(depth)) x.key};
+      final more = await Future.wait([for (final x in r.items) open.contains(x.key) ? loader.fetch(x).then((d) => d ?? x) : Future.value(x)]);
       stop?.check();
-      final more = [...opened, ...items.skip(depth)].where(shown);
-      got = [...got, for (final x in more) if (!got.any((y) => y.key == x.key)) x];
+      final have = {for (final x in got) x.key};
+      got = [...got, for (final x in more) if (have.add(x.key)) x];
     }
     for (final x in got) {
       if (matches(x)) known.learn(x, lang: langOf(s));
@@ -129,19 +134,31 @@ class CopyLoader extends ChangeNotifier {
 
   /// The copies all of whose sample pages are asked for, and those of them not in yet.
   final _measured = <String>{}, _measuring = <String>{};
-  bool _gone = false;
+  final _stop = Stop();
   bool get quality => copies.settings.b('versions.quality');
 
   /// [g]'s series page, once. [fresh]: again even when [g] has chapters (a library copy's may be
-  /// old). Null when it couldn't be fetched.
+  /// old). Null when it couldn't be fetched, or not within [Copies.sourceWithin]: it still counts
+  /// once it comes.
   Future<Gallery?> fetch(Gallery g, {bool fresh = false}) => _fetches.get(g.key, () async {
         final src = copies.sources[g.source];
         Gallery? d = src == null ? null : g;
         if (src != null && g.isSeries && (fresh || g.chapters.isEmpty)) {
+          var late = false;
+          final page = copies.series.get(src, g, within: fresh ? null : Copies.keepFor).then<Gallery?>((d) {
+            if (late && !_stop.stopped) {
+              fetched[g.key] = d;
+              _changed();
+            }
+            return d;
+          }, onError: (Object _) => null);
           try {
-            d = await copies.series.get(src, g, within: fresh ? null : Copies.keepFor);
-          } catch (_) {
-            d = null;
+            d = await _stop.within(page, copies.sourceWithin, onTimeout: () {
+              late = true;
+              return null;
+            });
+          } on Stopped {
+            return null;
           }
         }
         fetched[g.key] = d;
@@ -271,12 +288,12 @@ class CopyLoader extends ChangeNotifier {
   }
 
   void _changed() {
-    if (!_gone) notifyListeners();
+    if (!_stop.stopped) notifyListeners();
   }
 
   @override
   void dispose() {
-    _gone = true;
+    _stop.stop();
     copies.settings.removeListener(_forget);
     super.dispose();
   }
@@ -383,8 +400,8 @@ class NameSearch {
   NameList? _names;
   final _asked = <String, Set<String>>{}, _running = <String>{}, _failed = <String>{}, _sources = <String>{};
 
-  /// Source id → every result its searches by name gave, the first few as series pages, hidden
-  /// ones left out; empty when its search failed.
+  /// Source id → every result its searches by name gave, the first few as series pages; empty
+  /// when its search failed. Those the user's filters hide are in it, and in [found].
   final results = <String, List<Gallery>>{};
 
   /// Source id → its [results] that are the title.
@@ -517,11 +534,17 @@ class NameSearch {
   }
 
   Future<void> _ask(Source s, NameList names, Set<String> asked) async {
+    final stop = _stop.child();
     try {
-      final got = await _pool.run(() => copies.askByNames(s, names, asked, loader, have: results[s.id] ?? const [], stop: _stop), stop: _stop);
+      final got = await _pool.run(
+          () => stop.within(copies.askByNames(s, names, asked, loader, have: results[s.id] ?? const [], stop: stop), copies.sourceWithin, onTimeout: () {
+                stop.stop();
+                throw TimeoutException(null, copies.sourceWithin);
+              }),
+          stop: stop);
       results[s.id] = got;
       found[s.id] = [for (final g in got) if (names.matches(g)) g];
-      _set(s.id, true, [for (final g in got) (g, CopyFacts(g))]);
+      _set(s.id, true, [for (final g in got) if (copies.shown(g)) (g, CopyFacts(g))]);
     } on Stopped {
       return;
     } catch (_) {

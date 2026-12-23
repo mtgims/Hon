@@ -169,6 +169,10 @@ class SearchSession extends ChangeNotifier with Store {
   late final Listenable _filters, _parallel;
   final _answers = <String, SourceAnswer>{};
   final _dirty = <Object>{};
+
+  /// Sources searching for longer than [Copies.sourceWithin]: their answers still count, but
+  /// nothing waits for them.
+  final _slow = <String>{};
   late final Batch _tellBatch;
 
   CopyLoader? _loader;
@@ -250,13 +254,20 @@ class SearchSession extends ChangeNotifier with Store {
       SearchQuery(text: query.text, include: [...query.include], exclude: [...query.exclude], minPages: query.minPages, maxPages: query.maxPages);
 
   void _run(Source s) {
-    unawaited(_pool.run(() => s.search(forEach(), stop: _stop), stop: _stop).then((r) => _answer(s, r.items, null), onError: (Object e) {
-      if (e is! Stopped) _answer(s, const [], e);
-    }));
+    unawaited(_pool.run(() {
+      final answered = s.search(forEach(), stop: _stop).then((r) => _answer(s, r.items, null), onError: (Object e) {
+        if (e is! Stopped) _answer(s, const [], e);
+      });
+      return _stop.within(answered, copies?.sourceWithin ?? Copies.patience, onTimeout: () {
+        _slow.add(s.id);
+        _bestChanged();
+      });
+    }, stop: _stop).catchError((Object _) {}, test: (e) => e is Stopped));
   }
 
   void _answer(Source s, List<Gallery> items, Object? error) {
     if (_stop.stopped) return;
+    _slow.remove(s.id);
     _answers[s.id] = (items: items, shown: error == null ? _shownOf(s.id, items) : const [], error: error);
     if (error == null) {
       _sourcesChanged.add(s.id);
@@ -377,6 +388,12 @@ class SearchSession extends ChangeNotifier with Store {
         final l = _copiesOf(id, shown);
         _bySource[id] = l;
         other.update(id, l);
+        // Each answer's as it comes: over every copy at once it held up a frame.
+        if (!other.known) {
+          for (final (g, _) in l) {
+            _match.closeness(g);
+          }
+        }
       } else {
         if (_bySource.remove(id) != null) other.update(id, const []);
       }
@@ -389,7 +406,14 @@ class SearchSession extends ChangeNotifier with Store {
 
     // With few answers in, any title looks like the only one meant.
     if (!other.known && _answers.length * 4 >= sources.length * 3) {
-      final meant = _match.meant(grouping.groups);
+      final grouped = {for (final gr in grouping.groups) for (final g in gr.copies) g.key};
+      final meant = _match.meant(grouping.groups, [
+        for (final l in _bySource.values)
+          for (final (g, _) in l)
+            if (g.isSeries && !grouped.contains(g.key))
+              if (loader.fetched[g.key] case final d? when !identical(d, g)) ...[if (!_hidden(d)) d] else g,
+      ]);
+      if (meant != null && meant.copies.length == 1) unawaited(loader.fetch(meant.copies.single));
       final paged = [for (final g in meant?.copies ?? const <Gallery>[]) if (g.isSeries && loader.has(g)) g];
       if (paged.isNotEmpty) {
         final title = paged.reduce((a, b) => _match.closeness(b) < _match.closeness(a) ? b : a);
@@ -430,7 +454,7 @@ class SearchSession extends ChangeNotifier with Store {
         ? null
         : other.busy
             ? BestStatus.names
-            : (_answers.length < sources.length || _pages.isNotEmpty || rows.any((r) => r.compared?.measuring ?? true) ? BestStatus.comparing : null);
+            : (_answers.length + _slow.length < sources.length || _pages.isNotEmpty || rows.any((r) => r.compared?.measuring ?? true) ? BestStatus.comparing : null);
     if (status != _status) parts.add(statusPart);
     _status = status;
     _dirty.addAll(parts);

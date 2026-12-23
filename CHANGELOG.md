@@ -79,6 +79,10 @@ and the files it exports and imports (settings, rules, backups).
 - Android: a web page a source opens out of sight (KuManga reads each chapter through one, browser checks run in one) is kept for a minute once it's done and used again, instead of a new one being made each time, which held up the screen for up to a tenth of a second.
 
 ### Fixed
+- Best versions no longer splits a title in two rows because one source also lists another edition of it under the same name (Tower of God and its Book Version), and no longer takes short works by different authors for one title because their translated names and few chapters are the same.
+- One slow source no longer holds up Best versions, Compare sources or Better sources for minutes: each gets a minute, then the rest go on without it, and what it finds still joins when it comes.
+- A misspelled title that only one source finds is looked for by its other names on the rest too.
+- Compare sources: a copy a filter hid while the sources were being searched is back as soon as the filter goes.
 - Your filters always apply to Best versions, Compare sources and Better sources: a copy whose own page has a tag you hide is left out wherever the source listed it, one found under another name goes as soon as a filter hides it, and Blur and Dim work there too.
 - Best versions no longer shows a title twice in one language because a source lists it twice, or because some sites credit its authors by their pen names and others by their real ones, and a copy with a misnumbered chapter (a “6235” among 640) no longer counts as the one with the most chapters.
 - Covers in a search of all sources, in the Catalogue row above them and in a catalogue title's Similar tab follow Settings › Cover grid › Layout like everywhere else, with the title over the cover by default, instead of always having it underneath.

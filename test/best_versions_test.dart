@@ -364,6 +364,58 @@ void main() {
           hasLength(3));
     });
 
+    test('a source listing another edition under the same name splits no title (Tower of God and its Book Version)', () {
+      expect(
+          groups({
+            'md': [
+              g('md', 'Sin-ui Tap', alt: 'Tower of God / 신의 탑', by: ['SIU']),
+              g('md', 'Tower of God (Book Version)', alt: 'Tower of God / 신의 탑', by: ['SIU']),
+            ],
+            'kt': [g('kt', 'Tower of God', alt: 'Torre de Dios / Kami no Tou', by: ['SIU'])],
+            'mo': [g('mo', 'Tower of God', alt: 'Turm Gottes', by: ['SIU'])],
+            'lc': [g('lc', 'Torre de Dios')],
+          }).map((l) => l.toSet()),
+          [
+            {'md:Sin-ui Tap', 'kt:Tower of God', 'mo:Tower of God', 'lc:Torre de Dios'},
+          ]);
+    });
+
+    test('a name two of a source\'s titles share still links the titles it heads elsewhere', () {
+      expect(
+          groups({
+            'md': [g('md', 'Fate: Zero', alt: 'Fate'), g('md', 'Fate: Apocrypha', alt: 'Fate')],
+            'a': [g('a', 'Fate')],
+            'b': [g('b', 'Fate')],
+          }),
+          [
+            ['a:Fate', 'b:Fate']
+          ]);
+    });
+
+    test('a name with its language in brackets is that name', () {
+      expect(
+          groups({
+            'a': [g('a', 'Kami no Tou', alt: '신의 탑 (Korean) / Gudstårn (Danish)')],
+            'b': [g('b', 'Tower of God', alt: '신의 탑')],
+          }).single,
+          hasLength(2));
+    });
+
+    test('short works by others that share their translated names, and an author\'s short sequel, stay apart', () {
+      Gallery n(Gallery g, int last) => g..chapters.addAll([for (final x in upTo(last)) Chapter(id: '$x', title: '', number: x)]);
+      Map<String, List<Gallery>> monsters(int last) => {
+            for (final (src, by) in [('a', 'Kim Hana'), ('b', 'Sato Ken')]) src: [n(g(src, 'Monster', alt: '몬스터 / モンスター', by: [by]), last)],
+          };
+      expect(groups(monsters(5)), isEmpty, reason: 'many short works end on chapter 5');
+      expect(groups(monsters(162)).single, hasLength(2), reason: 'a pen name on one of them');
+      Map<String, List<Gallery>> sequel({String first = ''}) => {
+            'a': [n(g('a', 'Rain', alt: first, by: ['Kim Hana']), 1), n(g('a', 'Rain: After', alt: 'Rain', by: ['Kim Hana']), 1)],
+            'b': [n(g('b', 'Rain', by: ['Kim Hana']), 1)],
+          };
+      expect(groups(sequel()).single, ['a:Rain', 'b:Rain']);
+      expect(groups(sequel(first: 'Rain: After')).single, hasLength(3), reason: 'each gives the other\'s name: one listed twice');
+    });
+
     test('a franchise name two arcs share links neither (Re:Zero)', () {
       expect(
           groups({

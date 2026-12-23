@@ -23,7 +23,8 @@ final altSeparators = RegExp(r'\s*(?:[;|\n]|\s/\s)\s*');
 /// Bracketed words that say nothing about which work or edition it is: "(Official)", "[English]".
 const _neutral = {
   'official', 'oficial', 'english', 'ingles', 'spanish', 'espanol', 'castellano', 'latino', 'en', 'es', 'raw', 'raws',
-  'manga', 'manhwa', 'manhua', 'complete', 'completed', 'completo', 'finalizado', 'hd', 'scan', 'scans', 'sub',
+  'korean', 'japanese', 'chinese', 'french', 'german', 'deutsch', 'italian', 'portuguese', 'russian', 'polish', 'turkish', 'arabic',
+  'indonesian', 'thai', 'vietnamese', 'manga', 'manhwa', 'manhua', 'complete', 'completed', 'completo', 'finalizado', 'hd', 'scan', 'scans', 'sub',
 };
 
 final _plain = RegExp(r'^[\x00-\x7F]*$');
@@ -123,8 +124,9 @@ String _apartKey(String a, String b) => a.compareTo(b) < 0 ? '$a|$b' : '$b|$a';
 /// list authors without one in common (and share fewer than three names, or end on other
 /// chapters), or the link would put two copies from one source together that aren't the same title
 /// listed twice ([CopyFacts.twin]).
-/// A name one source gives only as an alternative title to two of its titles (a franchise's) links
-/// nothing; one that is a main title there links only the first title it heads.
+/// A name one source gives only as an alternative title to two of its titles of one kind (a
+/// franchise's) links only the copies it heads; one that is a main title there links only the
+/// first title it heads.
 List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String> apart = const {}}) {
   final copies = [for (final l in results.values) ...l];
   final groups = groupFacts([for (final l in results.values) [for (final g in l) CopyFacts(g)]], apart);
@@ -156,14 +158,19 @@ class CopyFacts {
 
   /// Whether [o], from the same source, is the same title listed a second time under another of
   /// its names: one gives the other's name as its own, an author made both, and both reach about
-  /// the same chapter. A sequel or a side story fails one of those.
-  bool twin(CopyFacts o) =>
-      (names.containsKey(o.main) || o.names.containsKey(main)) &&
-      authors.any(o.authors.contains) &&
-      reaches(o);
+  /// the same chapter. A sequel or a side story fails one of those; short ones often don't, so
+  /// then each must give the other's name.
+  bool twin(CopyFacts o) {
+    final its = names.containsKey(o.main), mine = o.names.containsKey(main);
+    return (tells(o) ? its || mine : its && mine) && authors.any(o.authors.contains) && reaches(o);
+  }
 
   /// Whether both are known to reach about the same chapter.
   bool reaches(CopyFacts o) => last > 0 && (last - o.last).abs() <= math.max(last, o.last) * 0.05;
+
+  /// Whether both are long enough that ending on the same chapter says they're one title: many
+  /// short works end on chapter 1 or 5.
+  bool tells(CopyFacts o) => math.min(last, o.last) >= 20;
 }
 
 /// [groupVersions] of [bySources], each source's copies in order: each group as indexes into all
@@ -178,11 +185,12 @@ List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
   }
   // Names per copy: key → main title or not.
   final names = [for (final c in copies) {...c.names}];
-  final banned = <String>{};
-  final bySource = <String, Map<String, List<int>>>{};
+  final franchise = <String>{};
+  // By kind too: an edition never joins another kind, so it says nothing about their names.
+  final bySource = <(String, bool, String), Map<String, List<int>>>{};
   for (final (i, g) in copies.indexed) {
     for (final k in names[i].keys) {
-      bySource.putIfAbsent(g.source, () => {}).putIfAbsent(k, () => []).add(i);
+      bySource.putIfAbsent((g.source, g.series, g.kind), () => {}).putIfAbsent(k, () => []).add(i);
     }
   }
   for (final keys in bySource.values) {
@@ -190,7 +198,7 @@ List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
       if (holders.length < 2) continue;
       final main = holders.where((i) => names[i][k]!).firstOrNull;
       if (main == null) {
-        if (!holders.skip(1).every((i) => copies[holders.first].twin(copies[i]))) banned.add(k);
+        if (!holders.skip(1).every((i) => copies[holders.first].twin(copies[i]))) franchise.add(k);
       } else {
         for (final i in holders) {
           if (i != main && !copies[main].twin(copies[i])) names[i].remove(k);
@@ -201,7 +209,7 @@ List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
   final holders = <String, List<int>>{};
   for (final (i, n) in names.indexed) {
     for (final k in n.keys) {
-      if (!banned.contains(k)) holders.putIfAbsent(k, () => []).add(i);
+      if (n[k]! || !franchise.contains(k)) holders.putIfAbsent(k, () => []).add(i);
     }
   }
   final edges = <(int, int, int)>[];
@@ -229,7 +237,7 @@ List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
   // another work when this much else is the same.
   final sure = [for (var i = 0; i < copies.length; i++) <int>[]];
   for (final MapEntry(key: (i, j), value: n) in shared.entries) {
-    if (n < 3 || !copies[i].reaches(copies[j])) continue;
+    if (n < 3 || !copies[i].reaches(copies[j]) || !copies[i].tells(copies[j])) continue;
     sure[i].add(j);
     sure[j].add(i);
   }
@@ -319,17 +327,26 @@ class NameMatch {
   }
 
   /// The one of [groups] that was meant: closer than every other, a novel or another edition of
-  /// it aside. Null when several are as close ("saga"), or none is.
-  VersionGroup? meant(List<VersionGroup> groups) {
+  /// it aside. Null when several are as close ("saga"), or none is. [alone]: copies in no group,
+  /// for a title only one source found, which counts when it's closer than every group.
+  VersionGroup? meant(List<VersionGroup> groups, [Iterable<Gallery> alone = const []]) {
     if (_key.length < 3) return null;
-    var best = _far, l = <VersionGroup>[];
+    var (best, l) = _closest(groups, _far);
+    final (near, ones) = _closest([for (final g in alone) VersionGroup([g])], best);
+    if (near < best) l = ones;
+    if (l.length > 1) l = [for (final gr in l) if (edition(gr.copies.first).isEmpty) gr];
+    return l.length == 1 ? l.single : null;
+  }
+
+  /// The closest of [groups] and how close they are, when closer than [than].
+  (int, List<VersionGroup>) _closest(List<VersionGroup> groups, int than) {
+    var best = than, l = <VersionGroup>[];
     for (final gr in groups) {
       final r = _rank(gr);
       if (r < best) (best, l) = (r, []);
-      if (r == best && r < _far) l.add(gr);
+      if (r == best && r < than) l.add(gr);
     }
-    if (l.length > 1) l = [for (final gr in l) if (edition(gr.copies.first).isEmpty) gr];
-    return l.length == 1 ? l.single : null;
+    return (best, l);
   }
 
   /// The name of [g] that has every word searched.
