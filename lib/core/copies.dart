@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:math' as math;
 
 import 'package:extension_engine/extension_engine.dart' show Awake;
 import 'package:flutter/foundation.dart';
@@ -8,29 +7,29 @@ import 'package:flutter/foundation.dart';
 import '../sources/source.dart';
 import 'blacklist.dart';
 import 'chapter_filter.dart';
-import 'image_cache.dart';
 import 'models.dart';
 import 'names.dart';
+import 'net.dart';
+import 'page_check.dart';
 import 'query.dart';
 import 'series.dart';
 import 'settings.dart';
-import 'unscramble.dart' show imageSize;
 import 'versions.dart';
 import 'work.dart';
 
 /// Copies of a title on other sources: their series pages, sample pages and stats, for Best
 /// versions, Compare sources and Better sources.
 class Copies {
-  Copies(this.sources, this.settings, this.series, this.images);
+  Copies(this.sources, this.settings, this.series, this.net);
   final Map<String, Source> sources;
   final Settings settings;
   final SeriesPages series;
-  final ImageCacheDisk images;
+  final Net net;
 
   /// Series pages and sample pages loaded in the last few minutes: searching again, or
   /// comparing a title just seen in a search, needs no new requests.
   static const keepFor = Duration(minutes: 10);
-  final _recentProbes = Shared<String, PageProbe>(keep: keepFor);
+  final _recentChecks = Shared<String, PageCheck>(keep: keepFor);
 
   /// Browse's My languages as base codes; with [chapters], Chapter languages first when set.
   Set<String> myLanguages({bool chapters = false}) {
@@ -75,28 +74,13 @@ class Copies {
     return got;
   }
 
-  /// Loads one page of [g] (a series: of its latest chapter in the user's languages) through the
-  /// image cache, as the reader would, so reading it later costs nothing more.
-  Future<PageProbe> probePages(Source src, Gallery g) async {
-    const unknown = (px: 0, broken: false, slow: false);
+  /// How wide [g]'s pages are, a series' as in its latest chapter in the user's languages: one
+  /// page says, or with [all] the three of [samplePages]. Only the start of each file is
+  /// downloaded, which holds its size.
+  Future<PageProbe> probePages(Source src, Gallery g, {bool all = false}) async {
     Future<PageProbe> run() async {
-      var target = g;
-      if (g.isSeries) {
-        final c = sampleChapter(g, settings.chapterFilterFor(g.key));
-        if (c == null) return unknown;
-        target = await src.chapter(g, c.id);
-      }
-      for (final i in samplePages(target.pages)) {
-        try {
-          final took = Stopwatch()..start();
-          final bytes = await images.get('${target.key}#$i', (a) => src.pageUrl(target, i, attempt: a), fix: src.fixPage, check: () => src.listedPageUrl(target, i), source: src.id);
-          final size = imageSize(bytes);
-          return (px: size == null ? 0 : math.min(size.width, size.height), broken: false, slow: took.elapsed > const Duration(seconds: 6));
-        } catch (_) {
-          // Next candidate.
-        }
-      }
-      return (px: 0, broken: true, slow: false);
+      final check = await _recentChecks.get(g.key, () => _check(src, g));
+      return all ? check.all() : check.first();
     }
 
     try {
@@ -105,10 +89,29 @@ class Copies {
       return (px: 0, broken: true, slow: false);
     }
   }
+
+  Future<PageCheck> _check(Source src, Gallery g) async {
+    var target = g;
+    if (g.isSeries) {
+      final c = sampleChapter(g, settings.chapterFilterFor(g.key));
+      if (c == null) return PageCheck(const [], (_, _) async => null);
+      target = await src.chapter(g, c.id);
+    }
+    return PageCheck(samplePages(target.pages), (i, attempt) async {
+      final u = await src.pageUrl(target, i, attempt: attempt);
+      final r = await net.getStart(u, _pageStart, source: src.id);
+      if (r.status >= 400 || r.bytes.isEmpty) throw NetException('Image error ${r.status}', r.status);
+      return src.pageSize(u, r.bytes);
+    });
+  }
+
+  /// Enough for the size and what most files put before it.
+  static const _pageStart = 32 << 10;
 }
 
-/// What [CopyLoader.compare] gives: best first, those that couldn't be compared, those loading.
-typedef Compared = ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed, List<Gallery> waiting});
+/// What [CopyLoader.compare] gives: best first, those that couldn't be compared, those loading,
+/// and whether the best ones' pages are being looked at closer.
+typedef Compared = ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed, List<Gallery> waiting, bool measuring});
 
 /// Fetches copies' series pages and, when page quality is compared, a sample page; once each.
 class CopyLoader extends ChangeNotifier {
@@ -123,6 +126,9 @@ class CopyLoader extends ChangeNotifier {
   final fetched = <String, Gallery?>{};
   final probed = <String, PageProbe>{};
   final _fetches = Shared<String, Gallery?>(), _probes = Shared<String, void>();
+
+  /// The copies all of whose sample pages are asked for, and those of them not in yet.
+  final _measured = <String>{}, _measuring = <String>{};
   bool _gone = false;
   bool get quality => copies.settings.b('versions.quality');
 
@@ -149,9 +155,34 @@ class CopyLoader extends ChangeNotifier {
   Future<void> _probe(Gallery d) => _probes.get(d.key, () async {
         final src = copies.sources[d.source];
         if (src == null) return;
-        probed[d.key] = await copies._recentProbes.get(d.key, () => copies.probePages(src, d));
+        probed[d.key] = await copies.probePages(src, d);
         _changed();
       });
+
+  /// Copies only their pages' width tells apart ([VersionRanking.tied]), all of whose sample pages
+  /// are asked for: one page can be an odd one. Told together once they're in, so the best copy
+  /// changes at most once. Whether any still is on its way.
+  bool _measure(List<Gallery> tied) {
+    final fresh = [for (final g in tied) if (_measured.add(g.key)) g];
+    if (fresh.isNotEmpty) {
+      _measuring.addAll([for (final g in fresh) g.key]);
+      unawaited(_measureAll(fresh));
+    }
+    return tied.any((g) => _measuring.contains(g.key));
+  }
+
+  Future<void> _measureAll(List<Gallery> fresh) async {
+    final found = await Future.wait([
+      for (final g in fresh)
+        if (copies.sources[g.source] case final src?) copies.probePages(src, g, all: true).then((p) => (g.key, p)),
+    ]);
+    for (final (k, p) in found) {
+      // Nothing learned (a timeout): what the first page said stands.
+      if (p.px > 0) probed[k] = p;
+    }
+    _measuring.removeAll([for (final g in fresh) g.key]);
+    _changed();
+  }
 
   /// Everything [compare] needs for [gr]. Once [stop] is stopped, nothing more starts, and it
   /// throws [Stopped] when what's running is in.
@@ -209,13 +240,12 @@ class CopyLoader extends ChangeNotifier {
   /// Each copy's stats while its page, probe and the settings stay the same.
   final _stats = <String, (Gallery, PageProbe?, VersionStats)>{};
 
-  /// Best first, the copies that couldn't be compared, and those still loading. Null until all
-  /// are in or, with [partial], until two are: a slow source shouldn't hold up the rest.
-  /// [language]: the copies compared in it alone ([copy]).
-  Compared? compare(VersionGroup gr, {bool partial = false, String language = ''}) =>
-      _compare([for (final g in gr.copies) (g, copy(g, language: language))], partial, language);
-
-  Compared? _compare(List<(Gallery, (Gallery, VersionStats?)?)> all, bool partial, String language) {
+  /// Best first, one copy per source, the copies that couldn't be compared, and those still
+  /// loading. Null until all are in or, with [partial], until two are: a slow source shouldn't
+  /// hold up the rest. [language]: the copies compared in it alone ([copy]). [keep]: a copy that
+  /// stays even when its source has a better one.
+  Compared? compare(VersionGroup gr, {bool partial = false, String language = '', String? keep}) {
+    final all = [for (final g in gr.copies) (g, copy(g, language: language))];
     final waiting = [for (final (g, k) in all) if (k == null) g];
     final known = [for (final (_, k) in all) ?k];
     if (waiting.isNotEmpty && (!partial || known.length < 2)) return null;
@@ -224,12 +254,19 @@ class CopyLoader extends ChangeNotifier {
         by: s.s('versions.rank'),
         prefer: sourceList(s.s('versions.prefer')),
         avoid: sourceList(s.s('versions.avoid')),
-        languages: language.isEmpty ? copies.myLanguages(chapters: true) : {language});
+        languages: language.isEmpty ? copies.myLanguages(chapters: true) : {language},
+        nameOf: (id) => sources[id]?.name ?? id,
+        languagesOf: (id) => sources[id]?.languages ?? const []);
+    final seen = <String>{};
+    final ranked = [
+      for (final c in ranking.rank([for (final k in known) if (k.$2 case final st?) (k.$1, st)]))
+        if (seen.add(c.$1.source) || c.$1.key == keep) c,
+    ];
     return (
-      ranked: rankVersions([for (final k in known) if (k.$2 case final st?) (k.$1, st)], ranking,
-          nameOf: (id) => sources[id]?.name ?? id, languagesOf: (id) => sources[id]?.languages ?? const []),
-      failed: [for (final k in known) if (k.$2 == null) k.$1],
+      ranked: ranked,
+      failed: [for (final k in known) if (k.$2 == null && seen.add(k.$1.source)) k.$1],
       waiting: waiting,
+      measuring: quality && waiting.isEmpty && _measure(ranking.tied(ranked)),
     );
   }
 
@@ -265,9 +302,13 @@ class CopyGroups {
   /// Whether copies it was given aren't in [groups] yet.
   bool get busy => _grouping.busy;
 
-  /// [bySource], each source's copies in order, grouped again unless they (the same objects) and
-  /// [apart] are what was grouped last.
-  void update(List<List<Gallery>> bySource, Set<String> apart) {
+  /// [results], each source's copies in order, as their series pages once those are in (a group's
+  /// come in when it's loaded, and may say it's one title with another), grouped again unless
+  /// they (the same objects) and [apart] are what was grouped last.
+  void update(List<List<Gallery>> results, Set<String> apart) {
+    final bySource = [
+      for (final l in results) [for (final g in l) loader.fetched[g.key] ?? g],
+    ];
     if (_same(bySource, _sent) && setEquals(apart, _apart)) return;
     _sent = bySource;
     _apart = apart;
@@ -298,7 +339,8 @@ class CopyGroups {
 /// found through a copy elsewhere that names it in Spanish ([Copies.askByNames]).
 ///
 /// [NameSearch.search]: a search's title, from the sources' answers to the words searched
-/// ([update]), once one of them is a series titled as searched. [NameSearch.title]: a title
+/// ([update]), once one of them is a series titled as searched or [take] says which it is.
+/// [NameSearch.title]: a title
 /// already known, asked of the sources given to [askAll] from its own name on.
 class NameSearch {
   NameSearch.search(this.copies, this.loader, String query, {required this.changed}) : _query = titleKey(query);
@@ -357,6 +399,21 @@ class NameSearch {
     _set(source, false, copies);
     _go();
   }
+
+  /// Whether it's known which title was searched.
+  bool get known => _names != null;
+
+  /// The title searched is [title], though no copy is titled as searched: a typo, or part of its
+  /// name. [holding]: its name that has all of what was searched, so a source that found nothing
+  /// isn't asked in that language again.
+  void take(Gallery title, {String? holding}) {
+    if (known || _stop.stopped) return;
+    _holding = holding == null ? null : titleKey(holding);
+    _names = NameList(title, lang: Copies.langOf(copies.sources[title.source]));
+    _go();
+  }
+
+  String? _holding;
 
   /// [sources] asked from the title's own name on.
   void askAll(Iterable<Source> sources) {
@@ -428,7 +485,7 @@ class NameSearch {
     for (final id in _sources) {
       final s = copies.sources[id];
       if (s == null || _running.contains(id) || _failed.contains(id) || _has(id)) continue;
-      final asked = _asked.putIfAbsent(id, () => {?_query});
+      final asked = _asked.putIfAbsent(id, () => {?(_holding ?? _query)});
       if (names.next(s.languages, asked, most: copies.names) == null) {
         // No name worth a search there: it answered nothing.
         results[id] ??= const [];

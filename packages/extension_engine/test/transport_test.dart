@@ -108,6 +108,21 @@ void main() {
       expect(await short.readAll(1 << 20, stall: stall, within: const Duration(seconds: 2)), hasLength(3000));
     });
 
+    test('only the start is read, and the rest is let go', () async {
+      var stopped = false;
+      final whole = StreamController<List<int>>(onCancel: () => stopped = true);
+      for (var i = 0; i < 5; i++) {
+        whole.add(List.filled(1000, i));
+      }
+      final start = await TransportResponse(200, const {}, whole.stream).readStart(2500, stall: wait);
+      expect(start, [...List.filled(1000, 0), ...List.filled(1000, 1), ...List.filled(1000, 2)]);
+      expect(stopped, isTrue);
+      expect(utf8.decode(await ok('hi').readStart(2500, stall: wait)), 'hi', reason: 'a file shorter than that is all of it');
+      final never = StreamController<List<int>>();
+      await expectLater(TransportResponse(200, const {}, never.stream).readStart(10, stall: const Duration(milliseconds: 50)), fails('timeout'));
+      await never.close();
+    });
+
     test('read as it arrives, a trickle fails the same way', () async {
       const stall = Duration(milliseconds: 100), gap = Duration(milliseconds: 20);
       final trickle = TransportResponse(200, const {}, every(gap, 10, 1000));

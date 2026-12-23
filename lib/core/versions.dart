@@ -1,9 +1,11 @@
+import 'dart:collection';
 import 'dart:async';
 import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'chapter_filter.dart';
 import 'models.dart';
+import 'page_check.dart' show PageProbe;
 import 'telemetry.dart';
 
 /// Copies of one title on several sources, from an all-sources search.
@@ -51,9 +53,12 @@ String _titleKey(String title) {
   return (key.isEmpty ? _clean(title) : key).replaceAll(' ', '');
 }
 
-/// The main title and each alternative one, as keys.
+/// The main title and each alternative one.
+Iterable<String> namesOf(Gallery g) => [g.title, ...g.titleAlt.split(altSeparators), for (final n in g.names) n.title];
+
+/// [namesOf], as keys.
 Set<String> titleKeys(Gallery g) => {
-      for (final t in [g.title, ...g.titleAlt.split(altSeparators), for (final n in g.names) n.title])
+      for (final t in namesOf(g))
         if (titleKey(t) case final k when k.length >= 3) k,
     };
 
@@ -96,7 +101,8 @@ Set<String> authorWords(Gallery g) {
   return out;
 }
 
-/// One title found on several sources: at most one copy each, in search order.
+/// One title found on several sources, in search order. One copy each, unless a source lists it
+/// twice, once under each of its names.
 class VersionGroup {
   final List<Gallery> copies;
   const VersionGroup(this.copies);
@@ -114,7 +120,9 @@ String _apartKey(String a, String b) => a.compareTo(b) < 0 ? '$a|$b' : '$b|$a';
 ///
 /// Names link copies, strongest first (main title to main title, then to an alternative one, then
 /// alternative to alternative), unless the copies are different kinds (series or not, [edition]),
-/// list authors without one in common, or the link would put two copies from one source together.
+/// list authors without one in common (and share fewer than three names, or end on other
+/// chapters), or the link would put two copies from one source together that aren't the same title
+/// listed twice ([CopyFacts.twin]).
 /// A name one source gives only as an alternative title to two of its titles (a franchise's) links
 /// nothing; one that is a main title there links only the first title it heads.
 List<VersionGroup> groupVersions(Map<String, List<Gallery>> results, {Set<String> apart = const {}}) {
@@ -131,15 +139,31 @@ class CopyFacts {
         source = g.source,
         series = g.isSeries,
         names = {for (final k in titleKeys(g)) k: k == titleKey(g.title)},
+        main = titleKey(g.title),
         authors = authorWords(g),
+        last = g.chapters.fold(0, (n, c) => math.max(n, c.number ?? 0)),
         kind = (edition(g).toList()..sort()).join(',');
 
-  final String key, source, kind;
+  final String key, source, kind, main;
   final bool series;
+
+  /// The highest chapter number, 0 while its series page isn't in.
+  final double last;
 
   /// Each title key, and whether it's the main title's.
   final Map<String, bool> names;
   final Set<String> authors;
+
+  /// Whether [o], from the same source, is the same title listed a second time under another of
+  /// its names: one gives the other's name as its own, an author made both, and both reach about
+  /// the same chapter. A sequel or a side story fails one of those.
+  bool twin(CopyFacts o) =>
+      (names.containsKey(o.main) || o.names.containsKey(main)) &&
+      authors.any(o.authors.contains) &&
+      reaches(o);
+
+  /// Whether both are known to reach about the same chapter.
+  bool reaches(CopyFacts o) => last > 0 && (last - o.last).abs() <= math.max(last, o.last) * 0.05;
 }
 
 /// [groupVersions] of [bySources], each source's copies in order: each group as indexes into all
@@ -166,10 +190,10 @@ List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
       if (holders.length < 2) continue;
       final main = holders.where((i) => names[i][k]!).firstOrNull;
       if (main == null) {
-        banned.add(k);
+        if (!holders.skip(1).every((i) => copies[holders.first].twin(copies[i]))) banned.add(k);
       } else {
         for (final i in holders) {
-          if (i != main) names[i].remove(k);
+          if (i != main && !copies[main].twin(copies[i])) names[i].remove(k);
         }
       }
     }
@@ -181,12 +205,14 @@ List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
     }
   }
   final edges = <(int, int, int)>[];
+  final shared = <(int, int), int>{};
   for (final MapEntry(key: k, value: l) in holders.entries) {
     for (var a = 0; a < l.length; a++) {
       for (var b = a + 1; b < l.length; b++) {
         final i = l[a], j = l[b];
-        if (copies[i].source == copies[j].source || copies[i].series != copies[j].series) continue;
+        if (copies[i].series != copies[j].series || (copies[i].source == copies[j].source && !copies[i].twin(copies[j]))) continue;
         edges.add((i, j, (names[i][k]! ? 0 : 1) + (names[j][k]! ? 0 : 1)));
+        if (copies[i].authors.isNotEmpty && copies[j].authors.isNotEmpty) shared.update((i, j), (n) => n + 1, ifAbsent: () => 1);
       }
     }
   }
@@ -199,6 +225,15 @@ List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
     links[b].add((a, w));
   }
 
+  // Sites credit pen names or real ones ("SoonQ", "Kwon Sun-gyu"), so other authors don't mean
+  // another work when this much else is the same.
+  final sure = [for (var i = 0; i < copies.length; i++) <int>[]];
+  for (final MapEntry(key: (i, j), value: n) in shared.entries) {
+    if (n < 3 || !copies[i].reaches(copies[j])) continue;
+    sure[i].add(j);
+    sure[j].add(i);
+  }
+
   final parent = List<int>.generate(copies.length, (i) => i);
   int root(int i) => parent[i] == i ? i : parent[i] = root(parent[i]);
   final members = [for (var i = 0; i < copies.length; i++) [i]];
@@ -206,9 +241,15 @@ List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
   final kinds = [for (final c in copies) c.kind];
   bool fits(int a, int b) {
     if (a == b || kinds[a] != kinds[b]) return false;
-    if (authors[a].isNotEmpty && authors[b].isNotEmpty && !authors[a].any(authors[b].contains)) return false;
-    final sources = {for (final m in members[a]) copies[m].source};
-    if (members[b].any((m) => sources.contains(copies[m].source))) return false;
+    if (authors[a].isNotEmpty && authors[b].isNotEmpty && !authors[a].any(authors[b].contains) &&
+        !members[a].any((m) => sure[m].any((o) => root(o) == b))) {
+      return false;
+    }
+    final held = <String, List<int>>{};
+    for (final m in members[a]) {
+      (held[copies[m].source] ??= []).add(m);
+    }
+    if (members[b].any((m) => held[copies[m].source]?.any((x) => !copies[x].twin(copies[m])) ?? false)) return false;
     return apart.isEmpty || !members[a].any((x) => members[b].any((y) => apart.contains(_apartKey(copies[x].key, copies[y].key))));
   }
 
@@ -253,6 +294,89 @@ List<List<int>> groupFacts(List<List<CopyFacts>> bySources, Set<String> apart) {
     return r != 0 ? r : b.length.compareTo(a.length);
   });
   return out;
+}
+
+/// How close a title's names are to what was searched. Sites match words their own way ("latina
+/// saga" finds Vinland Saga), so their order alone says little about what was meant.
+class NameMatch {
+  NameMatch(String query)
+      : _key = titleKey(query),
+        _words = _wordsOf(query);
+  final String _key;
+  final Set<String> _words;
+  final _of = HashMap<Gallery, int>.identity();
+
+  static Set<String> _wordsOf(String s) => {for (final w in _clean(s).split(' ')) if (w.isNotEmpty) w};
+
+  /// [groups] with the closest names first, those as close in the order they came.
+  List<VersionGroup> order(List<VersionGroup> groups) {
+    if (_key.isEmpty) return groups;
+    final by = [for (var i = 0; i <= _far; i++) <VersionGroup>[]];
+    for (final gr in groups) {
+      by[_rank(gr)].add(gr);
+    }
+    return [for (final l in by) ...l];
+  }
+
+  /// The one of [groups] that was meant: closer than every other, a novel or another edition of
+  /// it aside. Null when several are as close ("saga"), or none is.
+  VersionGroup? meant(List<VersionGroup> groups) {
+    if (_key.length < 3) return null;
+    var best = _far, l = <VersionGroup>[];
+    for (final gr in groups) {
+      final r = _rank(gr);
+      if (r < best) (best, l) = (r, []);
+      if (r == best && r < _far) l.add(gr);
+    }
+    if (l.length > 1) l = [for (final gr in l) if (edition(gr.copies.first).isEmpty) gr];
+    return l.length == 1 ? l.single : null;
+  }
+
+  /// The name of [g] that has every word searched.
+  String? holding(Gallery g) => namesOf(g).where((n) => _holds(titleKey(n), n)).firstOrNull;
+
+  int _rank(VersionGroup gr) => gr.copies.fold(_far, (best, g) => math.min(best, closeness(g)));
+
+  static const _far = 5;
+
+  /// 0 when the main title is what was searched, 1 when another name is, 2 when a name is but for
+  /// a typo, 3 when one has all of it, 4 when one does but for typos, else [_far].
+  int closeness(Gallery g) => _of[g] ??= _closeness(g);
+
+  int _closeness(Gallery g) {
+    if (titleKey(g.title) == _key) return 0;
+    var best = _far;
+    for (final n in namesOf(g)) {
+      final key = titleKey(n);
+      if (key == _key) return 1;
+      if (best > 2 && _typo(_key, key)) best = 2;
+      if (best > 3 && _holds(key, n)) best = 3;
+      if (best > 4 && _words.isNotEmpty) {
+        final words = _wordsOf(n);
+        if (_words.every((q) => words.any((w) => _typo(q, w)))) best = 4;
+      }
+    }
+    return best;
+  }
+
+  bool _holds(String key, String name) => key.startsWith(_key) || (_words.isNotEmpty && _wordsOf(name).containsAll(_words));
+
+  /// Whether [a] is [b] but for a letter or two wrong, missing or extra: none in a short word,
+  /// where one makes another word.
+  static bool _typo(String a, String b) {
+    if (a == b) return true;
+    final most = a.length < 4 ? 0 : (a.length < 8 ? 1 : 2);
+    if ((a.length - b.length).abs() > most) return false;
+    var row = [for (var j = 0; j <= b.length; j++) j];
+    for (var i = 1; i <= a.length; i++) {
+      final next = [i];
+      for (var j = 1; j <= b.length; j++) {
+        next.add(math.min(math.min(row[j], next[j - 1]) + 1, row[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)));
+      }
+      row = next;
+    }
+    return row.last <= most;
+  }
 }
 
 /// [groupVersions] of an all-sources search as its sources answer, on another isolate, one at a
@@ -452,17 +576,14 @@ class VersionStats {
   final String language;
   final int pages;
 
-  /// A sample page's shorter side in pixels; 0 when unknown.
+  /// How many pixels wide its pages are; 0 when unknown.
   final int px;
 
-  /// The sample page didn't load, or loaded slowly.
+  /// Its sample pages didn't load, or one was slow to.
   final bool broken, slow;
   const VersionStats(
       {this.chapters = 0, this.last, this.missing = 0, this.updated, this.language = '', this.pages = 0, this.px = 0, this.broken = false, this.slow = false});
 }
-
-/// What loading a sample page showed.
-typedef PageProbe = ({int px, bool broken, bool slow});
 
 /// "es-419" → "es".
 String baseLanguage(String code) => code.toLowerCase().split(_subtag).first;
@@ -480,7 +601,7 @@ VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Se
   final f = filter.languages.isEmpty && languages.isNotEmpty
       ? filter.copyWith(languages: {...languages, for (final c in g.chapters) if (c.language.isNotEmpty && languages.contains(baseLanguage(c.language))) c.language})
       : filter;
-  final shown = readable(g, f);
+  final shown = _numbered(readable(g, f));
   // Whole numbers: some sites number a chapter's parts 12.1, 12.2…
   final numbers = {for (final c in shown) if (c.number != null) c.number!};
   final whole = {for (final n in numbers) n.floor()};
@@ -509,17 +630,33 @@ VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Se
 List<Chapter> readable(Gallery series, ChapterFilter filter) =>
     pickChapters(series.chapters, filter.copyWith(read: 'all', saved: 'all'), (c) => c, isRead: (_) => false, isSaved: (_) => false);
 
-/// The chapter to take a sample page from: the latest, as the site uploads now.
+/// The first of the numbers at the end of [numbers] that a site got wrong: "6235" after 1 to 640.
+/// One is wrong when it jumps further than there are chapters before it and hardly any follow (a
+/// new season that starts at 101 soon has more). Null when none is.
+double? strayFrom(Iterable<double> numbers) {
+  final l = numbers.toSet().toList()..sort();
+  double? stray;
+  for (var i = l.length - 1; i > 0 && (l.length - i) * 50 <= i; i--) {
+    if (l[i] - l[i - 1] > i) stray = l[i];
+  }
+  return stray;
+}
+
+/// [chapters] without those whose number is wrong ([strayFrom]).
+List<Chapter> _numbered(List<Chapter> chapters) {
+  final stray = strayFrom([for (final c in chapters) ?c.number]);
+  return stray == null ? chapters : [for (final c in chapters) if ((c.number ?? 0) < stray) c];
+}
+
+/// The chapter to take sample pages from: the latest, as the site uploads now.
 Chapter? sampleChapter(Gallery series, ChapterFilter filter) =>
-    readable(series, filter).fold<Chapter?>(null, (best, c) => best == null || (c.number ?? -1) > (best.number ?? -1) ? c : best);
+    _numbered(readable(series, filter)).fold<Chapter?>(null, (best, c) => best == null || (c.number ?? -1) > (best.number ?? -1) ? c : best);
 
-/// Pages to try for a sample, in order: one from the middle (first pages are often covers or
-/// credits), then the first.
-List<int> samplePages(int pages) => {if (pages >= 3) pages ~/ 2, if (pages == 0) 1, 0}.toList();
-
-/// How [rankVersions] orders copies.
+/// How copies are ordered, best first. Avoided sources go last, then copies whose pages didn't
+/// load, then those not in the user's languages. A preferred one goes first among copies that are
+/// as complete (or as new, or with pages as large).
 class VersionRanking {
-  /// `complete`: most chapters first; `fresh`: most recently updated first; `quality`: sharpest
+  /// `complete`: most chapters first; `fresh`: most recently updated first; `quality`: widest
   /// pages first.
   final String by;
 
@@ -528,49 +665,65 @@ class VersionRanking {
 
   /// The user's, as base codes: copies in them go first.
   final Set<String> languages;
-  const VersionRanking({this.by = 'complete', this.prefer = const {}, this.avoid = const {}, this.languages = const {}});
-}
 
-/// Best first. Avoided sources go last, then copies whose pages didn't load, then those not in the
-/// user's languages; a preferred one goes
-/// first among copies that are as complete (or as fresh, or as sharp). Sizes within 15% count as
-/// the same: sites recompress.
-List<(Gallery, VersionStats)> rankVersions(List<(Gallery, VersionStats)> copies, VersionRanking r,
-    {String Function(String source)? nameOf, List<String> Function(String source)? languagesOf}) {
+  /// A source's name and its languages, by id.
+  final String Function(String source)? nameOf;
+  final List<String> Function(String source)? languagesOf;
+  const VersionRanking(
+      {this.by = 'complete', this.prefer = const {}, this.avoid = const {}, this.languages = const {}, this.nameOf, this.languagesOf});
+
+  bool _in(Set<String> s, Gallery g) => s.contains(g.source.toLowerCase()) || s.contains(nameOf?.call(g.source).toLowerCase());
+
   // 0 in the user's languages, 1 unknown, 2 another.
-  int lang((Gallery, VersionStats) c) {
-    if (r.languages.isEmpty) return 0;
-    final l = c.$2.language.isNotEmpty ? [c.$2.language] : languagesOf?.call(c.$1.source) ?? const [];
-    return l.isEmpty ? 1 : l.any((x) => r.languages.contains(baseLanguage(x))) ? 0 : 2;
+  int _language(Gallery g, VersionStats s) {
+    if (languages.isEmpty) return 0;
+    final l = s.language.isNotEmpty ? [s.language] : languagesOf?.call(g.source) ?? const [];
+    return l.isEmpty ? 1 : l.any((x) => languages.contains(baseLanguage(x))) ? 0 : 2;
   }
 
-  bool inSet(Set<String> s, Gallery g) => s.contains(g.source.toLowerCase()) || s.contains(nameOf?.call(g.source).toLowerCase());
-  int day(DateTime? d) => d == null ? 0 : d.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
-  int size(VersionStats s) => s.chapters > 0 ? s.chapters : s.pages;
-  int sharp(VersionStats s) => s.px <= 0 ? 0 : (math.log(s.px) / math.log(1.15)).floor();
-  final order = {for (final (i, c) in copies.indexed) c.$1: i};
-  int compare((Gallery, VersionStats) a, (Gallery, VersionStats) b) {
-    final (ga, sa) = a;
-    final (gb, sb) = b;
-    final steps = <int>[
-      (inSet(r.avoid, ga) ? 1 : 0).compareTo(inSet(r.avoid, gb) ? 1 : 0),
-      (sa.broken ? 1 : 0).compareTo(sb.broken ? 1 : 0),
-      lang(a).compareTo(lang(b)),
-      if (r.by == 'fresh') day(sb.updated).compareTo(day(sa.updated)),
-      if (r.by == 'quality') sharp(sb).compareTo(sharp(sa)),
-      size(sb).compareTo(size(sa)),
-      (inSet(r.prefer, ga) ? 0 : 1).compareTo(inSet(r.prefer, gb) ? 0 : 1),
-      sharp(sb).compareTo(sharp(sa)),
-      (sb.last ?? 0).compareTo(sa.last ?? 0),
-      sa.missing.compareTo(sb.missing),
-      day(sb.updated).compareTo(day(sa.updated)),
-      (sa.slow ? 1 : 0).compareTo(sb.slow ? 1 : 0),
-      order[ga]!.compareTo(order[gb]!),
-    ];
-    return steps.firstWhere((s) => s != 0, orElse: () => 0);
+  static int _day(DateTime? d) => d == null ? 0 : d.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
+
+  /// In steps of 15%, so pages a site made a little smaller still count as the same.
+  static int _width(VersionStats s) => s.px <= 0 ? 0 : (math.log(s.px) / math.log(1.15)).floor();
+
+  /// What counts before the pages' width, and what counts after it: the lower the better, the
+  /// first that differs decides.
+  (List<num>, List<num>) _marks(Gallery g, VersionStats s) {
+    final prefers = [_in(prefer, g) ? 0 : 1, s.missing];
+    final size = s.chapters > 0 ? s.chapters : s.pages;
+    final must = [_in(avoid, g) ? 1 : 0, s.broken ? 1 : 0, _language(g, s)];
+    final rest = [-(s.last ?? 0), -_day(s.updated), s.slow ? 1 : 0];
+    return switch (by) {
+      'quality' => (must, [-size, ...prefers, ...rest]),
+      'fresh' => ([...must, -_day(s.updated), -size, ...prefers], rest),
+      _ => ([...must, -size, ...prefers], rest),
+    };
   }
 
-  return [...copies]..sort(compare);
+  static int _compare(List<num> a, List<num> b) {
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].compareTo(b[i]) case final c when c != 0) return c;
+    }
+    return 0;
+  }
+
+  /// [copies], best first; those as good as each other keep their order.
+  List<(Gallery, VersionStats)> rank(List<(Gallery, VersionStats)> copies) {
+    final marks = [
+      for (final (i, (g, s)) in copies.indexed)
+        if (_marks(g, s) case (final before, final after)) (i, [...before, -_width(s), ...after, i]),
+    ]..sort((a, b) => _compare(a.$2, b.$2));
+    return [for (final (i, _) in marks) copies[i]];
+  }
+
+  /// Those of [ranked] (from [rank]) that only their pages' width tells from the best one.
+  List<Gallery> tied(List<(Gallery, VersionStats)> ranked) {
+    if (ranked.length < 2) return const [];
+    final (first, stats) = ranked.first;
+    final best = _marks(first, stats).$1;
+    final l = [for (final (g, s) in ranked) if (_compare(_marks(g, s).$1, best) == 0) g];
+    return l.length < 2 ? const [] : l;
+  }
 }
 
 /// "Name, other" → {"name", "other"}.

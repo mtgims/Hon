@@ -222,10 +222,10 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
       for (final (i, (g, st)) in cmp.ranked.indexed)
         CopyRow(
           gallery: g,
-          line: SourceLine(g.source, versionLine(st)),
+          line: CopyInfo(g.source, st),
           trailing: i == 0 ? Padding(padding: const EdgeInsets.only(right: 8), child: Text(tr('Best'), style: RowText.help(context))) : null,
         ),
-      for (final g in cmp.failed) CopyRow(gallery: g, line: SourceLine(g.source, tr('Couldn\'t compare'))),
+      for (final g in cmp.failed) CopyRow(gallery: g, line: SourceName(g.source, note: tr('Couldn\'t compare'))),
       for (final g in cmp.waiting) CopyRow(gallery: g, line: Text(tr('Loading…'), style: RowText.help(context))),
       if (session.searching && session.left > 0) waiting(tr('Searching {n} sources…', {'n': session.left})),
     ]);

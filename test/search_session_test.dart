@@ -235,8 +235,8 @@ void main() {
     await pumpEventQueue();
     expect(told, {SearchSession.statusPart: 1}, reason: "C's answer only ends the waiting");
     expect(s.status, isNull);
-    s.toggle(row.key);
-    expect(s.row(row.key)!.open, isTrue);
+    s.show(row.key, RowOpen.all);
+    expect(s.row(row.key)!.open, RowOpen.all);
     expect(told, {SearchSession.statusPart: 1, SearchSession.rowPart(row.key): 1});
     s.dispose();
   });
@@ -314,6 +314,42 @@ void main() {
     expect(s.row(s.bestRows.single)!.copies.map((x) => x.source), ['a', 'b', 'c']);
     expect(ranked(s, s.bestRows.single), [('b', 12), ('a', 10), ('c', 8)]);
     expect(s.status, isNull);
+    s.dispose();
+  });
+
+  test('the title searched for comes first, though another is on more sources', () async {
+    app.settings.set('versions.quality', false);
+    final all = [
+      for (final id in ['a', 'b', 'c'])
+        HeldPages(id, id, [series(id, 'Vinland Saga'), if (id != 'c') series(id, 'Latna Saga')], answered: true, paged: true),
+    ];
+    app.sources
+      ..clear()
+      ..addAll({for (final s in all) s.id: s});
+    final s = best(all, 'latina saga')..start();
+    await pumpEventQueue();
+    expect([for (final k in s.bestRows) s.row(k)!.head.title], ['Latna Saga', 'Vinland Saga']);
+    s.dispose();
+  });
+
+  test('a title listed again further down a source\'s results joins its row once its page is in', () async {
+    app.settings
+      ..set('versions.quality', false)
+      ..set('versions.depth', 1.0);
+    Gallery latna(String source, String id, String title, String alt) =>
+        Gallery(source: source, id: id, title: title, titleAlt: alt, kind: 'series', tags: [Tag.parse('author:SoonQ')],
+            chapters: [for (final n in upTo(20)) Chapter(id: '$n', title: '', number: n)]);
+    final all = [
+      HeldPages('a', 'a', [latna('a', '1', 'Latna Saga', 'Sword King'), latna('a', '2', 'Sword King', 'Latna Saga')], answered: true, paged: true),
+      HeldPages('b', 'b', [latna('b', '1', 'Latna Saga', '')], answered: true, paged: true),
+      HeldPages('c', 'c', [latna('c', '1', 'Sword King', '')], answered: true, paged: true),
+    ];
+    app.sources
+      ..clear()
+      ..addAll({for (final s in all) s.id: s});
+    final s = best(all, 'latna saga')..start();
+    await pumpEventQueue();
+    expect([for (final k in s.bestRows) s.row(k)!.copies.map((x) => x.source).toList()], [['a', 'b', 'c']]);
     s.dispose();
   });
 

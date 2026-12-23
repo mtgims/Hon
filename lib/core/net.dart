@@ -86,6 +86,11 @@ class Net {
           {String? source, bool later = false, Stop? stop, bool follow = true, int maxRetries = -1, Map<String, String> headers = const {}}) =>
       send('GET', uri, source: source, later: later, stop: stop, follow: follow, maxRetries: maxRetries, headers: headers);
 
+  /// [get], but only the first [bytes] bytes or a little more: the rest isn't asked for, nor
+  /// read when the site sends it anyway. One try.
+  Future<Resp> getStart(Uri uri, int bytes, {String? source, Stop? stop}) =>
+      send('GET', uri, source: source, stop: stop, maxRetries: 0, headers: {'range': 'bytes=0-${bytes - 1}'}, start: bytes);
+
   Future<Resp> send(String method, Uri uri,
       {Object? jsonBody,
       String? source,
@@ -93,7 +98,8 @@ class Net {
       Stop? stop,
       bool follow = true,
       int maxRetries = -1,
-      Map<String, String> headers = const {}}) async {
+      Map<String, String> headers = const {},
+      int? start}) async {
     final tries = maxRetries < 0 ? retries : maxRetries;
     final g = gate;
     final site = g == null || source == null ? null : (source: source, gate: g, later: later, wanted: stop == null ? null : () => !stop.stopped);
@@ -101,7 +107,7 @@ class Net {
     for (var attempt = 0;; attempt++) {
       stop?.check();
       try {
-        final r = await _once(method, uri, jsonBody, follow, site, source == null ? null : sourceAnswer, headers, stop?.dropped);
+        final r = await _once(method, uri, jsonBody, follow, site, source == null ? null : sourceAnswer, headers, stop?.dropped, start);
         if (r.status == 429 && attempt < tries) continue;
         if (r.status >= 500 && attempt < tries && method == 'GET') {
           await pause(Duration(seconds: 1 << attempt));
@@ -176,9 +182,10 @@ class Net {
   Future<TransportResponse> _plainGet(Uri uri) async =>
       (await sendFollowing(_http, 'GET', uri, (_) => {if (userAgent.isNotEmpty) 'user-agent': userAgent}, timeout: timeout, maxRedirects: 8)).$2;
 
-  Future<Uint8List> _read(TransportResponse res, Uri uri, int max, {Duration? within, Stop? stop}) async {
+  Future<Uint8List> _read(TransportResponse res, Uri uri, int max, {Duration? within, Stop? stop, int? start}) async {
+    final body = stop == null ? res : TransportResponse(res.status, res.headers, _cut(res.body, stop));
     try {
-      return await (stop == null ? res : TransportResponse(res.status, res.headers, _cut(res.body, stop))).readAll(max, stall: timeout, within: within);
+      return await (start == null ? body.readAll(max, stall: timeout, within: within) : body.readStart(start, stall: timeout, within: within));
     } on TransportException catch (e) {
       if (e.code == 'tooLarge') throw NetException(tr('{host}: reply too large', {'host': uri.host}));
       rethrow;
@@ -199,7 +206,7 @@ class Net {
       };
 
   Future<Resp> _once(String method, Uri uri, Object? body, bool follow,
-      ({String source, SiteGate gate, bool later, bool Function()? wanted})? site, Duration? within, Map<String, String> extra, Stop? stop) async {
+      ({String source, SiteGate gate, bool later, bool Function()? wanted})? site, Duration? within, Map<String, String> extra, Stop? stop, int? start) async {
     try {
       final (u, res) = await _unless(stop, sendFollowing(
           _http,
@@ -221,7 +228,7 @@ class Net {
           await Future.delayed(wait > const Duration(minutes: 1) ? const Duration(minutes: 1) : wait);
         }
       }
-      return Resp(res.status, await _read(res, u, maxBytes, within: within, stop: stop), res.contentType?.mimeType ?? '', u);
+      return Resp(res.status, await _read(res, u, maxBytes, within: within, stop: stop, start: start), res.contentType?.mimeType ?? '', u);
     } on TransportException catch (e) {
       if (e.code case 'tooManyRedirects' || 'noLocation') throw NetException('${uri.host}: ${_short(e)}');
       rethrow;

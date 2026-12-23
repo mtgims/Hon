@@ -21,9 +21,17 @@ typedef SourceAnswer = ({List<Gallery> items, List<Gallery> shown, Object? error
 /// What Best versions is still doing.
 enum BestStatus { names, comparing }
 
+/// How much of a Best versions row shows: its best copy, some of the others too, or all of them.
+enum RowOpen { closed, some, all }
+
+/// A copy other than its row's best: [stats] is null while it's [waiting], and when it couldn't
+/// be compared.
+typedef OtherCopy = ({Gallery gallery, VersionStats? stats, bool waiting});
+
 /// One Best versions row: a title's copies in one language, ranked as far as they're in.
 class BestRow {
-  BestRow(this.key, this.language, this.whole, this.copies, this.compared, this.loaded, this.open);
+  BestRow(this.key, this.language, this.whole, List<Gallery> copies, this.compared, this.loaded, this.open, {this.telling = false})
+      : copies = _onePerSource(copies);
 
   /// [LanguageRow.key].
   final String key;
@@ -31,10 +39,13 @@ class BestRow {
   /// A base code; empty when the row holds every language.
   final String language;
 
+  /// Whether rows differ in their language, so each says its own.
+  final bool telling;
+
   /// The title's copies in every language, for keeping one apart.
   final VersionGroup whole;
 
-  /// This row's copies, in search order.
+  /// This row's copies, one per source, in search order.
   final List<Gallery> copies;
 
   /// Null until two copies are in.
@@ -42,11 +53,43 @@ class BestRow {
 
   /// Keys of the copies whose stats are in.
   final Set<String> loaded;
-  final bool open;
+  final RowOpen open;
+
+  /// The best copy so far, or the first found while none is known.
+  Gallery get head => compared?.ranked.firstOrNull?.$1 ?? copies.first;
+
+  /// [head]'s, null while nothing is compared or when nothing could be.
+  VersionStats? get stats => compared?.ranked.firstOrNull?.$2;
+
+  /// Whether some copy is still on its way.
+  bool get waiting => compared?.waiting.isNotEmpty ?? true;
+
+  /// How many sources' copies are in.
+  int get sourcesIn =>
+      compared == null ? copies.where((g) => loaded.contains(g.key)).length : copies.length - others.where((o) => o.waiting).length;
+
+  /// The other sources' copies: best first, then those that couldn't be compared, then those on
+  /// their way.
+  late final List<OtherCopy> others = () {
+    final c = compared;
+    if (c == null) return [for (final g in copies.skip(1)) (gallery: g, stats: null, waiting: true)];
+    final seen = {head.source};
+    return [
+      for (final (g, s) in c.ranked) if (seen.add(g.source)) (gallery: g, stats: s, waiting: false),
+      for (final g in c.failed) if (seen.add(g.source)) (gallery: g, stats: null, waiting: false),
+      for (final g in c.waiting) if (seen.add(g.source)) (gallery: g, stats: null, waiting: true),
+    ];
+  }();
+
+  static List<Gallery> _onePerSource(List<Gallery> l) {
+    final seen = <String>{};
+    return [for (final g in l) if (seen.add(g.source)) g];
+  }
 
   bool _same(BestRow o) =>
       o.key == key &&
       o.open == open &&
+      o.telling == telling &&
       _sameList(o.whole.copies, whole.copies) &&
       _sameList(o.copies, copies) &&
       setEquals(o.loaded, loaded) &&
@@ -131,6 +174,7 @@ class SearchSession extends ChangeNotifier with Store {
   CopyLoader? _loader;
   NameSearch? _other;
   CopyGroups? _groups;
+  late final _match = NameMatch(query.text);
   Listenable? _bestSettings;
   var _bestDirty = false;
 
@@ -144,7 +188,7 @@ class SearchSession extends ChangeNotifier with Store {
   final _pages = <String>{};
   var _rows = <BestRow>[];
   final _rowsByKey = <String, BestRow>{};
-  final _open = <String>{};
+  final _open = <String, RowOpen>{};
   BestStatus? _status;
 
   void start() {
@@ -184,9 +228,9 @@ class SearchSession extends ChangeNotifier with Store {
     return _status;
   }
 
-  /// Shows or hides the other copies of the row [key].
-  void toggle(String key) {
-    if (!_open.remove(key)) _open.add(key);
+  /// Shows [open] of the row [key].
+  void show(String key, RowOpen open) {
+    _open[key] = open;
     _bestChanged();
   }
 
@@ -343,16 +387,31 @@ class SearchSession extends ChangeNotifier with Store {
         if (_bySource[s.id] case final l?) [for (final (g, _) in l) g],
     ], settings.versionsApart);
 
-    final groups = grouping.groups.take(settings.d('versions.count').round()).toList();
+    // With few answers in, any title looks like the only one meant.
+    if (!other.known && _answers.length * 4 >= sources.length * 3) {
+      final meant = _match.meant(grouping.groups);
+      final paged = [for (final g in meant?.copies ?? const <Gallery>[]) if (g.isSeries && loader.has(g)) g];
+      if (paged.isNotEmpty) {
+        final title = paged.reduce((a, b) => _match.closeness(b) < _match.closeness(a) ? b : a);
+        other.take(title, holding: _match.holding(title));
+      }
+    }
+    final groups = _match.order(grouping.groups).take(settings.d('versions.count').round()).toList();
     for (final gr in groups) {
       grouping.load(gr, stop: _stop);
     }
     final mine = c.myLanguages(chapters: true).toList();
-    final rows = [
+    final languages = [
       for (final gr in groups)
         for (final row in settings.b('versions.byLanguage') ? languageRows(gr, loader.languagesOf, mine: mine, query: query.text) : [LanguageRow('', gr)])
-          BestRow(row.key, row.language, gr, row.group.copies, loader.compare(row.group, partial: true, language: row.language),
-              {for (final g in row.group.copies) if (loader.copy(g, language: row.language)?.$2 != null) g.key}, _open.contains(row.key)),
+          (gr, row),
+    ];
+    final telling = {for (final (_, row) in languages) row.language}.length > 1;
+    final rows = [
+      for (final (gr, row) in languages)
+        BestRow(row.key, row.language, gr, row.group.copies, loader.compare(row.group, partial: true, language: row.language),
+            {for (final g in row.group.copies) if (loader.copy(g, language: row.language)?.$2 != null) g.key}, _open[row.key] ?? RowOpen.closed,
+            telling: telling),
     ];
     final parts = <Object>[];
     if (!listEquals([for (final r in rows) r.key], [for (final r in _rows) r.key])) parts.add(bestPart);
@@ -371,7 +430,7 @@ class SearchSession extends ChangeNotifier with Store {
         ? null
         : other.busy
             ? BestStatus.names
-            : (_answers.length < sources.length || _pages.isNotEmpty ? BestStatus.comparing : null);
+            : (_answers.length < sources.length || _pages.isNotEmpty || rows.any((r) => r.compared?.measuring ?? true) ? BestStatus.comparing : null);
     if (status != _status) parts.add(statusPart);
     _status = status;
     _dirty.addAll(parts);

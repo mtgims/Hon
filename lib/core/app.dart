@@ -87,7 +87,7 @@ class App {
     bringingIn.value = false;
   }
   late final series = SeriesPages(shelf);
-  late final copies = Copies(sources, settings, series, images);
+  late final copies = Copies(sources, settings, series, net);
 
   /// The app's cache folder; empty when nothing is written.
   String cacheDir = '';

@@ -31,6 +31,7 @@ import 'package:hon/extensions/extensions.dart' show WiderReach;
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
+import 'package:image/image.dart' as img;
 import 'package:hon/ui/browse.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
@@ -110,6 +111,43 @@ class OtherSite extends Site {
   Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([copy]);
   @override
   Future<Gallery> detail(Gallery g, {Stop? stop}) async => copy;
+}
+
+/// [Site.series] on one more source, with [has] chapters whose pages are [px] wide on [server]
+/// (0: they don't load). Its series page comes once [gate] opens.
+class Mirror extends OtherSite {
+  Mirror(this.id, this.name, this.has, this.px, this.server, {this.gate});
+  @override
+  final String id, name;
+  final List<int> has;
+  final int px;
+  final HttpServer server;
+  final Completer<void>? gate;
+
+  static List<int> upTo(int n, {Set<int> skip = const {}}) => [for (var i = 1; i <= n; i++) if (!skip.contains(i)) i];
+
+  Gallery get _found => Gallery(source: id, id: 's', title: Site.series.title, kind: 'series');
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([_found]);
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
+    await gate?.future;
+    return _found..chapters.addAll([for (final i in has) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2025, 1, 1 + i))]);
+  }
+
+  @override
+  Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async => Uri.parse('http://127.0.0.1:${server.port}/$px');
+
+  /// Answers `/900` with the start of a PNG that wide.
+  static Future<HttpServer> serve() async {
+    final server = await HttpServer.bind('127.0.0.1', 0);
+    server.listen((r) async {
+      final w = int.parse(r.uri.pathSegments.single);
+      w == 0 ? r.response.statusCode = 404 : r.response.add(img.encodePng(img.Image(width: w, height: w + 1)));
+      await r.response.close();
+    });
+    return server;
+  }
 }
 
 /// [scale] is Settings › Appearance › App size.
@@ -498,6 +536,97 @@ Future<Audit> boot(WidgetTester t, Config c) async {
   return Audit(t, c);
 }
 
+/// Best versions, Compare sources, a catalogue title and Better sources, with [Site.series] on
+/// nine sources.
+Future<void> versions(Audit a) async {
+  final t = a.t;
+  final overrides = HttpOverrides.current;
+  HttpOverrides.global = null;
+  final pages = (await t.runAsync(Mirror.serve))!, late = Completer<void>();
+  app.net.reset();
+  final mirrors = [
+    Mirror('m1', 'Manga of Tomorrow', Mirror.upTo(314), 1600, pages),
+    Mirror('m2', 'Reader', Mirror.upTo(314), 900, pages),
+    Mirror('m3', 'Very Long Scanlation Name', Mirror.upTo(314, skip: {7, 8, 9, 10, 11}), 1080, pages),
+    Mirror('m4', 'Weekly', Mirror.upTo(298), 720, pages),
+    Mirror('m5', 'Broken images', Mirror.upTo(250), 0, pages),
+    Mirror('m6', 'Another reader', Mirror.upTo(120), 800, pages),
+    Mirror('m7', 'Slow site', Mirror.upTo(9), 800, pages, gate: late),
+  ];
+  for (final m in [OtherSite(), ...mirrors]) {
+    app.sources[m.id] = m;
+  }
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(
+      builder: (_) => SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'series')))));
+  await settle(t, 6);
+  await a.check('All sources search');
+  late.complete();
+  await settle(t, 6);
+  final card = find.byType(BestCard).first;
+  Future<void> open(IconData icon, String step) async {
+    final at = find.descendant(of: card, matching: find.byIcon(icon));
+    await t.ensureVisible(at.last);
+    await settle(t);
+    await t.tap(at.hitTestable().last);
+    await settle(t, 6);
+    await t.ensureVisible(card);
+    await settle(t);
+    await a.check(step);
+  }
+
+  await t.tap(find.descendant(of: find.byType(BestVersions), matching: find.byType(TextButton)).hitTestable().first);
+  await settle(t);
+  await a.check('All sources search › order');
+  await a.close();
+  await open(Icons.expand_more, 'All sources search › other sources');
+  await open(Icons.expand_more, 'All sources search › all sources');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => VersionsScreen(Site.series)));
+  await settle(t, 6);
+  await a.check('Compare sources');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  final title = CatalogueTitle.fromMangaBaka(mbSeries(FakeTitle(9, Site.series.title,
+      genres: const ['action', 'comedy', 'school_life'], tags: const ['Long Strip', 'Time Travel'], other: const {'ko': '두 줄이 필요한 긴 제목', 'es': 'Una serie larga'})))!;
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => CatalogueTitleScreen(title)));
+  await settle(t, 6);
+  await a.check('Catalogue title');
+  await a.menusHere();
+  for (final tab in ['Versions', 'Similar']) {
+    await t.ensureVisible(find.textContaining(tr(tab)).first);
+    await settle(t);
+    await t.tap(find.textContaining(tr(tab)).hitTestable().first);
+    await settle(t, 2);
+    // Back to the top: a control scrolled under the pinned bar has no room to be tapped.
+    await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
+    await settle(t);
+    await a.check('Catalogue title › $tab');
+  }
+  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, -600));
+  await settle(t);
+  await a.check('Catalogue title, scrolled', targets: false);
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const CatalogueQueryScreen(CatalogueQuery(genres: {'action'}))));
+  await settle(t, 6);
+  await a.check('Catalogue by genre');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  unawaited(editCatalogueTab(nav.keys['home']!.currentContext!, 0));
+  await settle(t, 3);
+  await a.check('Catalogue › filters');
+  await a.close();
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen([Site.series, Site.single(1)])));
+  await settle(t, 6);
+  await a.check('Better sources');
+  nav.keys['home']!.currentState!.pop();
+  app.sources.removeWhere((id, _) => id == 'other' || mirrors.any((m) => m.id == id));
+  await t.runAsync(() => pages.close(force: true));
+  HttpOverrides.global = overrides;
+  app.net.reset();
+}
+
 /// Opens every section, then every settings page, then a series page.
 Future<void> tour(Audit a) async {
   final t = a.t;
@@ -602,60 +731,7 @@ Future<void> tour(Audit a) async {
   nav.keys['home']!.currentState!.pop();
   await settle(t);
 
-  app.sources['other'] = OtherSite();
-  app.settings.set('versions.quality', false); // pages go through the disk cache
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(
-      builder: (_) => SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'series')))));
-  await settle(t, 6);
-  await a.check('All sources search');
-  await t.ensureVisible(find.text('+1').first);
-  await settle(t);
-  await t.tap(find.text('+1').hitTestable().first);
-  await settle(t, 2);
-  await a.check('All sources search › other sources');
-  nav.keys['home']!.currentState!.pop();
-  await settle(t);
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => VersionsScreen(Site.series)));
-  await settle(t, 6);
-  await a.check('Compare sources');
-  nav.keys['home']!.currentState!.pop();
-  await settle(t);
-  final title = CatalogueTitle.fromMangaBaka(mbSeries(FakeTitle(9, Site.series.title,
-      genres: const ['action', 'comedy', 'school_life'], tags: const ['Long Strip', 'Time Travel'], other: const {'ko': '두 줄이 필요한 긴 제목', 'es': 'Una serie larga'})))!;
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => CatalogueTitleScreen(title)));
-  await settle(t, 6);
-  await a.check('Catalogue title');
-  await a.menusHere();
-  for (final tab in ['Versions', 'Similar']) {
-    await t.ensureVisible(find.textContaining(tr(tab)).first);
-    await settle(t);
-    await t.tap(find.textContaining(tr(tab)).hitTestable().first);
-    await settle(t, 2);
-    // Back to the top: a control scrolled under the pinned bar has no room to be tapped.
-    await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
-    await settle(t);
-    await a.check('Catalogue title › $tab');
-  }
-  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, -600));
-  await settle(t);
-  await a.check('Catalogue title, scrolled', targets: false);
-  nav.keys['home']!.currentState!.pop();
-  await settle(t);
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const CatalogueQueryScreen(CatalogueQuery(genres: {'action'}))));
-  await settle(t, 6);
-  await a.check('Catalogue by genre');
-  nav.keys['home']!.currentState!.pop();
-  await settle(t);
-  unawaited(editCatalogueTab(nav.keys['home']!.currentContext!, 0));
-  await settle(t, 3);
-  await a.check('Catalogue › filters');
-  await a.close();
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen([Site.series, Site.single(1)])));
-  await settle(t, 6);
-  await a.check('Better sources');
-  nav.keys['home']!.currentState!.pop();
-  app.sources.remove('other');
-  app.settings.set('versions.quality', null);
+  await versions(a);
   await settle(t);
 
   // A theme from a repo, a site of the user's own on it, and adding another.

@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'browse_test.dart' show FeedSource;
 import 'favorites_test.dart' show start;
+import 'support/copies.dart';
 
 // A real all-sources search, recorded on a phone, replayed into Best versions: its rows after each
 // answer and at the end must stay what they were when the expected file was written. The recording
@@ -79,14 +80,13 @@ class _Recording {
   }
 }
 
-/// Each Best versions row on screen: its copy and the text it shows, without times that move
-/// with the day the test runs.
+/// Each Best versions copy on screen: its key and the text it shows, without times that move with
+/// the day the test runs.
 List<String> _rows(WidgetTester t) => [
-      for (final e in find.byType(CopyRow, skipOffstage: false).evaluate())
+      for (final e in find.byWidgetPredicate((w) => w is BestCard || w is CopyLine, skipOffstage: false).evaluate())
         [
-          (e.widget as CopyRow).gallery.key,
-          for (final r in find.descendant(of: find.byWidget(e.widget), matching: find.byType(RichText), skipOffstage: false).evaluate())
-            (r.widget as RichText).text.toPlainText().replaceAll(RegExp(r' · updated [^·]*'), ''),
+          switch (e.widget) { BestCard(:final row) => row.head.key, CopyLine(:final copy) => copy.gallery.key, _ => '' },
+          for (final s in copyTexts(e)) s.replaceAll(RegExp(r'( · )?(\d+ (min|h|days|weeks|months|years) ago|yesterday|just now)'), ''),
         ].join(' | '),
     ];
 
@@ -116,9 +116,12 @@ void main() {
       await settle();
       seen['after answer ${i + 1} ($id)'] = _rows(t);
     }
-    final best = find.byType(BestVersions, skipOffstage: false);
-    for (final b in find.descendant(of: best, matching: find.byWidgetPredicate((w) => w is TextButton), skipOffstage: false).evaluate().toList()) {
-      (b.widget as TextButton).onPressed?.call();
+    // Opened, then "All".
+    for (var i = 0; i < 2; i++) {
+      for (final e in find.descendant(of: find.byType(BestCard, skipOffstage: false), matching: find.byIcon(Icons.expand_more, skipOffstage: false), skipOffstage: false).evaluate().toList()) {
+        e.findAncestorWidgetOfExactType<InkWell>()!.onTap!();
+      }
+      await settle();
     }
     await settle();
     seen['at the end, expanded'] = _rows(t);

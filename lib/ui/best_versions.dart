@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
-import '../core/settings.dart' show Settings;
+import '../core/settings.dart' show Settings, options, OptText;
 import '../core/migrate.dart';
 import '../core/l10n.dart';
 import '../core/models.dart';
@@ -57,39 +57,18 @@ class _BestVersionsState extends State<BestVersions> {
 
   @override
   Widget build(BuildContext context) => Watch(
-        on: [session.part(SearchSession.bestPart), session.part(SearchSession.statusPart)],
+        on: [session.part(SearchSession.bestPart)],
         builder: (context, _) {
-          final keys = session.bestRows, status = session.status;
+          final keys = session.bestRows;
           if (keys.isEmpty) return const SliverToBoxAdapter(child: SizedBox.shrink());
-          final n = keys.length + (status == null ? 0 : 1);
           final items = <(String, bool, bool), Widget>{
-            for (final (i, k) in keys.indexed) (k, i == 0, i == n - 1): _items[(k, i == 0, i == n - 1)] ?? _item(k, i == 0, i == n - 1),
+            for (final (i, k) in keys.indexed)
+              (k, i == 0, i == keys.length - 1): _items[(k, i == 0, i == keys.length - 1)] ?? _item(k, i == 0, i == keys.length - 1),
           };
           _items
             ..clear()
             ..addAll(items);
-          return SliverList.list(children: [
-            SectionTitle(tr('Best versions')),
-            ...items.values,
-            if (status != null)
-              Padding(
-                key: const ValueKey(#status),
-                padding: const EdgeInsets.only(bottom: 24),
-                child: SectionRow(
-                  first: false,
-                  last: true,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                        child: _Waiting(switch (status) {
-                          BestStatus.names => tr('Searching under its other names…'),
-                          BestStatus.comparing => tr('Comparing sources…'),
-                        })),
-                  ),
-                ),
-              ),
-          ]);
+          return SliverList.list(children: [_BestTitle(session), ...items.values]);
         },
       );
 
@@ -99,107 +78,279 @@ class _BestVersionsState extends State<BestVersions> {
         child: SectionRow(
           first: first,
           last: last,
-          child: Watch(on: [session.part(SearchSession.rowPart(key)), Motion.part], builder: (context, _) {
+          child: Watch(on: [session.part(SearchSession.rowPart(key)), app.settings.part('grid.')], builder: (context, _) {
             final r = session.row(key);
-            return r == null ? const SizedBox.shrink() : _row(context, r);
+            return r == null ? const SizedBox.shrink() : BestCard(r, session);
           }),
         ),
       );
-
-  Widget _row(BuildContext context, BestRow row) {
-    // The row is there from the first answer; what's known fills it in, so nothing below moves.
-    final cmp = row.compared;
-    final best = cmp?.ranked.firstOrNull;
-    final head = best?.$1 ?? row.copies.first;
-    final List<(Gallery, Widget)> others = cmp == null
-        ? [for (final g in row.copies.skip(1)) (g, _Waiting(tr('Loading…')))]
-        : [
-            for (final r in cmp.ranked.skip(1)) (r.$1, SourceLine(r.$1.source, versionLine(r.$2))),
-            for (final g in cmp.failed) (g, SourceLine(g.source, tr('Couldn\'t compare'))),
-            for (final g in cmp.waiting) (g, _Waiting(tr('Loading…'))),
-          ];
-    final waiting = cmp?.waiting.length ?? row.copies.length;
-    final Widget summary = cmp == null
-        ? Text(tr('Comparing…'), key: const ValueKey(''), style: RowText.help(context))
-        : SourceLine(head.source, best == null ? tr('Couldn\'t compare') : versionLine(best.$2), key: ValueKey('${head.key} ${best?.$2.chapters}'));
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      CopyRow(
-        gallery: head,
-        line: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-          AnimatedSwitcher(
-            duration: Motion.of(Motion.medium),
-            layoutBuilder: (current, previous) => Stack(alignment: Alignment.topLeft, children: [...previous, ?current]),
-            child: summary,
-          ),
-          const SizedBox(height: 4),
-          SourceStrip(row.copies, loaded: (g) => row.loaded.contains(g.key), best: best?.$1.key),
-        ]),
-        menu: () => _menu(context, head, row.whole),
-        trailing: others.isEmpty
-            ? null
-            : Tooltip(
-                message: [
-                  plural(others.length, '1 other source', '{n} other sources'),
-                  if (waiting > 0) plural(waiting, '1 still loading', '{n} still loading'),
-                ].join(' · '),
-                child: TextButton.icon(
-                  onPressed: () => session.toggle(row.key),
-                  icon: waiting > 0 ? const Spinner(size: 14) : Icon(row.open ? Icons.expand_less : Icons.expand_more),
-                  label: Text('+${others.length}'),
-                ),
-              ),
-      ),
-      if (row.open)
-        for (final (g, line) in others)
-          CopyRow(gallery: g, cover: false, line: line, menu: cmp == null || cmp.waiting.contains(g) ? null : () => _menu(context, g, row.whole)),
-    ]);
-  }
 }
 
-/// One small icon per copy's source, in search order: faint while it loads, solid once it's in,
-/// ringed for the best. As many as fit, then "+n".
-class SourceStrip extends StatelessWidget {
-  final List<Gallery> copies;
-  final bool Function(Gallery) loaded;
-  final String? best;
-  const SourceStrip(this.copies, {super.key, required this.loaded, this.best});
+/// "Best versions", whether they may still change, and how the best is picked.
+class _BestTitle extends StatelessWidget {
+  final SearchSession session;
+  const _BestTitle(this.session);
 
-  static const _icon = 16.0, _slot = 22.0;
+  @override
+  Widget build(BuildContext context) => Watch(
+        on: [session.part(SearchSession.statusPart), app.settings.part('versions.')],
+        builder: (context, _) {
+          final status = session.status, rank = options.firstWhere((o) => o.key == 'versions.rank');
+          final by = app.settings.s('versions.rank');
+          final p = Palette(context);
+          return SectionTitle(
+            tr('Best versions'),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (status != null)
+                Tooltip(
+                  message: switch (status) {
+                    BestStatus.names => tr('Searching under its other names…'),
+                    BestStatus.comparing => tr('Comparing sources…'),
+                  },
+                  child: const Padding(padding: EdgeInsets.all(8), child: Spinner(size: 14)),
+                ),
+              Builder(
+                builder: (context) => TextButton(
+                  style: TextButton.styleFrom(foregroundColor: p.muted, padding: const EdgeInsets.only(left: 12, right: 4)),
+                  onPressed: () => showActions(context, [
+                    MenuAct.header(tr('Best version')),
+                    for (final MapEntry(key: k, value: name) in rank.choiceLabels.entries)
+                      // Without page sizes there's nothing to order by them.
+                      if (k != 'quality' || k == by || app.settings.b('versions.quality'))
+                        MenuAct(name, () => app.settings.set('versions.rank', k), checked: k == by),
+                  ]),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [Text(rank.choiceLabels[by] ?? by), const Icon(Icons.arrow_drop_down, size: 20)]),
+                ),
+              ),
+            ]),
+          );
+        },
+      );
+}
+
+/// One title: the best copy's cover, source and figures, and the other sources behind the line at
+/// its foot. As tall from its first answer on, so nothing below it moves while sources come in.
+class BestCard extends StatelessWidget {
+  final BestRow row;
+  final SearchSession session;
+  const BestCard(this.row, this.session, {super.key});
+
+  static const _cover = Size(92, 134), _pad = 12.0;
+
+  /// How many of the others an opened row shows before "All".
+  static const _some = 5;
 
   @override
   Widget build(BuildContext context) {
-    final p = Theme.of(context).colorScheme;
-    final done = copies.where(loaded).length;
-    return Semantics(
-      label: tr('Sources in: {n} of {m}', {'n': done, 'm': copies.length}),
-      excludeSemantics: true,
-      child: SizedBox(
-        height: _slot,
-        child: LayoutBuilder(builder: (context, c) {
-          final fit = math.max(1, (c.maxWidth / _slot).floor());
-          final shown = copies.length <= fit ? copies : copies.take(fit - 1).toList();
-          return Row(children: [
-            for (final g in shown)
-              if (app.sources[g.source] case final src?)
-                SizedBox.square(
-                  dimension: _slot,
-                  child: Center(
-                    child: AnimatedOpacity(
-                      opacity: loaded(g) ? 1 : 0.3,
-                      duration: Motion.of(Motion.medium),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(Radii.sm),
-                          border: Border.all(color: g.key == best ? p.primary : Colors.transparent, width: 1.5),
-                        ),
-                        child: Padding(padding: const EdgeInsets.all(1.5), child: sourceIcon(src, size: _icon)),
-                      ),
-                    ),
-                  ),
+    final head = row.head, stats = row.stats, item = app.library.byKey[head.key], others = row.others;
+    final title = displayTitle(head), closed = row.open == RowOpen.closed;
+    void menu({Offset? at}) => showActions(context, _menu(context, head, row.whole), at: at);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      InkWell(
+        onTap: () => openDetail(context, head, item: item),
+        onLongPress: () {
+          haptic();
+          menu();
+        },
+        onSecondaryTapUp: (d) => menu(at: d.globalPosition),
+        child: Padding(
+          padding: const EdgeInsets.only(left: _pad, top: _pad),
+          child: KeepWords(
+            top: true,
+            need: math.max(widestWord(context, title, RowText.title(context)), SourceName.need(context, head.source)) + _pad,
+            lead: Padding(
+              padding: const EdgeInsets.only(right: _pad + 2, bottom: _pad),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(Radii.sm),
+                child: SizedBox.fromSize(size: _cover, child: GalleryCover(head, item: item, width: _cover.width)),
+              ),
+            ),
+            main: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: _cover.height + _pad),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: _pad),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
+                    const SizedBox(height: 4),
+                    SourceName(head.source, note: row.telling ? row.language.toUpperCase() : ''),
+                    const SizedBox(height: 2),
+                    row.compared == null
+                        ? Text(tr('Comparing…'), style: RowText.help(context))
+                        : stats == null
+                            ? Text(tr('Couldn\'t compare'), style: RowText.help(context))
+                            : CopyFigures(stats, px: !closed),
+                  ]),
                 ),
-            if (shown.length < copies.length) Text('+${copies.length - shown.length}', style: RowText.help(context)),
-          ]);
-        }),
+                if (others.isEmpty) const SizedBox(height: _pad) else _foot(context, others, closed),
+              ]),
+            ),
+          ),
+        ),
+      ),
+      if (!closed) ..._opened(context, others),
+    ]);
+  }
+
+  Widget _foot(BuildContext context, List<OtherCopy> others, bool closed) {
+    final p = Palette(context);
+    final label = row.waiting
+        ? tr('{n} of {m} sources in', {'n': row.sourcesIn, 'm': row.copies.length})
+        : plural(others.length, '1 other source', '{n} other sources');
+    return InkWell(
+      onTap: () => session.show(row.key, closed ? RowOpen.some : RowOpen.closed),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.only(right: _pad),
+          child: KeepWords(
+            need: widestWord(context, label, RowText.help(context)),
+            lead: Padding(padding: const EdgeInsetsDirectional.only(end: 8), child: _SourceStack([for (final o in others.take(3)) o])),
+            main: Text(label, style: RowText.help(context)),
+            side: Icon(closed ? Icons.expand_more : Icons.expand_less, color: p.muted),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _opened(BuildContext context, List<OtherCopy> others) {
+    // One more than fit is shown instead of a button for it alone.
+    final shown = row.open == RowOpen.all || others.length <= _some + 1 ? others : others.take(_some).toList();
+    final columns = CopyColumns.of(context, shown);
+    return [
+      for (final o in shown) CopyLine(o, columns, menu: o.waiting ? null : () => _menu(context, o.gallery, row.whole)),
+      if (shown.length < others.length)
+        InkWell(
+          onTap: () => session.show(row.key, RowOpen.all),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _pad + 4, vertical: 8),
+              child: Row(children: [
+                Expanded(
+                    child: Text(tr('All {n} sources', {'n': others.length}),
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(color: Theme.of(context).colorScheme.primary))),
+                Icon(Icons.expand_more, color: Theme.of(context).colorScheme.primary),
+              ]),
+            ),
+          ),
+        ),
+      const SizedBox(height: 8),
+    ];
+  }
+}
+
+/// A few sources' icons, one over the next, faint while their copy is on its way.
+class _SourceStack extends StatelessWidget {
+  final List<OtherCopy> copies;
+  const _SourceStack(this.copies);
+
+  static const _icon = 18.0, _step = 15.0, _edge = 2.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: _step * (copies.length - 1) + _icon + 2 * _edge,
+        height: _icon + 2 * _edge,
+        child: Stack(children: [
+          for (final (i, o) in copies.indexed)
+            if (app.sources[o.gallery.source] case final src?)
+              PositionedDirectional(
+                start: _step * i,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(Radii.sm)),
+                  child: Padding(
+                      padding: const EdgeInsets.all(_edge), child: Opacity(opacity: o.waiting ? 0.35 : 1, child: sourceIcon(src, size: _icon))),
+                ),
+              ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// How wide the columns of a list of [CopyLine]s are, so they line up; [name] is the least the
+/// sources' names need.
+class CopyColumns {
+  final double name, px, count;
+  const CopyColumns._(this.name, this.px, this.count);
+
+  static TextStyle? _nameStyle(BuildContext c) => Theme.of(c).textTheme.bodyMedium;
+
+  static String _px(VersionStats s) => s.px > 0 ? '${s.px} px' : '';
+  static String _count(VersionStats s) => '${s.chapters > 0 ? s.chapters : s.pages}';
+  static TextStyle? _countStyle(BuildContext c) => Theme.of(c).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600);
+
+  factory CopyColumns.of(BuildContext context, List<OtherCopy> copies) {
+    final all = [for (final c in copies) ?c.stats];
+    double widest(Iterable<String> texts, TextStyle? style) =>
+        texts.toSet().fold(0.0, (w, t) => t.isEmpty ? w : math.max(w, measureText(context, t, style).width.ceilToDouble()));
+    final help = RowText.help(context);
+    return CopyColumns._(
+        copies.fold(0.0, (w, c) => math.max(w, widestWord(context, app.sources[c.gallery.source]?.name ?? c.gallery.source, _nameStyle(context)))),
+        widest(all.map(_px), help),
+        math.max(widest(all.map(_count), _countStyle(context)), widest(all.map((s) => updatedAgo(s) ?? ''), help)));
+  }
+}
+
+/// One of a title's copies in a few columns: its source, how wide its pages are, and its chapters
+/// over when it was updated.
+class CopyLine extends StatelessWidget {
+  final OtherCopy copy;
+  final CopyColumns columns;
+  final List<MenuAct> Function()? menu;
+  const CopyLine(this.copy, this.columns, {super.key, this.menu});
+
+  @override
+  Widget build(BuildContext context) {
+    final g = copy.gallery, s = copy.stats, src = app.sources[g.source], help = RowText.help(context);
+    final name = src?.name ?? g.source, style = CopyColumns._nameStyle(context);
+    final warn = help?.copyWith(color: StatusColors.warn(context));
+    return InkWell(
+      onTap: () => openDetail(context, g, item: app.library.byKey[g.key]),
+      onLongPress: menu == null
+          ? null
+          : () {
+              haptic();
+              showActions(context, menu!());
+            },
+      onSecondaryTapUp: menu == null ? null : (d) => showActions(context, menu!(), at: d.globalPosition),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          child: KeepWords(
+            need: columns.name,
+            lead: src == null ? null : Padding(padding: const EdgeInsetsDirectional.only(end: 12), child: sourceIcon(src, size: 24)),
+            main: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(name, style: style),
+              if (copy.waiting) Text(tr('Loading…'), style: help) else if (s == null) Text(tr('Couldn\'t compare'), style: help),
+              if (s != null)
+                for (final w in _warnings(s)) Text(w, style: warn),
+            ]),
+            side: s == null
+                ? null
+                : Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (columns.px > 0)
+                      Padding(
+                          padding: const EdgeInsetsDirectional.only(start: 12),
+                          child: SizedBox(width: columns.px, child: Text(CopyColumns._px(s), textAlign: TextAlign.end, style: help))),
+                    const SizedBox(width: 16),
+                    SizedBox(
+                      width: columns.count,
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+                        Text(CopyColumns._count(s),
+                            semanticsLabel: s.chapters > 0 ? plural(s.chapters, '1 chapter', '{n} chapters') : plural(s.pages, '1 page', '{n} pages'),
+                            style: CopyColumns._countStyle(context)),
+                        if (updatedAgo(s) case final ago?) Text(ago, style: help),
+                      ]),
+                    ),
+                  ]),
+          ),
+        ),
       ),
     );
   }
@@ -275,13 +426,13 @@ class _VersionsScreenState extends State<VersionsScreen> {
         for (final (g, st) in cmp.ranked)
           CopyRow(
             gallery: g,
-            line: SourceLine(g.source, versionLine(st)),
+            line: CopyInfo(g.source, st),
             menu: g.key == current.key ? null : () => _menu(context, g, gr),
             trailing: g.key == current.key
                 ? Padding(padding: const EdgeInsets.only(right: 8), child: Text(tr('Current'), style: RowText.help(context)))
                 : TextButton(onPressed: () => _move(current, g), child: Text(tr('Move here'))),
           ),
-        for (final g in cmp.failed) CopyRow(gallery: g, line: SourceLine(g.source, tr('Couldn\'t compare'))),
+        for (final g in cmp.failed) CopyRow(gallery: g, line: SourceName(g.source, note: tr('Couldn\'t compare'))),
         for (final g in cmp.waiting) CopyRow(gallery: g, line: _Waiting(tr('Loading…'))),
         if (session.searching && session.left > 0)
           ConstrainedBox(constraints: const BoxConstraints(minHeight: 48), child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: searchingRow)),
@@ -344,14 +495,14 @@ class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
       BetterState.comparing => CopyRow(gallery: g, line: _Waiting(tr('Comparing sources…'))),
       BetterState.alone => CopyRow(gallery: g, line: Text(tr('No other source has it'), style: RowText.help(context))),
       BetterState.best => CopyRow(gallery: g, line: Text(tr('Already the best copy'), style: RowText.help(context)), onTap: () => openVersions(context, g)),
-      BetterState.moved => CopyRow(gallery: f!.best.$1, line: SourceLine(f.best.$1.source, tr('Moved here'))),
+      BetterState.moved => CopyRow(gallery: f!.best.$1, line: SourceName(f.best.$1.source, note: tr('Moved here'))),
       BetterState.better => CopyRow(
           gallery: g,
           onTap: () => openVersions(context, g),
           line: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SourceLine(f!.best.$1.source, versionLine(f.best.$2)),
-            const SizedBox(height: 2),
-            SourceLine(g.source, '${tr('in your library')} · ${versionLine(f.mine)}'),
+            CopyInfo(f!.best.$1.source, f.best.$2),
+            const SizedBox(height: 8),
+            CopyInfo(g.source, f.mine, note: tr('in your library')),
           ]),
           trailing: TextButton(onPressed: () => _move(g.key, f), child: Text(tr('Move'))),
         ),
@@ -375,59 +526,91 @@ class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
   }
 }
 
-/// "142 chapters · up to 145 · no gaps · EN · 1600 px · updated 2 days ago".
-String versionLine(VersionStats s) {
-  String num(double n) => n == n.roundToDouble() ? '${n.round()}' : '$n';
-  final now = DateTime.now();
-  return [
-    if (s.chapters > 0) plural(s.chapters, '1 chapter', '{n} chapters') else if (s.pages > 0) plural(s.pages, '1 page', '{n} pages'),
-    if (s.last case final l? when l.floor() > s.chapters) tr('up to {n}', {'n': num(l)}),
-    if (s.chapters > 1 && s.last != null) s.missing == 0 ? tr('no gaps') : plural(s.missing, '1 missing', '{n} missing'),
-    if (s.language.isNotEmpty) s.language.toUpperCase(),
-    if (s.px > 0) '${s.px} px',
-    if (s.broken) tr('pages didn\'t load'),
-    if (s.slow) tr('slow'),
-    if (s.updated case final u?) tr('updated {when}', {'when': timeAgo(u.isAfter(now) ? now : u)}),
-  ].join(' · ');
+/// When a copy got its newest chapter ("2 days ago"); null when the site doesn't say.
+String? updatedAgo(VersionStats s) {
+  final now = DateTime.now(), u = s.updated;
+  return u == null ? null : timeAgo(u.isAfter(now) ? now : u);
 }
 
-class SourceLine extends StatelessWidget {
-  final String source, text;
-  const SourceLine(this.source, this.text, {super.key});
+/// What's wrong with a copy, if anything.
+List<String> _warnings(VersionStats s) => [
+      if (s.missing > 0) plural(s.missing, '1 missing', '{n} missing'),
+      if (s.broken) tr('pages didn\'t load') else if (s.slow) tr('slow'),
+    ];
+
+/// A copy in one line: "142 chapters · 3 missing · 1600 px · 2 days ago". [px]: how wide its pages
+/// are, too.
+class CopyFigures extends StatelessWidget {
+  final VersionStats stats;
+  final bool px;
+  const CopyFigures(this.stats, {super.key, this.px = true});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stats, help = RowText.help(context);
+    final parts = [
+      if (s.chapters > 0 || s.pages > 0)
+        (
+          s.chapters > 0 ? plural(s.chapters, '1 chapter', '{n} chapters') : plural(s.pages, '1 page', '{n} pages'),
+          TextStyle(fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface),
+        ),
+      for (final w in _warnings(s)) (w, TextStyle(color: StatusColors.warn(context))),
+      if (px && s.px > 0) ('${s.px} px', null),
+      if (updatedAgo(s) case final ago?) (ago, null),
+    ];
+    // A line ends between two figures, inside one only when it's wider than the line.
+    return MergeSemantics(
+      child: Wrap(children: [
+        for (final (i, (text, style)) in parts.indexed)
+          Text.rich(TextSpan(children: [TextSpan(text: text, style: style), if (i < parts.length - 1) const TextSpan(text: ' · ')]), style: help),
+      ]),
+    );
+  }
+}
+
+/// A source's icon and name, and a [note] after it ("EN").
+class SourceName extends StatelessWidget {
+  final String source, note;
+  const SourceName(this.source, {super.key, this.note = ''});
 
   /// The width a line of [source]'s takes without breaking the source's name.
   static double need(BuildContext context, String source) {
     final src = app.sources[source];
-    return (src == null ? 0 : 16 + 6) + widestWord(context, src?.name ?? source, RowText.help(context)?.copyWith(fontWeight: FontWeight.w600));
+    return (src == null ? 0 : 16 + 6) + widestWord(context, src?.name ?? source, RowText.help(context));
   }
 
   @override
   Widget build(BuildContext context) {
-    final src = app.sources[source];
+    final src = app.sources[source], name = src?.name ?? source;
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (src != null) Padding(padding: const EdgeInsets.only(top: 1, right: 6), child: sourceIcon(src, size: 16)),
-      Flexible(
-        child: Text.rich(
-          TextSpan(children: [
-            TextSpan(text: src?.name ?? source, style: const TextStyle(fontWeight: FontWeight.w600)),
-            if (text.isNotEmpty) TextSpan(text: ' · $text'),
-          ]),
-          style: RowText.help(context),
-        ),
-      ),
+      if (src != null) Padding(padding: const EdgeInsetsDirectional.only(top: 1, end: 6), child: sourceIcon(src, size: 16)),
+      Flexible(child: Text(note.isEmpty ? name : '$name · $note', style: RowText.help(context))),
     ]);
   }
+}
+
+/// A copy's source, with its language, over its figures.
+class CopyInfo extends StatelessWidget {
+  final String source, note;
+  final VersionStats stats;
+  const CopyInfo(this.source, this.stats, {super.key, this.note = ''});
+
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        SourceName(source, note: [if (stats.language.isNotEmpty) stats.language.toUpperCase(), if (note.isNotEmpty) note].join(' · ')),
+        const SizedBox(height: 2),
+        CopyFigures(stats),
+      ]);
 }
 
 /// A copy: its cover, title and [line], opening its page on tap.
 class CopyRow extends StatelessWidget {
   final Gallery gallery;
-  final bool cover;
   final Widget line;
   final Widget? trailing;
   final List<MenuAct> Function()? menu;
   final VoidCallback? onTap;
-  const CopyRow({super.key, required this.gallery, this.cover = true, required this.line, this.trailing, this.menu, this.onTap});
+  const CopyRow({super.key, required this.gallery, required this.line, this.trailing, this.menu, this.onTap});
 
   @override
   Widget build(BuildContext context) => Watch(on: [app.settings.part('grid.')], builder: (context, _) => _build(context));
@@ -447,23 +630,19 @@ class CopyRow extends StatelessWidget {
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
         child: Padding(
-          padding: EdgeInsets.fromLTRB(cover ? 12 : 12 + coverW + 12, 8, trailing == null ? 12 : 4, 8),
+          padding: EdgeInsets.fromLTRB(12, 8, trailing == null ? 12 : 4, 8),
           child: Row(children: [
-            if (cover) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(Radii.sm),
-                child: SizedBox(width: coverW, height: coverW * 1.45, child: GalleryCover(gallery, item: item, width: coverW)),
-              ),
-              const SizedBox(width: 12),
-            ],
+            ClipRRect(
+              borderRadius: BorderRadius.circular(Radii.sm),
+              child: SizedBox(width: coverW, height: coverW * 1.45, child: GalleryCover(gallery, item: item, width: coverW)),
+            ),
+            const SizedBox(width: 12),
             Expanded(
               child: KeepWords(
-                need: math.max(cover ? widestWord(context, displayTitle(gallery), RowText.title(context)) : 0, SourceLine.need(context, gallery.source)),
+                need: math.max(widestWord(context, displayTitle(gallery), RowText.title(context)), SourceName.need(context, gallery.source)),
                 main: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                  if (cover) ...[
-                    Text(displayTitle(gallery), maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
-                    const SizedBox(height: 3),
-                  ],
+                  Text(displayTitle(gallery), maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
+                  const SizedBox(height: 3),
                   line,
                 ]),
                 side: trailing,

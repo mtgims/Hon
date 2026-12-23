@@ -51,6 +51,10 @@ and the files it exports and imports (settings, rules, backups).
 - In continuous scroll, a chapter opens again exactly where you left it, partway down a long page too, instead of at the top of that page; turning the screen or changing the reading mode keeps the place as well.
 
 ### Changed
+- Best versions is easier on the eye: bigger covers, the best copy's source with its chapters and last update, and the other sources as small icons. Tap a title to compare them in columns, the next best five first and then all, with how wide each one's pages are. The menu beside the heading picks what makes a copy the best: Most chapters, Newest or Largest pages (Settings › Search too, where Largest pages was Sharpest).
+- Best versions puts the title you searched for first, by any of its names and even with a letter wrong, instead of the one most sources have. A search with a typo or only part of a name also looks for that title under its other names, so its versions in other languages show too, when it's clear which title you meant.
+- Best versions measures pages better: by their width, so a double page doesn't pass for a sharper copy, on up to three pages from different parts of a chapter when copies are otherwise as good, and it downloads only the start of each page where the site allows it.
+- Dates say weeks, months and years (“3 weeks ago”, “13 months ago”) instead of hundreds of days.
 - Double-tap in the reader zooms in and out smoothly, in every reading mode, as do the zoom keys and buttons.
 - A tap in the middle of the page shows or hides the reader's bars sooner, a double-tap still doesn't show them, and on Android they no longer jump when the system's own bars come in.
 - Settings no longer says “gallery”: Gallery grid is now Cover grid and Gallery page is Title page, and Downloads sets how many downloads run at once.
@@ -74,6 +78,7 @@ and the files it exports and imports (settings, rules, backups).
 - Android: a web page a source opens out of sight (KuManga reads each chapter through one, browser checks run in one) is kept for a minute once it's done and used again, instead of a new one being made each time, which held up the screen for up to a tenth of a second.
 
 ### Fixed
+- Best versions no longer shows a title twice in one language because a source lists it twice, or because some sites credit its authors by their pen names and others by their real ones, and a copy with a misnumbered chapter (a “6235” among 640) no longer counts as the one with the most chapters.
 - Covers in a search of all sources, in the Catalogue row above them and in a catalogue title's Similar tab follow Settings › Cover grid › Layout like everywhere else, with the title over the cover by default, instead of always having it underneath.
 - Updating many extensions no longer brings up one message after another, a minute's worth of them: what's waiting is said once, what was installed or needs your OK once at the end, and a new message replaces those still waiting to show.
 - A title's page no longer offers Details in its ⋮ menu, which only opened the same page again.
@@ -112,6 +117,7 @@ and the files it exports and imports (settings, rules, backups).
 - Android: a hidden page an extension opens with your sign-in for its site keeps its cookies in a store of that extension's own, so another extension's page on the same site can't read them. Other hidden pages still share one store, which costs no extra memory. Needs a WebView with profiles: older ones keep sharing.
 
 ### Internal
+- `PageCheck` (`lib/core/page_check.dart`) measures a copy's pages and `imageSize` (`lib/core/image_size.dart`) reads a picture's size from its first bytes, AVIF included; `Net.getStart` and `TransportResponse.readStart` fetch only those. `Source.pageSize` lets a source whose pages come scrambled or encrypted say their real size. `VersionRanking` is the one order copies are ranked in, and `CopyInfo`/`CopyLine` (`lib/ui/best_versions.dart`) draw a copy on all four screens that compare them.
 - `HiddenPage.watch`: a page that reports what changed on it (Android's, from its own process) instead of being asked every tick; `BrowserChecks` asks the others. Strings over 64 KB between Hon and the pages' process go through a file in the cache, since Binder refuses a message over 1 MB. `host.browser.run` refuses an answer over 16 MB. When the pages' renderer ends, their calls fail and the process stays, instead of the process crashing. `integration_test/hidden_pages_android_test.dart` runs on the Android emulator in CI.
 
 - Text that sizes a layout is measured through `measureText`, as `Text` draws it (bold text included); the UI audit tours a bold, large-text layout and flags any word broken across lines.

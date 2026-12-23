@@ -150,7 +150,11 @@ String timeAgo(DateTime t) {
   if (d.inMinutes < 1) return tr('just now');
   if (d.inHours < 1) return tr('{n} min ago', {'n': d.inMinutes});
   if (d.inDays < 1) return tr('{n} h ago', {'n': d.inHours});
-  return d.inDays == 1 ? tr('yesterday') : tr('{n} days ago', {'n': d.inDays});
+  if (d.inDays == 1) return tr('yesterday');
+  if (d.inDays < 14) return tr('{n} days ago', {'n': d.inDays});
+  if (d.inDays < 61) return tr('{n} weeks ago', {'n': d.inDays ~/ 7});
+  final months = d.inDays * 12 ~/ 365;
+  return months < 24 ? tr('{n} months ago', {'n': months}) : tr('{n} years ago', {'n': d.inDays ~/ 365});
 }
 
 /// Fetched through the app's own client (proxy, cookies, disk cache).
