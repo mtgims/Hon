@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/models.dart';
@@ -995,6 +996,29 @@ void main() {
     await t.enterText(find.byType(TextField), 'gallery 3');
     await t.pumpAndSettle();
     expect(find.text('Gallery 3'), findsOneWidget, reason: 'older than the first page, found anyway');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('history: filters reach it once turned on there, past a page that is all hidden', (t) async {
+    await start(t);
+    app.history.record(Gallery(source: 'none', id: 'old', title: 'Old one', pages: 9), 0);
+    for (var i = 0; i < 60; i++) {
+      app.history.record(g(i), 0);
+    }
+    app.settings.rules = [BlRule(field: BlField.title, pattern: 'Gallery', match: BlMatch.contains)];
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: const HistoryScreen())));
+    await t.pumpAndSettle();
+    expect(find.text('Gallery 59'), findsOneWidget, reason: 'off by default');
+
+    app.settings.set('bl.history', true);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Gallery'), findsNothing);
+    expect(find.text('Old one'), findsOneWidget);
+
+    app.settings.rules = [BlRule(field: BlField.title, pattern: 'Old one', action: BlAction.dim)];
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.text('Old one'), 2000);
+    expect(t.widget<Opacity>(find.ancestor(of: find.text('Old one'), matching: find.byType(Opacity)).first).opacity, .3);
     await t.pumpWidget(const SizedBox());
   });
 

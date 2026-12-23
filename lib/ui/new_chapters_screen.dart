@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/downloads.dart';
 import '../core/models.dart';
+import '../core/settings.dart' show Settings;
 import '../core/shelf.dart';
 import '../core/l10n.dart';
 import 'chapters.dart';
@@ -60,12 +61,12 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
 
   @override
   Widget build(BuildContext context) => Watch(
-        on: [app.shelf, app.shelf.checkProgress, app.history, app.downloads, app.library, for (final k in const ['upd.', 'ui.layout']) app.settings.part(k)],
+        on: [app.shelf, app.shelf.checkProgress, app.history, app.downloads, app.library, for (final k in const ['upd.', 'ui.layout', ...Settings.filterParts]) app.settings.part(k)],
         builder: (context, _) {
           final shelf = app.shelf, run = shelf.checking;
           final rows = <Object>[];
           String? day;
-          for (final u in shelf.updates) {
+          for (final u in shelf.shownUpdates) {
             final e = shelf[u.key];
             if (e == null) continue;
             final d = _day(u.at);
@@ -170,11 +171,15 @@ class _UpdateRow extends StatelessWidget {
                 onPressed: app.sources.containsKey(series.source) ? () => app.downloads.add(g) : null,
                 icon: const Icon(Icons.download_outlined, size: 20));
     return Builder(
-      builder: (context) => GestureDetector(
-        onSecondaryTapUp: (d) => _menu(context, d.globalPosition),
-        child: InkWell(
+      builder: (context) => FilteredRow(
+        series,
+        where: 'updates',
+        cover: GalleryCover(series, item: app.library.byKey[series.key], width: 42),
+        onTap: () => openChapter(context, series, ChapterEntry(update.chapter, g, saved)),
+        builder: (context, cover, title, onTap) => InkWell(
           borderRadius: BorderRadius.circular(Radii.md),
-          onTap: () => openChapter(context, series, ChapterEntry(update.chapter, g, saved)),
+          onSecondaryTapUp: (d) => _menu(context, d.globalPosition),
+          onTap: onTap,
           onLongPress: () {
             haptic();
             _menu(context);
@@ -186,12 +191,12 @@ class _UpdateRow extends StatelessWidget {
               child: Row(children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(Radii.sm),
-                  child: SizedBox(width: 42, height: 58, child: GalleryCover(series, item: app.library.byKey[series.key], width: 42)),
+                  child: SizedBox(width: 42, height: 58, child: cover),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(series.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w600)),
+                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w600)),
                     const SizedBox(height: 2),
                     Text(update.chapter.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
                   ]),

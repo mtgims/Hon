@@ -229,6 +229,8 @@ const options = <Opt>[
   Opt('bl.browse', 'Filter behavior', 'Apply while browsing', SType.toggle, true),
   Opt('bl.favorites', 'Filter behavior', 'Apply to favorites', SType.toggle, false),
   Opt('bl.library', 'Filter behavior', 'Apply to my library', SType.toggle, false),
+  Opt('bl.updates', 'Filter behavior', 'Apply to Updates', SType.toggle, false),
+  Opt('bl.history', 'Filter behavior', 'Apply to History', SType.toggle, false),
   Opt('bl.downloads', 'Filter behavior', 'Skip hidden titles in bulk downloads', SType.toggle, false),
   Opt('bl.showCount', 'Filter behavior', 'Show how many were hidden', SType.toggle, true),
   Opt('bl.blur', 'Filter behavior', 'Blur strength', SType.slider, 14.0, min: 2, max: 40, divisions: 38),

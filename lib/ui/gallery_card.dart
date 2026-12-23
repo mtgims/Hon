@@ -246,10 +246,13 @@ Widget blurredCover(Widget cover) {
 /// dim it.
 class FilteredRow extends StatefulWidget {
   final Gallery gallery;
+
+  /// Which filter setting applies, as for [Settings.verdict].
+  final String where;
   final Widget cover;
   final VoidCallback onTap;
   final Widget Function(BuildContext context, Widget cover, String name, VoidCallback onTap) builder;
-  const FilteredRow(this.gallery, {super.key, required this.cover, required this.onTap, required this.builder});
+  const FilteredRow(this.gallery, {super.key, this.where = 'browse', required this.cover, required this.onTap, required this.builder});
   @override
   State<FilteredRow> createState() => _FilteredRowState();
 }
@@ -261,7 +264,7 @@ class _FilteredRowState extends State<FilteredRow> {
   Widget build(BuildContext context) => Watch(
         on: [for (final k in const [...Settings.filterParts, 'grid.']) app.settings.part(k)],
         builder: (context, _) {
-          final g = widget.gallery, action = _revealed ? null : app.settings.verdict(g, 'browse').action;
+          final g = widget.gallery, action = _revealed ? null : app.settings.verdict(g, widget.where).action;
           final row = action == BlAction.blur
               ? widget.builder(context, blurredCover(widget.cover), tr('Blurred by your filters'), () => setState(() => _revealed = true))
               : widget.builder(context, widget.cover, displayTitle(g), widget.onTap);

@@ -9,6 +9,7 @@ import 'package:extension_engine/extension_engine.dart' show FileStorage, Memory
 import '../extensions/extensions.dart';
 import '../extensions/web_pages.dart';
 import '../sources/source.dart';
+import 'blacklist.dart' show BlAction;
 import 'downloads.dart';
 import 'library.dart';
 import 'library_folder.dart';
@@ -217,6 +218,8 @@ class App {
     final db = persist ? await Db.open(p.join(data, 'hon.db'), honSchema) : Db.memory(honSchema);
     final history = History(db, settings, json: p.join(data, 'history.json'));
     final shelf = Shelf(db: db, json: p.join(data, 'library.json'));
+    shelf.hides = (g) => settings.verdict(g, 'updates').action == BlAction.hide;
+    Listenable.merge([for (final k in Settings.filterParts) settings.part(k)]).addListener(shelf.refilter);
     // The first start after hon.db came in (or after an older Hon wrote the JSON files): the app
     // opens meanwhile, empty, and fills in when they're in.
     final bringIn = await history.toBringIn() || await shelf.toBringIn();

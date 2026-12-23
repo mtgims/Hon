@@ -1216,6 +1216,8 @@ const es419 = <String, Object>{
   'Apply while browsing': 'Aplicar al explorar',
   'Apply to favorites': 'Aplicar a favoritos',
   'Apply to my library': 'Aplicar a mi biblioteca',
+  'Apply to Updates': 'Aplicar a Novedades',
+  'Apply to History': 'Aplicar al Historial',
   'Skip hidden titles in bulk downloads': 'Omitir títulos ocultos en descargas masivas',
   'Show how many were hidden': 'Mostrar cuántas se ocultaron',
   'Blur strength': 'Intensidad del difuminado',

@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/blacklist.dart';
+import '../core/models.dart';
 import '../core/l10n.dart';
 import 'kit/kit.dart';
 import 'gallery_card.dart';
@@ -79,7 +81,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         builder: (context, _) {
           final all = app.history.latest;
           _read();
-          final l = _rows ?? const <HistoryEntry>[];
+          final l = [for (final e in _rows ?? const <HistoryEntry>[]) if (app.settings.verdict(_titleOf(e), 'history').action != BlAction.hide) e];
           // Headings and rows in one flat list, for a lazy builder.
           final rows = <Object>[];
           DateTime? day;
@@ -117,7 +119,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     : EmptyState(Icons.history, app.settings.b('priv.history') ? tr('Nothing read yet') : tr('History is off (Settings › Privacy)'))
                 : _rows == null
                     ? const SizedBox()
-                    : l.isEmpty
+                    : l.isEmpty && _next == null
                     ? EmptyState(Icons.search_off, tr('No matches'))
                     : WidthBuilder(builder: (context, width) {
                         final pad = desk ? 24.0 : 8.0, side = ((width - 860) / 2).clamp(pad, double.infinity);
@@ -136,6 +138,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
         },
       );
 }
+
+/// What [e]'s row is of: the series of a chapter, else the gallery read.
+Gallery _titleOf(HistoryEntry e) => e.gallery.chapter.isNotEmpty ? e.gallery.series : e.gallery;
 
 /// The end of what's read so far: reaching it reads the next page.
 class _More extends StatefulWidget {
@@ -194,7 +199,7 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final read = e.gallery, chapter = read.chapter.isNotEmpty;
-    final g = chapter ? read.series : read;
+    final g = _titleOf(e);
     final item = app.library.byKey[g.key], readItem = app.library.byKey[read.key];
     final page = read.pages > 0 ? 'p. ${e.page + 1}/${read.pages}' : 'p. ${e.page + 1}';
     final line = [if (chapter) read.chapterTitle, page, TimeOfDay.fromDateTime(e.at).format(context)].join(' · ');
@@ -209,34 +214,40 @@ class _Row extends StatelessWidget {
           MenuAct(tr('Remove from history'), remove, icon: Icons.history_toggle_off),
         ]);
     const coverW = 52.0;
-    return InkWell(
-      borderRadius: BorderRadius.circular(Radii.md),
+    return FilteredRow(
+      g,
+      where: 'history',
+      cover: GalleryCover(g, item: item, width: coverW),
       onTap: () => openDetail(context, g, item: item),
-      onLongPress: () {
-        haptic();
-        menu();
-      },
-      onSecondaryTapUp: (d) => menu(d.globalPosition),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(Radii.sm),
-            child: SizedBox(width: coverW, height: coverW * 1.45, child: GalleryCover(g, item: item, width: coverW)),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-              Text(displayTitle(g), maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
-              const SizedBox(height: 3),
-              Text(line, style: RowText.help(context)),
-            ]),
-          ),
-          // Narrow (a big app size): the title needs the room; Remove stays in the menu.
-          if (MediaQuery.sizeOf(context).width >= 360)
-            IconButton(tooltip: tr('Remove from history'), icon: const Icon(Icons.delete_outline), onPressed: remove),
-          IconButton(tooltip: chapter ? tr('Continue {chapter}', {'chapter': read.chapterTitle}) : tr('Continue'), icon: const Icon(Icons.play_arrow), onPressed: resume),
-        ]),
+      builder: (context, cover, title, onTap) => InkWell(
+        borderRadius: BorderRadius.circular(Radii.md),
+        onTap: onTap,
+        onLongPress: () {
+          haptic();
+          menu();
+        },
+        onSecondaryTapUp: (d) => menu(d.globalPosition),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(Radii.sm),
+              child: SizedBox(width: coverW, height: coverW * 1.45, child: cover),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
+                const SizedBox(height: 3),
+                Text(line, style: RowText.help(context)),
+              ]),
+            ),
+            // Narrow (a big app size): the title needs the room; Remove stays in the menu.
+            if (MediaQuery.sizeOf(context).width >= 360)
+              IconButton(tooltip: tr('Remove from history'), icon: const Icon(Icons.delete_outline), onPressed: remove),
+            IconButton(tooltip: chapter ? tr('Continue {chapter}', {'chapter': read.chapterTitle}) : tr('Continue'), icon: const Icon(Icons.play_arrow), onPressed: resume),
+          ]),
+        ),
       ),
     );
   }

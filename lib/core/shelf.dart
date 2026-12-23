@@ -549,10 +549,25 @@ class Shelf extends ChangeNotifier with Store {
     return true;
   }
 
+  /// Whether the user's filters hide a title from Updates; [refilter] once they change.
+  bool Function(Gallery g) hides = (_) => false;
+  var _hidden = Expando<bool>();
+
+  void refilter() {
+    _hidden = Expando();
+    if (updates.isNotEmpty) notifyListeners();
+  }
+
+  /// [updates] without those of titles the user's filters hide.
+  Iterable<ShelfUpdate> get shownUpdates => updates.where((u) {
+        final g = entries[u.key]?.gallery;
+        return g == null || !(_hidden[g] ??= hides(g));
+      });
+
   /// Chapters found since Updates was last opened.
   int get unseen {
     final since = lastSeen;
-    return since == null ? updates.length : updates.takeWhile((u) => u.at.isAfter(since)).length;
+    return (since == null ? shownUpdates : shownUpdates.takeWhile((u) => u.at.isAfter(since))).length;
   }
 
   void markSeen() {
