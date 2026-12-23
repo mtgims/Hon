@@ -51,7 +51,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Changed
 - Double-tap in the reader zooms in and out smoothly, in every reading mode, as do the zoom keys and buttons.
-- A tap in the middle of the page shows or hides the reader's bars at once instead of a quarter of a second later, and on Android they no longer jump when the system's own bars come in.
+- A tap in the middle of the page shows or hides the reader's bars sooner, a double-tap still doesn't show them, and on Android they no longer jump when the system's own bars come in.
 - Settings no longer says “gallery”: Gallery grid is now Cover grid and Gallery page is Title page, and Downloads sets how many downloads run at once.
 - Android: sites checked out of sight (a hidden browser check, a site that needs a browser) no longer make Hon stutter: their pages run in a process of their own, which closes 15 s after the last one, and start with the source's own cookies. The pages tell Hon when something on them changes instead of Hon asking several times a second, so a check that passes is noticed at once. A source that hands such a page a lot of HTML, or reads a lot back from it, no longer closes Hon. Hon's requests carry the same browser hints as its web view.
 - Compare sources and a catalogue title's best copy no longer wait for the slowest source before searching the others again by a name just found: a site that lists the title only under its English name finds it as soon as another site gives that name.

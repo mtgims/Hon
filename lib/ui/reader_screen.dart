@@ -579,39 +579,55 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   Timer? _tapWait;
-  VoidCallback? _tapRest; // what the last tap still has to do, unless a second makes it a double-tap
+  bool _tapOpen = false; // a second tap would make the last one a double-tap
+  VoidCallback? _tapRest; // what the last tap does, once it isn't one
   bool? _menuWas; // before the last tap
   Offset _tapAt = Offset.zero;
 
-  /// A tap acts at once wherever a second one can take it back: the bars, which a double-tap puts
-  /// back as they were. Only page turns that share their spot with a double-tap wait for it.
+  /// By touch, a tap where a double-tap zooms holds until no finger lands again. A slower second
+  /// tap still zooms, and puts the bars back as they were. A mouse's clicks act at once.
   @override
   void _tap(TapUpDetails d, {VoidCallback? zoom}) {
     final touch = !isDesktop(context), at = _onScreen(d.globalPosition);
     // A page zoomed by touch is being panned, not turned.
     final a = zoomed && touch ? 'menu' : _actionAt(at);
     final doubles = zoom != null && app.settings.d('reader.doubleTapZoom') > 1 && (a == 'menu' || (touch && !app.settings.b('reader.fastTaps')));
-    if (doubles && _tapRest != null && (at - _tapAt).distance < kDoubleTapSlop) {
-      _tapWait?.cancel();
+    if (doubles && _tapOpen && _nearTap(at)) {
+      if (_tapRest == null) _setMenu(_menuWas ?? menu);
       _tapRest = null;
-      _setMenu(_menuWas ?? menu);
+      _finishTap();
       return zoom();
     }
     _finishTap();
     if (!doubles) return act(a);
     _tapAt = at;
     _menuWas = menu;
-    setState(() => _tapRest = a == 'menu' ? () {} : () => act(a));
-    if (a == 'menu') act(a);
-    _tapWait = Timer(touch ? doubleTapWindow : kDoubleTapTimeout, _finishTap);
+    setState(() => _tapOpen = true);
+    if (!touch) {
+      act(a);
+      _tapWait = Timer(kDoubleTapTimeout, _finishTap);
+      return;
+    }
+    _tapRest = () => act(a);
+    _tapWait = Timer(tapHold, () {
+      // Only the bars can be taken back.
+      if (a != 'menu') return _finishTap();
+      _tapRest = null;
+      act(a);
+      _tapWait = Timer(kDoubleTapTimeout - tapHold, _finishTap);
+    });
   }
 
+  bool _nearTap(Offset at) => (at - _tapAt).distance < kDoubleTapSlop;
+
+  /// The last tap was just that: it acts, if it hasn't yet.
   void _finishTap() {
-    final rest = _tapRest;
-    if (rest == null || !mounted) return;
     _tapWait?.cancel();
-    setState(() => _tapRest = null);
-    rest();
+    if (!_tapOpen || !mounted) return;
+    final rest = _tapRest;
+    _tapRest = null;
+    setState(() => _tapOpen = false);
+    rest?.call();
   }
 
   @override
@@ -632,12 +648,16 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     settleStripZoom();
     pageZoom.page?.settle();
     if (e.kind != PointerDeviceKind.touch) return;
+    // Perhaps a double-tap's second: what it turns out to be decides.
+    if (_tapOpen && _nearTap(e.localPosition)) _tapWait?.cancel();
     fingers[e.pointer] = e.localPosition;
     // Two fingers never scroll or turn pages.
     if (fingers.length == 2) setState(() {});
   }
 
   void _fingerUp(PointerEvent e) {
+    // Not a tap, or it would be over: a scroll or a pinch came after the last one.
+    if (_tapOpen && !(_tapWait?.isActive ?? false)) _tapWait = Timer(Duration.zero, _finishTap);
     if (fingers.remove(e.pointer) == null || fingers.length != 1) return;
     if (webtoon && (wz - 1).abs() < .06) stripZoomTo(1, Offset(viewW / 2, viewH / 2));
     setState(() {});
@@ -742,7 +762,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                 Positioned.fill(
                   // The second tap of a double-tap is the page's, not a button's that just came up.
                   child: IgnorePointer(
-                    ignoring: _tapRest != null,
+                    ignoring: _tapOpen,
                     child: AnimatedSwitcher(
                       // Glass can't fade: its blur only shows at full strength.
                       // In about as slowly as Android's own bars, so both come up together.

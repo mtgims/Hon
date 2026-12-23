@@ -98,45 +98,112 @@ void main() {
     });
   }
 
-  testWidgets('the bars show on the next frame; a second tap takes them back and never reaches their buttons', (t) async {
-    await start(t);
-    app.settings.set('theme.animations', true);
-    final modes = <String>[], m = t.binding.defaultBinaryMessenger;
-    m.setMockMethodCallHandler(SystemChannels.platform, (c) async {
-      if (c.method == 'SystemChrome.setEnabledSystemUIMode') modes.add('${c.arguments}'.split('.').last);
-      return null;
-    });
-    addTearDown(() => m.setMockMethodCallHandler(SystemChannels.platform, null));
-    await t.pumpWidget(reader());
-    await calm(t);
-    modes.clear();
-    await t.tapAt(middle);
-    await t.pump();
-    expect(find.text('Reading'), findsOneWidget);
-    expect(modes, ['edgeToEdge'], reason: 'the system bars come with them');
-    await calm(t);
-    expect(modes, ['edgeToEdge']);
-    final play = t.getCenter(find.byIcon(Icons.play_arrow));
-    await t.tapAt(middle);
-    await calm(t);
-    expect(find.text('Reading'), findsNothing);
-    expect(modes, ['edgeToEdge', 'immersiveSticky']);
+  group('the bars', () {
+    late List<String> modes;
+    Future<void> open(WidgetTester t) async {
+      await start(t);
+      app.settings.set('theme.animations', true);
+      modes = [];
+      final m = t.binding.defaultBinaryMessenger;
+      m.setMockMethodCallHandler(SystemChannels.platform, (c) async {
+        if (c.method == 'SystemChrome.setEnabledSystemUIMode') modes.add('${c.arguments}'.split('.').last);
+        return null;
+      });
+      addTearDown(() => m.setMockMethodCallHandler(SystemChannels.platform, null));
+      await t.pumpWidget(reader());
+      await calm(t);
+      modes.clear();
+    }
 
-    modes.clear();
-    app.settings.set('reader.tapRight', 'menu');
-    await t.pump();
-    await doubleTap(t, play);
-    await calm(t);
-    expect(drawn(t, 'ltr').scale, closeTo(2.5, .01));
-    expect(find.text('Reading'), findsNothing);
-    expect(modes, ['edgeToEdge', 'immersiveSticky'], reason: 'taken back with the bars');
-    await t.tapAt(middle);
-    await calm(t);
-    expect(find.byIcon(Icons.play_arrow), findsOneWidget, reason: 'auto-advance was not started');
-    await doubleTap(t, middle);
-    await calm(t);
-    expect(find.text('Reading'), findsOneWidget, reason: 'shown before the double-tap, shown after');
-    await t.pumpWidget(const SizedBox());
+    final bars = find.text('Reading');
+
+    testWidgets('a double-tap never shows them, nor the system\u2019s, however long its second tap is held', (t) async {
+      await open(t);
+      for (final held in [20, 400]) {
+        await t.tapAt(middle);
+        for (var i = 0; i < 8; i++) {
+          await t.pump(const Duration(milliseconds: 20));
+          expect(bars, findsNothing);
+        }
+        final second = await t.startGesture(middle);
+        for (var i = 0; i < held; i += 20) {
+          await t.pump(const Duration(milliseconds: 20));
+          expect(bars, findsNothing);
+        }
+        await second.up();
+        for (var i = 0; i < 30; i++) {
+          await t.pump(const Duration(milliseconds: 20));
+          expect(bars, findsNothing);
+        }
+        expect(drawn(t, 'ltr').scale, closeTo(held == 20 ? 2.5 : 1, .01));
+      }
+      expect(modes, isEmpty);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a tap shows them with the system\u2019s once no finger lands again, and takes them away', (t) async {
+      await open(t);
+      await t.tapAt(middle);
+      await t.pump(const Duration(milliseconds: 180));
+      await t.pump();
+      expect(bars, findsOneWidget);
+      expect(modes, ['edgeToEdge']);
+      await calm(t);
+      await t.tapAt(middle);
+      await calm(t);
+      expect(bars, findsNothing);
+      expect(modes, ['edgeToEdge', 'immersiveSticky']);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a slow second tap still zooms, takes them back, and never reaches their buttons', (t) async {
+      await open(t);
+      await t.tapAt(middle);
+      await calm(t);
+      final play = t.getCenter(find.byIcon(Icons.play_arrow));
+      await t.tapAt(middle);
+      await calm(t);
+      app.settings.set('reader.tapRight', 'menu');
+      await t.pump();
+      await t.tapAt(play);
+      await t.pump(const Duration(milliseconds: 180));
+      await t.pump(const Duration(milliseconds: 60));
+      expect(bars, findsOneWidget);
+      await t.tapAt(play);
+      await calm(t);
+      expect(drawn(t, 'ltr').scale, closeTo(2.5, .01));
+      expect(bars, findsNothing);
+      await t.tapAt(middle);
+      await calm(t);
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget, reason: 'auto-advance was not started');
+      await doubleTap(t, middle);
+      await calm(t);
+      expect(bars, findsOneWidget, reason: 'shown before the double-tap, shown after');
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a scroll right after a tap doesn\u2019t lose the tap', (t) async {
+      await open(t);
+      app.settings.set('reader.mode', 'webtoon');
+      await calm(t);
+      await t.tapAt(middle);
+      await t.pump(const Duration(milliseconds: 60));
+      await t.dragFrom(middle, const Offset(0, -200));
+      await calm(t);
+      expect(bars, findsOneWidget);
+      expect(drawn(t, 'webtoon').scale, closeTo(1, .001));
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('with double-tap zoom off, a tap shows them on the next frame', (t) async {
+      await open(t);
+      app.settings.set('reader.doubleTapZoom', 1.0);
+      await t.pump();
+      await t.tapAt(middle);
+      await t.pump();
+      expect(bars, findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
   });
 
   for (final style in ['material', 'ios']) {
@@ -152,6 +219,7 @@ void main() {
       await t.pumpWidget(reader());
       await calm(t);
       await t.tapAt(middle);
+      await t.pump(const Duration(milliseconds: 180));
       await t.pump();
       (Rect, Rect) places() => (t.getRect(find.byTooltip('Reader settings')), t.getRect(find.byIcon(Icons.play_arrow)));
       final first = places();

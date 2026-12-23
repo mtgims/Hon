@@ -503,7 +503,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('reader: a tap turns the page or shows the bars at once, and a double-tap zooms', (t) async {
+  testWidgets('reader: sides turn pages at once, the middle shows the bars, and a double-tap zooms', (t) async {
     await start(t);
     app.settings.set('reader.pageNumber', true);
     await t.pumpWidget(reader());
@@ -520,6 +520,7 @@ void main() {
 
     await t.pump(const Duration(seconds: 1));
     await t.tapAt(const Offset(187, 400));
+    await t.pump(const Duration(milliseconds: 180));
     await t.pump();
     expect(find.text('Reading'), findsOneWidget);
     await t.pump(const Duration(milliseconds: 300));

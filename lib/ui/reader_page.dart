@@ -179,8 +179,9 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
       );
 }
 
-/// How long after a tap a second one makes it a double-tap.
-const doubleTapWindow = Duration(milliseconds: 260);
+/// How long a tap waits for a finger to land again before it acts, so a double-tap doesn't show
+/// the bars on its way.
+const tapHold = Duration(milliseconds: 180);
 
 /// A zoom on its way: [run] calls its step with 0 to 1, eased, until it arrives.
 class Glide {
