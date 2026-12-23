@@ -93,7 +93,9 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
                 child: rows.isEmpty
                     ? EmptyState(
                         Icons.new_releases_outlined,
-                        shelf.entries.values.any((e) => e.gallery.isSeries)
+                        shelf.updates.isNotEmpty && shelf.shownUpdates.isEmpty
+                            ? tr('Only titles your filters hide')
+                            : shelf.entries.values.any((e) => e.gallery.isSeries)
                             ? '${tr('No new chapters yet.\nSeries in your library are checked {when}.', {'when': _every()})}${status == null ? '' : '\n$status.'}'
                             : tr('No series in your library'),
                         action: run == null && shelf.entries.isNotEmpty ? FilledButton.tonal(onPressed: _check, child: Text(tr('Check now'))) : null)

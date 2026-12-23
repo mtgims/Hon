@@ -138,7 +138,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (!await confirm(context, tr('Delete {n} from disk?', {'n': l.length}), tr('This cannot be undone.'), ok: tr('Delete'), danger: true)) return;
     for (final i in l) {
       try {
-        await app.library.delete(i);
+        await app.deleteFiles(i);
       } catch (e) {
         if (mounted) toast(context, tr('Could not delete {title}: {error}', {'title': i.gallery.title, 'error': e}));
       }

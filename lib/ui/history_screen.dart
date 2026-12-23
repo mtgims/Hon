@@ -120,7 +120,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 : _rows == null
                     ? const SizedBox()
                     : l.isEmpty && _next == null
-                    ? EmptyState(Icons.search_off, tr('No matches'))
+                    ? EmptyState(Icons.search_off, _rows!.isEmpty ? tr('No matches') : tr('Only titles your filters hide'))
                     : WidthBuilder(builder: (context, width) {
                         final pad = desk ? 24.0 : 8.0, side = ((width - 860) / 2).clamp(pad, double.infinity);
                         return ListView.builder(

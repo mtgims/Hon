@@ -336,6 +336,14 @@ class App {
     await downloads.load();
   }
 
+  /// Deletes [it]'s files. A title of the user's own leaves the library with its last file: no site
+  /// has it to download again.
+  Future<void> deleteFiles(LibraryItem it) async {
+    await library.delete(it);
+    final key = it.gallery.seriesKey;
+    if (it.gallery.source == 'local' && !library.byKey.containsKey(key)) shelf.remove(key);
+  }
+
   /// Downloads nobody was asked about (favorites sync) only join the library when the user
   /// chose Always.
   void keepDownload(Gallery g) {

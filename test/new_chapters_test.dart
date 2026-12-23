@@ -105,6 +105,11 @@ void main() {
     expect(find.text('Alpha'), findsOneWidget);
     expect(app.shelf.unseen, 1);
 
+    app.settings.rules = [for (final x in const ['Alpha', 'Beta']) BlRule(field: BlField.title, pattern: x)];
+    await t.pumpAndSettle();
+    expect(find.textContaining('Only titles your filters hide'), findsOneWidget);
+    expect(find.textContaining('No new chapters yet'), findsNothing);
+
     app.settings.rules = [BlRule(field: BlField.title, pattern: 'Beta', action: BlAction.blur)];
     await t.pumpAndSettle();
     expect(find.text('Beta'), findsNothing);

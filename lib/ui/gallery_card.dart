@@ -115,7 +115,7 @@ Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at
 Future<void> deleteItem(BuildContext context, LibraryItem it) async {
   if (!await confirm(context, tr('Delete from disk?'), displayTitle(it.gallery), ok: tr('Delete'), danger: true)) return;
   try {
-    await app.library.delete(it);
+    await app.deleteFiles(it);
   } catch (e) {
     if (context.mounted) toast(context, tr('Could not delete: {error}', {'error': e}));
   }
@@ -200,7 +200,10 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
       const MenuAct.divider(),
       if (!Platform.isAndroid && !Platform.isIOS)
         MenuAct(tr('Open folder'), () => launchUrl(Uri.directory(it.isArchive ? File(it.path).parent.path : it.path)), icon: Icons.folder_open),
-      MenuAct(tr('Delete from disk…'), () => deleteItem(context, it), icon: Icons.delete_outline, danger: true),
+      MenuAct(tr('Delete from disk…'), () async {
+        await deleteItem(context, it);
+        if (ownPage && context.mounted && it.gallery.source == 'local' && !app.shelf.contains(it.gallery)) await Navigator.of(context).maybePop();
+      }, icon: Icons.delete_outline, danger: true),
     ],
   ]);
 }

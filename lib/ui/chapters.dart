@@ -83,7 +83,7 @@ Future<void> deleteChapters(BuildContext context, List<LibraryItem> items, {Sele
   sel?.clear();
   for (final it in items) {
     try {
-      await app.library.delete(it);
+      await app.deleteFiles(it);
     } catch (e) {
       if (context.mounted) toast(context, tr('Could not delete: {error}', {'error': e}));
       return;

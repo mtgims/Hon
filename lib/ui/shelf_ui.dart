@@ -127,7 +127,7 @@ Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
   if (delete) {
     for (final it in saved) {
       try {
-        await app.library.delete(it);
+        await app.deleteFiles(it);
       } catch (err) {
         if (context.mounted) toast(context, tr('Could not delete {title}: {error}', {'title': it.gallery.title, 'error': err}));
         return;

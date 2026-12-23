@@ -1015,6 +1015,10 @@ void main() {
     expect(find.textContaining('Gallery'), findsNothing);
     expect(find.text('Old one'), findsOneWidget);
 
+    app.settings.rules = [...app.settings.rules, BlRule(field: BlField.title, pattern: 'Old one')];
+    await t.pumpAndSettle();
+    expect(find.text('Only titles your filters hide'), findsOneWidget);
+
     app.settings.rules = [BlRule(field: BlField.title, pattern: 'Old one', action: BlAction.dim)];
     await t.pumpAndSettle();
     await t.scrollUntilVisible(find.text('Old one'), 2000);
