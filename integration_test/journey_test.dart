@@ -3,7 +3,7 @@
 //   tool/e2e.sh --android  (an emulator; never a phone)
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart' show FilledButton, NavigationBar, NavigationDestination, Scaffold, Scrollable, SizedBox, Text, TextField, Tooltip;
+import 'package:material_ui/material_ui.dart' show Axis, FilledButton, NavigationBar, NavigationDestination, ScrollPosition, Scrollable, ScrollableState, SizedBox, StatefulElement, Text, TextField, Tooltip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
@@ -75,7 +75,7 @@ void main() {
 
     await search(t, 'garden');
     await tapOn(t, onSource('Moonlit Garden'));
-    await scrolledTo(t, find.text('Chapter 3'));
+    await seen(t, find.text('Chapter 3'));
 
     await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Download'))} ')));
     await until(t, () => 'downloaded: ${a.downloads.tasks.map((x) => '${x.gallery.chapter} ${x.status.name} ${x.error}')}', () => a.downloads.tasks.length == 3 && a.downloads.tasks.every((x) => x.status == DlStatus.done));
@@ -101,7 +101,7 @@ void main() {
     await a.extensions.install(repo.extensions.single, repo);
 
     await section(t, tr('Browse'));
-    await scrolledTo(t, find.text(tr('Data: MangaBaka')));
+    await seen(t, find.text(tr('Data: MangaBaka')));
     await tapOn(t, find.text('Iron Harbor'));
     await tapOn(t, find.textContaining(tr('Versions')));
     await seen(t, find.textContaining('${FakeSite.extensionName} · '));
@@ -165,13 +165,22 @@ void main() {
   });
 }
 
-/// Waits until [f] is on screen and can be tapped; real time, since the app runs for real.
+/// Waits until [f] is on screen and can be tapped; real time, since the app runs for real. What
+/// isn't on screen is looked for as a person would: down the page a part at a time, then from
+/// its top again, since a small screen may show it only further down or have scrolled past it.
 Future<Finder> seen(WidgetTester t, Finder f, {Duration within = const Duration(seconds: 30)}) async {
-  final end = DateTime.now().add(within);
+  final start = DateTime.now(), end = start.add(within);
+  // Time for what is still loading to come in before the page moves.
+  var look = start.add(const Duration(seconds: 1));
   while (f.hitTestable().evaluate().isEmpty) {
-    // Below the fold on a small screen: scrolled to, as a person would.
-    if (f.evaluate().isNotEmpty) await Scrollable.ensureVisible(f.evaluate().first, alignment: .5);
-    if (DateTime.now().isAfter(end)) {
+    final now = DateTime.now();
+    if (f.evaluate().isNotEmpty) {
+      await Scrollable.ensureVisible(f.evaluate().first, alignment: .5);
+    } else if (now.isAfter(look)) {
+      lookFurther();
+      look = now.add(const Duration(milliseconds: 300));
+    }
+    if (now.isAfter(end)) {
       final shown = [for (final e in find.byType(Text).hitTestable().evaluate()) (e.widget as Text).data ?? ''];
       fail('Never saw $f; on screen: ${shown.where((s) => s.isNotEmpty).join(' | ')}');
     }
@@ -180,15 +189,16 @@ Future<Finder> seen(WidgetTester t, Finder f, {Duration within = const Duration(
   return f.hitTestable().first;
 }
 
-/// Like [seen], for something further down a page than a list builds ahead (a series' chapters,
-/// under its tags on a small screen): the page is scrolled down until it's there.
-Future<Finder> scrolledTo(WidgetTester t, Finder f, {Duration within = const Duration(seconds: 30)}) async {
-  final end = DateTime.now().add(within);
-  while (f.evaluate().isEmpty && DateTime.now().isBefore(end)) {
-    await t.dragFrom(t.getCenter(find.byType(Scaffold).last), const Offset(0, -150));
-    await t.pump(const Duration(milliseconds: 300));
+/// Moves the biggest list on screen on by half its height, or back to its top from its end.
+void lookFurther() {
+  ScrollPosition? page;
+  for (final e in find.byType(Scrollable).hitTestable().evaluate()) {
+    final p = ((e as StatefulElement).state as ScrollableState).position;
+    if (p.axis != Axis.vertical || !p.hasContentDimensions || p.maxScrollExtent <= 0) continue;
+    if (page == null || p.viewportDimension > page.viewportDimension) page = p;
   }
-  return seen(t, f, within: end.difference(DateTime.now()) + const Duration(seconds: 1));
+  if (page == null) return;
+  page.jumpTo(page.pixels >= page.maxScrollExtent - 1 ? 0 : (page.pixels + page.viewportDimension / 2).clamp(0, page.maxScrollExtent));
 }
 
 /// A source's card for [title], not the catalogue's.
