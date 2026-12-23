@@ -101,7 +101,7 @@ void main() {
     await a.extensions.install(repo.extensions.single, repo);
 
     await section(t, tr('Browse'));
-    await seen(t, find.text(tr('Data: MangaBaka')));
+    await scrolledTo(t, find.text(tr('Data: MangaBaka')));
     await tapOn(t, find.text('Iron Harbor'));
     await tapOn(t, find.textContaining(tr('Versions')));
     await seen(t, find.textContaining('${FakeSite.extensionName} · '));
