@@ -531,8 +531,6 @@ class _GalleryCardState extends State<GalleryCard> {
   }
 }
 
-double captionHeight(BuildContext c) => app.settings.i('grid.titleLines') * MediaQuery.textScalerOf(c).scale(12) / 12 * 16.5 + 14;
-
 /// [child] while [g] is in the library. Rebuilt only when that flips: the shelf changes for
 /// many other reasons, and every card on screen has one of these.
 class _InLibrary extends StatefulWidget {
@@ -613,7 +611,6 @@ class _GalleryGridState extends State<GalleryGrid> {
   Widget build(BuildContext context) {
     final s = app.settings, gap = s.d('grid.gap') + (isDesktop(context) ? 4 : 0), w = s.d('grid.width');
     final layout = GridLayout.of(context), list = layout == 'list';
-    final captions = layout == 'cover' ? captionHeight(context) : 0.0;
     final edge = isDesktop(context) ? 24.0 : gap.clamp(2.0, 32.0);
     return Listener(
       onPointerSignal: (e) {
@@ -639,7 +636,7 @@ class _GalleryGridState extends State<GalleryGrid> {
                   crossAxisCount: cols,
                   mainAxisSpacing: gap,
                   crossAxisSpacing: gap,
-                  mainAxisExtent: list ? w / s.d('grid.aspect') * .72 : cell / s.d('grid.aspect') + captions,
+                  mainAxisExtent: list ? w / s.d('grid.aspect') * .72 : GridLayout.heightOf(context, layout, cell),
                 ),
                 itemCount: widget.count,
                 itemBuilder: (_, i) => widget.item(i),

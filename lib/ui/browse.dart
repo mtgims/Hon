@@ -536,17 +536,17 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
     final edge = isDesktop(context) ? 24.0 : 16.0;
     // Narrow enough on a phone that the next cover peeks in.
     final w = math.min(app.settings.d('grid.width'), MediaQuery.sizeOf(context).width / 2.6).clamp(100.0, 180.0);
-    final h = w / app.settings.d('grid.aspect') + captionHeight(context);
+    final layout = GridLayout.covers(context), h = GridLayout.heightOf(context, layout, w);
     final p = Palette(context), text = Theme.of(context).textTheme;
     final versions = app.settings.b('versions.show') && sources.length > 1;
     // Sections one by one, built as they scroll in: a phone can have a hundred sources.
     return GridLayout(
-      layout: 'cover',
+      layout: layout,
       child: CustomScrollView(slivers: [
         if (catalogueOn && widget.query.text.trim().isNotEmpty)
           SliverPadding(
             padding: EdgeInsets.only(top: edge),
-            sliver: SliverToBoxAdapter(child: CatalogueMatches(widget.query.text.trim(), edge: edge, width: w, height: h)),
+            sliver: SliverToBoxAdapter(child: CatalogueMatches(widget.query.text.trim(), edge: edge, width: w)),
           ),
         if (versions) SliverPadding(padding: EdgeInsets.fromLTRB(edge, edge, edge, 0), sliver: BestVersions(session)),
         SliverPadding(

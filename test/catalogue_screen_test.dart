@@ -11,6 +11,7 @@ import 'package:hon/core/query.dart';
 import 'package:hon/ui/browse.dart' show AllSourcesResults;
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
+import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:hon/ui/kit/kit.dart' show FadeOut, FoldLink, FoldText;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -24,7 +25,7 @@ void main() {
 
   testWidgets('a new page of the catalogue builds only its own tiles, never one already shown', (t) async {
     final titles = [for (var i = 1; i <= 150; i++) FakeTitle(i, 'Title $i')];
-    App.testCatalogue = (_) => memoryCatalogue(titles);
+    App.testCatalogue = (_) => memoryCatalogue(titles: titles);
     await start(t, size: const Size(1000, 800));
     await t.pumpWidget(MaterialApp(home: Scaffold(body: CatalogueGrid(const CatalogueQuery()))));
     await t.pumpAndSettle();
@@ -66,6 +67,37 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  // Covers are 7:10 unless changed: the title is on that part of the card, under it or nowhere.
+  for (final (layout, where) in [('', 'over'), ('cover', 'under'), ('list', 'under'), ('bare', 'none')]) {
+    testWidgets("a search's covers, its Catalogue row and Similar follow the layout: ${layout.isEmpty ? 'default' : layout}", (t) async {
+      App.testCatalogue = (_) => memoryCatalogue(similar: const [FakeTitle(20, 'Harbor Lights')]);
+      await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+      app.sources['s'] = _Held('s', [Gallery(source: 's', id: '1', title: 'Iron Kettle', kind: 'series')])..gate.complete();
+      if (layout.isNotEmpty) app.settings.set('grid.layout', layout);
+
+      void check(Type type, String name) {
+        final card = find.byType(type), title = find.descendant(of: card, matching: find.text(name));
+        expect(card, findsOneWidget, reason: name);
+        final r = t.getRect(card), coverEnds = r.top + r.width * 10 / 7;
+        expect(r.bottom, where == 'under' ? greaterThan(coverEnds + 20) : moreOrLessEquals(coverEnds, epsilon: 1), reason: name);
+        if (where == 'none') return expect(title, findsNothing);
+        expect(t.getRect(title).center.dy, where == 'over' ? lessThan(coverEnds) : greaterThan(coverEnds), reason: name);
+      }
+
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'iron')))));
+      await t.pumpAndSettle();
+      check(GalleryCard, 'Iron Kettle');
+      check(CatalogueTile, 'Iron Harbor');
+
+      await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, 'Moonlit Garden')))!)));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Similar'));
+      await t.pumpAndSettle();
+      check(CatalogueTile, 'Harbor Lights');
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('with the catalogue off a search shows only the sources', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('catalogue.on', false);
@@ -76,7 +108,7 @@ void main() {
   });
 
   testWidgets('titles show by their English name, or the original when Settings › Browse says so', (t) async {
-    App.testCatalogue = (_) => memoryCatalogue([const FakeTitle(1, 'Heungmakgaga Hwanggeum Jikjangida', english: "The Dream Job Is in the Villain's House")]);
+    App.testCatalogue = (_) => memoryCatalogue(titles: [const FakeTitle(1, 'Heungmakgaga Hwanggeum Jikjangida', english: "The Dream Job Is in the Villain's House")]);
     await start(t, size: const Size(1000, 800));
     await t.pumpWidget(MaterialApp(home: Scaffold(body: CatalogueGrid(const CatalogueQuery()))));
     await t.pumpAndSettle();

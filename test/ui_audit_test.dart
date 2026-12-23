@@ -321,7 +321,7 @@ class Audit {
       if (_brokenWord(r) case final w?) add('a word broken across lines: "$w" in "$s"');
       if (!r.didExceedMaxLines || s.length > 32) continue;
       // Titles of galleries and of pages in the top bar may be cut; labels may not.
-      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is NavigationToolbar)).evaluate().isNotEmpty) {
+      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
         continue;
       }
       add('cut off: "$s"');
@@ -460,6 +460,7 @@ Future<Audit> boot(WidgetTester t, Config c) async {
     await roboto.load();
     await (FontLoader('MaterialIcons')..addFont(f('$fonts/MaterialIcons-Regular.otf'))).load();
     d = await Directory.systemTemp.createTemp('hon-audit');
+    App.testCatalogue = (_) => memoryCatalogue(titles: [...sampleTitles, const FakeTitle(7, 'A series of small storms')], similar: sampleTitles);
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
     await drawPages(d);
   });
@@ -589,6 +590,8 @@ Future<void> tour(Audit a) async {
       builder: (_) => SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'series')))));
   await settle(t, 6);
   await a.check('All sources search');
+  await t.ensureVisible(find.text('+1').first);
+  await settle(t);
   await t.tap(find.text('+1').hitTestable().first);
   await settle(t, 2);
   await a.check('All sources search › other sources');

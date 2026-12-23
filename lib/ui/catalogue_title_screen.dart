@@ -256,10 +256,10 @@ class _Similar extends StatelessWidget {
                 crossAxisCount: cols,
                 crossAxisSpacing: Gaps.wide,
                 mainAxisSpacing: Gaps.wide,
-                mainAxisExtent: w / app.settings.d('grid.aspect') + captionHeight(context),
+                mainAxisExtent: GridLayout.heightOf(context, GridLayout.covers(context), w),
               ),
               itemCount: l.length,
-              itemBuilder: (_, i) => RepaintBoundary(child: CatalogueTile(l[i], coverPx: px, layout: 'cover')),
+              itemBuilder: (_, i) => RepaintBoundary(child: CatalogueTile(l[i], coverPx: px)),
             );
           });
         },

@@ -73,6 +73,7 @@ and the files it exports and imports (settings, rules, backups).
 - Android: a web page a source opens out of sight (KuManga reads each chapter through one, browser checks run in one) is kept for a minute once it's done and used again, instead of a new one being made each time, which held up the screen for up to a tenth of a second.
 
 ### Fixed
+- Covers in a search of all sources, in the Catalogue row above them and in a catalogue title's Similar tab follow Settings › Cover grid › Layout like everywhere else, with the title over the cover by default, instead of always having it underneath.
 - Updating many extensions no longer brings up one message after another, a minute's worth of them: what's waiting is said once, what was installed or needs your OK once at the end, and a new message replaces those still waiting to show.
 - A title's page no longer offers Details in its ⋮ menu, which only opened the same page again.
 - Opening a chapter again no longer shows its long pages squeezed flat, or another part of the chapter, while the reader slides in: it opens on the right place at the right size, in continuous scroll and with pages fitted to the width.

@@ -175,7 +175,7 @@ const sampleTitles = [
 
 /// MangaBaka answering [titles] from memory, decoded on this isolate (widget tests' fake clock
 /// never lets another one answer).
-MangaBaka memoryCatalogue([List<FakeTitle> titles = sampleTitles]) => MangaBaka(
+MangaBaka memoryCatalogue({List<FakeTitle> titles = sampleTitles, List<FakeTitle> similar = const []}) => MangaBaka(
       FakeFetch((uri, body) {
         if (uri.path == '/v1/series/search') {
           final q = uri.queryParameters['q']?.toLowerCase();
@@ -186,7 +186,7 @@ MangaBaka memoryCatalogue([List<FakeTitle> titles = sampleTitles]) => MangaBaka(
           ];
           return mbSearch(shown, int.parse(uri.queryParameters['page'] ?? '1'), int.parse(uri.queryParameters['limit'] ?? '50'), base: '');
         }
-        if (uri.path.endsWith('/similar')) return {'status': 200, 'data': const []};
+        if (uri.path.endsWith('/similar')) return {'status': 200, 'data': [for (final t in similar) {'series': mbSeries(t, base: '')}]};
         if (uri.path.startsWith('/v1/source/manga-updates/')) return mbSource(null);
         if (uri.path == '/v1/releases/search') return muReleases(const [], 1);
         return null;
