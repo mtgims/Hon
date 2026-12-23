@@ -1001,15 +1001,17 @@ class Extensions extends ChangeNotifier implements SiteGate {
     if (repo == null) throw RepoException(RepoException.network, tr('Check for updates again first'));
     final wider = await _reaching(ask, (ok) => _installEntry(u.entry, repo, approved: ok));
     if (wider == null) available.removeWhere((x) => x.installed.id == u.installed.id);
-    return _settled(u.installed.id, wider);
+    return _settled(u.installed.id, wider, asked: ask != null);
   }
 
   /// Keeps [wider] in [held] for the user, or clears what [id] waited for once it's in.
-  bool _settled(String id, WiderReach? wider) {
+  bool _settled(String id, WiderReach? wider, {required bool asked}) {
     if (wider == null) {
       held.remove(id);
+      _refused.remove(id);
     } else {
       held[wider.id] = wider;
+      if (asked) _refused[wider.id] = wider;
     }
     notifyListeners();
     return wider == null;
@@ -1017,6 +1019,10 @@ class Extensions extends ChangeNotifier implements SiteGate {
 
   /// Updates waiting for the user to agree to what they'd newly reach, by extension or theme id.
   final held = <String, WiderReach>{};
+  final _refused = <String, WiderReach>{};
+
+  /// Whether the user was asked about [wider] since the start and kept what they have.
+  bool refused(WiderReach wider) => _refused[wider.id]?.covers(wider) ?? false;
 
   /// Whether [id]'s update waits for the user: its own, or its theme's.
   bool waitsForOk(String id) => held.containsKey(id) || held.containsKey(installed[id]?.theme);
@@ -1032,7 +1038,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
   Future<bool> updateTheme(ThemeUpdate u, {AskReach? ask}) async {
     final repo = _fetched[u.repo];
     if (repo == null) throw RepoException(RepoException.network, tr('Check for updates again first'));
-    return _settled(u.installed.id, await _reaching(ask, (ok) => _ensureTheme(u.theme, repo, approved: ok)));
+    return _settled(u.installed.id, await _reaching(ask, (ok) => _ensureTheme(u.theme, repo, approved: ok)), asked: ask != null);
   }
 
   /// How many sites use [theme].
@@ -1046,6 +1052,10 @@ class Extensions extends ChangeNotifier implements SiteGate {
       ];
   DateTime? lastChecked;
   bool checking = false;
+
+  /// While several update, one after another.
+  bool get updating => _updating > 0;
+  var _updating = 0;
 
   /// Repo by name → why the last check couldn't read it.
   Map<String, String> checkFailed = {};
@@ -1109,29 +1119,34 @@ class Extensions extends ChangeNotifier implements SiteGate {
     }
 
     String nameOf(ExtensionUpdate u) => '${u.entry.name.isEmpty ? u.installed.manifest['name'] ?? u.installed.id : u.entry.name}';
-    for (final t in pendingThemes) {
-      await each(t.installed.name, () => updateTheme(t));
-    }
-    for (final u in pending) {
-      await each(nameOf(u), () => update(u));
-    }
-    if (ask != null) {
-      Future<bool> once(WiderReach w) async {
-        if (declined.contains(w.id)) return false;
-        final yes = await ask(w);
-        if (!yes) declined.add(w.id);
-        return yes;
+    _updating++;
+    try {
+      for (final t in pendingThemes) {
+        await each(t.installed.name, () => updateTheme(t));
       }
+      for (final u in pending) {
+        await each(nameOf(u), () => update(u));
+      }
+      if (ask != null) {
+        Future<bool> once(WiderReach w) async {
+          if (declined.contains(w.id)) return false;
+          final yes = await ask(w);
+          if (!yes) declined.add(w.id);
+          return yes;
+        }
 
-      // Taken before asking: a site held by its theme no longer looks held once the theme is in.
-      final heldThemes = [for (final t in pendingThemes) if (held.containsKey(t.installed.id)) t];
-      final heldSites = [for (final u in pending) if (waitsForOk(u.installed.id) || held.containsKey(u.entry.theme)) u];
-      for (final t in heldThemes) {
-        await each(t.installed.name, () => updateTheme(t, ask: once));
+        // Taken before asking: a site held by its theme no longer looks held once the theme is in.
+        final heldThemes = [for (final t in pendingThemes) if (held.containsKey(t.installed.id)) t];
+        final heldSites = [for (final u in pending) if (waitsForOk(u.installed.id) || held.containsKey(u.entry.theme)) u];
+        for (final t in heldThemes) {
+          await each(t.installed.name, () => updateTheme(t, ask: once));
+        }
+        for (final u in heldSites) {
+          await each(nameOf(u), () => update(u, ask: once));
+        }
       }
-      for (final u in heldSites) {
-        await each(nameOf(u), () => update(u, ask: once));
-      }
+    } finally {
+      _updating--;
     }
     updateFailed = failed;
     if (auto) justUpdated = done;

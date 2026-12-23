@@ -157,16 +157,13 @@ class _ShellState extends State<Shell> {
 
   void _tell(Notice? Function() next, VoidCallback open) {
     if (!mounted) return;
-    final n = next();
-    if (n == null) return;
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(n.message),
-        duration: n.shown,
-        persist: false,
-        action: SnackBarAction(label: n.label, onPressed: n.run ?? open),
-      ));
+    final to = ScaffoldMessenger.maybeOf(context);
+    if (to == null) return;
+    var after = false;
+    for (var n = next(); n != null; n = next()) {
+      showToast(to, n.message, n.shown, action: (n.label, n.run ?? open), after: after);
+      after = true;
+    }
   }
 
   bool _key(KeyEvent e) {

@@ -58,6 +58,11 @@ void main() {
         reason: 'a TextPainter of its own misses the system bold text and the inherited style, so the box comes out narrower than the text');
   });
 
+  test('toasts go through toast or showToast', () {
+    expect(lines(RegExp(r'\.(showSnackBar|hideCurrentSnackBar)\('), except: (f, _) => f.endsWith('ui/widgets.dart')), isEmpty,
+        reason: 'one shown by itself waits behind the others, and many in a row go on for minutes');
+  });
+
   test('animations go through Motion, so turning them off stops them all', () {
     expect(
         lines(RegExp(r'(\bduration|transitionDuration|reverseTransitionDuration):\s*(const\s+)?Duration\(milliseconds')),

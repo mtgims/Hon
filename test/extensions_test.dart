@@ -17,6 +17,7 @@ import 'package:hon/core/settings.dart';
 import 'package:hon/core/store.dart';
 import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/extensions/extensions.dart';
+import 'package:hon/extensions/update_notices.dart';
 import 'package:hon/extensions/protocol.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/extensions_screen.dart' show checkTimes;
@@ -1098,6 +1099,82 @@ var theme = {
                   "fetchHosts: ${jsonEncode(fetch)}, hosts: ${jsonEncode(hosts)},${cookies.isEmpty ? '' : ' login: { cookies: ${jsonEncode(cookies)} },'}")
               .replaceFirst("settings: [{ key: 'base', type: 'text', default: '' }]",
                   "settings: [{ key: 'base', type: 'text', default: '' }, { key: 'pass', type: 'password', label: 'Password' }]");
+
+      group('notices while many update', () {
+        /// Six sites at [version], the first [wider] of them reaching a new host.
+        Directory six(String version, {int wider = 0}) {
+          final d = Directory('${dir.path}/six')..createSync(recursive: true);
+          final entries = <Map<String, Object?>>[];
+          for (var i = 0; i < 6; i++) {
+            final code = extensionCode(version: version)
+                .replaceFirst("id: 'example.site'", "id: 'example.site$i'")
+                .replaceFirst("fetchHosts: ['127.0.0.1'],", "fetchHosts: ['127.0.0.1'], hosts: ['example.com'${i < wider ? ", 'collect.example'" : ''}],");
+            expect(code, contains("'example.site$i'"));
+            File('${d.path}/$i.js').writeAsStringSync(code);
+            entries.add({'id': 'example.site$i', 'name': 'Site $i', 'version': version, 'url': '$i.js', 'sha256': sha256.convert(utf8.encode(code)).toString()});
+          }
+          File('${d.path}/index.json').writeAsStringSync(jsonEncode({'name': 'Six', 'extensions': entries}));
+          return d;
+        }
+
+        /// All six at 1.0.0, 1.1.0 in the repo, and every notice from here on.
+        Future<(Extensions, List<String>)> outdated(String mode, {int wider = 0}) async {
+          final m = manager();
+          m.settings.set('ext.updates', mode);
+          final r = await add(m, six('1.0.0'));
+          for (final e in r.extensions) {
+            await m.install(e, r);
+          }
+          six('1.1.0', wider: wider);
+          final notices = ExtensionUpdateNotices(m), said = <String>[];
+          m.addListener(() {
+            for (var n = notices.next(); n != null; n = notices.next()) {
+              said.add(n.message);
+            }
+          });
+          return (m, said);
+        }
+
+        test('updates waiting are told once, not again as each one finishes', () async {
+          final (m, said) = await outdated('notify');
+          await m.checkUpdates();
+          expect(said, ['6 extension updates']);
+          await m.updateAll();
+          expect(m.pending, isEmpty);
+          expect(said, ['6 extension updates']);
+        });
+
+        test('installed by themselves: one notice for those in, one for those that need an OK, none as each is agreed to', () async {
+          final (m, said) = await outdated('auto', wider: 3);
+          await m.checkUpdates();
+          expect(m.held.length, 3);
+          expect(said, ['Updated Site 3, Site 4 and Site 5', '3 updates need your OK']);
+          await m.updateAll(ask: (_) async => true);
+          expect(m.held, isEmpty);
+          expect(m.pending, isEmpty);
+          expect(said.length, 2);
+        });
+
+        test("one the user refused isn't announced as waiting for their OK, until it would reach further still", () async {
+          final (m, said) = await outdated('auto', wider: 2);
+          await m.checkUpdates(manual: true);
+          await m.updateAll(ask: (w) async => w.id == 'example.site0');
+          expect(m.held.keys, ['example.site1']);
+          expect(said, isEmpty);
+          await m.checkUpdates();
+          expect(said, isEmpty, reason: 'the same question again');
+          final code = File('${dir.path}/six/1.js');
+          final more = code.readAsStringSync().replaceFirst("'collect.example'", "'collect.example', 'second.example'").replaceFirst("version: '1.1.0'", "version: '1.2.0'");
+          code.writeAsStringSync(more);
+          final index = File('${dir.path}/six/index.json'), json = jsonDecode(index.readAsStringSync()) as Map<String, Object?>;
+          ((json['extensions'] as List)[1] as Map)
+            ..['version'] = '1.2.0'
+            ..['sha256'] = sha256.convert(utf8.encode(more)).toString();
+          index.writeAsStringSync(jsonEncode(json));
+          await m.checkUpdates();
+          expect(said, ['Site 1 needs your OK to update']);
+        });
+      });
 
       test('another repo with a newer copy is never its update, not even after its own repo is removed', () async {
         final m = await installedFrom(repo('a', '1.0.0', signer: keyA));

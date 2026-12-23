@@ -469,14 +469,18 @@ class BoxImageKey implements ImageShelf {
 /// [undo] or [action] adds a button.
 void toast(BuildContext c, String m, {VoidCallback? undo, (String, VoidCallback)? action}) {
   final a = undo != null ? (tr('Undo'), undo) : action;
-  ScaffoldMessenger.of(c)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: Text(m),
-      duration: Duration(seconds: a == null ? 3 : 6),
-      persist: false,
-      action: a == null ? null : SnackBarAction(label: a.$1, onPressed: a.$2),
-    ));
+  showToast(ScaffoldMessenger.of(c), m, Duration(seconds: a == null ? 3 : 6), action: a);
+}
+
+/// In place of the toast on screen and any waiting; [after] them instead.
+void showToast(ScaffoldMessengerState to, String m, Duration shown, {(String, VoidCallback)? action, bool after = false}) {
+  if (!after) to.clearSnackBars();
+  to.showSnackBar(SnackBar(
+    content: Text(m),
+    duration: shown,
+    persist: false,
+    action: action == null ? null : SnackBarAction(label: action.$1, onPressed: action.$2),
+  ));
 }
 
 /// Centered text, two capsule buttons side by side.
