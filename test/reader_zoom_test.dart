@@ -103,7 +103,7 @@ void main() {
     await t.tapAt(const Offset(187, 400));
     await t.pump(const Duration(milliseconds: 80));
     await t.tapAt(const Offset(187, 400));
-    await t.pump(const Duration(milliseconds: 400));
+    await calm(t);
     expect(c.value.getMaxScaleOnAxis(), closeTo(1, .01));
     expect((c.toScene(const Offset(187, 400)) - p).dy.abs(), lessThan(2));
     await t.pumpWidget(const SizedBox());

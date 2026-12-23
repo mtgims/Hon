@@ -503,7 +503,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('reader: sides turn pages at once, the middle waits for a double-tap', (t) async {
+  testWidgets('reader: a tap turns the page or shows the bars at once, and a double-tap zooms', (t) async {
     await start(t);
     app.settings.set('reader.pageNumber', true);
     await t.pumpWidget(reader());
@@ -520,8 +520,8 @@ void main() {
 
     await t.pump(const Duration(seconds: 1));
     await t.tapAt(const Offset(187, 400));
-    await t.pump(const Duration(milliseconds: 50));
-    expect(find.text('Reading'), findsNothing);
+    await t.pump();
+    expect(find.text('Reading'), findsOneWidget);
     await t.pump(const Duration(milliseconds: 300));
     expect(find.text('Reading'), findsOneWidget);
     await t.tapAt(const Offset(187, 400));
@@ -651,18 +651,21 @@ void main() {
     await t.pump();
     expect(pageRect().width, closeTo(r.width, 1));
 
-    // A double-tap zooms in and the next goes back out to that width, not the screen's.
-    await t.tapAt(const Offset(187, 417));
-    await t.pump(const Duration(milliseconds: 80));
-    await t.tapAt(const Offset(187, 417));
-    await settle(t);
-    expect(pageRect().width, greaterThan(375));
-    await t.pump(const Duration(seconds: 1));
-    await t.tapAt(const Offset(187, 417));
-    await t.pump(const Duration(milliseconds: 80));
-    await t.tapAt(const Offset(187, 417));
-    await settle(t);
-    expect(pageRect().width, closeTo(r.width, 1));
+    Future<void> doubleTap() async {
+      await t.tapAt(const Offset(187, 417));
+      await t.pump(const Duration(milliseconds: 80));
+      await t.tapAt(const Offset(187, 417));
+      await settle(t);
+      await t.pump(const Duration(seconds: 1));
+    }
+
+    // Zoomed out, a double-tap goes to the screen's width; only from there does it zoom in.
+    await doubleTap();
+    expect(pageRect().width, closeTo(375, 1));
+    await doubleTap();
+    expect(pageRect().width, closeTo(375 * 2.5, 1));
+    await doubleTap();
+    expect(pageRect().width, closeTo(375, 1));
     await t.pumpWidget(const SizedBox());
   });
 
@@ -871,7 +874,7 @@ void main() {
     final window = <String>[], platform = <String>[];
     final m = t.binding.defaultBinaryMessenger;
     m.setMockMethodCallHandler(const MethodChannel('hon/window'), (c) async {
-      window.add('${c.method} ${c.arguments}');
+      if (c.method == 'keepAwake') window.add('${c.method} ${c.arguments}');
       return null;
     });
     m.setMockMethodCallHandler(SystemChannels.platform, (c) async {
@@ -1063,7 +1066,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Back button in a section'), findsOneWidget);
     expect(find.text('Show feeds in the sidebar'), findsNothing);
-    for (final c in ['Gallery grid', 'Gallery page', 'Reader', 'Search', 'Navigation', 'Feeds', 'Library', 'Privacy', 'Network', 'Backup and reset']) {
+    for (final c in ['Cover grid', 'Title page', 'Reader', 'Search', 'Navigation', 'Feeds', 'Library', 'Privacy', 'Network', 'Backup and reset']) {
       openSettings(c);
       await t.pumpAndSettle();
       expect(t.takeException(), isNull, reason: c);
@@ -1117,13 +1120,39 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  for (final size in const [Size(375, 834), Size(1180, 820)]) {
+    testWidgets('settings: a page opens at its top after another was left at its end (${size.width.round()} wide)', (t) async {
+      await start(t, size: size);
+      app.settings.nav = ['settings', 'library'];
+      await t.pumpWidget(const ReaderApp());
+      ScrollPosition page(String row) => Scrollable.of(t.element(find.text(row))).position;
+      openSettings('Appearance');
+      await t.pumpAndSettle();
+      final p = page('Back button in a section')..jumpTo(500);
+      await t.pumpAndSettle();
+      expect(p.pixels, greaterThan(300));
+      if (size.width < 800) {
+        await t.binding.handlePopRoute();
+        // Tapped soon after: the search box on the list took a second to undo it.
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 300));
+      }
+      for (final (category, row) in [('Cover grid', 'Cover width'), ('Reader', 'Reading mode'), ('Appearance', 'Back button in a section')]) {
+        openSettings(category);
+        await t.pumpAndSettle();
+        expect(page(row).pixels, 0, reason: category);
+      }
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('settings: back from a page returns to the same place in the list', (t) async {
     await start(t);
     app.settings.nav = ['settings', 'library'];
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
     expect(find.text('Shortcuts'), findsNothing); // keyboard only
-    final list = find.descendant(of: find.byKey(const PageStorageKey('settings-list')), matching: find.byType(Scrollable));
+    final list = find.descendant(of: find.byKey(const PageStorageKey('settings-list 0')), matching: find.byType(Scrollable));
     await t.drag(list, const Offset(0, -500));
     await t.pumpAndSettle();
     await t.ensureVisible(find.text('Network'));
@@ -1292,21 +1321,21 @@ void main() {
       app.settings.nav = ['settings', 'library'];
       await t.pumpWidget(const ReaderApp());
       await t.pumpAndSettle();
-      expect(find.text('Gallery grid'), findsOneWidget);
+      expect(find.text('Cover grid'), findsOneWidget);
       expect(find.text('Two columns on wide screens'), findsOneWidget); // Appearance is open
       await t.tap(find.text('Reader'));
       await t.pumpAndSettle();
       expect(find.text('Two pages side by side'), findsOneWidget);
-      expect(find.text('Gallery grid'), findsOneWidget);
+      expect(find.text('Cover grid'), findsOneWidget);
       // iPad portrait still has room; a narrower window doesn't: list, then page.
       await resize(t, const Size(820, 1180));
-      expect(find.text('Gallery grid'), findsOneWidget);
+      expect(find.text('Cover grid'), findsOneWidget);
       await resize(t, const Size(700, 1000));
-      expect(find.text('Gallery grid'), findsNothing);
+      expect(find.text('Cover grid'), findsNothing);
       expect(find.text('Two pages side by side'), findsOneWidget);
       app.settings.set('ui.columns', false);
       await resize(t, const Size(1180, 820));
-      expect(find.text('Gallery grid'), findsNothing);
+      expect(find.text('Cover grid'), findsNothing);
       await t.pumpWidget(const SizedBox());
     });
 

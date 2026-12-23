@@ -601,7 +601,7 @@ Future<void> uninstallMany(BuildContext context, List<String> ids) async {
   if (!await confirm(
       context,
       one ? tr('Uninstall {name}?', {'name': names.single}) : tr('Uninstall {n} extensions?', {'n': names.length}),
-      '${one ? '' : '${listed(names)}.\n\n'}${tr('Their sign-ins, passwords and saved data go too. Downloaded galleries stay.')}',
+      '${one ? '' : '${listed(names)}.\n\n'}${tr('Their sign-ins, passwords and saved data go too. Downloads stay.')}',
       ok: tr('Uninstall'),
       danger: true)) {
     return;
@@ -921,7 +921,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
                   control: OutlinedButton(
                     style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                     onPressed: () async {
-                      if (!await confirm(context, tr('Uninstall {name}?', {'name': _name(i)}), tr('Its sign-in, passwords and saved data go too. Downloaded galleries stay.'),
+                      if (!await confirm(context, tr('Uninstall {name}?', {'name': _name(i)}), tr('Its sign-in, passwords and saved data go too. Downloads stay.'),
                           ok: tr('Uninstall'), danger: true)) {
                         return;
                       }

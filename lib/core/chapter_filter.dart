@@ -3,7 +3,7 @@ import 'settings.dart';
 import 'l10n.dart';
 
 /// Which chapters of a series to show, download and read through. Set per series; the rest use
-/// the defaults in Settings › Gallery page.
+/// the defaults in Settings › Title page.
 class ChapterFilter {
   final Set<String> languages; // shown; empty = all
   final Set<String> hiddenGroups; // Chapter.groups joined with ', '; '' = chapters with none

@@ -74,7 +74,7 @@ class ReaderSession {
   /// Continuous mode zoomed out below the screen's width; null at the screen's width.
   double? get keptZoom => _stripZoom[seriesKey];
 
-  /// Zooming out is kept, zooming in isn't: a double-tap goes back out to it.
+  /// Zooming out is kept, zooming in isn't.
   void zoomedTo(double z) {
     if (z < .99) {
       _stripZoom[seriesKey] = z;

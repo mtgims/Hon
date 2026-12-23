@@ -13,7 +13,9 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -52,6 +54,11 @@ class MainActivity : FlutterActivity() {
                         if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
                         result.success(null)
                     }
+                    "barRoom" -> result.success(
+                        ViewCompat.getRootWindowInsets(window.decorView)
+                            ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars())
+                            ?.let { listOf(it.left, it.top, it.right, it.bottom) }
+                    )
                     "allowNotices" -> allowNotices(result)
                     else -> result.notImplemented()
                 }

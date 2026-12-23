@@ -1,7 +1,5 @@
-import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/l10n.dart';
@@ -181,8 +179,54 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
       );
 }
 
-/// How long a tap waits to become a double-tap.
+/// How long after a tap a second one makes it a double-tap.
 const doubleTapWindow = Duration(milliseconds: 260);
+
+/// A zoom on its way: [run] calls its step with 0 to 1, eased, until it arrives.
+class Glide {
+  final VoidCallback onEnd;
+  final AnimationController _c;
+  void Function(double)? _step;
+
+  Glide(TickerProvider vsync, {required this.onEnd}) : _c = AnimationController(vsync: vsync, duration: Motion.slow) {
+    _c
+      ..addListener(() => _step?.call(Curves.easeOutCubic.transform(_c.value)))
+      ..addStatusListener((s) => s == AnimationStatus.completed ? _end() : null);
+  }
+
+  bool get moving => _step != null;
+
+  void run(void Function(double) step) {
+    _step = step;
+    Motion.on ? _c.forward(from: 0) : settle();
+  }
+
+  /// Arrives now: a finger is about to move what it moves.
+  void settle() {
+    final step = _step;
+    if (step == null) return;
+    _c.stop();
+    step(1);
+    _end();
+  }
+
+  /// Stays where it got to.
+  void stop() {
+    _c.stop();
+    _step = null;
+  }
+
+  void _end() {
+    if (_step == null) return;
+    _step = null;
+    onEnd();
+  }
+
+  void dispose() => _c.dispose();
+}
+
+/// The scale [v] of the way from [a] to [b], growing by the same factor all along.
+double zoomBetween(double a, double b, double v) => v == 1 ? b : a * math.pow(b / a, v);
 
 /// Which page's zoom view the zoom keys move: the one on screen.
 class ZoomTarget {
@@ -194,29 +238,39 @@ class PageZoom extends StatefulWidget {
   final Widget child;
   final double level;
   final bool wheel;
-  final void Function(bool) onZoom;
-  final void Function(TapUpDetails) onTap;
-  final bool Function(Offset)? fast; // where a double click zooms, given a global position
-  final bool wait; // hold taps there until they can't become one
+
+  /// Zoomed in or not, and whether it's still moving.
+  final void Function(bool zoomed, bool moving) onZoom;
+
+  /// A tap, and what a double-tap there does.
+  final void Function(TapUpDetails, VoidCallback zoom) onTap;
   final Size? content; // a page bigger than the screen, moved by the zoom view; null: the screen
-  const PageZoom({super.key, this.active, this.fast, this.wait = false, this.content, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
+  const PageZoom({super.key, this.active, this.content, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
   @override
   State<PageZoom> createState() => PageZoomState();
 }
 
-class PageZoomState extends State<PageZoom> {
+/// Where a page is drawn: its scale and its corner.
+typedef _Place = ({double scale, Offset at});
+
+class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin {
   final t = TransformationController();
-  Offset at = Offset.zero;
+  late final Glide _glide;
   bool z = false;
+  _Place? _to; // where a zoom under way ends
 
   @override
   void initState() {
     super.initState();
+    _glide = Glide(this, onEnd: () {
+      _to = null;
+      if (mounted) widget.onZoom(z, false);
+    });
     t.addListener(() {
       final n = t.value.getMaxScaleOnAxis() > 1.01;
       if (n != z) {
         setState(() => z = n);
-        widget.onZoom(n);
+        widget.onZoom(n, _glide.moving);
       }
     });
   }
@@ -224,61 +278,40 @@ class PageZoomState extends State<PageZoom> {
   @override
   void dispose() {
     if (widget.active?.page == this) widget.active!.page = null;
-    pending?.cancel();
+    _glide.dispose();
     t.dispose();
     super.dispose();
   }
 
-  /// Zooms by [k] around the middle of the screen, kept inside the page; 0 goes back to the fit.
-  void zoomBy(double k) {
-    final view = context.size ?? Size.zero, c = widget.content ?? view, mid = view.center(Offset.zero);
-    final s = t.value.getMaxScaleOnAxis(), n = k == 0 ? 1.0 : (s * k).clamp(1.0, 8.0);
-    final p = t.toScene(mid);
-    t.value = Matrix4.identity()
-      ..translateByDouble((mid.dx - p.dx * n).clamp(math.min(0.0, view.width - c.width * n), 0.0),
-          (mid.dy - p.dy * n).clamp(math.min(0.0, view.height - c.height * n), 0.0), 0, 1)
-      ..scaleByDouble(n, n, n, 1);
+  void settle() => _glide.settle();
+
+  _Place get _now {
+    final m = t.value.getTranslation();
+    return (scale: t.value.getMaxScaleOnAxis(), at: Offset(m.x, m.y));
   }
 
-  DateTime lastTap = DateTime(0);
-  Timer? pending;
-
-  void _fastTap(TapUpDetails d) {
-    if (widget.wait) {
-      final waits = widget.level > 1 && (z || widget.fast!(d.globalPosition));
-      final twice = waits && (pending?.isActive ?? false) && (d.localPosition - at).distance < kDoubleTapSlop;
-      at = d.localPosition;
-      pending?.cancel();
-      if (twice) return _double();
-      if (!waits) return widget.onTap(d);
-      pending = Timer(doubleTapWindow, () => mounted ? widget.onTap(d) : null);
-      return;
-    }
-    final now = DateTime.now();
-    final twice = widget.level > 1 &&
-        widget.fast!(d.globalPosition) &&
-        now.difference(lastTap) < kDoubleTapTimeout &&
-        (d.localPosition - at).distance < kDoubleTapSlop;
-    lastTap = twice ? DateTime(0) : now;
-    at = d.localPosition;
-    if (twice) _double();
-    widget.onTap(d); // the second toggle puts the bars back
-  }
-
-  void _double() {
+  /// Zooms to [scale] with what is at [focal] kept there, inside the page's edges.
+  void _zoomTo(double scale, Offset focal) {
     final view = context.size ?? Size.zero, c = widget.content ?? view;
-    final p = t.toScene(at);
-    if (z) {
-      // Back to scale 1 with the same spot under the finger, kept inside the page.
-      t.value = Matrix4.translationValues(
-          (at.dx - p.dx).clamp(math.min(0.0, view.width - c.width), 0.0), (at.dy - p.dy).clamp(math.min(0.0, view.height - c.height), 0.0), 0);
-      return;
-    }
-    final l = widget.level;
-    t.value = Matrix4.identity()
-      ..translateByDouble(at.dx - p.dx * l, at.dy - p.dy * l, 0, 1)
-      ..scaleByDouble(l, l, l, 1);
+    final from = _now, end = _to ?? from;
+    final p = focal - (focal - end.at) * (scale / end.scale);
+    final to = _to = (
+      scale: scale,
+      at: Offset(p.dx.clamp(math.min(0.0, view.width - c.width * scale), 0.0), p.dy.clamp(math.min(0.0, view.height - c.height * scale), 0.0)),
+    );
+    _glide.run((v) {
+      final s = zoomBetween(from.scale, to.scale, v);
+      // Moving in step with the scale keeps the focal point still all the way.
+      final at = Offset.lerp(from.at, to.at, from.scale == to.scale ? v : (s - from.scale) / (to.scale - from.scale))!;
+      t.value = Matrix4.identity()
+        ..translateByDouble(at.dx, at.dy, 0, 1)
+        ..scaleByDouble(s, s, s, 1);
+    });
   }
+
+  /// Zooms by [k] around the middle of the screen; 0 goes back to the fit.
+  void zoomBy(double k) =>
+      _zoomTo(k == 0 ? 1 : ((_to ?? _now).scale * k).clamp(1.0, 8.0), (context.size ?? Size.zero).center(Offset.zero));
 
   @override
   Widget build(BuildContext context) {
@@ -290,9 +323,7 @@ class PageZoomState extends State<PageZoom> {
         // The reader's page area speaks for it.
         excludeFromSemantics: true,
         behavior: HitTestBehavior.opaque,
-        onTapUp: widget.fast != null ? _fastTap : widget.onTap,
-        onDoubleTapDown: widget.level > 1 && widget.fast == null ? (d) => at = d.localPosition : null,
-        onDoubleTap: widget.level > 1 && widget.fast == null ? _double : null,
+        onTapUp: (d) => widget.onTap(d, () => _zoomTo(z ? 1 : widget.level, d.localPosition)),
         child: InteractiveViewer(
           transformationController: t,
           constrained: widget.content == null,

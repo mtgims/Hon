@@ -909,7 +909,7 @@ void main() {
       nav.go('home');
       await t.pump();
       expect(find.text('Trending this week'), findsWidgets, reason: 'the catalogue needs no source');
-      for (final c in ['Privacy', 'Appearance', 'Gallery grid', 'Reader', 'Navigation', 'Feeds', 'Shortcuts', 'Extensions', 'Search', 'Filter behavior', 'Downloads', 'Network', 'Backup and reset', 'About']) {
+      for (final c in ['Privacy', 'Appearance', 'Cover grid', 'Reader', 'Navigation', 'Feeds', 'Shortcuts', 'Extensions', 'Search', 'Filter behavior', 'Downloads', 'Network', 'Backup and reset', 'About']) {
         openSettings(c);
         await t.pump();
         expect(t.takeException(), isNull, reason: c);

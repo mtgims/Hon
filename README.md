@@ -189,7 +189,7 @@ Settings › Appearance › Interface switches between the desktop and touch lay
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | Collapse the sidebar |
 | <kbd>F5</kbd> | Refresh |
-| <kbd>Ctrl</kbd>+click, <kbd>Shift</kbd>+click, <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select several galleries |
+| <kbd>Ctrl</kbd>+click, <kbd>Shift</kbd>+click, <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select several titles |
 | <kbd>Ctrl</kbd>+wheel | Resize covers, or zoom in the reader |
 | <kbd>F</kbd> | Full screen in the reader |
 
@@ -197,7 +197,7 @@ Settings › Appearance › Interface switches between the desktop and touch lay
 
 ### Touch
 
-- Long-press a cover for its actions, or to select several (Settings › Gallery grid).
+- Long-press a cover for its actions, or to select several (Settings › Cover grid).
 - Long-press a Home tab to edit, move or remove it. Tap the current section again to jump to the top.
 - Settings › Appearance › Style picks the Material or the iOS look on any phone or tablet; Automatic follows the device.
 - In the reader, tap the sides to turn pages (as fast as you like) and the middle for the menu. Double-tap or pinch to zoom, in any page fit. Volume-button paging, rotation lock and keeping the screen on are in the reader's settings.

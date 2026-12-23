@@ -6,7 +6,12 @@ mixin _StripView on _ReaderBase {
 
   /// The strip's zoom and how far it is moved sideways when zoomed in.
   double wz = 1, wx = 0;
-  Timer? _tapWait, _rest;
+  Timer? _rest;
+  late final _glide = Glide(this, onEnd: () {
+    _to = null;
+    if (mounted) _zoomedTo(zoomed);
+  });
+  double? _to; // the zoom a double-tap or a key is on its way to
 
   /// The strip is on its way to where reading is: where it passes isn't being read.
   bool _placing = false;
@@ -14,7 +19,6 @@ mixin _StripView on _ReaderBase {
   /// The strip was put [Reading.within] a page and not scrolled since: it stays on that spot as
   /// the pages load and get their real heights.
   bool _held = false;
-  Offset _tapPos = Offset.zero;
 
   StripLayout get _strip => (viewWidth: viewW, maxWidth: app.settings.d('reader.maxWidth'), gap: app.settings.d('reader.gap'), zoom: wz);
 
@@ -24,12 +28,14 @@ mixin _StripView on _ReaderBase {
   double stripExtent(int slot) => reading.extentOf(slot, _strip, _gapHeight);
 
   void disposeStrip() {
-    _tapWait?.cancel();
+    _glide.dispose();
     _rest?.cancel();
     scroll.dispose();
   }
 
   void resetStripZoom() {
+    _glide.stop();
+    _to = null;
     wz = 1;
     wx = 0;
   }
@@ -97,35 +103,45 @@ mixin _StripView on _ReaderBase {
     if (before > 1) stripZoomTo(wz * now / before, midOld, move: mid - midOld);
   }
 
-  /// Keeps [focal] under the fingers.
-  void stripZoomTo(double z, Offset focal, {Offset move = Offset.zero}) {
+  /// Zooms with what is at [focal] kept there; [glide] shows the way.
+  void stripZoomTo(double z, Offset focal, {Offset move = Offset.zero, bool glide = false}) {
     if (!scroll.hasClients) return;
     // Out to a fifth of the screen's width: a strip that fills a wide window is too big to read.
     z = z.clamp(math.min(1.0, 20 / app.settings.d('reader.maxWidth')), 6.0);
-    final k = z / wz;
-    final y = (scroll.offset + focal.dy) * k - focal.dy - move.dy;
-    setState(() {
-      // Narrower than the screen, the strip stays centred.
-      wx = z <= 1 ? 0 : ((wx - focal.dx) * k + focal.dx + move.dx).clamp(viewW - viewW * z, 0.0);
-      wz = z;
-      zoomed = z > 1.01;
-    });
+    _glide.stop();
+    _held = false;
+    // The place on a page, not on the strip: the gaps between chapters don't grow with the pages.
+    final y = scroll.offset + focal.dy, slot = reading.slotAt(y, _strip, _gapHeight);
+    final down = (y - reading.offsetOf(slot, _strip, _gapHeight)) / stripExtent(slot);
+    final from = wz, across = (focal.dx - wx - viewW * math.max(wz, 1) / 2) / wz;
+    void at(double z) {
+      setState(() {
+        wz = z;
+        // Narrower than the screen, the strip stays centred.
+        wx = z <= 1 ? 0 : (focal.dx + move.dx - across * z - viewW * z / 2).clamp(viewW - viewW * z, 0.0);
+      });
+      _zoomedTo(z > 1.01, moving: _glide.moving);
+      final top = reading.offsetOf(slot, _strip, _gapHeight) + down * stripExtent(slot) - focal.dy - move.dy;
+      final end = reading.offsetOf(reading.slots.length, _strip, _gapHeight) - viewH;
+      scroll.position.correctPixels(top.clamp(0.0, math.max(0.0, end)));
+    }
+
     chapter.session.zoomedTo(z);
-    scroll.position.correctPixels(math.max(0, y));
+    if (!glide) {
+      _to = null;
+      return at(z);
+    }
+    _to = z;
+    _glide.run((v) => at(zoomBetween(from, z, v)));
   }
 
-  /// Taps on the sides act at once; in the middle they wait for a double-tap.
-  void _stripTap(TapUpDetails d) {
-    final level = app.settings.d('reader.doubleTapZoom');
-    if (isDesktop(context) || level <= 1) return _tap(d);
-    final waits = zoomed || !app.settings.b('reader.fastTaps') || _actionAt(d.localPosition) == 'menu';
-    final twice = waits && (_tapWait?.isActive ?? false) && (d.localPosition - _tapPos).distance < kDoubleTapSlop;
-    _tapPos = d.localPosition;
-    _tapWait?.cancel();
-    if (twice) return stripZoomTo(zoomed ? chapter.session.keptZoom ?? 1 : level, d.localPosition);
-    if (!waits) return _tap(d);
-    _tapWait = Timer(doubleTapWindow, () => mounted ? _tap(d) : null);
-  }
+  /// By [k] around the middle of the screen; 0 goes back to the screen's width.
+  void stripZoomBy(double k) => stripZoomTo(k == 0 ? 1 : (_to ?? wz) * k, Offset(viewW / 2, viewH / 2), glide: true);
+
+  void settleStripZoom() => _glide.settle();
+
+  /// Back to the screen's width from any zoom, in or out; in only from there.
+  void _stripDoubleTap(Offset at) => stripZoomTo((wz - 1).abs() > .01 ? 1 : app.settings.d('reader.doubleTapZoom'), at, glide: true);
 
   Widget stripView() {
     final s = app.settings, slots = reading.slots;
@@ -139,7 +155,7 @@ mixin _StripView on _ReaderBase {
       itemBuilder: (_, i) => switch (slots[i]) {
         PageSlot(:final chapter, :final pages) => Align(
             alignment: Alignment.topCenter,
-            child: SizedBox(width: w, height: stripExtent(i) - s.d('reader.gap') * wz, child: _img(chapter, pages.first, BoxFit.fill, full: zoomed)),
+            child: SizedBox(width: w, height: stripExtent(i) - s.d('reader.gap') * wz, child: _img(chapter, pages.first, BoxFit.fill, full: sharp)),
           ),
         final GapSlot g => SizedBox(width: viewW, child: _gapView(g)),
       },
@@ -147,7 +163,7 @@ mixin _StripView on _ReaderBase {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       excludeFromSemantics: true,
-      onTapUp: _stripTap,
+      onTapUp: (d) => _tap(d, zoom: isDesktop(context) ? null : () => _stripDoubleTap(d.localPosition)),
       child: ClipRect(
         child: OverflowBox(
           alignment: Alignment.topLeft,

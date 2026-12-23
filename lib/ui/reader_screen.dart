@@ -126,13 +126,17 @@ class ReaderScreen extends StatefulWidget {
 }
 
 /// What the reader's parts share: the strip, the pages that turn and the bars each work from it.
-abstract class _ReaderBase extends State<ReaderScreen> with SingleTickerProviderStateMixin {
+abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateMixin {
   late Reading reading;
   ReadChapter get chapter => reading.chapter;
   int get page => reading.page;
   int get count => reading.chapter.count;
 
   bool menu = false, zoomed = false, edge = false, ctrl = false;
+
+  /// Pages are drawn from their full size: zoomed in, once the zoom is there. A page decoded on
+  /// the way would hold up its frames.
+  bool sharp = false;
   bool get bars => menu || edge;
   Timer? auto;
   double viewW = 0, viewH = 0;
@@ -154,9 +158,8 @@ abstract class _ReaderBase extends State<ReaderScreen> with SingleTickerProvider
   void _setMode(String m);
   void _toggleAuto();
   Future<void> _fullscreen();
-  void _tap(TapUpDetails d);
-  String _actionAt(Offset p);
-  Offset _onScreen(Offset global);
+  void _tap(TapUpDetails d, {VoidCallback? zoom});
+  void _zoomedTo(bool on, {bool moving = false});
   Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false});
   bool _two(Size view);
   Widget _gapView(GapSlot g) => ChapterGap(reading, g, background: background);
@@ -168,6 +171,24 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   bool? _sysBars;
   String _orientation = '';
   bool? _awake;
+
+  /// The room the system's bars will take, known while they're hidden: Hon's bars leave it from the
+  /// start instead of moving when the system's come in.
+  EdgeInsets _barRoom = EdgeInsets.zero;
+  Size? _roomFor;
+
+  Future<void> _askBarRoom(Size view) async {
+    if (view == _roomFor) return;
+    _roomFor = view;
+    final room = await AppWindow.barRoom();
+    if (mounted && room != null && room != _barRoom) setState(() => _barRoom = room);
+  }
+
+  MediaQueryData _withBarRoom(MediaQueryData m) {
+    final r = _barRoom / m.devicePixelRatio, p = m.padding;
+    return m.copyWith(
+        padding: EdgeInsets.fromLTRB(math.max(p.left, r.left), math.max(p.top, r.top), math.max(p.right, r.right), math.max(p.bottom, r.bottom)));
+  }
   final retryTick = <String, int>{};
 
   Reading _open() => Reading((gallery: widget.gallery, pages: widget.pages),
@@ -345,6 +366,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (_awake ?? false) AppWindow.keepAwake(false);
     if (_orientation != 'auto') SystemChrome.setPreferredOrientations(const []);
     auto?.cancel();
+    _tapWait?.cancel();
     for (final (stream, held) in _ahead.values) {
       stream.removeListener(held);
     }
@@ -462,7 +484,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       case 'zoomIn' || 'zoomOut' || 'zoomReset':
         final k = switch (a) { 'zoomIn' => 1.25, 'zoomOut' => 1 / 1.25, _ => 0.0 };
         if (webtoon) {
-          stripZoomTo(k == 0 ? 1 : wz * k, Offset(viewW / 2, viewH / 2));
+          stripZoomBy(k);
         } else {
           pageZoom.page?.zoomBy(k);
         }
@@ -519,7 +541,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     final keep = page, within = reading.within;
     app.settings.pickMode(widget.gallery, m, tall: chapter.session.tall);
     forgetPager();
-    setState(() => zoomed = false);
+    setState(() => zoomed = sharp = false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       reading.turnTo(keep, within: within);
@@ -551,22 +573,64 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     return KeyEventResult.ignored;
   }
 
-  @override
   String _actionAt(Offset p) {
     final s = app.settings, f = p.dx / viewW, z = s.d('reader.tapZone') / 100;
     return s.s(f < z ? 'reader.tapLeft' : f > 1 - z ? 'reader.tapRight' : 'reader.tapCenter');
   }
 
-  // A page zoomed by touch is being panned, not turned.
+  Timer? _tapWait;
+  VoidCallback? _tapRest; // what the last tap still has to do, unless a second makes it a double-tap
+  bool? _menuWas; // before the last tap
+  Offset _tapAt = Offset.zero;
+
+  /// A tap acts at once wherever a second one can take it back: the bars, which a double-tap puts
+  /// back as they were. Only page turns that share their spot with a double-tap wait for it.
   @override
-  void _tap(TapUpDetails d) => act(zoomed && !isDesktop(context) ? 'menu' : _actionAt(_onScreen(d.globalPosition)));
+  void _tap(TapUpDetails d, {VoidCallback? zoom}) {
+    final touch = !isDesktop(context), at = _onScreen(d.globalPosition);
+    // A page zoomed by touch is being panned, not turned.
+    final a = zoomed && touch ? 'menu' : _actionAt(at);
+    final doubles = zoom != null && app.settings.d('reader.doubleTapZoom') > 1 && (a == 'menu' || (touch && !app.settings.b('reader.fastTaps')));
+    if (doubles && _tapRest != null && (at - _tapAt).distance < kDoubleTapSlop) {
+      _tapWait?.cancel();
+      _tapRest = null;
+      _setMenu(_menuWas ?? menu);
+      return zoom();
+    }
+    _finishTap();
+    if (!doubles) return act(a);
+    _tapAt = at;
+    _menuWas = menu;
+    setState(() => _tapRest = a == 'menu' ? () {} : () => act(a));
+    if (a == 'menu') act(a);
+    _tapWait = Timer(touch ? doubleTapWindow : kDoubleTapTimeout, _finishTap);
+  }
+
+  void _finishTap() {
+    final rest = _tapRest;
+    if (rest == null || !mounted) return;
+    _tapWait?.cancel();
+    setState(() => _tapRest = null);
+    rest();
+  }
+
+  @override
+  void _zoomedTo(bool on, {bool moving = false}) {
+    final clear = moving ? sharp : on;
+    if (zoomed == on && sharp == clear) return;
+    setState(() {
+      zoomed = on;
+      sharp = clear;
+    });
+  }
 
   /// Where on the reader a tap was: tap zones are the screen's, not a page's, which may be halfway
   /// in while it slides.
-  @override
   Offset _onScreen(Offset global) => (context.findRenderObject() as RenderBox?)?.globalToLocal(global) ?? global;
 
   void _fingerDown(PointerDownEvent e) {
+    settleStripZoom();
+    pageZoom.page?.settle();
     if (e.kind != PointerDeviceKind.touch) return;
     fingers[e.pointer] = e.localPosition;
     // Two fingers never scroll or turn pages.
@@ -609,7 +673,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       if (_lastMode != null) {
         forgetPager();
         resetStripZoom();
-        zoomed = false;
+        zoomed = sharp = false;
       }
       if (webtoon) wz = chapter.session.keptZoom ?? 1;
       _lastMode = mode;
@@ -639,6 +703,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
           child: LayoutBuilder(builder: (context, box) {
             viewW = box.maxWidth;
             viewH = box.maxHeight;
+            if (!isDesktop(context)) unawaited(_askBarRoom(box.biggest));
             final turned = webtoon && _lastW > 0 && _lastW != viewW;
             _lastW = viewW;
             if (webtoon && (reading.at > 0 || reading.within != null) && (!scroll.hasClients || turned)) {
@@ -671,7 +736,28 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                         style: const TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 4), Shadow(blurRadius: 4)])),
                   ),
                 ),
-              if (bars) ...(isDesktop(context) ? desktopBars(context) : touchBars(context)),
+              if (isDesktop(context)) ...[
+                if (bars) ...desktopBars(context),
+              ] else
+                Positioned.fill(
+                  // The second tap of a double-tap is the page's, not a button's that just came up.
+                  child: IgnorePointer(
+                    ignoring: _tapRest != null,
+                    child: AnimatedSwitcher(
+                      // Glass can't fade: its blur only shows at full strength.
+                      // In about as slowly as Android's own bars, so both come up together.
+                      duration: iosStyle(context) ? Duration.zero : Motion.of(Motion.slow),
+                      reverseDuration: iosStyle(context) ? Duration.zero : Motion.of(Motion.fast),
+                      child: bars
+                          ? MediaQuery(
+                              key: const ValueKey('bars'),
+                              data: _withBarRoom(MediaQuery.of(context)),
+                              child: Builder(builder: (context) => Stack(fit: StackFit.expand, children: touchBars(context))),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
             ])));
           }),
         ),

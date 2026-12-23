@@ -84,7 +84,7 @@ mixin _PagerView on _ReaderBase {
   }
 
   Widget _spread(ReadChapter c, List<int> s, {bool active = false}) {
-    final fit = app.settings.s('reader.fit'), full = active && zoomed;
+    final fit = app.settings.s('reader.fit'), full = active && sharp;
     final groups = c.session.groupsOf(s, joinStrips: app.settings.b('reader.joinStrips'));
     final order = mode == 'rtl' ? groups.reversed.toList() : groups;
     Size? content;
@@ -115,12 +115,8 @@ mixin _PagerView on _ReaderBase {
       active: active ? pageZoom : null,
       level: app.settings.d('reader.doubleTapZoom'),
       wheel: ctrl || app.settings.s('reader.wheel') == 'zoom',
-      onZoom: (z) => zoomed == z ? null : setState(() => zoomed = z),
-      onTap: _tap,
-      // Mouse clicks act at once. Double-click only zooms where a click toggles the bars, so fast
-      // page turns never zoom.
-      fast: isDesktop(context) || app.settings.b('reader.fastTaps') ? (g) => _actionAt(_onScreen(g)) == 'menu' : null,
-      wait: !isDesktop(context),
+      onZoom: (z, moving) => _zoomedTo(z, moving: moving),
+      onTap: (d, zoom) => _tap(d, zoom: zoom),
       content: content == null ? null : Size(math.max(content.width, viewW), math.max(content.height, viewH)),
       child: page,
     );
