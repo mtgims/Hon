@@ -1113,6 +1113,61 @@ var theme = {
         expect(version(m), '1.0.0');
       });
 
+      group('taken out of its repo:', () {
+        /// Leaves [d]'s index without extensions.
+        void empty(Directory d, List<int> signer) {
+          final index = utf8.encode(jsonEncode({'name': 'Repo', 'keys': [pub(signer)], 'extensions': <Object>[]}));
+          File('${d.path}/index.json').writeAsBytesSync(index);
+          File('${d.path}/index.json.sig').writeAsStringSync(base64.encode(ed25519Sign(signer, index)));
+        }
+
+        test('a check says so, across restarts, until it is listed again', () async {
+          final d = repo('a', '1.0.0', signer: keyA), m = await installedFrom(d);
+          bool unlisted() => m.installed['example.site']!.unlisted;
+          await m.updates();
+          expect(unlisted(), isFalse);
+          empty(d, keyA);
+          await m.updates();
+          expect(unlisted(), isTrue);
+          expect(m.leftBy(await m.preview(m.repos.single.url)).single.id, 'example.site');
+          expect(Installed.fromJson(jsonDecode(jsonEncode(m.installed['example.site']!.toJson())))!.unlisted, isTrue);
+          repo('a', '1.0.0', signer: keyA);
+          await m.updates();
+          expect(unlisted(), isFalse);
+          expect(m.leftBy(await m.preview(m.repos.single.url)), isEmpty);
+        });
+
+        test('not while a mirror lists it, or could not be read', () async {
+          final a = repo('a', '1.0.0', signer: keyA), m = await installedFrom(a), mirror = repo('mirror', '1.0.0', signer: keyA);
+          await add(m, mirror);
+          empty(a, keyA);
+          await m.updates();
+          expect(m.installed['example.site']!.unlisted, isFalse);
+          final index = File('${mirror.path}/index.json')..renameSync('${mirror.path}/away');
+          final failed = <String, String>{};
+          await m.updates(failed: failed);
+          expect(failed, hasLength(1));
+          expect(m.installed['example.site']!.unlisted, isFalse);
+          expect(index.existsSync(), isFalse);
+          empty(mirror, keyA);
+          await m.updates();
+          expect(m.installed['example.site']!.unlisted, isTrue);
+        });
+
+        test('its own repo unread, or another source without it, says nothing', () async {
+          final a = repo('a', '1.0.0', signer: keyA), m = await installedFrom(a), b = repo('b', '1.0.0', signer: keyB);
+          await add(m, b);
+          empty(b, keyB);
+          File('${a.path}/index.json').deleteSync();
+          await m.updates();
+          expect(m.installed['example.site']!.unlisted, isFalse);
+          m.removeRepo(m.repos.first.url);
+          await m.updates();
+          expect(m.installed['example.site']!.unlisted, isFalse);
+          expect(m.leftBy(await m.preview(b.uri.toString())), isEmpty);
+        });
+      });
+
       test('the same keys update it from any address, so a mirror works', () async {
         final m = await installedFrom(repo('a', '1.0.0', signer: keyA));
         m.removeRepo(m.repos.single.url);

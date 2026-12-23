@@ -87,6 +87,95 @@ class _CapsulePainter extends BoxPainter {
   }
 }
 
+/// A tab's press as a pill around its name, clear of the line under the tabs. It draws in
+/// [color] rather than the ink's own, which [tabPress] leaves clear.
+class PillPress extends InteractiveInkFeatureFactory {
+  final Color color;
+  const PillPress(this.color);
+
+  @override
+  InteractiveInkFeature create({
+    required MaterialInkController controller,
+    required RenderBox referenceBox,
+    required Offset position,
+    required Color color,
+    required TextDirection textDirection,
+    bool containedInkWell = false,
+    RectCallback? rectCallback,
+    BorderRadius? borderRadius,
+    ShapeBorder? customBorder,
+    double? radius,
+    VoidCallback? onRemoved,
+  }) =>
+      Motion.on
+          ? _Pill(this.color, controller: controller, referenceBox: referenceBox, color: color, onRemoved: onRemoved)
+          : NoSplash(controller: controller, referenceBox: referenceBox, color: color, onRemoved: onRemoved);
+
+  @override
+  bool operator ==(Object other) => other is PillPress && other.color == color;
+  @override
+  int get hashCode => color.hashCode;
+}
+
+class _Pill extends InteractiveInkFeature {
+  final Color fill;
+  late final AnimationController _fade;
+  bool _over = false;
+
+  _Pill(this.fill, {required super.controller, required super.referenceBox, required super.color, super.onRemoved}) {
+    _fade = AnimationController(vsync: controller.vsync, duration: Motion.fast)
+      ..addListener(controller.markNeedsPaint)
+      ..addStatusListener(_step)
+      ..forward();
+    controller.addInkFeature(this);
+  }
+
+  // A quick tap lets go before the pill is in: it still shows whole, then leaves.
+  void _step(AnimationStatus s) {
+    if (s == AnimationStatus.completed && _over) _fade.reverse();
+    if (s == AnimationStatus.dismissed) dispose();
+  }
+
+  void _end() {
+    if (_over) return;
+    _over = true;
+    if (_fade.isCompleted) _fade.reverse();
+  }
+
+  @override
+  void confirm() => _end();
+  @override
+  void cancel() => _end();
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  void paintFeature(Canvas canvas, Matrix4 transform) {
+    final s = referenceBox.size;
+    // The bar leaves 2 under the name for its line.
+    final r = Rect.fromLTRB(4, 5, s.width - 4, s.height - 7);
+    canvas
+      ..save()
+      ..transform(transform.storage)
+      ..drawRRect(RRect.fromRectAndRadius(r, Radius.circular(r.height / 2)), Paint()..color = fill.withValues(alpha: fill.a * _fade.value))
+      ..restore();
+  }
+}
+
+/// Under the pointer or the keyboard's focus. A press adds nothing: [PillPress] draws it.
+WidgetStateProperty<Color?> tabPress(ColorScheme c, {bool pressed = false}) => WidgetStateProperty.resolveWith((s) =>
+    pressed && s.contains(WidgetState.pressed)
+        ? c.primary.withValues(alpha: .16)
+        : s.contains(WidgetState.focused)
+            ? c.onSurface.withValues(alpha: .1)
+            : s.contains(WidgetState.hovered)
+                ? c.onSurface.withValues(alpha: .07)
+                : Colors.transparent);
+
 /// Icon buttons floating on glass, as iOS bar buttons: a circle for one, one capsule for several.
 class GlassGroup extends StatelessWidget {
   final List<Widget> children;

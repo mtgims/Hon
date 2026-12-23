@@ -249,7 +249,7 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
             shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.xl))),
           ),
     tabBarTheme: desktop
-        ? null
+        ? TabBarThemeData(overlayColor: tabPress(c, pressed: true), splashBorderRadius: const BorderRadius.vertical(top: Radius.circular(Radii.sm)))
         : ios
             // Apple's scrolling tabs: the chosen one in a grey capsule, no underline or rule.
             ? TabBarThemeData(
@@ -262,7 +262,13 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
                 unselectedLabelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
                 overlayColor: const WidgetStatePropertyAll(Colors.transparent),
               )
-            : TabBarThemeData(dividerColor: c.outlineVariant.withValues(alpha: .6), labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+            : TabBarThemeData(
+                dividerColor: c.outlineVariant.withValues(alpha: .6),
+                labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                splashFactory: PillPress(c.primary.withValues(alpha: .16)),
+                overlayColor: tabPress(c),
+                splashBorderRadius: const BorderRadius.vertical(top: Radius.circular(Radii.sm)),
+              ),
     inputDecorationTheme: desktop
         ? InputDecorationTheme(
             isDense: true,

@@ -70,6 +70,8 @@ and the files it exports and imports (settings, rules, backups).
 - Android: a web page a source opens out of sight (KuManga reads each chapter through one, browser checks run in one) is kept for a minute once it's done and used again, instead of a new one being made each time, which held up the screen for up to a tenth of a second.
 
 ### Fixed
+- Extensions taken out of their repo are no longer left behind: Uninstall all on the repo's page takes them too, under “No longer in this repo”; Extensions says which they are, and its More menu uninstalls just those.
+- Pressing a tab (Library's categories, Browse, the filter sheets) shows a soft pill in the accent color around its name instead of a rectangle.
 - Closing a chapter while a page was still loading and opening it again no longer shows “Page 1: Instance of 'NotWanted'” in place of the page, and Retry on a page that failed asks the site again instead of showing the same error.
 
 - Covers no longer go blank after reading: a long strip in the reader used to push every cover out of memory, so going back loaded them all again. Opening a title from a list shows the list's cover at once while the bigger one loads.
