@@ -29,6 +29,7 @@ class MainActivity : FlutterActivity() {
     private var firstLink: String? = null
     private var allowing: MethodChannel.Result? = null
     private val saveFile = SaveFile(this)
+    private val sharedStorage = SharedStorage(this)
 
     // One engine for the process, so a check started without the window shares it (HonEngine).
     override fun provideFlutterEngine(context: Context): FlutterEngine = HonEngine.get(context)
@@ -46,6 +47,7 @@ class MainActivity : FlutterActivity() {
         LoginWeb.register(flutterEngine, this)
         HiddenWeb.register(flutterEngine, this)
         saveFile.register(messenger)
+        sharedStorage.register(messenger)
         MethodChannel(messenger, "hon/window")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -137,12 +139,12 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (!saveFile.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
+        if (!saveFile.onResult(requestCode, resultCode, data) && !sharedStorage.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != ALLOW_NOTICES) return
+        if (sharedStorage.onPermissions(requestCode) || requestCode != ALLOW_NOTICES) return
         allowing?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         allowing = null
     }

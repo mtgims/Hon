@@ -25,6 +25,7 @@ import 'platform/binding.dart';
 import 'platform/channels.dart';
 import 'platform/cronet.dart' show platformTransport;
 import 'platform/folders.dart';
+import 'platform/shared_storage.dart';
 import 'platform/telemetry_hooks.dart';
 import 'platform/web_views.dart' show DesktopWeb;
 import 'ui/web_login.dart';
@@ -57,7 +58,7 @@ Future<void> main(List<String> args) async {
       }
     });
   }
-  await startHon(await App.create(platformTransport: platformTransport, folders: systemFolders), step: step);
+  await startHon(await App.create(platformTransport: platformTransport, folders: systemFolders, storage: sharedStorage()), step: step);
 }
 
 /// Hon from its files read to running, as [main] starts it; end-to-end tests give it an [App] on

@@ -352,6 +352,16 @@ class Settings extends ChangeNotifier with Store {
 
   Future<void> flush() async => _file?.flush();
 
+  /// [flush], failing too when the file couldn't be opened and so is never written over.
+  Future<void> save() async {
+    try {
+      await flush();
+    } on Exception catch (e) {
+      throw e is FileSystemException ? e : FileSystemException('$e');
+    }
+    if (_file case final f? when f.unsaved) throw FileSystemException(f.unreadable ?? f.error ?? '');
+  }
+
   static Map<String, dynamic> _object(Object? j) => j is Map<String, dynamic> ? j : throw const FormatException('Not an object');
 
   dynamic _r(String k) {
@@ -418,10 +428,10 @@ class Settings extends ChangeNotifier with Store {
       next.remove(o.key);
     }
     if (g == 'Search') next.remove('versions.apart');
-    _replace(next);
+    _replace(_placed(next));
   }
 
-  void resetAll() => _replace({});
+  void resetAll() => _replace(_placed({}));
 
   /// Tells the parts of every key whose value is not the same as before.
   void _replace(Map<String, dynamic> next) {
@@ -442,9 +452,10 @@ class Settings extends ChangeNotifier with Store {
   /// Never includes a proxy login (user:pass@host).
   Map<String, dynamic> export() => {
         for (final e in _v.entries)
+          if (e.key != 'lib.rest' && e.key != 'lib.folderAsked')
           e.key: e.key == 'net.proxy' ? '${e.value}'.replaceFirst(RegExp(r'^.*@'), '') : e.value
       };
-  void import(Map<String, dynamic> m) => _replace(Map.of(m));
+  void import(Map<String, dynamic> m) => _replace(_placed(Map.of(m)..remove('lib.rest')..remove('lib.folderAsked')));
 
   List<BlRule>? _cacheRules;
   List<BlRule> get rules {
@@ -529,6 +540,36 @@ class Settings extends ChangeNotifier with Store {
   /// Whether Hon asked for a language (the first start since it has more than one).
   bool get languageAsked => _r('ui.languageAsked') == true;
   set languageAsked(bool v) => set('ui.languageAsked', v ? true : null);
+
+  /// Whether the user chose where the library goes, where Hon asks.
+  bool get folderAsked => _r('lib.folderAsked') == true;
+  set folderAsked(bool v) => set('lib.folderAsked', v ? true : null);
+
+  /// Folders the library was in that still hold titles to bring.
+  List<String> get libraryRest => (_r('lib.rest') as List? ?? const []).cast<String>();
+  set libraryRest(List<String> v) => set('lib.rest', v.isEmpty ? null : v);
+
+  /// Both at once: with only one saved, the titles left behind would be in neither.
+  void libraryAt(String? dir, List<String> rest) => _replace({
+        for (final e in _v.entries)
+          if (e.key != 'dl.dir' && e.key != 'lib.rest') e.key: e.value,
+        'dl.dir': ?dir,
+        if (rest.isNotEmpty) 'lib.rest': rest,
+      });
+
+  /// A reset or an import leaves the library where it is: where Hon asks for the folder, only
+  /// that question and the Library folder setting change it, since they bring the titles along.
+  bool keepsFolder = false;
+  static const _place = ['dl.dir', 'lib.rest', 'lib.folderAsked'];
+
+  Map<String, dynamic> _placed(Map<String, dynamic> next) => !keepsFolder
+      ? next
+      : {
+          for (final e in next.entries)
+            if (!_place.contains(e.key)) e.key: e.value,
+          for (final k in _place)
+            if (_v.containsKey(k)) k: _v[k],
+        };
 
   /// Whether the user was told downloads left the library.
   bool get downloadsMoved => _r('lib.downloadsMoved') == true;

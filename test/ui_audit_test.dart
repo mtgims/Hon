@@ -44,6 +44,8 @@ import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/ui/navigation.dart';
+import 'package:hon/ui/library_folder.dart';
+import 'support/fake_storage.dart';
 
 final shots = Platform.environment['AUDIT_SHOTS'];
 final _flutter = File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path;
@@ -461,7 +463,8 @@ Future<Audit> boot(WidgetTester t, Config c) async {
     await (FontLoader('MaterialIcons')..addFont(f('$fonts/MaterialIcons-Regular.otf'))).load();
     d = await Directory.systemTemp.createTemp('hon-audit');
     App.testCatalogue = (_) => memoryCatalogue(titles: [...sampleTitles, const FakeTitle(7, 'A series of small storms')], similar: sampleTitles);
-    app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+    app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false,
+        storage: c.layout == 'touch' ? FakeStorage(d, home: '/storage/emulated/0/Hon') : null);
     await drawPages(d);
   });
   addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
@@ -529,6 +532,21 @@ Future<void> tour(Audit a) async {
   await a.check('First start › language');
   await t.tap(find.byType(FilledButton).last);
   await settle(t);
+  if (app.folder.storage != null) {
+    final at = nav.keys['library']!.currentContext!;
+    unawaited(askLibraryFolder(at, first: true));
+    await settle(t);
+    await a.check('First start › library folder');
+    Navigator.of(t.element(find.byType(AlertDialog).last)).pop();
+    await settle(t);
+    app.settings.set('dl.dir', '/storage/1A2B-3C4D/Manga');
+    unawaited(askLibraryFolder(at, lost: true));
+    await settle(t);
+    await a.check('The library folder is gone');
+    Navigator.of(t.element(find.byType(AlertDialog).last)).pop();
+    app.settings.set('dl.dir', null);
+    await settle(t);
+  }
   app.settings.set('ui.language', before);
   await settle(t);
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
@@ -740,6 +758,27 @@ Future<void> tour(Audit a) async {
   await a.check('Reader › could not open');
   root.pop();
   await settle(t);
+
+  // Last: the scan after a move drops this tour's titles, which have no files.
+  if (app.folder.storage case final FakeStorage phone?) {
+    final hold = phone.holdDates = Completer<void>();
+    File('${phone.dir.path}/old/One/001.png')
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(File('${phone.dir.path}/p0.png').readAsBytesSync());
+    app.settings.libraryRest = ['${phone.dir.path}/old'];
+    nav.go('settings');
+    nav.settingsCategory.value = 'Downloads';
+    await settle(t);
+    await a.check('Settings › Downloads › a move to go on with');
+    unawaited(bringTitles(nav.keys['settings']!.currentContext!));
+    await settle(t);
+    await a.check('Moving the library');
+    hold.complete();
+    for (var i = 0; i < 100 && find.byType(AlertDialog).evaluate().isNotEmpty; i++) {
+      await settle(t);
+    }
+    expect(app.folder.rest, isEmpty);
+  }
 }
 
 const auditTheme = '''

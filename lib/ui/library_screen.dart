@@ -237,7 +237,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Widget withHeader(Widget w) => header == null ? w : Column(children: [header, Expanded(child: w)]);
           final empty = total == 0
               ? saved
-                  ? tr('Nothing saved in {folder}', {'folder': app.root})
+                  ? tr('Nothing saved in {folder}', {'folder': app.folder.named(app.root)})
                   : tr('Nothing here yet')
               : query.isNotEmpty || filters > 0
                   ? tr('No matches')

@@ -11,6 +11,7 @@ import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'downloads.dart';
 import 'library.dart';
+import 'library_folder.dart';
 import 'models.dart';
 import 'net.dart';
 import 'secrets.dart';
@@ -36,6 +37,7 @@ import 'work.dart';
 
 export 'chapter_lists.dart';
 export 'history.dart';
+export 'library_folder.dart';
 export 'library_rows.dart';
 export 'image_cache.dart';
 
@@ -56,7 +58,6 @@ class App {
   final History history;
   final ImageCacheDisk images;
   final Extensions extensions;
-  final String defaultRoot;
 
   /// Longest rate-limit or Retry-After wait right now, for any source.
   Duration get waiting => [Duration.zero, for (final s in sources.values) s.waiting].reduce((a, b) => a > b ? a : b);
@@ -124,12 +125,10 @@ class App {
   }
 
   App._(this.settings, this.secrets, this.net, this.sources, this.library, this.shelf, this.downloads,
-      this.history, this.images, this.extensions, this.defaultRoot);
+      this.history, this.images, this.extensions);
 
-  String get root {
-    final d = settings.s('dl.dir').trim();
-    return d.isEmpty ? defaultRoot : d;
-  }
+  late final LibraryFolder folder;
+  String get root => folder.path;
 
   /// Hon Test only: a library.json or history.json pushed to files/seed/ replaces its own (the
   /// first one kept as .bak), to try a big library on a phone; an empty files/seed/restore puts
@@ -164,14 +163,15 @@ class App {
   }
 
   /// [folders]: where the system keeps Hon's files, asked only when [dataDir] or [libraryDir] is
-  /// left out and Hon isn't portable.
+  /// left out and Hon isn't portable. [storage]: where Hon has to ask for the library's folder.
   static Future<App> create(
       {String? dataDir,
       String? libraryDir,
       Secrets? secrets,
       bool persist = true,
       PlatformClient platformTransport = dartClient,
-      Future<SystemFolders> Function()? folders}) async {
+      Future<SystemFolders> Function()? folders,
+      SharedStorage? storage}) async {
     final portable = dataDir == null ? portableDir(Platform.resolvedExecutable) : null;
     SystemFolders? found;
     Future<SystemFolders> system() async => found ??= await (folders ?? (throw StateError('App.create needs its folders')))();
@@ -211,7 +211,7 @@ class App {
 
     final sources = <String, Source>{};
     late App a;
-    final library = Library(() => a.root);
+    final library = Library(() => a.root, rest: () => a.folder.rest);
     if (persist) unawaited(Library.dropOldCaches(cache));
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
     final db = persist ? await Db.open(p.join(data, 'hon.db'), honSchema) : Db.memory(honSchema);
@@ -244,9 +244,11 @@ class App {
       extNet = now;
       unawaited(extensions.reconfigure());
     });
-    a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions, lib)
+    a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions)
       ..persist = persist
-      ..cacheDir = cache;
+      ..cacheDir = cache
+      ..folder = LibraryFolder(settings, library, downloads, own: lib, storage: storage);
+    settings.keepsFolder = storage != null;
     a.summaries = Summaries(db, shelf, history, settings, library);
     if (bringIn) {
       a.bringingIn.value = true;

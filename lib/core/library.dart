@@ -107,7 +107,17 @@ final class ZipPage extends LocalPage {
 /// shows up; there's no database. Its parts are series keys (see [partsOf]) and [scanningPart].
 class Library extends ChangeNotifier with Store {
   final String Function() root;
-  Library(this.root);
+
+  /// Other folders whose titles show too: the library's old ones, while titles are still being
+  /// brought from them (lib/core/library_folder.dart).
+  final List<String> Function() rest;
+  Library(this.root, {this.rest = _none});
+  static List<String> _none() => const [];
+
+  List<String> get _roots {
+    final all = [root(), ...rest()];
+    return [for (final x in all) if (!all.any((y) => p.isWithin(y, x))) x];
+  }
 
   List<LibraryItem> items = [];
   Map<String, LibraryItem> byKey = {};
@@ -179,7 +189,7 @@ class Library extends ChangeNotifier with Store {
 
   Future<void> _scanOnce(Set<String>? parts) async {
     _scan = true;
-    final dir = root(), only = parts?.toList();
+    final roots = _roots, only = parts?.toList();
     final old = <String, LibraryItem>{
       for (final i in items) ...{
         for (final c in i.chapters) c.path: c,
@@ -189,7 +199,7 @@ class Library extends ChangeNotifier with Store {
     final known = {for (final MapEntry(:key, :value) in old.entries) if (value.stamp.isNotEmpty) key: value.stamp};
     List<LibraryItem> found;
     try {
-      found = await _scanAway(dir, known, only);
+      found = await _scanAway(roots, known, only);
     } catch (e) {
       // A scan that broke says nothing about the files: what was found last time stays.
       debugPrint('Library scan failed: $e');
@@ -521,8 +531,9 @@ void sortChapters(List<LibraryItem> chapters, Gallery series) {
 }
 
 // Top level, so the closures sent to the isolate can't capture the Library.
-Future<List<LibraryItem>> _scanAway(String root, Map<String, String> known, List<String>? only) =>
-    Isolate.run(() => scanTree(root, known, only: only));
+Future<List<LibraryItem>> _scanAway(List<String> roots, Map<String, String> known, List<String>? only) => Isolate.run(() => [
+      for (final r in roots) ...scanTree(r, known, only: only == null ? null : [for (final x in only) if (p.isWithin(r, x)) x]),
+    ]);
 
 Future<T> _inIsolate<T>(T Function(String) f, String arg) => Isolate.run(() => f(arg));
 

@@ -10,6 +10,7 @@ import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
+import 'package:hon/platform/shared_storage.dart';
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:hon/ui/shell.dart' show Sidebar;
 import 'package:integration_test/integration_test.dart';
@@ -33,7 +34,7 @@ void main() {
 
   Future<App> launch(WidgetTester t) async {
     App.testCatalogue = site.catalogueFor;
-    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null));
+    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), storage: sharedStorage());
     await startHon(a);
     await t.pump();
     return a;
@@ -47,6 +48,11 @@ void main() {
 
   Future<void> firstStart(WidgetTester t) async {
     await seen(t, find.text(tr('Language')));
+    await tapOn(t, find.text(tr('Continue')));
+    if (!Platform.isAndroid) return;
+    // The other folders open a screen of Android's, out of a test's reach.
+    await seen(t, find.text(tr('Where should Hon keep your library?')));
+    await tapOn(t, find.text(tr('Inside the app')));
     await tapOn(t, find.text(tr('Continue')));
   }
 

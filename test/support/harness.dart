@@ -31,10 +31,10 @@ class Harness {
   String get libraryDir => p.join(dir.path, 'Library');
 
   /// Hon started on this folder, as it starts on a device. Secrets stay in memory.
-  Future<App> open() async {
+  Future<App> open({SharedStorage? storage}) async {
     nav = Navigation();
     App.testCatalogue = (net) => site.catalogueFor(net, cache: DayCache(Directory(p.join(dir.path, 'cache', 'catalogue'))));
-    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: libraryDir, secrets: Secrets(null));
+    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: libraryDir, secrets: Secrets(null), storage: storage);
     await a.start();
     _open.add(a);
     return a;
