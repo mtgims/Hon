@@ -509,14 +509,15 @@ class Shelf extends ChangeNotifier with Store {
     _save(keys);
   }
 
-  /// Takes in what a source just said about a series in the library.
-  Future<void> refresh(Gallery g) async {
-    if (entries[g.seriesKey] case final e?) await _absorb(e, g);
+  /// Takes in what a source just said about a series in the library. Without [news], chapters it
+  /// didn't have aren't told as new ones (the user just imported them).
+  Future<void> refresh(Gallery g, {bool news = true}) async {
+    if (entries[g.seriesKey] case final e?) await _absorb(e, g, news: news);
   }
 
   /// Takes [g]'s details and chapter list into [e], recording chapters it didn't have. Whether
   /// anything changed.
-  Future<bool> _absorb(ShelfEntry e, Gallery g) async {
+  Future<bool> _absorb(ShelfEntry e, Gallery g, {bool news = true}) async {
     if (g.chapter.isNotEmpty) return false;
     final next = _details(g, keep: e.gallery);
     var changed = false;
@@ -537,7 +538,7 @@ class Shelf extends ChangeNotifier with Store {
     }
     if (fresh == null) return changed;
     _chaptersChanged(e.key);
-    if (fresh.isNotEmpty && identical(entries[e.key], e)) {
+    if (news && fresh.isNotEmpty && identical(entries[e.key], e)) {
       final now = DateTime.now();
       final found = [for (final c in fresh.reversed) ShelfUpdate(e.key, c, now)];
       updates.insertAll(0, found);

@@ -13,6 +13,7 @@ import 'blacklist.dart' show BlAction;
 import 'downloads.dart';
 import 'library.dart';
 import 'library_folder.dart';
+import 'local_import.dart';
 import 'models.dart';
 import 'net.dart';
 import 'secrets.dart';
@@ -89,6 +90,10 @@ class App {
   }
   late final series = SeriesPages(shelf);
   late final copies = Copies(sources, settings, series, net);
+
+  /// The user's own files into the library.
+  late final localImport = LocalImport(library, shelf, settings, persist && cacheDir.isNotEmpty ? p.join(cacheDir, 'import') : null)
+    ..beforeWrite = () async => downloads.beforeWrite?.call();
 
   /// The app's cache folder; empty when nothing is written.
   String cacheDir = '';
@@ -250,8 +255,8 @@ class App {
     });
     a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions)
       ..persist = persist
-      ..cacheDir = cache
-      ..folder = LibraryFolder(settings, library, downloads, own: lib, storage: storage);
+      ..cacheDir = cache;
+    a.folder = LibraryFolder(settings, library, [downloads, a.localImport], own: lib, storage: storage);
     settings.keepsFolder = storage != null;
     a.summaries = Summaries(db, shelf, history, settings, library);
     if (bringIn) {
@@ -329,6 +334,7 @@ class App {
     if (Platform.isAndroid && settings.b('dl.nomedia') && await Directory(root).exists()) {
       await markNoMedia(root, true);
     }
+    await localImport.tidy();
     await library.scan();
     if (!settings.downloadsMoved) {
       settings.downloadsMoved = true;

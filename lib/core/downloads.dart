@@ -43,7 +43,7 @@ void _pack(String src, String to) {
 
 /// The whole store hears the queue change (added, removed, a status); pages done tell only
 /// their task's part (its gallery's key) and [progressPart].
-class Downloads extends ChangeNotifier with Store {
+class Downloads extends ChangeNotifier with Store implements LibraryWriter {
   final Net net;
   final Settings settings;
   final Library library;
@@ -66,6 +66,7 @@ class Downloads extends ChangeNotifier with Store {
 
   /// Nothing downloads until [release], whatever the user's own pause says. Done once nothing
   /// writes to the library any more; what was running waits its turn again.
+  @override
   Future<void> hold() async {
     _holds++;
     for (final t in tasks.where((t) => t.status == DlStatus.running)) {
@@ -74,6 +75,7 @@ class Downloads extends ChangeNotifier with Store {
     await Future.wait([..._runs]);
   }
 
+  @override
   void release() {
     _holds--;
     _pump();

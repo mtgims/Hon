@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
+import 'package:hon/core/local_import.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/work.dart';
 import 'package:path/path.dart' as p;
@@ -14,6 +15,7 @@ import 'package:path/path.dart' as p;
 import '../support/fake_site.dart';
 import '../support/fake_storage.dart';
 import '../support/harness.dart';
+import '../support/local_files.dart';
 
 const id = FakeSite.extensionId;
 const chapters = {'$id:1#c1', '$id:1#c2', '$id:1#c3'};
@@ -142,6 +144,56 @@ void main() {
     expect(app.library.byKey.keys, containsAll(chapters));
     expect(filesIn(h.libraryDir), isEmpty);
     expect(filesIn(home).keys.where((f) => f.endsWith('.incomplete') || f.endsWith('.part')), isEmpty);
+  });
+
+  test('a running import lets the folder change between two titles and goes on in the new one', () async {
+    final mine = await Directory.systemTemp.createTemp('hon_mine');
+    addTearDown(() => mine.delete(recursive: true));
+    cbz(p.join(mine.path, 'Saga', 'Chapter 1.cbz'));
+    Future<ImportPlan> look(List<String> names) =>
+        app.localImport.look((paths: [for (final n in names) p.join(mine.path, n)], temporary: false, skipped: const []));
+    await app.localImport.start(await look(['Saga']));
+    cbz(p.join(mine.path, 'Saga', 'Chapter 2.cbz'));
+    for (final n in ['Akira', 'Domu']) {
+      images(p.join(mine.path, n), 3);
+    }
+    final plan = await look(['Akira', 'Domu', 'Saga']);
+
+    Future<void>? moving;
+    var there = <String>{};
+    app.localImport.addListener(() {
+      if (moving != null || app.localImport.run?.title != 'Domu') return;
+      moving = () async {
+        await app.folder.use(home, bring: true);
+        await app.folder.bringRest(Stop());
+        there = {for (final i in app.library.items) i.gallery.title};
+      }();
+    });
+    final run = await app.localImport.start(plan);
+    await moving;
+    await app.library.scan();
+
+    expect((run.imported, run.failed.length), (3, 0));
+    expect(there, containsAll(['Akira', 'Domu', 'Saga']));
+    expect(filesIn(h.libraryDir), isEmpty);
+    expect({for (final e in app.shelf.entries.values) e.gallery.title}, {'Akira', 'Domu', 'Saga'});
+    final saga = app.library.items.singleWhere((i) => i.gallery.title == 'Saga');
+    expect(p.isWithin(home, saga.path), isTrue);
+    expect([for (final c in saga.chapters) c.gallery.chapter], ['Chapter 1', 'Chapter 2']);
+    expect(filesIn(home).keys.where((f) => f.endsWith('.incomplete') || f.endsWith('.part')), isEmpty);
+  });
+
+  test('an import started while the library moves waits for the new folder', () async {
+    final mine = await Directory.systemTemp.createTemp('hon_mine');
+    addTearDown(() => mine.delete(recursive: true));
+    images(p.join(mine.path, 'Akira'), 2);
+    final plan = await app.localImport.look((paths: [p.join(mine.path, 'Akira')], temporary: false, skipped: const []));
+    await app.localImport.hold();
+    final importing = app.localImport.start(plan);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(filesIn(h.libraryDir), isEmpty);
+    app.localImport.release();
+    expect((await importing).imported, 1);
   });
 
   test("titles never mix with others by their name, and the user's other files stay", () async {
