@@ -356,6 +356,10 @@ void main() {
     expect(heard.single, inExclusiveRange(0, 3000));
   });
 
+  test('a search that breaks fails with something the page can show', () async {
+    await expectLater(findWorks(<Object>[5].cast<String>()), throwsException);
+  });
+
   test("what can't be imported is said in the user's language", () async {
     setLanguage('es-419');
     addTearDown(() => setLanguage('en'));

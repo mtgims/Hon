@@ -91,9 +91,9 @@ Future<FoundWorks> findWorks(List<String> picked, {String? nameless, String? lib
       case final FoundWorks found:
         if (!done.isCompleted) done.complete(found);
       case [final Object e, final Object? at]:
-        fail(RemoteError('$e', '$at'));
+        fail(Exception('$e'), StackTrace.fromString('$at'));
       default:
-        fail(StateError('The search for titles ended without an answer'));
+        fail(Exception('The search for titles ended without an answer'));
     }
   });
   void Function()? off;
