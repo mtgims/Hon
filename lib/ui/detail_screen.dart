@@ -185,7 +185,11 @@ class _DetailScreenState extends State<DetailScreen> {
 
   /// A saved gallery's cover, from its own files.
   Future<LocalPage?>? _localCover;
-  LocalPage? _local;
+  late LocalPage? _local = item == null ? null : app.library.lastCover(item!);
+
+  /// The cover its colours come from: the one it was opened with, so they don't change when the
+  /// site's page brings another address for it.
+  String _colorKey = '';
 
   void _findLocalCover(LibraryItem it) {
     _localCover = app.library.cover(it)
@@ -206,6 +210,10 @@ class _DetailScreenState extends State<DetailScreen> {
     if (it != null && _localCover == null) _findLocalCover(it);
     final local = it == null ? null : _local;
     final ImageProvider? art = local != null ? pageImage(local) : it == null && g.thumb.isNotEmpty ? AppImage.url(g.thumb, source: g.source) : null;
+    if (_colorKey.isEmpty) {
+      final keys = [coverKey(g, it), g.thumb];
+      _colorKey = keys.firstWhere((k) => k.isNotEmpty && app.coverColors.known(k).$1, orElse: () => keys.first);
+    }
     // The card's smaller cover, already loaded, shows until the full one arrives.
     final small = widget.gallery.thumb;
     Widget cover(BuildContext context, Size box, BoxFit fit) {
@@ -309,7 +317,6 @@ class _DetailScreenState extends State<DetailScreen> {
       title: displayTitle(g),
       altTitle: g.titleAlt,
       cover: it == null && g.thumb.isEmpty ? null : cover,
-      colors: art == null ? null : (it != null ? 'local:${it.path}' : g.thumb, art),
       look: look,
       pills: pills,
       people: people.isEmpty ? null : _People(people, g.source),
@@ -330,7 +337,7 @@ class _DetailScreenState extends State<DetailScreen> {
       // every frame.
       bottomRoom: below ? _barHeight + room - BarRoom.of(context) : 0,
     );
-    return Scaffold(
+    return CoverTheme(colors: _colorKey.isEmpty ? null : (_colorKey, art), child: Scaffold(
       body: page,
       // The buttons float over the page; a strip behind them cut the chapter list off.
       extendBody: below,
@@ -354,7 +361,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 ),
               ),
             ),
-    );
+    ));
   }
 
   Widget _buttons(int progress, bool readable, {required bool floating}) => ListenableBuilder(

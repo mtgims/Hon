@@ -278,6 +278,9 @@ class _FilteredRowState extends State<FilteredRow> {
 }
 
 /// From disk when the gallery is saved.
+/// [g]'s cover in [CoverColors]: the saved copy's own, or the site's.
+String coverKey(Gallery g, LibraryItem? item) => item != null ? 'local:${item.path}' : g.thumb;
+
 class GalleryCover extends StatelessWidget {
   final Gallery g;
   final LibraryItem? item;
@@ -295,6 +298,7 @@ class GalleryCover extends StatelessWidget {
           return CoverImage(
               BoxImage.of(context, i, Size(w, h), fit),
               fit: fit,
+              colorKey: coverKey(g, it),
               gaplessPlayback: true,
               filterQuality: FilterQuality.medium,
               errorBuilder: (_, _, _) => broken());

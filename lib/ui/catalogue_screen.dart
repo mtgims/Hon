@@ -311,6 +311,7 @@ class CatalogueTile extends StatelessWidget {
           : CoverImage(
               BoxImage.of(context, AppImage.url(url), Size(coverPx / MediaQuery.devicePixelRatioOf(context),
                   coverPx / MediaQuery.devicePixelRatioOf(context) / s.d('grid.aspect')), BoxFit.cover),
+              colorKey: title.key,
               fit: BoxFit.cover,
               filterQuality: FilterQuality.medium,
               errorBuilder: (_, _, _) => Center(child: Icon(Icons.image_outlined, color: p.s.outline))),

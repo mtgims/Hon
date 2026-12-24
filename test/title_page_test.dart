@@ -1,24 +1,41 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/library_item.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/core/work.dart';
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/title_page.dart';
+import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/ui/widgets.dart';
 import 'package:hon/ui/tokens.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
 import 'favorites_test.dart' show start;
+import 'touch_test.dart' show ChapterSource;
+
+/// A series whose own page has its cover at another address than the list's.
+class _Site extends ChapterSource {
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => title('full');
+}
+
+Gallery title(String thumb) => Gallery(source: 'ch', id: 'moon', title: 'Moon', kind: 'series', thumb: thumb, chapters: [Chapter(id: 'c1', title: 'One', number: 1, pages: 4)]);
+
+Uint8List rgba(int r, int g, int b) => Uint8List.fromList([for (var i = 0; i < 100; i++) ...[r, g, b, 255]]);
+
+bool isRed(Color c) => HSLColor.fromColor(c).hue < 30 || HSLColor.fromColor(c).hue > 330;
 
 /// A cover all one deep red.
 Uint8List redCover() => img.encodePng(img.Image(width: 40, height: 56)..clear(img.ColorRgb8(200, 30, 40)));
 
 Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, List<TitleFigure> figures = const [TitleFigure('40 chapters', bold: '40')]}) => MaterialApp(
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2050E0), brightness: Brightness.dark)),
-      home: Scaffold(
+      home: CoverTheme(colors: ('red', MemoryImage(cover)), child: Scaffold(
         body: TitlePage(
           title: 'Moonlit Garden',
           cover: (context, box, fit) => Image.memory(cover, fit: fit),
-          colors: ('red', MemoryImage(cover)),
           figures: figures,
           buttons: Builder(builder: (context) => FilledButton(onPressed: () {}, child: const Text('Read'))),
           controller: scroll,
@@ -28,7 +45,7 @@ Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, Li
                 TitleTab('Similar', (_) => const [SliverToBoxAdapter(child: Text('similar titles'))]),
               ],
         ),
-      ),
+      )),
     );
 
 Color accent(WidgetTester t) => Theme.of(t.element(find.text('Read'))).colorScheme.primary;
@@ -56,6 +73,46 @@ void main() {
     app.settings.set('detail.coverColors', false);
     await t.pump();
     expect(accent(t), theme);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a page opened from its cover in a list has the accent from its first frame', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final cover = redCover();
+    await t.pumpWidget(MaterialApp(home: CoverImage(MemoryImage(cover), colorKey: 'red')));
+    await colours(t);
+    await t.pump(app.coverColors.rest);
+    await colours(t);
+    await t.pumpWidget(page(cover));
+    expect(isRed(accent(t)), isTrue);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("a saved title's page has the accent from its first frame, before its files are looked at", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    await app.coverColors.of('local:/books/moon', () async => rgba(200, 30, 40));
+    app.sources['ch'] = _Site();
+    await t.pumpWidget(MaterialApp(home: DetailScreen(title('small'), item: LibraryItem(title('small'), '/books/moon', DateTime(2026)))));
+    expect(isRed(Theme.of(t.element(find.text('About').first)).colorScheme.primary), isTrue);
+    final buttons = find.byWidgetPredicate((w) => w is FilledButton).evaluate();
+    expect(buttons, isNotEmpty);
+    expect([for (final b in buttons) isRed(Theme.of(b).colorScheme.primary)], everyElement(isTrue), reason: 'those floating over the page too');
+    await t.pumpAndSettle();
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("the accent stays when the site's page has the cover at another address", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    await app.coverColors.of('small', () async => rgba(200, 30, 40));
+    await app.coverColors.of('full', () async => rgba(30, 60, 200));
+    app.sources['ch'] = _Site();
+    await t.pumpWidget(MaterialApp(home: DetailScreen(title('small'))));
+    Color now() => Theme.of(t.element(find.text('About').first)).colorScheme.primary;
+    final first = now();
+    expect(isRed(first), isTrue);
+    await t.pump(const Duration(milliseconds: 500));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(now(), first);
     await t.pumpWidget(const SizedBox());
   });
 

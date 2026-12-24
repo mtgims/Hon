@@ -267,8 +267,11 @@ class AppImage extends ImageProvider<AppImage> {
 /// sight. Until its first picture, a hidden one is left out; once drawn, it stays.
 class CoverImage extends StatefulWidget {
   const CoverImage(this.image,
-      {super.key, this.fit, this.filterQuality = FilterQuality.medium, this.gaplessPlayback = false, this.frameBuilder, this.errorBuilder});
+      {super.key, this.fit, this.filterQuality = FilterQuality.medium, this.gaplessPlayback = false, this.frameBuilder, this.errorBuilder, this.colorKey});
   final ImageProvider image;
+
+  /// The cover's name in [CoverColors]: once drawn, its colour is worked out for its title's page.
+  final String? colorKey;
   final BoxFit? fit;
   final FilterQuality filterQuality;
   final bool gaplessPlayback;
@@ -281,6 +284,23 @@ class CoverImage extends StatefulWidget {
 
 class _CoverImageState extends State<CoverImage> {
   ImageProvider? _drawn;
+  String? _colored;
+  void Function()? _giveUp;
+
+  void _color() {
+    final key = widget.colorKey;
+    if (key == null || key.isEmpty || key == _colored || !app.settings.b('detail.coverColors')) return;
+    _giveUp?.call();
+    _colored = key;
+    final image = widget.image;
+    _giveUp = app.coverColors.soon(key, () => coverPixels(image));
+  }
+
+  @override
+  void dispose() {
+    _giveUp?.call();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -299,6 +319,7 @@ class _CoverImageState extends State<CoverImage> {
       frameBuilder: (context, child, frame, sync) {
         if (frame != null || sync) {
           _drawn = image;
+          _color();
         } else if (image is BoxImage) {
           final other = image.decodedElsewhere();
           if (other != null) return Image(image: other, fit: widget.fit, filterQuality: widget.filterQuality);
@@ -306,6 +327,42 @@ class _CoverImageState extends State<CoverImage> {
         return widget.frameBuilder?.call(context, child, frame, sync) ?? child;
       },
     );
+  }
+}
+
+/// [image]'s pixels, drawn small, for [coverSeed]: from a decoded copy of it at any size, else
+/// decoded for this. Null when it can't be had.
+Future<Uint8List?> coverPixels(ImageProvider image) async {
+  const most = 48.0;
+  final small = image is BoxImage ? image : BoxImage(image, width: 48, height: 48, fit: BoxFit.contain);
+  final stream = (small.decodedElsewhere() ?? small).resolve(ImageConfiguration.empty);
+  final done = Completer<ui.Image?>();
+  final listener = ImageStreamListener((info, _) {
+    if (!done.isCompleted) done.complete(info.image.clone());
+    info.dispose();
+  }, onError: (_, _) {
+    if (!done.isCompleted) done.complete(null);
+  });
+  stream.addListener(listener);
+  final full = await done.future;
+  stream.removeListener(listener);
+  if (full == null) return null;
+  final scale = most / (full.width > full.height ? full.width : full.height);
+  final w = (full.width * scale).ceil(), h = (full.height * scale).ceil();
+  final drawing = ui.PictureRecorder();
+  Canvas(drawing).drawImageRect(full, Rect.fromLTWH(0, 0, full.width.toDouble(), full.height.toDouble()), Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+      Paint()..filterQuality = FilterQuality.medium);
+  final picture = drawing.endRecording();
+  try {
+    final img = await picture.toImage(w, h);
+    try {
+      return (await img.toByteData(format: ui.ImageByteFormat.rawRgba))?.buffer.asUint8List();
+    } finally {
+      img.dispose();
+    }
+  } finally {
+    picture.dispose();
+    full.dispose();
   }
 }
 

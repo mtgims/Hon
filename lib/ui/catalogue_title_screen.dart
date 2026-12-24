@@ -90,13 +90,12 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
         }),
     ];
     final look = switch (app.settings.s('detail.cover')) { 'side' => CoverLook.side, 'none' => CoverLook.none, _ => CoverLook.poster };
-    return Scaffold(
+    return CoverTheme(colors: t.cover.isEmpty ? null : (t.key, AppImage.url(t.coverAt(360))), child: Scaffold(
       body: TitlePage(
         key: _page,
         title: name,
         altTitle: name == t.title ? '' : t.title,
         cover: t.cover.isEmpty ? null : urlCover(t.coverAt),
-        colors: t.cover.isEmpty ? null : (t.key, AppImage.url(t.coverAt(360))),
         look: look,
         pills: [if (t.type.isNotEmpty) typeName(t.type), if (t.status.isNotEmpty) statusName(t.status)],
         people: t.authors.isEmpty && t.artists.isEmpty ? null : _People(people: [...t.authors, for (final a in t.artists) if (!t.authors.contains(a)) a], browse: _browsePerson),
@@ -110,7 +109,7 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
         ],
         counts: session,
       ),
-    );
+    ));
   }
 
   final _page = GlobalKey<TitlePageState>();

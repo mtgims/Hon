@@ -56,7 +56,6 @@ class TitlePage extends StatefulWidget {
     this.altTitle = '',
     this.cover,
     this.coverAspect = .7,
-    this.colors,
     this.look = CoverLook.poster,
     this.pills = const [],
     this.people,
@@ -83,8 +82,6 @@ class TitlePage extends StatefulWidget {
   /// The cover's width to height, for the box it's drawn beside the title in.
   final double coverAspect;
 
-  /// The cover and the key its colour is kept under, to take the page's accent from.
-  final (String, ImageProvider)? colors;
   final CoverLook look;
   final List<String> pills;
   final Widget? people;
@@ -155,9 +152,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
       ];
 
   @override
-  Widget build(BuildContext context) => _CoverTheme(colors: widget.colors, child: Builder(builder: _build));
-
-  Widget _build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final wide = titleWide(context, box.maxWidth);
         final look = widget.cover == null
             ? CoverLook.none
@@ -764,19 +759,20 @@ class _Pill extends StatelessWidget {
   }
 }
 
-/// The page under it in the cover's colours, once they're known, when the user wants them.
-class _CoverTheme extends StatefulWidget {
-  const _CoverTheme({required this.colors, required this.child});
-  final (String, ImageProvider)? colors;
+/// A title's whole screen in its cover's colours, buttons that float over the page too, once
+/// they're known and when the user wants them.
+class CoverTheme extends StatefulWidget {
+  const CoverTheme({super.key, required this.colors, required this.child});
+
+  /// The key the cover's colour is kept under, and the cover once it's found.
+  final (String, ImageProvider?)? colors;
   final Widget child;
   @override
-  State<_CoverTheme> createState() => _CoverThemeState();
+  State<CoverTheme> createState() => _CoverThemeState();
 }
 
-class _CoverThemeState extends State<_CoverTheme> {
+class _CoverThemeState extends State<CoverTheme> {
   int? _seed;
-  ImageStream? _stream;
-  ImageStreamListener? _listener;
 
   @override
   void initState() {
@@ -785,20 +781,9 @@ class _CoverThemeState extends State<_CoverTheme> {
   }
 
   @override
-  void didUpdateWidget(_CoverTheme oldWidget) {
+  void didUpdateWidget(CoverTheme oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.colors?.$1 != widget.colors?.$1) _find();
-  }
-
-  @override
-  void dispose() {
-    _stop();
-    super.dispose();
-  }
-
-  void _stop() {
-    if (_listener != null) _stream?.removeListener(_listener!);
-    _stream = _listener = null;
+    if (oldWidget.colors?.$1 != widget.colors?.$1 || oldWidget.colors?.$2 == null && widget.colors?.$2 != null) _find();
   }
 
   void _find() {
@@ -809,30 +794,11 @@ class _CoverThemeState extends State<_CoverTheme> {
       _seed = seed;
       return;
     }
-    app.coverColors.of(c.$1, () => _pixels(c.$2)).then((s) {
+    final image = c.$2;
+    if (image == null) return;
+    app.coverColors.of(c.$1, () => coverPixels(image)).then((s) {
       if (mounted && widget.colors?.$1 == c.$1 && s != null) setState(() => _seed = s);
     });
-  }
-
-  /// The cover's pixels, decoded small.
-  Future<Uint8List?> _pixels(ImageProvider image) async {
-    _stop();
-    final done = Completer<ui.Image?>();
-    _stream = BoxImage(image, width: 48, height: 48, fit: BoxFit.contain).resolve(ImageConfiguration.empty);
-    _listener = ImageStreamListener((info, _) {
-      if (!done.isCompleted) done.complete(info.image.clone());
-    }, onError: (_, _) {
-      if (!done.isCompleted) done.complete(null);
-    });
-    _stream!.addListener(_listener!);
-    final img = await done.future;
-    _stop();
-    if (img == null) return null;
-    try {
-      return (await img.toByteData(format: ui.ImageByteFormat.rawRgba))?.buffer.asUint8List();
-    } finally {
-      img.dispose();
-    }
   }
 
   static final _themes = <(ThemeData, int), ThemeData>{};

@@ -50,4 +50,26 @@ void main() {
     await colors.of('b', none);
     expect(missing, 2);
   });
+
+  test("a list's covers have their colour worked out once it rests, not those gone by then", () async {
+    final colors = CoverColors(rest: const Duration(milliseconds: 60));
+    final asked = <String>[];
+    Future<Uint8List?> Function() red(String key) => () async {
+          asked.add(key);
+          return pixels([(10, (200, 30, 40))]);
+        };
+    colors.soon('a', red('a'));
+    final gone = colors.soon('b', red('b'));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    colors.soon('c', red('c'));
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(asked, isEmpty, reason: 'c came on screen 40 ms ago');
+    gone();
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(asked, ['a', 'c']);
+    expect(colors.known('a'), (true, 0xFFC81E28));
+    colors.soon('a', red('a'));
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    expect(asked, ['a', 'c'], reason: 'known already');
+  });
 }
