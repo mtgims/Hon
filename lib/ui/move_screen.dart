@@ -197,12 +197,12 @@ class _ReviewState extends State<_Review> {
       title: tr('Migrate library'),
       onBack: () => Navigator.of(context).maybePop(),
       actions: [
+        if (move.canUndo && !moving) BarAction(Icons.undo, tr('Undo the move'), () => unawaited(move.undo())),
         MenuButton(moreIcon(context), tr('More'), () => [
               if (ticks && !moving) ...[
                 MenuAct(tr('Select all'), () => move.tickAll(at!, true), icon: Icons.select_all),
                 MenuAct(tr('Select none'), () => move.tickAll(at!, false), icon: Icons.deselect),
               ],
-              if (move.canUndo && !moving) MenuAct(tr('Undo the move'), () => unawaited(move.undo()), icon: Icons.undo),
               MenuAct(tr('Close this list'), moving ? null : _drop, icon: Icons.close),
             ]),
       ],

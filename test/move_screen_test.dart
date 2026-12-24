@@ -76,11 +76,10 @@ void main() {
     expect(app.shelf.entries.keys, ['b:akira']);
     await t.tap(find.text('Moved 1 title').first);
     await t.pumpAndSettle();
-    await t.tap(find.byTooltip('More').last);
-    await t.pumpAndSettle();
-    await t.tap(find.text('Undo the move'));
+    await t.tap(find.byTooltip('Undo the move'));
     await t.pumpAndSettle();
     expect(app.shelf.entries.keys, ['a:akira']);
+    expect(find.byTooltip('Undo the move'), findsNothing, reason: 'nothing left to undo');
     nav.keys['library']!.currentState!.pop();
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('Close this list'));
