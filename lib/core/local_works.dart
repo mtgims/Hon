@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 
 import 'comic_info.dart';
 import 'l10n.dart';
-import 'library.dart';
+import 'local_pages.dart';
 import 'models.dart';
 import 'naming.dart';
 import 'work.dart';

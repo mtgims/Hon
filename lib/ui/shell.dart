@@ -494,7 +494,7 @@ List<MenuAct> sectionMenu(String n, List<String> order) {
   return [
     MenuAct.header(sections[n]!.$1),
     if (n == 'home' && feedsInBrowse || n == 'feeds') MenuAct(tr('Customize feeds…'), () => openSettings('Feeds'), icon: Icons.tab),
-    if (n == 'library') MenuAct(tr('Rescan folder'), app.library.scan, icon: Icons.refresh),
+    if (n == 'library') MenuAct(tr('Rescan folder'), app.library.rescan, icon: Icons.refresh),
     if (n == 'downloads')
       MenuAct(app.downloads.paused ? tr('Resume all') : tr('Pause all'), () => app.downloads.setPaused(!app.downloads.paused),
           icon: app.downloads.paused ? Icons.play_arrow : Icons.pause),

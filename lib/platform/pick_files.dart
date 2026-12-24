@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../core/l10n.dart';
-import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/local_import.dart';
 import '../core/local_works.dart';
 import '../core/work.dart';

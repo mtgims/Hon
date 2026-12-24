@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/change.dart';
 import '../core/images.dart';
-import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/work.dart' show Retry, SharedStop, Stop, Stopped;
 import '../core/l10n.dart';
 import '../sources/source.dart';

@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
 import '../core/settings.dart' show Settings;

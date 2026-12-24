@@ -1,24 +1,20 @@
-import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
-import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import 'library_writes.dart';
-import 'models.dart';
-import 'naming.dart';
 import 'change.dart';
-import 'l10n.dart';
+import 'library_index.dart';
+import 'library_item.dart';
+import 'library_scan.dart';
+import 'library_writes.dart';
+import 'local_pages.dart';
+import 'naming.dart';
 import 'telemetry.dart';
 
-const imageExts = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'};
-bool isImage(String path) => imageExts.contains(p.extension(path).toLowerCase());
-
-const archiveExts = {'.cbz', '.zip'};
-bool isArchiveFile(String path) => archiveExts.contains(p.extension(path).toLowerCase());
+export 'library_item.dart';
 
 /// Android's media scanner skips folders with a `.nomedia` file, and everything under them.
 Future<void> markNoMedia(String root, bool on) async {
@@ -34,91 +30,19 @@ Future<void> markNoMedia(String root, bool on) async {
   }
 }
 
-bool isSeriesArt(String path) => isImage(path) && p.basenameWithoutExtension(path).toLowerCase() == 'cover';
-
-class LibraryItem {
-  final Gallery gallery;
-  final String path; // folder or .cbz/.zip
-  final DateTime added;
-  final ZipPage? first; // an archive's page 1, found while scanning
-  final File? art; // a series' own cover, saved in its folder
-
-
-  /// A series' saved chapters in reading order; empty otherwise.
-  final List<LibraryItem> chapters;
-
-  /// What the files looked like when read, so a scan can tell they're the same; empty for
-  /// items that are always read again.
-  final String stamp;
-
-  /// From a scan: the same as the item already known at [path].
-  final bool unchanged;
-  LibraryItem(this.gallery, this.path, this.added, {this.first, this.art, this.chapters = const [], this.stamp = ''})
-      : unchanged = false {
-    for (final c in chapters) {
-      c.gallery.shareWith(gallery);
-    }
-  }
-  LibraryItem.unchanged(this.path, this.added, this.stamp)
-      : gallery = Gallery(source: '', id: '', title: ''),
-        first = null,
-        art = null,
-        chapters = const [],
-        unchanged = true;
-  bool get isArchive => FileSystemEntity.isFileSync(path);
-  bool get isSeries => gallery.isSeries;
-  bool get managed => gallery.source != 'local';
-}
-
-/// A page read in place: a file in a folder or an entry in a CBZ. Nothing is unpacked or copied.
-sealed class LocalPage {
-  const LocalPage();
-  Future<Uint8List> read();
-}
-
-final class FilePage extends LocalPage {
-  final File file;
-  const FilePage(this.file);
-  @override
-  Future<Uint8List> read() => file.readAsBytes();
-}
-
-/// Located from the central directory.
-@immutable
-final class ZipPage extends LocalPage {
-  final String archive, name;
-  final int header, packed, size, method, flags;
-  final int modified; // the archive's, so a replaced file isn't served from memory
-  const ZipPage(this.archive, this.name,
-      {required this.header, required this.packed, required this.size, required this.method, required this.flags, required this.modified});
-
-  @override
-  Future<Uint8List> read() {
-    final page = this;
-    return Isolate.run(() => readZipPage(page));
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is ZipPage && other.archive == archive && other.header == header && other.modified == modified;
-  @override
-  int get hashCode => Object.hash(archive, header, modified);
-  @override
-  String toString() => '$archive#$name';
-}
-
 /// The library is the folder on disk. Anything readable dropped in (image folders, CBZ, ZIP)
-/// shows up; there's no database. Its parts are series keys (see [partsOf]) and [scanningPart].
+/// shows up; what's known of it between runs is only an index to start from ([LibraryIndex]). Its parts are series keys (see [partsOf]) and [scanningPart].
 class Library extends ChangeNotifier with Store {
   final String Function() root;
 
   /// Other folders whose titles show too: the library's old ones, while titles are still being
   /// brought from them (lib/core/library_folder.dart).
   final List<String> Function() rest;
-  Library(this.root, {this.rest = _none, LibraryWrites? writes}) : writes = writes ?? LibraryWrites();
+  Library(this.root, {this.rest = _none, LibraryWrites? writes, this._index}) : writes = writes ?? LibraryWrites();
 
   /// How anything is written in [root].
   final LibraryWrites writes;
+  final LibraryIndex? _index;
   static List<String> _none() => const [];
 
   List<String> get _roots {
@@ -182,98 +106,110 @@ class Library extends ChangeNotifier with Store {
     return _running ??= _passes();
   }
 
-  bool _read = false;
+  /// As [scan], reading every file again, also those that look the same.
+  Future<void> rescan() {
+    _fresh = true;
+    return scan();
+  }
+
+  bool _read = false, _fresh = false, _indexed = false;
 
   /// Completes once [items] is what the folder holds: after the first whole scan, and any running.
   Future<void> known() => _read ? _running ?? Future.value() : scan();
 
   Future<void> _passes() async {
     try {
+      _scan = true;
+      if (!_indexed) {
+        _indexed = true;
+        await _fromIndex();
+      }
       while (_next == null || _next!.isNotEmpty) {
         final parts = _next;
         _next = {};
+        _scan = true;
         await Telemetry.span('scan', () => _scanOnce(parts));
       }
     } finally {
+      _scan = false;
       _running = null;
     }
   }
 
+  /// What the last run knew, shown while the folder is compared with it.
+  Future<void> _fromIndex() async {
+    final index = _index;
+    if (index == null || items.isNotEmpty) return;
+    final last = await Telemetry.span('scan.index', () => index.load(_roots));
+    if (last.isNotEmpty && items.isEmpty) _put(last..sort(_newest));
+  }
+
+  static int _newest(LibraryItem a, LibraryItem b) {
+    final n = b.added.compareTo(a.added);
+    return n != 0 ? n : a.path.compareTo(b.path);
+  }
+
   Future<void> _scanOnce(Set<String>? parts) async {
-    _scan = true;
-    final roots = _roots, only = parts?.toList();
-    final old = <String, LibraryItem>{
-      for (final i in items) ...{
-        for (final c in i.chapters) c.path: c,
-        i.path: i,
-      },
-    };
-    final known = {for (final MapEntry(:key, :value) in old.entries) if (value.stamp.isNotEmpty) key: value.stamp};
-    List<LibraryItem> found;
+    final fresh = _fresh;
+    _fresh = false;
+    final old = <String, LibraryItem>{}, known = <String, Known>{};
+    void know(LibraryItem it, String series) {
+      old[it.path] = it;
+      known[it.path] = (stamp: it.stamp, series: series, chapters: it.isSeries ? it.chapters.length : -1);
+    }
+
+    for (final i in items) {
+      know(i, '');
+      for (final c in i.chapters) {
+        know(c, i.path);
+      }
+    }
+    final ScanResult found;
     try {
-      found = await _scanAway(roots, known, only);
+      found = await scanFolders(_roots, known, only: parts?.toList(), fresh: fresh);
     } catch (e) {
       // A scan that broke says nothing about the files: what was found last time stays.
       debugPrint('Library scan failed: $e');
-      _scan = false;
       return;
     }
+    if (parts == null) _read = true;
+    unawaited(_index?.save(found.read, found.lost));
     // What didn't change stays the same object, so work cached per item (unread counts, covers)
     // survives a scan after every download.
     LibraryItem keep(LibraryItem it) {
-      if (it.unchanged) return old[it.path]!;
-      if (!it.isSeries) return it;
-      // All new, so none can be kept, and they came sorted.
       if (!it.chapters.any((c) => c.unchanged)) return it;
-      final chapters = [for (final c in it.chapters) keep(c)];
+      final chapters = [for (final c in it.chapters) c.unchanged ? old[c.path]! : c];
       sortChapters(chapters, it.gallery);
-      var added = it.added;
-      for (final c in chapters) {
-        if (c.added.isAfter(added)) added = c.added;
-      }
-      if (old[it.path] case final was? when was.stamp == it.stamp && was.added == added && listEquals(was.chapters, chapters)) {
-        return was;
-      }
-      return LibraryItem(it.gallery, it.path, added, art: it.art, chapters: chapters, stamp: it.stamp);
+      return LibraryItem(it.gallery, it.path, it.added, art: it.art, chapters: chapters, stamp: it.stamp);
     }
 
-    if (only == null) _read = true;
-    final read = only == null ? null : {for (final x in only) p.normalize(x)};
-    final merged = Telemetry.time('scan.merge', () => [
-          for (final i in found) keep(i),
-          if (only != null)
-            for (final i in items)
-              if (!_under(read!, i.path)) i,
-        ]..sort((a, b) => b.added.compareTo(a.added)), () => {'items': found.length});
     _scan = false;
-    // Nothing new: what's worked out from the items stays.
-    if (listEquals(merged, items)) return;
-    final before = {for (final i in items) i.path: i}, now = {for (final i in merged) i.path};
+    if (found.changed.isEmpty && !items.any((i) => found.gone.contains(i.path))) return;
+    Telemetry.time('scan.merge', () {
+      final again = {...found.gone, for (final i in found.changed) i.path};
+      _put([
+        for (final i in found.changed) keep(i),
+        for (final i in items) if (!again.contains(i.path)) i,
+      ]..sort(_newest));
+    }, () => {'items': found.changed.length});
+  }
+
+  void _put(List<LibraryItem> now) {
+    final before = {for (final i in items) i.path: i}, paths = {for (final i in now) i.path};
     final moved = {
-      for (final i in merged)
+      for (final i in now)
         if (!identical(before[i.path], i)) ...{...partsOf(i), if (before[i.path] case final was?) ...partsOf(was)},
       for (final i in items)
-        if (!now.contains(i.path)) ...partsOf(i),
+        if (!paths.contains(i.path)) ...partsOf(i),
     };
-    items = merged;
+    items = now;
     byKey = {
-      for (final i in merged) ...{
+      for (final i in now) ...{
         for (final c in i.chapters) c.gallery.key: c,
         i.gallery.key: i,
       },
     };
-    Telemetry.time('scan.notify', () => changed(moved), () => {'items': merged.length, 'parts': moved.length});
-  }
-
-  /// Whether [path] is one of [places] or in one. Its folders are looked up, not every place compared:
-  /// a big import reads hundreds of places in a library of thousands.
-  static bool _under(Set<String> places, String path) {
-    for (var x = p.normalize(path);;) {
-      if (places.contains(x)) return true;
-      final up = p.dirname(x);
-      if (up == x) return false;
-      x = up;
-    }
+    Telemetry.time('scan.notify', () => changed(moved), () => {'items': now.length, 'parts': moved.length});
   }
 
   /// In reading order, read in place.
@@ -358,6 +294,7 @@ class Library extends ChangeNotifier with Store {
     for (final c in it.chapters) {
       byKey.remove(c.gallery.key);
     }
+    unawaited(_index?.save(const [], {it.path, for (final c in it.chapters) c.path}));
     changed({...partsOf(it), if (parent != null) ...partsOf(parent)});
   }
 
@@ -397,303 +334,5 @@ class Library extends ChangeNotifier with Store {
   }
 }
 
-/// The library under [root], found on an isolate with plain file calls (tens of thousands of
-/// small async ones on the UI isolate are slow). Items whose [known] stamp is
-/// unchanged come back as [LibraryItem.unchanged] stubs and aren't read again; a series always
-/// comes back whole, its chapters unsorted.
-List<LibraryItem> scanTree(String root, Map<String, String> known, {List<String>? only}) {
-  final out = <LibraryItem>[], scan = _Scan(root, known);
-  if (only == null) {
-    final dir = Directory(root);
-    if (dir.existsSync()) scan.dir(dir, out, 0);
-  }
-  for (final path in only ?? const <String>[]) {
-    // As the whole scan would find it on its way down from the root.
-    final depth = p.split(p.relative(path, from: root)).length;
-    if (FileSystemEntity.isDirectorySync(path)) {
-      scan.dir(Directory(path), out, depth);
-    } else if (FileSystemEntity.isFileSync(path) && isArchiveFile(path)) {
-      out.add(scan._archive(File(path)));
-    }
-  }
-  return out;
-}
-
-class _Scan {
-  final String root;
-  final Map<String, String> known;
-  _Scan(this.root, this.known);
-
-  List<FileSystemEntity> _list(Directory d) {
-    try {
-      return d.listSync(followLinks: false);
-    } on FileSystemException {
-      return const [];
-    }
-  }
-
-  /// Null when it can't be read or isn't one: the item is then listed by its name.
-  Gallery? _read(File info) {
-    try {
-      return Gallery.decode(info.readAsStringSync());
-    } on FileSystemException {
-      return null;
-    }
-  }
-
-  String _stampOf(FileStat s) => s.type == FileSystemEntityType.notFound ? '-' : '${s.modified.microsecondsSinceEpoch}:${s.size}';
-
-  void dir(Directory d, List<LibraryItem> out, int depth) {
-    final entries = _list(d);
-    if (entries.any((e) => p.basename(e.path) == '.incomplete')) return;
-    final series = depth > 0 ? _seriesInfo(entries) : null;
-    if (series != null) {
-      final it = _series(d, series.$1, series.$2, entries);
-      if (it.chapters.isNotEmpty) out.add(it);
-      return;
-    }
-    var images = 0;
-    for (final e in entries) {
-      if (e is Directory && depth < 8) {
-        dir(e, out, depth + 1);
-      } else if (e is File) {
-        if (isImage(e.path)) images++;
-        if (isArchiveFile(e.path)) out.add(_archive(e));
-      }
-    }
-    if (images > 0 && depth > 0) out.add(_folder(d, images));
-  }
-
-  (Gallery, String)? _seriesInfo(List<FileSystemEntity> entries) {
-    final info = entries.whereType<File>().where((e) => p.basename(e.path) == 'info.json').firstOrNull;
-    if (info == null || entries.any((e) => e is File && isImage(e.path) && !isSeriesArt(e.path))) return null;
-    final stamp = _stampOf(info.statSync());
-    final g = _read(info);
-    return g != null && g.isSeries ? (g, stamp) : null;
-  }
-
-  /// Each image folder or archive inside is a chapter.
-  LibraryItem _series(Directory d, Gallery g, String infoStamp, List<FileSystemEntity> entries) {
-    final chapters = <LibraryItem>[];
-    for (final e in entries) {
-      if (e is Directory) {
-        // Chapters are one level down. Anything deeper is ignored, as are chapters still downloading.
-        if (_chapter(e) case final c?) chapters.add(c);
-      } else if (e is File && isArchiveFile(e.path)) {
-        chapters.add(_archive(e));
-      }
-    }
-    // Dated by its chapters, so saving the cover later doesn't make it look newly added.
-    var added = chapters.isEmpty ? d.statSync().modified : chapters.first.added;
-    for (final c in chapters) {
-      if (c.added.isAfter(added)) added = c.added;
-    }
-    // Here rather than on the UI isolate, unless some chapters are only stubs: those have no details
-    // to sort by yet.
-    if (!chapters.any((c) => c.unchanged)) sortChapters(chapters, g);
-    final art = entries.whereType<File>().where((e) => isSeriesArt(e.path)).firstOrNull;
-    return LibraryItem(g, d.path, added, art: art, chapters: chapters, stamp: '$infoStamp ${art?.path}');
-  }
-
-  /// Listed again only when the folder or its info.json changed (a page or the .incomplete
-  /// mark coming or going changes the folder).
-  LibraryItem? _chapter(Directory e) {
-    final ds = e.statSync(), info = File(p.join(e.path, 'info.json'));
-    final stamp = '${_stampOf(ds)} ${_stampOf(info.statSync())}';
-    if (known[e.path] == stamp) return LibraryItem.unchanged(e.path, ds.modified, stamp);
-    final inside = _list(e);
-    if (inside.any((x) => p.basename(x.path) == '.incomplete')) return null;
-    final images = inside.where((x) => x is File && isImage(x.path)).length;
-    return images > 0 ? _item(e.path, info, p.basename(e.path), images, ds.modified, stamp) : null;
-  }
-
-  LibraryItem _folder(Directory d, int images) {
-    final info = File(p.join(d.path, 'info.json'));
-    return _item(d.path, info, p.basename(d.path), images, d.statSync().modified, '');
-  }
-
-  LibraryItem _item(String path, File info, String name, int pages, DateTime modified, String stamp, {ZipPage? first}) {
-    final g = _read(info) ?? Gallery(source: 'local', id: p.relative(path, from: root), title: name, pages: pages);
-    // It holds pages, whatever its info.json says.
-    if (g.isSeries) g.kind = 'gallery';
-    return LibraryItem(g, path, modified, first: first, stamp: stamp);
-  }
-
-  // Opened only when the archive changed.
-  LibraryItem _archive(File f) {
-    final src = f.path, stat = f.statSync(), stamp = _stampOf(stat);
-    if (known[src] == stamp) return LibraryItem.unchanged(src, stat.modified, stamp);
-    ArchiveSummary? sum;
-    try {
-      sum = archiveSummary(src);
-    } on Object {
-      sum = null; // unreadable: still listed, by name
-    }
-    final g = switch (sum?.info) { final inside? => Gallery.decode(inside), null => null };
-    if (g != null) {
-      _tidy(src, g, sum!.first);
-      if (g.isSeries) g.kind = 'gallery';
-      return LibraryItem(g, src, stat.modified, first: sum.first, stamp: stamp);
-    }
-    // Older downloads kept the details beside the archive.
-    return _item(src, File('$src.json'), p.basenameWithoutExtension(src), 0, stat.modified, stamp, first: sum?.first);
-  }
-
-  /// Older versions wrote name.cbz.json and name.cbz.cover beside each CBZ. Only removed when
-  /// they match the archive exactly.
-  void _tidy(String src, Gallery inside, ZipPage? first) {
-    try {
-      final json = File('$src.json');
-      if (json.existsSync()) {
-        if (_read(json)?.key == inside.key) json.deleteSync();
-      }
-      final cover = File('$src.cover');
-      if (first != null && cover.existsSync() && cover.lengthSync() == first.size) {
-        if (listEquals(readZipPage(first), cover.readAsBytesSync())) cover.deleteSync();
-      }
-    } on Object {
-      // Leave anything that can't be checked.
-    }
-  }
-}
-
-/// The chapters [series] lists, by number when all have one, else in its order; then the ones
-/// it doesn't list (added by hand), by name.
-void sortChapters(List<LibraryItem> chapters, Gallery series) {
-  final order = {for (final (i, c) in series.chapters.indexed) c.id: i};
-  bool listed(LibraryItem c) => order.containsKey(c.gallery.chapter);
-  final numbered = chapters.where(listed).every((c) => c.gallery.chapterNumber != null);
-  chapters.sort((a, b) {
-    if (listed(a) != listed(b)) return listed(a) ? -1 : 1;
-    if (!listed(a)) return naturalCompare(p.basename(a.path), p.basename(b.path));
-    final n = numbered ? a.gallery.chapterNumber!.compareTo(b.gallery.chapterNumber!) : 0;
-    return n != 0 ? n : order[a.gallery.chapter]!.compareTo(order[b.gallery.chapter]!);
-  });
-}
-
-// Top level, so the closures sent to the isolate can't capture the Library.
-Future<List<LibraryItem>> _scanAway(List<String> roots, Map<String, String> known, List<String>? only) => Isolate.run(() => [
-      for (final r in roots) ...scanTree(r, known, only: only == null ? null : [for (final x in only) if (p.isWithin(r, x)) x]),
-    ]);
-
 Future<T> _inIsolate<T>(T Function(String) f, String arg) => Isolate.run(() => f(arg));
 
-typedef ArchiveSummary = ({String? info, ZipPage? first});
-
-ArchiveSummary archiveSummary(String src) {
-  final (pages, texts, _) = _index(src, texts: const {'info.json'});
-  return (info: texts['info.json'], first: pages.firstOrNull);
-}
-
-/// Reading order, from the central directory.
-List<ZipPage> archivePages(String src) => _index(src).$1;
-
-/// Its pages, how many [files] it lists (none when it's no archive), and what its `info.json` and
-/// `ComicInfo.xml` (whatever its case) say.
-({List<ZipPage> pages, int files, String? info, String? comicInfo}) archiveContents(String src) {
-  final (pages, texts, files) = _index(src, texts: const {'info.json', 'comicinfo.xml'});
-  return (pages: pages, files: files, info: texts['info.json'], comicInfo: texts['comicinfo.xml']);
-}
-
-/// [texts]: files at the archive's top to read too, by their name in lower case.
-(List<ZipPage>, Map<String, String>, int) _index(String src, {Set<String> texts = const {}}) {
-  final modified = File(src).lastModifiedSync().millisecondsSinceEpoch;
-  final input = InputFileStream(src);
-  final pages = <ZipPage>[];
-  final found = <String, ZipPage>{};
-  var files = 0;
-  try {
-    for (final h in ZipDirectory().headers(input, files: false)) {
-      final name = h.filename;
-      if (name.endsWith('/')) continue;
-      files++;
-      final at = ZipPage(src, name,
-          header: h.localHeaderOffset,
-          packed: h.compressedSize,
-          size: h.uncompressedSize,
-          method: h.compressionMethod,
-          flags: h.generalPurposeBitFlag,
-          modified: modified);
-      if (isImage(name)) {
-        pages.add(at);
-      } else if (texts.contains(name.toLowerCase())) {
-        found[name.toLowerCase()] = at;
-      }
-    }
-  } finally {
-    input.closeSync();
-  }
-  pages.sort((a, b) => naturalCompare(a.name, b.name));
-  return (pages, {for (final MapEntry(:key, :value) in found.entries) key: utf8.decode(readZipPage(value), allowMalformed: key != 'info.json')}, files);
-}
-
-/// Bigger pages are refused rather than inflated.
-const maxPageBytes = 256 * 1024 * 1024;
-
-/// Stored and deflated entries directly, anything else through the archive package.
-Uint8List readZipPage(ZipPage z) {
-  if (z.flags & 1 != 0) throw FormatException(tr('This page is encrypted'));
-  if (z.size > maxPageBytes) throw FormatException(tr('This page is too large'));
-  if (z.method != 0 && z.method != 8) return _readOther(z);
-  final f = File(z.archive).openSync();
-  try {
-    f.setPositionSync(z.header);
-    final h = f.readSync(30);
-    final b = ByteData.sublistView(h);
-    if (h.length < 30 || b.getUint32(0, Endian.little) != 0x04034b50) {
-      throw FormatException(tr('This archive is damaged'));
-    }
-    final start = z.header + 30 + b.getUint16(26, Endian.little) + b.getUint16(28, Endian.little);
-    if (start + z.packed > f.lengthSync()) throw FormatException(tr('This archive is damaged'));
-    f.setPositionSync(start);
-    final data = f.readSync(z.packed);
-    return z.method == 0 ? data : _inflate(data);
-  } finally {
-    f.closeSync();
-  }
-}
-
-Uint8List _inflate(Uint8List data) {
-  final out = BytesBuilder(copy: false);
-  final sink = ZLibDecoder(raw: true).startChunkedConversion(_Capped(out));
-  sink
-    ..add(data)
-    ..close();
-  return out.takeBytes();
-}
-
-class _Capped implements Sink<List<int>> {
-  final BytesBuilder out;
-  _Capped(this.out);
-  @override
-  void add(List<int> chunk) {
-    if (out.length + chunk.length > maxPageBytes) throw FormatException(tr('This page is too large'));
-    out.add(chunk);
-  }
-
-  @override
-  void close() {}
-}
-
-Uint8List _readOther(ZipPage z) {
-  final input = InputFileStream(z.archive);
-  try {
-    final f = ZipDecoder().decodeStream(input).files.where((f) => f.isFile && f.name == z.name).firstOrNull;
-    if (f == null) throw FormatException(tr('Page not found in the archive'));
-    return Uint8List.fromList(f.content);
-  } finally {
-    input.closeSync();
-  }
-}
-
-int naturalCompare(String a, String b) {
-  final re = RegExp(r'\d+|\D+');
-  final x = re.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
-  final y = re.allMatches(b.toLowerCase()).map((m) => m.group(0)!).toList();
-  for (var i = 0; i < x.length && i < y.length; i++) {
-    final m = int.tryParse(x[i]), n = int.tryParse(y[i]);
-    final c = m != null && n != null ? m.compareTo(n) : x[i].compareTo(y[i]);
-    if (c != 0) return c;
-  }
-  return x.length.compareTo(y.length);
-}

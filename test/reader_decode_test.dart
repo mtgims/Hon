@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
-import 'package:hon/core/library.dart';
+import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/ui/reader_screen.dart';

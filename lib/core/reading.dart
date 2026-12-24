@@ -2,7 +2,7 @@ import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
-import 'library.dart' show LocalPage;
+import 'local_pages.dart' show LocalPage;
 import 'models.dart';
 import 'reader_session.dart';
 import 'work.dart';

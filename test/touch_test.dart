@@ -6,7 +6,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hon/core/library.dart';
+import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';

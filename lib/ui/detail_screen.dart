@@ -10,6 +10,7 @@ import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/models.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
@@ -96,7 +97,7 @@ class _DetailScreenState extends State<DetailScreen> {
     try {
       final bytes = await app.images.get(d.thumb, (_) async => Uri.parse(d.thumb), source: d.source);
       if (!app.library.items.contains(it)) return; // deleted meanwhile
-      if (await app.library.saveArt(it.path, bytes, d.thumb)) await app.library.scan();
+      if (await app.library.saveArt(it.path, bytes, d.thumb)) await app.library.scan(only: [it.path]);
     } on Exception {
       // Page 1 stays the cover.
     }

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:hon/core/app.dart';
-import 'package:hon/core/library.dart';
+import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/reading.dart';
 import 'package:hon/core/reading_mode.dart';

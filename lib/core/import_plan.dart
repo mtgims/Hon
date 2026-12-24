@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import 'l10n.dart';
 import 'library.dart';
+import 'local_pages.dart';
 import 'local_works.dart';
 import 'models.dart';
 import 'shelf.dart';

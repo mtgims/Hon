@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../sources/source.dart';
 import 'library.dart';
+import 'local_pages.dart';
 import 'library_writes.dart';
 import 'models.dart';
 import 'naming.dart';

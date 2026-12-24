@@ -286,7 +286,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     }, icon: Icons.casino_outlined),
                     const MenuAct.divider(),
                     ...importActions(context),
-                    MenuAct(tr('Rescan folder'), app.library.scan, icon: Icons.refresh),
+                    MenuAct(tr('Rescan folder'), app.library.rescan, icon: Icons.refresh),
                     if (!saved) ...[
                       if (total > 0) MenuAct(tr('Migrate library'), () => openMigrate(context), icon: Icons.published_with_changes),
                       const MenuAct.divider(),

@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
-import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/models.dart';
 import '../core/reader_session.dart';
 import '../core/reading.dart';

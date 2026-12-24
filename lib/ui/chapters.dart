@@ -5,6 +5,7 @@ import '../core/app.dart';
 import '../core/chapter_filter.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/models.dart';
 import '../core/reading.dart' show ChapterPages, Neighbour;
 import '../core/telemetry.dart';

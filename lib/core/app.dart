@@ -26,6 +26,7 @@ import 'telemetry.dart';
 import 'updates.dart';
 import 'chapter_filter.dart';
 import 'chapter_lists.dart';
+import 'library_index.dart';
 import 'library_move.dart';
 import 'library_rows.dart';
 import 'db.dart';
@@ -241,7 +242,9 @@ class App {
 
     final sources = <String, Source>{};
     late App a;
-    final library = Library(() => a.root, rest: () => a.folder.rest, writes: LibraryWrites(persist ? File(p.join(cache, 'unfinished-writes')) : null));
+    final library = Library(() => a.root, rest: () => a.folder.rest, 
+        writes: LibraryWrites(persist ? File(p.join(cache, 'unfinished-writes')) : null),
+        index: persist ? LibraryIndex(p.join(cache, 'library-index.db')) : null);
     if (persist) unawaited(Library.dropOldCaches(cache));
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
     final db = persist ? await Db.open(p.join(data, 'hon.db'), honSchema) : Db.memory(honSchema);
