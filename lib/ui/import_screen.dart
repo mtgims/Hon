@@ -203,10 +203,10 @@ class _ImportScreenState extends State<ImportScreen> {
   }
 
   String _about(ImportPlan plan, PlannedWork w) {
-    final n = w.count - w.there;
+    final n = w.left == null ? w.count - w.there : w.count;
     if (w.nothingNew) return tr('Already in the library');
     if (!w.work.series) return plural(w.work.parts.single.pages, '1 page', '{n} pages');
-    if (plan.seriesOf(w) case final s?) return plural(n, '1 new chapter for “{title}”', '{n} new chapters for “{title}”', {'title': s.gallery.title});
+    if (plan.seriesOf(w) case final s? when w.left == null) return plural(n, '1 new chapter for “{title}”', '{n} new chapters for “{title}”', {'title': s.gallery.title});
     return plural(n, '1 chapter', '{n} chapters');
   }
 

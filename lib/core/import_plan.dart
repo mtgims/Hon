@@ -30,13 +30,17 @@ class PlannedWork {
   /// How many of its chapters, or itself, the library has.
   int there = 0;
 
+  /// The key of the title whose files are all in the library's folder while the library doesn't have
+  /// it: taken out of it, or a crash came before it went in. Importing puts it in, copying nothing.
+  String? left;
+
   PlannedWork(this.work, {required this.inPlace}) : title = work.title;
 
   int get count => work.parts.length;
-  bool get nothingNew => there >= count;
+  bool get nothingNew => there >= count && left == null;
 
   /// What importing it copies.
-  int get bytes => inPlace ? 0 : work.bytes;
+  int get bytes => inPlace || left != null ? 0 : work.bytes;
 
   /// Its chapters that [series] doesn't have.
   List<(LocalPart, Chapter)> missingFrom(LibraryItem? series) {
@@ -93,15 +97,15 @@ class ImportPlan extends ChangeNotifier {
   // The library's titles by what a found one is compared with, once per change: an import can find
   // thousands in a library of thousands.
   Object? _mineAt;
-  late ({Map<String, String> series, Set<(String, int)> titles, Set<String> places}) _known;
-  ({Map<String, String> series, Set<(String, int)> titles, Set<String> places}) get _mine {
+  late ({Map<String, String> series, Map<(String, int), String> titles, Set<String> places}) _known;
+  ({Map<String, String> series, Map<(String, int), String> titles, Set<String> places}) get _mine {
     final at = (_library.items, _library.items.length, _library.generation);
     if (_mineAt != at) {
       _mineAt = at;
-      final series = <String, String>{}, titles = <(String, int)>{};
+      final series = <String, String>{}, titles = <(String, int), String>{};
       for (final i in _library.items) {
         if (i.gallery.source != 'local') continue;
-        i.isSeries ? series.putIfAbsent(_fold(i.gallery.title), () => i.gallery.key) : titles.add((_fold(i.gallery.title), i.gallery.pages));
+        i.isSeries ? series.putIfAbsent(_fold(i.gallery.title), () => i.gallery.key) : titles.putIfAbsent((_fold(i.gallery.title), i.gallery.pages), () => i.gallery.key);
       }
       _known = (series: series, titles: titles, places: {for (final i in _library.items) if (_shelf.contains(i.gallery)) p.normalize(i.path)});
     }
@@ -110,12 +114,14 @@ class ImportPlan extends ChangeNotifier {
 
   void _look(PlannedWork x) {
     final w = x.work, part = w.parts.first;
-    x.there = switch (x) {
-      _ when x.inPlace => _mine.places.contains(p.normalize(w.series ? w.folder! : part.path)) ? x.count : 0,
-      _ when w.series => w.chapters.length - x.missingFrom(seriesOf(x)).length,
-      _ when part.hon != null => _library.byKey.containsKey(part.hon!.key) ? 1 : 0,
-      _ => _mine.titles.contains((_fold(x.title), part.pages)) ? 1 : 0,
-    };
+    x.left = null;
+    if (x.inPlace) {
+      x.there = _mine.places.contains(p.normalize(w.series ? w.folder! : part.path)) ? x.count : 0;
+      return;
+    }
+    final has = w.series ? seriesOf(x) : _library.byKey[part.hon?.key ?? _mine.titles[(_fold(x.title), part.pages)]];
+    x.there = w.series ? x.count - x.missingFrom(has).length : has == null ? 0 : 1;
+    if (has != null && x.there >= x.count && !_shelf.contains(has.gallery)) x.left = has.gallery.key;
   }
 
   /// The library's series [w] goes in, if it's to join one.

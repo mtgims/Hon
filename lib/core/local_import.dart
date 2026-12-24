@@ -187,6 +187,8 @@ class LocalImport extends ChangeNotifier {
   }
 
   Future<_Made> _bring(PlannedWork w, ImportPlan plan, TitleWrite t, Stop stop) async {
+    // Deleted since, it's copied after all.
+    if (_library.byKey[w.left] case final it?) return (path: it.path, key: it.gallery.key, work: w);
     final (path, key) = w.inPlace
         ? await _adopt(w, plan, t, stop)
         : w.work.series

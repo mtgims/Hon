@@ -315,6 +315,22 @@ void main() {
     expect(zip.findFile('page 3.png')!.content, png(3));
   }, skip: Platform.isWindows ? 'inodes' : null);
 
+  test("titles whose files are there but aren't in the library, as after a crash, come in without a copy", () async {
+    cbz(mine('S/Chapter 1.cbz'));
+    cbz(mine('S/Chapter 2.cbz'));
+    cbz(mine('Akira.cbz'), pages: 3);
+    await a.localImport.start(await look(['S', 'Akira.cbz']));
+    final files = library(), keys = {...a.shelf.entries.keys};
+    keys.forEach(a.shelf.remove);
+    final plan = await look(['S', 'Akira.cbz']);
+    expect([for (final w in plan.works) (w.nothingNew, w.on, w.bytes)], [(false, true, 0), (false, true, 0)]);
+    final run = await a.localImport.start(plan);
+    expect((run.imported, run.failed.length), (2, 0));
+    expect(a.shelf.entries.keys.toSet(), keys);
+    expect(library(), files);
+    expect([for (final w in (await look(['S', 'Akira.cbz'])).works) w.nothingNew], [true, true]);
+  });
+
   test('a series deleted while chapters are being added to it goes with them', () async {
     cbz(mine('S/Chapter 1.cbz'));
     await a.localImport.start(await look(['S']));
