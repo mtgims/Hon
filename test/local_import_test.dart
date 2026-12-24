@@ -4,8 +4,11 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/archive_copy.dart';
+import 'package:hon/core/l10n.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/local_import.dart';
+import 'package:hon/core/local_works.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/work.dart';
@@ -76,8 +79,7 @@ void main() {
   });
 
   String mine(String path) => p.joinAll([dir.path, 'mine', ...path.split('/')]);
-  Future<ImportPlan> look(List<String> paths, {bool temporary = false}) =>
-      a.localImport.look((paths: [for (final x in paths) mine(x)], temporary: temporary, skipped: const []));
+  Future<ImportPlan> look(List<String> paths) => a.localImport.look((paths: [for (final x in paths) mine(x)], skipped: const []));
   List<String> library() => Directory(a.root).existsSync() ? (listing(a.root).keys.toList()..sort()) : [];
   LibraryItem item(String title) => a.library.items.singleWhere((i) => i.gallery.title == title);
 
@@ -135,7 +137,7 @@ void main() {
     cbz(mine('S/Chapter 3.cbz'));
     images(mine('S/Chapter 2'), 1);
     final plan = await look(['S']);
-    expect((plan.works.single.into?.gallery.key, plan.works.single.there), (key, 1));
+    expect((plan.works.single.into, plan.works.single.there), (key, 1));
     await a.localImport.start(plan);
     expect([for (final c in item('S').chapters) c.gallery.chapter], ['Chapter 1', 'Chapter 2', 'Chapter 3']);
     expect(item('S').gallery.key, key);
@@ -280,22 +282,92 @@ void main() {
     File(p.join(folder.path, '.incomplete')).writeAsStringSync('import');
     File(p.join(folder.path, '1.png')).writeAsBytesSync(png(1));
     final part = File(p.join(a.root, 'local', 'x.cbz.part'))..writeAsStringSync('half');
-    Directory(p.join(a.cacheDir, 'import')).createSync(recursive: true);
-    File(p.join(a.cacheDir, 'import', 'writing')).writeAsStringSync('${folder.path}\n${part.path}\n${item('kept').path}\n');
+    a.localImport.inbox.createSync(recursive: true);
+    File(p.join(a.cacheDir, 'unfinished-writes')).writeAsStringSync('${folder.path}\n${part.path}\n${item('kept').path}\n');
     await close(a);
     a = await open();
     expect(listing(a.root), before);
-    expect(Directory(p.join(a.cacheDir, 'import')).existsSync(), isFalse);
+    expect(a.localImport.inbox.existsSync(), isFalse);
+    expect(File(p.join(a.cacheDir, 'unfinished-writes')).existsSync(), isFalse);
   });
 
   test("a phone picker's copies are dropped once imported", () async {
     final inbox = a.localImport.inbox..createSync(recursive: true);
     cbz(p.join(inbox.path, 'Akira.cbz'));
     images(p.join(inbox.path, 'Domu'), 2);
-    final plan = await a.localImport.look((paths: [p.join(inbox.path, 'Akira.cbz'), p.join(inbox.path, 'Domu')], temporary: true, skipped: const ['x.cbr']));
+    final plan = await a.localImport.look((paths: [p.join(inbox.path, 'Akira.cbz'), p.join(inbox.path, 'Domu')], skipped: const ['x.cbr']));
     expect(plan.refused.single, (name: 'x.cbr', why: "CBR files aren't supported"));
     expect((await a.localImport.start(plan)).imported, 2);
     expect(inbox.existsSync(), isFalse);
+  });
+
+  test("a phone picker's copy becomes the title's file, without a second copy of it", () async {
+    final inbox = a.localImport.inbox..createSync(recursive: true);
+    final archive = p.join(inbox.path, 'Akira.cbz'), page = p.join(inbox.path, 'Domu', '1.png');
+    cbz(archive, pages: 3, comment: 'x' * 900);
+    images(p.dirname(page), 1);
+    String inode(String path) => (Process.runSync('stat', [if (Platform.isMacOS) '-f' else '-c', '%i', path]).stdout as String).trim();
+    final was = (inode(archive), inode(page));
+    await a.localImport.start(await a.localImport.look((paths: [archive, p.dirname(page)], skipped: const [])));
+    expect((inode(item('Akira').path), inode(p.join(item('Domu').path, '1.png'))), was);
+    final zip = ZipDecoder().decodeBytes(File(item('Akira').path).readAsBytesSync(), verify: true);
+    expect([for (final f in zip.files) f.name], ['page 1.png', 'page 2.png', 'page 3.png', 'info.json']);
+    expect(zip.findFile('page 3.png')!.content, png(3));
+  }, skip: Platform.isWindows ? 'inodes' : null);
+
+  test('a series deleted while chapters are being added to it goes with them', () async {
+    cbz(mine('S/Chapter 1.cbz'));
+    await a.localImport.start(await look(['S']));
+    images(mine('S/Chapter 2'), 5);
+    final plan = await look(['S']);
+    Future<void>? deleting;
+    a.localImport.addListener(() {
+      if ((a.localImport.run?.copied ?? 0) > 0) deleting ??= a.deleteFiles(item('S'));
+    });
+    await a.localImport.start(plan);
+    expect(deleting, isNotNull);
+    await deleting;
+    await a.library.scan();
+    expect(a.library.items, isEmpty);
+    expect(library(), isEmpty);
+  });
+
+  test('a series deleted after it was picked to add to is made again from what was chosen', () async {
+    cbz(mine('S/Chapter 1.cbz'));
+    await a.localImport.start(await look(['S']));
+    cbz(mine('S/Chapter 2.cbz'));
+    final plan = await look(['S']);
+    await a.deleteFiles(item('S'));
+    expect((await a.localImport.start(plan)).failed, isEmpty);
+    expect([for (final c in item('S').chapters) c.gallery.chapter], ['Chapter 1', 'Chapter 2']);
+  });
+
+  test("the search for titles ends when it's stopped, and says how far it got", () async {
+    for (var i = 0; i < 1500; i++) {
+      cbz(mine('many/Title ${String.fromCharCode(65 + i % 26)}$i x.cbz'));
+    }
+    final stop = Stop(), heard = <int>[];
+    final search = a.localImport.look((paths: [mine('many')], skipped: const []), stop: stop, onFiles: (n) {
+      heard.add(n);
+      stop.stop();
+    });
+    await expectLater(search, throwsA(isA<Stopped>()));
+    expect(heard, hasLength(1));
+    expect(heard.single, inExclusiveRange(0, 3000));
+  });
+
+  test('a search that breaks fails with something the page can show', () async {
+    await expectLater(findWorks(<Object>[5].cast<String>()), throwsException);
+  });
+
+  test("what can't be imported is said in the user's language", () async {
+    setLanguage('es-419');
+    addTearDown(() => setLanguage('en'));
+    File(mine('x/Old.pdf'))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('%PDF');
+    final found = await findWorks([mine('x')]);
+    expect(found.refused.first.why, 'Los archivos PDF no son compatibles');
   });
 
   test('titles already in the library folder are not copied, and keep their reading', () async {
@@ -306,13 +378,13 @@ void main() {
     await a.library.scan();
     expect(a.library.items, hasLength(3), reason: 'without details each chapter is a title of its own');
     a.history.record(item('Akira').gallery, 1);
-    final plan = await a.localImport.look((paths: [p.join(a.root, 'dropped')], temporary: false, skipped: const []));
+    final plan = await a.localImport.look((paths: [p.join(a.root, 'dropped')], skipped: const []));
     await a.localImport.start(plan);
     expect(library().where((x) => !x.endsWith('info.json')), [for (final x in ['Akira.cbz', 'Saga/Chapter 1/1.png', 'Saga/Chapter 2/1.png']) p.joinAll(['dropped', ...x.split('/')])]);
     expect(a.history.of(item('Akira').gallery)?.page, 1);
     expect(item('Saga').chapters, hasLength(2));
     expect(a.shelf.entries, hasLength(2));
-    final again = await a.localImport.look((paths: [a.root], temporary: false, skipped: const []));
+    final again = await a.localImport.look((paths: [a.root], skipped: const []));
     expect(again.chosen, isEmpty);
   });
 
@@ -320,8 +392,8 @@ void main() {
     final archive = p.join(a.root, 'dropped', 'Akira.cbz');
     cbz(archive);
     await a.library.scan();
-    final plan = await a.localImport.look((paths: [archive], temporary: false, skipped: const []));
-    final journal = _Journal(p.join(a.cacheDir, 'import', 'writing'));
+    final plan = await a.localImport.look((paths: [archive], skipped: const []));
+    final journal = _Journal(p.join(a.cacheDir, 'unfinished-writes'));
     await IOOverrides.runWithIOOverrides(() => a.localImport.start(plan), journal);
     expect(journal.said, {'$archive.part'});
     expect(File(journal.path).existsSync(), isFalse);

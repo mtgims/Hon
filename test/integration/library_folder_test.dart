@@ -151,7 +151,7 @@ void main() {
     addTearDown(() => mine.delete(recursive: true));
     cbz(p.join(mine.path, 'Saga', 'Chapter 1.cbz'));
     Future<ImportPlan> look(List<String> names) =>
-        app.localImport.look((paths: [for (final n in names) p.join(mine.path, n)], temporary: false, skipped: const []));
+        app.localImport.look((paths: [for (final n in names) p.join(mine.path, n)], skipped: const []));
     await app.localImport.start(await look(['Saga']));
     cbz(p.join(mine.path, 'Saga', 'Chapter 2.cbz'));
     for (final n in ['Akira', 'Domu']) {
@@ -187,12 +187,14 @@ void main() {
     final mine = await Directory.systemTemp.createTemp('hon_mine');
     addTearDown(() => mine.delete(recursive: true));
     images(p.join(mine.path, 'Akira'), 2);
-    final plan = await app.localImport.look((paths: [p.join(mine.path, 'Akira')], temporary: false, skipped: const []));
-    await app.localImport.hold();
+    final plan = await app.localImport.look((paths: [p.join(mine.path, 'Akira')], skipped: const []));
+    final moved = Completer<void>();
+    final moving = app.library.writes.whole(() => moved.future);
     final importing = app.localImport.start(plan);
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(filesIn(h.libraryDir), isEmpty);
-    app.localImport.release();
+    moved.complete();
+    await moving;
     expect((await importing).imported, 1);
   });
 

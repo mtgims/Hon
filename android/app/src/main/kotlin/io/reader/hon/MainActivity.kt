@@ -29,7 +29,7 @@ class MainActivity : FlutterActivity() {
     private var firstLink: String? = null
     private var allowing: MethodChannel.Result? = null
     private val sharedStorage = SharedStorage(this)
-    private val pickFiles = PickFiles(this)
+    private val pickFiles = PickFiles(this, sharedStorage)
     private val saveFile = SaveFile(this, pickFiles)
 
     // One engine for the process, so a check started without the window shares it (HonEngine).

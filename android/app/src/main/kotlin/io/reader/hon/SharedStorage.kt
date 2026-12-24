@@ -119,9 +119,16 @@ class SharedStorage(private val activity: Activity) {
         return true
     }
 
-    /** The path of a picked folder: "primary:Manga", "1A2B-3C4D:Manga" on a card. */
-    private fun pathOf(uri: Uri): String? {
-        val id = DocumentsContract.getTreeDocumentId(uri)
+    /** A picked document on the device's storage, if Hon may read it where it is. */
+    fun readable(uri: Uri, folder: Boolean): File? {
+        if (!allowed()) return null
+        val file = runCatching { pathOf(uri, folder) }.getOrNull()?.let(::File) ?: return null
+        return file.takeIf { it.canRead() && it.isDirectory == folder }
+    }
+
+    /** The path of a picked document: "primary:Manga", "1A2B-3C4D:Manga" on a card. */
+    private fun pathOf(uri: Uri, folder: Boolean = true): String? {
+        val id = if (folder) DocumentsContract.getTreeDocumentId(uri) else DocumentsContract.getDocumentId(uri)
         if (uri.authority == "com.android.providers.downloads.documents") return id.removePrefix("raw:").takeIf { it.startsWith("/") }
         if (uri.authority != "com.android.externalstorage.documents") return null
         val below = id.substringAfter(':', "")
