@@ -135,7 +135,7 @@ void main() {
     var a = await launch(t);
     await firstStart(t);
     await section(t, tr('Library'));
-    testPick = (_) async => (paths: [own.path], temporary: false, skipped: const <String>[]);
+    testPick = (_) async => (paths: [own.path], skipped: const <String>[]);
     addTearDown(() => testPick = null);
     await tapOn(t, find.text(tr('Import a folder…')));
     await seen(t, find.text('My Series'));

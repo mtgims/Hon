@@ -72,10 +72,9 @@ String whyFile(Object e) => e is FileSystemException ? e.osError?.message ?? e.m
 /// start: what isn't there yet waits in [rest], which the library shows too, so a move that is
 /// stopped, fails or dies with the app hides nothing and can go on later.
 class LibraryFolder {
-  LibraryFolder(this._settings, this._library, this._writers, {required this.own, this.storage});
+  LibraryFolder(this._settings, this._library, {required this.own, this.storage});
   final Settings _settings;
   final Library _library;
-  final List<LibraryWriter> Function() _writers;
 
   /// Where the library goes unless the user chooses: the documents folder, or on Android Hon's
   /// own folder, which file apps can't open.
@@ -153,33 +152,24 @@ class LibraryFolder {
     final from = path;
     await _tryWriting(to);
     if (!_same(from, to)) {
-      await _hold();
-      final before = (_settings.s('dl.dir'), rest);
-      try {
-        _settings.libraryAt(p.equals(to, own) ? null : to, [
-          for (final r in {...rest, if (bring) from})
-            if (!_same(r, to)) r,
-        ]);
-        // On the disk before any title moves: after a crash the old settings would look for
-        // them where they no longer are.
-        await _settings.save();
-      } on FileSystemException {
-        _settings.libraryAt(before.$1.isEmpty ? null : before.$1, before.$2);
-        rethrow;
-      } finally {
-        _release();
-      }
-      await _library.scan();
+      await _library.writes.whole(() async {
+        final before = (_settings.s('dl.dir'), rest);
+        try {
+          _settings.libraryAt(p.equals(to, own) ? null : to, [
+            for (final r in {...rest, if (bring) from})
+              if (!_same(r, to)) r,
+          ]);
+          // On the disk before any title moves: after a crash the old settings would look for
+          // them where they no longer are.
+          await _settings.save();
+        } on FileSystemException {
+          _settings.libraryAt(before.$1.isEmpty ? null : before.$1, before.$2);
+          rethrow;
+        }
+        await _library.scan();
+      });
     }
     answered();
-  }
-
-  Future<void> _hold() => Future.wait([for (final w in _writers()) w.hold()]);
-
-  void _release() {
-    for (final w in _writers()) {
-      w.release();
-    }
   }
 
   static Future<void> _tryWriting(String dir) async {
@@ -210,10 +200,12 @@ class LibraryFolder {
   /// Brings what [rest] holds, telling [progress] from 0 to 1. A title that fails doesn't keep
   /// the others back: [NotMoved] comes at the end. Returns whether the old files are gone too;
   /// a read-only card keeps them.
-  Future<bool> bringRest(Stop stop, {void Function(double done)? progress}) async {
+  Future<bool> bringRest(Stop stop, {void Function(double done)? progress}) =>
+      _library.writes.whole(() => _bringRest(stop, progress));
+
+  Future<bool> _bringRest(Stop stop, void Function(double done)? progress) async {
     var gone = true;
     NotMoved? failed;
-    await _hold();
     try {
       final to = path;
       for (final from in rest) {
@@ -249,7 +241,6 @@ class LibraryFolder {
         _settings.libraryRest = [for (final r in rest) if (r != from) r];
       }
     } finally {
-      _release();
       await _library.scan();
     }
     if (failed case final f?) throw f;

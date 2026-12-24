@@ -33,10 +33,6 @@ void main() {
     await t.runAsync(() async {
       dir = await Directory.systemTemp.createTemp('hon-import-ui');
       app = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), persist: false);
-      app.cacheDir = p.join(dir.path, 'cache');
-      app.persist = true; // the importer writes; settings and history stay in memory
-      app.localImport;
-      app.persist = false;
     });
     addTearDown(() => dir.deleteSync(recursive: true));
     addTearDown(() => testPick = null);
@@ -50,7 +46,7 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  void pick(List<String> paths) => testPick = (_) async => (paths: [for (final x in paths) p.join(dir.path, 'mine', x)], temporary: false, skipped: const <String>[]);
+  void pick(List<String> paths) => testPick = (_) async => (paths: [for (final x in paths) p.join(dir.path, 'mine', x)], skipped: const <String>[]);
 
   for (final layout in ['touch', 'desktop']) {
     testWidgets('an empty library offers to import, and what is ticked comes in ($layout)', (t) async {
@@ -139,7 +135,7 @@ void main() {
     await t.pumpAndSettle();
     expect(calls.single.method, 'pick');
     final args = calls.single.arguments as Map;
-    expect((args['folder'], args['to']), (true, p.join(dir.path, 'cache', 'import', 'inbox')));
+    expect((args['folder'], args['to']), (true, app.localImport.inbox.path));
     expect(args['take'], containsAll(['jpg', 'png', 'cbz', 'zip']));
     expect(find.text('Import a folder…'), findsOneWidget, reason: 'still the library');
 
