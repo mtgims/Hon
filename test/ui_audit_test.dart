@@ -49,6 +49,8 @@ import 'package:hon/platform/pick_files.dart' show testPick;
 import 'package:hon/ui/import_screen.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/library_folder.dart';
+import 'package:hon/core/library_move.dart';
+import 'package:hon/ui/move_screen.dart';
 import 'support/fake_storage.dart';
 
 final shots = Platform.environment['AUDIT_SHOTS'];
@@ -551,7 +553,79 @@ Future<Audit> boot(WidgetTester t, Config c) async {
   return Audit(t, c);
 }
 
-/// Best versions, Compare sources, a catalogue title and Better sources, with [Site.series] on
+/// The library's titles from [Site] moved to another source: picking it, what was found there with
+/// each kind of doubt, choosing by hand, and the library's banner.
+Future<void> moveLibrary(Audit a) async {
+  final t = a.t;
+  Gallery at(String source, int i, String title, int chapters) => Gallery(
+      source: source, id: 'm$i', title: title, kind: 'series',
+      chapters: [for (var n = 1; n <= chapters; n++) Chapter(id: 'c$n', title: '', number: n.toDouble())]);
+  final mine = [
+    at('Old site', 1, 'The lighthouse keeper who never slept', 120),
+    at('Old site', 2, 'Paper boats', 48),
+    at('Old site', 3, 'Second summer', 30),
+    at('Old site', 4, 'Nowhere to be found', 12),
+  ];
+  final before = {...app.shelf.entries};
+  app.sources['moved'] = Pages('moved', 'Moonlight', [
+    at('moved', 1, 'The lighthouse keeper who never slept', 131),
+    at('moved', 2, 'Paper boats', 12),
+    at('moved', 3, 'Second summer', 30),
+  ]);
+  app.shelf.addAll(mine);
+  final library = nav.keys['library']!;
+  final quality = app.settings.b('versions.quality');
+  app.settings.set('versions.quality', false);
+  unawaited(openMigrate(library.currentContext!));
+  await settle(t, 4);
+  await a.check('Library › migrate library');
+  library.currentState!.pop();
+  await settle(t);
+  unawaited(openLibraryMove(library.currentContext!, titles: mine));
+  final m = app.libraryMove.value!;
+  await settle(t, 8);
+  expect([for (final s in const [MoveState.ready, MoveState.check, MoveState.missing]) m.group(s).length], [2, 1, 1]);
+  await a.check('Library › migrate library › found');
+  await a.menusHere();
+  for (final (label, name) in [(tr('To check'), 'to check'), (tr('Not found'), 'not found')]) {
+    await t.ensureVisible(find.textContaining('$label  '));
+    await settle(t);
+    await t.tap(find.textContaining('$label  '));
+    await settle(t);
+    await a.check('Library › migrate library › $name');
+  }
+  await t.tap(find.byTooltip(tr('Choose another…')).last);
+  await settle(t, 6);
+  await a.check('Library › migrate library › choose');
+  library.currentState!.pop();
+  await settle(t);
+  library.currentState!.pop();
+  await settle(t);
+  await a.check('Library › titles to move');
+  app.endMove();
+  app.sources.remove('moved');
+  app.settings.set('versions.quality', quality);
+  for (final g in mine) {
+    app.shelf.remove(g.seriesKey);
+  }
+  expect(app.shelf.entries.keys, before.keys);
+  await settle(t);
+}
+
+/// A site with [pages].
+class Pages extends Site {
+  Pages(this.id, this.name, this.pages);
+  @override
+  final String id, name;
+  final List<Gallery> pages;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async =>
+      ResultPage([for (final g in pages) if (g.title == q.text || q.text == 'Nowhere to be found' && g.id == 'm3') g]);
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => pages.firstWhere((p) => p.id == g.id);
+}
+
+/// Best versions, Compare sources and a catalogue title, with [Site.series] on
 /// nine sources.
 Future<void> versions(Audit a) async {
   final t = a.t;
@@ -647,10 +721,6 @@ Future<void> versions(Audit a) async {
   await settle(t, 3);
   await a.check('Catalogue › filters');
   await a.close();
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen([Site.series, Site.single(1)])));
-  await settle(t, 6);
-  await a.check('Better sources');
-  nav.keys['home']!.currentState!.pop();
   app.sources.removeWhere((id, _) => id == 'other' || mirrors.any((m) => m.id == id));
   await t.runAsync(() => pages.close(force: true));
   HttpOverrides.global = overrides;
@@ -782,6 +852,8 @@ Future<void> tour(Audit a) async {
   nav.keys['library']!.currentState!.pop();
   await settle(t);
   own.deleteSync(recursive: true);
+
+  await moveLibrary(a);
 
   nav.go('home');
   await settle(t);

@@ -639,6 +639,28 @@ void main() {
     expect(HeldSource.most, 2);
   });
 
+  test('a copy is worth moving to for new chapters, filled gaps or larger pages, not for a chapter 0 or a day ahead', () {
+    final g = series('a', 'T'), o = series('b', 'T');
+    bool worth(VersionStats there, VersionStats mine, {VersionRanking by = const VersionRanking()}) => by.worthIt((o, there), (g, mine), now: DateTime.utc(2026, 12, 24));
+    final now = DateTime.utc(2026, 12, 24);
+    VersionStats s(int chapters, double last, {int missing = 0, int days = 1, int px = 800, bool broken = false}) =>
+        VersionStats(chapters: chapters, last: last, missing: missing, updated: now.subtract(Duration(days: days)), px: px, broken: broken);
+    expect(worth(s(200, 199, days: 2), s(199, 199)), isFalse, reason: 'a chapter 0');
+    expect(worth(s(373, 373), s(372, 372, days: 2)), isFalse, reason: 'a day ahead');
+    expect(worth(s(234, 607, missing: 373), s(232, 232)), isFalse, reason: 'a stray number');
+    expect(worth(s(119, 119, px: 900), s(119, 119, px: 800)), isFalse);
+    expect(worth(s(110, 110), s(119, 119, px: 300)), isFalse, reason: 'fewer chapters');
+    expect(worth(s(110, 111, missing: 1, days: 90), s(103, 103)), isFalse, reason: 'its site stopped months ago');
+    expect(worth(s(273, 273, days: 90, px: 1623), s(271, 271, days: 42, px: 1200)), isTrue, reason: 'finished long ago in both');
+    expect(worth(s(135, 135), s(132, 132)), isTrue);
+    expect(worth(s(387, 387, days: 14), s(386, 386, days: 56)), isTrue, reason: 'its site fell behind');
+    expect(worth(s(100, 100), s(98, 100, missing: 2)), isTrue);
+    expect(worth(s(119, 119, px: 1600), s(119, 119, px: 800)), isTrue);
+    expect(worth(s(119, 119), s(119, 119, broken: true)), isTrue);
+    expect(worth(s(119, 119), s(119, 119), by: const VersionRanking(prefer: {'b'})), isTrue);
+    expect(worth(s(300, 300), s(119, 119), by: const VersionRanking(avoid: {'b'})), isFalse);
+  });
+
   group('probing pages', () {
     late HttpServer server;
     late Directory dir;
@@ -671,6 +693,17 @@ void main() {
       expect(ok.asked, ['c2.0#10'], reason: 'the latest chapter, a middle page');
       expect((await app.copies.probePages(bad, series('bad', 'T', numbers: [1]))).broken, isTrue);
       expect(bad.asked, ['c1.0#10', 'c1.0#5', 'c1.0#15']);
+    });
+
+    test('ranking for the best alone looks only at pages that could decide it, and past a best copy whose pages are gone', () async {
+      final base = 'http://127.0.0.1:${server.port}';
+      PageSource source(String id, String page, int chapters) => app.sources[id] = PageSource(id, '$base/$page')..full.add(series(id, 'T', numbers: upTo(chapters)));
+      final a = source('a', '700', 9), b = source('b', '900', 9), c = source('c', '2000', 5), d = source('d', 'x', 12), e = source('e', '700', 9);
+      final loader = CopyLoader(app.copies);
+      addTearDown(loader.dispose);
+      final ranked = await loader.rank([for (final s in [a, b, c, d, e]) s.full.single]);
+      expect([for (final (g, _) in ranked) g.source], ['b', 'a', 'e', 'c', 'd']);
+      expect([a.asked.length, b.asked.length, c.asked.length, d.asked.length, e.asked.length], [3, 3, 0, 3, 1]);
     });
 
     test('more pages are asked of the copies tied for best only, and told once; one copy per source', () async {

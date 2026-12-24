@@ -718,45 +718,4 @@ void main() {
       s.dispose();
     });
   });
-
-  test('Better sources finds where each title is best, as Compare sources does, and which no other source has', () async {
-    app.settings.set('versions.quality', false);
-    final mine = series('a', 'Solo Leveling', numbers: upTo(10)), lone = series('a', 'Lone Title', numbers: upTo(3));
-    app.sources
-      ..clear()
-      ..addAll({
-        'a': SeriesSource('a', 'A', [mine, lone]),
-        'b': SeriesSource('b', 'B', [series('b', 'Solo Leveling', numbers: upTo(12))]),
-      });
-    final s = BetterSources([mine, lone], copies: app.copies, batch: Duration.zero, away: false);
-    await s.start();
-    expect(s.state(mine.key), BetterState.better);
-    final f = s.better(mine.key)!;
-    expect((f.best.$1.source, f.best.$2.chapters, f.mine.chapters), ('b', 12, 10));
-    expect(s.state(lone.key), BetterState.alone);
-    expect(s.checked, 2);
-    s.dispose();
-  });
-
-  test('Better sources closed mid-check checks no other title and tells nothing more', () async {
-    app.settings.set('versions.quality', false);
-    app.settings.set('search.parallel', 1.0);
-    final first = series('a', 'Solo Leveling', numbers: upTo(10)), second = series('a', 'Tower of God', numbers: upTo(3));
-    final b = HeldPages('b', 'B', [series('b', 'Solo Leveling', numbers: upTo(12))], paged: true);
-    app.sources
-      ..clear()
-      ..addAll({'a': SeriesSource('a', 'A', [first, second]), 'b': b});
-    final s = BetterSources([first, second], copies: app.copies, batch: Duration.zero, away: false);
-    final done = s.start();
-    await pumpEventQueue();
-    expect(s.state(first.key), BetterState.searching);
-    var told = 0;
-    s.addListener(() => told++);
-    s.dispose();
-    b.answer.complete();
-    await done;
-    await pumpEventQueue();
-    expect(b.searches, 1, reason: 'the second title is never searched');
-    expect(told, 0);
-  });
 }

@@ -78,6 +78,11 @@ Changes that go against these aren't accepted.
 - Every text the app shows goes through `tr()` or `plural()`, with its Spanish in
   [`lib/l10n/es.dart`](lib/l10n/es.dart); `test/l10n_test.dart` checks it. Translations
   should read like an app written in that language.
+- Every feature is easy to find, and clear without explaining. It has one home, where someone
+  who doesn't know it exists would look, named for what they want to do. A shortcut elsewhere
+  is fine only where the user already has the thing in hand (a selection, a title's page), with
+  the same name and result. Nothing is only behind a long press, a right-click or a swipe.
+  Before adding an entry, look for the feature's existing ones, and move or merge them.
 - New screens are checked at 1400, 940 and 640 px wide, in the touch layout, on a tablet and
   with Settings › Appearance › Style set to iOS. `test/ui_audit_test.dart` tours every screen
   for overflow, cut-off labels, touch targets and contrast; a new screen gets a step there.

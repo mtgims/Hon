@@ -122,11 +122,11 @@ void main() {
         for (final (i, line) in f.readAsLinesSync().indexed)
           if (work.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
     ];
-    expect(found, isEmpty, reason: 'SearchSession, CompareSession and BetterSources work them out once per batch; a build does it on every frame');
+    expect(found, isEmpty, reason: 'SearchSession, CompareSession and LibraryMove work them out once per batch; a build does it on every frame');
   });
 
   test('no build method makes or starts a search session', () {
-    final starts = RegExp(r'\b(SearchSession|CompareSession|BetterSources)\(|\b_?session\??\.start\(');
+    final starts = RegExp(r'\b(SearchSession|CompareSession|LibraryMove)\(|\b_?session\??\.start\(');
     final found = <String>[];
     for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
       final text = f.readAsStringSync();

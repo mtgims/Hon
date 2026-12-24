@@ -224,6 +224,7 @@ const options = <Opt>[
   Opt('versions.rank', 'Search', 'Best version', SType.choice, 'complete',
       choices: {'complete': 'Most chapters', 'fresh': 'Newest', 'quality': 'Largest pages'}),
   Opt('versions.quality', 'Search', 'Compare page sizes', SType.toggle, true),
+  Opt('versions.deeper', 'Search', 'Migrate library: keep looking for larger pages', SType.toggle, true),
   Opt('versions.prefer', 'Search', 'Preferred sources', SType.text, ''),
   Opt('versions.avoid', 'Search', 'Sources to rank last', SType.text, ''),
   Opt('bl.enabled', 'Filter behavior', 'Use my filters', SType.toggle, true),

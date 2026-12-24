@@ -71,7 +71,7 @@ extension ChapterFilters on Settings {
   ChapterFilter get defaultChapterFilter =>
       ChapterFilter(languages: parseLanguages(s('chapters.languages')), onePerNumber: b('chapters.onePerNumber'));
 
-  Map<String, dynamic> get _filters => raw('chapterFilters') is Map ? Map<String, dynamic>.from(raw('chapterFilters') as Map) : {};
+  Map get _filters => raw('chapterFilters') is Map ? raw('chapterFilters') as Map : const {};
 
   bool hasChapterFilter(String seriesKey) => _filters[seriesKey] is Map;
 
@@ -81,12 +81,13 @@ extension ChapterFilters on Settings {
   }
 
   /// Null goes back to the defaults.
-  void setChapterFilter(String seriesKey, ChapterFilter? f) {
-    final all = _filters;
-    if (f == null) {
-      all.remove(seriesKey);
-    } else {
-      all[seriesKey] = f.toJson();
+  void setChapterFilter(String seriesKey, ChapterFilter? f) => setChapterFilters({seriesKey: f});
+
+  void setChapterFilters(Map<String, ChapterFilter?> filters) {
+    if (filters.isEmpty) return;
+    final all = Map<String, dynamic>.from(_filters);
+    for (final MapEntry(:key, :value) in filters.entries) {
+      value == null ? all.remove(key) : all[key] = value.toJson();
     }
     set('chapterFilters', all.isEmpty ? null : all);
   }

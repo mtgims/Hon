@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
+import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
 import 'package:hon/platform/shared_storage.dart';
@@ -153,6 +154,36 @@ void main() {
     await section(t, tr('History'));
     await seen(t, find.text('My Series'));
     expect(a.library.byKey.keys, contains(key));
+    await quit(t, a);
+  });
+
+  testWidgets("a library from an extension that's gone moves to its best source with its progress, and is there after a restart", (t) async {
+    var a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+    Gallery old(String id, String title) => Gallery(
+        source: 'old.site', id: id, title: title, kind: 'series', chapters: [for (var n = 1; n <= 2; n++) Chapter(id: 'ch-$n', title: '', number: n.toDouble())]);
+    final garden = old('garden', 'Moonlit Garden');
+    a.shelf.addAll([garden, old('nowhere', 'Nowhere Else')]);
+    a.history.record(garden.chapterOf(garden.chapters.last)..pages = 8, 7);
+
+    await section(t, tr('Library'));
+    await tapOn(t, find.byTooltip(tr('More')));
+    await tapOn(t, find.text(tr('Migrate library')));
+    await tapOn(t, find.text(tr('Scan the whole library')));
+    await tapOn(t, labelled(plural(1, 'Move 1 title', 'Move {n} titles')));
+    const key = '${FakeSite.extensionId}:1';
+    await until(t, () => 'moved', () => a.shelf.entries.containsKey(key));
+    expect(a.shelf.entries.keys.toSet(), {key, 'old.site:nowhere'});
+    await quit(t, a);
+
+    a = await launch(t);
+    await section(t, tr('Library'));
+    await seen(t, find.text('Moonlit Garden'));
+    await a.history.loadSeries(key);
+    expect([for (final e in a.history.readingsIn(key)!.values) (e.number, History.isFinished(e, e.pages))], [(2.0, true)]);
     await quit(t, a);
   });
 

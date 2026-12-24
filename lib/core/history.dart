@@ -2,17 +2,20 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'change.dart';
+import 'chapter_filter.dart';
 import 'db.dart';
 import 'hon_db.dart';
 import 'models.dart';
 import 'settings.dart';
 import 'store.dart';
 import 'telemetry.dart';
+import 'versions.dart' show readable;
 
 /// Where a chapter was left: the page, and in continuous scroll how far down it the middle of the
 /// screen was (0 to 1), which holds on any screen and at any zoom; null for the page as a whole.
@@ -70,7 +73,27 @@ class Progress {
 /// (read last, not marked or hidden) and, for a gallery without chapters, its one reading.
 class _Head {
   Progress? last, solo;
+
+  static Progress? lastOf(Iterable<Progress> readings) {
+    Progress? last;
+    for (final e in readings) {
+      if (e.shown && (last == null || e.at.isAfter(last.at))) last = e;
+    }
+    return last;
+  }
 }
+
+/// [to] gets [from]'s readings, by chapter number. [filter]: which upload of a chapter it gets
+/// them for when [to] has several.
+typedef ReadingMove = ({Gallery from, Gallery to, ChapterFilter filter});
+
+/// What a [ReadingMove] did to [series]: how many readings came along, how many had no chapter to
+/// go to, and for [History.takeBack] what was there ([before]) and the chapters of [from] taken off
+/// History's list, which shows the new copy's instead.
+typedef CopiedReadings = ({String from, String series, int moved, int unmatched, List<_Before> before, List<String> hid});
+
+/// A row written with the time [at], and the one it replaced, if any.
+typedef _Before = ({String series, String chapter, int at, List<Object?>? row});
 
 const _upsertRow = '''
 INSERT INTO history (series, chapter, page, at, pages, title, number, posted, gallery, marked, hidden, read, spot)
@@ -336,11 +359,7 @@ class History extends ChangeNotifier with Store {
       if (heads.remove(s) != null) _latest = null;
       return;
     }
-    Progress? last;
-    for (final e in m.values) {
-      if (e.shown && (last == null || e.at.isAfter(last.at))) last = e;
-    }
-    final h = heads[s] ??= _Head();
+    final h = heads[s] ??= _Head(), last = _Head.lastOf(m.values);
     if (!identical(h.last, last)) _latest = null;
     h
       ..last = last
@@ -409,7 +428,7 @@ class History extends ChangeNotifier with Store {
   /// Every reading, from the database, with what isn't written yet.
   @visibleForTesting
   Future<Map<String, Progress>> everything() async {
-    final all = await db.read(_allOf, null);
+    final all = _cleared ? <String, Progress>{} : await db.read(_allOf, null);
     for (final MapEntry(key: (series, chapter), :value) in _dirty.entries) {
       final key = chapter.isEmpty ? series : '$series#$chapter';
       if (value == null) {
@@ -665,40 +684,41 @@ class History extends ChangeNotifier with Store {
     _save();
   }
 
-  /// Sets [moved] unless what's there was read later. Returns each one's progress before, for
-  /// [putBack].
-  Future<Map<(String, String), Progress?>> put(Iterable<HistoryEntry> moved) async {
-    final list = [...moved];
-    await Future.wait({for (final e in list) e.gallery.seriesKey}.map(loadSeries));
-    final before = <(String, String), Progress?>{};
-    for (final e in list) {
-      final g = e.gallery;
-      _edit(g.seriesKey, (m) {
-        final had = m[g.chapter];
-        if (had != null && had.at.isAfter(e.at)) return;
-        before[(g.seriesKey, g.chapter)] = had?.copy();
-        _putFresh(m, e, Progress.of(e));
-      });
-    }
-    if (before.isNotEmpty) _save();
-    return before;
+  /// Gives each [ReadingMove.to] the readings of its [ReadingMove.from], which keeps its own but
+  /// leaves History's list; see [_copyReadings]. Done where the database is, all of them in one transaction: a library's
+  /// worth of chapters never comes to this isolate.
+  Future<List<CopiedReadings>> copyReadings(List<ReadingMove> moves) =>
+      _changeThere(_copyReadings, moves, {for (final m in moves) ...[m.from.seriesKey, m.to.seriesKey]});
+
+  /// Takes back what [copyReadings] did, the last first, but for what was read since.
+  Future<void> takeBack(List<CopiedReadings> copied) =>
+      _changeThere(_takeBack, [...copied.reversed], {for (final c in copied) ...[c.from, c.series]});
+
+  /// What [copyReadings] would do, without doing it.
+  Future<({int moved, int unmatched})> wouldCopy(ReadingMove m) async {
+    await flush().then((_) {}, onError: (Object _) {});
+    return db.read(_wouldCopy, m);
   }
 
-  /// What [put] changed goes back. A reading that was there gets its progress back; its row
-  /// keeps the gallery [put] gave it, which is of the same chapter.
-  void putBack(Map<(String, String), Progress?> before) {
-    for (final MapEntry(key: (s, chapter), :value) in before.entries) {
-      _edit(s, (m) {
-        if (value == null) {
-          _remove(m, s, chapter);
-        } else {
-          _fresh.remove((s, chapter));
-          m[chapter] = value;
-          _dirtied(value);
-        }
-      });
+  /// [f] writes readings of [series] where the database is; what's kept of them here follows.
+  Future<R> _changeThere<A, R>((R, Map<String, _Head>) Function(Database db, (A, List<String>) arg) f, A arg, Set<String> series) async {
+    await settled();
+    final before = versionsNow();
+    final (r, heads) = await db.change(f, (arg, [...series]));
+    for (final s in series) {
+      final read = versionOf(s) != before(s) || _dirty.keys.any((k) => k.$1 == s);
+      _loaded.remove(s);
+      if (heads[s] case final h?) {
+        _heads?[s] = h;
+      } else {
+        _heads?.remove(s);
+      }
+      // Read while the database was at it: it's looked up again, with that on top.
+      if (read) _ask(s);
     }
-    if (before.isNotEmpty) _save();
+    _latest = null;
+    changed(series);
+    return r;
   }
 
   void clear() {
@@ -823,4 +843,142 @@ Gallery? _gallery(PreparedStatement row, PreparedStatement ser, Map<String, Gall
   });
   if (s == null) return null;
   return History._chapterOf(s, {'pages': x['pages'], 'posted': x['posted'], 'chapter': chapter, 'chapterTitle': x['title'], 'chapterNumber': x['number']});
+}
+
+/// Where [m]'s readings go, in the order they were read; null for one whose chapter [ReadingMove.to] doesn't have.
+List<HistoryEntry?> _matched(Database db, ReadingMove m) {
+  final (:from, :to, :filter) = m;
+  final mine = [...?_seriesOf(db, [from.seriesKey])[from.seriesKey]?.values]..sort((a, b) => a.at.compareTo(b.at));
+  if (!from.isSeries) {
+    return [
+      for (final e in mine)
+        if (e.chapter.isEmpty)
+          HistoryEntry(to, e.page, e.at, marked: e.marked || !e.read && History.isFinished(e, from.pages), hidden: e.hidden, read: e.read),
+    ];
+  }
+  final byNumber = <double, Chapter>{};
+  for (final c in [...readable(to, filter), for (final c in to.chapters) if (filter.languages.isEmpty || c.language.isEmpty || filter.languages.contains(c.language)) c]) {
+    if (c.number case final n?) byNumber.putIfAbsent(n, () => c);
+  }
+  late final numbers = {for (final c in readChapters(db, from.seriesKey)) c.id: c.number, for (final c in from.chapters) c.id: c.number};
+  return [
+    for (final e in mine)
+      if (e.chapter.isNotEmpty)
+        switch (byNumber[e.number ?? numbers[e.chapter]]) {
+          null => null,
+          // At its end there, so at its end here, which may have another page count or not say it.
+          final c when !e.marked && !e.read && History.isFinished(e, e.pages) => switch (c.pages > 0 ? c.pages : e.pages) {
+              final n => HistoryEntry(to.chapterOf(c)..pages = n, n - 1, e.at, hidden: e.hidden),
+            },
+          final c => HistoryEntry(to.chapterOf(c), e.page, e.at, marked: e.marked, hidden: e.hidden, read: e.read),
+        },
+  ];
+}
+
+/// Chapters of [ReadingMove.to] the old copy didn't have (a chapter 0, a 10.5), before the first
+/// one still unread there: whoever read past them isn't told of them as new. Marked as read.
+List<HistoryEntry> _passed(Database db, ReadingMove m) {
+  final (:from, :to, :filter) = m;
+  if (!from.isSeries) return const [];
+  final read = [...?_seriesOf(db, [from.seriesKey])[from.seriesKey]?.values];
+  final list = readChapters(db, from.seriesKey);
+  final old = Gallery(source: from.source, id: from.id, title: from.title, kind: from.kind, chapters: list.isEmpty ? from.chapters : list);
+  final numbers = {for (final c in old.chapters) c.id: c.number};
+  final done = <double>{
+    for (final e in read)
+      if (e.marked || e.read || History.isFinished(e, e.pages)) ?(e.number ?? numbers[e.chapter]),
+  };
+  if (done.isEmpty) return const [];
+  final had = {for (final n in numbers.values) ?n};
+  final last = done.reduce(math.max);
+  final next = [for (final c in readable(old, filter.copyWith(languages: const {}))) if (c.number case final n? when !done.contains(n)) n].fold(last, math.min);
+  final at = read.map((e) => e.at).reduce((a, b) => a.isBefore(b) ? a : b);
+  return [
+    for (final c in readable(to, filter))
+      if (c.number case final n? when n < next && !had.contains(n)) HistoryEntry(to.chapterOf(c), 0, at, marked: true),
+  ];
+}
+
+({int moved, int unmatched}) _wouldCopy(Database db, ReadingMove m) {
+  final l = _matched(db, m);
+  final moved = l.nonNulls.length;
+  return (moved: moved, unmatched: l.length - moved);
+}
+
+Map<String, _Head> _headsIn(Database db, List<String> series) => {
+      for (final MapEntry(:key, :value) in _seriesOf(db, series).entries)
+        if (value.isNotEmpty)
+          key: _Head()
+            ..last = _Head.lastOf(value.values)
+            ..solo = value[''],
+    };
+
+/// A reading made later in [ReadingMove.to] stays.
+(List<CopiedReadings>, Map<String, _Head>) _copyReadings(Database db, (List<ReadingMove>, List<String>) a) {
+  final (moves, series) = a;
+  final had = db.prepare('SELECT series, chapter, page, at, pages, title, number, posted, gallery, marked, hidden, read, spot FROM history WHERE series = ? AND chapter = ?');
+  final put = db.prepare(_upsertRow), details = db.prepare(_upsertSeries), stale = db.prepare(staleSeries);
+  final listed = db.prepare('SELECT chapter FROM history WHERE series = ? AND marked = 0 AND hidden = 0');
+  final hide = db.prepare('UPDATE history SET hidden = 1 WHERE series = ? AND marked = 0 AND hidden = 0');
+  try {
+    final out = <CopiedReadings>[];
+    for (final m in moves) {
+      final before = <_Before>[], key = m.to.seriesKey, l = _matched(db, m);
+      var described = false;
+      for (final e in l.nonNulls) {
+        final g = e.gallery, at = e.at.microsecondsSinceEpoch;
+        final old = had.select([key, g.chapter]).firstOrNull;
+        if (old != null && (old['at'] as int) > at) continue;
+        if (g.chapter.isNotEmpty && !described) {
+          details.execute([key, History._details(g)]);
+          described = true;
+        }
+        put.execute(History._row(e).$2);
+        before.add((series: key, chapter: g.chapter, at: at, row: old == null ? null : [...old.values]));
+      }
+      if (before.isNotEmpty) {
+        for (final e in _passed(db, m)) {
+          if (had.select([key, e.gallery.chapter]).isNotEmpty) continue;
+          put.execute(History._row(e).$2);
+          before.add((series: key, chapter: e.gallery.chapter, at: e.at.microsecondsSinceEpoch, row: null));
+        }
+        stale.execute([key]);
+      }
+      final moved = l.nonNulls.length, old = m.from.seriesKey;
+      final hid = moved == 0 ? const <String>[] : [for (final r in listed.select([old])) r['chapter'] as String];
+      if (hid.isNotEmpty) hide.execute([old]);
+      out.add((from: old, series: key, moved: moved, unmatched: l.length - moved, before: before, hid: hid));
+    }
+    return (out, _headsIn(db, series));
+  } finally {
+    for (final st in [had, put, details, stale, listed, hide]) {
+      st.close();
+    }
+  }
+}
+
+(void, Map<String, _Head>) _takeBack(Database db, (List<CopiedReadings>, List<String>) a) {
+  final (copied, series) = a;
+  final same = db.prepare('SELECT 1 FROM history WHERE series = ? AND chapter = ? AND at = ?');
+  final put = db.prepare(_upsertRow), gone = db.prepare(_deleteRow), stale = db.prepare(staleSeries);
+  final show = db.prepare('UPDATE history SET hidden = 0 WHERE series = ? AND chapter = ?');
+  try {
+    for (final c in copied) {
+      for (final b in c.before.reversed) {
+        if (same.select([b.series, b.chapter, b.at]).isEmpty) continue;
+        b.row == null ? gone.execute([b.series, b.chapter]) : put.execute(b.row!);
+      }
+      for (final chapter in c.hid) {
+        show.execute([c.from, chapter]);
+      }
+    }
+    for (final s in series) {
+      stale.execute([s]);
+    }
+    return (null, _headsIn(db, series));
+  } finally {
+    for (final st in [same, put, gone, stale, show]) {
+      st.close();
+    }
+  }
 }

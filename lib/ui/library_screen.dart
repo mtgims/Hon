@@ -9,8 +9,8 @@ import '../core/shelf.dart';
 import '../core/store.dart' show inSlices;
 import '../core/l10n.dart';
 import '../core/telemetry.dart';
-import 'best_versions.dart' show BetterSourcesScreen;
 import 'kit/kit.dart';
+import 'move_screen.dart';
 import 'gallery_card.dart';
 import 'import_screen.dart';
 import 'settings_screen.dart';
@@ -193,7 +193,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, app.summaries, app.localImport.active, nav.libraryTab]),
+        listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, app.summaries, app.localImport.active, app.libraryMove, nav.libraryTab]),
         builder: (context, _) {
           final desk = isDesktop(context), saved = widget.saved;
           final tabs = libraryTabs(), c = saved ? app.shelf.saved : shownCategory();
@@ -206,6 +206,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           final moved = saved ? 0 : app.shelf.movedDownloads;
           final banner = moved == 0 ? null : _MovedBanner(moved);
           final importing = app.localImport.active.value ? const ImportBanner() : null;
+          final moving = saved ? null : switch (app.libraryMove.value) { final m? => MoveBanner(m), null => null };
 
           final header = desk
               ? null
@@ -213,6 +214,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   key: _header,
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     ?importing,
+                    ?moving,
                     ?banner,
                     if (widget.switcher case final w?) Padding(padding: const EdgeInsets.only(bottom: 8), child: w),
                     if (showTabs) _CategoryTabs(tabs, c, _swipe, key: ValueKey(tabs.map((t) => '${t.id}:${t.name}').join('\n'))),
@@ -234,6 +236,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ]);
           final deskBar = [
             ?importing,
+            ?moving,
             ?banner,
             ?widget.switcher,
             ?chips,
@@ -285,6 +288,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ...importActions(context),
                     MenuAct(tr('Rescan folder'), app.library.scan, icon: Icons.refresh),
                     if (!saved) ...[
+                      if (total > 0) MenuAct(tr('Migrate library'), () => openMigrate(context), icon: Icons.published_with_changes),
                       const MenuAct.divider(),
                       MenuAct(tr('Edit categories'), () => openCategories(context), icon: Icons.label_outline),
                     ],
@@ -346,11 +350,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   await removeFromLibrary(b, [for (final g in picked) if (app.shelf.contains(g)) g]);
                                   selection.clear();
                                 }),
-                              if (app.sources.length > 1 && picked.any((g) => app.shelf.contains(g) && app.sources.containsKey(g.source)))
-                                BarAction(Icons.compare_arrows, tr('Better sources'), () {
-                                  final titles = [for (final g in picked) if (app.shelf.contains(g) && app.sources.containsKey(g.source)) app.shelf[g.seriesKey]!.gallery];
+                              if (picked.any((g) => app.shelf.contains(g) && g.source != 'local'))
+                                BarAction(Icons.published_with_changes, tr('Migrate'), () {
+                                  final titles = [for (final g in picked) if (app.shelf[g.seriesKey] case final e?) e.gallery];
                                   selection.clear();
-                                  Navigator.of(b).push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen(titles)));
+                                  openLibraryMove(b, titles: titles);
                                 }),
                               if (picked.any((g) => savedFor(g) != null)) BarAction(Icons.delete_outline, tr('Delete'), _deletePicked),
                             ];
@@ -436,7 +440,7 @@ class _LibraryOptions extends StatelessWidget {
             final all = app.libraryRows.titlesFor(c);
             final sources = {for (final t in all) t.gallery.source}.toList()..sort();
             final langs = app.libraryRows.languagesIn(c, all);
-            String sourceName(String s) => app.sources[s]?.name ?? (s == 'local' ? tr('Local') : s);
+            String sourceName(String s) => s == 'local' ? tr('Local') : sourceNameOf(s);
             final (key, yes, no) = saved ? ('library', tr('In the library'), tr('Not in the library')) : ('downloaded', tr('Downloaded'), tr('Not downloaded'));
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Padding(

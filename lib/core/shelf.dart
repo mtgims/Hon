@@ -126,6 +126,9 @@ class ShelfEntry {
   }
 }
 
+/// A title [Shelf.replace] put another in the place of: what was at both keys.
+typedef Replaced = ({String from, String to, ShelfEntry old, ShelfEntry? there, bool wasLeftOut, bool toLeftOut});
+
 /// In the library, saved on disk, or both.
 class LibraryTitle {
   final String key;
@@ -476,29 +479,37 @@ class Shelf extends ChangeNotifier with Store {
     _save([e.key]);
   }
 
-  /// [to] takes [fromKey]'s place, with its categories and date added. [filesKept]: the old one's
-  /// downloads stay on disk and update checks leave them out. Returns what to put back for undo.
-  ({ShelfEntry? old, ShelfEntry? there, bool wasLeftOut}) replace(String fromKey, Gallery to, {bool filesKept = false}) {
-    final old = entries.remove(fromKey), there = entries[to.seriesKey], wasLeftOut = leftOut.contains(fromKey);
-    if (old != null) {
+  /// Each `to` takes its `from`'s place (series keys), with its categories and date added; one no
+  /// longer in the library is left alone. `filesKept`: the old one's downloads stay on disk and
+  /// update checks leave them out. Returns what [undoReplace] puts back.
+  List<Replaced> replace(Iterable<({String from, Gallery to, bool filesKept})> titles) {
+    final done = <Replaced>[];
+    for (final (:from, :to, :filesKept) in titles) {
+      final old = entries.remove(from), key = to.seriesKey;
+      if (old == null) continue;
+      final there = entries[key];
+      done.add((from: from, to: key, old: old, there: there, wasLeftOut: leftOut.contains(from), toLeftOut: leftOut.contains(key)));
       if (to.catalogue.isEmpty) to.catalogue = old.gallery.catalogue;
-      _put(to.seriesKey, to, old.added, {...?there?.categories, ...old.categories}.toList());
+      _put(key, to, old.added, {...?there?.categories, ...old.categories}.toList());
+      if (filesKept) leftOut.add(from);
+      leftOut.remove(key);
     }
-    if (filesKept) leftOut.add(fromKey);
-    leftOut.remove(to.seriesKey);
-    _save([fromKey, to.seriesKey]);
-    return (old: old, there: there, wasLeftOut: wasLeftOut);
+    if (done.isNotEmpty) _save([for (final r in done) ...[r.from, r.to]]);
+    return done;
   }
 
-  void undoReplace(String fromKey, String toKey, ({ShelfEntry? old, ShelfEntry? there, bool wasLeftOut}) r) {
-    if (r.there case final t?) {
-      entries[toKey] = t;
-    } else {
-      entries.remove(toKey);
+  void undoReplace(List<Replaced> titles) {
+    for (final r in titles.reversed) {
+      if (r.there case final t?) {
+        entries[r.to] = t;
+      } else {
+        entries.remove(r.to);
+      }
+      entries[r.from] = r.old;
+      if (!r.wasLeftOut) leftOut.remove(r.from);
+      if (r.toLeftOut) leftOut.add(r.to);
     }
-    if (r.old case final o?) entries[fromKey] = o;
-    if (!r.wasLeftOut) leftOut.remove(fromKey);
-    _save([fromKey, toKey]);
+    if (titles.isNotEmpty) _save([for (final r in titles) ...[r.from, r.to]]);
   }
 
   void setCategories(Iterable<String> keys, List<String> ids) {

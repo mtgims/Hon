@@ -28,14 +28,20 @@ Future<bool> moveTitle(BuildContext context, Gallery from, Gallery to) async {
       [tr('Progress, categories and reading settings go with it.'), if (saved) tr('Downloaded chapters stay in Downloads.')].join(' '),
       ok: tr('Move'));
   if (!ok) return false;
-  final m = await migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings, filesKept: saved);
+  final Migration m;
+  try {
+    m = await migrate([(from: from, to: to, filesKept: saved, language: app.copies.languageOf(from))], history: app.history, shelf: app.shelf, settings: app.settings);
+  } on StateError catch (e) {
+    if (context.mounted) toast(context, e.message);
+    return false;
+  }
   if (context.mounted) toast(context, tr('Moved to {site}', {'site': site}), undo: m.undo);
   return true;
 }
 
-void openVersions(BuildContext context, Gallery g) {
+Future<void> openVersions(BuildContext context, Gallery g) {
   final page = context.widget is DetailScreen || context.findAncestorWidgetOfExactType<DetailScreen>() != null;
-  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => VersionsScreen(g, fromSeriesPage: page)));
+  return Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => VersionsScreen(g, fromSeriesPage: page)));
 }
 
 /// The best copy of each title several sources have, above an all-sources search's rows. A
@@ -334,7 +340,7 @@ class CopyLine extends StatelessWidget {
               Text(name, style: style),
               if (copy.waiting) Text(tr('Loading…'), style: help) else if (s == null) Text(tr('Couldn\'t compare'), style: help),
               if (s != null)
-                for (final w in _warnings(s)) Text(w, style: warn),
+                for (final w in copyWarnings(s)) Text(w, style: warn),
             ]),
             side: s == null
                 ? null
@@ -389,7 +395,12 @@ class VersionsScreen extends StatefulWidget {
 
   /// Opened from [gallery]'s series page, which a move then replaces.
   final bool fromSeriesPage;
-  const VersionsScreen(this.gallery, {super.key, this.fromSeriesPage = false});
+
+  /// Given, the page gives the copy the user chooses instead of moving the title, and this looks
+  /// for one by hand. [chosen] is the one chosen so far.
+  final Future<Gallery?> Function(BuildContext context)? byHand;
+  final String? chosen;
+  const VersionsScreen(this.gallery, {super.key, this.fromSeriesPage = false, this.byHand, this.chosen});
   @override
   State<VersionsScreen> createState() => _VersionsScreenState();
 }
@@ -409,6 +420,11 @@ class _VersionsScreenState extends State<VersionsScreen> {
     if (!await moveTitle(context, from, to) || !mounted) return;
     final nav = Navigator.of(context)..pop();
     if (widget.fromSeriesPage) nav.pushReplacement(MaterialPageRoute<void>(builder: (_) => DetailScreen(to, item: app.library.byKey[to.key])));
+  }
+
+  Future<void> _byHand() async {
+    final g = await widget.byHand!(context);
+    if (g != null && mounted) Navigator.of(context).pop(g);
   }
 
   @override
@@ -435,7 +451,10 @@ class _VersionsScreenState extends State<VersionsScreen> {
             menu: g.key == current.key ? null : () => _menu(context, g, gr),
             trailing: g.key == current.key
                 ? Padding(padding: const EdgeInsets.only(right: 8), child: Text(tr('Current'), style: RowText.help(context)))
-                : TextButton(onPressed: () => _move(current, g), child: Text(tr('Move here'))),
+                : g.key == widget.chosen
+                    ? Padding(padding: const EdgeInsets.only(right: 8), child: Text(tr('Chosen'), style: RowText.help(context)))
+                    : TextButton(
+                        onPressed: () => widget.byHand == null ? _move(current, g) : Navigator.of(context).pop(g), child: Text(widget.byHand == null ? tr('Move here') : tr('Choose'))),
           ),
         for (final g in cmp.failed) CopyRow(gallery: g, line: SourceName(g.source, note: tr('Couldn\'t compare'))),
         for (final g in cmp.waiting) CopyRow(gallery: g, line: _Waiting(tr('Loading…'))),
@@ -448,85 +467,12 @@ class _VersionsScreenState extends State<VersionsScreen> {
       title: tr('Compare sources'),
       subtitle: displayTitle(widget.gallery),
       onBack: () => Navigator.of(context).maybePop(),
+      actions: [if (widget.byHand != null) IconButton(tooltip: tr('Search by name…'), icon: const Icon(Icons.search), onPressed: _byHand)],
       body: body is EmptyState
           ? body
           : ListView(padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)), children: [
               Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: body)),
             ]),
-    );
-  }
-}
-
-/// Library titles checked one by one for a better copy elsewhere.
-class BetterSourcesScreen extends StatefulWidget {
-  final List<Gallery> titles;
-  const BetterSourcesScreen(this.titles, {super.key});
-  @override
-  State<BetterSourcesScreen> createState() => _BetterSourcesScreenState();
-}
-
-class _BetterSourcesScreenState extends State<BetterSourcesScreen> {
-  late final BetterSources session;
-
-  /// Built once: each row watches its own title, so a title checked redraws its row alone.
-  late final List<Widget> rows = [
-    for (final g in widget.titles)
-      Watch(key: ValueKey(g.key), on: [session.part(BetterSources.titlePart(g.key))], builder: (context, _) => _row(context, g)),
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    session = BetterSources(widget.titles, copies: app.copies, away: app.persist, batch: app.persist ? const Duration(milliseconds: 100) : Duration.zero);
-    unawaited(session.start());
-  }
-
-  @override
-  void dispose() {
-    session.dispose();
-    super.dispose();
-  }
-
-  Future<void> _move(String key, Better f) async {
-    if (!await moveTitle(context, f.current, f.best.$1) || !mounted) return;
-    session.moved(key);
-  }
-
-  Widget _row(BuildContext context, Gallery g) {
-    final f = session.better(g.key);
-    return switch (session.state(g.key)) {
-      BetterState.waiting => CopyRow(gallery: g, line: Text(tr('Waiting'), style: RowText.help(context))),
-      BetterState.searching => CopyRow(gallery: g, line: _Waiting(tr('Searching…'))),
-      BetterState.comparing => CopyRow(gallery: g, line: _Waiting(tr('Comparing sources…'))),
-      BetterState.alone => CopyRow(gallery: g, line: Text(tr('No other source has it'), style: RowText.help(context))),
-      BetterState.best => CopyRow(gallery: g, line: Text(tr('Already the best copy'), style: RowText.help(context)), onTap: () => openVersions(context, g)),
-      BetterState.moved => CopyRow(gallery: f!.best.$1, line: SourceName(f.best.$1.source, note: tr('Moved here'))),
-      BetterState.better => CopyRow(
-          gallery: g,
-          onTap: () => openVersions(context, g),
-          line: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            CopyInfo(f!.best.$1.source, f.best.$2),
-            const SizedBox(height: 8),
-            CopyInfo(g.source, f.mine, note: tr('in your library')),
-          ]),
-          trailing: TextButton(onPressed: () => _move(g.key, f), child: Text(tr('Move'))),
-        ),
-    };
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final desk = isDesktop(context);
-    return Watch(
-      on: [session.part(BetterSources.checkedPart), app.settings.part('ui.layout')],
-      builder: (context, _) => Pane(
-        title: tr('Better sources'),
-        subtitle: tr('{done} of {n} checked', {'done': session.checked, 'n': widget.titles.length}),
-        onBack: () => Navigator.of(context).maybePop(),
-        body: ListView(padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)), children: [
-          Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: Section(children: rows))),
-        ]),
-      ),
     );
   }
 }
@@ -538,7 +484,7 @@ String? updatedAgo(VersionStats s) {
 }
 
 /// What's wrong with a copy, if anything.
-List<String> _warnings(VersionStats s) => [
+List<String> copyWarnings(VersionStats s) => [
       if (s.missing > 0) plural(s.missing, '1 missing', '{n} missing'),
       if (s.broken) tr('pages didn\'t load') else if (s.slow) tr('slow'),
     ];
@@ -559,7 +505,7 @@ class CopyFigures extends StatelessWidget {
           s.chapters > 0 ? plural(s.chapters, '1 chapter', '{n} chapters') : plural(s.pages, '1 page', '{n} pages'),
           TextStyle(fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurface),
         ),
-      for (final w in _warnings(s)) (w, TextStyle(color: StatusColors.warn(context))),
+      for (final w in copyWarnings(s)) (w, TextStyle(color: StatusColors.warn(context))),
       if (px && s.px > 0) ('${s.px} px', null),
       if (updatedAgo(s) case final ago?) (ago, null),
     ];
@@ -647,7 +593,7 @@ class CopyRow extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: KeepWords(
-                  need: math.max(widestWord(context, title, RowText.title(context)), SourceName.need(context, gallery.source)),
+                  need: [widestWord(context, title, RowText.title(context)), SourceName.need(context, gallery.source)].reduce(math.max),
                   main: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                     Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
                     const SizedBox(height: 3),

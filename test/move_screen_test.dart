@@ -1,0 +1,156 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/core/library_move.dart';
+import 'package:hon/main.dart';
+import 'package:hon/ui/navigation.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'best_versions_test.dart' show series, upTo;
+import 'favorites_test.dart' show start;
+import 'library_move_test.dart' show Site;
+
+void main() {
+  for (final (layout, size) in const [('touch', Size(390, 844)), ('desktop', Size(1400, 860))]) {
+    testWidgets('Migrate library finds each title its best copy, and Undo brings them back ($layout)', (t) async {
+      await start(t, layout: layout, size: size, style: 'material');
+      app.settings.languageAsked = true;
+      app.settings.set('versions.quality', false);
+      app.sources['b'] = Site('b', [series('b', 'Akira', numbers: upTo(6)), series('b', 'Domu', numbers: upTo(2))]);
+      app.sources['c'] = Site('c', [series('c', 'Akira', numbers: upTo(4)), series('c', 'Domu', numbers: upTo(3))]);
+      // From an extension that's gone.
+      app.shelf.addAll([series('a', 'Akira', numbers: upTo(5)), series('a', 'Domu', numbers: upTo(4)), series('a', 'Nowhere', numbers: upTo(4))]);
+      await t.pumpWidget(const ReaderApp());
+      await t.pump();
+      nav.go('library');
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('More').first);
+      await t.pumpAndSettle();
+      await t.tap(find.text('Migrate library'));
+      await t.pumpAndSettle();
+      expect(find.text('3 titles · Uninstalled'), findsOneWidget);
+      await t.tap(find.text('Scan the whole library'));
+      await t.pumpAndSettle();
+      expect(find.text('5 → 6 ch'), findsOneWidget);
+      expect(find.text('Domu'), findsNothing, reason: 'it has fewer chapters there: it waits under To check');
+      await t.tap(find.text('To check  1'));
+      await t.pumpAndSettle();
+      expect(find.text('fewer chapters'), findsOneWidget);
+      await t.tap(find.byType(Checkbox));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Move 2 titles'));
+      await t.pumpAndSettle();
+      expect(app.shelf.entries.keys.toSet(), {'b:akira', 'c:domu', 'a:nowhere'});
+      await t.tap(find.text('Undo'));
+      await t.pumpAndSettle();
+      expect(app.shelf.entries.keys.toSet(), {'a:akira', 'a:domu', 'a:nowhere'});
+      expect(t.takeException(), isNull);
+      app.endMove();
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('it waits in the library, with its Undo, until it is closed', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.languageAsked = true;
+    app.settings.set('versions.quality', false);
+    app.sources['b'] = Site('b', [series('b', 'Akira', numbers: upTo(6))]);
+    app.shelf.add(series('a', 'Akira', numbers: upTo(5)));
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    nav.go('library');
+    await t.pumpAndSettle();
+    final m = app.moveLibrary([app.shelf['a:akira']!.gallery]);
+    await t.pumpAndSettle();
+    expect(m.group(MoveState.ready), ['a:akira']);
+    await t.tap(find.text('1 title to move'));
+    await t.pumpAndSettle();
+    nav.keys['library']!.currentState!.pop();
+    await t.pumpAndSettle();
+    expect(find.text('1 title to move'), findsOneWidget);
+    await t.tap(find.text('1 title to move'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Move 1 title'));
+    await t.pumpAndSettle();
+    nav.keys['library']!.currentState!.pop();
+    await t.pumpAndSettle();
+    expect(app.shelf.entries.keys, ['b:akira']);
+    await t.tap(find.text('Moved 1 title').first);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('More').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Undo the move'));
+    await t.pumpAndSettle();
+    expect(app.shelf.entries.keys, ['a:akira']);
+    nav.keys['library']!.currentState!.pop();
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Close this list'));
+    await t.pumpAndSettle();
+    expect(app.libraryMove.value, isNull);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('one source of several is emptied, and every row looks alike', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.languageAsked = true;
+    app.settings.set('versions.quality', false);
+    app.sources['b'] = Site('b', [series('b', 'Akira', numbers: upTo(5)), series('b', 'A much longer title than that', numbers: upTo(7)), series('b', 'Domu', numbers: upTo(9))]);
+    app.sources['averyverylongsourcename'] = Site('averyverylongsourcename', [series('averyverylongsourcename', 'Domu', numbers: upTo(3))]);
+    app.shelf.addAll([series('gone', 'Akira', numbers: upTo(5)), series('gone', 'A much longer title than that', numbers: upTo(5)), series('averyverylongsourcename', 'Domu', numbers: upTo(3))]);
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    nav.go('library');
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('More').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Migrate library'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('gone'));
+    await t.pumpAndSettle();
+    expect(app.libraryMove.value!.group(MoveState.ready).toSet(), {'gone:akira', 'gone:a-much-longer-title-than-that'});
+    nav.keys['library']!.currentState!.pop();
+    await t.pumpAndSettle();
+    await t.tap(find.text('Scan the whole library'));
+    await t.pumpAndSettle();
+    expect(app.libraryMove.value!.chosen, 3);
+    final arrows = find.byIcon(Icons.arrow_forward);
+    expect(arrows, findsNWidgets(3));
+    expect({for (var i = 0; i < 3; i++) t.getCenter(arrows.at(i)).dx}, hasLength(1));
+    expect(find.byIcon(Icons.arrow_downward), findsNothing);
+    expect(t.takeException(), isNull);
+    app.endMove();
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("where nothing better was found the user still chooses a copy, and it waits ticked with the rest", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.languageAsked = true;
+    app.settings.set('versions.quality', false);
+    final mine = series('a', 'Akira', numbers: upTo(5));
+    app.sources['a'] = Site('a', [mine]);
+    app.sources['b'] = Site('b', [series('b', 'Akira', numbers: upTo(5))]);
+    app.shelf.add(mine);
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    nav.go('library');
+    await t.pumpAndSettle();
+    final m = app.moveLibrary([app.shelf['a:akira']!.gallery]);
+    await t.pumpAndSettle();
+    expect(m.group(MoveState.best), ['a:akira']);
+    await t.tap(find.text('Nothing to move'));
+    await t.pumpAndSettle();
+    expect(find.text('Nothing better found  1'), findsOneWidget);
+    await t.tap(find.byTooltip('Choose another…'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Choose'));
+    await t.pumpAndSettle();
+    expect((m.title('a:akira').to?.source, m.chosen), ('b', 1));
+    expect(app.shelf.entries.keys, ['a:akira'], reason: 'it moves with the rest');
+    await t.tap(find.text('Move 1 title'));
+    await t.pumpAndSettle();
+    expect(app.shelf.entries.keys, ['b:akira']);
+    expect(t.takeException(), isNull);
+    app.endMove();
+    await t.pumpWidget(const SizedBox());
+  });
+}

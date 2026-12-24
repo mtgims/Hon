@@ -733,6 +733,28 @@ class VersionRanking {
     return [for (final (i, _) in marks) copies[i]];
   }
 
+  /// Whether [a] is worth leaving [b] for, which being first of [rank] doesn't say: sites get a
+  /// new chapter hours apart, and one more chapter is often only a chapter 0.
+  bool worthIt((Gallery, VersionStats) a, (Gallery, VersionStats) b, {DateTime? now}) {
+    final (ga, sa) = a;
+    final (gb, sb) = b;
+    List<num> must(Gallery g, VersionStats s) => [_in(avoid, g) ? 1 : 0, s.broken ? 1 : 0, _language(g, s)];
+    if (_compare(must(ga, sa), must(gb, sb)) case final c when c != 0) return c < 0;
+    final ahead = sa.updated == null || sb.updated == null ? 0 : _day(sa.updated) - _day(sb.updated);
+    // Still coming out where it is, and stopped there, however its chapters are numbered.
+    if (ahead <= -14 && _day(now ?? DateTime.now()) - _day(sb.updated) < 30) return false;
+    final newer = ga.isSeries ? (sa.last ?? 0).floor() - (sb.last ?? 0).floor() : sa.pages - sb.pages;
+    final filled = sb.missing - sa.missing, gain = newer + filled;
+    if (newer < 0 || gain < 0) return false;
+    // As many new gaps as new chapters: a stray number, or a list with holes.
+    if (filled < 0 && -filled >= gain) return false;
+    return filled > 0 ||
+        gain >= 3 ||
+        gain > 0 && ahead >= 14 ||
+        sb.px > 0 && sa.px >= sb.px * 1.25 ||
+        _in(prefer, ga) && !_in(prefer, gb);
+  }
+
   /// Those of [ranked] (from [rank]) that only their pages' width tells from the best one.
   List<Gallery> tied(List<(Gallery, VersionStats)> ranked) {
     if (ranked.length < 2) return const [];

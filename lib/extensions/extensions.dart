@@ -374,6 +374,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
       for (final r in (j['repos'] as List?) ?? const []) {
         if (r is Map) repos.add(TrustedRepo.fromJson(r));
       }
+      if (j['gone'] case final Map gone) _gone.addAll({for (final e in gone.entries) '${e.key}': '${e.value}'});
       for (final e in (j['installed'] as List?) ?? const []) {
         final i = Installed.fromJson(e);
         if (i != null) installed[i.id] = i;
@@ -550,8 +551,23 @@ class Extensions extends ChangeNotifier implements SiteGate {
         'repos': [for (final r in repos) r.toJson()],
         'installed': [for (final i in installed.values) i.toJson()],
         if (themes.isNotEmpty) 'themes': [for (final t in themes.values) t.toJson()],
+        if (_gone.isNotEmpty) 'gone': _gone,
         'checked': ?lastChecked?.toIso8601String(),
       });
+
+  /// The names of extensions uninstalled, by id: titles in the library may still be theirs.
+  final _gone = <String, String>{};
+
+  /// What a manifest says of [id]'s looks (name, icon), as far as it's known when it isn't installed.
+  Map<String, Object?> looksOf(String id) {
+    if (installed[id] case final i?) return i.manifest;
+    for (final r in _fetched.values) {
+      for (final e in r.extensions) {
+        if (e.id == id) return {...e.entry, 'name': e.name};
+      }
+    }
+    return {'name': ?_gone[id]};
+  }
 
   /// Without [package], the code is read when the extension is first called; [files] (names in
   /// the extensions folder and its themes folder) saves looking each one up when loading them all.
@@ -922,6 +938,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
   Future<void> uninstall(String id) async {
     stopDev(id);
     final i = installed.remove(id);
+    if (i?.manifest['name'] case final String name) _gone[id] = name;
     errors.remove(id);
     held.remove(id);
     await _forget(id, i?.manifest ?? const {});

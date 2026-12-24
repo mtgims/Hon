@@ -26,6 +26,7 @@ import 'telemetry.dart';
 import 'updates.dart';
 import 'chapter_filter.dart';
 import 'chapter_lists.dart';
+import 'library_move.dart';
 import 'library_rows.dart';
 import 'db.dart';
 import 'hon_db.dart';
@@ -92,6 +93,28 @@ class App {
   }
   late final series = SeriesPages(shelf);
   late final copies = Copies(sources, settings, series, net);
+
+  /// Library titles compared on other sources, until the user is done with them.
+  final libraryMove = ValueNotifier<LibraryMove?>(null);
+
+  /// Finds [titles]' best copies, with those of a move already going on. [leave]: on another
+  /// source than their own.
+  LibraryMove moveLibrary(Iterable<Gallery> titles, {bool leave = false}) {
+    final m = libraryMove.value ??
+        LibraryMove(
+            copies: copies, shelf: shelf, history: history, settings: settings,
+            filesKept: (key) => chapters.savedSeries(key) != null,
+            batch: persist ? const Duration(milliseconds: 100) : Duration.zero);
+    m.add(titles, leave: leave);
+    unawaited(m.search());
+    return libraryMove.value = m;
+  }
+
+  void endMove() {
+    final m = libraryMove.value;
+    libraryMove.value = null;
+    m?.dispose();
+  }
 
   /// The user's own files into the library.
   late final LocalImport localImport;
