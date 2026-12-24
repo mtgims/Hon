@@ -310,6 +310,34 @@ class CopyLoader extends ChangeNotifier {
     }
   }
 
+  /// The copy of [others] to leave [own] for ([VersionRanking.moveTo]) and [own]'s stats, looking
+  /// only at the pages that could decide it. [own] null: the title has to go.
+  Future<({(Gallery, VersionStats)? best, VersionStats? mine})> moveTo(Iterable<Gallery> others, {Gallery? own, required VersionStats held, String language = '', Stop? stop}) async {
+    Future<T> step<T>(Future<T> f) => stop == null ? f : stop.step(f);
+    while (true) {
+      final ranked = [
+        for (final c in await rank([?own, ...others], language: language, stop: stop))
+          if (c.$1.key == own?.key || language.isEmpty || (languagesOf(c.$1)?.contains(language) ?? true)) c,
+      ];
+      final mine = own == null ? null : ranked.where((c) => c.$1.key == own.key).firstOrNull;
+      final by = ranking(language: language), best = by.moveTo(ranked, mine, held);
+      if (quality) {
+        final unseen = [for (final g in by.undecided(ranked, mine, held)) if (!probed.containsKey(g.key)) g];
+        if (unseen.isNotEmpty) {
+          await step(Future.wait([for (final g in unseen) _probe(g)]));
+          continue;
+        }
+        // One page can be an odd one.
+        final closer = [for (final g in [?best?.$1, if (best != null) ?mine?.$1]) if (_measured.add(g.key)) g];
+        if (closer.isNotEmpty) {
+          await step(_measureAll(closer));
+          continue;
+        }
+      }
+      return (best: best, mine: mine?.$2);
+    }
+  }
+
   /// Each copy's chapter languages while its chapter list stays the same: a series page that
   /// comes in parts gets a new list for each.
   final _languages = <String, (List<Chapter>, Set<String>)>{};

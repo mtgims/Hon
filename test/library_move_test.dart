@@ -457,6 +457,29 @@ void main() {
       expect((m.unfinished, m.deeper), (false, null));
     });
 
+    test('a chapter more elsewhere does not hide the larger pages of a copy as complete as mine', () async {
+      final mine = wide('a', 960, chapters: 372);
+      final m = await looked([mine.pages.first], [mine, wide('b', 960, chapters: 373), wide('c', 1440, chapters: 372)]);
+      expect([ids(m, MoveState.ready), m.title('a:tower').to?.source], [['tower'], 'c']);
+    });
+
+    test("much larger pages count for more than one site's day of lead, never for more than that", () async {
+      final mine = wide('a', 960, chapters: 370);
+      final m = await looked([mine.pages.first], [mine, wide('b', 960, chapters: 374), wide('c', 1440, chapters: 373), wide('d', 2400, chapters: 372)]);
+      expect(m.title('a:tower').to?.source, 'c');
+    });
+
+    test('larger pages never cost a chapter the library has', () async {
+      final mine = wide('a', 960, chapters: 373);
+      final m = await looked([mine.pages.first], [mine, wide('c', 1440, chapters: 372)]);
+      expect(ids(m, MoveState.best), ['tower']);
+      app.endMove();
+      final left = app.moveLibrary([app.shelf['a:tower']!.gallery], leave: true);
+      app.sources['b'] = wide('b', 960, chapters: 373);
+      await done(left);
+      expect(left.title('a:tower').to?.source, 'b');
+    });
+
     test('turned off, it stays with the first answer', () async {
       app.settings.set('versions.deeper', false);
       final last = wide('z', 1600);

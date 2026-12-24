@@ -734,8 +734,9 @@ class VersionRanking {
   }
 
   /// Whether [a] is worth leaving [b] for, which being first of [rank] doesn't say: sites get a
-  /// new chapter hours apart, and one more chapter is often only a chapter 0.
-  bool worthIt((Gallery, VersionStats) a, (Gallery, VersionStats) b, {DateTime? now}) {
+  /// new chapter hours apart, and one more chapter is often only a chapter 0. [wider]: were its
+  /// pages much wider.
+  bool worthIt((Gallery, VersionStats) a, (Gallery, VersionStats) b, {DateTime? now, bool wider = false}) {
     final (ga, sa) = a;
     final (gb, sb) = b;
     List<num> must(Gallery g, VersionStats s) => [_in(avoid, g) ? 1 : 0, s.broken ? 1 : 0, _language(g, s)];
@@ -751,8 +752,50 @@ class VersionRanking {
     return filled > 0 ||
         gain >= 3 ||
         gain > 0 && ahead >= 14 ||
-        sb.px > 0 && sa.px >= sb.px * 1.25 ||
+        sb.px > 0 && (wider || _wider(sa, sb)) ||
         _in(prefer, ga) && !_in(prefer, gb);
+  }
+
+  static bool _wider(VersionStats a, VersionStats b) => b.px > 0 && a.px >= b.px * 1.25;
+
+  /// The one of [ranked] (from [rank]) to leave [mine] for, null when none is worth it; [mine]
+  /// null: the title has to go. One more chapter than on other sites is often a day's lead, so
+  /// much wider pages count for more. [held]: what the library's copy holds, which that never
+  /// falls short of.
+  (Gallery, VersionStats)? moveTo(List<(Gallery, VersionStats)> ranked, (Gallery, VersionStats)? mine, VersionStats held) {
+    final worth = [for (final c in ranked) if (_worth(c, mine)) c];
+    if (worth.isEmpty) return null;
+    var best = worth.first;
+    for (final c in worth.skip(1)) {
+      if (_nearly(c, worth.first, held) && _wider(c.$2, worth.first.$2) && _width(c.$2) > _width(best.$2)) best = c;
+    }
+    return best;
+  }
+
+  /// Those of [ranked] whose pages' width could change [moveTo].
+  List<Gallery> undecided(List<(Gallery, VersionStats)> ranked, (Gallery, VersionStats)? mine, VersionStats held) {
+    final best = ranked.where((c) => _worth(c, mine)).firstOrNull;
+    return [
+      for (final c in ranked)
+        if (c.$1.key != mine?.$1.key && (mine == null || worthIt(c, mine, wider: true)) && (best == null || _nearly(c, best, held))) c.$1,
+    ];
+  }
+
+  bool _worth((Gallery, VersionStats) c, (Gallery, VersionStats)? mine) => mine == null || c.$1.key != mine.$1.key && worthIt(c, mine);
+
+  /// Whether [c] is as good as [best] but for its latest chapter and its pages' width.
+  bool _nearly((Gallery, VersionStats) c, (Gallery, VersionStats) best, VersionStats held) {
+    final (gc, sc) = c;
+    final (gb, sb) = best;
+    if (by != 'complete' || sc.chapters == 0) return false;
+    return sb.chapters - sc.chapters <= 1 &&
+        sc.missing <= sb.missing &&
+        (sc.chapters >= held.chapters || sc.chapters >= sb.chapters) &&
+        _day(sb.updated) - _day(sc.updated) < 14 &&
+        !sc.broken &&
+        _in(avoid, gc) == _in(avoid, gb) &&
+        (_in(prefer, gc) || !_in(prefer, gb)) &&
+        _language(gc, sc) <= _language(gb, sb);
   }
 
   /// Those of [ranked] (from [rank]) that only their pages' width tells from the best one.

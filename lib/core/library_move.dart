@@ -635,19 +635,14 @@ class LibraryMove extends ChangeNotifier with Store {
         return _stays(t, own, alone: !t._unsure);
       }
 
-      final ranked = [
-        for (final c in await loader.rank([?own, ?before, ...others], language: language, stop: stop))
-          if (c.$1.key == own?.key || language.isEmpty || (loader.languagesOf(c.$1)?.contains(language) ?? true)) c,
-      ];
-      final mine = own == null ? null : ranked.where((c) => c.$1.key == own!.key).firstOrNull;
-      final by = loader.ranking(language: language);
-      final best = ranked.where((c) => c.$1.key != own?.key && (mine == null || by.worthIt(c, mine))).firstOrNull;
+      final held = versionStats(kept, settings.chapterFilterFor(from.seriesKey).copyWith(languages: const {}), languages: {if (language.isNotEmpty) language});
+      final (:best, :mine) = await loader.moveTo([?before, ...others], own: own, held: held, language: language, stop: stop);
       if (deep && (best == null || best.$1.key == before?.key || t._settled || t._gone || t.state == MoveState.moved || !shelf.contains(from))) return;
       if (best == null) return _stays(t, own);
 
       final ours = CopyFacts(title), theirs = CopyFacts(best.$1);
       final match = _Match(theirs, ours);
-      await _weigh(t, best, mine?.$2 ?? versionStats(kept, settings.chapterFilterFor(from.seriesKey).copyWith(languages: const {}), languages: {if (language.isNotEmpty) language}), stop, {
+      await _weigh(t, best, mine ?? held, stop, {
         if (own == null && src != null && !t.leave) MoveDoubt.silent,
         if (best.$2.broken) MoveDoubt.broken,
         if (match.names == 2 && match.authors != true) MoveDoubt.names,

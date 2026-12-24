@@ -81,8 +81,10 @@ Changes that go against these aren't accepted.
 - Every feature is easy to find, and clear without explaining. It has one home, where someone
   who doesn't know it exists would look, named for what they want to do. A shortcut elsewhere
   is fine only where the user already has the thing in hand (a selection, a title's page), with
-  the same name and result. Nothing is only behind a long press, a right-click or a swipe.
-  Before adding an entry, look for the feature's existing ones, and move or merge them.
+  the same name and result. Holding or right-clicking an item for that item's own actions is
+  fine: people expect it. A whole feature, or anything nobody would look for on that item,
+  needs a visible home. Never add a button, a menu or an extra tap to a common action only to
+  make something else easier to find. Before adding an entry, look for the feature's existing ones, and move or merge them.
 - New screens are checked at 1400, 940 and 640 px wide, in the touch layout, on a tablet and
   with Settings › Appearance › Style set to iOS. `test/ui_audit_test.dart` tours every screen
   for overflow, cut-off labels, touch targets and contrast; a new screen gets a step there.
