@@ -75,7 +75,7 @@ class LibraryFolder {
   LibraryFolder(this._settings, this._library, this._writers, {required this.own, this.storage});
   final Settings _settings;
   final Library _library;
-  final List<LibraryWriter> _writers;
+  final List<LibraryWriter> Function() _writers;
 
   /// Where the library goes unless the user chooses: the documents folder, or on Android Hon's
   /// own folder, which file apps can't open.
@@ -174,10 +174,10 @@ class LibraryFolder {
     answered();
   }
 
-  Future<void> _hold() => Future.wait([for (final w in _writers) w.hold()]);
+  Future<void> _hold() => Future.wait([for (final w in _writers()) w.hold()]);
 
   void _release() {
-    for (final w in _writers) {
+    for (final w in _writers()) {
       w.release();
     }
   }

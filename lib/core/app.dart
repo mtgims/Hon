@@ -256,7 +256,7 @@ class App {
     a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions)
       ..persist = persist
       ..cacheDir = cache;
-    a.folder = LibraryFolder(settings, library, [downloads, a.localImport], own: lib, storage: storage);
+    a.folder = LibraryFolder(settings, library, () => [downloads, a.localImport], own: lib, storage: storage);
     settings.keepsFolder = storage != null;
     a.summaries = Summaries(db, shelf, history, settings, library);
     if (bringIn) {
