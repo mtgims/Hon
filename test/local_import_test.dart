@@ -359,8 +359,8 @@ void main() {
   });
 
   test("the search for titles ends when it's stopped, and says how far it got", () async {
-    for (var i = 0; i < 1500; i++) {
-      cbz(mine('many/Title ${String.fromCharCode(65 + i % 26)}$i x.cbz'));
+    for (final x in ['Akira', 'Domu', 'Memories']) {
+      cbz(mine('many/$x.cbz'));
     }
     final stop = Stop(), heard = <int>[];
     final search = a.localImport.look((paths: [mine('many')], skipped: const []), stop: stop, onFiles: (n) {
@@ -368,8 +368,7 @@ void main() {
       stop.stop();
     });
     await expectLater(search, throwsA(isA<Stopped>()));
-    expect(heard, hasLength(1));
-    expect(heard.single, inExclusiveRange(0, 3000));
+    expect(heard, [1]);
   });
 
   test('a search that breaks fails with something the page can show', () async {

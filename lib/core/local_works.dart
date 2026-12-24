@@ -78,8 +78,8 @@ typedef FoundWorks = ({List<LocalWork> works, List<({String name, String why})> 
 
 /// The titles in [picked] files and folders. Found on an isolate, which opens every archive and ends
 /// with [stop]. Loose files are named by the folder they're in, unless it's [nameless] (Hon's own,
-/// holding copies). [library]: its folder. [onFiles] hears how many files were read, a few times a
-/// second.
+/// holding copies). [library]: its folder. [onFiles] hears how many files were read, from the first
+/// one on and a few times a second.
 Future<FoundWorks> findWorks(List<String> picked, {String? nameless, String? library, Stop? stop, void Function(int files)? onFiles}) async {
   stop?.check();
   final port = ReceivePort(), done = Completer<FoundWorks>();
@@ -96,14 +96,18 @@ Future<FoundWorks> findWorks(List<String> picked, {String? nameless, String? lib
         fail(Exception('The search for titles ended without an answer'));
     }
   });
-  void Function()? off;
+  // A stop can come while the isolate starts, before this is awaited.
+  done.future.ignore();
+  Isolate? search;
+  final off = stop?.onStop(() {
+    search?.kill(priority: Isolate.immediate);
+    fail(Stopped(stop.reason!));
+  });
   try {
-    final search = await Isolate.spawn(_find, (picked: picked, nameless: nameless, library: library, language: language, to: port.sendPort),
+    search = await Isolate.spawn(_find, (picked: picked, nameless: nameless, library: library, language: language, to: port.sendPort),
         onError: port.sendPort, onExit: port.sendPort, debugName: 'find titles');
-    off = stop?.onStop(() {
-      search.kill(priority: Isolate.immediate);
-      fail(Stopped(stop.reason!));
-    });
+    // Stopped while it started, when there was nothing to end yet.
+    if (stop?.stopped ?? false) search.kill(priority: Isolate.immediate);
     return await done.future;
   } finally {
     off?.call();
@@ -113,10 +117,12 @@ Future<FoundWorks> findWorks(List<String> picked, {String? nameless, String? lib
 
 void _find(({List<String> picked, String? nameless, String? library, String language, SendPort to}) x) {
   setLanguage(x.language);
-  final since = Stopwatch()..start();
+  final since = Stopwatch();
   final found = findWorksSync(x.picked, nameless: x.nameless, library: x.library, onFiles: (n) {
-    if (since.elapsedMilliseconds < 200) return;
-    since.reset();
+    if (since.isRunning && since.elapsedMilliseconds < 200) return;
+    since
+      ..reset()
+      ..start();
     x.to.send(n);
   });
   Isolate.exit(x.to, found);
