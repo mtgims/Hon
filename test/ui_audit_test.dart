@@ -39,11 +39,14 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
+import 'support/local_files.dart' show cbz;
 import 'support/fake_catalogue.dart';
 import 'package:hon/core/catalogue.dart';
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/core/work.dart';
+import 'package:hon/platform/pick_files.dart' show testPick;
+import 'package:hon/ui/import_screen.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/library_folder.dart';
 import 'support/fake_storage.dart';
@@ -748,6 +751,29 @@ Future<void> tour(Audit a) async {
   await settle(t, 3);
   await a.check('Library › filter, sort and display');
   await a.close();
+
+  // The user's own files, found but not imported yet: a series, titles and what can't be read.
+  late Directory own;
+  await t.runAsync(() async {
+    own = await Directory.systemTemp.createTemp('hon-audit-own');
+    cbz('${own.path}/A long series title that needs two lines/Chapter 1.cbz');
+    cbz('${own.path}/A long series title that needs two lines/Chapter 2.cbz');
+    cbz('${own.path}/Akira.cbz');
+    cbz('${own.path}/Domu.cbz');
+    File('${own.path}/Old scan.cbr').writeAsStringSync('Rar!');
+  });
+  testPick = (_) async => (paths: [own.path], temporary: false, skipped: const <String>[]);
+  unawaited(importLocal(nav.keys['library']!.currentContext!, folder: true));
+  await settle(t, 6);
+  await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
+  await settle(t, 6);
+  expect(find.text('Akira'), findsOneWidget);
+  await a.check('Library › import');
+  await a.menusHere();
+  testPick = null;
+  nav.keys['library']!.currentState!.pop();
+  await settle(t);
+  own.deleteSync(recursive: true);
 
   nav.go('home');
   await settle(t);

@@ -28,8 +28,9 @@ class MainActivity : FlutterActivity() {
     /** The hon:// link Hon was started with, until Dart asks for it. */
     private var firstLink: String? = null
     private var allowing: MethodChannel.Result? = null
-    private val saveFile = SaveFile(this)
     private val sharedStorage = SharedStorage(this)
+    private val pickFiles = PickFiles(this)
+    private val saveFile = SaveFile(this, pickFiles)
 
     // One engine for the process, so a check started without the window shares it (HonEngine).
     override fun provideFlutterEngine(context: Context): FlutterEngine = HonEngine.get(context)
@@ -139,7 +140,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (!saveFile.onResult(requestCode, resultCode, data) && !sharedStorage.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
+        if (!saveFile.onResult(requestCode, resultCode, data) && !pickFiles.onResult(requestCode, resultCode, data) &&
+            !sharedStorage.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {

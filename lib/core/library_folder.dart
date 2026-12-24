@@ -4,7 +4,6 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import 'downloads.dart';
 import 'l10n.dart';
 import 'library.dart';
 import 'models.dart';
@@ -73,10 +72,10 @@ String whyFile(Object e) => e is FileSystemException ? e.osError?.message ?? e.m
 /// start: what isn't there yet waits in [rest], which the library shows too, so a move that is
 /// stopped, fails or dies with the app hides nothing and can go on later.
 class LibraryFolder {
-  LibraryFolder(this._settings, this._library, this._downloads, {required this.own, this.storage});
+  LibraryFolder(this._settings, this._library, this._writers, {required this.own, this.storage});
   final Settings _settings;
   final Library _library;
-  final Downloads _downloads;
+  final List<LibraryWriter> _writers;
 
   /// Where the library goes unless the user chooses: the documents folder, or on Android Hon's
   /// own folder, which file apps can't open.
@@ -154,7 +153,7 @@ class LibraryFolder {
     final from = path;
     await _tryWriting(to);
     if (!_same(from, to)) {
-      await _downloads.hold();
+      await _hold();
       final before = (_settings.s('dl.dir'), rest);
       try {
         _settings.libraryAt(p.equals(to, own) ? null : to, [
@@ -168,11 +167,19 @@ class LibraryFolder {
         _settings.libraryAt(before.$1.isEmpty ? null : before.$1, before.$2);
         rethrow;
       } finally {
-        _downloads.release();
+        _release();
       }
       await _library.scan();
     }
     answered();
+  }
+
+  Future<void> _hold() => Future.wait([for (final w in _writers) w.hold()]);
+
+  void _release() {
+    for (final w in _writers) {
+      w.release();
+    }
   }
 
   static Future<void> _tryWriting(String dir) async {
@@ -206,7 +213,7 @@ class LibraryFolder {
   Future<bool> bringRest(Stop stop, {void Function(double done)? progress}) async {
     var gone = true;
     NotMoved? failed;
-    await _downloads.hold();
+    await _hold();
     try {
       final to = path;
       for (final from in rest) {
@@ -242,7 +249,7 @@ class LibraryFolder {
         _settings.libraryRest = [for (final r in rest) if (r != from) r];
       }
     } finally {
-      _downloads.release();
+      _release();
       await _library.scan();
     }
     if (failed case final f?) throw f;

@@ -11,12 +11,14 @@ import 'package:hon/core/l10n.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
 import 'package:hon/platform/shared_storage.dart';
+import 'package:hon/platform/pick_files.dart' show testPick;
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:hon/ui/shell.dart' show Sidebar;
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../test/support/fake_site.dart';
+import '../test/support/local_files.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -120,6 +122,34 @@ void main() {
     await tapOn(t, find.byWidgetPredicate((w) => (w is Text && w.data == tr('Add to library')) || (w is Tooltip && w.message == tr('Add to library'))));
     await until(t, () => 'added as the catalogue title', () => a.shelf.hasCatalogue('mangabaka:102'));
     expect(a.shelf.entries.keys, ['${FakeSite.extensionId}:2']);
+    await quit(t, a);
+  });
+
+  testWidgets("the user's own chapters are imported as a series, read, and still there after a restart with the originals gone", (t) async {
+    final own = Directory(p.join(dir.path, 'own', 'My Series'));
+    cbz(p.join(own.path, 'Chapter 1.cbz'), pages: 2);
+    cbz(p.join(own.path, 'Chapter 2.cbz'), pages: 2);
+    var a = await launch(t);
+    await firstStart(t);
+    await section(t, tr('Library'));
+    testPick = (_) async => (paths: [own.path], temporary: false, skipped: const <String>[]);
+    addTearDown(() => testPick = null);
+    await tapOn(t, find.text(tr('Import a folder…')));
+    await seen(t, find.text('My Series'));
+    await tapOn(t, find.text(plural(1, 'Import 1 title', 'Import {n} titles')));
+    await until(t, () => 'imported', () => a.shelf.entries.length == 1 && !a.localImport.running);
+    await own.parent.delete(recursive: true);
+
+    await tapOn(t, find.byType(GalleryCard));
+    await tapOn(t, find.text('Chapter 2'));
+    final key = '${a.shelf.entries.keys.single}#Chapter 2';
+    await until(t, () => 'read chapter 2', () => a.history.of(a.library.byKey[key]!.gallery) != null);
+    await quit(t, a);
+
+    a = await launch(t);
+    await section(t, tr('History'));
+    await seen(t, find.text('My Series'));
+    expect(a.library.byKey.keys, contains(key));
     await quit(t, a);
   });
 
