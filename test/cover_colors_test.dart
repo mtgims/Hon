@@ -15,10 +15,30 @@ void main() {
     expect(seed, 0xFFC81E28);
   });
 
+  test('shades of one colour count together: many reds win over one blue larger than any of them', () {
+    final reds = [for (var i = 0; i < 8; i++) (60, (110 + i * 18, 20 + i * 6, 24 + i * 6))];
+    final seed = coverSeed(pixels([(300, (20, 20, 24)), ...reds, (220, (89, 118, 185))]))!;
+    expect(seed >> 16 & 255, greaterThan(2 * (seed & 255)), reason: 'a red: ${seed.toRadixString(16)}');
+  });
+
+  test('skin over half the cover leaves the colour to a smaller vivid one', () {
+    expect(coverSeed(pixels([(550, (240, 208, 188)), (200, (200, 30, 40)), (250, (255, 255, 255))])), 0xFFC81E28);
+  });
+
   test('a grey or black-and-white cover has no colour, nor one with a speck of it', () {
     expect(coverSeed(pixels([(500, (0, 0, 0)), (500, (255, 255, 255))])), isNull);
     expect(coverSeed(pixels([(1000, (128, 128, 128))])), isNull);
     expect(coverSeed(pixels([(999, (240, 240, 240)), (1, (200, 30, 40))])), isNull);
+  });
+
+  test('a large picture is read at evenly spread pixels, a small one whole', () {
+    // 256 × 384, red over blue: every third pixel of every third row.
+    final big = pixels([(256 * 192, (200, 30, 40)), (256 * 192, (30, 40, 200))]);
+    final few = spread(ByteData.sublistView(big), 256, 384);
+    expect(few.length ~/ 4, 86 * 128);
+    expect([few.sublist(0, 4), few.sublist(few.length - 4)], [[200, 30, 40, 255], [30, 40, 200, 255]]);
+    final small = pixels([(6, (1, 2, 3))]);
+    expect(spread(ByteData.sublistView(small), 2, 3), small);
   });
 
   test('see-through pixels count for nothing', () {

@@ -202,6 +202,16 @@ void main() {
     expect(found, isEmpty, reason: 'History.of/loadSeries for a series\' readings, Summaries for unread counts');
   });
 
+  test("pictures' pixels are read from decoded pictures, not from ones drawn for it", () {
+    final drawn = RegExp(r'\.toImage(Sync)?\(');
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        for (final (i, line) in f.readAsLinesSync().indexed)
+          if (drawn.hasMatch(line)) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: "a drawn one can come back with an earlier picture's pixels: coverPixels in lib/ui/widgets.dart");
+  });
+
   test('where the user is and what screens ask of each other lives in Navigation, not in globals', () {
     final global = RegExp(r'^(final|var|late final) \w+ = (\w+Notifier|\w+State)\b');
     final found = [

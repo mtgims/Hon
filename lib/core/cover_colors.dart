@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-/// The colour a cover is drawn around: its most vivid colour that covers a fair share of it,
-/// or null when it has none worth taking (a grey or black-and-white cover), so the page keeps
-/// the theme's accent. [rgba] is a small picture's pixels, four bytes each.
+/// The colour a cover is drawn around: the most prominent shade of its most prominent colour, or
+/// null when it has none worth taking (a grey or black-and-white cover), so the page keeps the
+/// theme's accent. All shades of a colour count together, each by how much of the cover it is and
+/// how colourful: by the area alone, skin and brown hair would win most covers. [rgba] is a small
+/// picture's pixels, four bytes each.
 int? coverSeed(Uint8List rgba) {
-  // 4 bits a channel: close shades fall in one bucket, which keeps a cover's noise from
-  // splitting its main colour into many small ones.
+  // 4 bits a channel, so each shade's colour is worked out once.
   final count = Int32List(4096), r = Int32List(4096), g = Int32List(4096), b = Int32List(4096);
   var seen = 0;
   for (var i = 0; i + 3 < rgba.length; i += 4) {
@@ -20,25 +21,64 @@ int? coverSeed(Uint8List rgba) {
     seen++;
   }
   if (seen == 0) return null;
-  int? best;
-  var bestScore = 0.0;
+  // Around the colour wheel in steps of 5°.
+  final hues = Float64List(72);
+  final shades = <({int k, int hue, double weight})>[];
+  var colorful = 0.0;
   for (var k = 0; k < 4096; k++) {
     final n = count[k];
     if (n == 0) continue;
-    final cr = r[k] / n / 255, cg = g[k] / n / 255, cb = b[k] / n / 255;
-    final hi = math.max(cr, math.max(cg, cb)), lo = math.min(cr, math.min(cg, cb));
-    final l = (hi + lo) / 2;
-    final s = hi == lo ? 0.0 : (hi - lo) / (1 - (2 * l - 1).abs());
-    // Vivid and neither near black nor near white, weighed by how much of the cover it is.
-    if (s < .2 || l < .12 || l > .9) continue;
-    final score = math.sqrt(n / seen) * s * (1 - (l - .5).abs() * 1.2);
-    if (score > bestScore) {
-      bestScore = score;
-      best = 0xFF000000 | (r[k] ~/ n) << 16 | (g[k] ~/ n) << 8 | b[k] ~/ n;
-    }
+    final (:light, :chroma, :hue) = _oklch(r[k] / n, g[k] / n, b[k] / n);
+    // Greys, and shades too dark to tell from black.
+    if (chroma < .04 || light < .15) continue;
+    final at = (hue ~/ 5) % 72, weight = n * chroma;
+    hues[at] += weight;
+    colorful += weight;
+    shades.add((k: k, hue: at, weight: weight));
   }
   // A speck of colour on a grey cover is no colour for the page.
-  return bestScore < .03 ? null : best;
+  if (colorful / seen < .0012) return null;
+  // A colour is what lies within 20° of it, the nearer the more.
+  double around(int at) => [for (var d = -4; d <= 4; d++) hues[(at + d) % 72] * (5 - d.abs())].fold(0.0, (a, b) => a + b);
+  var best = 0;
+  var most = 0.0;
+  for (var at = 0; at < 72; at++) {
+    if (around(at) case final a when a > most) (best, most) = (at, a);
+  }
+  final k = shades.where((s) => ((s.hue - best + 36) % 72 - 36).abs() <= 4).reduce((a, b) => b.weight > a.weight ? b : a).k;
+  final n = count[k];
+  return 0xFF000000 | (r[k] ~/ n) << 16 | (g[k] ~/ n) << 8 | b[k] ~/ n;
+}
+
+/// A colour (0–255 a channel) in OKLCH, where equal steps look equal: HSL calls near-blacks and
+/// creams vivid.
+({double light, double chroma, double hue}) _oklch(double red, double green, double blue) {
+  double linear(double v) => v <= 10.31475 ? v / 255 / 12.92 : math.pow((v / 255 + .055) / 1.055, 2.4).toDouble();
+  double root(double v) => math.pow(v, 1 / 3).toDouble();
+  final r = linear(red), g = linear(green), b = linear(blue);
+  final l = root(.4122214708 * r + .5363325363 * g + .0514459929 * b);
+  final m = root(.2119034982 * r + .6806995451 * g + .1073969566 * b);
+  final s = root(.0883024619 * r + .2817188376 * g + .6299787005 * b);
+  final x = 1.9779984951 * l - 2.4285922050 * m + .4505937099 * s, y = .0259040371 * l + .7827717662 * m - .8086757660 * s;
+  return (
+    light: .2104542553 * l + .7936177850 * m - .0040720468 * s,
+    chroma: math.sqrt(x * x + y * y),
+    hue: (math.atan2(y, x) * 180 / math.pi + 360) % 360,
+  );
+}
+
+/// Every nth pixel of every nth row of a [width]×[height] picture, about 128 along its longer side.
+Uint8List spread(ByteData rgba, int width, int height) {
+  final step = math.max(1, math.max(width, height) ~/ 128);
+  final from = rgba.buffer.asUint32List(rgba.offsetInBytes, width * height);
+  final to = Uint32List(((width + step - 1) ~/ step) * ((height + step - 1) ~/ step));
+  var n = 0;
+  for (var y = 0; y < height; y += step) {
+    for (var x = 0; x < width; x += step) {
+      to[n++] = from[y * width + x];
+    }
+  }
+  return to.buffer.asUint8List();
 }
 
 /// Each cover's colour, worked out once and kept by the cover's name, so a title's page has its
