@@ -121,6 +121,8 @@ class _ShellState extends State<Shell> {
     HardwareKeyboard.instance.addHandler(_key);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (app.persist && !app.settings.languageAsked && mounted) await askLanguage(context);
+      // Only a new install: `about.seen` is set at the end of every first start.
+      if (app.persist && app.settings.raw('about.seen') == null && !app.settings.adultAsked && mounted) await askAdult(context);
       if (app.persist && mounted) await checkLibraryFolder(context);
       if (mounted) await checkWhatsNew(context);
     });

@@ -190,6 +190,7 @@ Future<int> build(Directory dir, List<int>? seed, String? name) async {
       // So apps can offer a repo's extensions by language before installing any.
       if (m['languages'] case final List l when l.isNotEmpty) 'languages': l,
       // For listing the repo before anything is installed.
+      if (m['adult'] == true) 'adult': true,
       if (m['icon'] is String) 'icon': m['icon'],
       'url': f.absolute.uri.path.substring(root.path.length),
       'sha256': sha256.convert(bytes).toString(),

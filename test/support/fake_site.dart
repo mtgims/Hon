@@ -58,6 +58,9 @@ class FakeSite {
   /// The extension's version, in the repo and in its code.
   String version = '1.0.0';
 
+  /// Whether the extension says its site is for adults only.
+  bool adult = false;
+
   final _images = <String, Uint8List>{};
 
   FakeSite._(this._server) : base = Uri.parse('http://127.0.0.1:${_server.port}');
@@ -91,7 +94,7 @@ async function api(path, query) {
   return r.json();
 }
 var extension = {
-  manifest: { id: '$extensionId', name: '$extensionName', version: '$version', api: 1, languages: ['en'],
+  manifest: { id: '$extensionId', name: '$extensionName', version: '$version', api: 1, languages: ['en'],${adult ? ' adult: true,' : ''}
     fetchHosts: ['127.0.0.1'] },
   async search(query, cursor) {
     var j = await api('search', { q: query.text, page: String(cursor || 1) });
@@ -128,6 +131,7 @@ var extension = {
                 'id': extensionId,
                 'name': extensionName,
                 'version': version,
+                if (adult) 'adult': true,
                 'description': 'Made-up series for tests',
                 'url': 'fakesite.js',
                 'sha256': sha256.convert(utf8.encode(extensionCode)).toString(),

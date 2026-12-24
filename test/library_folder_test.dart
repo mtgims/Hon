@@ -37,6 +37,7 @@ void main() {
     app.persist = true;
     app.settings
       ..languageAsked = true
+      ..adultAsked = true
       ..set('ui.layout', 'touch')
       ..set('theme.animations', false)
       ..tabs = [];

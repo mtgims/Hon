@@ -42,6 +42,9 @@ class Copies {
     return {for (final l in own.isNotEmpty ? own : settings.browseLanguages) baseLanguage(l)};
   }
 
+  /// The sources a title is looked for on.
+  Iterable<Source> get searched => sources.values.where((s) => !settings.skipsSource(s.id));
+
   bool shown(Gallery g) => settings.verdict(g, 'browse').action != BlAction.hide;
 
   /// `versions.names`: the most searches by name one source gets for a title.

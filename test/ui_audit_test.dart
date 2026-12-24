@@ -688,6 +688,14 @@ Future<void> tour(Audit a) async {
   await a.check('First start › language');
   await t.tap(find.byType(FilledButton).last);
   await settle(t);
+  unawaited(askAdult(nav.keys['library']!.currentContext!));
+  await settle(t);
+  await t.tap(find.text(tr('Hide')).last);
+  await settle(t);
+  await a.check('First start › adult content');
+  await t.tap(find.byType(FilledButton).last);
+  await settle(t);
+  app.settings.set('bl.adult', null);
   if (app.folder.storage != null) {
     final at = nav.keys['library']!.currentContext!;
     unawaited(askLibraryFolder(at, first: true));

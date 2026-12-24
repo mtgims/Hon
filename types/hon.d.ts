@@ -122,6 +122,8 @@ declare namespace Hon {
     /** Where problem reports go (https). A GitHub or GitLab repo gets a filled-in new issue. */
     support?: string;
     languages?: string[];
+    /** Everything the site has is adult: Hon hides or blurs it for people who chose that (Hon 1.5). */
+    adult?: boolean;
     links?: Array<{ match: string; id: string }>;
     sorts?: Array<{ key: string; label: string }>;
     feeds?: Array<{ key: string; label: string; login?: boolean }>;

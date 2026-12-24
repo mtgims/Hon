@@ -31,7 +31,8 @@ void main() {
       ..set('ui.layout', 'touch')
       ..set('theme.animations', false)
       ..set('reader.background', 'white')
-      ..languageAsked = true;
+      ..languageAsked = true
+      ..adultAsked = true;
     calls = [];
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(files, (c) async {
       calls.add(c);

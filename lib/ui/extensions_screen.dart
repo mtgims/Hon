@@ -622,6 +622,11 @@ class _RepoPageState extends State<RepoPage> {
   String lang = '';
   String show = 'all';
 
+  /// Whether adult-only extensions are listed though the user hides adult content.
+  bool adult = false;
+
+  bool _hidden(RepoEntry e) => !adult && e.entry['adult'] == true && !app.extensions.installed.containsKey(e.id) && app.settings.hidesAdult;
+
   /// While installing several: how far it got, and whether to stop after the current one.
   ({int done, int of})? bulk;
   bool stop = false;
@@ -699,18 +704,26 @@ class _RepoPageState extends State<RepoPage> {
                         ? Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}', textAlign: TextAlign.center))
                         : const Spinner())
                 : ListenableBuilder(
-                    listenable: app.extensions,
+                    listenable: Listenable.merge([app.extensions, app.settings.part('bl.')]),
                     builder: (context, _) {
-                      final shown = r.extensions.where(_shown).toList(), left = _left(r);
+                      final match = r.extensions.where(_shown).toList(), left = _left(r);
+                      final shown = [for (final e in match) if (!_hidden(e)) e], hidden = match.length - shown.length;
                       // Rows one by one: a repo can list hundreds.
                       return _Readable(desk: desk, children: [
                         _RepoHeader(r, widget.url),
                         _filters(r),
                         _actions(r, shown, left),
                         if (left.isNotEmpty) LazySection(title: tr('No longer in this repo'), rows: left.length, row: (_, i) => _leftRow(left[i])),
-                        if (shown.isEmpty && left.isEmpty)
+                        if (match.isEmpty && left.isEmpty)
                           Section(children: [FieldRow(title: r.extensions.isEmpty ? tr('This repo is empty') : tr('None match'), control: SizedBox())]),
                         LazySection(rows: shown.length, row: (_, i) => _entry(r, shown[i])),
+                        if (hidden > 0)
+                          Center(
+                            child: TextButton(
+                              onPressed: () => setState(() => adult = true),
+                              child: Text(plural(hidden, '1 adult extension hidden · Show', '{n} adult extensions hidden · Show')),
+                            ),
+                          ),
                       ]);
                     },
                   ),

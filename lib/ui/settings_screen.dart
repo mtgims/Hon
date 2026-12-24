@@ -134,6 +134,43 @@ Future<void> askLanguage(BuildContext context) async {
   s.languageAsked = true;
 }
 
+/// A new install asks about adult content. Neither answer is picked beforehand.
+Future<void> askAdult(BuildContext context) async {
+  final s = app.settings;
+  String? picked;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    animationStyle: Motion.popup,
+    builder: (_) => PopScope(
+      canPop: false,
+      child: StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: Text(tr('Adult content')),
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final (value, label, help) in [
+              ('show', tr('Show'), ''),
+              ('hide', tr('Hide'), tr("Titles a site doesn't mark as adult still show")),
+            ])
+              ListTile(
+                title: Text(label),
+                subtitle: help.isEmpty ? null : Text(help),
+                trailing: value == picked ? Icon(Icons.check, color: Palette(c).s.primary) : const SizedBox(width: 24),
+                selected: value == picked,
+                onTap: () => set(() => picked = value),
+              ),
+          ]),
+          actions: [FilledButton(onPressed: picked == null ? null : () => Navigator.pop(c), child: Text(tr('Continue')))],
+        ),
+      ),
+    ),
+  );
+  if (picked == null) return;
+  s.set('bl.adult', picked);
+  s.adultAsked = true;
+}
+
 /// Value, control and reset button.
 class OptTile extends StatelessWidget {
   final Opt o;

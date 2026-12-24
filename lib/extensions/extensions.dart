@@ -254,6 +254,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
       : platformTransport = platform,
         repoClient = repoClient ?? ((net) => RepoClient(net: net));
 
+  /// Whether [id] says everything its site has is adult.
+  bool isAdult(String id) => installed[id]?.manifest['adult'] == true;
+
   Iterable<ExtensionSource> get running => sources.values.whereType<ExtensionSource>();
 
   /// Extra CAs (PEM) extensions trust, and a proxy that wins over Settings › Network. Tests and

@@ -237,6 +237,7 @@ class App {
       client = extensions.client;
       applyNet();
     };
+    settings.adultSource = extensions.isAdult;
     await extensions.load();
     net.authHeaders = extensions.headersFor;
     net.gate = extensions;

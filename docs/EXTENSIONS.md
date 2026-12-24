@@ -33,6 +33,9 @@ var extension = {
     // Where problem reports go. A GitHub or GitLab repo gets a filled-in new issue.
     support: 'https://github.com/you/your-extensions',
     languages: ['en', 'ja'],
+    // Everything on the site is adult; leave it out for a site with other things too. People who
+    // chose to hide adult content don't see it; on other sites Hon goes by each item's tags.
+    adult: true,
 
     // From the engine: settings, rateLimits, hosts, login. See its README.
 

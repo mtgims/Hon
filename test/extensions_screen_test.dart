@@ -254,6 +254,40 @@ void main() {
   await t.pump(const Duration(seconds: 6)); // the shell's first check, already done
   });
 
+  testWidgets('with adult content hidden, a repo leaves out adult-only extensions until asked', (t) async {
+    await start(t, const Size(1400, 900));
+    late String url;
+    await t.runAsync(() async {
+      final repo = await exampleRepo('1.0.0');
+      File('${repo.path}/index.json').writeAsStringSync(jsonEncode({
+        'name': 'Test repo',
+        'extensions': [
+          {'id': 'example.site', 'name': 'Example', 'version': '1.0.0', 'url': 'example.js', 'adult': true},
+          {'id': 'adults.site', 'name': 'Adults', 'version': '1.0.0', 'url': 'adults.js', 'adult': true},
+          {'id': 'plain.site', 'name': 'Plain', 'version': '1.0.0', 'url': 'plain.js'},
+        ],
+      }));
+      final r = await app.extensions.preview(repo.uri.toString());
+      app.extensions.addRepo(r);
+      url = r.url.toString();
+    });
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    Navigator.of(t.element(find.byType(Scaffold).first)).push(MaterialPageRoute<void>(builder: (_) => RepoPage(url)));
+    await waitFor(t, () => find.text('Plain').evaluate().isNotEmpty);
+    expect(find.text('Adults'), findsOneWidget, reason: 'nothing is hidden until the user asks');
+
+    app.settings.set('bl.adult', 'hide');
+    await t.pumpAndSettle();
+    expect(find.text('Adults'), findsNothing);
+    expect(find.text('Example'), findsWidgets, reason: 'an installed one stays');
+    expect(find.text('Install 1 more'), findsOneWidget, reason: 'installing all takes only those listed');
+    await t.tap(find.text('1 adult extension hidden · Show'));
+    await t.pumpAndSettle();
+    expect(find.text('Adults'), findsOneWidget);
+    await t.pump(const Duration(seconds: 6));
+  });
+
   testWidgets('an update that reaches further waits, names the new hosts, and is kept or taken', (t) async {
     await start(t, const Size(1400, 900));
     await t.runAsync(() async {

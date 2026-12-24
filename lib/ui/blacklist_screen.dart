@@ -8,9 +8,11 @@ import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/catalogue.dart' show catalogueSource;
 import '../core/l10n.dart';
+import '../core/settings.dart' show options;
 import '../platform/save_file.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
+import 'settings_screen.dart' show OptTile;
 import 'tokens.dart';
 import 'widgets.dart';
 
@@ -357,33 +359,32 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
               OutlinedButton(onPressed: _quickAdd, child: Text(tr('Add'))),
               if (rules.length > 8) SearchBox(tr('Filter rules'), width: 220, onChanged: (v) => setState(() => filter = v)),
             ]),
-            body: rules.isEmpty
-                ? EmptyState(Icons.filter_alt_off_outlined,
-                    tr('No rules'))
-                : SingleChildScrollView(
-                    padding: withBarRoom(context, EdgeInsets.fromLTRB(isDesktop(context) ? 24 : 12, 20, isDesktop(context) ? 24 : 12, 90)),
-                    child: Align(
-                      alignment: columnAlign(context),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 980),
-                        child: Column(children: [
-                          for (final n in names)
-                            Section(
-                              title: '$n (${rules.where((r) => r.list == n).length})',
-                              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                                Text(off.contains(n) ? tr('List off') : tr('List on'), style: TextStyle(color: Palette(context).muted)),
-                                AppSwitch(label: tr('Use list {name}', {'name': n}), value: !off.contains(n), onChanged: (v) => s.disabledLists = v ? ({...off}..remove(n)) : {...off, n}),
-                                MenuButton(Icons.more_horiz, tr('List options'), () => [
-                                      MenuAct(tr('Rename list…'), () => _renameList(n), icon: Icons.edit_outlined),
-                                      MenuAct(tr('Delete list'), () => _remove([for (final r in rules) if (r.list == n) r]), icon: Icons.delete_outline, danger: true),
-                                    ]),
-                              ]),
-                              children: [for (final r in rules.where((r) => r.list == n && r.pattern.toLowerCase().contains(f))) _rule(context, r)],
-                            ),
-                        ]),
-                      ),
-                    ),
+            body: SingleChildScrollView(
+                padding: withBarRoom(context, EdgeInsets.fromLTRB(isDesktop(context) ? 24 : 12, 20, isDesktop(context) ? 24 : 12, 90)),
+                child: Align(
+                  alignment: columnAlign(context),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 980),
+                    child: Column(children: [
+                      Section(children: [for (final o in options) if (o.key.startsWith('bl.adult')) OptTile(o, key: ValueKey(o.key))]),
+                      if (rules.isEmpty) EmptyState(Icons.filter_alt_off_outlined, tr('No rules')),
+                      for (final n in names)
+                        Section(
+                          title: '$n (${rules.where((r) => r.list == n).length})',
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text(off.contains(n) ? tr('List off') : tr('List on'), style: TextStyle(color: Palette(context).muted)),
+                            AppSwitch(label: tr('Use list {name}', {'name': n}), value: !off.contains(n), onChanged: (v) => s.disabledLists = v ? ({...off}..remove(n)) : {...off, n}),
+                            MenuButton(Icons.more_horiz, tr('List options'), () => [
+                                  MenuAct(tr('Rename list…'), () => _renameList(n), icon: Icons.edit_outlined),
+                                  MenuAct(tr('Delete list'), () => _remove([for (final r in rules) if (r.list == n) r]), icon: Icons.delete_outline, danger: true),
+                                ]),
+                          ]),
+                          children: [for (final r in rules.where((r) => r.list == n && r.pattern.toLowerCase().contains(f))) _rule(context, r)],
+                        ),
+                    ]),
                   ),
+                ),
+              ),
           );
         },
       );

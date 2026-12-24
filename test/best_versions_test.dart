@@ -727,6 +727,33 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('with adult content hidden, an all-sources search and Compare sources never ask an adult-only source', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.set('versions.quality', false);
+    final a = app.sources['a'] = SeriesSource('a', 'Alpha', [series('a', 'Solo Leveling', numbers: upTo(80))]);
+    final x = app.sources['x'] = SeriesSource('x', 'Xeno', [series('x', 'Solo Leveling', numbers: upTo(90))]);
+    app.settings.adultSource = (id) => id == 'x';
+    Future<void> search(Key key) async {
+      await t.pumpWidget(MaterialApp(home: SearchScreen(key: key, initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
+      await t.pumpAndSettle();
+    }
+
+    await search(const Key('shown'));
+    expect(x.details, isNotEmpty);
+    expect(find.textContaining('left out'), findsNothing);
+
+    x.details.clear();
+    app.settings.set('bl.adult', 'hide');
+    await search(const Key('hidden'));
+    expect(find.text('Alpha'), findsWidgets);
+    expect(find.text('Xeno'), findsNothing);
+    expect(find.text('1 adult source left out'), findsOneWidget);
+    expect([for (final s in app.copies.searched) s.id], isNot(contains('x')));
+    expect(x.details, isEmpty);
+    expect(a.details, isNotEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('another language\'s copies get their own row: the first row\'s best is in the language searched', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     app.settings.set('versions.quality', false);

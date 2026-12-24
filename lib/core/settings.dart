@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'blacklist.dart';
 import 'catalogue.dart';
+import 'models.dart';
 import 'query.dart';
 import 'store.dart';
 import 'update_manifest.dart' show defaultUpdateUrl;
@@ -226,6 +227,9 @@ const options = <Opt>[
   Opt('versions.prefer', 'Search', 'Preferred sources', SType.text, ''),
   Opt('versions.avoid', 'Search', 'Sources to rank last', SType.text, ''),
   Opt('bl.enabled', 'Filter behavior', 'Use my filters', SType.toggle, true),
+  Opt('bl.adult', 'Filter behavior', 'Adult content', SType.choice, 'show', choices: {'show': 'Show', 'blur': 'Blur', 'hide': 'Hide'}),
+  Opt('bl.adultTags', 'Filter behavior', 'Tags that count as adult', SType.text,
+      'adult, adulto, hentai, smut, erotic, erotica, pornographic, 18+, +18'),
   Opt('bl.browse', 'Filter behavior', 'Apply while browsing', SType.toggle, true),
   Opt('bl.favorites', 'Filter behavior', 'Apply to favorites', SType.toggle, false),
   Opt('bl.library', 'Filter behavior', 'Apply to my library', SType.toggle, false),
@@ -478,13 +482,49 @@ class Settings extends ChangeNotifier with Store {
 
   Verdict verdict(dynamic g, String where) {
     if (where == 'none' || !b('bl.enabled') || !b('bl.$where')) return const Verdict();
-    final v = judge(g, rules, disabledLists);
-    if (v.action == null && v.rule == null && g.accountBlacklisted) {
+    var v = judge(g, rules, disabledLists);
+    if (v.action == null && v.rule != null) return v;
+    if (v.action == null && g.accountBlacklisted) {
       final a = s('bl.account');
-      if (a != 'ignore') return Verdict(BlAction.values.byName(a));
+      if (a != 'ignore') v = Verdict(BlAction.values.byName(a));
     }
-    return v;
+    final adult = s('bl.adult');
+    if (adult == 'show') return v;
+    final a = BlAction.values.byName(adult);
+    return (v.action == null || a.index < v.action!.index) && isAdult(g) ? Verdict(a) : v;
   }
+
+  /// Whether a source says all it has is adult; the app asks its extensions.
+  bool Function(String source) adultSource = (_) => false;
+
+  Set<String> _adultTags = const {};
+  String? _adultTagsText;
+
+  static String _tagWords(String t) => t.trim().toLowerCase().replaceAll('_', ' ');
+
+  /// By its source, or by a tag of `bl.adultTags`.
+  bool isAdult(Gallery g) {
+    final text = s('bl.adultTags');
+    if (text != _adultTagsText) {
+      _adultTagsText = text;
+      _adultTags = {for (final t in text.split(',')) if (t.trim().isNotEmpty) _tagWords(t)};
+    }
+    if (adultSource(g.source)) return true;
+    if (_adultTags.isEmpty) return false;
+    return g.category.isNotEmpty && _adultTags.contains(_tagWords(g.category)) ||
+        g.tags.any((t) => _adultTags.contains(_tagWords(t.name)) || _adultTags.contains(_tagWords(t.key)));
+  }
+
+  /// Whether adult content is hidden while browsing.
+  bool get hidesAdult => b('bl.enabled') && b('bl.browse') && s('bl.adult') == 'hide';
+
+  /// Whether searches of many sources leave [source] out: all it has is hidden as adult, and no
+  /// rule of the user's could let some of it through.
+  bool skipsSource(String source) =>
+      hidesAdult &&
+      adultSource(source) &&
+      !rules.any((r) =>
+          r.enabled && r.action == BlAction.allow && !disabledLists.contains(r.list) && (r.sources.isEmpty || r.sources.contains(source)));
 
   List<String> get nav {
     final saved = (_r('nav') as List?)?.cast<String>();
@@ -545,6 +585,10 @@ class Settings extends ChangeNotifier with Store {
   /// Whether Hon asked for a language (the first start since it has more than one).
   bool get languageAsked => _r('ui.languageAsked') == true;
   set languageAsked(bool v) => set('ui.languageAsked', v ? true : null);
+
+  /// Whether a new install asked about adult content.
+  bool get adultAsked => _r('bl.adultAsked') == true;
+  set adultAsked(bool v) => set('bl.adultAsked', v ? true : null);
 
   /// Whether the user chose where the library goes, where Hon asks.
   bool get folderAsked => _r('lib.folderAsked') == true;

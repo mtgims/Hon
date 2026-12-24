@@ -32,7 +32,7 @@
 
 Hon reads manga, comics and image galleries, and keeps your library as ordinary files on your own disk. It ships with no built-in sources: it reads the folders and CBZ archives you already have, and sites come as extensions you choose to install. It speaks English and Spanish. It is built on three rules:
 
-- **You decide what is filtered.** The app ships with no blacklist, no hidden filter and no remote list. You see everything, minus the rules you write yourself, and every rule can be edited or switched off.
+- **You decide what is filtered.** The app ships with no blacklist, no hidden filter and no remote list. A new install asks whether to show adult content; you see everything, minus what you chose to hide there and the rules you write yourself, and all of it can be edited or switched off.
 - **Everything can be customized.** Every setting is searchable, can be reset on its own, and is included when you export your configuration.
 - **Your data stays local.** Downloads are plain folders or CBZ archives with a readable `info.json`. There is no telemetry, no Hon account and no server.
 

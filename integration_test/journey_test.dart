@@ -46,8 +46,11 @@ void main() {
     await a.history.db.close();
   }
 
-  Future<void> firstStart(WidgetTester t) async {
+  Future<void> firstStart(WidgetTester t, {String adult = 'Show'}) async {
     await seen(t, find.text(tr('Language')));
+    await tapOn(t, find.text(tr('Continue')));
+    await seen(t, find.text(tr('Adult content')));
+    await tapOn(t, find.text(tr(adult)));
     await tapOn(t, find.text(tr('Continue')));
     if (!Platform.isAndroid) return;
     // The other folders open a screen of Android's, out of a test's reach.
@@ -149,6 +152,34 @@ void main() {
     await until(t, () => 'the rule deleted', () => a.settings.rules.isEmpty);
     await search(t, 'r');
     await seen(t, find.text('Paper Lanterns'));
+    await quit(t, a);
+  });
+
+  testWidgets('adult content hidden at the first start leaves adult-only extensions out of the repo until shown', (t) async {
+    site.adult = true;
+    final a = await launch(t);
+    await firstStart(t, adult: 'Hide');
+    expect(a.settings.s('bl.adult'), 'hide');
+    await section(t, tr('Extensions'));
+    await tapOn(t, find.text(tr('Add a repo…')));
+    await t.enterText(await seen(t, find.byType(TextField)), site.repoUrl);
+    await tapOn(t, find.text(tr('Continue')));
+    await tapOn(t, find.text(tr('Add')));
+    final hidden = await seen(t, find.text(plural(1, '1 adult extension hidden · Show', '{n} adult extensions hidden · Show')));
+    expect(find.text(tr('Install')), findsNothing);
+    await t.tap(hidden);
+    await tapOn(t, find.text(tr('Install')));
+    await seen(t, find.textContaining(' · ${tr('Installed', const {}, 'one')} · '));
+
+    await search(t, 'r');
+    await seen(t, find.text(tr('{n} hidden by your settings · Show', {'n': 3})));
+    expect(find.text('Iron Harbor').hitTestable(), findsNothing);
+
+    await section(t, tr('Filters'));
+    await seen(t, find.text(tr('Adult content')));
+    a.settings.set('bl.adult', 'show');
+    await search(t, 'r');
+    await seen(t, find.text('Iron Harbor'));
     await quit(t, a);
   });
 

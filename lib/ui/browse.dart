@@ -517,11 +517,13 @@ class AllSourcesResults extends StatefulWidget {
 class _AllSourcesResultsState extends State<AllSourcesResults> {
   late final List<Source> sources;
   late final SearchSession session;
+  late final int leftOut;
 
   @override
   void initState() {
     super.initState();
-    sources = sortedSources();
+    sources = [for (final s in sortedSources()) if (!app.settings.skipsSource(s.id)) s];
+    leftOut = app.sources.length - sources.length;
     session = SearchSession(sources, widget.query, settings: app.settings, library: app.library, copies: app.copies, away: app.persist, batch: app.persist ? const Duration(milliseconds: 100) : Duration.zero)..start();
   }
 
@@ -570,8 +572,16 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
             // Then only the sources that failed or are still searching say so.
             final listed = nothing() ? [for (final s in sources) if (session.unanswered(s.id)) s] : sources;
             return SliverList.builder(
-        itemCount: listed.length,
+        itemCount: listed.length + (leftOut > 0 ? 1 : 0),
         itemBuilder: (context, i) {
+          if (i == listed.length) {
+            return Center(
+              child: TextButton(
+                onPressed: () => openSettings('Filter behavior'),
+                child: Text(plural(leftOut, '1 adult source left out', '{n} adult sources left out')),
+              ),
+            );
+          }
           final s = listed[i];
           return Padding(
             key: ValueKey(s.id),

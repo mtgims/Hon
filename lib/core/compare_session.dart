@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../sources/source.dart';
 import 'change.dart';
 import 'copies.dart';
 import 'models.dart';
@@ -51,7 +52,8 @@ class CompareSession extends ChangeNotifier {
   bool get searching => _searching || _groups.busy;
 
   /// Sources not yet searched.
-  int get left => copies.sources.length - (own ? 1 : 0) - (_results?.length ?? 0);
+  int get left => _asked.length - (_results?.length ?? 0);
+  List<Source> _asked = const [];
 
   /// The title's copies, [current] among them; null while no other source has it.
   VersionGroup? group;
@@ -65,13 +67,14 @@ class CompareSession extends ChangeNotifier {
   final _done = Completer<void>();
 
   Future<void> start() async {
+    _asked = [for (final s in copies.searched) if (s.id != gallery.source) s];
     try {
       final d = own ? await _loader.fetch(gallery, fresh: true) : null;
       _stop.check();
       final names = _names = NameSearch.title(copies, _loader, d ?? gallery, changed: () => _found(_names!));
       _results = {};
       _changed();
-      names.askAll([for (final s in copies.sources.values) if (s.id != gallery.source) s]);
+      names.askAll(_asked);
       _found(names);
       await names.done;
       _searching = false;

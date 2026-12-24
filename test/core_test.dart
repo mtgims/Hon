@@ -44,6 +44,57 @@ void main() {
         expect(s.verdict(g(tags: t), 'browse').action, isNull);
       }
     });
+    test('adult content shows until the user hides or blurs it', () {
+      final s = Settings()..adultSource = (id) => id == 'adults';
+      BlAction? on(Gallery x, [String where = 'browse']) => s.verdict(x, where).action;
+      final tagged = g(tags: ['genre:Smut']), rated = g(tags: ['rating:pornographic']), site = g(source: 'adults'), plain = g(tags: ['genre:Romance', 'genre:Ecchi', 'genre:Mature']);
+      for (final x in [tagged, rated, site, plain]) {
+        expect(on(x), isNull);
+      }
+      s.set('bl.adult', 'hide');
+      expect([on(tagged), on(rated), on(site), on(plain)], [BlAction.hide, BlAction.hide, BlAction.hide, null]);
+      expect(on(tagged, 'library'), isNull, reason: 'the library is left alone until its own switch is on');
+      s.set('bl.adult', 'blur');
+      expect(on(tagged), BlAction.blur);
+      s.set('bl.enabled', false);
+      expect(on(tagged), isNull);
+    });
+    test('the tags that count as adult are the user\'s to change', () {
+      final s = Settings()..set('bl.adult', 'hide')..set('bl.adultTags', ' Ecchi, genre:gore ,');
+      BlAction? on(List<String> tags) => s.verdict(g(tags: tags), 'browse').action;
+      expect(on(['genre:ecchi']), BlAction.hide);
+      expect(on(['genre:Gore']), BlAction.hide);
+      expect(on(['tag:gore']), isNull);
+      expect(on(['genre:hentai']), isNull);
+      s.set('bl.adultTags', '');
+      expect(on(['genre:ecchi']), isNull);
+    });
+    test('an allow rule wins over hidden adult content, a stronger rule over blurred', () {
+      final s = Settings()..set('bl.adult', 'hide');
+      s.rules = [BlRule(pattern: 'kept', action: BlAction.allow)];
+      expect(s.verdict(g(tags: ['tag:hentai', 'tag:kept']), 'browse').action, isNull);
+      s.rules = [BlRule(pattern: 'hentai', action: BlAction.dim)];
+      expect(s.verdict(g(tags: ['tag:hentai']), 'browse').action, BlAction.hide);
+      s
+        ..set('bl.adult', 'blur')
+        ..rules = [BlRule(pattern: 'hentai')];
+      expect(s.verdict(g(tags: ['tag:hentai']), 'browse').action, BlAction.hide);
+    });
+    test('searches of many sources leave out an adult one only while all it has is hidden', () {
+      final s = Settings()..adultSource = (id) => id == 'adults';
+      expect(s.skipsSource('adults'), isFalse);
+      s.set('bl.adult', 'blur');
+      expect(s.skipsSource('adults'), isFalse);
+      s.set('bl.adult', 'hide');
+      expect([s.skipsSource('adults'), s.skipsSource('site')], [true, false]);
+      s.rules = [BlRule(pattern: 'kept', action: BlAction.allow, sources: {'site'})];
+      expect(s.skipsSource('adults'), isTrue);
+      s.rules = [BlRule(pattern: 'kept', action: BlAction.allow)];
+      expect(s.skipsSource('adults'), isFalse);
+      s.rules = [];
+      s.set('bl.browse', false);
+      expect(s.skipsSource('adults'), isFalse);
+    });
     test('account blacklist is ignored unless the user opts in', () {
       final s = Settings();
       final x = g()..accountBlacklisted = true;

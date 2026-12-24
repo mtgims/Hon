@@ -207,6 +207,18 @@ void main() {
     await t.pumpAndSettle();
     expect(app.settings.s('ui.language'), 'es-ES');
     expect(app.settings.languageAsked, isTrue);
+    expect(find.text('Contenido para adultos'), findsOneWidget);
+    FilledButton go() => t.widget(find.widgetWithText(FilledButton, 'Continuar'));
+    expect(go().onPressed, isNull, reason: 'neither answer is picked beforehand');
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.text('Contenido para adultos'), findsOneWidget);
+    expect(app.settings.adultAsked, isFalse);
+    await t.tap(find.text('Ocultar'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Continuar'));
+    await t.pumpAndSettle();
+    expect(app.settings.s('bl.adult'), 'hide');
     expect(find.text('Biblioteca'), findsWidgets);
     expect(find.text('Ajustes'), findsWidgets);
 
@@ -214,6 +226,21 @@ void main() {
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
     expect(find.text('Español (España)'), findsNothing);
+    expect(find.text('Contenido para adultos'), findsNothing);
+    app.persist = false;
+  });
+
+  testWidgets('an update never asks about adult content, and keeps showing it', (t) async {
+    await start(t);
+    app.persist = true;
+    app.settings
+      ..languageAsked = true
+      ..set('about.seen', '1.4.1')
+      ..set('about.whatsNew', false);
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    expect(find.text('Adult content'), findsNothing);
+    expect(app.settings.s('bl.adult'), 'show');
     app.persist = false;
   });
 
