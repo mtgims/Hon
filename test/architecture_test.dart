@@ -172,6 +172,15 @@ void main() {
     expect(found, isEmpty, reason: 'lib/core/library_writes.dart: writes there take turns with each other and with a change of the folder');
   });
 
+  test('SQLite files are opened only by Db and the library index', () {
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>())
+        if (f.path.endsWith('.dart') && f.readAsStringSync().contains('sqlite3.open')) f.path.replaceAll(r'\', '/'),
+    ];
+    expect(found.toSet(), {'lib/core/db.dart', 'lib/core/library_index.dart'},
+        reason: 'what the user made goes through Db, which keeps it when a write fails; the index can be made again');
+  });
+
   test('stores say what changed through the change layer, not counters of their own', () {
     final own = RegExp(r'\b(mixin|with) (Generation|PartVersions)\b');
     final found = [
