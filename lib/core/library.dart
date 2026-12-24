@@ -7,6 +7,7 @@ import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'library_writes.dart';
 import 'models.dart';
 import 'naming.dart';
 import 'change.dart';
@@ -18,13 +19,6 @@ bool isImage(String path) => imageExts.contains(p.extension(path).toLowerCase())
 
 const archiveExts = {'.cbz', '.zip'};
 bool isArchiveFile(String path) => archiveExts.contains(p.extension(path).toLowerCase());
-
-/// What writes titles into the library's folder, kept out while that folder changes.
-abstract interface class LibraryWriter {
-  /// Nothing is written until [release]. Done once nothing writes any more.
-  Future<void> hold();
-  void release();
-}
 
 /// Android's media scanner skips folders with a `.nomedia` file, and everything under them.
 Future<void> markNoMedia(String root, bool on) async {
@@ -121,7 +115,10 @@ class Library extends ChangeNotifier with Store {
   /// Other folders whose titles show too: the library's old ones, while titles are still being
   /// brought from them (lib/core/library_folder.dart).
   final List<String> Function() rest;
-  Library(this.root, {this.rest = _none});
+  Library(this.root, {this.rest = _none, LibraryWrites? writes}) : writes = writes ?? LibraryWrites();
+
+  /// How anything is written in [root].
+  final LibraryWrites writes;
   static List<String> _none() => const [];
 
   List<String> get _roots {
@@ -241,11 +238,12 @@ class Library extends ChangeNotifier with Store {
     }
 
     if (only == null) _read = true;
+    final read = only == null ? null : {for (final x in only) p.normalize(x)};
     final merged = Telemetry.time('scan.merge', () => [
           for (final i in found) keep(i),
           if (only != null)
             for (final i in items)
-              if (!only.any((x) => i.path == x || p.isWithin(x, i.path))) i,
+              if (!_under(read!, i.path)) i,
         ]..sort((a, b) => b.added.compareTo(a.added)), () => {'items': found.length});
     _scan = false;
     // Nothing new: what's worked out from the items stays.
@@ -265,6 +263,17 @@ class Library extends ChangeNotifier with Store {
       },
     };
     Telemetry.time('scan.notify', () => changed(moved), () => {'items': merged.length, 'parts': moved.length});
+  }
+
+  /// Whether [path] is one of [places] or in one. Its folders are looked up, not every place compared:
+  /// a big import reads hundreds of places in a library of thousands.
+  static bool _under(Set<String> places, String path) {
+    for (var x = p.normalize(path);;) {
+      if (places.contains(x)) return true;
+      final up = p.dirname(x);
+      if (up == x) return false;
+      x = up;
+    }
   }
 
   /// In reading order, read in place.
@@ -295,7 +304,6 @@ class Library extends ChangeNotifier with Store {
     return it.first;
   }
 
-  /// Unless it already has one. Returns whether it wrote it.
   /// Whether [folder] has a cover of its own.
   Future<bool> hasArt(String folder) async {
     try {
@@ -305,7 +313,9 @@ class Library extends ChangeNotifier with Store {
     }
   }
 
-  Future<bool> saveArt(String folder, List<int> bytes, String url) async {
+  /// Unless it already has one. Returns whether it wrote it. Within the write [w]; without one it's a write of its own.
+  Future<bool> saveArt(String folder, List<int> bytes, String url, {TitleWrite? w}) async {
+    if (w == null) return writes.title((w) => saveArt(folder, bytes, url, w: w));
     final ext = imageExt(bytes, url);
     if (ext.isEmpty || !await Directory(folder).exists() || await hasArt(folder)) return false;
     final tmp = File(p.join(folder, 'cover.part'));
@@ -314,10 +324,26 @@ class Library extends ChangeNotifier with Store {
     return true;
   }
 
-  Future<void> delete(LibraryItem it) async {
+  Future<void> delete(LibraryItem it) => writes.title((_) async {
+        // It may have moved, or its series got chapters, while this waited its turn.
+        final now = _at(it.path) ?? byKey[it.gallery.key];
+        if (now != null) await _delete(now);
+      }, series: it.gallery.seriesKey);
+
+  LibraryItem? _at(String path) {
+    for (final i in items) {
+      if (i.path == path) return i;
+      for (final c in i.chapters) {
+        if (c.path == path) return c;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _delete(LibraryItem it) async {
     final parent = items.where((s) => s.chapters.contains(it)).firstOrNull;
     // Deleting the last chapter deletes the series.
-    if (parent != null && parent.chapters.length == 1) return delete(parent);
+    if (parent != null && parent.chapters.length == 1) return _delete(parent);
     await _deleteFiles(it);
     // A new series item, not the old one changed: work cached per item must see the difference.
     if (parent != null) {

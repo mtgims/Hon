@@ -13,6 +13,7 @@ import 'blacklist.dart' show BlAction;
 import 'downloads.dart';
 import 'library.dart';
 import 'library_folder.dart';
+import 'library_writes.dart';
 import 'local_import.dart';
 import 'models.dart';
 import 'net.dart';
@@ -47,7 +48,8 @@ late App app;
 
 /// Where the system keeps an app's files: its own, its cache, and the documents folder the
 /// library goes in by default.
-typedef SystemFolders = ({String data, String cache, String documents});
+/// [inbox]: where a phone's file picker puts its copies.
+typedef SystemFolders = ({String data, String cache, String documents, String inbox});
 
 class App {
   final Settings settings;
@@ -92,8 +94,7 @@ class App {
   late final copies = Copies(sources, settings, series, net);
 
   /// The user's own files into the library.
-  late final localImport = LocalImport(library, shelf, settings, persist && cacheDir.isNotEmpty ? p.join(cacheDir, 'import') : null)
-    ..beforeWrite = () async => downloads.beforeWrite?.call();
+  late final LocalImport localImport;
 
   /// The app's cache folder; empty when nothing is written.
   String cacheDir = '';
@@ -217,7 +218,7 @@ class App {
 
     final sources = <String, Source>{};
     late App a;
-    final library = Library(() => a.root, rest: () => a.folder.rest);
+    final library = Library(() => a.root, rest: () => a.folder.rest, writes: LibraryWrites(persist ? File(p.join(cache, 'unfinished-writes')) : null));
     if (persist) unawaited(Library.dropOldCaches(cache));
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
     final db = persist ? await Db.open(p.join(data, 'hon.db'), honSchema) : Db.memory(honSchema);
@@ -255,7 +256,8 @@ class App {
     a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions)
       ..persist = persist
       ..cacheDir = cache;
-    a.folder = LibraryFolder(settings, library, () => [downloads, a.localImport], own: lib, storage: storage);
+    a.folder = LibraryFolder(settings, library, own: lib, storage: storage);
+    a.localImport = LocalImport(library, shelf, settings, dataDir == null && portable == null ? (await system()).inbox : p.join(cache, 'import'));
     settings.keepsFolder = storage != null;
     a.summaries = Summaries(db, shelf, history, settings, library);
     if (bringIn) {
@@ -272,7 +274,7 @@ class App {
         media = now;
         unawaited(markNoMedia(now.$1, now.$2));
       });
-      downloads.beforeWrite = () => markNoMedia(a.root, settings.b('dl.nomedia'));
+      library.writes.prepare = () => markNoMedia(a.root, settings.b('dl.nomedia'));
     }
     shelf.onNewChapters = (e, fresh) async {
       if (!shelf.autoDownloads(e)) return;
@@ -333,7 +335,8 @@ class App {
     if (Platform.isAndroid && settings.b('dl.nomedia') && await Directory(root).exists()) {
       await markNoMedia(root, true);
     }
-    await localImport.tidy();
+    await library.writes.tidy();
+    await localImport.emptyInbox();
     await library.scan();
     if (!settings.downloadsMoved) {
       settings.downloadsMoved = true;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -8,6 +9,7 @@ import 'l10n.dart';
 import 'library.dart';
 import 'models.dart';
 import 'naming.dart';
+import 'work.dart';
 
 /// Comic files Hon can't read, which the user may well pick.
 const unsupportedComics = {'.cbr', '.rar', '.cb7', '.7z', '.cbt', '.tar', '.pdf', '.epub', '.mobi', '.azw3', '.djvu'};
@@ -28,9 +30,14 @@ class LocalPart {
 
   /// Images picked one by one, in reading order: they make one title.
   final List<String> images;
-  const LocalPart(this.path, this.name, {required this.folder, required this.pages, required this.bytes, this.comic, this.hon, this.images = const []});
 
-  LocalPart named(String name) => LocalPart(path, name, folder: folder, pages: pages, bytes: bytes, comic: comic, hon: hon, images: images);
+  /// Already in the library's folder.
+  final bool inside;
+  const LocalPart(this.path, this.name,
+      {required this.folder, required this.pages, required this.bytes, this.comic, this.hon, this.images = const [], this.inside = false});
+
+  LocalPart named(String name) =>
+      LocalPart(path, name, folder: folder, pages: pages, bytes: bytes, comic: comic, hon: hon, images: images, inside: inside);
 }
 
 /// A title found in the user's files.
@@ -69,16 +76,54 @@ class LocalWork {
 
 typedef FoundWorks = ({List<LocalWork> works, List<({String name, String why})> refused});
 
-/// The titles in [picked] files and folders. Found on an isolate: it opens every archive.
-/// Loose files are named by the folder they're in, unless it's [nameless] (Hon's own, holding
-/// copies).
-Future<FoundWorks> findWorks(List<String> picked, {String? nameless}) => _away(picked, nameless);
+/// The titles in [picked] files and folders. Found on an isolate, which opens every archive and ends
+/// with [stop]. Loose files are named by the folder they're in, unless it's [nameless] (Hon's own,
+/// holding copies). [library]: its folder. [onFiles] hears how many files were read, a few times a
+/// second.
+Future<FoundWorks> findWorks(List<String> picked, {String? nameless, String? library, Stop? stop, void Function(int files)? onFiles}) async {
+  stop?.check();
+  final port = ReceivePort(), done = Completer<FoundWorks>();
+  void fail(Object e, [StackTrace? at]) => done.isCompleted ? null : done.completeError(e, at);
+  port.listen((m) {
+    switch (m) {
+      case final int n:
+        if (!done.isCompleted) onFiles?.call(n);
+      case final FoundWorks found:
+        if (!done.isCompleted) done.complete(found);
+      case [final Object e, final Object? at]:
+        fail(RemoteError('$e', '$at'));
+      default:
+        fail(StateError('The search for titles ended without an answer'));
+    }
+  });
+  void Function()? off;
+  try {
+    final search = await Isolate.spawn(_find, (picked: picked, nameless: nameless, library: library, language: language, to: port.sendPort),
+        onError: port.sendPort, onExit: port.sendPort, debugName: 'find titles');
+    off = stop?.onStop(() {
+      search.kill(priority: Isolate.immediate);
+      fail(Stopped(stop.reason!));
+    });
+    return await done.future;
+  } finally {
+    off?.call();
+    port.close();
+  }
+}
 
-// Top level, so the closure can't capture anything else.
-Future<FoundWorks> _away(List<String> picked, String? nameless) => Isolate.run(() => findWorksSync(picked, nameless: nameless));
+void _find(({List<String> picked, String? nameless, String? library, String language, SendPort to}) x) {
+  setLanguage(x.language);
+  final since = Stopwatch()..start();
+  final found = findWorksSync(x.picked, nameless: x.nameless, library: x.library, onFiles: (n) {
+    if (since.elapsedMilliseconds < 200) return;
+    since.reset();
+    x.to.send(n);
+  });
+  Isolate.exit(x.to, found);
+}
 
-FoundWorks findWorksSync(List<String> picked, {String? nameless}) {
-  final find = _Finder();
+FoundWorks findWorksSync(List<String> picked, {String? nameless, String? library, void Function(int files)? onFiles}) {
+  final find = _Finder(library == null ? null : p.canonicalize(library), onFiles);
   final files = <LocalPart>[], images = <String>[];
   for (final path in picked) {
     if (FileSystemEntity.isDirectorySync(path)) {
@@ -99,7 +144,7 @@ FoundWorks findWorksSync(List<String> picked, {String? nameless}) {
     images.sort((a, b) => naturalCompare(p.basename(a), p.basename(b)));
     final name = home(images.first);
     find.works.add(LocalWork.single(LocalPart(images.first, _segment(name.isEmpty ? p.basenameWithoutExtension(images.first) : name),
-        folder: true, pages: images.length, bytes: images.fold(0, (n, x) => n + _size(x)), images: images)));
+        folder: true, pages: images.length, bytes: images.fold(0, (n, x) => n + _size(x)), images: images, inside: find.inside(images.first))));
   }
   if (files.isNotEmpty) find.siblings(files, home(files.first.path));
   return (works: find.works, refused: find.refused);
@@ -124,6 +169,13 @@ class _Folder {
 }
 
 class _Finder {
+  _Finder(this.library, this.onFiles);
+  final String? library;
+  final void Function(int files)? onFiles;
+  int files = 0;
+
+  bool inside(String path) => library != null && p.isWithin(library!, p.canonicalize(path));
+
   final works = <LocalWork>[];
   final refused = <({String name, String why})>[];
 
@@ -148,6 +200,7 @@ class _Finder {
         final inside = read(e.path, depth + 1);
         if (!inside.empty) f.folders.add(inside);
       } else if (e is File) {
+        onFiles?.call(++files);
         if (isImage(name)) {
           isSeriesArt(name) ? f.art = e.path : f.images.add(e.path);
         } else if (isArchiveFile(name)) {
@@ -176,6 +229,7 @@ class _Finder {
       refuse(path, ext.isEmpty ? tr('Not a comic') : tr('{format} files aren\'t supported', {'format': ext.substring(1).toUpperCase()}));
       return null;
     }
+    onFiles?.call(files);
     try {
       final c = archiveContents(path);
       if (c.files == 0) {
@@ -190,7 +244,8 @@ class _Finder {
             pages: c.pages.length,
             bytes: _size(path),
             comic: c.comicInfo == null ? null : ComicInfo.parse(c.comicInfo!),
-            hon: c.info == null ? null : _own(c.info!));
+            hon: c.info == null ? null : _own(c.info!),
+            inside: inside(path));
       }
     } on Object {
       refuse(path, tr('This archive is damaged'));
@@ -229,7 +284,8 @@ class _Finder {
         pages: f.images.length,
         bytes: f.images.fold(0, (n, x) => n + _size(x)),
         comic: comic == null ? null : ComicInfo.parse(comic),
-        hon: info == null ? null : _own(info));
+        hon: info == null ? null : _own(info),
+        inside: inside(f.path));
   }
 
   void folder(_Folder f) {

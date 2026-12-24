@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../sources/source.dart';
 import 'library.dart';
+import 'library_writes.dart';
 import 'models.dart';
 import 'naming.dart';
 import 'net.dart';
@@ -41,45 +42,28 @@ void _pack(String src, String to) {
   enc.closeSync();
 }
 
+Future<void> _packAway(String src, String to) => Isolate.run(() => _pack(src, to));
+
 /// The whole store hears the queue change (added, removed, a status); pages done tell only
 /// their task's part (its gallery's key) and [progressPart].
-class Downloads extends ChangeNotifier with Store implements LibraryWriter {
+class Downloads extends ChangeNotifier with Store {
   final Net net;
   final Settings settings;
   final Library library;
   final Map<String, Source> sources;
   final JsonFile? file;
-  Downloads(this.net, this.settings, this.library, this.sources, [this.file]);
+  Downloads(this.net, this.settings, this.library, this.sources, [this.file]) {
+    library.writes.onOpen = _pump;
+  }
 
   final tasks = <DlTask>[];
   final _active = <String>{}; // keys with live workers
-  final _targets = <String, String>{}; // library path being filled -> key
 
   /// Unfinished CBZ downloads collect pages here (cache dir), so the library only ever shows
   /// finished archives. Null keeps them beside the archive.
   String? workRoot;
   Directory _work(String key) => Directory(p.join(workRoot!, sha1.convert(utf8.encode(key)).toString()));
   bool paused = false;
-
-  int _holds = 0;
-  final _runs = <Future<void>>{};
-
-  /// Nothing downloads until [release], whatever the user's own pause says. Done once nothing
-  /// writes to the library any more; what was running waits its turn again.
-  @override
-  Future<void> hold() async {
-    _holds++;
-    for (final t in tasks.where((t) => t.status == DlStatus.running)) {
-      t._run?.stop(StopReason.paused);
-    }
-    await Future.wait([..._runs]);
-  }
-
-  @override
-  void release() {
-    _holds--;
-    _pump();
-  }
 
   /// Waits between a page's tries.
   Duration Function(int attempt) retryWait = Retry.doubling;
@@ -237,7 +221,7 @@ class Downloads extends ChangeNotifier with Store implements LibraryWriter {
   }
 
   void _pump() {
-    while (!paused && _holds == 0 && _active.length < settings.i('dl.galleries')) {
+    while (!paused && library.writes.open && _active.length < settings.i('dl.galleries')) {
       // A paused task may still be finishing a page; never start it twice.
       final t = tasks
           .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key))
@@ -247,24 +231,21 @@ class Downloads extends ChangeNotifier with Store implements LibraryWriter {
       final key = t.gallery.key;
       _active.add(key);
       final stop = t._run = Stop();
-      late final Future<void> run;
-      run = _run(t, stop).whenComplete(() {
-        _runs.remove(run);
+      // While the library's folder changes, it waits its turn again like a paused one.
+      unawaited(library.writes.title((w) => _run(t, stop, w), giveWay: () => stop.stop(StopReason.paused)).whenComplete(() {
         _active.remove(key);
         _forget(key);
         _changed();
         _pump();
-      });
-      _runs.add(run);
+      }));
     }
   }
 
-  Future<void> _run(DlTask t, Stop stop) async {
+  Future<void> _run(DlTask t, Stop stop, TitleWrite w) async {
     // The site can make any call wait (rate limits, retries) while the user pauses, removes or
     // cancels; then nothing may touch the disk, since they may have deleted the folder. Every
     // wait here goes through [step], which ends the task once it isn't wanted any more.
     final step = stop.step;
-    String? claimed;
     try {
       final src = sources[t.gallery.source] ?? (throw SourceException(tr('Unknown source')));
       if (t.gallery.isSeries) return await _expand(src, t, stop);
@@ -285,21 +266,18 @@ class Downloads extends ChangeNotifier with Store implements LibraryWriter {
         final seg = expandChapter(settings.s('dl.chapter'), g, series.chapters.indexWhere((c) => c.id == g.chapter).clamp(0, 1 << 20));
         // Same number and title (another group's release): add the id too.
         final plain = Directory(p.join(home.path, seg));
-        dir = await step(_held(plain, g.key)) ? Directory(p.join(home.path, safeSegment('$seg [${g.chapter}]'))) : plain;
+        dir = await step(_held(plain, g.key, w)) ? Directory(p.join(home.path, safeSegment('$seg [${g.chapter}]'))) : plain;
       } else {
         dir = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), g)]));
       }
       // A template without {id} can map two galleries to one folder.
       final marker = File(p.join(dir.path, '.incomplete'));
-      if (await step(_held(dir, g.key))) throw _taken();
-      if (_targets[dir.path] case final other? when other != g.key) throw _taken();
-      _targets[dir.path] = g.key;
-      claimed = dir.path;
+      if (await step(_held(dir, g.key, w)) || !w.claim(dir.path)) throw _taken();
       final cbz = settings.s('dl.format') == 'cbz';
       // CBZs fill a folder in the cache; one an older version started in the library finishes there.
       final work = cbz && workRoot != null && settings.b('dl.inCache') && !await step(_startedIn(dir, g.key)) ? _work(g.key) : dir;
       final info = File(p.join(work.path, 'info.json'));
-      if (beforeWrite case final before?) await step(before());
+      await step(w.prepare());
       await step(work.create(recursive: true));
       if (work == dir) await step(marker.writeAsString(g.key));
 
@@ -331,10 +309,10 @@ class Downloads extends ChangeNotifier with Store implements LibraryWriter {
       if (series != null) {
         await step(dir.parent.create(recursive: true));
         await step(File(p.join(dir.parent.path, 'info.json')).writeAsString(series.encode()));
-        await step(_seriesArt(series, dir.parent.path, stop));
+        await step(_seriesArt(series, dir.parent.path, stop, w));
       }
       if (work == dir) await step(marker.delete());
-      if (cbz) await _toCbz(work, dir.path, stop);
+      if (cbz) await _toCbz(work, dir.path, stop, w);
       // Scan before marking it done: add() and the UI expect done tasks to be in the library.
       await library.scan(only: series != null ? [dir.parent.path] : [dir.path, '${dir.path}.cbz']);
       t.status = DlStatus.done;
@@ -347,8 +325,6 @@ class Downloads extends ChangeNotifier with Store implements LibraryWriter {
           ..status = DlStatus.failed
           ..error = '$e';
       }
-    } finally {
-      if (claimed != null) _targets.remove(claimed);
     }
   }
 
@@ -360,12 +336,12 @@ class Downloads extends ChangeNotifier with Store implements LibraryWriter {
   }
 
   /// Never fails the chapter.
-  Future<void> _seriesArt(Gallery series, String folder, Stop stop) async {
+  Future<void> _seriesArt(Gallery series, String folder, Stop stop, TitleWrite w) async {
     if (series.thumb.isEmpty || !settings.b('dl.seriesCover') || await stop.step(library.hasArt(folder))) return;
     try {
       final r = await stop.step(net.get(Uri.parse(series.thumb), source: series.source, later: true, stop: stop));
       if (r.status >= 400 || r.bytes.isEmpty) return;
-      await stop.step(library.saveArt(folder, r.bytes, series.thumb));
+      await stop.step(library.saveArt(folder, r.bytes, series.thumb, w: w));
     } on Stopped {
       rethrow;
     } on Exception {
@@ -374,8 +350,8 @@ class Downloads extends ChangeNotifier with Store implements LibraryWriter {
   }
 
   /// [dir] holds a gallery other than [key], or one still downloading.
-  Future<bool> _held(Directory dir, String key) async {
-    if (_targets[dir.path] case final other? when other != key) return true;
+  Future<bool> _held(Directory dir, String key, TitleWrite w) async {
+    if (library.writes.claimed(dir.path, w)) return true;
     final marker = File(p.join(dir.path, '.incomplete'));
     return await File(p.join(dir.path, 'info.json')).exists() ||
         await File('${dir.path}.cbz').exists() ||
@@ -392,9 +368,6 @@ class Downloads extends ChangeNotifier with Store implements LibraryWriter {
 
   /// Only what the series' chapter filter shows.
   Future<List<Chapter>> Function(Gallery series) chaptersToGet = (s) async => s.chapters;
-
-  /// Runs before the first write to the library (Android's `.nomedia`).
-  Future<void> Function()? beforeWrite;
 
   /// Replaces a queued series with its chapters not saved or queued yet.
   Future<void> _expand(Source src, DlTask t, Stop stop) async {
@@ -426,20 +399,11 @@ class Downloads extends ChangeNotifier with Store implements LibraryWriter {
         await tmp.rename(p.join(dir.path, '$name.$ext'));
       }, stop: stop);
 
-  Future<void> _toCbz(Directory dir, String to, Stop stop) async {
-    final cbz = '$to.cbz', part = '$cbz.part', src = dir.path;
-    await stop.step(Directory(p.dirname(cbz)).create(recursive: true));
-    try {
-      await stop.step(Isolate.run(() => _pack(src, part)));
-    } on Stopped {
-      try {
-        await File(part).delete();
-      } on FileSystemException {
-        // Never made, or already gone.
-      }
-      rethrow;
-    }
-    await File(part).rename(cbz);
+  Future<void> _toCbz(Directory dir, String to, Stop stop, TitleWrite w) async {
+    stop.check();
+    final src = dir.path, part = await stop.step(w.archive('$to.cbz'));
+    await stop.step(_packAway(src, part));
+    await w.finish();
     await dir.delete(recursive: true);
   }
 

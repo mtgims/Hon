@@ -19,15 +19,16 @@ const _files = MethodChannel('hon/files');
 Future<Picked?> Function(bool folder)? testPick;
 
 /// Asks the user for comics: files, or a whole [folder]. Null when they back out. Desktops give
-/// paths to read in place. Phones only give a document to read once, so the native side
-/// (PickFiles.kt, AppDelegate.swift) copies what Hon can use into [inbox], one file at a time;
-/// [onBytes] hears how much, first with 0 once the picker closed. file_selector's own Android
-/// picker reads each file whole into memory, and its folders are paths Hon may not open.
+/// paths to read in place, and so does Android for what's on the device once Hon may use all files.
+/// Otherwise phones only give a document to read once, so the native side (PickFiles.kt,
+/// AppDelegate.swift) copies what Hon can use into [inbox], one file at a time; [onBytes] hears how
+/// much, first with 0 once the picker closed. file_selector's own Android picker reads each file
+/// whole into memory, and its folders are paths Hon may not open.
 Future<Picked?> pickWorks({required bool folder, required Directory Function() inbox, required Stop stop, void Function(int bytes)? onBytes}) async {
   if (testPick case final pick?) return pick(folder);
   if (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS) {
     final paths = folder ? [?await getDirectoryPath()] : [for (final f in await openFiles()) f.path];
-    return paths.isEmpty ? null : (paths: paths, temporary: false, skipped: const <String>[]);
+    return paths.isEmpty ? null : (paths: paths, skipped: const <String>[]);
   }
   final to = inbox();
   if (await to.exists()) await to.delete(recursive: true);
@@ -59,7 +60,7 @@ Future<Picked?> pickWorks({required bool folder, required Directory Function() i
     final got = await done.future;
     if (got == null) return null;
     List<String> list(String k) => [for (final x in got[k] as List? ?? const []) '$x'];
-    return (paths: list('paths'), temporary: true, skipped: list('skipped'));
+    return (paths: list('paths'), skipped: list('skipped'));
   } catch (_) {
     unawaited(_files.invokeMethod<void>('stopPick').then((_) {}, onError: (Object _) {}));
     rethrow;

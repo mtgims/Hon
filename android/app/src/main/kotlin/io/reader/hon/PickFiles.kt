@@ -13,10 +13,11 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The user's own comics (lib/platform/pick_files.dart): Android's document picker gives
- * documents, not paths, so what Hon can use is copied into its cache, a piece at a time.
+ * The user's own comics (lib/platform/pick_files.dart). Android's document picker gives documents,
+ * not paths: what's on the device is read where it is once Hon may use all files, and of the rest
+ * what Hon can use is copied into its cache, a piece at a time.
  */
-class PickFiles(private val activity: Activity) {
+class PickFiles(private val activity: Activity, private val storage: SharedStorage) {
     private var channel: MethodChannel? = null
     private var waiting: MethodChannel.Result? = null
     private var call: MethodCall? = null
@@ -90,7 +91,10 @@ class PickFiles(private val activity: Activity) {
 
         fun run(uris: List<Uri>): Map<String, List<String>> {
             for (uri in uris) {
-                if (folder) {
+                val here = storage.readable(uri, folder)
+                if (here != null) {
+                    paths += here.path
+                } else if (folder) {
                     val id = DocumentsContract.getTreeDocumentId(uri)
                     val name = nameOf(DocumentsContract.buildDocumentUriUsingTree(uri, id)) ?: "Import"
                     val home = free(to, name)

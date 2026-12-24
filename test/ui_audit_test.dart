@@ -762,7 +762,7 @@ Future<void> tour(Audit a) async {
     cbz('${own.path}/Domu.cbz');
     File('${own.path}/Old scan.cbr').writeAsStringSync('Rar!');
   });
-  testPick = (_) async => (paths: [own.path], temporary: false, skipped: const <String>[]);
+  testPick = (_) async => (paths: [own.path], skipped: const <String>[]);
   unawaited(importLocal(nav.keys['library']!.currentContext!, folder: true));
   await settle(t, 6);
   await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));

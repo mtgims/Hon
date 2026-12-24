@@ -1530,6 +1530,7 @@ const es419 = <String, Object>{
   'Import as separate titles': 'Importar como títulos separados',
   'Reading the files…': 'Leyendo los archivos…',
   'Reading the files… {size}': 'Leyendo los archivos… {size}',
+  'Looked through {n} files…': ['1 archivo revisado…', '{n} archivos revisados…'],
   '{done} of {total}': '{done} de {total}',
   "Couldn't be imported": 'No se pudieron importar',
   'Importing {done} of {total}': 'Importando {done} de {total}',

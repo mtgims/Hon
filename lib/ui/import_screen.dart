@@ -57,12 +57,12 @@ class _Picking {
   late final Future<Picked?> picked;
   late final Future<void> closed;
   final stop = Stop();
-  final bytes = ValueNotifier(0);
+  final bytes = ValueNotifier(0), files = ValueNotifier(0);
   bool cancelled = false;
 
   void drop() {
     stop.stop();
-    unawaited(picked.then((p) => p == null ? null : app.localImport.forget(p), onError: (Object _) {}));
+    unawaited(picked.then((_) {}, onError: (Object _) {}).then((_) => app.localImport.emptyInbox()));
   }
 }
 
@@ -93,7 +93,7 @@ class _ImportScreenState extends State<ImportScreen> {
     try {
       final picked = await p.picked;
       if (picked == null || !mounted) return;
-      final plan = await app.localImport.look(picked, stop: p.stop);
+      final plan = await app.localImport.look(picked, stop: p.stop, onFiles: (n) => p.files.value = n);
       if (mounted) setState(() => _plan = plan);
     } on Stopped {
       // The page closed.
@@ -137,7 +137,7 @@ class _ImportScreenState extends State<ImportScreen> {
   Future<void> _into(BuildContext anchor, PlannedWork w) => showActions(anchor, [
         MenuAct.header(tr('Add its chapters to')),
         MenuAct(tr('A new series'), () => _plan!.putInto(w, null), checked: w.into == null),
-        for (final LibraryItem s in _plan!.seriesFor(w)) MenuAct(s.gallery.title, () => _plan!.putInto(w, s), checked: identical(w.into, s)),
+        for (final LibraryItem s in _plan!.seriesFor(w)) MenuAct(s.gallery.title, () => _plan!.putInto(w, s), checked: w.into == s.gallery.key),
       ]);
 
   @override
@@ -152,7 +152,7 @@ class _ImportScreenState extends State<ImportScreen> {
           final joined = [for (final w in chosen) if (ImportPlan.joins(w)) w];
           return Pane(
             title: tr('Import'),
-            subtitle: chosen.isEmpty ? null : _size(chosen.fold(0, (n, w) => n + (w.inPlace ? 0 : w.work.bytes))),
+            subtitle: chosen.isEmpty ? null : _size(chosen.fold(0, (n, w) => n + w.bytes)),
             actions: [if (joined.length > 1) BarAction(Icons.library_books_outlined, tr('Make one series…'), () => _join(joined))],
             fab: plan.works.isEmpty ? null : PaneButton(Icons.download_done, plural(chosen.length, 'Import 1 title', 'Import {n} titles'), chosen.isEmpty ? null : _import),
             body: _list(context, plan),
@@ -202,11 +202,11 @@ class _ImportScreenState extends State<ImportScreen> {
     ]);
   }
 
-  String _about(PlannedWork w) {
+  String _about(ImportPlan plan, PlannedWork w) {
     final n = w.count - w.there;
     if (w.nothingNew) return tr('Already in the library');
     if (!w.work.series) return plural(w.work.parts.single.pages, '1 page', '{n} pages');
-    if (w.into case final s?) return plural(n, '1 new chapter for “{title}”', '{n} new chapters for “{title}”', {'title': s.gallery.title});
+    if (plan.seriesOf(w) case final s?) return plural(n, '1 new chapter for “{title}”', '{n} new chapters for “{title}”', {'title': s.gallery.title});
     return plural(n, '1 chapter', '{n} chapters');
   }
 
@@ -217,7 +217,7 @@ class _ImportScreenState extends State<ImportScreen> {
             contentPadding: const EdgeInsetsDirectional.only(start: 8),
             value: w.on,
             title: Text(w.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-            subtitle: Text(_about(w)),
+            subtitle: Text(_about(plan, w)),
             onChanged: w.nothingNew ? null : (_) => plan.toggle(w),
           ),
         ),
@@ -228,7 +228,7 @@ class _ImportScreenState extends State<ImportScreen> {
             onPressed: () => showActions(c, [
               MenuAct.header(w.title),
               MenuAct(tr('Rename…'), w.into != null || w.work.hon != null || w.work.parts.first.hon != null ? null : () => _rename(w), icon: Icons.edit_outlined),
-              if (plan.seriesFor(w).isNotEmpty) MenuAct(tr('Add to a series…'), () => _into(c, w), icon: Icons.playlist_add),
+              if (plan.joinsSeries(w)) MenuAct(tr('Add to a series…'), () => _into(c, w), icon: Icons.playlist_add),
               if (w.work.series && w.work.hon == null && w.count > 1) MenuAct(tr('Import as separate titles'), () => plan.split(w), icon: Icons.call_split),
             ]),
           ),
@@ -247,9 +247,13 @@ class _Gathering extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Spinner(),
           const SizedBox(height: 16),
-          ValueListenableBuilder(
-              valueListenable: picking.bytes,
-              builder: (_, n, _) => Text(n == 0 ? tr('Reading the files…') : tr('Reading the files… {size}', {'size': _size(n)}))),
+          ListenableBuilder(
+              listenable: Listenable.merge([picking.bytes, picking.files]),
+              builder: (_, _) => Text(switch ((picking.files.value, picking.bytes.value)) {
+                    (0, 0) => tr('Reading the files…'),
+                    (0, final n) => tr('Reading the files… {size}', {'size': _size(n)}),
+                    (final n, _) => plural(n, 'Looked through 1 file…', 'Looked through {n} files…'),
+                  })),
         ]),
       );
 }

@@ -163,6 +163,15 @@ void main() {
     expect(found, isEmpty, reason: 'Awake (packages/extension_engine/lib/src/awake.dart): the wall clock runs on while Android keeps the app frozen');
   });
 
+  test("the library's folder is written to only through LibraryWrites", () {
+    final place = RegExp(r'library\.root\(\)'), makes = RegExp(r'\.(create|rename|copy|delete|writeAs\w+|openWrite)(Sync)?\(');
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        if (f.readAsStringSync() case final text when place.hasMatch(text) && makes.hasMatch(text) && !text.contains('writes.title(')) f.path,
+    ];
+    expect(found, isEmpty, reason: 'lib/core/library_writes.dart: writes there take turns with each other and with a change of the folder');
+  });
+
   test('stores say what changed through the change layer, not counters of their own', () {
     final own = RegExp(r'\b(mixin|with) (Generation|PartVersions)\b');
     final found = [
