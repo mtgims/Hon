@@ -43,7 +43,7 @@ void _pack(String src, String to) {
 
 /// The whole store hears the queue change (added, removed, a status); pages done tell only
 /// their task's part (its gallery's key) and [progressPart].
-class Downloads extends ChangeNotifier with Store {
+class Downloads extends ChangeNotifier with Store implements LibraryWriter {
   final Net net;
   final Settings settings;
   final Library library;
@@ -60,6 +60,26 @@ class Downloads extends ChangeNotifier with Store {
   String? workRoot;
   Directory _work(String key) => Directory(p.join(workRoot!, sha1.convert(utf8.encode(key)).toString()));
   bool paused = false;
+
+  int _holds = 0;
+  final _runs = <Future<void>>{};
+
+  /// Nothing downloads until [release], whatever the user's own pause says. Done once nothing
+  /// writes to the library any more; what was running waits its turn again.
+  @override
+  Future<void> hold() async {
+    _holds++;
+    for (final t in tasks.where((t) => t.status == DlStatus.running)) {
+      t._run?.stop(StopReason.paused);
+    }
+    await Future.wait([..._runs]);
+  }
+
+  @override
+  void release() {
+    _holds--;
+    _pump();
+  }
 
   /// Waits between a page's tries.
   Duration Function(int attempt) retryWait = Retry.doubling;
@@ -217,7 +237,7 @@ class Downloads extends ChangeNotifier with Store {
   }
 
   void _pump() {
-    while (!paused && _active.length < settings.i('dl.galleries')) {
+    while (!paused && _holds == 0 && _active.length < settings.i('dl.galleries')) {
       // A paused task may still be finishing a page; never start it twice.
       final t = tasks
           .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key))
@@ -227,12 +247,15 @@ class Downloads extends ChangeNotifier with Store {
       final key = t.gallery.key;
       _active.add(key);
       final stop = t._run = Stop();
-      _run(t, stop).whenComplete(() {
+      late final Future<void> run;
+      run = _run(t, stop).whenComplete(() {
+        _runs.remove(run);
         _active.remove(key);
         _forget(key);
         _changed();
         _pump();
       });
+      _runs.add(run);
     }
   }
 

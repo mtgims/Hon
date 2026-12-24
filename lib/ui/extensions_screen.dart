@@ -179,9 +179,13 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
       }
     }
     final langs = by.keys.toList()..sort((a, b) => languageName(a).compareTo(languageName(b)));
+    final unlisted = [for (final i in list) if (i.unlisted) i.id];
     return [
       for (final r in ext.repos) MenuAct(tr('Install more from {name}', {'name': r.name}), () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))), icon: Icons.inventory_2_outlined),
       if (ext.repos.isNotEmpty) const MenuAct.divider(),
+      if (unlisted.isNotEmpty)
+        MenuAct(plural(unlisted.length, 'Uninstall 1 no longer in its repo…', 'Uninstall {n} no longer in their repo…'), () => uninstallMany(context, unlisted),
+            icon: Icons.playlist_remove, danger: true),
       MenuAct(tr('Uninstall all {n}…', {'n': list.length}), () => uninstallMany(context, [for (final i in list) i.id]), icon: Icons.delete_outline, danger: true),
       if (langs.length > 1) ...[
         MenuAct.header(tr('Uninstall all in')),
@@ -299,6 +303,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                     title: _name(i),
                     help: [
                       _summary(i),
+                      if (i.unlisted) _unlisted(i),
                       if (pending[i.id] case final u?) tr('Version {version} is out', {'version': u.entry.version}),
                       if (pending.containsKey(i.id) && ext.waitsForOk(i.id)) tr('Needs your OK'),
                     ].join(' · '),
@@ -349,10 +354,16 @@ void openExtensions() => app.settings.nav.contains('extensions') ? nav.go('exten
 
 String _name(Installed i) => '${i.manifest['name'] ?? i.id}';
 
+String _repoName(Installed i) => app.extensions.repos.where((r) => r.url == i.repo).firstOrNull?.name ?? '${i.repo}';
+
+String _unlisted(Installed i) => tr('No longer in {name}', {'name': _repoName(i)});
+
 String _from(Installed i) => i.dev != null
     ? tr('Development: {path}', {'path': i.dev})
+    : i.unlisted
+        ? _unlisted(i)
     : i.repo != null
-        ? 'From ${app.extensions.repos.where((r) => r.url == i.repo).firstOrNull?.name ?? i.repo}'
+        ? 'From ${_repoName(i)}'
         : i.theme != null
             ? tr('Added by you')
             : tr('Installed from a file');
@@ -500,7 +511,7 @@ class _RepoHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme, ext = app.extensions;
     final added = ext.repos.where((x) => x.url == r.url.toString()).firstOrNull;
-    final have = r.extensions.where((e) => ext.installed.containsKey(e.id)).length, n = r.extensions.length;
+    final have = r.extensions.where((e) => ext.installed.containsKey(e.id)).length + ext.leftBy(r).length, n = r.extensions.length;
     final trustColor = r.signed ? StatusColors.ok(context) : StatusColors.warn(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 28),
@@ -575,9 +586,11 @@ class RepoPage extends StatefulWidget {
 
 /// The languages a repo lists for an extension, else those of the installed copy.
 List<String> entryLanguages(RepoEntry e) {
-  final l = e.entry['languages'] is List ? e.entry['languages'] as List : app.extensions.installed[e.id]?.manifest['languages'];
-  return l is List ? [for (final x in l) '$x'.toLowerCase()] : const [];
+  return _languages(e.entry['languages'] is List ? e.entry : app.extensions.installed[e.id]?.manifest);
 }
+
+List<String> _languages(Map<String, Object?>? manifest) =>
+    [for (final x in (manifest?['languages'] is List ? manifest!['languages'] as List : const [])) '$x'.toLowerCase()];
 
 /// Asks once for all of them, naming them, then uninstalls each.
 Future<void> uninstallMany(BuildContext context, List<String> ids) async {
@@ -588,7 +601,7 @@ Future<void> uninstallMany(BuildContext context, List<String> ids) async {
   if (!await confirm(
       context,
       one ? tr('Uninstall {name}?', {'name': names.single}) : tr('Uninstall {n} extensions?', {'n': names.length}),
-      '${one ? '' : '${listed(names)}.\n\n'}${tr('Their sign-ins, passwords and saved data go too. Downloaded galleries stay.')}',
+      '${one ? '' : '${listed(names)}.\n\n'}${tr('Their sign-ins, passwords and saved data go too. Downloads stay.')}',
       ok: tr('Uninstall'),
       danger: true)) {
     return;
@@ -662,6 +675,13 @@ class _RepoPageState extends State<RepoPage> {
         };
   }
 
+  /// Installed from here, but no longer listed.
+  List<Installed> _left(Repo r) => [
+        if (show == 'all' || show == 'installed')
+          for (final i in app.extensions.leftBy(r))
+            if (_languages(i.manifest) case final langs when lang == '' || (lang == '-' ? langs.isEmpty : langs.contains(lang))) i,
+      ]..sort((a, b) => _name(a).toLowerCase().compareTo(_name(b).toLowerCase()));
+
   @override
   Widget build(BuildContext context) => SettingsLook(child: Builder(builder: _body));
 
@@ -681,13 +701,14 @@ class _RepoPageState extends State<RepoPage> {
                 : ListenableBuilder(
                     listenable: app.extensions,
                     builder: (context, _) {
-                      final shown = r.extensions.where(_shown).toList();
+                      final shown = r.extensions.where(_shown).toList(), left = _left(r);
                       // Rows one by one: a repo can list hundreds.
                       return _Readable(desk: desk, children: [
                         _RepoHeader(r, widget.url),
                         _filters(r),
-                        _actions(r, shown),
-                        if (shown.isEmpty)
+                        _actions(r, shown, left),
+                        if (left.isNotEmpty) LazySection(title: tr('No longer in this repo'), rows: left.length, row: (_, i) => _leftRow(left[i])),
+                        if (shown.isEmpty && left.isEmpty)
                           Section(children: [FieldRow(title: r.extensions.isEmpty ? tr('This repo is empty') : tr('None match'), control: SizedBox())]),
                         LazySection(rows: shown.length, row: (_, i) => _entry(r, shown[i])),
                       ]);
@@ -700,8 +721,7 @@ class _RepoPageState extends State<RepoPage> {
   Widget _filters(Repo r) {
     final count = <String, int>{};
     var none = 0;
-    for (final e in r.extensions) {
-      final l = entryLanguages(e);
+    for (final l in [for (final e in r.extensions) entryLanguages(e), for (final i in app.extensions.leftBy(r)) _languages(i.manifest)]) {
       if (l.isEmpty) none++;
       for (final x in l) {
         count[x] = (count[x] ?? 0) + 1;
@@ -742,14 +762,14 @@ class _RepoPageState extends State<RepoPage> {
   }
 
   /// Install, update or uninstall everything the filters show.
-  Widget _actions(Repo r, List<RepoEntry> shown) {
+  Widget _actions(Repo r, List<RepoEntry> shown, List<Installed> left) {
     final ext = app.extensions;
     final missing = [for (final e in shown) if (!ext.installed.containsKey(e.id)) e];
     final newer = [
       for (final e in shown)
         if (ext.installed[e.id] case final i? when compareVersions(e.version, i.version) > 0 && ext.sameSource(e.id, r)) e
     ];
-    final have = [for (final e in shown) if (ext.installed.containsKey(e.id)) e.id];
+    final have = [for (final e in shown) if (ext.installed.containsKey(e.id)) e.id, for (final i in left) i.id];
     final b = bulk;
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 4, 0, 14),
@@ -788,6 +808,16 @@ class _RepoPageState extends State<RepoPage> {
     final name = '${app.extensions.installed[e.id]?.manifest['name'] ?? e.name}';
     if (await confirmReplace(context, name) && mounted) await _install(r, e, replace: true);
   }
+
+  Widget _leftRow(Installed i) => FieldRow(
+        title: _name(i),
+        leading: ExtensionIcon(i.manifest, size: 40),
+        leadingWidth: 40,
+        help: _summary(i),
+        small: true,
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ExtensionPage(i.id))),
+        control: const Icon(Icons.chevron_right),
+      );
 
   Widget _entry(Repo r, RepoEntry e) {
     final have = app.extensions.installed[e.id];
@@ -891,7 +921,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
                   control: OutlinedButton(
                     style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                     onPressed: () async {
-                      if (!await confirm(context, tr('Uninstall {name}?', {'name': _name(i)}), tr('Its sign-in, passwords and saved data go too. Downloaded galleries stay.'),
+                      if (!await confirm(context, tr('Uninstall {name}?', {'name': _name(i)}), tr('Its sign-in, passwords and saved data go too. Downloads stay.'),
                           ok: tr('Uninstall'), danger: true)) {
                         return;
                       }

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
@@ -85,6 +86,40 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets('filters reach Updates once turned on there: hidden titles leave the list and the badge, blurred ones show on a tap', (t) async {
+    await start(t);
+    for (final (id, title) in [('1', 'Alpha'), ('2', 'Beta')]) {
+      app.shelf.add(series(id, title, 1));
+      app.shelf.refresh(series(id, title, 2));
+    }
+    app.settings.rules = [BlRule(field: BlField.title, pattern: 'Beta')];
+    await t.pumpWidget(const MaterialApp(home: NewChaptersScreen()));
+    await t.pumpAndSettle();
+    expect(find.text('Beta'), findsOneWidget, reason: 'off by default');
+    expect(app.shelf.unseen, 2);
+
+    app.settings.set('bl.updates', true);
+    await t.pumpAndSettle();
+    expect(find.text('Beta'), findsNothing);
+    expect(find.text('Alpha'), findsOneWidget);
+    expect(app.shelf.unseen, 1);
+
+    app.settings.rules = [for (final x in const ['Alpha', 'Beta']) BlRule(field: BlField.title, pattern: x)];
+    await t.pumpAndSettle();
+    expect(find.textContaining('Only titles your filters hide'), findsOneWidget);
+    expect(find.textContaining('No new chapters yet'), findsNothing);
+
+    app.settings.rules = [BlRule(field: BlField.title, pattern: 'Beta', action: BlAction.blur)];
+    await t.pumpAndSettle();
+    expect(find.text('Beta'), findsNothing);
+    expect(find.byType(ImageFiltered), findsOneWidget);
+    expect(app.shelf.unseen, 2);
+    await t.tap(find.text('Blurred by your filters'));
+    await t.pumpAndSettle();
+    expect(find.text('Beta'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets('a new chapter downloads from its row', (t) async {
     await start(t);

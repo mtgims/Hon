@@ -16,6 +16,7 @@ import '../platform/save_file.dart';
 import 'about_screen.dart';
 import 'kit/kit.dart';
 import 'extensions_screen.dart';
+import 'library_folder.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
 import 'shell.dart';
@@ -50,8 +51,8 @@ class _Cat {
 final _cats = <String, List<_Cat>>{
   trKey('Interface'): [
     _Cat(trKey('Appearance'), Icons.contrast, trKey('Theme, colors, fonts, sidebar')),
-    _Cat(trKey('Gallery grid'), Icons.grid_view, trKey('Covers, titles and badges')),
-    _Cat(trKey('Gallery page'), Icons.web_stories_outlined, trKey('Cover, buttons and tags of one gallery')),
+    _Cat(trKey('Cover grid'), Icons.grid_view, trKey('Covers, titles and badges')),
+    _Cat(trKey('Title page'), Icons.web_stories_outlined, trKey('Cover, buttons and tags of one title')),
     _Cat(trKey('Reader'), Icons.auto_stories_outlined, trKey('Modes, fit, taps and mouse')),
     _Cat(trKey('Navigation'), Icons.menu_open, trKey('Order and visibility of sections'), NavPage.new),
     _Cat(trKey('Browse'), Icons.travel_explore, trKey('Order of sources')),
@@ -139,8 +140,9 @@ class OptTile extends StatelessWidget {
   const OptTile(this.o, {super.key});
 
   @override
-  Widget build(BuildContext context) =>
-      Watch(on: [for (final k in [o.key, 'net.drawn', 'ui.layout', 'ui.style']) app.settings.part(k)], builder: (context, _) => _build(context));
+  Widget build(BuildContext context) => o.key == 'dl.dir' && app.folder.storage != null
+      ? const LibraryFolderRow()
+      : Watch(on: [for (final k in [o.key, 'net.drawn', 'ui.layout', 'ui.style']) app.settings.part(k)], builder: (context, _) => _build(context));
 
   Widget _build(BuildContext context) {
     final s = app.settings, desk = isDesktop(context);
@@ -501,7 +503,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => SettingsLook(child: KeyedSubtree(key: PageStorageKey(_visit), child: _build(context)));
+  Widget build(BuildContext context) => SettingsLook(child: KeyedSubtree(key: ValueKey(_visit), child: _build(context)));
 
   Widget _build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.settings, nav.settingsCategory]),
@@ -510,9 +512,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           final two = desk ? width > 720 : touchColumns(context, width, min: 800);
           final current = _all.where((c) => c.name == nav.settingsCategory.value).firstOrNull;
           final pad = EdgeInsets.all(desk ? 28 : 16);
-          // The list keeps its place while a page is open; pages start at the top.
+          // The list keeps its place while a page is open. Only it has a storage key: pages start at the top.
           Widget scroll(Widget w, {bool list = false}) => SingleChildScrollView(
-                key: list ? const PageStorageKey('settings-list') : ValueKey('${nav.settingsCategory.value}${filter.isEmpty}'),
+                key: list ? PageStorageKey('settings-list $_visit') : ValueKey('${nav.settingsCategory.value}${filter.isEmpty}'),
                 controller: list ? _list : null,
                 padding: withBarRoom(context, pad),
                 child: Align(alignment: columnAlign(context), child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820), child: w)),
@@ -1011,7 +1013,7 @@ Map<String, String> get readerActions => {
 Map<String, String> get appActions => {
   'app.search': tr('Search'), 'app.back': tr('Go back'), 'app.refresh': tr('Refresh'), 'app.sidebar': tr('Collapse or expand sidebar'),
   'app.fullscreen': tr('Full screen'), 'app.settings': tr('Open settings'), 'app.blacklist': tr('Open filters'),
-  'app.selectAll': tr('Select all galleries'), 'app.zoomIn': tr('Bigger covers'), 'app.zoomOut': tr('Smaller covers'),
+  'app.selectAll': tr('Select all titles'), 'app.zoomIn': tr('Bigger covers'), 'app.zoomOut': tr('Smaller covers'),
 };
 
 class KeysPage extends StatelessWidget {
@@ -1065,8 +1067,8 @@ class KeysPage extends StatelessWidget {
         _group(context, tr('Everywhere'), appActions),
         _group(context, tr('Reader'), readerActions),
         Section(title: tr('Mouse'), children: [
-          FieldRow(title: tr('Right-click'), wide: true, control: Text(tr('Menu for galleries, tags, rules and sidebar'))),
-          FieldRow(title: tr('Ctrl + click, Shift + click'), wide: true, control: Text(tr('Select several galleries'))),
+          FieldRow(title: tr('Right-click'), wide: true, control: Text(tr('Menu for titles, tags, rules and sidebar'))),
+          FieldRow(title: tr('Ctrl + click, Shift + click'), wide: true, control: Text(tr('Select several titles'))),
           FieldRow(title: tr('Ctrl + wheel'), wide: true, control: Text(tr('Cover size, or zoom in the reader'))),
           FieldRow(title: tr('Back button'), wide: true, control: Text(tr('Go back'))),
         ]),

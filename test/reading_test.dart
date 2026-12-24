@@ -39,7 +39,11 @@ class _Series {
   }
 
   final recorded = <(int, int)>[];
-  void record(Gallery g, int page, {bool quiet = false}) => recorded.add((numberOf(g), page));
+  final spots = <(int, double?)>[];
+  void record(Gallery g, int page, {double? within, bool quiet = false}) {
+    recorded.add((numberOf(g), page));
+    spots.add((page, within));
+  }
 
   Reading open(int i, {int start = 0, bool Function()? runOn}) =>
       Reading((gallery: chapter(i), pages: null), start: start, label: 'Chapter $i', find: find, record: record, runOn: runOn);
@@ -60,7 +64,7 @@ void main() {
 
   test('one gallery alone has its pages and no gaps', () {
     final g = Gallery(source: 'none', id: 'g', title: 'G', pages: 3);
-    final r = Reading((gallery: g, pages: null), record: (_, _, {quiet = false}) {});
+    final r = Reading((gallery: g, pages: null), record: (_, _, {within, quiet = false}) {});
     expect(describe(r..arrange(paged: false)), ':0 :1 :2');
     expect(r.edge(1).state, EdgeState.none);
   });
@@ -88,6 +92,15 @@ void main() {
     r.show(r.slotOf(second, 1));
     expect(s.recorded, [(1, 3), (1, 4), (2, 1)], reason: 'page 4 was skipped by a fast scroll, still read to its end');
     expect((r.chapter, r.page), (second, 1));
+  });
+
+  test("a spread with the chapter's last page on it is recorded as its end, and its number stays the first's", () async {
+    final s = _Series(1, pages: 5), r = s.open(1, start: 0);
+    r.arrange(paged: true, two: true, coverAlone: true);
+    r.show(r.slotOf(r.chapter, 1));
+    r.show(r.slotOf(r.chapter, 3));
+    expect(s.recorded, [(1, 1), (1, 4)]);
+    expect(r.page, 3);
   });
 
   test('a gap counts as the end of the chapter before it', () async {
@@ -154,7 +167,7 @@ void main() {
         find: (g, d) async => d < 0
             ? null
             : (label: 'B', load: () async => fail ? throw Exception('offline') : (gallery: Gallery(source: 'none', id: 'b', title: 'B', pages: 2), pages: null)),
-        record: (_, _, {quiet = false}) {});
+        record: (_, _, {within, quiet = false}) {});
     r.arrange(paged: false);
     await idle();
     r.show(r.slotOf(r.chapter, 1));
@@ -179,6 +192,27 @@ void main() {
     expect(r.slotShown(0, 200, 1000, l, 50), 0, reason: 'at the top: the gap above');
     expect(r.slotShown(260, 200, 1000, l, 50), 2, reason: 'the short page across the middle');
     expect(r.slotShown(1000, 200, 1000, l, 50), 6, reason: 'at the end: the last');
+  });
+
+  test('the place on a tall page is kept, saved when it moved, and comes back to the middle of the screen', () async {
+    final s = _Series(1, pages: 3), r = s.open(1, start: 1)..arrange(paged: false);
+    r.measured(r.chapter, 0, const Size(100, 200));
+    r.measured(r.chapter, 1, const Size(100, 1000));
+    await idle();
+    // Slots: gap 50, 200, 1000, then page 3. Page 2 runs from 250 to 1250.
+    expect(r.offsetToRead(200, l, 50), 250, reason: 'opened from its top');
+    expect(r.withinAt(650, 200, 2, l, 50), 0.5, reason: '750 is in the middle of the screen');
+    r.show(2, within: 0.5);
+    expect(s.spots, isEmpty, reason: 'not at every step of a scroll');
+    r
+      ..recordWithin()
+      ..recordWithin();
+    expect(s.spots, [(1, 0.5)]);
+    expect(r.offsetToRead(200, l, 50), 650);
+    // The same spot on a screen twice as wide.
+    expect(r.offsetToRead(200, (viewWidth: 200.0, maxWidth: 100.0, gap: 0.0, zoom: 1.0), 50), 1350);
+    r.turnTo(1);
+    expect(r.offsetToRead(200, l, 50), 250, reason: 'asked for the page, at its top');
   });
 
   test('pages ahead run on into the next chapter', () async {

@@ -258,6 +258,7 @@ class Extension {
   final void Function(String host, {required bool hadPass, Duration? passAge, required String agent})? onChallenge;
 
   /// Unusual answers this extension's requests met, by kind: `refused` (401, 403, 451),
+  /// `blocked` (Cloudflare's page for a network the site refuses),
   /// `limited` (429), `challenged` (a browser check), `unavailable` (5xx), `timeouts`,
   /// `unreachable`, and `elsewhere` (redirected off its hosts). Counted, never notified.
   final netTrouble = <String, int>{};

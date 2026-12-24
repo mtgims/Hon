@@ -22,6 +22,7 @@ import 'extensions_screen.dart';
 import 'library_screen.dart';
 import 'history_screen.dart';
 import 'catalogue_screen.dart';
+import 'library_folder.dart';
 import 'lists.dart';
 import 'new_chapters_screen.dart';
 import 'search_screen.dart';
@@ -120,6 +121,7 @@ class _ShellState extends State<Shell> {
     HardwareKeyboard.instance.addHandler(_key);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (app.persist && !app.settings.languageAsked && mounted) await askLanguage(context);
+      if (app.persist && mounted) await checkLibraryFolder(context);
       if (mounted) await checkWhatsNew(context);
     });
     app.updates.addListener(_tellUpdate);
@@ -157,16 +159,13 @@ class _ShellState extends State<Shell> {
 
   void _tell(Notice? Function() next, VoidCallback open) {
     if (!mounted) return;
-    final n = next();
-    if (n == null) return;
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(n.message),
-        duration: n.shown,
-        persist: false,
-        action: SnackBarAction(label: n.label, onPressed: n.run ?? open),
-      ));
+    final to = ScaffoldMessenger.maybeOf(context);
+    if (to == null) return;
+    var after = false;
+    for (var n = next(); n != null; n = next()) {
+      showToast(to, n.message, n.shown, action: (n.label, n.run ?? open), after: after);
+      after = true;
+    }
   }
 
   bool _key(KeyEvent e) {

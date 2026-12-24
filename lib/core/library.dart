@@ -16,6 +16,16 @@ import 'telemetry.dart';
 const imageExts = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'};
 bool isImage(String path) => imageExts.contains(p.extension(path).toLowerCase());
 
+const archiveExts = {'.cbz', '.zip'};
+bool isArchiveFile(String path) => archiveExts.contains(p.extension(path).toLowerCase());
+
+/// What writes titles into the library's folder, kept out while that folder changes.
+abstract interface class LibraryWriter {
+  /// Nothing is written until [release]. Done once nothing writes any more.
+  Future<void> hold();
+  void release();
+}
+
 /// Android's media scanner skips folders with a `.nomedia` file, and everything under them.
 Future<void> markNoMedia(String root, bool on) async {
   final f = File(p.join(root, '.nomedia'));
@@ -107,7 +117,17 @@ final class ZipPage extends LocalPage {
 /// shows up; there's no database. Its parts are series keys (see [partsOf]) and [scanningPart].
 class Library extends ChangeNotifier with Store {
   final String Function() root;
-  Library(this.root);
+
+  /// Other folders whose titles show too: the library's old ones, while titles are still being
+  /// brought from them (lib/core/library_folder.dart).
+  final List<String> Function() rest;
+  Library(this.root, {this.rest = _none});
+  static List<String> _none() => const [];
+
+  List<String> get _roots {
+    final all = [root(), ...rest()];
+    return [for (final x in all) if (!all.any((y) => p.isWithin(y, x))) x];
+  }
 
   List<LibraryItem> items = [];
   Map<String, LibraryItem> byKey = {};
@@ -165,6 +185,11 @@ class Library extends ChangeNotifier with Store {
     return _running ??= _passes();
   }
 
+  bool _read = false;
+
+  /// Completes once [items] is what the folder holds: after the first whole scan, and any running.
+  Future<void> known() => _read ? _running ?? Future.value() : scan();
+
   Future<void> _passes() async {
     try {
       while (_next == null || _next!.isNotEmpty) {
@@ -179,7 +204,7 @@ class Library extends ChangeNotifier with Store {
 
   Future<void> _scanOnce(Set<String>? parts) async {
     _scan = true;
-    final dir = root(), only = parts?.toList();
+    final roots = _roots, only = parts?.toList();
     final old = <String, LibraryItem>{
       for (final i in items) ...{
         for (final c in i.chapters) c.path: c,
@@ -189,7 +214,7 @@ class Library extends ChangeNotifier with Store {
     final known = {for (final MapEntry(:key, :value) in old.entries) if (value.stamp.isNotEmpty) key: value.stamp};
     List<LibraryItem> found;
     try {
-      found = await _scanAway(dir, known, only);
+      found = await _scanAway(roots, known, only);
     } catch (e) {
       // A scan that broke says nothing about the files: what was found last time stays.
       debugPrint('Library scan failed: $e');
@@ -215,6 +240,7 @@ class Library extends ChangeNotifier with Store {
       return LibraryItem(it.gallery, it.path, added, art: it.art, chapters: chapters, stamp: it.stamp);
     }
 
+    if (only == null) _read = true;
     final merged = Telemetry.time('scan.merge', () => [
           for (final i in found) keep(i),
           if (only != null)
@@ -360,7 +386,7 @@ List<LibraryItem> scanTree(String root, Map<String, String> known, {List<String>
     final depth = p.split(p.relative(path, from: root)).length;
     if (FileSystemEntity.isDirectorySync(path)) {
       scan.dir(Directory(path), out, depth);
-    } else if (FileSystemEntity.isFileSync(path) && const {'.cbz', '.zip'}.contains(p.extension(path).toLowerCase())) {
+    } else if (FileSystemEntity.isFileSync(path) && isArchiveFile(path)) {
       out.add(scan._archive(File(path)));
     }
   }
@@ -405,9 +431,8 @@ class _Scan {
       if (e is Directory && depth < 8) {
         dir(e, out, depth + 1);
       } else if (e is File) {
-        final ext = p.extension(e.path).toLowerCase();
         if (isImage(e.path)) images++;
-        if (ext == '.cbz' || ext == '.zip') out.add(_archive(e));
+        if (isArchiveFile(e.path)) out.add(_archive(e));
       }
     }
     if (images > 0 && depth > 0) out.add(_folder(d, images));
@@ -428,7 +453,7 @@ class _Scan {
       if (e is Directory) {
         // Chapters are one level down. Anything deeper is ignored, as are chapters still downloading.
         if (_chapter(e) case final c?) chapters.add(c);
-      } else if (e is File && const {'.cbz', '.zip'}.contains(p.extension(e.path).toLowerCase())) {
+      } else if (e is File && isArchiveFile(e.path)) {
         chapters.add(_archive(e));
       }
     }
@@ -521,30 +546,41 @@ void sortChapters(List<LibraryItem> chapters, Gallery series) {
 }
 
 // Top level, so the closures sent to the isolate can't capture the Library.
-Future<List<LibraryItem>> _scanAway(String root, Map<String, String> known, List<String>? only) =>
-    Isolate.run(() => scanTree(root, known, only: only));
+Future<List<LibraryItem>> _scanAway(List<String> roots, Map<String, String> known, List<String>? only) => Isolate.run(() => [
+      for (final r in roots) ...scanTree(r, known, only: only == null ? null : [for (final x in only) if (p.isWithin(r, x)) x]),
+    ]);
 
 Future<T> _inIsolate<T>(T Function(String) f, String arg) => Isolate.run(() => f(arg));
 
 typedef ArchiveSummary = ({String? info, ZipPage? first});
 
 ArchiveSummary archiveSummary(String src) {
-  final (pages, info) = _index(src, info: true);
-  return (info: info, first: pages.firstOrNull);
+  final (pages, texts, _) = _index(src, texts: const {'info.json'});
+  return (info: texts['info.json'], first: pages.firstOrNull);
 }
 
 /// Reading order, from the central directory.
 List<ZipPage> archivePages(String src) => _index(src).$1;
 
-(List<ZipPage>, String?) _index(String src, {bool info = false}) {
+/// Its pages, how many [files] it lists (none when it's no archive), and what its `info.json` and
+/// `ComicInfo.xml` (whatever its case) say.
+({List<ZipPage> pages, int files, String? info, String? comicInfo}) archiveContents(String src) {
+  final (pages, texts, files) = _index(src, texts: const {'info.json', 'comicinfo.xml'});
+  return (pages: pages, files: files, info: texts['info.json'], comicInfo: texts['comicinfo.xml']);
+}
+
+/// [texts]: files at the archive's top to read too, by their name in lower case.
+(List<ZipPage>, Map<String, String>, int) _index(String src, {Set<String> texts = const {}}) {
   final modified = File(src).lastModifiedSync().millisecondsSinceEpoch;
   final input = InputFileStream(src);
   final pages = <ZipPage>[];
-  ZipPage? json;
+  final found = <String, ZipPage>{};
+  var files = 0;
   try {
     for (final h in ZipDirectory().headers(input, files: false)) {
       final name = h.filename;
       if (name.endsWith('/')) continue;
+      files++;
       final at = ZipPage(src, name,
           header: h.localHeaderOffset,
           packed: h.compressedSize,
@@ -554,15 +590,15 @@ List<ZipPage> archivePages(String src) => _index(src).$1;
           modified: modified);
       if (isImage(name)) {
         pages.add(at);
-      } else if (info && name == 'info.json') {
-        json = at;
+      } else if (texts.contains(name.toLowerCase())) {
+        found[name.toLowerCase()] = at;
       }
     }
   } finally {
     input.closeSync();
   }
   pages.sort((a, b) => naturalCompare(a.name, b.name));
-  return (pages, json == null ? null : utf8.decode(readZipPage(json)));
+  return (pages, {for (final MapEntry(:key, :value) in found.entries) key: utf8.decode(readZipPage(value), allowMalformed: key != 'info.json')}, files);
 }
 
 /// Bigger pages are refused rather than inflated.

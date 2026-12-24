@@ -383,6 +383,38 @@ void main() {
       });
     }
 
+    test("a title of the user's own leaves the library with its last file; a site's can be downloaded again", () async {
+      final a = await fresh();
+      Directory make(String path, [Gallery? info]) {
+        final d = Directory('${a.library.root()}/$path')..createSync(recursive: true);
+        if (info != null) File('${d.path}/info.json').writeAsStringSync(jsonEncode(info.toJson()));
+        return d;
+      }
+
+      for (final x in ['Own', 'site']) {
+        File('${make(x, x == 'site' ? Gallery(source: 'fake', id: '9', title: 'Site', pages: 1) : null).path}/1.png').writeAsBytesSync(const [1]);
+      }
+      final series = Gallery(source: 'local', id: 's', title: 'Series', kind: 'series');
+      make('Series', series);
+      for (final n in ['1', '2']) {
+        File('${make('Series/$n', Gallery(source: 'local', id: 's', title: 'Series', pages: 1, chapter: n, kind: 'chapter')).path}/1.png').writeAsBytesSync(const [1]);
+      }
+      await a.library.scan();
+      LibraryItem of(String title) => a.library.items.singleWhere((i) => i.gallery.title == title);
+      for (final it in a.library.items) {
+        a.shelf.add(it.gallery);
+      }
+      expect(a.shelf.entries, hasLength(3));
+
+      await a.deleteFiles(of('Own'));
+      await a.deleteFiles(of('Site'));
+      final chapters = [...of('Series').chapters];
+      await a.deleteFiles(chapters.first);
+      expect({for (final e in a.shelf.entries.values) e.gallery.title}, {'Site', 'Series'});
+      await a.deleteFiles(chapters.last);
+      expect({for (final e in a.shelf.entries.values) e.gallery.title}, {'Site'});
+    });
+
     test('a CBZ download is one file that keeps its details when moved', () async {
       final a = await fresh();
       a.sources['fake'] = FakeSource(server.port);
@@ -909,7 +941,7 @@ void main() {
       nav.go('home');
       await t.pump();
       expect(find.text('Trending this week'), findsWidgets, reason: 'the catalogue needs no source');
-      for (final c in ['Privacy', 'Appearance', 'Gallery grid', 'Reader', 'Navigation', 'Feeds', 'Shortcuts', 'Extensions', 'Search', 'Filter behavior', 'Downloads', 'Network', 'Backup and reset', 'About']) {
+      for (final c in ['Privacy', 'Appearance', 'Cover grid', 'Reader', 'Navigation', 'Feeds', 'Shortcuts', 'Extensions', 'Search', 'Filter behavior', 'Downloads', 'Network', 'Backup and reset', 'About']) {
         openSettings(c);
         await t.pump();
         expect(t.takeException(), isNull, reason: c);

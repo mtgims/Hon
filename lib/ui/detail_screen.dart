@@ -131,8 +131,8 @@ class _DetailScreenState extends State<DetailScreen> {
     }
   }
 
-  Future<void> _read({int? page}) async {
-    await (g.isSeries ? continueSeries(context, g) : openReader(context, g, item: item, page: page));
+  Future<void> _read({Spot? at}) async {
+    await (g.isSeries ? continueSeries(context, g) : openReader(context, g, item: item, at: at));
     if (mounted) setState(() {});
   }
 
@@ -262,7 +262,7 @@ class _DetailScreenState extends State<DetailScreen> {
               icon: const Icon(Icons.open_in_browser),
               onPressed: () => launchUrl(src!.webUrl(g), mode: LaunchMode.externalApplication)),
       ],
-      Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: Icon(moreIcon(context)), onPressed: () => showGalleryMenu(c, g, item: it))),
+      Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: Icon(moreIcon(context)), onPressed: () => showGalleryMenu(c, g, ownPage: true, item: it))),
     ];
     final notice = loading
         ? const Padding(padding: EdgeInsets.only(bottom: 8), child: ProgressBar())
@@ -298,7 +298,7 @@ class _DetailScreenState extends State<DetailScreen> {
               ),
               const SizedBox(width: 12),
               Text('${progress + 1} / ${g.pages}', style: text.labelMedium?.copyWith(color: p.muted)),
-              TextButton(onPressed: () => _read(page: 0), child: Text(tr('Start over'))),
+              TextButton(onPressed: () => _read(at: chapterStart), child: Text(tr('Start over'))),
             ]),
           )
         : null;

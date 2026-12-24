@@ -335,7 +335,8 @@ listed title, its title page with chapters in reading order, its link read back,
 last page of its first chapter decoded on this device, tag suggestions, the first page of
 `updates` (dated, newest first), a search with each filter set, then the extension's own
 `tests`. Each step is timed. A browser check that wasn't
-passed counts as blocked, not failed. With `support` set, a failed checkup offers to report it
+passed counts as blocked, not failed, and so does a site that refuses the network Hon is on
+(Cloudflare's "you have been blocked", common with VPNs). With `support` set, a failed checkup offers to report it
 there with the results attached; no cookies or keys go into a report.
 
 So keep the plain listing (an empty `SearchQuery`) and the first chapter cheap and stable, and

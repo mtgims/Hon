@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/ui/best_versions.dart';
 import 'package:hon/ui/browse.dart' show AllSourcesResults;
@@ -13,12 +14,15 @@ import 'package:hon/core/copies.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/settings.dart';
+import 'package:hon/core/page_check.dart';
 import 'package:hon/core/versions.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/search_screen.dart';
+import 'package:hon/ui/widgets.dart' show timeAgo;
 import 'package:material_ui/material_ui.dart';
 
 import 'browse_test.dart' show HeldSource;
+import 'support/copies.dart';
 import 'favorites_test.dart' show start;
 import 'package:hon/core/work.dart';
 
@@ -37,8 +41,6 @@ Gallery series(String source, String title, {String alt = '', List<double> numbe
 List<double> upTo(int n, {Set<int> skip = const {}}) => [for (var i = 1; i <= n; i++) if (!skip.contains(i)) i.toDouble()];
 
 /// Search results without chapters; the series page has them.
-Finder _strip(String label) => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == label);
-
 /// Answers series pages once [gate] opens.
 class SlowSource extends SeriesSource {
   final gate = Completer<void>();
@@ -120,13 +122,13 @@ class SiteLike extends Source {
 /// Pages at `[base]/<page index>`; every page is the same picture.
 class PageSource extends SeriesSource {
   final String base;
-  PageSource(String id, this.base) : super(id, id, const []);
+  PageSource(String id, this.base) : super(id, id, []);
   final asked = <String>[];
   @override
   Future<Gallery> chapter(Gallery series, String chapterId) async => series.chapterOf(series.chapters.firstWhere((c) => c.id == chapterId))..pages = 20;
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async {
-    if (attempt == 0) asked.add('${g.chapter}#$index');
+    asked.add('${g.chapter}#$index');
     return Uri.parse('$base/$index');
   }
 }
@@ -251,12 +253,12 @@ void main() {
     (Gallery, VersionStats) v(String src, int n, {int missing = 0, DateTime? updated}) =>
         (Gallery(source: src, id: src, title: 'T', kind: 'series'), VersionStats(chapters: n, last: n.toDouble(), missing: missing, updated: updated));
     final copies = [v('a', 100), v('b', 120, missing: 3), v('c', 120), v('d', 150), v('e', 90, updated: DateTime.utc(2026, 12))];
-    String order(VersionRanking r) => rankVersions(copies, r).map((c) => c.$1.source).join();
+    String order(VersionRanking r) => r.rank(copies).map((c) => c.$1.source).join();
     expect(order(const VersionRanking()), 'dcbae');
     expect(order(const VersionRanking(avoid: {'d'})), 'cbaed');
     expect(order(const VersionRanking(prefer: {'b'})), 'dbcae', reason: 'preferred wins only among copies as complete');
     expect(order(const VersionRanking(by: 'fresh')), 'edcba');
-    expect(rankVersions(copies, const VersionRanking(prefer: {'delta'}), nameOf: (id) => id == 'd' ? 'Delta' : id).first.$1.source, 'd');
+    expect(VersionRanking(prefer: const {'delta'}, nameOf: (id) => id == 'd' ? 'Delta' : id).rank(copies).first.$1.source, 'd');
   });
 
 
@@ -264,10 +266,10 @@ void main() {
     (Gallery, VersionStats) v(String src, int n, int px, {bool broken = false, bool slow = false}) =>
         (Gallery(source: src, id: src, title: 'T', kind: 'series'), VersionStats(chapters: n, last: n.toDouble(), px: px, broken: broken, slow: slow));
     final copies = [v('a', 100, 800), v('b', 100, 1600), v('c', 100, 1500), v('d', 90, 2000), v('e', 200, 0, broken: true)];
-    String order(VersionRanking r) => rankVersions(copies, r).map((c) => c.$1.source).join();
+    String order(VersionRanking r) => r.rank(copies).map((c) => c.$1.source).join();
     expect(order(const VersionRanking()), 'bcade', reason: '1500 and 1600 are within 15%: search order breaks the tie');
     expect(order(const VersionRanking(by: 'quality')), 'dbcae');
-    expect(rankVersions([v('a', 10, 1000, slow: true), v('b', 10, 1000)], const VersionRanking()).first.$1.source, 'b');
+    expect(const VersionRanking().rank([v('a', 10, 1000, slow: true), v('b', 10, 1000)]).first.$1.source, 'b');
   });
 
   test('copies kept apart never group again', () {
@@ -278,11 +280,37 @@ void main() {
     expect(apartKey(a, b), apartKey(b, a));
   });
 
+  test('a stray chapter number counts for nothing: not as a chapter, the last one, gaps or the sample', () {
+    // As a site lists them: 640 chapters, one of them numbered 6235.
+    final wrong = series('a', 'T', numbers: [...upTo(639), 6235]), right = series('b', 'T', numbers: upTo(640));
+    final s = versionStats(wrong, const ChapterFilter());
+    expect((s.chapters, s.last, s.missing), (639, 639.0, 0));
+    expect(sampleChapter(wrong, const ChapterFilter())?.id, 'c639.0');
+    expect(const VersionRanking().rank([(wrong, s), (right, versionStats(right, const ChapterFilter()))]).first.$1.source, 'b');
+    expect(strayFrom([...upTo(147), 301]), 301);
+    expect(strayFrom([...upTo(640), 5000, 20000]), 5000);
+    expect(strayFrom([...upTo(20), 101]), null, reason: 'a new season');
+    expect(strayFrom([...upTo(7), for (var i = 244; i < 282; i++) i.toDouble()]), null, reason: 'most of what it has');
+    expect(strayFrom([...upTo(300), 340]), null, reason: 'a gap');
+  });
+
+  test('copies only their pages tell apart', () {
+    (Gallery, VersionStats) v(String src, int n, int px, {int missing = 0, bool broken = false}) =>
+        (Gallery(source: src, id: src, title: 'T', kind: 'series'), VersionStats(chapters: n, last: n.toDouble(), px: px, missing: missing, broken: broken));
+    String tied(VersionRanking r, List<(Gallery, VersionStats)> l) => r.tied(r.rank(l)).map((g) => g.source).join();
+    final copies = [v('a', 100, 800), v('b', 100, 1600), v('c', 100, 700, missing: 2), v('d', 90, 2000), v('e', 100, 0, broken: true)];
+    expect(tied(const VersionRanking(), copies), 'ba');
+    expect(tied(const VersionRanking(prefer: {'a'}), copies), '', reason: 'the preferred one is best whatever its pages');
+    expect(tied(const VersionRanking(by: 'quality'), copies), 'dbac', reason: 'pages come first');
+    expect(tied(const VersionRanking(), [copies.first]), '');
+  });
+
   test('the sample page: the latest chapter in your languages, a page from the middle', () {
     final g = series('a', 'T', numbers: [1, 2, 3]);
     g.chapters.add(const Chapter(id: 'es9', title: '', number: 9, language: 'es'));
     expect(sampleChapter(g, const ChapterFilter(languages: {'en'}))?.id, 'c3.0');
-    expect(samplePages(20), [10, 0]);
+    expect(samplePages(20), [10, 5, 15]);
+    expect(samplePages(2), [1, 0]);
     expect(samplePages(0), [1, 0]);
     expect(samplePages(1), [0]);
   });
@@ -292,6 +320,101 @@ void main() {
     Gallery g(String src, String title, {String alt = '', List<String> by = const [], String id = ''}) => Gallery(
         source: src, id: id.isEmpty ? title : id, title: title, titleAlt: alt, kind: 'series', tags: [for (final b in by) Tag.parse('author:$b')]);
     List<List<String>> groups(Map<String, List<Gallery>> r) => [for (final gr in groupVersions(r)) [for (final c in gr.copies) '${c.source}:${c.title}']];
+
+    test('a series one source lists twice, once under each name, is one title', () {
+      const by = ['Kwon Sun-gyu'];
+      Gallery n(Gallery g, int chapters) => g..chapters.addAll([for (final x in upTo(chapters)) Chapter(id: '$x', title: '', number: x)]);
+      Map<String, List<Gallery>> sites({int second = 313, List<String> its = by}) => {
+            'mo': [
+              n(g('mo', 'Latna Saga: Survival of a Sword King', by: by), 313),
+              n(g('mo', 'Survival Story of a Sword King in a Fantasy World', alt: 'Latna Saga: Survival of a Sword King', by: its), second),
+            ],
+            'wc': [g('wc', 'Latna Saga: Survival of a Sword King', by: by)],
+            'as': [g('as', 'Survival Story of a Sword King in a Fantasy World', by: by)],
+          };
+      expect(groups(sites()), [
+        ['mo:Latna Saga: Survival of a Sword King', 'mo:Survival Story of a Sword King in a Fantasy World', 'wc:Latna Saga: Survival of a Sword King',
+          'as:Survival Story of a Sword King in a Fantasy World'],
+      ]);
+      expect(groups(sites(second: 40)).length, 2, reason: 'a sequel or a side story: another number of chapters');
+      expect(groups(sites(its: ['Someone else'])).single, hasLength(2), reason: 'another author: the second is another title');
+    });
+
+    test('pen names on one site and real names on another are one title when the names and chapters are the same', () {
+      Map<String, List<Gallery>> sites({String alt = 'Igye Geomwang Saengjongi / 이계 검왕 생존기 / Survival Story of a Sword King', int last = 313}) => {
+            'at': [g('at', 'Latna Saga: Survival of a Sword King', alt: alt, by: ['Im Gyeongbae', 'Gwon Sungyu'])..chapters.addAll([for (final x in upTo(last)) Chapter(id: '$x', title: '', number: x)])],
+            'md': [g('md', 'Latna Saga: Survival of a Sword King', alt: alt, by: ['SoonQ', 'Khit'])..chapters.addAll([for (final x in upTo(313)) Chapter(id: '$x', title: '', number: x)])],
+          };
+      expect(groups(sites()).single, hasLength(2));
+      expect(groups(sites(alt: '')), isEmpty, reason: 'one name in common, as two works called Monster');
+      expect(groups(sites(last: 90)), isEmpty, reason: 'a remake by others');
+    });
+
+    test('the names a title listed twice gives both times still count', () {
+      const alt = '이계 검왕 생존기 / Igye Geomwang Saengjongi / Otherworldly Sword King';
+      Gallery n(Gallery g) => g..chapters.addAll([for (final x in upTo(313)) Chapter(id: '$x', title: '', number: x)]);
+      expect(
+          groups({
+            'mo': [
+              n(g('mo', 'Latna Saga', alt: '$alt / Sword King', by: ['SoonQ'])),
+              n(g('mo', 'Sword King', alt: '$alt / Latna Saga', by: ['SoonQ'])),
+            ],
+            'at': [n(g('at', 'Survival Record', alt: alt, by: ['Gwon Sungyu']))],
+          }).single,
+          hasLength(3));
+    });
+
+    test('a source listing another edition under the same name splits no title (Tower of God and its Book Version)', () {
+      expect(
+          groups({
+            'md': [
+              g('md', 'Sin-ui Tap', alt: 'Tower of God / 신의 탑', by: ['SIU']),
+              g('md', 'Tower of God (Book Version)', alt: 'Tower of God / 신의 탑', by: ['SIU']),
+            ],
+            'kt': [g('kt', 'Tower of God', alt: 'Torre de Dios / Kami no Tou', by: ['SIU'])],
+            'mo': [g('mo', 'Tower of God', alt: 'Turm Gottes', by: ['SIU'])],
+            'lc': [g('lc', 'Torre de Dios')],
+          }).map((l) => l.toSet()),
+          [
+            {'md:Sin-ui Tap', 'kt:Tower of God', 'mo:Tower of God', 'lc:Torre de Dios'},
+          ]);
+    });
+
+    test('a name two of a source\'s titles share still links the titles it heads elsewhere', () {
+      expect(
+          groups({
+            'md': [g('md', 'Fate: Zero', alt: 'Fate'), g('md', 'Fate: Apocrypha', alt: 'Fate')],
+            'a': [g('a', 'Fate')],
+            'b': [g('b', 'Fate')],
+          }),
+          [
+            ['a:Fate', 'b:Fate']
+          ]);
+    });
+
+    test('a name with its language in brackets is that name', () {
+      expect(
+          groups({
+            'a': [g('a', 'Kami no Tou', alt: '신의 탑 (Korean) / Gudstårn (Danish)')],
+            'b': [g('b', 'Tower of God', alt: '신의 탑')],
+          }).single,
+          hasLength(2));
+    });
+
+    test('short works by others that share their translated names, and an author\'s short sequel, stay apart', () {
+      Gallery n(Gallery g, int last) => g..chapters.addAll([for (final x in upTo(last)) Chapter(id: '$x', title: '', number: x)]);
+      Map<String, List<Gallery>> monsters(int last) => {
+            for (final (src, by) in [('a', 'Kim Hana'), ('b', 'Sato Ken')]) src: [n(g(src, 'Monster', alt: '몬스터 / モンスター', by: [by]), last)],
+          };
+      expect(groups(monsters(5)), isEmpty, reason: 'many short works end on chapter 5');
+      expect(groups(monsters(162)).single, hasLength(2), reason: 'a pen name on one of them');
+      Map<String, List<Gallery>> sequel({String first = ''}) => {
+            'a': [n(g('a', 'Rain', alt: first, by: ['Kim Hana']), 1), n(g('a', 'Rain: After', alt: 'Rain', by: ['Kim Hana']), 1)],
+            'b': [n(g('b', 'Rain', by: ['Kim Hana']), 1)],
+          };
+      expect(groups(sequel()).single, ['a:Rain', 'b:Rain']);
+      expect(groups(sequel(first: 'Rain: After')).single, hasLength(3), reason: 'each gives the other\'s name: one listed twice');
+    });
 
     test('a franchise name two arcs share links neither (Re:Zero)', () {
       expect(
@@ -386,9 +509,9 @@ void main() {
   test('copies in the user\'s languages rank first, the others stay', () {
     (Gallery, VersionStats) v(String src, int n, String lang) => (Gallery(source: src, id: src, title: 'T', kind: 'series'), VersionStats(chapters: n, language: lang));
     final copies = [v('en', 300, 'en'), v('es', 200, 'es-419'), v('unknown', 250, '')];
-    expect(rankVersions(copies, const VersionRanking(languages: {'es'})).map((c) => c.$1.source), ['es', 'unknown', 'en']);
-    expect(rankVersions(copies, const VersionRanking(languages: {'es'}), languagesOf: (_) => ['es']).map((c) => c.$1.source), ['unknown', 'es', 'en']);
-    expect(rankVersions(copies, const VersionRanking()).first.$1.source, 'en');
+    expect(const VersionRanking(languages: {'es'}).rank(copies).map((c) => c.$1.source), ['es', 'unknown', 'en']);
+    expect(VersionRanking(languages: const {'es'}, languagesOf: (_) => ['es']).rank(copies).map((c) => c.$1.source), ['unknown', 'es', 'en']);
+    expect(const VersionRanking().rank(copies).first.$1.source, 'en');
   });
 
   test('a title\'s copies make a row per language: yours first, then what was searched, then the most copies', () {
@@ -419,6 +542,35 @@ void main() {
     // A series page that comes in parts gets a longer list once the rest is in.
     g.chapters = [...g.chapters, const Chapter(id: '3', title: '', number: 3, language: 'ru')];
     expect(loader.languagesOf(g), {'es', 'en', 'ru'});
+  });
+
+  test('titles go by how close a name is to what was searched, then in the order they came', () {
+    VersionGroup t(String title, [String alt = '']) => VersionGroup([
+          Gallery(source: 'a', id: title, title: title, kind: 'series', titleAlt: alt),
+          Gallery(source: 'b', id: title, title: title, kind: 'series'),
+        ]);
+    List<String> order(String query, List<VersionGroup> groups) => [for (final gr in NameMatch(query).order(groups)) gr.copies.first.title];
+    final saga = [t('Vinland Saga'), t('New Saga'), t('Latna Saga: Survival of a Sword King'), t('Romsen Saga')];
+    expect(order('latna saga', saga), ['Latna Saga: Survival of a Sword King', 'Vinland Saga', 'New Saga', 'Romsen Saga']);
+    expect(order('latina saga', saga).first, 'Latna Saga: Survival of a Sword King', reason: 'a letter off');
+    expect(order('sword king', saga).first, 'Latna Saga: Survival of a Sword King');
+    expect(order('saga', saga), ['Vinland Saga', 'New Saga', 'Latna Saga: Survival of a Sword King', 'Romsen Saga'], reason: 'all have it');
+    expect(order('', saga).first, 'Vinland Saga');
+    final tower = [t('Tower of God: Urek Mazino', 'Tower of God'), t('The Tower'), t('Tower of God', 'Sin-ui Tap')];
+    expect(order('tower of god', tower), ['Tower of God', 'Tower of God: Urek Mazino', 'The Tower'], reason: 'its own title before another name');
+    final spider = [t('Spider-Man: So What'), t('Kumo Desu ga, Nani ka?', "So I'm a Spider, So What?")];
+    expect(order("so i'm a spider so what", spider).first, 'Kumo Desu ga, Nani ka?');
+    expect(order('ran', [t('Man'), t('Ran')]), ['Ran', 'Man']);
+    expect(order('naruto', [t('Boruto'), t('Naruto Gaiden')]), ['Naruto Gaiden', 'Boruto']);
+    expect(order('one piec', [t('One Piece Party'), t('One Piece')]).first, 'One Piece');
+
+    String? meant(String query, List<VersionGroup> groups) => NameMatch(query).meant(groups)?.copies.first.title;
+    expect(meant('latina saga', saga), 'Latna Saga: Survival of a Sword King');
+    expect(meant('sword king', saga), 'Latna Saga: Survival of a Sword King');
+    expect(meant('saga', saga), isNull, reason: 'four titles have it');
+    expect(meant('berserk', saga), isNull);
+    expect(meant('extras acad', [t("The Extra's Academy"), t("The Extra's Academy (Novel)")]), isNull, reason: 'a word cut short in the middle of a name');
+    expect(meant("the extra's acad", [t("The Extra's Academy (Novel)"), t("The Extra's Academy")]), "The Extra's Academy");
   });
 
   test('the same edition words in another order are the same edition', () {
@@ -512,13 +664,39 @@ void main() {
       dir.deleteSync(recursive: true);
     });
 
-    test('reads the shorter side of a page; a page that fails twice is broken', () async {
+    test('one upright page says how wide they are; a copy none of whose pages load is broken', () async {
       final ok = PageSource('ok', 'http://127.0.0.1:${server.port}/900'), bad = PageSource('bad', 'http://127.0.0.1:${server.port}/x');
       final g = series('ok', 'T', numbers: [1, 2]);
       expect(await app.copies.probePages(ok, g), (px: 900, broken: false, slow: false));
       expect(ok.asked, ['c2.0#10'], reason: 'the latest chapter, a middle page');
       expect((await app.copies.probePages(bad, series('bad', 'T', numbers: [1]))).broken, isTrue);
-      expect(bad.asked, ['c1.0#10', 'c1.0#0']);
+      expect(bad.asked, ['c1.0#10', 'c1.0#5', 'c1.0#15']);
+    });
+
+    test('more pages are asked of the copies tied for best only, and told once; one copy per source', () async {
+      final base = 'http://127.0.0.1:${server.port}';
+      PageSource source(String id, int w, int chapters, {int copies = 1}) => app.sources[id] = PageSource(id, '$base/$w')
+        ..full.addAll([for (var i = 0; i < copies; i++) Gallery(source: id, id: '$i', title: 'T', kind: 'series', chapters: series(id, 'T', numbers: upTo(chapters)).chapters)]);
+      final a = source('a', 700, 9), b = source('b', 900, 9, copies: 2), c = source('c', 2000, 5);
+      final loader = CopyLoader(app.copies);
+      addTearDown(loader.dispose);
+      final gr = VersionGroup([...a.full, ...b.full, ...c.full]);
+      await loader.load(gr);
+      expect([a.asked, b.asked, c.asked], [['c9.0#10'], ['c9.0#10', 'c9.0#10'], ['c5.0#10']]);
+      expect(loader.compare(gr)!.measuring, isTrue);
+      var told = 0;
+      final done = Completer<void>();
+      loader.addListener(() {
+        told++;
+        if (!loader.compare(gr)!.measuring && !done.isCompleted) done.complete();
+      });
+      await done.future;
+      await pumpEventQueue();
+      expect(told, 1);
+      final cmp = loader.compare(gr)!;
+      expect([for (final (g, s) in cmp.ranked) (g.key, s.px)], [('b:0', 900), ('a:0', 700), ('c:0', 2000)]);
+      expect([for (final (g, _) in loader.compare(gr, keep: 'b:1')!.ranked) g.key], ['b:0', 'b:1', 'a:0', 'c:0']);
+      expect([a.asked.length, b.asked.length, c.asked.length], [3, 4, 1], reason: 'the second copy on b is never shown');
     });
   });
 
@@ -533,12 +711,13 @@ void main() {
     expect(a.details, ['solo-leveling']);
     expect(b.details, ['solo-leveling-(official)']);
     expect(find.text('Best versions'), findsOneWidget);
-    expect(find.textContaining('Beta · 119 chapters · up to 120 · 1 missing', findRichText: true), findsOneWidget);
-    expect(find.textContaining('Alpha · 80 chapters', findRichText: true), findsNothing, reason: 'the others fold away');
-    await t.tap(find.text('+1'));
+    expect(copyOf('Beta', '119 chapters'), findsOneWidget);
+    expect(copyOf('Beta', '1 missing'), findsOneWidget);
+    expect(copyOf('Alpha'), findsNothing, reason: 'the others fold away');
+    await t.tap(find.text('1 other source'));
     await t.pumpAndSettle();
-    expect(find.textContaining('Alpha · 80 chapters · no gaps', findRichText: true), findsOneWidget);
-    expect(find.textContaining('Gamma ·', findRichText: true), findsNothing, reason: 'one source only: nothing to compare');
+    expect(copyOf('Alpha', '80'), findsOneWidget);
+    expect(copyOf('Gamma'), findsNothing, reason: 'one source only: nothing to compare');
 
     app.settings.set('versions.show', false);
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
@@ -561,14 +740,14 @@ void main() {
     app.sources['e'] = SeriesSource('e', 'Epsilon', [many]);
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'Solo Leveling')))));
     await t.pumpAndSettle();
-    final rows = find.textContaining(RegExp(r'^(Alpha|Beta|Gamma|Delta|Epsilon) · \d+ chapters'), findRichText: true);
-    expect(rows.evaluate().map((e) => (e.widget as RichText).text.toPlainText().split(' · ').take(2).join(' · ')).toList(), ['Beta · 120 chapters', 'Gamma · 150 chapters']);
-    expect(find.text('+2'), findsOneWidget, reason: 'Alpha and Epsilon');
-    expect(find.text('+1'), findsOneWidget, reason: 'Delta');
-    await t.tap(find.text('+2'));
+    expect([for (final e in find.byType(BestCard).evaluate()) copyTexts(e).skip(1).take(2).join(' | ')],
+        ['Beta · EN | 120 chapters · ', 'Gamma · ES | 150 chapters · ']);
+    expect(find.text('2 other sources'), findsOneWidget, reason: 'Alpha and Epsilon');
+    expect(find.text('1 other source'), findsOneWidget, reason: 'Delta');
+    await t.tap(find.text('2 other sources'));
     await t.pumpAndSettle();
-    expect(find.textContaining('Epsilon · 50 chapters · no gaps · EN', findRichText: true), findsOneWidget, reason: 'its Russian chapters count in no English row');
-    expect(find.textContaining('Delta ·', findRichText: true), findsNothing);
+    expect(copyOf('Epsilon', '50'), findsOneWidget, reason: 'its Russian chapters count in no English row');
+    expect(copyOf('Delta'), findsNothing);
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
@@ -583,10 +762,9 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await t.pump(const Duration(milliseconds: 100));
     }
-    expect(find.textContaining('Beta · 120 chapters', findRichText: true), findsOneWidget, reason: 'shown before Gamma answers');
-    expect(find.byTooltip('2 other sources · 1 still loading'), findsOneWidget);
-    expect(_strip('Sources in: 2 of 3'), findsOneWidget);
-    await t.tap(find.text('+2'));
+    expect(copyOf('Beta', '120 chapters'), findsOneWidget, reason: 'shown before Gamma answers');
+    expect(find.text('2 of 3 sources in'), findsOneWidget);
+    await t.tap(find.text('2 of 3 sources in'));
     for (var i = 0; i < 10; i++) {
       await t.pump(const Duration(milliseconds: 100));
     }
@@ -594,17 +772,85 @@ void main() {
 
     slow.gate.complete();
     await t.pumpAndSettle();
-    expect(find.textContaining('Gamma · 200 chapters', findRichText: true), findsOneWidget, reason: 'now the best');
+    expect(copyOf('Gamma', '200 chapters'), findsOneWidget, reason: 'now the best');
     expect(find.text('Loading…'), findsNothing);
-    expect(find.byTooltip('2 other sources'), findsOneWidget);
-    expect(_strip('Sources in: 3 of 3'), findsOneWidget);
+    expect(find.text('2 other sources'), findsOneWidget);
 
     await t.pumpWidget(const SizedBox());
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
     await t.pumpAndSettle();
-    expect(find.textContaining('Gamma · 200 chapters', findRichText: true), findsOneWidget);
+    expect(copyOf('Gamma', '200 chapters'), findsOneWidget);
     expect((a.details.length, b.details.length, slow.details.length), (1, 1, 1), reason: 'series pages from minutes ago are reused');
     expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  test('dates are told in the largest unit that still says something', () {
+    String ago(int days) => timeAgo(DateTime.now().subtract(Duration(days: days, minutes: 1)));
+    expect([ago(1), ago(13), ago(14), ago(60), ago(61), ago(365), ago(729), ago(740), ago(1100)],
+        ['yesterday', '13 days ago', '2 weeks ago', '8 weeks ago', '2 months ago', '12 months ago', '23 months ago', '2 years ago', '3 years ago']);
+  });
+
+  testWidgets('a copy the filters blur or dim is blurred, unnamed until a tap, or dimmed', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings
+      ..set('versions.quality', false)
+      ..set('grid.badgeLibrary', false);
+    for (final id in ['a', 'b']) {
+      app.sources[id] = SeriesSource(id, 'Site $id', [series(id, 'Solo Leveling', numbers: upTo(id == 'a' ? 20 : 10))..tags.add(Tag.parse('tag:gore'))]);
+    }
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
+    await t.pumpAndSettle();
+    final card = find.byType(BestCard);
+    Finder within(Finder f) => find.descendant(of: card, matching: f);
+    expect(within(find.text('Solo Leveling')), findsOneWidget);
+    expect(within(find.byType(ImageFiltered)), findsNothing);
+
+    app.settings.rules = [BlRule(field: BlField.tag, pattern: 'gore', action: BlAction.dim)];
+    await t.pumpAndSettle();
+    expect(t.widget<Opacity>(within(find.byType(Opacity)).first).opacity, .3);
+
+    app.settings.rules = [BlRule(field: BlField.tag, pattern: 'gore', action: BlAction.blur)];
+    await t.pumpAndSettle();
+    expect(within(find.byType(ImageFiltered)), findsOneWidget);
+    expect(within(find.text('Solo Leveling')), findsNothing);
+    await t.tap(within(find.text('Blurred by your filters')));
+    await t.pumpAndSettle();
+    expect(within(find.text('Solo Leveling')), findsOneWidget);
+    expect(within(find.byType(ImageFiltered)), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an opened title shows the next best five, then all; the order is picked on the spot', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 1600), style: 'material');
+    app.settings.set('versions.quality', false);
+    for (var i = 1; i <= 9; i++) {
+      app.sources['s$i'] = SeriesSource('s$i', 'Site $i', [series('s$i', 'Solo Leveling', numbers: upTo(100 - i), last: DateTime.utc(2025, 1, 1 + i))]);
+    }
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
+    await t.pumpAndSettle();
+    List<String> lines() => [for (final e in find.byType(CopyLine).evaluate()) (e.widget as CopyLine).copy.gallery.source];
+    expect(copyOf('Site 1', '99 chapters'), findsOneWidget);
+    expect(lines(), isEmpty);
+    await t.tap(find.text('8 other sources'));
+    await t.pumpAndSettle();
+    expect(lines(), ['s2', 's3', 's4', 's5', 's6']);
+    await t.tap(find.text('All 8 sources'));
+    await t.pumpAndSettle();
+    expect(lines(), ['s2', 's3', 's4', 's5', 's6', 's7', 's8', 's9']);
+    expect(find.text('All 8 sources'), findsNothing);
+
+    await t.tap(find.text('Most chapters'));
+    await t.pumpAndSettle();
+    expect(find.text('Largest pages'), findsNothing, reason: 'page sizes aren\'t compared');
+    await t.tap(find.text('Newest'));
+    await t.pumpAndSettle();
+    expect(app.settings.s('versions.rank'), 'fresh');
+    expect(copyOf('Site 9', '91 chapters'), findsOneWidget);
+    expect(lines().first, 's8');
+    await t.tap(find.text('8 other sources'));
+    await t.pumpAndSettle();
+    expect(lines(), isEmpty);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -621,16 +867,18 @@ void main() {
     for (var i = 0; i < 5; i++) {
       await t.pump(const Duration(milliseconds: 100));
     }
-    expect(find.descendant(of: find.byType(CopyRow), matching: find.text('Solo Leveling')), findsOneWidget);
+    expect(find.descendant(of: find.byType(BestCard), matching: find.text('Solo Leveling')), findsOneWidget);
     expect(find.text('Comparing…'), findsOneWidget);
-    expect(_strip('Sources in: 0 of 2'), findsOneWidget);
+    expect(find.text('0 of 2 sources in'), findsOneWidget);
+    final height = t.getSize(find.byType(BestCard)).height;
     for (final s in slow) {
       s.gate.complete();
     }
     await t.pumpAndSettle();
-    expect(find.textContaining('B · 120 chapters', findRichText: true), findsOneWidget);
+    expect(copyOf('B', '120 chapters'), findsOneWidget);
     expect(find.text('Comparing…'), findsNothing);
-    expect(_strip('Sources in: 2 of 2'), findsOneWidget);
+    expect(find.text('1 other source'), findsOneWidget);
+    expect(t.getSize(find.byType(BestCard)).height, height, reason: 'nothing under it moves');
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
@@ -648,14 +896,14 @@ void main() {
     expect(find.text('Omniscient Reader'), findsWidgets);
     final built = <String>[];
     debugOnRebuildDirtyWidget = (e, _) {
-      if (e.widget case CopyRow(:final gallery)) built.add('row ${gallery.title}');
+      if (e.widget case BestCard(:final row)) built.add('row ${row.head.title}');
       if (e.widget case GalleryCard(:final gallery)) built.add('card ${gallery.title}');
     };
     addTearDown(() => debugOnRebuildDirtyWidget = null);
-    final solo = find.ancestor(of: find.text('Solo Leveling').first, matching: find.byType(CopyRow));
-    await t.tap(find.descendant(of: find.ancestor(of: solo, matching: find.byType(Column)).first, matching: find.textContaining('+')));
+    final solo = find.ancestor(of: find.text('Solo Leveling').first, matching: find.byType(BestCard));
+    await t.tap(find.descendant(of: solo, matching: find.text('2 other sources')));
     await t.pumpAndSettle();
-    expect(find.textContaining('B · 10 chapters', findRichText: true), findsOneWidget, reason: 'the row opened');
+    expect(copyOf('B', '10'), findsOneWidget, reason: 'the row opened');
     expect(built.where((b) => !b.contains('Solo Leveling')), isEmpty, reason: '$built');
     await t.pumpWidget(const SizedBox());
   });
@@ -667,7 +915,7 @@ void main() {
     app.sources['b'] = SeriesSource('b', 'Beta', [series('b', 'Solo Leveling', numbers: upTo(10))]);
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
     await t.pumpAndSettle();
-    await t.longPress(find.textContaining('Alpha · 80 chapters', findRichText: true));
+    await t.longPress(copyOf('Alpha', '80 chapters'));
     await t.pumpAndSettle();
     await t.tap(find.text('Not the same title'));
     await t.pumpAndSettle();
@@ -702,11 +950,11 @@ void main() {
     ]);
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'kumo desu ga nani ka')))));
     await t.pumpAndSettle();
-    expect(find.textContaining('LeerCapitulo · 170 chapters', findRichText: true), findsOneWidget);
-    await t.tap(find.text('+1'));
+    expect(copyOf('LeerCapitulo', '170 chapters'), findsOneWidget);
+    await t.tap(find.text('1 other source'));
     await t.pumpAndSettle();
-    expect(find.textContaining('Weeb Central · 131 chapters', findRichText: true), findsOneWidget, reason: 'the main series, not the spin-off');
-    expect(find.text('+2'), findsOneWidget, reason: 'the spin-off: its own group of three');
+    expect(copyOf('Weeb Central', '131'), findsOneWidget, reason: 'the main series, not the spin-off');
+    expect(find.text('2 other sources'), findsOneWidget, reason: 'the spin-off: its own group of three');
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
@@ -721,8 +969,8 @@ void main() {
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'invincible at the start')))));
     await t.pumpAndSettle();
     expect(find.text('Best versions'), findsOneWidget);
-    expect(find.textContaining('Manga Ball · 172 chapters', findRichText: true), findsOneWidget);
-    expect(find.text('+2'), findsOneWidget);
+    expect(copyOf('Manga Ball', '172 chapters'), findsOneWidget);
+    expect(find.text('2 other sources'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -756,18 +1004,18 @@ void main() {
     final nav = GlobalKey<NavigatorState>();
     await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'Kumo desu ga')))));
     await t.pump(const Duration(milliseconds: 200));
-    expect(find.text('Comparing sources…'), findsWidgets);
+    expect(find.byTooltip('Comparing sources…'), findsWidgets);
 
     unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ColoredBox(color: Colors.black))));
     await t.pumpAndSettle();
     gate.complete();
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await t.pump();
-    expect(find.text('Comparing sources…', skipOffstage: false), findsWidgets, reason: 'not rebuilt while covered');
+    expect(find.byTooltip('Comparing sources…', skipOffstage: false), findsWidgets, reason: 'not rebuilt while covered');
 
     nav.currentState!.pop();
     await t.pumpAndSettle();
-    expect(find.text('Comparing sources…'), findsNothing, reason: 'brought up to date once it shows');
+    expect(find.byTooltip('Comparing sources…'), findsNothing, reason: 'brought up to date once it shows');
     await t.pumpWidget(const SizedBox());
   });
 }

@@ -300,4 +300,30 @@ void main() {
     expect(app.settings.mirrorFavorites, {'favs'});
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets("deleting a title of the user's own from its page closes the page", (t) async {
+    await start(t);
+    await t.runAsync(() async {
+      final d = Directory('${dir.path}/lib/Own')..createSync(recursive: true);
+      File('${d.path}/1.png').writeAsBytesSync(const [1]);
+      await app.library.scan();
+    });
+    final it = app.library.items.single;
+    app.shelf.add(it.gallery);
+    await t.pumpWidget(MaterialApp(home: Builder(builder: (c) => TextButton(onPressed: () => openDetail(c, it.gallery, item: it), child: const Text('open')))));
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('More').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Delete from disk…'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Delete'));
+    for (var i = 0; i < 20 && find.byType(DetailScreen).evaluate().isNotEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pumpAndSettle();
+    }
+    expect(find.byType(DetailScreen), findsNothing);
+    expect(app.shelf.entries, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
 }

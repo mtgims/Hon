@@ -94,48 +94,49 @@ const options = <Opt>[
   Opt('nav.search', 'Appearance', 'Search bar on Browse', SType.toggle, true),
   Opt('nav.back', 'Appearance', 'Back button in a section', SType.choice, 'first', ui: 'touch',
       choices: {'first': 'Go to the first section', 'previous': 'Go to the previous section', 'exit': 'Leave the app'}),
-  Opt('grid.layout', 'Gallery grid', 'Layout', SType.choice, 'overlay', choices: {
+  Opt('grid.layout', 'Cover grid', 'Layout', SType.choice, 'overlay', choices: {
     'cover': 'Cover + title', 'overlay': 'Title over cover', 'bare': 'Cover only', 'list': 'Detailed list',
   }),
-  Opt('grid.width', 'Gallery grid', 'Cover width', SType.slider, 170.0, min: 90, max: 420, divisions: 33),
-  Opt('grid.aspect', 'Gallery grid', 'Cover shape (width ÷ height)', SType.slider, .7, min: .5, max: 1.5, divisions: 20),
-  Opt('grid.gap', 'Gallery grid', 'Spacing', SType.slider, 8.0, min: 0, max: 32, divisions: 32),
-  Opt('grid.radius', 'Gallery grid', 'Corner radius', SType.slider, 10.0, min: 0, max: 32, divisions: 32),
-  Opt('grid.fit', 'Gallery grid', 'Cover fit', SType.choice, 'cover',
+  Opt('grid.width', 'Cover grid', 'Cover width', SType.slider, 170.0, min: 90, max: 420, divisions: 33),
+  Opt('grid.aspect', 'Cover grid', 'Cover shape (width ÷ height)', SType.slider, .7, min: .5, max: 1.5, divisions: 20),
+  Opt('grid.gap', 'Cover grid', 'Spacing', SType.slider, 8.0, min: 0, max: 32, divisions: 32),
+  Opt('grid.radius', 'Cover grid', 'Corner radius', SType.slider, 10.0, min: 0, max: 32, divisions: 32),
+  Opt('grid.fit', 'Cover grid', 'Cover fit', SType.choice, 'cover',
       choices: {'cover': 'Fill (crop)', 'contain': 'Fit whole cover'}),
-  Opt('grid.titleLines', 'Gallery grid', 'Title lines', SType.slider, 2.0, min: 1, max: 5, divisions: 4),
-  Opt('grid.titleLang', 'Gallery grid', 'Title language', SType.choice, 'main',
+  Opt('grid.titleLines', 'Cover grid', 'Title lines', SType.slider, 2.0, min: 1, max: 5, divisions: 4),
+  Opt('grid.titleLang', 'Cover grid', 'Title language', SType.choice, 'main',
       choices: {'main': 'English / romanized', 'alt': 'Japanese when available'}),
-  Opt('grid.hover', 'Gallery grid', 'Quick buttons on mouse hover', SType.toggle, true, ui: 'desktop'),
-  Opt('grid.longPress', 'Gallery grid', 'Long-press on a cover', SType.choice, 'menu', ui: 'touch',
+  Opt('grid.hover', 'Cover grid', 'Quick buttons on mouse hover', SType.toggle, true, ui: 'desktop'),
+  Opt('grid.longPress', 'Cover grid', 'Long-press on a cover', SType.choice, 'menu', ui: 'touch',
       choices: {'menu': 'Show actions', 'select': 'Select several', 'read': 'Read', 'download': 'Download', 'none': 'Nothing'}),
-  Opt('grid.badgePages', 'Gallery grid', 'Show page count', SType.toggle, true),
-  Opt('grid.badgeLang', 'Gallery grid', 'Show language', SType.toggle, true),
-  Opt('grid.badgeSource', 'Gallery grid', 'Show source', SType.toggle, false),
-  Opt('grid.badgeRating', 'Gallery grid', 'Show rating / favorites', SType.toggle, false),
-  Opt('grid.badgeUnread', 'Gallery grid', 'Show unread chapters in the library', SType.toggle, true),
-  Opt('grid.badgeDone', 'Gallery grid', 'Show chapter count and language on read series', SType.toggle, false),
-  Opt('grid.badgeLibrary', 'Gallery grid', 'Mark titles in your library', SType.toggle, true),
-  Opt('grid.badgeSaved', 'Gallery grid', 'Mark downloaded galleries', SType.toggle, true),
-  Opt('grid.hideSaved', 'Gallery grid', 'Hide already downloaded while browsing', SType.toggle, false),
-  Opt('detail.cover', 'Gallery page', 'Cover', SType.choice, 'large', ui: 'touch',
+  Opt('grid.badgePages', 'Cover grid', 'Show page count', SType.toggle, true),
+  Opt('grid.badgeLang', 'Cover grid', 'Show language', SType.toggle, true),
+  Opt('grid.badgeSource', 'Cover grid', 'Show source', SType.toggle, false),
+  Opt('grid.badgeRating', 'Cover grid', 'Show rating / favorites', SType.toggle, false),
+  Opt('grid.badgeUnread', 'Cover grid', 'Show unread chapters in the library', SType.toggle, true),
+  Opt('grid.badgeDone', 'Cover grid', 'Show chapter count and language on read series', SType.toggle, false),
+  Opt('grid.badgeLibrary', 'Cover grid', 'Mark titles in your library', SType.toggle, true),
+  Opt('grid.badgeSaved', 'Cover grid', 'Mark downloaded titles', SType.toggle, true),
+  Opt('grid.hideSaved', 'Cover grid', 'Hide already downloaded while browsing', SType.toggle, false),
+  Opt('detail.cover', 'Title page', 'Cover', SType.choice, 'large', ui: 'touch',
       choices: {'large': 'Large, behind the title', 'side': 'Beside the title', 'none': 'Hidden'}),
-  Opt('detail.coverColors', 'Gallery page', 'Colors from the cover', SType.toggle, true),
-  Opt('detail.bar', 'Gallery page', 'Keep the buttons at the bottom', SType.toggle, true, ui: 'touch'),
-  Opt('fav.askFolder', 'Gallery page', 'Ask which favorites folder', SType.toggle, true),
-  Opt('detail.chapterOrder', 'Gallery page', 'Chapters', SType.choice, 'newest',
+  Opt('detail.coverColors', 'Title page', 'Colors from the cover', SType.toggle, true),
+  Opt('detail.bar', 'Title page', 'Keep the buttons at the bottom', SType.toggle, true, ui: 'touch'),
+  Opt('fav.askFolder', 'Title page', 'Ask which favorites folder', SType.toggle, true),
+  Opt('detail.chapterOrder', 'Title page', 'Chapters', SType.choice, 'newest',
       choices: {'newest': 'Newest first', 'oldest': 'Oldest first'}),
-  Opt('chapters.languages', 'Gallery page', 'Chapter languages', SType.text, '',
+  Opt('chapters.languages', 'Title page', 'Chapter languages', SType.text, '',
       help: 'Codes like en, es, pt-br. Empty: all'),
-  Opt('chapters.onePerNumber', 'Gallery page', 'One copy of each chapter', SType.toggle, true),
-  Opt('chapters.gaps', 'Gallery page', 'Show missing chapter numbers', SType.toggle, true),
-  Opt('detail.chapterLongPress', 'Gallery page', 'Long-press on a chapter', SType.choice, 'menu', ui: 'touch',
+  Opt('chapters.onePerNumber', 'Title page', 'One copy of each chapter', SType.toggle, true),
+  Opt('chapters.gaps', 'Title page', 'Show missing chapter numbers', SType.toggle, true),
+  Opt('detail.chapterLongPress', 'Title page', 'Long-press on a chapter', SType.choice, 'menu', ui: 'touch',
       choices: {'menu': 'Show actions', 'select': 'Select several'}),
-  Opt('detail.tagTap', 'Gallery page', 'Tapping a tag', SType.choice, 'search',
+  Opt('detail.tagTap', 'Title page', 'Tapping a tag', SType.choice, 'search',
       choices: {'search': 'Searches it', 'menu': 'Shows its actions'}),
-  Opt('detail.tagRows', 'Gallery page', 'Rows of tags shown', SType.slider, 2.0, min: 1, max: 10, divisions: 9),
-  Opt('detail.aboutLength', 'Gallery page', 'Description length', SType.slider, 300.0, min: 100, max: 1000, divisions: 18),
-  Opt('detail.tagLabels', 'Gallery page', 'Tag group names', SType.choice, 'above', ui: 'touch',
+  Opt('detail.titleLines', 'Title page', 'Title lines', SType.slider, 3.0, min: 1, max: 10, divisions: 9),
+  Opt('detail.tagRows', 'Title page', 'Rows of tags shown', SType.slider, 2.0, min: 1, max: 10, divisions: 9),
+  Opt('detail.aboutLength', 'Title page', 'Description length', SType.slider, 300.0, min: 100, max: 1000, divisions: 18),
+  Opt('detail.tagLabels', 'Title page', 'Tag group names', SType.choice, 'above', ui: 'touch',
       choices: {'above': 'Above the tags', 'side': 'Beside the tags'}),
   Opt('reader.mode', 'Reader', 'Reading mode', SType.choice, 'ltr', choices: {
     'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous scroll',
@@ -220,15 +221,17 @@ const options = <Opt>[
   Opt('versions.names', 'Search', 'Names to try per source', SType.slider, 3.0, min: 1, max: 6, divisions: 5),
   Opt('versions.byLanguage', 'Search', 'A row per language', SType.toggle, true),
   Opt('versions.rank', 'Search', 'Best version', SType.choice, 'complete',
-      choices: {'complete': 'Most chapters', 'fresh': 'Most recently updated', 'quality': 'Sharpest pages'}),
-  Opt('versions.quality', 'Search', 'Compare page quality', SType.toggle, true),
+      choices: {'complete': 'Most chapters', 'fresh': 'Newest', 'quality': 'Largest pages'}),
+  Opt('versions.quality', 'Search', 'Compare page sizes', SType.toggle, true),
   Opt('versions.prefer', 'Search', 'Preferred sources', SType.text, ''),
   Opt('versions.avoid', 'Search', 'Sources to rank last', SType.text, ''),
   Opt('bl.enabled', 'Filter behavior', 'Use my filters', SType.toggle, true),
   Opt('bl.browse', 'Filter behavior', 'Apply while browsing', SType.toggle, true),
   Opt('bl.favorites', 'Filter behavior', 'Apply to favorites', SType.toggle, false),
   Opt('bl.library', 'Filter behavior', 'Apply to my library', SType.toggle, false),
-  Opt('bl.downloads', 'Filter behavior', 'Skip hidden galleries in bulk downloads', SType.toggle, false),
+  Opt('bl.updates', 'Filter behavior', 'Apply to Updates', SType.toggle, false),
+  Opt('bl.history', 'Filter behavior', 'Apply to History', SType.toggle, false),
+  Opt('bl.downloads', 'Filter behavior', 'Skip hidden titles in bulk downloads', SType.toggle, false),
   Opt('bl.showCount', 'Filter behavior', 'Show how many were hidden', SType.toggle, true),
   Opt('bl.blur', 'Filter behavior', 'Blur strength', SType.slider, 14.0, min: 2, max: 40, divisions: 38),
   Opt('bl.dim', 'Filter behavior', 'Dimmed opacity', SType.slider, .3, min: .05, max: .9, divisions: 17),
@@ -245,12 +248,12 @@ const options = <Opt>[
       help: '{number} {chapter} {id}'),
   Opt('dl.file', 'Downloads', 'Page file template', SType.text, '{page}',
       help: '{page} (required) {id}'),
-  Opt('dl.galleries', 'Downloads', 'Galleries at once', SType.slider, 2.0, min: 1, max: 8, divisions: 7),
-  Opt('dl.pages', 'Downloads', 'Pages at once per gallery', SType.slider, 3.0, min: 1, max: 10, divisions: 9),
+  Opt('dl.galleries', 'Downloads', 'Downloads at once', SType.slider, 2.0, min: 1, max: 8, divisions: 7),
+  Opt('dl.pages', 'Downloads', 'Pages at once per download', SType.slider, 3.0, min: 1, max: 10, divisions: 9),
   Opt('dl.retries', 'Downloads', 'Retries per page', SType.slider, 3.0, min: 0, max: 10, divisions: 10),
   Opt('dl.original', 'Downloads', 'Original images', SType.toggle, false),
   Opt('dl.seriesCover', 'Downloads', "Save a series' cover", SType.toggle, true),
-  Opt('dl.nomedia', 'Downloads', 'Hide downloads from gallery apps', SType.toggle, true),
+  Opt('dl.nomedia', 'Downloads', 'Hide downloads from photo apps', SType.toggle, true),
   Opt('dl.background', 'Downloads', 'Keep downloading in the background', SType.toggle, true),
   Opt('dl.autoResume', 'Downloads', 'Resume unfinished downloads on start', SType.toggle, true),
   Opt('dl.listFirst', 'Downloads', 'Find every favorite before downloading', SType.toggle, true),
@@ -351,6 +354,16 @@ class Settings extends ChangeNotifier with Store {
 
   Future<void> flush() async => _file?.flush();
 
+  /// [flush], failing too when the file couldn't be opened and so is never written over.
+  Future<void> save() async {
+    try {
+      await flush();
+    } on Exception catch (e) {
+      throw e is FileSystemException ? e : FileSystemException('$e');
+    }
+    if (_file case final f? when f.unsaved) throw FileSystemException(f.unreadable ?? f.error ?? '');
+  }
+
   static Map<String, dynamic> _object(Object? j) => j is Map<String, dynamic> ? j : throw const FormatException('Not an object');
 
   dynamic _r(String k) {
@@ -417,10 +430,10 @@ class Settings extends ChangeNotifier with Store {
       next.remove(o.key);
     }
     if (g == 'Search') next.remove('versions.apart');
-    _replace(next);
+    _replace(_placed(next));
   }
 
-  void resetAll() => _replace({});
+  void resetAll() => _replace(_placed({}));
 
   /// Tells the parts of every key whose value is not the same as before.
   void _replace(Map<String, dynamic> next) {
@@ -441,9 +454,10 @@ class Settings extends ChangeNotifier with Store {
   /// Never includes a proxy login (user:pass@host).
   Map<String, dynamic> export() => {
         for (final e in _v.entries)
+          if (e.key != 'lib.rest' && e.key != 'lib.folderAsked')
           e.key: e.key == 'net.proxy' ? '${e.value}'.replaceFirst(RegExp(r'^.*@'), '') : e.value
       };
-  void import(Map<String, dynamic> m) => _replace(Map.of(m));
+  void import(Map<String, dynamic> m) => _replace(_placed(Map.of(m)..remove('lib.rest')..remove('lib.folderAsked')));
 
   List<BlRule>? _cacheRules;
   List<BlRule> get rules {
@@ -458,6 +472,9 @@ class Settings extends ChangeNotifier with Store {
   set disabledLists(Set<String> s) => set('disabledLists', s.toList());
 
   List<String> get lists => {'Default', for (final r in rules) r.list}.toList();
+
+  /// Everything [verdict] reads.
+  static const filterParts = ['bl.', 'rules', 'disabledLists'];
 
   Verdict verdict(dynamic g, String where) {
     if (where == 'none' || !b('bl.enabled') || !b('bl.$where')) return const Verdict();
@@ -528,6 +545,36 @@ class Settings extends ChangeNotifier with Store {
   /// Whether Hon asked for a language (the first start since it has more than one).
   bool get languageAsked => _r('ui.languageAsked') == true;
   set languageAsked(bool v) => set('ui.languageAsked', v ? true : null);
+
+  /// Whether the user chose where the library goes, where Hon asks.
+  bool get folderAsked => _r('lib.folderAsked') == true;
+  set folderAsked(bool v) => set('lib.folderAsked', v ? true : null);
+
+  /// Folders the library was in that still hold titles to bring.
+  List<String> get libraryRest => (_r('lib.rest') as List? ?? const []).cast<String>();
+  set libraryRest(List<String> v) => set('lib.rest', v.isEmpty ? null : v);
+
+  /// Both at once: with only one saved, the titles left behind would be in neither.
+  void libraryAt(String? dir, List<String> rest) => _replace({
+        for (final e in _v.entries)
+          if (e.key != 'dl.dir' && e.key != 'lib.rest') e.key: e.value,
+        'dl.dir': ?dir,
+        if (rest.isNotEmpty) 'lib.rest': rest,
+      });
+
+  /// A reset or an import leaves the library where it is: where Hon asks for the folder, only
+  /// that question and the Library folder setting change it, since they bring the titles along.
+  bool keepsFolder = false;
+  static const _place = ['dl.dir', 'lib.rest', 'lib.folderAsked'];
+
+  Map<String, dynamic> _placed(Map<String, dynamic> next) => !keepsFolder
+      ? next
+      : {
+          for (final e in next.entries)
+            if (!_place.contains(e.key)) e.key: e.value,
+          for (final k in _place)
+            if (_v.containsKey(k)) k: _v[k],
+        };
 
   /// Whether the user was told downloads left the library.
   bool get downloadsMoved => _r('lib.downloadsMoved') == true;

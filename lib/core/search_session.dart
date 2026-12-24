@@ -21,9 +21,17 @@ typedef SourceAnswer = ({List<Gallery> items, List<Gallery> shown, Object? error
 /// What Best versions is still doing.
 enum BestStatus { names, comparing }
 
+/// How much of a Best versions row shows: its best copy, some of the others too, or all of them.
+enum RowOpen { closed, some, all }
+
+/// A copy other than its row's best: [stats] is null while it's [waiting], and when it couldn't
+/// be compared.
+typedef OtherCopy = ({Gallery gallery, VersionStats? stats, bool waiting});
+
 /// One Best versions row: a title's copies in one language, ranked as far as they're in.
 class BestRow {
-  BestRow(this.key, this.language, this.whole, this.copies, this.compared, this.loaded, this.open);
+  BestRow(this.key, this.language, this.whole, List<Gallery> copies, this.compared, this.loaded, this.open, {this.telling = false})
+      : copies = _onePerSource(copies);
 
   /// [LanguageRow.key].
   final String key;
@@ -31,10 +39,13 @@ class BestRow {
   /// A base code; empty when the row holds every language.
   final String language;
 
+  /// Whether rows differ in their language, so each says its own.
+  final bool telling;
+
   /// The title's copies in every language, for keeping one apart.
   final VersionGroup whole;
 
-  /// This row's copies, in search order.
+  /// This row's copies, one per source, in search order.
   final List<Gallery> copies;
 
   /// Null until two copies are in.
@@ -42,11 +53,43 @@ class BestRow {
 
   /// Keys of the copies whose stats are in.
   final Set<String> loaded;
-  final bool open;
+  final RowOpen open;
+
+  /// The best copy so far, or the first found while none is known.
+  Gallery get head => compared?.ranked.firstOrNull?.$1 ?? copies.first;
+
+  /// [head]'s, null while nothing is compared or when nothing could be.
+  VersionStats? get stats => compared?.ranked.firstOrNull?.$2;
+
+  /// Whether some copy is still on its way.
+  bool get waiting => compared?.waiting.isNotEmpty ?? true;
+
+  /// How many sources' copies are in.
+  int get sourcesIn =>
+      compared == null ? copies.where((g) => loaded.contains(g.key)).length : copies.length - others.where((o) => o.waiting).length;
+
+  /// The other sources' copies: best first, then those that couldn't be compared, then those on
+  /// their way.
+  late final List<OtherCopy> others = () {
+    final c = compared;
+    if (c == null) return [for (final g in copies.skip(1)) (gallery: g, stats: null, waiting: true)];
+    final seen = {head.source};
+    return [
+      for (final (g, s) in c.ranked) if (seen.add(g.source)) (gallery: g, stats: s, waiting: false),
+      for (final g in c.failed) if (seen.add(g.source)) (gallery: g, stats: null, waiting: false),
+      for (final g in c.waiting) if (seen.add(g.source)) (gallery: g, stats: null, waiting: true),
+    ];
+  }();
+
+  static List<Gallery> _onePerSource(List<Gallery> l) {
+    final seen = <String>{};
+    return [for (final g in l) if (seen.add(g.source)) g];
+  }
 
   bool _same(BestRow o) =>
       o.key == key &&
       o.open == open &&
+      o.telling == telling &&
       _sameList(o.whole.copies, whole.copies) &&
       _sameList(o.copies, copies) &&
       setEquals(o.loaded, loaded) &&
@@ -109,6 +152,9 @@ class SearchSession extends ChangeNotifier with Store {
   /// [done] changed.
   static const donePart = #done;
 
+  /// [nothing] changed.
+  static const nothingPart = #nothing;
+
   /// Which Best versions rows there are, or their order.
   static const bestPart = #best;
 
@@ -116,7 +162,7 @@ class SearchSession extends ChangeNotifier with Store {
   static const statusPart = #status;
 
   /// Everything [_hidden] reads.
-  static const _filterParts = ['bl.', 'rules', 'disabledLists', 'grid.hideSaved'];
+  static const _filterParts = [...Settings.filterParts, 'grid.hideSaved'];
 
   /// Everything Best versions reads besides the answers.
   static const _bestParts = ['versions.', Settings.chapterPart, 'browse.languages'];
@@ -126,11 +172,17 @@ class SearchSession extends ChangeNotifier with Store {
   late final Listenable _filters, _parallel;
   final _answers = <String, SourceAnswer>{};
   final _dirty = <Object>{};
+  var _nothing = false;
+
+  /// Sources searching for longer than [Copies.sourceWithin]: their answers still count, but
+  /// nothing waits for them.
+  final _slow = <String>{};
   late final Batch _tellBatch;
 
   CopyLoader? _loader;
   NameSearch? _other;
   CopyGroups? _groups;
+  late final _match = NameMatch(query.text);
   Listenable? _bestSettings;
   var _bestDirty = false;
 
@@ -144,7 +196,7 @@ class SearchSession extends ChangeNotifier with Store {
   final _pages = <String>{};
   var _rows = <BestRow>[];
   final _rowsByKey = <String, BestRow>{};
-  final _open = <String>{};
+  final _open = <String, RowOpen>{};
   BestStatus? _status;
 
   void start() {
@@ -166,6 +218,28 @@ class SearchSession extends ChangeNotifier with Store {
     return _answers.length == sources.length;
   }
 
+  /// Whether the sources have nothing for this search, what the user's filters hide included. One
+  /// too slow to wait for counts as answered until it does; when all of them fail, it isn't known.
+  bool get nothing {
+    read(nothingPart);
+    return _nothing;
+  }
+
+  /// Works out [nothing] again. While it's so, each answer also changes who is [unanswered].
+  void _checkNothing() {
+    final was = _nothing;
+    _nothing = _answers.length + _slow.length >= sources.length &&
+        _answers.values.any((a) => a.error == null) &&
+        _answers.values.every((a) => a.items.isEmpty);
+    if (was || _nothing) _mark(const [nothingPart]);
+  }
+
+  /// Whether [id] failed or hasn't answered yet, as [nothing] last changed.
+  bool unanswered(String id) {
+    read(nothingPart);
+    return _answers[id]?.error != null || !_answers.containsKey(id);
+  }
+
   /// The keys of Best versions' rows, in order.
   List<String> get bestRows {
     read(bestPart);
@@ -184,9 +258,9 @@ class SearchSession extends ChangeNotifier with Store {
     return _status;
   }
 
-  /// Shows or hides the other copies of the row [key].
-  void toggle(String key) {
-    if (!_open.remove(key)) _open.add(key);
+  /// Shows [open] of the row [key].
+  void show(String key, RowOpen open) {
+    _open[key] = open;
     _bestChanged();
   }
 
@@ -198,6 +272,7 @@ class SearchSession extends ChangeNotifier with Store {
       _bestDirty = true;
     }
     _mark([sourcePart(s.id), if (was) donePart]);
+    _checkNothing();
     _run(s);
   }
 
@@ -206,19 +281,28 @@ class SearchSession extends ChangeNotifier with Store {
       SearchQuery(text: query.text, include: [...query.include], exclude: [...query.exclude], minPages: query.minPages, maxPages: query.maxPages);
 
   void _run(Source s) {
-    unawaited(_pool.run(() => s.search(forEach(), stop: _stop), stop: _stop).then((r) => _answer(s, r.items, null), onError: (Object e) {
-      if (e is! Stopped) _answer(s, const [], e);
-    }));
+    unawaited(_pool.run(() {
+      final answered = s.search(forEach(), stop: _stop).then((r) => _answer(s, r.items, null), onError: (Object e) {
+        if (e is! Stopped) _answer(s, const [], e);
+      });
+      return _stop.within(answered, copies?.sourceWithin ?? Copies.patience, onTimeout: () {
+        _slow.add(s.id);
+        _bestChanged();
+        _checkNothing();
+      });
+    }, stop: _stop).catchError((Object _) {}, test: (e) => e is Stopped));
   }
 
   void _answer(Source s, List<Gallery> items, Object? error) {
     if (_stop.stopped) return;
+    _slow.remove(s.id);
     _answers[s.id] = (items: items, shown: error == null ? _shownOf(s.id, items) : const [], error: error);
     if (error == null) {
       _sourcesChanged.add(s.id);
       _bestDirty = true;
     }
     _mark([sourcePart(s.id), if (_answers.length == sources.length) donePart]);
+    _checkNothing();
   }
 
   List<Gallery> _shownOf(String id, List<Gallery> items) {
@@ -296,7 +380,7 @@ class SearchSession extends ChangeNotifier with Store {
   /// (search results seldom do: "So I'm a Spider, So What" is "Kumo Desu ga, Nani ka?" only
   /// there), asked for once; then the rest, and what it was found to have by other names.
   List<(Gallery, CopyFacts)> _copiesOf(String id, List<Gallery> shown) {
-    final loader = _loader!, c = copies!;
+    final loader = _loader!;
     final depth = settings.d('versions.depth').round();
     final l = <(Gallery, CopyFacts)>[];
     for (final (i, g) in shown.indexed) {
@@ -311,11 +395,11 @@ class SearchSession extends ChangeNotifier with Store {
         }));
       }
       final d = loader.fetched[g.key] ?? g;
-      if (c.shown(d)) l.add((d, _groups!.factsOf(d)));
+      if (!_hidden(d)) l.add((d, _groups!.factsOf(d)));
     }
     final have = {for (final (g, _) in l) g.key};
     for (final g in _other!.found[id] ?? const <Gallery>[]) {
-      if (have.add(g.key)) l.add((g, _groups!.factsOf(g)));
+      if (!_hidden(g) && have.add(g.key)) l.add((g, _groups!.factsOf(g)));
     }
     return l;
   }
@@ -333,6 +417,12 @@ class SearchSession extends ChangeNotifier with Store {
         final l = _copiesOf(id, shown);
         _bySource[id] = l;
         other.update(id, l);
+        // Each answer's as it comes: over every copy at once it held up a frame.
+        if (!other.known) {
+          for (final (g, _) in l) {
+            _match.closeness(g);
+          }
+        }
       } else {
         if (_bySource.remove(id) != null) other.update(id, const []);
       }
@@ -343,16 +433,38 @@ class SearchSession extends ChangeNotifier with Store {
         if (_bySource[s.id] case final l?) [for (final (g, _) in l) g],
     ], settings.versionsApart);
 
-    final groups = grouping.groups.take(settings.d('versions.count').round()).toList();
+    // With few answers in, any title looks like the only one meant.
+    if (!other.known && _answers.length * 4 >= sources.length * 3) {
+      final grouped = {for (final gr in grouping.groups) for (final g in gr.copies) g.key};
+      final meant = _match.meant(grouping.groups, [
+        for (final l in _bySource.values)
+          for (final (g, _) in l)
+            if (g.isSeries && !grouped.contains(g.key))
+              if (loader.fetched[g.key] case final d? when !identical(d, g)) ...[if (!_hidden(d)) d] else g,
+      ]);
+      if (meant != null && meant.copies.length == 1) unawaited(loader.fetch(meant.copies.single));
+      final paged = [for (final g in meant?.copies ?? const <Gallery>[]) if (g.isSeries && loader.has(g)) g];
+      if (paged.isNotEmpty) {
+        final title = paged.reduce((a, b) => _match.closeness(b) < _match.closeness(a) ? b : a);
+        other.take(title, holding: _match.holding(title));
+      }
+    }
+    final groups = _match.order(grouping.groups).take(settings.d('versions.count').round()).toList();
     for (final gr in groups) {
       grouping.load(gr, stop: _stop);
     }
     final mine = c.myLanguages(chapters: true).toList();
-    final rows = [
+    final languages = [
       for (final gr in groups)
         for (final row in settings.b('versions.byLanguage') ? languageRows(gr, loader.languagesOf, mine: mine, query: query.text) : [LanguageRow('', gr)])
-          BestRow(row.key, row.language, gr, row.group.copies, loader.compare(row.group, partial: true, language: row.language),
-              {for (final g in row.group.copies) if (loader.copy(g, language: row.language)?.$2 != null) g.key}, _open.contains(row.key)),
+          (gr, row),
+    ];
+    final telling = {for (final (_, row) in languages) row.language}.length > 1;
+    final rows = [
+      for (final (gr, row) in languages)
+        BestRow(row.key, row.language, gr, row.group.copies, loader.compare(row.group, partial: true, language: row.language),
+            {for (final g in row.group.copies) if (loader.copy(g, language: row.language)?.$2 != null) g.key}, _open[row.key] ?? RowOpen.closed,
+            telling: telling),
     ];
     final parts = <Object>[];
     if (!listEquals([for (final r in rows) r.key], [for (final r in _rows) r.key])) parts.add(bestPart);
@@ -371,7 +483,7 @@ class SearchSession extends ChangeNotifier with Store {
         ? null
         : other.busy
             ? BestStatus.names
-            : (_answers.length < sources.length || _pages.isNotEmpty ? BestStatus.comparing : null);
+            : (_answers.length + _slow.length < sources.length || _pages.isNotEmpty || rows.any((r) => r.compared?.measuring ?? true) ? BestStatus.comparing : null);
     if (status != _status) parts.add(statusPart);
     _status = status;
     _dirty.addAll(parts);

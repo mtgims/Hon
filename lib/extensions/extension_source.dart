@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
 
+import '../core/image_size.dart';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/unscramble.dart';
@@ -285,12 +286,29 @@ class ExtensionSource extends Source {
   Future<Uint8List> fixPage(Uri url, Uint8List bytes) async {
     final f = _fixes[url.toString()];
     if (f == null) return bytes;
-    var b = f.xor == null ? bytes : xorBytes(bytes, f.xor!);
+    final b = f.xor == null ? bytes : xorBytes(bytes, f.xor!);
     if (f.scramble == null) return b;
-    final size = imageSize(b) ?? (throw SourceException(tr('{site} sent a page that is not a picture', {'site': name})));
-    final Unscramble plan;
+    final plan = await _plan(url, f, imageSize(b) ?? (throw SourceException(tr('{site} sent a page that is not a picture', {'site': name}))));
     try {
-      plan = Unscramble.parse(
+      return await unscramble(b, plan);
+    } on FormatException catch (e) {
+      throw SourceException('${e.message} ($name)');
+    }
+  }
+
+  @override
+  Future<PageSize?> pageSize(Uri url, Uint8List start) async {
+    final f = _fixes[url.toString()];
+    final size = imageSize(f?.xor == null ? start : xorBytes(start, f!.xor!));
+    if (size == null || f?.scramble == null) return size;
+    final plan = await _plan(url, f!, size);
+    return (width: plan.width, height: plan.height);
+  }
+
+  /// How the page at [url], [size] as downloaded, is put together.
+  Future<Unscramble> _plan(Uri url, ImageRef f, PageSize size) async {
+    try {
+      return Unscramble.parse(
           await _call('unscramble', [
             {'scramble': f.scramble, 'width': size.width, 'height': size.height, 'url': url.toString()},
           ]),
@@ -298,11 +316,6 @@ class ExtensionSource extends Source {
           size.height);
     } on FormatException catch (e) {
       throw SourceException(tr('{site} could not put the page together: {error}', {'site': name, 'error': e.message}));
-    }
-    try {
-      return await unscramble(b, plan);
-    } on FormatException catch (e) {
-      throw SourceException('${e.message} ($name)');
     }
   }
 

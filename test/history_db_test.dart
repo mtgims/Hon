@@ -78,6 +78,47 @@ void main() {
     expect(h.latest, isEmpty, reason: 'hidden and marked stay off the list');
   });
 
+  test('how far down a page reading was left survives a restart, and goes with the page', () async {
+    var h = await history();
+    h
+      ..record(ch(0), 2, within: .625)
+      ..record(ch(1), 3, within: .5)
+      ..record(ch(1), 4)
+      ..record(ch(2), 1, within: .25)
+      ..markRead([ch(2)]);
+    await h.flush();
+    await closeAll();
+    h = await history();
+    final all = await h.everything();
+    expect([for (var i = 0; i < 3; i++) all[ch(i).key]!.spot], [(page: 2, within: .625), (page: 4, within: null), (page: 9, within: null)]);
+    await h.hide(s.seriesKey);
+    await h.flush();
+    expect((await h.everything())[ch(0).key]!.within, .625, reason: 'hidden from the list, still there');
+  });
+
+  test('a hon.db made before places on a page were kept opens with its readings, and keeps them from then on', () async {
+    sqlite3.open(path('hon.db'))
+      ..execute('CREATE TABLE series (key TEXT PRIMARY KEY, details TEXT NOT NULL) WITHOUT ROWID')
+      ..execute('''CREATE TABLE history (
+        series TEXT NOT NULL, chapter TEXT NOT NULL, page INTEGER NOT NULL, at INTEGER NOT NULL,
+        pages INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL DEFAULT '', number REAL, posted TEXT, gallery TEXT,
+        marked INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (series, chapter)) WITHOUT ROWID''')
+      ..execute('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID')
+      ..execute("CREATE TABLE summary (series TEXT PRIMARY KEY, unread INTEGER, stale INTEGER NOT NULL DEFAULT 1) WITHOUT ROWID")
+      ..execute("INSERT INTO history (series, chapter, page, at, pages) VALUES ('site:s', 'c1', 6, 1000000, 10)")
+      ..execute('PRAGMA user_version = 2')
+      ..close();
+    var h = await history();
+    expect((await h.everything())[ch(0).key]!.spot, (page: 6, within: null));
+    h.record(ch(1), 3, within: .5);
+    await h.flush();
+    await closeAll();
+    h = await history();
+    expect({for (final e in (await h.everything()).values) e.key: e.spot},
+        {ch(0).key: (page: 6, within: null), ch(1).key: (page: 3, within: .5)});
+  });
+
   test('a history.json an older Hon wrote after the move comes in again, and what was read later wins', () async {
     final t0 = DateTime(2026, 1, 1, 10), later = DateTime.now().add(const Duration(hours: 1));
     Map<String, Object?> e(Gallery g, int page, DateTime at) => {'gallery': g.toJson(), 'page': page, 'at': at.toIso8601String()};

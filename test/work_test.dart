@@ -53,6 +53,15 @@ class GatedSource extends FeedSource {
 }
 
 void main() {
+  test('a limit ends with the work it belongs to', () async {
+    final stop = Stop(), never = Completer<int>();
+    final f = stop.within(never.future, const Duration(minutes: 1));
+    stop.stop(StopReason.removed);
+    await expectLater(f, throwsA(isA<Stopped>().having((e) => e.reason, 'reason', StopReason.removed)));
+    expect(await Stop().within(never.future, const Duration(milliseconds: 100), onTimeout: () => 7), 7);
+    expect(await Stop().within(Future.value(3), const Duration(minutes: 1)), 3);
+  });
+
   group('Stop', () {
     test('a step that comes back after the stop throws, with the reason it was stopped for', () async {
       final stop = Stop(), wait = Completer<int>();

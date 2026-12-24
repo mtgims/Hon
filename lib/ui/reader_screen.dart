@@ -116,22 +116,27 @@ class ReaderScreen extends StatefulWidget {
   final Gallery gallery;
   final List<LocalPage>? pages; // null reads from the source
   final int start;
+  final double? within; // how far down that page, in continuous scroll
 
   /// Finds the chapters before and after, so reading runs on from one into the next.
   final FindNeighbour? chapters;
-  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.chapters});
+  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.within, this.chapters});
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
 
 /// What the reader's parts share: the strip, the pages that turn and the bars each work from it.
-abstract class _ReaderBase extends State<ReaderScreen> with SingleTickerProviderStateMixin {
+abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateMixin {
   late Reading reading;
   ReadChapter get chapter => reading.chapter;
   int get page => reading.page;
   int get count => reading.chapter.count;
 
   bool menu = false, zoomed = false, edge = false, ctrl = false;
+
+  /// Pages are drawn from their full size: zoomed in, once the zoom is there. A page decoded on
+  /// the way would hold up its frames.
+  bool sharp = false;
   bool get bars => menu || edge;
   Timer? auto;
   double viewW = 0, viewH = 0;
@@ -153,9 +158,8 @@ abstract class _ReaderBase extends State<ReaderScreen> with SingleTickerProvider
   void _setMode(String m);
   void _toggleAuto();
   Future<void> _fullscreen();
-  void _tap(TapUpDetails d);
-  String _actionAt(Offset p);
-  Offset _onScreen(Offset global);
+  void _tap(TapUpDetails d, {VoidCallback? zoom});
+  void _zoomedTo(bool on, {bool moving = false});
   Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false});
   bool _two(Size view);
   Widget _gapView(GapSlot g) => ChapterGap(reading, g, background: background);
@@ -167,12 +171,32 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   bool? _sysBars;
   String _orientation = '';
   bool? _awake;
+
+  /// The room the system's bars will take, known while they're hidden: Hon's bars leave it from the
+  /// start instead of moving when the system's come in.
+  EdgeInsets _barRoom = EdgeInsets.zero;
+  Size? _roomFor;
+
+  Future<void> _askBarRoom(Size view) async {
+    if (view == _roomFor) return;
+    _roomFor = view;
+    final room = await AppWindow.barRoom();
+    if (mounted && room != null && room != _barRoom) setState(() => _barRoom = room);
+  }
+
+  MediaQueryData _withBarRoom(MediaQueryData m) {
+    final r = _barRoom / m.devicePixelRatio, p = m.padding;
+    return m.copyWith(
+        padding: EdgeInsets.fromLTRB(math.max(p.left, r.left), math.max(p.top, r.top), math.max(p.right, r.right), math.max(p.bottom, r.bottom)));
+  }
   final retryTick = <String, int>{};
 
-  Reading _open(Gallery g, List<LocalPage>? pages, int start) => Reading((gallery: g, pages: pages),
-      start: start,
+  Reading _open() => Reading((gallery: widget.gallery, pages: widget.pages),
+      start: widget.start,
+      within: widget.within,
       find: widget.chapters,
       record: app.history.record,
+      sizeOf: (c, i) => fileSizes[image(c, i)],
       runOn: () => app.settings.b('reader.runOn'))
     ..onPrepended = _prepended
     ..onReplaced = _replaced
@@ -208,8 +232,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   void didUpdateWidget(ReaderScreen old) {
     super.didUpdateWidget(old);
     if (old.gallery.key == widget.gallery.key) return;
-    reading.dispose();
-    reading = _open(widget.gallery, widget.pages, widget.start);
+    reading
+      ..recordWithin()
+      ..dispose();
+    reading = _open();
     _mode = null;
     if (_shapeWanted) WidgetsBinding.instance.addPostFrameCallback((_) => mounted && _shapeWanted ? _measureShape() : null);
   }
@@ -228,9 +254,8 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     final fit = app.settings.s('reader.fit');
     const any = 1 << 20;
     if (full || viewW == 0 || (!webtoon && fit == 'none')) return BoxImage(image(c, i), width: any, height: any, fit: BoxFit.contain, page: true);
-    final dpr = MediaQuery.devicePixelRatioOf(context);
     // In steps, so resizing a window doesn't decode again for every pixel.
-    int px(double v) => (v * dpr / 128).ceil() * 128;
+    int px(double v) => (v * _dpr / 128).ceil() * 128;
     final w = webtoon ? viewW * app.settings.d('reader.maxWidth') / 100 : viewW;
     return BoxImage(image(c, i),
         width: !webtoon && fit == 'height' ? any : px(w), height: webtoon || fit == 'width' ? any : px(viewH), fit: BoxFit.contain, page: true);
@@ -244,7 +269,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   @override
   void initState() {
     super.initState();
-    reading = _open(widget.gallery, widget.pages, widget.start);
+    reading = _open();
     _live++;
     _system();
     app.settings.addListener(_forgetMode);
@@ -253,6 +278,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     // After the first frame: pages below (a series' chapter list) rebuild on change.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      LastShown.drop();
       reading.recordNow();
       if (_shapeWanted) _measureShape();
       _measureAhead();
@@ -264,10 +290,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   static int _live = 0;
   ModalRoute<Object?>? _route;
   bool _leaving = false;
+  double _dpr = 1;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _dpr = MediaQuery.devicePixelRatioOf(context);
     final r = ModalRoute.of(context);
     if (r == _route) return;
     _route?.animation?.removeStatusListener(_routeMoved);
@@ -330,6 +358,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   @override
+  void deactivate() {
+    LastShown.keep([for (final (c, i) in webtoon ? stripShown() : pagerShown()) _decoded(c, i)]);
+    super.deactivate();
+  }
+
+  @override
   void dispose() {
     reading.dispose();
     HardwareKeyboard.instance.removeHandler(_watchCtrl);
@@ -341,6 +375,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (_awake ?? false) AppWindow.keepAwake(false);
     if (_orientation != 'auto') SystemChrome.setPreferredOrientations(const []);
     auto?.cancel();
+    _tapWait?.cancel();
     for (final (stream, held) in _ahead.values) {
       stream.removeListener(held);
     }
@@ -349,7 +384,11 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     // Not under the next chapter's reader, which has its own.
     if (--_live == 0 && _sysBars != true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // After teardown, since listeners rebuild.
-    scheduleMicrotask(app.history.settle);
+    final left = reading;
+    scheduleMicrotask(() {
+      left.recordWithin();
+      app.history.settle();
+    });
     super.dispose();
   }
 
@@ -374,16 +413,20 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   final _ahead = <ImageProvider, (ImageStream, ImageStreamListener)>{};
 
   void _preload() {
-    final want = {for (final (c, i) in reading.ahead(app.settings.i('reader.preload'))) _decoded(c, i)};
+    final want = {for (final (c, i) in reading.ahead(app.settings.i('reader.preload'))) _decoded(c, i): (c, i)};
     _ahead.removeWhere((provider, held) {
-      if (want.contains(provider)) return false;
+      if (want.containsKey(provider)) return false;
       held.$1.removeListener(held.$2);
       return true;
     });
     final config = createLocalImageConfiguration(context);
-    for (final provider in want) {
+    for (final MapEntry(key: provider, value: (c, i)) in want.entries) {
       if (_ahead.containsKey(provider)) continue;
-      final stream = provider.resolve(config), held = ImageStreamListener((info, _) => info.dispose(), onError: (_, _) {});
+      final stream = provider.resolve(config), held = ImageStreamListener((info, _) {
+        final size = _fileSize(c, i, info);
+        info.dispose();
+        _measured(c, i, size);
+      }, onError: (_, _) {});
       stream.addListener(held);
       _ahead[provider] = (stream, held);
     }
@@ -417,10 +460,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     final slot = reading.slotOf(c, i), before = webtoon ? stripExtent(slot) : 0.0;
     if (!reading.measured(c, i, size)) return;
     setState(() {});
-    // Keep the current view in place when earlier pages resize.
-    if (webtoon && slot < reading.at && scroll.hasClients) {
-      scroll.position.correctBy(stripExtent(slot) - before);
-    }
+    if (webtoon) stripResized(slot, stripExtent(slot) - before);
   }
 
   @override
@@ -457,7 +497,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       case 'zoomIn' || 'zoomOut' || 'zoomReset':
         final k = switch (a) { 'zoomIn' => 1.25, 'zoomOut' => 1 / 1.25, _ => 0.0 };
         if (webtoon) {
-          stripZoomTo(k == 0 ? 1 : wz * k, Offset(viewW / 2, viewH / 2));
+          stripZoomBy(k);
         } else {
           pageZoom.page?.zoomBy(k);
         }
@@ -511,11 +551,15 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   @override
   void _setMode(String m) {
-    final keep = page;
+    final keep = page, within = reading.within;
     app.settings.pickMode(widget.gallery, m, tall: chapter.session.tall);
     forgetPager();
-    setState(() => zoomed = false);
-    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? goTo(keep) : null);
+    setState(() => zoomed = sharp = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      reading.turnTo(keep, within: within);
+      webtoon ? stripToReading() : pagerToReading();
+    });
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
@@ -542,29 +586,91 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     return KeyEventResult.ignored;
   }
 
-  @override
   String _actionAt(Offset p) {
     final s = app.settings, f = p.dx / viewW, z = s.d('reader.tapZone') / 100;
     return s.s(f < z ? 'reader.tapLeft' : f > 1 - z ? 'reader.tapRight' : 'reader.tapCenter');
   }
 
-  // A page zoomed by touch is being panned, not turned.
+  Timer? _tapWait;
+  bool _tapOpen = false; // a second tap would make the last one a double-tap
+  VoidCallback? _tapRest; // what the last tap does, once it isn't one
+  bool? _menuWas; // before the last tap
+  Offset _tapAt = Offset.zero;
+
+  /// By touch, a tap where a double-tap zooms holds until no finger lands again. A slower second
+  /// tap still zooms, and puts the bars back as they were. A mouse's clicks act at once.
   @override
-  void _tap(TapUpDetails d) => act(zoomed && !isDesktop(context) ? 'menu' : _actionAt(_onScreen(d.globalPosition)));
+  void _tap(TapUpDetails d, {VoidCallback? zoom}) {
+    final touch = !isDesktop(context), at = _onScreen(d.globalPosition);
+    // A page zoomed by touch is being panned, not turned.
+    final a = zoomed && touch ? 'menu' : _actionAt(at);
+    final doubles = zoom != null && app.settings.d('reader.doubleTapZoom') > 1 && (a == 'menu' || (touch && !app.settings.b('reader.fastTaps')));
+    if (doubles && _tapOpen && _nearTap(at)) {
+      if (_tapRest == null) _setMenu(_menuWas ?? menu);
+      _tapRest = null;
+      _finishTap();
+      return zoom();
+    }
+    _finishTap();
+    if (!doubles) return act(a);
+    _tapAt = at;
+    _menuWas = menu;
+    setState(() => _tapOpen = true);
+    if (!touch) {
+      act(a);
+      _tapWait = Timer(kDoubleTapTimeout, _finishTap);
+      return;
+    }
+    _tapRest = () => act(a);
+    _tapWait = Timer(tapHold, () {
+      // Only the bars can be taken back.
+      if (a != 'menu') return _finishTap();
+      _tapRest = null;
+      act(a);
+      _tapWait = Timer(kDoubleTapTimeout - tapHold, _finishTap);
+    });
+  }
+
+  bool _nearTap(Offset at) => (at - _tapAt).distance < kDoubleTapSlop;
+
+  /// The last tap was just that: it acts, if it hasn't yet.
+  void _finishTap() {
+    _tapWait?.cancel();
+    if (!_tapOpen || !mounted) return;
+    final rest = _tapRest;
+    _tapRest = null;
+    setState(() => _tapOpen = false);
+    rest?.call();
+  }
+
+  @override
+  void _zoomedTo(bool on, {bool moving = false}) {
+    final clear = moving ? sharp : on;
+    if (zoomed == on && sharp == clear) return;
+    setState(() {
+      zoomed = on;
+      sharp = clear;
+    });
+  }
 
   /// Where on the reader a tap was: tap zones are the screen's, not a page's, which may be halfway
   /// in while it slides.
-  @override
   Offset _onScreen(Offset global) => (context.findRenderObject() as RenderBox?)?.globalToLocal(global) ?? global;
 
   void _fingerDown(PointerDownEvent e) {
+    settleStripZoom();
+    pageZoom.page?.settle();
     if (e.kind != PointerDeviceKind.touch) return;
+    // Perhaps a double-tap's second: what it turns out to be decides.
+    if (_tapOpen && _nearTap(e.localPosition)) _tapWait?.cancel();
     fingers[e.pointer] = e.localPosition;
     // Two fingers never scroll or turn pages.
     if (fingers.length == 2) setState(() {});
   }
 
   void _fingerUp(PointerEvent e) {
+    // Not a tap, or it would be over: a scroll or a pinch came after the last one.
+    if (_tapOpen && !(_tapWait?.isActive ?? false)) _tapWait = Timer(Duration.zero, _finishTap);
     if (fingers.remove(e.pointer) == null || fingers.length != 1) return;
     if (webtoon && (wz - 1).abs() < .06) stripZoomTo(1, Offset(viewW / 2, viewH / 2));
     setState(() {});
@@ -583,6 +689,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       key: ValueKey('$key-${retryTick[key] ?? 0}'),
       provider: _decoded(c, i, full: full),
       fit: fit,
+      ready: !webtoon && app.settings.s('reader.fit') == 'contain' || c.session.heights.containsKey(i),
       label: '${i + 1}',
       source: app.sources[c.gallery.source],
       onSize: (info) => _measured(c, i, _fileSize(c, i, info)),
@@ -600,7 +707,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       if (_lastMode != null) {
         forgetPager();
         resetStripZoom();
-        zoomed = false;
+        zoomed = sharp = false;
       }
       if (webtoon) wz = chapter.session.keptZoom ?? 1;
       _lastMode = mode;
@@ -630,9 +737,11 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
           child: LayoutBuilder(builder: (context, box) {
             viewW = box.maxWidth;
             viewH = box.maxHeight;
+            if (!isDesktop(context)) unawaited(_askBarRoom(box.biggest));
             final turned = webtoon && _lastW > 0 && _lastW != viewW;
             _lastW = viewW;
-            if (webtoon && reading.at > 0 && (!scroll.hasClients || turned)) {
+            if (webtoon && (reading.at > 0 || reading.within != null) && (!scroll.hasClients || turned)) {
+              _placing = true;
               WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? stripToReading() : null);
             }
             return MouseRegion(onHover: _hover, child: Listener(onPointerSignal: _wheel, child: Stack(children: [
@@ -661,7 +770,28 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                         style: const TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 4), Shadow(blurRadius: 4)])),
                   ),
                 ),
-              if (bars) ...(isDesktop(context) ? desktopBars(context) : touchBars(context)),
+              if (isDesktop(context)) ...[
+                if (bars) ...desktopBars(context),
+              ] else
+                Positioned.fill(
+                  // The second tap of a double-tap is the page's, not a button's that just came up.
+                  child: IgnorePointer(
+                    ignoring: _tapOpen,
+                    child: AnimatedSwitcher(
+                      // Glass can't fade: its blur only shows at full strength.
+                      // In about as slowly as Android's own bars, so both come up together.
+                      duration: iosStyle(context) ? Duration.zero : Motion.of(Motion.slow),
+                      reverseDuration: iosStyle(context) ? Duration.zero : Motion.of(Motion.fast),
+                      child: bars
+                          ? MediaQuery(
+                              key: const ValueKey('bars'),
+                              data: _withBarRoom(MediaQuery.of(context)),
+                              child: Builder(builder: (context) => Stack(fit: StackFit.expand, children: touchBars(context))),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
             ])));
           }),
         ),

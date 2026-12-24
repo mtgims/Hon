@@ -11,6 +11,7 @@ import '../core/blacklist.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
+import '../core/settings.dart' show Settings;
 import '../sources/source.dart';
 import 'blacklist_screen.dart';
 import 'chapters.dart';
@@ -47,12 +48,12 @@ Future<void> openLoading(BuildContext context, String title, Future<Widget> Func
   return replace ? navigator.pushReplacement<void, void>(route) : navigator.push<void>(route);
 }
 
-/// Opens the reader, resuming unless [page] is given. Series open where they were left off.
-Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, int? page, bool replace = false}) =>
-    openLoading(context, g.title, () => readerFor(g, item: item, page: page), replace: replace);
+/// Opens the reader, resuming unless [at] is given. Series open where they were left off.
+Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, Spot? at, bool replace = false}) =>
+    openLoading(context, g.title, () => readerFor(g, item: item, at: at), replace: replace);
 
 /// The reader for [g], once its pages are known.
-Future<Widget> readerFor(Gallery g, {LibraryItem? item, int? page}) async {
+Future<Widget> readerFor(Gallery g, {LibraryItem? item, Spot? at}) async {
   if (g.isSeries) return seriesReader(item?.gallery ?? g);
   List<LocalPage>? pages;
   if (item != null) {
@@ -65,9 +66,9 @@ Future<Widget> readerFor(Gallery g, {LibraryItem? item, int? page}) async {
   }
   await app.history.loadSeries(g.seriesKey);
   final h = app.history.of(g);
-  final start = page ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.page : 0);
+  final spot = at ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.spot : chapterStart);
   final saved = app.chapters.savedSeries(g.key);
-  return ReaderScreen(g, pages: pages, start: start, chapters: g.chapter.isNotEmpty || saved != null ? neighbourChapter : null);
+  return ReaderScreen(g, pages: pages, start: spot.page, within: spot.within, chapters: g.chapter.isNotEmpty || saved != null ? neighbourChapter : null);
 }
 
 void queueDownloads(BuildContext context, Iterable<Gallery> gs) {
@@ -114,7 +115,7 @@ Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at
 Future<void> deleteItem(BuildContext context, LibraryItem it) async {
   if (!await confirm(context, tr('Delete from disk?'), displayTitle(it.gallery), ok: tr('Delete'), danger: true)) return;
   try {
-    await app.library.delete(it);
+    await app.deleteFiles(it);
   } catch (e) {
     if (context.mounted) toast(context, tr('Could not delete: {error}', {'error': e}));
   }
@@ -140,8 +141,9 @@ Future<String?> pickFavoriteFolder(BuildContext context, Source s) async {
   return picked;
 }
 
+/// [ownPage]: opened from the title's own page, which has no page of details to go to.
 Future<void> showGalleryMenu(BuildContext context, Gallery g,
-    {Offset? at, LibraryItem? item, Selection? selection, List<MenuAct> extra = const []}) {
+    {bool ownPage = false, Offset? at, LibraryItem? item, Selection? selection, List<MenuAct> extra = const []}) {
   final src = app.sources[g.source];
   final it = item ?? app.library.byKey[g.key];
   final rule = app.settings.verdict(g, 'browse').rule;
@@ -149,7 +151,7 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
   return showActions(context, at: at, top: touch ? _SheetHead(g, it) : null, [
     MenuAct.header(displayTitle(g)),
     MenuAct(tr('Read'), !canRead(g, it) ? null : () => openReader(context, g, item: it), icon: Icons.menu_book, quick: true),
-    MenuAct(tr('Details'), () => openDetail(context, g, item: it), icon: Icons.info_outline, quick: true),
+    if (!ownPage) MenuAct(tr('Details'), () => openDetail(context, g, item: it), icon: Icons.info_outline, quick: true),
     if (src != null && (it == null || g.isSeries))
       MenuAct(g.isSeries ? (it == null ? tr('Download all chapters') : tr('Download new chapters')) : tr('Download'), () => queueDownloads(context, [g]),
           icon: Icons.download, quick: true, short: g.isSeries ? (it == null ? tr('Download all') : tr('Download new')) : null),
@@ -198,7 +200,10 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
       const MenuAct.divider(),
       if (!Platform.isAndroid && !Platform.isIOS)
         MenuAct(tr('Open folder'), () => launchUrl(Uri.directory(it.isArchive ? File(it.path).parent.path : it.path)), icon: Icons.folder_open),
-      MenuAct(tr('Delete from disk…'), () => deleteItem(context, it), icon: Icons.delete_outline, danger: true),
+      MenuAct(tr('Delete from disk…'), () async {
+        await deleteItem(context, it);
+        if (ownPage && context.mounted && it.gallery.source == 'local' && !app.shelf.contains(it.gallery)) await Navigator.of(context).maybePop();
+      }, icon: Icons.delete_outline, danger: true),
     ],
   ]);
 }
@@ -213,10 +218,7 @@ class _SheetHead extends StatelessWidget {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final blurred = app.settings.verdict(g, 'browse').action == BlAction.blur;
     Widget cover = GalleryCover(g, item: item, width: 64);
-    if (blurred) {
-      final b = app.settings.d('bl.blur');
-      cover = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover);
-    }
+    if (blurred) cover = blurredCover(cover);
     return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
       ClipRRect(borderRadius: BorderRadius.circular(Radii.sm), child: SizedBox(width: 56, height: 78, child: cover)),
       const SizedBox(width: 14),
@@ -234,6 +236,44 @@ class _SheetHead extends StatelessWidget {
       ),
     ]);
   }
+}
+
+/// [cover] as a "Blur" filter shows it.
+Widget blurredCover(Widget cover) {
+  final b = app.settings.d('bl.blur');
+  return ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover));
+}
+
+/// A row for [gallery] as the user's filters show it: [builder] gets its cover and name, blurred
+/// and unnamed until a tap when they blur it, and what a tap does; the whole row dimmed when they
+/// dim it.
+class FilteredRow extends StatefulWidget {
+  final Gallery gallery;
+
+  /// Which filter setting applies, as for [Settings.verdict].
+  final String where;
+  final Widget cover;
+  final VoidCallback onTap;
+  final Widget Function(BuildContext context, Widget cover, String name, VoidCallback onTap) builder;
+  const FilteredRow(this.gallery, {super.key, this.where = 'browse', required this.cover, required this.onTap, required this.builder});
+  @override
+  State<FilteredRow> createState() => _FilteredRowState();
+}
+
+class _FilteredRowState extends State<FilteredRow> {
+  var _revealed = false;
+
+  @override
+  Widget build(BuildContext context) => Watch(
+        on: [for (final k in const [...Settings.filterParts, 'grid.']) app.settings.part(k)],
+        builder: (context, _) {
+          final g = widget.gallery, action = _revealed ? null : app.settings.verdict(g, widget.where).action;
+          final row = action == BlAction.blur
+              ? widget.builder(context, blurredCover(widget.cover), tr('Blurred by your filters'), () => setState(() => _revealed = true))
+              : widget.builder(context, widget.cover, displayTitle(g), widget.onTap);
+          return action == BlAction.dim ? Opacity(opacity: app.settings.d('bl.dim'), child: row) : row;
+        },
+      );
 }
 
 /// From disk when the gallery is saved.
@@ -396,10 +436,7 @@ class _GalleryCardState extends State<GalleryCard> {
     final blurred = v == BlAction.blur;
 
     Widget cover = _cover(context);
-    if (blurred) {
-      final b = s.d('bl.blur');
-      cover = ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover));
-    }
+    if (blurred) cover = blurredCover(cover);
     final unread = s.b('grid.badgeUnread') && g.isSeries && (widget.unread ?? 0) > 0;
     final done = g.isSeries && widget.unread == 0 && !s.b('grid.badgeDone');
     final badges = <Widget>[
@@ -530,8 +567,6 @@ class _GalleryCardState extends State<GalleryCard> {
   }
 }
 
-double captionHeight(BuildContext c) => app.settings.i('grid.titleLines') * MediaQuery.textScalerOf(c).scale(12) / 12 * 16.5 + 14;
-
 /// [child] while [g] is in the library. Rebuilt only when that flips: the shelf changes for
 /// many other reasons, and every card on screen has one of these.
 class _InLibrary extends StatefulWidget {
@@ -612,7 +647,6 @@ class _GalleryGridState extends State<GalleryGrid> {
   Widget build(BuildContext context) {
     final s = app.settings, gap = s.d('grid.gap') + (isDesktop(context) ? 4 : 0), w = s.d('grid.width');
     final layout = GridLayout.of(context), list = layout == 'list';
-    final captions = layout == 'cover' ? captionHeight(context) : 0.0;
     final edge = isDesktop(context) ? 24.0 : gap.clamp(2.0, 32.0);
     return Listener(
       onPointerSignal: (e) {
@@ -638,7 +672,7 @@ class _GalleryGridState extends State<GalleryGrid> {
                   crossAxisCount: cols,
                   mainAxisSpacing: gap,
                   crossAxisSpacing: gap,
-                  mainAxisExtent: list ? w / s.d('grid.aspect') * .72 : cell / s.d('grid.aspect') + captions,
+                  mainAxisExtent: list ? w / s.d('grid.aspect') * .72 : GridLayout.heightOf(context, layout, cell),
                 ),
                 itemCount: widget.count,
                 itemBuilder: (_, i) => widget.item(i),

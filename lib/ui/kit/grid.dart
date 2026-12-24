@@ -16,9 +16,20 @@ class GridLayout extends InheritedWidget {
     return _layouts.containsKey(l) ? l : app.settings.s('grid.layout');
   }
 
+  /// [of], where only covers fit (a row that scrolls sideways): a detailed list has its titles
+  /// under the covers there.
+  static String covers(BuildContext c) => switch (of(c)) { 'list' => 'cover', final l => l };
+
+  /// How tall a cover [width] wide is in [layout], with its title.
+  static double heightOf(BuildContext c, String layout, double width) =>
+      width / app.settings.d('grid.aspect') + (layout == 'cover' ? captionHeight(c) : 0);
+
   @override
   bool updateShouldNotify(GridLayout old) => old.layout != layout;
 }
+
+/// The room of a title under its cover.
+double captionHeight(BuildContext c) => app.settings.i('grid.titleLines') * MediaQuery.textScalerOf(c).scale(12) / 12 * 16.5 + 14;
 
 /// Layout picker and cover size slider. With [onLayout] the picker only sets [layout] for
 /// this list.

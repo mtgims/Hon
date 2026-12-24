@@ -145,9 +145,11 @@ enum RowPart { lead, main, side }
 /// A row of [main] with [side] after it and [lead] before it, laid out so none of [main]'s words
 /// breaks: when [main] would get less than [need] (its longest word, from [widestWord]), [lead] (a
 /// decoration, such as an icon) is left out, and if that's not enough [side] goes under [main], at
-/// its end. [main] takes the row's width left over, as in an [Expanded].
+/// its end. [main] takes the row's width left over, as in an [Expanded]. The parts are centred on
+/// each other, or start at the [top].
 class KeepWords extends SlottedMultiChildRenderObjectWidget<RowPart, RenderBox> {
-  const KeepWords({super.key, required this.main, required this.need, this.side, this.lead});
+  const KeepWords({super.key, required this.main, required this.need, this.side, this.lead, this.top = false});
+  final bool top;
   final Widget main;
   final double need;
   final Widget? side, lead;
@@ -159,16 +161,24 @@ class KeepWords extends SlottedMultiChildRenderObjectWidget<RowPart, RenderBox> 
   Widget? childForSlot(RowPart slot) => switch (slot) { RowPart.lead => lead, RowPart.main => main, RowPart.side => side };
 
   @override
-  RenderKeepWords createRenderObject(BuildContext context) => RenderKeepWords(Directionality.of(context), need);
+  RenderKeepWords createRenderObject(BuildContext context) => RenderKeepWords(Directionality.of(context), need, top);
 
   @override
   void updateRenderObject(BuildContext context, RenderKeepWords renderObject) => renderObject
     ..direction = Directionality.of(context)
-    ..need = need;
+    ..need = need
+    ..top = top;
 }
 
 class RenderKeepWords extends RenderBox with SlottedContainerRenderObjectMixin<RowPart, RenderBox> {
-  RenderKeepWords(this._direction, this._need);
+  RenderKeepWords(this._direction, this._need, [this._top = false]);
+
+  bool _top;
+  set top(bool t) {
+    if (t == _top) return;
+    _top = t;
+    markNeedsLayout();
+  }
 
   TextDirection _direction;
   set direction(TextDirection d) {
@@ -215,19 +225,20 @@ class RenderKeepWords extends RenderBox with SlottedContainerRenderObjectMixin<R
     sideUnder = l.sideUnder;
     final rtl = _direction == TextDirection.rtl;
     double x(double from, double w) => rtl ? size.width - from - w : from;
+    double y(double h) => _top ? 0 : (size.height - h) / 2;
     var at = 0.0;
     if (_lead != null && !leadOut) {
-      _offset(_lead!, Offset(x(0, l.lead.width), (size.height - l.lead.height) / 2));
+      _offset(_lead!, Offset(x(0, l.lead.width), y(l.lead.height)));
       at = l.lead.width;
     }
-    final mainY = sideUnder ? 0.0 : (size.height - l.main.height) / 2;
+    final mainY = sideUnder ? 0.0 : y(l.main.height);
     _offset(_main, Offset(x(at, l.main.width), mainY));
     if (_side != null) {
       _offset(
           _side!,
           sideUnder
               ? Offset(x(size.width - l.side.width, l.side.width), l.main.height)
-              : Offset(x(at + l.main.width, l.side.width), (size.height - l.side.height) / 2));
+              : Offset(x(at + l.main.width, l.side.width), y(l.side.height)));
     }
   }
 

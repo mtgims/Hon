@@ -161,22 +161,6 @@ class _Cached {
 
 /// One download and everyone waiting for it. Its [stop] stops once every caller's has; a caller
 /// without one keeps it going.
-class _Fetch {
-  final stop = Stop();
+class _Fetch extends SharedStop {
   late final Future<Uint8List> bytes;
-  final _callers = <Stop>[];
-  var _kept = false;
-
-  void join(Stop? caller) {
-    if (caller == null) {
-      _kept = true;
-      return;
-    }
-    _callers.add(caller);
-    caller.onStop(_left);
-  }
-
-  void _left() {
-    if (!_kept && _callers.every((c) => c.stopped)) stop.stop();
-  }
 }

@@ -13,13 +13,22 @@ import io.flutter.plugin.common.MethodChannel
  * folder and name, so nothing lands in the library or in Hon's own folder under Android/data,
  * which Files can't open and which goes with Hon when it's uninstalled.
  */
-class SaveFile(private val activity: Activity) {
+class SaveFile(private val activity: Activity, private val pickFiles: PickFiles) {
     private var waiting: MethodChannel.Result? = null
     private var bytes: ByteArray? = null
 
     fun register(messenger: BinaryMessenger) {
+        pickFiles.register(messenger)
         MethodChannel(messenger, "hon/files").setMethodCallHandler { call, result ->
-            if (call.method != "save") return@setMethodCallHandler result.notImplemented()
+            when (call.method) {
+                "save" -> {}
+                "pick" -> return@setMethodCallHandler pickFiles.pick(call, result)
+                "stopPick" -> {
+                    pickFiles.stopPick()
+                    return@setMethodCallHandler result.success(null)
+                }
+                else -> return@setMethodCallHandler result.notImplemented()
+            }
             // One picker at a time: an earlier one still open counts as cancelled.
             waiting?.success(null)
             waiting = result

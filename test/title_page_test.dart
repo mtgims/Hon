@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/title_page.dart';
 import 'package:hon/ui/tokens.dart';
 import 'package:image/image.dart' as img;
@@ -176,5 +177,24 @@ void main() {
     expect(shortCount(1234), '1.2k');
     expect(shortCount(56789), '57k');
     expect(shortCount(4100000), '4.1M');
+  });
+
+  testWidgets("a tap on a series' cut title shows all of it; it doesn't start reading, as the cover behind it does", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    const long = 'The Lamplighter of the Seventh Harbour Who Was Sent Away in Winter and Came Back With a Borrowed Name and Three Hundred Candles';
+    var read = 0;
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: TitlePage(title: long, cover: (_, _, _) => const ColoredBox(color: Colors.red), onCoverTap: () => read++, tabs: const []))));
+    await t.pump();
+    await t.tap(find.text(long).hitTestable().last);
+    await t.pump();
+    expect(find.byWidgetPredicate((w) => w is SelectableText && w.data == long), findsOneWidget);
+    await t.tap(find.byType(FoldTitle));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.byWidgetPredicate((w) => w is SelectableText && w.data == long), findsNothing, reason: 'cut again');
+    expect(read, 0);
+    await t.tapAt(t.getTopLeft(find.byType(FoldTitle)) - const Offset(-40, 40));
+    await t.pump(const Duration(seconds: 1));
+    expect(read, 1);
+    await t.pumpWidget(const SizedBox());
   });
 }

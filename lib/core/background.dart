@@ -107,7 +107,7 @@ class ScheduledChecks {
   ChapterNotice? notice() {
     final started = shelf.checkStarted, seen = shelf.lastSeen;
     if (started == null) return null;
-    final found = shelf.updates.takeWhile((u) => !u.at.isBefore(started) && (seen == null || u.at.isAfter(seen))).toList();
+    final found = shelf.shownUpdates.takeWhile((u) => !u.at.isBefore(started) && (seen == null || u.at.isAfter(seen))).toList();
     if (found.isEmpty) return null;
     final titles = <String>{for (final u in found) ?shelf.entries[u.key]?.gallery.title};
     return (

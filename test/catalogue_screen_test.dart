@@ -3,14 +3,18 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/catalogue.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/core/query.dart';
+import 'package:hon/core/settings.dart';
 import 'package:hon/ui/browse.dart' show AllSourcesResults;
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
+import 'package:hon/ui/gallery_card.dart' show GalleryCard;
+import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/kit/kit.dart' show FadeOut, FoldLink, FoldText;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -24,7 +28,7 @@ void main() {
 
   testWidgets('a new page of the catalogue builds only its own tiles, never one already shown', (t) async {
     final titles = [for (var i = 1; i <= 150; i++) FakeTitle(i, 'Title $i')];
-    App.testCatalogue = (_) => memoryCatalogue(titles);
+    App.testCatalogue = (_) => memoryCatalogue(titles: titles);
     await start(t, size: const Size(1000, 800));
     await t.pumpWidget(MaterialApp(home: Scaffold(body: CatalogueGrid(const CatalogueQuery()))));
     await t.pumpAndSettle();
@@ -53,30 +57,143 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets("a search shows the catalogue's titles for its words above the sources, and opens one", (t) async {
-    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
-    await t.pumpWidget(MaterialApp(home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'iron')))));
+  Future<_Counting> searching(WidgetTester t, {String layout = 'touch', Size size = const Size(390, 844), List<Gallery> items = const [], bool fails = false}) async {
+    await start(t, layout: layout, size: size, style: 'material');
+    final a = _Counting('a', items, fails: fails);
+    app.sources
+      ..clear()
+      ..addAll({'a': a, 'b': _Counting('b', const [], fails: fails)});
+    return a;
+  }
+
+  Future<void> search(WidgetTester t, String words) async {
+    await t.enterText(find.byType(TextField).first, words);
+    await t.testTextInput.receiveAction(TextInputAction.search);
     await t.pumpAndSettle();
-    expect(find.text('Catalogue'), findsOneWidget);
+  }
+
+  for (final (layout, size) in const [('touch', Size(390, 844)), ('desktop', Size(1400, 860))]) {
+    testWidgets('a search looks on the sources or in the catalogue, and going between them asks nothing twice ($layout)', (t) async {
+      final a = await searching(t, layout: layout, size: size, items: [Gallery(source: 'a', id: '1', title: 'Iron Kettle', kind: 'series')]);
+      await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery()), focus: true)));
+      await t.pumpAndSettle();
+      if (layout == 'desktop') expect(find.text('Search all sources'), findsOneWidget);
+      await search(t, 'iron');
+      expect(find.text('Iron Kettle'), findsWidgets);
+      expect(find.text('Iron Harbor'), findsNothing, reason: "the sources' results are only theirs");
+      final asked = a.searches.length;
+
+      final before = t.getRect(find.text('Catalogue'));
+      await t.tap(find.text('Catalogue'));
+      await t.pumpAndSettle();
+      expect(t.getRect(find.text('Catalogue')), before);
+      if (layout == 'desktop') expect(find.text('Search the catalogue'), findsOneWidget);
+      expect(find.text('Iron Harbor'), findsOneWidget);
+      expect(find.text('Iron Kettle'), findsNothing);
+      expect(find.text('All sources'), findsNothing);
+
+      await t.tap(find.text('My sources'));
+      await t.pumpAndSettle();
+      expect(find.text('Iron Kettle'), findsWidgets);
+      expect(a.searches, hasLength(asked), reason: 'its results were kept');
+
+      await t.tap(find.text('Catalogue'));
+      await t.pumpAndSettle();
+      await search(t, 'moonlit');
+      expect(find.text('Moonlit Garden'), findsOneWidget);
+      expect(a.searches, hasLength(asked));
+      expect(app.settings.recent.map(describe).first, 'Catalogue: moonlit');
+      await t.tap(find.text('My sources'));
+      await t.pumpAndSettle();
+      expect(a.searches.last, 'moonlit', reason: 'other words are asked for');
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('a recent search of the catalogue looks there again, and does not make it where the next search goes', (t) async {
+    final a = await searching(t);
+    app.settings.recent = [FeedTab('', catalogueSource, SearchQuery(text: 'iron'))];
+    await t.pumpWidget(const MaterialApp(home: SearchScreen()));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Catalogue: iron'));
+    await t.pumpAndSettle();
     expect(find.text('Iron Harbor'), findsOneWidget);
-    expect(find.text('Moonlit Garden'), findsNothing);
+    expect(a.searches, isEmpty);
+    expect(searchTarget, isNot(catalogueSource));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a search of all sources that finds nothing offers the catalogue, for the same words', (t) async {
+    await searching(t);
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'iron')))));
+    await t.pumpAndSettle();
+    expect(find.text('Nothing found'), findsOneWidget, reason: 'said once, not for each source');
+    await t.tap(find.widgetWithText(FilledButton, 'Search the catalogue'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Iron Harbor'));
     await t.pumpAndSettle();
     expect(find.byType(CatalogueTitleScreen), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('with the catalogue off a search shows only the sources', (t) async {
-    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+  testWidgets('the catalogue is not offered when a source has something, hidden or not, or when all of them failed', (t) async {
+    Future<void> none(String why) async {
+      await t.pumpWidget(MaterialApp(home: SearchScreen(key: UniqueKey(), initial: FeedTab('', allSources, SearchQuery(text: 'iron')))));
+      await t.pumpAndSettle();
+      expect(find.text('Search the catalogue'), findsNothing, reason: why);
+      await t.pumpWidget(const SizedBox());
+    }
+
+    await searching(t, items: [Gallery(source: 'a', id: '1', title: 'Iron Kettle', kind: 'series')]);
+    await none('found');
+    app.settings.rules = [BlRule(field: BlField.title, pattern: 'Iron Kettle')];
+    await none('hidden');
+    await searching(t, fails: true);
+    await none('failed');
+  });
+
+  // Covers are 7:10 unless changed: the title is on that part of the card, under it or nowhere.
+  for (final (layout, where) in [('', 'over'), ('cover', 'under'), ('list', 'under'), ('bare', 'none')]) {
+    testWidgets("a search's covers and Similar follow the layout: ${layout.isEmpty ? 'default' : layout}", (t) async {
+      App.testCatalogue = (_) => memoryCatalogue(similar: const [FakeTitle(20, 'Harbor Lights')]);
+      await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+      app.sources['s'] = _Held('s', [Gallery(source: 's', id: '1', title: 'Iron Kettle', kind: 'series')])..gate.complete();
+      if (layout.isNotEmpty) app.settings.set('grid.layout', layout);
+
+      void check(Type type, String name) {
+        final card = find.byType(type), title = find.descendant(of: card, matching: find.text(name));
+        expect(card, findsOneWidget, reason: name);
+        final r = t.getRect(card), coverEnds = r.top + r.width * 10 / 7;
+        expect(r.bottom, where == 'under' ? greaterThan(coverEnds + 20) : moreOrLessEquals(coverEnds, epsilon: 1), reason: name);
+        if (where == 'none') return expect(title, findsNothing);
+        expect(t.getRect(title).center.dy, where == 'over' ? lessThan(coverEnds) : greaterThan(coverEnds), reason: name);
+      }
+
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'iron')))));
+      await t.pumpAndSettle();
+      check(GalleryCard, 'Iron Kettle');
+
+      await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, 'Moonlit Garden')))!)));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Similar'));
+      await t.pumpAndSettle();
+      check(CatalogueTile, 'Harbor Lights');
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('with the catalogue off a search has only the sources', (t) async {
+    await searching(t);
     app.settings.set('catalogue.on', false);
-    await t.pumpWidget(MaterialApp(home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'iron')))));
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'iron')))));
     await t.pumpAndSettle();
-    expect(find.text('Iron Harbor'), findsNothing);
+    expect(find.text('My sources'), findsNothing);
+    expect(find.text('Search the catalogue'), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('titles show by their English name, or the original when Settings › Browse says so', (t) async {
-    App.testCatalogue = (_) => memoryCatalogue([const FakeTitle(1, 'Heungmakgaga Hwanggeum Jikjangida', english: "The Dream Job Is in the Villain's House")]);
+    App.testCatalogue = (_) => memoryCatalogue(titles: [const FakeTitle(1, 'Heungmakgaga Hwanggeum Jikjangida', english: "The Dream Job Is in the Villain's House")]);
     await start(t, size: const Size(1000, 800));
     await t.pumpWidget(MaterialApp(home: Scaffold(body: CatalogueGrid(const CatalogueQuery()))));
     await t.pumpAndSettle();
@@ -160,15 +277,40 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets("a long title shows whole over the cover, which grows to hold it", (t) async {
+  testWidgets('a long title is cut to the title lines, a tap shows it all and another cuts it again', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     const long = 'The Executed, Time-Rewound Sixth Prince Abandons His Homeland and Swears Revenge with the Guillotine Princess of a Neighboring Empire';
     final title = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, long)))!;
     await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
     await t.pump();
+    Finder cut(int lines) => find.byWidgetPredicate((w) => w is Text && w.data == long && w.maxLines == lines && w.overflow == TextOverflow.ellipsis);
     final whole = find.byWidgetPredicate((w) => w is SelectableText && w.data == long);
+    double figures() => t.getRect(find.textContaining('chapters', findRichText: true)).top;
+    expect(cut(3), findsOneWidget);
+    expect(whole, findsNothing);
+    final folded = figures();
+    await t.tap(cut(3));
+    await t.pump();
     expect(whole, findsOneWidget);
-    expect(t.getRect(find.textContaining('chapters', findRichText: true)).top, greaterThan(t.getRect(whole).bottom), reason: 'the figures come after it');
+    expect(figures(), greaterThan(t.getRect(whole).bottom), reason: 'the cover grows to hold it, the figures come after it');
+    expect(figures(), greaterThan(folded));
+    await t.tap(whole);
+    await t.pump(const Duration(seconds: 1));
+    expect(cut(3), findsOneWidget);
+    expect(figures(), folded);
+    await t.pumpWidget(const SizedBox());
+
+    app.settings.set('detail.titleLines', 1.0);
+    await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
+    await t.pump();
+    expect(cut(1), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+
+    final short = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(2, 'Moonlit Garden')))!;
+    app.settings.set('detail.titleLines', 3.0);
+    await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(short)));
+    await t.pump();
+    expect(find.byWidgetPredicate((w) => w is SelectableText && w.data == 'Moonlit Garden'), findsOneWidget, reason: 'one that fits can be selected right away');
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
@@ -354,5 +496,18 @@ class _Held extends SiteLike {
   Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     await gate.future;
     return super.search(q, cursor: cursor, stop: stop);
+  }
+}
+
+class _Counting extends SiteLike {
+  _Counting(String id, this.items, {this.fails = false}) : super(id, 'Site $id', items);
+  final List<Gallery> items;
+  final bool fails;
+  final searches = <String>[];
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
+    searches.add(q.text);
+    if (fails) throw const SocketException('No route to host');
+    return ResultPage(items);
   }
 }

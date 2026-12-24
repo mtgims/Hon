@@ -9,7 +9,8 @@ import 'models.dart';
 ///
 /// History: `series` holds each series' details once (what the first entry of a series carries
 /// in history.json), `history` a row per reading; a reading of a gallery that isn't a chapter
-/// keeps its whole gallery in `gallery`. `at` is microseconds since the epoch.
+/// keeps its whole gallery in `gallery`. `at` is microseconds since the epoch. `spot` is how far
+/// down the page it was left ([Spot.within]); null for the page as a whole.
 ///
 /// The library: `titles` a row per title, in the order they were added (rowid), with its details
 /// as JSON; `chapters` each series' list as its site last gave it, in order; `updates` the
@@ -21,17 +22,18 @@ import 'models.dart';
 /// worked out with that isn't in this file (the chapter filter, chapters saved on disk).
 ///
 /// `meta` also notes the history.json and library.json last brought in.
-const honSchema = Schema(2, [
+const honSchema = Schema(3, [
   'CREATE TABLE series (key TEXT PRIMARY KEY, details TEXT NOT NULL) WITHOUT ROWID',
   '''CREATE TABLE history (
     series TEXT NOT NULL, chapter TEXT NOT NULL, page INTEGER NOT NULL, at INTEGER NOT NULL,
     pages INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL DEFAULT '', number REAL, posted TEXT, gallery TEXT,
     marked INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0,
-    PRIMARY KEY (series, chapter)) WITHOUT ROWID''',
+    spot REAL, PRIMARY KEY (series, chapter)) WITHOUT ROWID''',
   'CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID',
   ..._library,
 ], upgrade: {
   1: _library,
+  2: ['ALTER TABLE history ADD COLUMN spot REAL'],
 });
 
 const _library = [
@@ -78,19 +80,23 @@ void runOps(Database db, List<Op> ops) {
   }
 }
 
-Chapter chapterFrom(Row r) {
-  final groups = r['groups'] as String?;
+Chapter chapterFrom(Row r, [ChapterRepeats? repeats]) {
+  final json = r['groups'] as String?, language = r['language'] as String;
+  final groups = json == null ? const <String>[] : [for (final g in jsonDecode(json) as List) '$g'];
   return Chapter(
     id: r['id'] as String,
     title: r['title'] as String,
     number: (r['number'] as num?)?.toDouble(),
     posted: r['posted'] == null ? null : DateTime.tryParse(r['posted'] as String),
     pages: r['pages'] as int,
-    language: r['language'] as String,
-    groups: groups == null ? const [] : [for (final g in jsonDecode(groups) as List) '$g'],
+    language: repeats?.language(language) ?? language,
+    groups: repeats?.groups(groups) ?? groups,
   );
 }
 
-List<Chapter> readChapters(Database db, String series) => [
-      for (final r in db.select('SELECT id, title, number, posted, pages, language, groups FROM chapters WHERE series = ? ORDER BY pos', [series])) chapterFrom(r),
-    ];
+List<Chapter> readChapters(Database db, String series) {
+  final repeats = ChapterRepeats();
+  return [
+    for (final r in db.select('SELECT id, title, number, posted, pages, language, groups FROM chapters WHERE series = ? ORDER BY pos', [series])) chapterFrom(r, repeats),
+  ];
+}

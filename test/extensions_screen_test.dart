@@ -423,6 +423,71 @@ var extension = {
     await t.pump(const Duration(minutes: 3));
   });
 
+  testWidgets('an extension taken out of its repo is named, and uninstalled with the rest or by itself', (t) async {
+    await start(t, const Size(390, 844), layout: 'touch', style: 'material');
+    late String url;
+    late Directory repo;
+    void index(List<String> names) => File('${repo.path}/index.json').writeAsStringSync(jsonEncode({
+          'name': 'Test repo',
+          'extensions': [for (final n in names) {'id': '${n.toLowerCase()}.site', 'name': n, 'version': '1.0.0', 'url': '$n.js', 'languages': ['en']}],
+        }));
+    Future<void> installAll() async {
+      index(['Kept', 'Gone']);
+      final r = await app.extensions.preview(repo.uri.toString());
+      app.extensions.addRepo(r);
+      url = r.url.toString();
+      for (final e in r.extensions) {
+        await app.extensions.install(e, r);
+      }
+      index(['Kept']);
+      await app.extensions.checkUpdates();
+    }
+
+    await t.runAsync(() async {
+      await app.extensions.uninstall('example.site');
+      repo = Directory('${app.extensions.dir.path}/../repo')..createSync(recursive: true);
+      for (final n in ['Kept', 'Gone']) {
+        File('${repo.path}/$n.js').writeAsStringSync(code.replaceFirst("id: 'example.site', name: 'Example'", "id: '${n.toLowerCase()}.site', name: '$n'"));
+      }
+      await installAll();
+    });
+    Future<void> wait(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump();
+      }
+      await t.pumpAndSettle();
+    }
+
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    openSettings('Extensions');
+    await t.pumpAndSettle();
+    expect(find.textContaining('No longer in Test repo'), findsOneWidget);
+    await t.tap(find.byTooltip('More').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Uninstall 1 no longer in its repo…'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Uninstall'));
+    await wait(() => app.extensions.installed.length == 1);
+    expect(app.extensions.installed.keys, ['kept.site']);
+
+    await t.runAsync(installAll);
+    await t.pumpAndSettle();
+    Navigator.of(t.element(find.byType(Scaffold).first)).push(MaterialPageRoute<void>(builder: (_) => RepoPage(url)));
+    await wait(() => find.text('No longer in this repo').evaluate().isNotEmpty);
+    expect(find.text('Gone'), findsOneWidget);
+    await t.tap(find.text('Uninstall 2…'));
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, 'Uninstall'));
+    await wait(() => app.extensions.installed.isEmpty);
+    expect(app.extensions.installed, isEmpty);
+    expect(find.text('No longer in this repo'), findsNothing);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(minutes: 3));
+  });
+
   testWidgets('a repo of hundreds builds only the rows on screen, and scrolls to the last', (t) async {
     await start(t, const Size(390, 844), layout: 'touch', style: 'material');
     late String url;

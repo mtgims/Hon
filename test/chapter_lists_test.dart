@@ -57,10 +57,10 @@ void main() {
     expect(chapters.progress(s).started, isFalse);
     history.record(s.chapterOf(s.chapters[1]), 4);
     expect(chapters.progress(s).at?.entry.chapter.id, 'c2');
-    expect(chapters.progress(s).at?.page, 4);
+    expect(chapters.progress(s).at?.spot.page, 4);
     history.record(s.chapterOf(s.chapters[1]), 9);
     expect(chapters.progress(s).at?.entry.chapter.id, 'c3', reason: 'c2 read to its last page');
-    expect(chapters.progress(s).at?.page, 0);
+    expect(chapters.progress(s).at?.spot.page, 0);
   });
 
   test('a chapter read to its end stays read when opened again, and Continue resumes it there', () {
@@ -72,7 +72,7 @@ void main() {
     history.record(c(1), 2);
     expect(chapters.finished(chapters.of(s)[1]), isTrue);
     expect(chapters.progress(s).at?.entry.chapter.id, 'c2');
-    expect(chapters.progress(s).at?.page, 2);
+    expect(chapters.progress(s).at?.spot.page, 2);
     history.record(c(1), 9);
     expect(chapters.progress(s).at?.entry.chapter.id, 'c3', reason: 'at its end again');
     history

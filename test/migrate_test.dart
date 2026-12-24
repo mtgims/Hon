@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'best_versions_test.dart' show SeriesSource, series, upTo;
 import 'favorites_test.dart' show start;
+import 'support/copies.dart';
 
 void main() {
   group('migrate', () {
@@ -107,8 +108,8 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Compare sources'), findsOneWidget);
     expect(find.text('Current'), findsOneWidget);
-    expect(t.getTopLeft(find.textContaining('Beta · 120', findRichText: true)).dy,
-        lessThan(t.getTopLeft(find.textContaining('Alpha · 80', findRichText: true)).dy), reason: 'best first');
+    expect(t.getTopLeft(copyOf('Beta', '120 chapters')).dy,
+        lessThan(t.getTopLeft(copyOf('Alpha', '80 chapters')).dy), reason: 'best first');
     await t.tap(find.text('Move here'));
     await t.pumpAndSettle();
     expect(find.text('Move to Beta?'), findsOneWidget);
@@ -134,12 +135,12 @@ void main() {
     expect(find.text('3 of 3 checked'), findsOneWidget);
     expect(find.text('No other source has it'), findsOneWidget);
     expect(find.text('Already the best copy'), findsOneWidget);
-    expect(find.textContaining('Beta · 120 chapters', findRichText: true), findsOneWidget);
+    expect(copyOf('Beta', '120 chapters'), findsOneWidget);
     await t.tap(find.text('Move'));
     await t.pumpAndSettle();
     await t.tap(find.text('Move').last);
     await t.pumpAndSettle();
-    expect(find.textContaining('Beta · Moved here', findRichText: true), findsOneWidget);
+    expect(copyOf('Beta', 'Moved here'), findsOneWidget);
     expect(app.shelf.entries.keys.toSet(), {'b:solo-leveling', 'a:only-here', 'a:best-here'});
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());

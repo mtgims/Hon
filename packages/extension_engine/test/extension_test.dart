@@ -44,7 +44,9 @@ Future<void> serve(HttpRequest r) async {
       res.statusCode = 404;
       res.write('nope');
     case '/refused':
-      res.statusCode = int.parse(r.uri.queryParameters['code'] ?? '403');
+      res
+        ..statusCode = int.parse(r.uri.queryParameters['code'] ?? '403')
+        ..write(r.uri.queryParameters['say'] ?? '');
     case '/slow':
       await Future.delayed(const Duration(seconds: 3));
       res.write('late');
@@ -283,6 +285,21 @@ void main() {
     await e.call('fail', ['http://localhost:${server.port}/echo']);
     expect(e.netTrouble, {'refused': 1, 'limited': 1, 'unavailable': 1, 'timeouts': 1, 'unreachable': 1, 'elsewhere': 1},
         reason: "a script's own request to an unlisted host never left, so the site did nothing");
+  });
+
+  test("a site's page for a network it refuses is counted apart from other refusals", () async {
+    // As kumanga.com and tmohentai.app answered a VPN's address.
+    const page = '<title>Attention Required! | Cloudflare</title><div id="cf-error-details"><h1>Sorry, you have been blocked</h1></div>';
+    for (final say in [page, 'error code: 1005']) {
+      await e.call('text', ['$base/refused?say=${Uri.encodeQueryComponent(say)}']);
+    }
+    expect(e.netTrouble, {'blocked': 2});
+    // 1010 turns away the kind of client, whatever its network; 1015 is a rate limit.
+    for (final say in ['error code: 1010', 'A chapter where you have been blocked']) {
+      await e.call('text', ['$base/refused?say=${Uri.encodeQueryComponent(say)}']);
+    }
+    await e.call('text', ['$base/refused?code=429&say=error+code:+1015']);
+    expect(e.netTrouble, {'blocked': 2, 'refused': 2, 'limited': 1});
   });
 
   test('only the hosts the manifest lists can be fetched, redirects included', () async {

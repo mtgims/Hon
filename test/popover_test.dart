@@ -57,8 +57,8 @@ void main() {
       final more = t.getRect(find.byTooltip('More'));
       await t.tap(find.byTooltip('More'));
       await t.pumpAndSettle();
-      expectNextTo(t, 'Details', more);
-      expect(popover(t, 'Details').$1.right, closeTo(more.right, 13), reason: 'right edge at the button, or the screen margin');
+      expectNextTo(t, 'Add to library', more);
+      expect(popover(t, 'Add to library').$1.right, closeTo(more.right, 13), reason: 'right edge at the button, or the screen margin');
 
       // Opening one with the page's context is a mistake the tests catch.
       await t.tapAt(const Offset(4, 400));

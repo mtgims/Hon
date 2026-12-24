@@ -98,17 +98,19 @@ class CompareSession extends ChangeNotifier {
       _groups.update([
         [mine],
         for (final l in r.values) l,
-      ], copies.settings.versionsApart);
+      ], copies.settings.versionsApart, keep: gallery.key);
       final found = _groups.groups.where((g) => g.copies.any((c) => c.key == mine.key)).firstOrNull;
       final others = found == null || own ? found : VersionGroup([for (final c in found.copies) if (c.key != mine.key) c]);
       final gr = others == null || others.copies.isEmpty ? null : others;
       group = gr;
       if (gr != null) _groups.load(gr, fresh: own ? gallery.key : null, stop: _stop);
-      compared = gr == null ? null : _loader.compare(gr, partial: true);
+      compared = gr == null ? null : _loader.compare(gr, partial: true, keep: gallery.key);
     }
-    if (!_done.isCompleted && started && !searching && (group == null || (compared?.waiting.isEmpty ?? false))) _done.complete();
+    if (!_done.isCompleted && started && !searching && (group == null || _settled(compared))) _done.complete();
     notifyListeners();
   }
+
+  static bool _settled(Compared? c) => c != null && c.waiting.isEmpty && !c.measuring;
 
   /// Nothing more starts, and nothing is told. Pages already loading finish into [Copies]' cache
   /// for whoever asks next.

@@ -17,7 +17,7 @@ class ChapterEntry {
   const ChapterEntry(this.chapter, this.gallery, this.item);
 }
 
-typedef SeriesProgress = ({({ChapterEntry entry, int page})? at, bool started});
+typedef SeriesProgress = ({({ChapterEntry entry, Spot spot})? at, bool started});
 
 /// A series' chapters as the series page, downloads and reading see them: in reading order,
 /// through the chapter filter, with what's saved, missing and read. Each is kept until what it
@@ -167,7 +167,7 @@ class ChapterLists {
 
   /// The chapter read last, or once that's finished the next unfinished one, else the first
   /// unfinished one. Null when nothing can be opened.
-  ({ChapterEntry entry, int page})? continueAt(List<ChapterEntry> list) {
+  ({ChapterEntry entry, Spot spot})? continueAt(List<ChapterEntry> list) {
     final readable = [for (final e in list) if (this.readable(e)) e];
     if (readable.isEmpty) return null;
     ChapterEntry? last;
@@ -176,9 +176,9 @@ class ChapterLists {
       final h = history.of(e.gallery);
       if (h != null && !h.marked && (lastAt == null || h.at.isAfter(lastAt.at))) (last, lastAt) = (e, h);
     }
-    if (last != null && !history.atEnd(last.gallery)) return (entry: last, page: lastAt!.page);
+    if (last != null && !history.atEnd(last.gallery)) return (entry: last, spot: lastAt!.spot);
     final from = last == null ? 0 : readable.indexOf(last) + 1;
     final next = readable.skip(from).where((e) => !finished(e)).firstOrNull ?? readable.where((e) => !finished(e)).firstOrNull;
-    return (entry: next ?? last ?? readable.first, page: 0);
+    return (entry: next ?? last ?? readable.first, spot: chapterStart);
   }
 }

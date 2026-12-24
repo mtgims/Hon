@@ -5,6 +5,7 @@ import 'package:hon/core/models.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/blacklist_screen.dart';
+import 'package:hon/ui/detail_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'touch_test.dart' show start;
@@ -26,6 +27,24 @@ Future<void> gesture(WidgetTester t, String method, [Object? args]) async {
 }
 
 void main() {
+  testWidgets("a title's page doesn't offer to open itself; its card's menu does", (t) async {
+    await start(t);
+    app.settings.nav = ['history', 'home', 'search', 'settings'];
+    app.history.record(Gallery(source: 'none', id: '1', title: 'Gallery 1', pages: 9), 0);
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    await t.longPress(find.text('Gallery 1'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Details'));
+    await t.pumpAndSettle();
+    expect(find.byType(DetailScreen), findsOneWidget);
+    await t.tap(find.byTooltip('More'));
+    await t.pumpAndSettle();
+    expect(find.text('Add to library'), findsOneWidget, reason: 'menu open');
+    expect(find.text('Details'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
   for (final kind in ['button', 'swipe']) {
     testWidgets('back closes the gallery menu first: $kind', (t) async {
       await start(t);
@@ -40,10 +59,10 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('More'));
       await t.pumpAndSettle();
-      expect(find.text('Details'), findsOneWidget, reason: 'menu open');
+      expect(find.text('Add to library'), findsOneWidget, reason: 'menu open');
       await back(t, kind);
       await t.pumpAndSettle();
-      expect(find.text('Details'), findsNothing, reason: 'menu closed');
+      expect(find.text('Add to library'), findsNothing, reason: 'menu closed');
       expect(find.byTooltip('More'), findsOneWidget, reason: 'still on the gallery page');
       // The next Back leaves the page as usual.
       await back(t, kind);
@@ -94,10 +113,10 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('More'));
       await t.pumpAndSettle();
-      expect(find.text('Details'), findsOneWidget, reason: 'popover open');
+      expect(find.text('Add to library'), findsOneWidget, reason: 'popover open');
       await back(t, kind);
       await t.pumpAndSettle();
-      expect(find.text('Details'), findsNothing);
+      expect(find.text('Add to library'), findsNothing);
       expect(find.byTooltip('More'), findsOneWidget, reason: 'still on the gallery page');
       await t.pumpWidget(const SizedBox());
     });

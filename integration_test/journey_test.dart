@@ -3,19 +3,22 @@
 //   tool/e2e.sh --android  (an emulator; never a phone)
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart' show FilledButton, NavigationBar, NavigationDestination, Scaffold, Scrollable, SizedBox, Text, TextField, Tooltip;
+import 'package:material_ui/material_ui.dart' show Axis, FilledButton, NavigationBar, NavigationDestination, ScrollPosition, Scrollable, ScrollableState, SizedBox, StatefulElement, Text, TextField, Tooltip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
+import 'package:hon/platform/shared_storage.dart';
+import 'package:hon/platform/pick_files.dart' show testPick;
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:hon/ui/shell.dart' show Sidebar;
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../test/support/fake_site.dart';
+import '../test/support/local_files.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -33,7 +36,7 @@ void main() {
 
   Future<App> launch(WidgetTester t) async {
     App.testCatalogue = site.catalogueFor;
-    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null));
+    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), storage: sharedStorage());
     await startHon(a);
     await t.pump();
     return a;
@@ -47,6 +50,11 @@ void main() {
 
   Future<void> firstStart(WidgetTester t) async {
     await seen(t, find.text(tr('Language')));
+    await tapOn(t, find.text(tr('Continue')));
+    if (!Platform.isAndroid) return;
+    // The other folders open a screen of Android's, out of a test's reach.
+    await seen(t, find.text(tr('Where should Hon keep your library?')));
+    await tapOn(t, find.text(tr('Inside the app')));
     await tapOn(t, find.text(tr('Continue')));
   }
 
@@ -75,7 +83,7 @@ void main() {
 
     await search(t, 'garden');
     await tapOn(t, onSource('Moonlit Garden'));
-    await scrolledTo(t, find.text('Chapter 3'));
+    await seen(t, find.text('Chapter 3'));
 
     await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Download'))} ')));
     await until(t, () => 'downloaded: ${a.downloads.tasks.map((x) => '${x.gallery.chapter} ${x.status.name} ${x.error}')}', () => a.downloads.tasks.length == 3 && a.downloads.tasks.every((x) => x.status == DlStatus.done));
@@ -114,6 +122,34 @@ void main() {
     await tapOn(t, find.byWidgetPredicate((w) => (w is Text && w.data == tr('Add to library')) || (w is Tooltip && w.message == tr('Add to library'))));
     await until(t, () => 'added as the catalogue title', () => a.shelf.hasCatalogue('mangabaka:102'));
     expect(a.shelf.entries.keys, ['${FakeSite.extensionId}:2']);
+    await quit(t, a);
+  });
+
+  testWidgets("the user's own chapters are imported as a series, read, and still there after a restart with the originals gone", (t) async {
+    final own = Directory(p.join(dir.path, 'own', 'My Series'));
+    cbz(p.join(own.path, 'Chapter 1.cbz'), pages: 2);
+    cbz(p.join(own.path, 'Chapter 2.cbz'), pages: 2);
+    var a = await launch(t);
+    await firstStart(t);
+    await section(t, tr('Library'));
+    testPick = (_) async => (paths: [own.path], temporary: false, skipped: const <String>[]);
+    addTearDown(() => testPick = null);
+    await tapOn(t, find.text(tr('Import a folder…')));
+    await seen(t, find.text('My Series'));
+    await tapOn(t, find.text(plural(1, 'Import 1 title', 'Import {n} titles')));
+    await until(t, () => 'imported', () => a.shelf.entries.length == 1 && !a.localImport.running);
+    await own.parent.delete(recursive: true);
+
+    await tapOn(t, find.byType(GalleryCard));
+    await tapOn(t, find.text('Chapter 2'));
+    final key = '${a.shelf.entries.keys.single}#Chapter 2';
+    await until(t, () => 'read chapter 2', () => a.history.of(a.library.byKey[key]!.gallery) != null);
+    await quit(t, a);
+
+    a = await launch(t);
+    await section(t, tr('History'));
+    await seen(t, find.text('My Series'));
+    expect(a.library.byKey.keys, contains(key));
     await quit(t, a);
   });
 
@@ -165,13 +201,22 @@ void main() {
   });
 }
 
-/// Waits until [f] is on screen and can be tapped; real time, since the app runs for real.
+/// Waits until [f] is on screen and can be tapped; real time, since the app runs for real. What
+/// isn't on screen is looked for as a person would: down the page a part at a time, then from
+/// its top again, since a small screen may show it only further down or have scrolled past it.
 Future<Finder> seen(WidgetTester t, Finder f, {Duration within = const Duration(seconds: 30)}) async {
-  final end = DateTime.now().add(within);
+  final start = DateTime.now(), end = start.add(within);
+  // Time for what is still loading to come in before the page moves.
+  var look = start.add(const Duration(seconds: 1));
   while (f.hitTestable().evaluate().isEmpty) {
-    // Below the fold on a small screen: scrolled to, as a person would.
-    if (f.evaluate().isNotEmpty) await Scrollable.ensureVisible(f.evaluate().first, alignment: .5);
-    if (DateTime.now().isAfter(end)) {
+    final now = DateTime.now();
+    if (f.evaluate().isNotEmpty) {
+      await Scrollable.ensureVisible(f.evaluate().first, alignment: .5);
+    } else if (now.isAfter(look)) {
+      lookFurther();
+      look = now.add(const Duration(milliseconds: 300));
+    }
+    if (now.isAfter(end)) {
       final shown = [for (final e in find.byType(Text).hitTestable().evaluate()) (e.widget as Text).data ?? ''];
       fail('Never saw $f; on screen: ${shown.where((s) => s.isNotEmpty).join(' | ')}');
     }
@@ -180,15 +225,16 @@ Future<Finder> seen(WidgetTester t, Finder f, {Duration within = const Duration(
   return f.hitTestable().first;
 }
 
-/// Like [seen], for something further down a page than a list builds ahead (a series' chapters,
-/// under its tags on a small screen): the page is scrolled down until it's there.
-Future<Finder> scrolledTo(WidgetTester t, Finder f, {Duration within = const Duration(seconds: 30)}) async {
-  final end = DateTime.now().add(within);
-  while (f.evaluate().isEmpty && DateTime.now().isBefore(end)) {
-    await t.dragFrom(t.getCenter(find.byType(Scaffold).last), const Offset(0, -150));
-    await t.pump(const Duration(milliseconds: 300));
+/// Moves the biggest list on screen on by half its height, or back to its top from its end.
+void lookFurther() {
+  ScrollPosition? page;
+  for (final e in find.byType(Scrollable).hitTestable().evaluate()) {
+    final p = ((e as StatefulElement).state as ScrollableState).position;
+    if (p.axis != Axis.vertical || !p.hasContentDimensions || p.maxScrollExtent <= 0) continue;
+    if (page == null || p.viewportDimension > page.viewportDimension) page = p;
   }
-  return seen(t, f, within: end.difference(DateTime.now()) + const Duration(seconds: 1));
+  if (page == null) return;
+  page.jumpTo(page.pixels >= page.maxScrollExtent - 1 ? 0 : (page.pixels + page.viewportDimension / 2).clamp(0, page.maxScrollExtent));
 }
 
 /// A source's card for [title], not the catalogue's.

@@ -45,12 +45,6 @@ class Unscramble {
   }
 }
 
-/// From the file's header, without decoding.
-({int width, int height})? imageSize(Uint8List bytes) {
-  final info = img.findDecoderForData(bytes)?.startDecode(bytes);
-  return info == null || info.width <= 0 ? null : (width: info.width, height: info.height);
-}
-
 /// Repeating XOR, how some sites hide their images.
 Uint8List xorBytes(Uint8List bytes, Uint8List key) {
   if (key.isEmpty) return bytes;

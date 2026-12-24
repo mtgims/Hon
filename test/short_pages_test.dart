@@ -20,7 +20,7 @@ import 'package:hon/ui/navigation.dart';
 
 const pages = [
   'library', 'updates', 'downloads', 'history', 'blacklist', 'extensions', 'settings',
-  'Appearance', 'Gallery grid', 'Gallery page', 'Reader', 'Navigation', 'Feeds', 'Library', 'Shortcuts', 'Extensions', 'Search',
+  'Appearance', 'Cover grid', 'Title page', 'Reader', 'Navigation', 'Feeds', 'Library', 'Shortcuts', 'Extensions', 'Search',
   'Filter behavior', 'Privacy', 'Downloads', 'Network', 'Backup and reset', 'Hon updates', 'About',
 ];
 

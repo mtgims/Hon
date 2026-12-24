@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:extension_engine/extension_engine.dart' show Awake;
+
 // Hon's one way to stop, limit and share asynchronous work. A job that waits on a site can
 // wait a long time: whatever it does after an await must first ask its Stop.
 
@@ -87,6 +89,21 @@ class Stop {
     return v;
   }
 
+  /// [f]'s value, or [onTimeout]'s after [limit] ([Awake.within]). Throws [Stopped] as soon as
+  /// the work is stopped, so no limit outlives it.
+  Future<T> within<T>(Future<T> f, Duration limit, {FutureOr<T> Function()? onTimeout}) {
+    final done = Completer<T>();
+    f.then((v) {
+      if (!done.isCompleted) done.complete(v);
+    }, onError: (Object e, StackTrace s) {
+      if (!done.isCompleted) done.completeError(e, s);
+    });
+    final off = onStop(() {
+      if (!done.isCompleted) done.completeError(Stopped(_reason!));
+    });
+    return Awake.within(done.future, limit, onTimeout: onTimeout).whenComplete(off);
+  }
+
   /// Runs [f] when stopped, at once if it already is. Returns what takes it back.
   void Function() onStop(void Function() f) {
     if (stopped) {
@@ -109,6 +126,28 @@ class Stop {
     await done.future;
     off();
     check();
+  }
+}
+
+/// The stop of work several callers share: it stops once every one of them has. One without a
+/// stop of its own keeps it going.
+class SharedStop {
+  final stop = Stop();
+  final _callers = <Stop>[];
+  var _kept = false;
+
+  void join(Stop? caller) {
+    if (caller == null) {
+      _kept = true;
+      return;
+    }
+    if (_callers.contains(caller)) return;
+    _callers.add(caller);
+    caller.onStop(_left);
+  }
+
+  void _left() {
+    if (!_kept && _callers.every((c) => c.stopped)) stop.stop();
   }
 }
 

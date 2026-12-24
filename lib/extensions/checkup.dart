@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -14,8 +15,8 @@ import 'extension_source.dart';
 
 /// The same checks for every extension: lists, covers, search, a series, its link, pages that
 /// decode on this device, filters, suggestions and the extension's own tests. A browser check
-/// that wasn't passed, or a site that needs an account, is [CheckStatus.blocked]: it says
-/// nothing about the extension.
+/// that wasn't passed, a site that needs an account, or one that refuses this network (a VPN's,
+/// a datacenter's) is [CheckStatus.blocked]: it says nothing about the extension.
 enum CheckStatus { pass, warn, fail, blocked, skipped }
 
 class CheckStep {
@@ -24,7 +25,7 @@ class CheckStep {
   String detail = '';
   Duration took = Duration.zero;
 
-  /// `browserCheck` or `login` when blocked.
+  /// `browserCheck`, `login` or `blocked` (the site refuses this network) when blocked.
   String? code;
   String? _warning;
   CheckStep(this.name);
@@ -52,6 +53,7 @@ class Checkup {
   Checkup(this.source, this.name, this.version, {required this.seed});
 
   bool get needsSignIn => steps.any((s) => s.code == 'login');
+  bool get refusesNetwork => steps.any((s) => s.code == 'blocked');
 
   /// The worst step, ignoring skipped ones.
   CheckStatus get status {
@@ -81,6 +83,22 @@ class Checkup {
 class _Skip implements Exception {
   final String message;
   _Skip(this.message);
+}
+
+/// An image server's answer was the page a site shows a network it refuses.
+class NetworkBlocked implements Exception {
+  final String message;
+  NetworkBlocked(this.message);
+  @override
+  String toString() => message;
+}
+
+/// The image in an answer for [u], for an [ImageFetch].
+Uint8List imageOf(int status, Uint8List bytes, Uri u) {
+  final failed = 'HTTP $status for $u';
+  if (status == 403 && isBlockPage(status, utf8.decode(bytes, allowMalformed: true))) throw NetworkBlocked(failed);
+  if (status >= 400 || bytes.isEmpty) throw Exception(failed);
+  return bytes;
 }
 
 /// Downloads [url] the way the app does for an image, through the extension's [Source.fixPage].
@@ -128,13 +146,14 @@ String searchWords(String title) {
 String? _ends(String? code) => switch (code) {
       'browserCheck' => 'blocked by the browser check',
       'login' => 'blocked: needs an account',
+      'blocked' => 'the site refuses this network',
       'network' => 'the site did not answer',
       'timeout' => 'an earlier step timed out',
       _ => null,
     };
 
 void _failed(CheckStep st, String? code, String message) {
-  final blocked = code == 'browserCheck' || code == 'login';
+  final blocked = code == 'browserCheck' || code == 'login' || code == 'blocked';
   st
     ..status = blocked ? CheckStatus.blocked : CheckStatus.fail
     ..code = blocked ? code : null
@@ -156,6 +175,19 @@ Future<Checkup> checkSource(ExtensionSource s,
   final trouble = {...s.ext.netTrouble};
   String? ended;
 
+  // A server that gave one image and then the block page turned that request away, not the network.
+  final served = <String>{};
+  Future<Uint8List> image(Uri u) async {
+    try {
+      final bytes = await fetch(u);
+      served.add(u.host);
+      return bytes;
+    } on NetworkBlocked catch (e) {
+      if (served.contains(u.host)) throw Exception(e.message);
+      rethrow;
+    }
+  }
+
   Future<T?> step<T>(String name, Future<T> Function(CheckStep) run) async {
     final st = CheckStep(name);
     c.steps.add(st);
@@ -164,6 +196,16 @@ Future<Checkup> checkSource(ExtensionSource s,
       return null;
     }
     final sw = Stopwatch()..start();
+    int walls() => s.ext.netTrouble['blocked'] ?? 0;
+    final before = walls();
+    // Only the first list says it of the network: a site that gave one and blocks a later request
+    // turns away what the extension asked.
+    void failed(String? code, String message) {
+      if (c.steps.length == 1 && walls() > before && _ends(code) == null) code = 'blocked';
+      _failed(st, code, message);
+      ended = _ends(code);
+    }
+
     T? out;
     try {
       out = await run(st);
@@ -172,15 +214,13 @@ Future<Checkup> checkSource(ExtensionSource s,
     } on _Skip catch (e) {
       st.detail = e.message;
     } on SourceException catch (e) {
-      _failed(st, e.code, e.message);
-      ended = _ends(e.code);
+      failed(e.code, e.message);
     } on ExtensionException catch (e) {
-      _failed(st, e.code, e.message);
-      ended = _ends(e.code);
+      failed(e.code, e.message);
+    } on NetworkBlocked catch (e) {
+      _failed(st, 'blocked', e.message);
     } catch (e) {
-      st
-        ..status = CheckStatus.fail
-        ..detail = '$e'.replaceFirst('Exception: ', '');
+      failed(null, '$e'.replaceFirst('Exception: ', ''));
     }
     st.took = sw.elapsed;
     onChange?.call(c);
@@ -230,13 +270,16 @@ Future<Checkup> checkSource(ExtensionSource s,
     final withCover = first.where((g) => g.thumb.isNotEmpty).take(3).toList();
     if (withCover.isEmpty) throw Exception('no item has a cover');
     final bad = <String>[];
+    var walled = 0;
     for (final g in withCover) {
       try {
-        await _decodes(await fetch(Uri.parse(g.thumb)), 'cover');
+        await _decodes(await image(Uri.parse(g.thumb)), 'cover');
       } catch (e) {
+        if (e is NetworkBlocked) walled++;
         bad.add('${g.title}: ${'$e'.replaceFirst('Exception: ', '')}');
       }
     }
+    if (walled == withCover.length) throw NetworkBlocked(bad.first);
     if (bad.length == withCover.length) throw Exception(bad.first);
     st.detail = '${withCover.length} decoded';
     if (bad.isNotEmpty) st.warn(bad.join('; '));
@@ -301,7 +344,7 @@ Future<Checkup> checkSource(ExtensionSource s,
       if (listed.thumb.isNotEmpty) st.warn('${st.detail}, but no cover (the list has one)');
     } else if (g.thumb != listed.thumb) {
       try {
-        await _decodes(await fetch(Uri.parse(g.thumb)), 'cover');
+        await _decodes(await image(Uri.parse(g.thumb)), 'cover');
       } catch (e) {
         st.warn('${st.detail}, but its cover: ${'$e'.replaceFirst('Exception: ', '')}');
       }
@@ -330,7 +373,7 @@ Future<Checkup> checkSource(ExtensionSource s,
         final g = ch == null ? series : await s.chapter(series, ch.id);
         if (g.pages <= 0) throw Exception('${g.chapter.isEmpty ? g.title : 'chapter ${g.chapter}'}: no pages');
         for (final i in {0, g.pages - 1}) {
-          await _decodes(await fetch(await s.pageUrl(g, i)), 'page ${i + 1}');
+          await _decodes(await image(await s.pageUrl(g, i)), 'page ${i + 1}');
         }
         st.detail = '${g.pages} pages, first and last decoded';
         if (explained.isNotEmpty) st.warn('${st.detail}; ${explained.join('; ')}');
@@ -354,7 +397,7 @@ Future<Checkup> checkSource(ExtensionSource s,
     final titles = first.skip(1).toList()..shuffle(random);
     if (titles.isEmpty) throw _Skip('only one title listed');
     final broken = <String>[], explained = <String>[];
-    var opened = 0;
+    var opened = 0, walled = 0;
     for (var i = 0; i < titles.length && i < samples + broken.length && broken.length < 2; i++) {
       if (cancelled?.call() ?? false) break;
       final item = titles[i];
@@ -369,17 +412,21 @@ Future<Checkup> checkSource(ExtensionSource s,
           chapter = await s.chapter(g, ch.id);
         }
         if (chapter.pages <= 0) throw Exception('no pages');
-        await _decodes(await fetch(await s.pageUrl(chapter, 0)), 'page 1');
+        await _decodes(await image(await s.pageUrl(chapter, 0)), 'page 1');
         opened++;
       } on SourceException catch (e) {
         if (_ending(e)) rethrow;
         // The extension knew and said why (a site's lost upload): the reader shows that.
         explained.add('$what: ${e.message}');
       } catch (e) {
+        if (e is NetworkBlocked) walled++;
         broken.add('$what: ${'$e'.replaceFirst('Exception: ', '')}');
       }
     }
-    if (broken.length > 1 || (broken.isNotEmpty && opened == 0)) throw Exception([...broken, ...explained].join('; '));
+    if (broken.length > 1 || (broken.isNotEmpty && opened == 0)) {
+      final what = [...broken, ...explained].join('; ');
+      throw walled == broken.length ? NetworkBlocked(what) : Exception(what);
+    }
     st.detail = '$opened of ${opened + explained.length + broken.length} opened, first page decoded';
     if (broken.isNotEmpty || explained.isNotEmpty) st.warn('${st.detail}; ${[...broken, ...explained].join('; ')}');
   });

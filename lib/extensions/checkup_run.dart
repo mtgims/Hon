@@ -20,8 +20,7 @@ typedef CheckupFetch = Future<Uint8List> Function(ExtensionSource s, Uri u);
 /// then the extension's [ExtensionSource.fixPage].
 CheckupFetch netFetch(Net net) => (s, u) async {
       final r = await net.get(u, source: s.id);
-      if (r.status >= 400 || r.bytes.isEmpty) throw Exception('HTTP ${r.status} for $u');
-      return s.fixPage(u, r.bytes);
+      return s.fixPage(u, imageOf(r.status, r.bytes, u));
     };
 
 String platformName() {

@@ -125,10 +125,10 @@ Every release is described by `update.json`, signed with the developers' Ed25519
 
 | Area | What you can do |
 |---|---|
-| **Library** | Reads folders of images and CBZ archives, with a readable `info.json` for titles and tags. Sort it into categories, search it, and pick up where you left off. Series show their unread chapters, Updates lists new chapters as they come out, and History lists what you read by day. Move a title to a source with a better copy (“Compare sources”, or “Better sources” for several at once), keeping its categories and reading progress |
+| **Library** | Reads folders of images and CBZ archives, with a readable `info.json` for titles and tags. Imports your own files, with their `ComicInfo.xml` details, as titles or series. Sort it into categories, search it, and pick up where you left off. Series show their unread chapters, Updates lists new chapters as they come out, and History lists what you read by day. Move a title to a source with a better copy (“Compare sources”, or “Better sources” for several at once), keeping its categories and reading progress |
 | **Series** | Every chapter in one list, filtered by language and scanlation group, with one copy of each chapter by default and the chapter numbers missing from the list marked. Download a series, only its new chapters, or a few chosen ones |
 | **Blacklists** | Match tags, titles, uploaders, categories, languages, artists, groups, parodies, characters, page counts, ratings, favorite counts or single galleries. Exact text, contains, wildcard or regular expression. Hide, blur, dim or always allow. Separate lists, each applied where you choose. Import and export as text or JSON, or import the blacklist of your account on a site. What a site's account blacklist marks is shown unless you choose to hide, blur or dim it |
-| **Search** | A builder for included and excluded tags, sort and page range, with tag suggestions, or type the site's own search syntax. Each site's own options (rating, categories and so on) are filters you can set per search, with defaults you choose. Text added to every search on a site, a default site, recent searches, saved searches, and Home tabs built from any search. Search all your sources at once (a few at a time, as many as you set), with “Best versions” on top: for titles several sources have, the copy with the most chapters in your languages, the freshest or the sharpest, and the other copies one tap away |
+| **Search** | A builder for included and excluded tags, sort and page range, with tag suggestions, or type the site's own search syntax. Each site's own options (rating, categories and so on) are filters you can set per search, with defaults you choose. Text added to every search on a site, a default site, recent searches, saved searches, and Home tabs built from any search. Search all your sources at once (a few at a time, as many as you set), with “Best versions” on top: for titles several sources have, the copy with the most chapters in your languages, the newest or the one with the largest pages, and the other copies one tap away |
 | **Favorites** | Browse your favorites on the sites you're signed in to, by folder where the site has them. Add and remove them from the gallery page or a cover's menu, download a folder at once, or download new favorites when the app starts |
 | **Reader** | Left to right, right to left, vertical and continuous scrolling. Manhwa, webtoons and other long strips open in continuous scroll by themselves, and you can pick a mode per series. Two-page spreads, fit modes with pinch and double-tap zoom in all of them, thin strips joined to their page, configurable tap zones, keyboard shortcuts, background color, preloading and auto-advance. It opens at once and loads the chapter inside |
 | **Interface** | A desktop layout with a sidebar, context menus and rebindable shortcuts, and a touch layout with bottom bars, sheets and gestures. On touch, a Material style, or an iOS style drawn after Apple's own apps: a floating tab bar and buttons of frosted glass, grouped lists, inset sheets, and a reader whose controls float over the page. Theme, accent color, text size, app size, grid layout, badges and the order of every section |
@@ -189,7 +189,7 @@ Settings › Appearance › Interface switches between the desktop and touch lay
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |
 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | Collapse the sidebar |
 | <kbd>F5</kbd> | Refresh |
-| <kbd>Ctrl</kbd>+click, <kbd>Shift</kbd>+click, <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select several galleries |
+| <kbd>Ctrl</kbd>+click, <kbd>Shift</kbd>+click, <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select several titles |
 | <kbd>Ctrl</kbd>+wheel | Resize covers, or zoom in the reader |
 | <kbd>F</kbd> | Full screen in the reader |
 
@@ -197,7 +197,7 @@ Settings › Appearance › Interface switches between the desktop and touch lay
 
 ### Touch
 
-- Long-press a cover for its actions, or to select several (Settings › Gallery grid).
+- Long-press a cover for its actions, or to select several (Settings › Cover grid).
 - Long-press a Home tab to edit, move or remove it. Tap the current section again to jump to the top.
 - Settings › Appearance › Style picks the Material or the iOS look on any phone or tablet; Automatic follows the device.
 - In the reader, tap the sides to turn pages (as fast as you like) and the middle for the menu. Double-tap or pinch to zoom, in any page fit. Volume-button paging, rotation lock and keeping the screen on are in the reader's settings.

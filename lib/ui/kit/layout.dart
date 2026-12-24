@@ -77,6 +77,17 @@ class AppWindow {
     }
   }
 
+  /// The room Android's own bars take when shown, in physical pixels, also while they're hidden;
+  /// null elsewhere.
+  static Future<EdgeInsets?> barRoom() async {
+    try {
+      final r = await _c.invokeListMethod<int>('barRoom');
+      return r == null ? null : EdgeInsets.fromLTRB(r[0] + .0, r[1] + .0, r[2] + .0, r[3] + .0);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
   static Future<void> toggle() async => setFullscreen(!await isFullscreen());
 }
 

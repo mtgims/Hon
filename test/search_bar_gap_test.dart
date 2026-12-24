@@ -25,6 +25,9 @@ void main() {
         nav.go('search');
         await t.pumpAndSettle();
         final field = t.getRect(find.descendant(of: find.byType(SearchScreen), matching: find.byType(InputDecorator)).first);
+        // Large text can leave the first pill past the row's edge until it's scrolled to.
+        await t.ensureVisible(find.byType(PillButton, skipOffstage: false).first);
+        await t.pumpAndSettle();
         final pill = find.byType(PillButton).first;
         final drawn = t.getRect(find.descendant(of: pill, matching: find.byType(Material)).first);
         expect(drawn.top - field.bottom, moreOrLessEquals(Gaps.min, epsilon: .5));

@@ -222,10 +222,10 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
       for (final (i, (g, st)) in cmp.ranked.indexed)
         CopyRow(
           gallery: g,
-          line: SourceLine(g.source, versionLine(st)),
+          line: CopyInfo(g.source, st),
           trailing: i == 0 ? Padding(padding: const EdgeInsets.only(right: 8), child: Text(tr('Best'), style: RowText.help(context))) : null,
         ),
-      for (final g in cmp.failed) CopyRow(gallery: g, line: SourceLine(g.source, tr('Couldn\'t compare'))),
+      for (final g in cmp.failed) CopyRow(gallery: g, line: SourceName(g.source, note: tr('Couldn\'t compare'))),
       for (final g in cmp.waiting) CopyRow(gallery: g, line: Text(tr('Loading…'), style: RowText.help(context))),
       if (session.searching && session.left > 0) waiting(tr('Searching {n} sources…', {'n': session.left})),
     ]);
@@ -256,10 +256,10 @@ class _Similar extends StatelessWidget {
                 crossAxisCount: cols,
                 crossAxisSpacing: Gaps.wide,
                 mainAxisSpacing: Gaps.wide,
-                mainAxisExtent: w / app.settings.d('grid.aspect') + captionHeight(context),
+                mainAxisExtent: GridLayout.heightOf(context, GridLayout.covers(context), w),
               ),
               itemCount: l.length,
-              itemBuilder: (_, i) => RepaintBoundary(child: CatalogueTile(l[i], coverPx: px, layout: 'cover')),
+              itemBuilder: (_, i) => RepaintBoundary(child: CatalogueTile(l[i], coverPx: px)),
             );
           });
         },

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import '../core/image_size.dart';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/l10n.dart';
@@ -176,6 +177,11 @@ abstract class Source {
 
   /// Some sites scramble their pages; this undoes it.
   Future<Uint8List> fixPage(Uri url, Uint8List bytes) async => bytes;
+
+  /// The size [fixPage] gives the page at [url], from the [start] of its file; null when that
+  /// doesn't say.
+  Future<PageSize?> pageSize(Uri url, Uint8List start) async => imageSize(start);
+
   /// [folder] is empty when the user didn't pick one.
   Future<bool> setFavorite(Gallery g, bool on, {String folder = ''}) =>
       throw SourceException(tr('{site} favorites are read-only in this app', {'site': name}));

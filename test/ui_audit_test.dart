@@ -31,6 +31,7 @@ import 'package:hon/extensions/extensions.dart' show WiderReach;
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
+import 'package:image/image.dart' as img;
 import 'package:hon/ui/browse.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
@@ -38,12 +39,17 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
+import 'support/local_files.dart' show cbz;
 import 'support/fake_catalogue.dart';
 import 'package:hon/core/catalogue.dart';
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/core/work.dart';
+import 'package:hon/platform/pick_files.dart' show testPick;
+import 'package:hon/ui/import_screen.dart';
 import 'package:hon/ui/navigation.dart';
+import 'package:hon/ui/library_folder.dart';
+import 'support/fake_storage.dart';
 
 final shots = Platform.environment['AUDIT_SHOTS'];
 final _flutter = File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path;
@@ -92,6 +98,15 @@ class Site extends Source {
   Gallery? parseLink(String text) => null;
 }
 
+/// Finds nothing.
+class Empty extends Site {
+  Empty(this.id);
+  @override
+  final String id;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage(const []);
+}
+
 /// The same series as [Site] with fewer chapters, for the all-sources search's best versions.
 class OtherSite extends Site {
   @override
@@ -108,6 +123,43 @@ class OtherSite extends Site {
   Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([copy]);
   @override
   Future<Gallery> detail(Gallery g, {Stop? stop}) async => copy;
+}
+
+/// [Site.series] on one more source, with [has] chapters whose pages are [px] wide on [server]
+/// (0: they don't load). Its series page comes once [gate] opens.
+class Mirror extends OtherSite {
+  Mirror(this.id, this.name, this.has, this.px, this.server, {this.gate});
+  @override
+  final String id, name;
+  final List<int> has;
+  final int px;
+  final HttpServer server;
+  final Completer<void>? gate;
+
+  static List<int> upTo(int n, {Set<int> skip = const {}}) => [for (var i = 1; i <= n; i++) if (!skip.contains(i)) i];
+
+  Gallery get _found => Gallery(source: id, id: 's', title: Site.series.title, kind: 'series');
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([_found]);
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
+    await gate?.future;
+    return _found..chapters.addAll([for (final i in has) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2025, 1, 1 + i))]);
+  }
+
+  @override
+  Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async => Uri.parse('http://127.0.0.1:${server.port}/$px');
+
+  /// Answers `/900` with the start of a PNG that wide.
+  static Future<HttpServer> serve() async {
+    final server = await HttpServer.bind('127.0.0.1', 0);
+    server.listen((r) async {
+      final w = int.parse(r.uri.pathSegments.single);
+      w == 0 ? r.response.statusCode = 404 : r.response.add(img.encodePng(img.Image(width: w, height: w + 1)));
+      await r.response.close();
+    });
+    return server;
+  }
 }
 
 /// [scale] is Settings › Appearance › App size.
@@ -234,14 +286,17 @@ class Audit {
   void _gaps() {
     final screen = Offset.zero & t.view.physicalSize / t.view.devicePixelRatio;
     final boxes = <(Rect, String)>[];
-    void visit(RenderObject r) {
+    // Material's segments are laid out as high as a touch reaches, and painted without that margin.
+    void visit(RenderObject r, [double margin = 0]) {
+      if ('${r.runtimeType}'.startsWith('_RenderSegmentedButton')) margin = (r as dynamic).tapTargetVerticalPadding as double;
       if (r is RenderBox && r.attached && r.hasSize && _filled(r)) {
-        final box = r.localToGlobal(Offset.zero) & r.size;
+        final all = r.localToGlobal(Offset.zero) & r.size;
+        final box = Rect.fromLTRB(all.left, all.top + margin / 2, all.right, all.bottom - margin / 2);
         if (box.height >= 32 && box.height <= 72 && screen.intersect(box) == box && box.width < screen.width - 1 && _onTop(r, box.center)) {
           boxes.add((box, _label(r)));
         }
       }
-      r.visitChildren(visit);
+      r.visitChildren((c) => visit(c, margin));
     }
     for (final v in t.binding.renderViews) {
       visit(v);
@@ -321,7 +376,7 @@ class Audit {
       if (_brokenWord(r) case final w?) add('a word broken across lines: "$w" in "$s"');
       if (!r.didExceedMaxLines || s.length > 32) continue;
       // Titles of galleries and of pages in the top bar may be cut; labels may not.
-      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is NavigationToolbar)).evaluate().isNotEmpty) {
+      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
         continue;
       }
       add('cut off: "$s"');
@@ -460,7 +515,9 @@ Future<Audit> boot(WidgetTester t, Config c) async {
     await roboto.load();
     await (FontLoader('MaterialIcons')..addFont(f('$fonts/MaterialIcons-Regular.otf'))).load();
     d = await Directory.systemTemp.createTemp('hon-audit');
-    app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+    App.testCatalogue = (_) => memoryCatalogue(titles: [...sampleTitles, const FakeTitle(7, 'A series of small storms')], similar: sampleTitles);
+    app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false,
+        storage: c.layout == 'touch' ? FakeStorage(d, home: '/storage/emulated/0/Hon') : null);
     await drawPages(d);
   });
   addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
@@ -492,6 +549,112 @@ Future<Audit> boot(WidgetTester t, Config c) async {
   await t.pumpWidget(RepaintBoundary(key: rootKey, child: const ReaderApp()));
   await settle(t);
   return Audit(t, c);
+}
+
+/// Best versions, Compare sources, a catalogue title and Better sources, with [Site.series] on
+/// nine sources.
+Future<void> versions(Audit a) async {
+  final t = a.t;
+  final overrides = HttpOverrides.current;
+  HttpOverrides.global = null;
+  final pages = (await t.runAsync(Mirror.serve))!, late = Completer<void>();
+  app.net.reset();
+  final mirrors = [
+    Mirror('m1', 'Manga of Tomorrow', Mirror.upTo(314), 1600, pages),
+    Mirror('m2', 'Reader', Mirror.upTo(314), 900, pages),
+    Mirror('m3', 'Very Long Scanlation Name', Mirror.upTo(314, skip: {7, 8, 9, 10, 11}), 1080, pages),
+    Mirror('m4', 'Weekly', Mirror.upTo(298), 720, pages),
+    Mirror('m5', 'Broken images', Mirror.upTo(250), 0, pages),
+    Mirror('m6', 'Another reader', Mirror.upTo(120), 800, pages),
+    Mirror('m7', 'Slow site', Mirror.upTo(9), 800, pages, gate: late),
+  ];
+  for (final m in [OtherSite(), ...mirrors]) {
+    app.sources[m.id] = m;
+  }
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(
+      builder: (_) => SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'series')))));
+  await settle(t, 6);
+  await a.check('All sources search');
+  late.complete();
+  await settle(t, 6);
+  final card = find.byType(BestCard).first;
+  Future<void> open(IconData icon, String step) async {
+    final at = find.descendant(of: card, matching: find.byIcon(icon));
+    await t.ensureVisible(at.last);
+    await settle(t);
+    await t.tap(at.hitTestable().last);
+    await settle(t, 6);
+    await t.ensureVisible(card);
+    await settle(t);
+    await a.check(step);
+  }
+
+  final kept = <String, Source>{};
+  await t.tap(find.descendant(of: find.byType(BestVersions), matching: find.byType(TextButton)).hitTestable().first);
+  await settle(t);
+  await a.check('All sources search › order');
+  await a.close();
+  await open(Icons.expand_more, 'All sources search › other sources');
+  await open(Icons.expand_more, 'All sources search › all sources');
+  await t.tap(find.text(tr('Catalogue')).hitTestable().last);
+  await settle(t, 6);
+  await a.check('Search, catalogue');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  for (final id in [...app.sources.keys]) {
+    kept[id] = app.sources[id]!;
+    app.sources[id] = Empty(id);
+  }
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(
+      builder: (_) => SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'series')))));
+  await settle(t, 6);
+  await a.check('All sources search, nothing found');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  app.sources.addAll(kept);
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => VersionsScreen(Site.series)));
+  await settle(t, 6);
+  await a.check('Compare sources');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  final title = CatalogueTitle.fromMangaBaka(mbSeries(FakeTitle(9, Site.series.title,
+      genres: const ['action', 'comedy', 'school_life'], tags: const ['Long Strip', 'Time Travel'], other: const {'ko': '두 줄이 필요한 긴 제목', 'es': 'Una serie larga'})))!;
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => CatalogueTitleScreen(title)));
+  await settle(t, 6);
+  await a.check('Catalogue title');
+  await a.menusHere();
+  for (final tab in ['Versions', 'Similar']) {
+    await t.ensureVisible(find.textContaining(tr(tab)).first);
+    await settle(t);
+    await t.tap(find.textContaining(tr(tab)).hitTestable().first);
+    await settle(t, 2);
+    // Back to the top: a control scrolled under the pinned bar has no room to be tapped.
+    await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
+    await settle(t);
+    await a.check('Catalogue title › $tab');
+  }
+  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, -600));
+  await settle(t);
+  await a.check('Catalogue title, scrolled', targets: false);
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const CatalogueQueryScreen(CatalogueQuery(genres: {'action'}))));
+  await settle(t, 6);
+  await a.check('Catalogue by genre');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  unawaited(editCatalogueTab(nav.keys['home']!.currentContext!, 0));
+  await settle(t, 3);
+  await a.check('Catalogue › filters');
+  await a.close();
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen([Site.series, Site.single(1)])));
+  await settle(t, 6);
+  await a.check('Better sources');
+  nav.keys['home']!.currentState!.pop();
+  app.sources.removeWhere((id, _) => id == 'other' || mirrors.any((m) => m.id == id));
+  await t.runAsync(() => pages.close(force: true));
+  HttpOverrides.global = overrides;
+  app.net.reset();
 }
 
 /// Opens every section, then every settings page, then a series page.
@@ -528,6 +691,21 @@ Future<void> tour(Audit a) async {
   await a.check('First start › language');
   await t.tap(find.byType(FilledButton).last);
   await settle(t);
+  if (app.folder.storage != null) {
+    final at = nav.keys['library']!.currentContext!;
+    unawaited(askLibraryFolder(at, first: true));
+    await settle(t);
+    await a.check('First start › library folder');
+    Navigator.of(t.element(find.byType(AlertDialog).last)).pop();
+    await settle(t);
+    app.settings.set('dl.dir', '/storage/1A2B-3C4D/Manga');
+    unawaited(askLibraryFolder(at, lost: true));
+    await settle(t);
+    await a.check('The library folder is gone');
+    Navigator.of(t.element(find.byType(AlertDialog).last)).pop();
+    app.settings.set('dl.dir', null);
+    await settle(t);
+  }
   app.settings.set('ui.language', before);
   await settle(t);
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
@@ -574,6 +752,29 @@ Future<void> tour(Audit a) async {
   await a.check('Library › filter, sort and display');
   await a.close();
 
+  // The user's own files, found but not imported yet: a series, titles and what can't be read.
+  late Directory own;
+  await t.runAsync(() async {
+    own = await Directory.systemTemp.createTemp('hon-audit-own');
+    cbz('${own.path}/A long series title that needs two lines/Chapter 1.cbz');
+    cbz('${own.path}/A long series title that needs two lines/Chapter 2.cbz');
+    cbz('${own.path}/Akira.cbz');
+    cbz('${own.path}/Domu.cbz');
+    File('${own.path}/Old scan.cbr').writeAsStringSync('Rar!');
+  });
+  testPick = (_) async => (paths: [own.path], temporary: false, skipped: const <String>[]);
+  unawaited(importLocal(nav.keys['library']!.currentContext!, folder: true));
+  await settle(t, 6);
+  await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
+  await settle(t, 6);
+  expect(find.text('Akira'), findsOneWidget);
+  await a.check('Library › import');
+  await a.menusHere();
+  testPick = null;
+  nav.keys['library']!.currentState!.pop();
+  await settle(t);
+  own.deleteSync(recursive: true);
+
   nav.go('home');
   await settle(t);
   openSource(nav.keys['home']!.currentContext!, app.sources['site']!);
@@ -583,58 +784,7 @@ Future<void> tour(Audit a) async {
   nav.keys['home']!.currentState!.pop();
   await settle(t);
 
-  app.sources['other'] = OtherSite();
-  app.settings.set('versions.quality', false); // pages go through the disk cache
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(
-      builder: (_) => SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'series')))));
-  await settle(t, 6);
-  await a.check('All sources search');
-  await t.tap(find.text('+1').hitTestable().first);
-  await settle(t, 2);
-  await a.check('All sources search › other sources');
-  nav.keys['home']!.currentState!.pop();
-  await settle(t);
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => VersionsScreen(Site.series)));
-  await settle(t, 6);
-  await a.check('Compare sources');
-  nav.keys['home']!.currentState!.pop();
-  await settle(t);
-  final title = CatalogueTitle.fromMangaBaka(mbSeries(FakeTitle(9, Site.series.title,
-      genres: const ['action', 'comedy', 'school_life'], tags: const ['Long Strip', 'Time Travel'], other: const {'ko': '두 줄이 필요한 긴 제목', 'es': 'Una serie larga'})))!;
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => CatalogueTitleScreen(title)));
-  await settle(t, 6);
-  await a.check('Catalogue title');
-  await a.menusHere();
-  for (final tab in ['Versions', 'Similar']) {
-    await t.ensureVisible(find.textContaining(tr(tab)).first);
-    await settle(t);
-    await t.tap(find.textContaining(tr(tab)).hitTestable().first);
-    await settle(t, 2);
-    // Back to the top: a control scrolled under the pinned bar has no room to be tapped.
-    await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
-    await settle(t);
-    await a.check('Catalogue title › $tab');
-  }
-  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, -600));
-  await settle(t);
-  await a.check('Catalogue title, scrolled', targets: false);
-  nav.keys['home']!.currentState!.pop();
-  await settle(t);
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const CatalogueQueryScreen(CatalogueQuery(genres: {'action'}))));
-  await settle(t, 6);
-  await a.check('Catalogue by genre');
-  nav.keys['home']!.currentState!.pop();
-  await settle(t);
-  unawaited(editCatalogueTab(nav.keys['home']!.currentContext!, 0));
-  await settle(t, 3);
-  await a.check('Catalogue › filters');
-  await a.close();
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen([Site.series, Site.single(1)])));
-  await settle(t, 6);
-  await a.check('Better sources');
-  nav.keys['home']!.currentState!.pop();
-  app.sources.remove('other');
-  app.settings.set('versions.quality', null);
+  await versions(a);
   await settle(t);
 
   // A theme from a repo, a site of the user's own on it, and adding another.
@@ -737,6 +887,27 @@ Future<void> tour(Audit a) async {
   await a.check('Reader › could not open');
   root.pop();
   await settle(t);
+
+  // Last: the scan after a move drops this tour's titles, which have no files.
+  if (app.folder.storage case final FakeStorage phone?) {
+    final hold = phone.holdDates = Completer<void>();
+    File('${phone.dir.path}/old/One/001.png')
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(File('${phone.dir.path}/p0.png').readAsBytesSync());
+    app.settings.libraryRest = ['${phone.dir.path}/old'];
+    nav.go('settings');
+    nav.settingsCategory.value = 'Downloads';
+    await settle(t);
+    await a.check('Settings › Downloads › a move to go on with');
+    unawaited(bringTitles(nav.keys['settings']!.currentContext!));
+    await settle(t);
+    await a.check('Moving the library');
+    hold.complete();
+    for (var i = 0; i < 100 && find.byType(AlertDialog).evaluate().isNotEmpty; i++) {
+      await settle(t);
+    }
+    expect(app.folder.rest, isEmpty);
+  }
 }
 
 const auditTheme = '''

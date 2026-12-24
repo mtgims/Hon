@@ -115,7 +115,9 @@ class _CheckupScreenState extends State<CheckupScreen> {
           ),
         if (c != null && c.done && c.status == CheckStatus.blocked && c.needsSignIn)
           FieldRow(title: tr('Sign in on the extension\'s page to check it'), small: true, control: SizedBox()),
-        if (c != null && c.done && c.status == CheckStatus.blocked && !c.needsSignIn)
+        if (c != null && c.done && c.status == CheckStatus.blocked && c.refusesNetwork)
+          FieldRow(title: tr('The site refuses this network: try without a VPN, or another one'), small: true, control: SizedBox()),
+        if (c != null && c.done && c.status == CheckStatus.blocked && !c.needsSignIn && !c.refusesNetwork)
           FieldRow(
             title: tr('The site wants its browser check passed'),
             small: true,
@@ -143,7 +145,7 @@ class _Mark extends StatelessWidget {
       CheckStatus.pass => (Icons.check_circle_outline, StatusColors.ok(context), tr('Passed')),
       CheckStatus.warn => (Icons.warning_amber_rounded, StatusColors.warn(context), tr('Passed with remarks')),
       CheckStatus.fail => (Icons.error_outline, cs.error, tr('Failed')),
-      CheckStatus.blocked => (Icons.shield_outlined, cs.outline, tr('Blocked by a browser check')),
+      CheckStatus.blocked => (Icons.shield_outlined, cs.outline, tr('Blocked')),
       CheckStatus.skipped => (Icons.remove, cs.outline, tr('Skipped')),
     };
     return Tooltip(message: label, child: Icon(icon, color: color, size: 22));

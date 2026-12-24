@@ -83,7 +83,7 @@ Future<void> deleteChapters(BuildContext context, List<LibraryItem> items, {Sele
   sel?.clear();
   for (final it in items) {
     try {
-      await app.library.delete(it);
+      await app.deleteFiles(it);
     } catch (e) {
       if (context.mounted) toast(context, tr('Could not delete: {error}', {'error': e}));
       return;
@@ -92,15 +92,15 @@ Future<void> deleteChapters(BuildContext context, List<LibraryItem> items, {Sele
 }
 
 /// The saved copy if there is one, else from the source.
-Future<void> openChapter(BuildContext context, Gallery series, ChapterEntry e, {int? page, bool replace = false}) =>
-    openLoading(context, series.title, () => chapterReader(series, e, page: page), replace: replace);
+Future<void> openChapter(BuildContext context, Gallery series, ChapterEntry e, {Spot? at, bool replace = false}) =>
+    openLoading(context, series.title, () => chapterReader(series, e, at: at), replace: replace);
 
 /// The reader for one chapter, once its pages are known.
-Future<Widget> chapterReader(Gallery series, ChapterEntry e, {int? page}) async {
-  if (e.item != null) return readerFor(e.gallery, item: e.item, page: page);
+Future<Widget> chapterReader(Gallery series, ChapterEntry e, {Spot? at}) async {
+  if (e.item != null) return readerFor(e.gallery, item: e.item, at: at);
   final src = app.sources[series.source];
   if (src == null) throw ReaderProblem(tr('Not saved, and {site} is not installed', {'site': series.source}));
-  return readerFor(await src.chapter(series, e.chapter.id), page: page);
+  return readerFor(await src.chapter(series, e.chapter.id), at: at);
 }
 
 /// Opens the chapter where the series was left off.
@@ -125,7 +125,7 @@ Future<Widget> seriesReader(Gallery series) async {
   }
   final at = app.chapters.progress(s).at;
   if (at == null) throw ReaderProblem(tr('No chapter to read'));
-  return chapterReader(s, at.entry, page: at.page);
+  return chapterReader(s, at.entry, at: at.spot);
 }
 
 
@@ -305,11 +305,11 @@ class _ChapterRow extends StatelessWidget {
   final List<ChapterEntry> shown; // as shown, for "Mark the ones above as read"
   const _ChapterRow(this.series, this.e, this.sel, this.shown);
 
-  void _tap(BuildContext context, {required bool done, int? page}) {
+  void _tap(BuildContext context, {required bool done, Spot? spot}) {
     final sel = this.sel, k = HardwareKeyboard.instance;
     if (sel != null && k.isShiftPressed) return sel.extendTo(e.gallery.key);
     if (sel != null && (sel.active || k.isControlPressed || k.isMetaPressed)) return sel.toggle(e.gallery.key);
-    if (app.chapters.readable(e)) openChapter(context, series, e, page: done ? 0 : page);
+    if (app.chapters.readable(e)) openChapter(context, series, e, at: done ? chapterStart : spot);
   }
 
   void _longPress(BuildContext context, {required bool done}) {
@@ -327,7 +327,7 @@ class _ChapterRow extends StatelessWidget {
         : app.settings.s('detail.chapterOrder') == 'newest' ? shown.sublist(i + 1) : shown.sublist(0, i);
     showActions(context, at: at, [
       MenuAct.header(e.chapter.label),
-      if (app.chapters.readable(e)) MenuAct(tr('Read'), () => openChapter(context, series, e, page: 0), icon: Icons.menu_book, quick: true),
+      if (app.chapters.readable(e)) MenuAct(tr('Read'), () => openChapter(context, series, e, at: chapterStart), icon: Icons.menu_book, quick: true),
       if (sel != null) MenuAct(tr('Select'), () => sel!.toggle(e.gallery.key), icon: Icons.check_circle_outline, quick: true),
       done
           ? MenuAct(tr('Mark as unread'), () => markChapters(context, [e], read: false), icon: Icons.remove_done)
@@ -392,7 +392,7 @@ class _ChapterRow extends StatelessWidget {
             trailing = const SizedBox(width: 48);
           }
           return InkWell(
-            onTap: app.chapters.readable(e) || sel != null ? () => _tap(context, done: done, page: h?.page) : null,
+            onTap: app.chapters.readable(e) || sel != null ? () => _tap(context, done: done, spot: h?.spot) : null,
             onLongPress: () => _longPress(context, done: done),
             onSecondaryTapUp: (d) => _menu(context, d.globalPosition, done: done),
             child: Ink(

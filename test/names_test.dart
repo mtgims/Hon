@@ -7,6 +7,7 @@ import 'package:hon/core/copies.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/names.dart';
 import 'package:hon/core/query.dart';
+import 'package:hon/core/search_session.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart' show FeedTab;
 import 'package:hon/core/versions.dart' show CopyFacts, groupVersions, titleKey;
@@ -20,6 +21,7 @@ import 'package:hon/sources/source.dart';
 import 'best_versions_test.dart' show SiteLike, series, upTo;
 import 'browse_test.dart' show HeldSource;
 import 'favorites_test.dart' show start;
+import 'support/copies.dart';
 
 // What MangaDex's API answered for this series on 2026-12-18: its main title is the romanized
 // Korean one, and every other name comes with its language.
@@ -220,11 +222,81 @@ void main() {
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: "The Extra's Academy Survival Guide")))));
     await t.pumpAndSettle();
     expect(find.text('Best versions'), findsOneWidget);
-    expect(find.textContaining('Spanish site · 120 chapters', findRichText: true), findsOneWidget);
+    expect(copyOf('Spanish site', '120 chapters'), findsOneWidget);
     expect(es.searched, ["The Extra's Academy Survival Guide", 'Academy eseo Saranamgi', 'Guía de supervivencia del extra de la academia']);
     expect(other.searched, ["The Extra's Academy Survival Guide", 'Academy eseo Saranamgi'],
         reason: 'asked in English already: not in another English name');
     await t.pumpWidget(const SizedBox());
+  });
+
+  group('a search with a typo, or part of a name', () {
+    const typed = "The Extra's Academi Survival Guide";
+    late SiteLike es, en, ko;
+    Future<SearchSession> search(String query, {List<Gallery> more = const [], bool slow = false, bool one = false}) async {
+      final dir = await Directory.systemTemp.createTemp('hon-names');
+      addTearDown(() => dir.delete(recursive: true));
+      app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
+      app.settings.set('versions.quality', false);
+      app.sources
+        ..clear()
+        // Sites whose own search forgives the typo.
+        ..['md'] = _Forgiving('md', 'MangaDex', [_onMangaDex(), for (final g in more) series('md', g.title)])
+        ..['at'] = _Forgiving('at', 'Atsumaru', [series('at', "The Extra's Academy Survival Guide", numbers: upTo(60)), for (final g in more) series('at', g.title)])
+        ..['es'] = es = SiteLike('es', 'Spanish site', [series('es', 'Guía de supervivencia del extra de la academia', numbers: upTo(60), lang: 'es')], langs: ['es'])
+        ..['en'] = en = SiteLike('en', 'English site', [series('en', "The Extra's Academy Survival Guide", numbers: upTo(60))], langs: ['en'])
+        ..['ko'] = ko = SiteLike('ko', 'Another site', const [], langs: ['en']);
+      if (one) app.sources.remove('at');
+      if (slow) {
+        for (final id in ['w', 'x', 'y']) {
+          app.sources[id] = _Late(id, id, const [], Completer<void>());
+        }
+      }
+      final s = SearchSession([...app.sources.values], SearchQuery(text: query),
+          settings: app.settings, library: app.library, copies: app.copies, batch: Duration.zero, away: false)..start();
+      addTearDown(s.dispose);
+      for (var i = 0; i < 20; i++) {
+        await pumpEventQueue();
+      }
+      return s;
+    }
+
+    Set<String> found(SearchSession s) => {for (final k in s.bestRows) for (final g in s.row(k)!.whole.copies) g.source};
+
+    test('a letter wrong: the sites that found nothing are asked by the names of the one title meant', () async {
+      final s = await search(typed);
+      expect(found(s), {'md', 'at', 'es', 'en'});
+      expect(es.searched, contains('Guía de supervivencia del extra de la academia'));
+      expect(s.status, isNull);
+    });
+
+    test('only one site finds the title: the others are asked by its names, so it still gets its row', () async {
+      final s = await search(typed, one: true);
+      expect(found(s), {'md', 'es', 'en'});
+      expect(s.status, isNull);
+    });
+
+    test('only one site finds anything, two titles as close: no site is asked again', () async {
+      final s = await search('Demn Academy', one: true, more: [series('', 'Demon Academy'), series('', 'Damn Academy')]);
+      expect(s.bestRows, isEmpty);
+      expect(es.searched, ['Demn Academy']);
+    });
+
+    test('several titles as close: no site is asked again', () async {
+      final s = await search('Academi', more: [series('', 'Demon Academy')]);
+      expect(s.bestRows.length, 2);
+      expect([...es.searched, ...en.searched, ...ko.searched], ['Academi', 'Academi', 'Academi']);
+    });
+
+    test('part of the name: a site that found nothing by it is not asked in that language again', () async {
+      await search('Academy Survival Guide');
+      expect(ko.searched, ['Academy Survival Guide', 'Academy eseo Saranamgi']);
+      expect(es.searched, contains('Guía de supervivencia del extra de la academia'));
+    });
+
+    test('while most sources are still searching no title is taken for the one meant', () async {
+      await search(typed, slow: true);
+      expect(es.searched, [typed]);
+    });
   });
 
   group('the search under other names waits for no slow source', () {
@@ -249,9 +321,9 @@ void main() {
       await spanish('stuck', 'Stuck site', Completer<void>());
       await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: title)))));
       await frames(t);
-      expect(find.textContaining('Spanish site · 120 chapters', findRichText: true), findsOneWidget);
+      expect(copyOf('Spanish site', '120 chapters'), findsOneWidget);
       expect(es.searched, [title, 'Academy eseo Saranamgi', 'Guía de supervivencia del extra de la academia']);
-      expect(find.text('Comparing sources…'), findsOneWidget, reason: 'one source is still searching');
+      expect(find.byTooltip('Comparing sources…'), findsOneWidget, reason: 'one source is still searching');
       await t.pumpWidget(const SizedBox());
     });
 
@@ -268,7 +340,7 @@ void main() {
       gate.complete();
       await frames(t);
       expect(late.searched, [title, 'Academy eseo Saranamgi', 'Guía de supervivencia del extra de la academia']);
-      expect(find.text('Comparing sources…'), findsNothing);
+      expect(find.byTooltip('Comparing sources…'), findsNothing);
       await t.pumpWidget(const SizedBox());
     });
   });
@@ -282,7 +354,7 @@ void main() {
       app.sources['s$i'] = _Late('s$i', 'Site $i', [series('s$i', 'Solo Leveling', numbers: upTo(10 + i))], g);
     }
     await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'Solo Leveling')))));
-    bool shown() => find.text('Comparing sources…').evaluate().isNotEmpty || find.text('Searching under its other names…').evaluate().isNotEmpty;
+    bool shown() => find.byTooltip('Comparing sources…').evaluate().isNotEmpty || find.text('Searching under its other names…').evaluate().isNotEmpty;
     final seen = <bool>[];
     for (final g in gates) {
       g.complete();
@@ -312,6 +384,11 @@ class _Late extends SiteLike {
     await gate.future;
     return super.search(q, cursor: cursor, stop: stop);
   }
+}
+
+/// A site whose search finds its titles however they're typed.
+class _Forgiving extends SiteLike {
+  _Forgiving(super.id, super.name, super.pages) : super(loose: true);
 }
 
 /// Answers every search the way a site behind a browser check does.

@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/catalogue.dart' show CatalogueQuery, CatalogueSort, catalogueSource;
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'browse.dart';
+import 'catalogue_screen.dart' show CatalogueGrid;
 import 'kit/kit.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
@@ -23,6 +25,13 @@ String? lastSource;
 
 /// Sends the words to every installed source.
 const allSources = '*';
+
+/// What a search field for [source] says.
+String searchHint(String source) => switch (source) {
+      allSources => tr('Search all sources'),
+      catalogueSource => tr('Search the catalogue'),
+      _ => tr('Search {site}', {'site': app.sources[source]?.name ?? ''}),
+    };
 
 /// The default if set, else the last one searched, else the first. May be [allSources]; empty
 /// when nothing is installed.
@@ -63,12 +72,16 @@ String describe(FeedTab t) {
     if (q.sort.isNotEmpty) app.sources[t.source]?.sorts[q.sort] ?? q.sort,
     if (app.sources[t.source] case final s?) for (final f in s.filters) ?s.filterChange(f, q),
   ];
-  final name = t.source == allSources ? tr('All sources') : app.sources[t.source]?.name ?? t.source;
+  final name = switch (t.source) {
+    allSources => tr('All sources'),
+    catalogueSource => tr('Catalogue'),
+    final s => app.sources[s]?.name ?? s,
+  };
   return '$name: ${parts.isEmpty ? tr('everything') : parts.join('  ')}';
 }
 
-Widget feedFor(FeedTab t, {Key? key, ValueChanged<int?>? onTotal}) {
-  if (t.source == allSources) return AllSourcesResults(t.query, key: key);
+Widget feedFor(FeedTab t, {Key? key, ValueChanged<int?>? onTotal, VoidCallback? onCatalogue}) {
+  if (t.source == allSources) return AllSourcesResults(t.query, key: key, onCatalogue: onCatalogue);
   final s = app.sources[t.source];
   if (s == null) return EmptyState(Icons.help_outline, tr('Unknown source'));
   return Feed((c, stop) => s.search(t.query, cursor: c, stop: stop), key: key, onTotal: onTotal);
@@ -92,10 +105,22 @@ class _SearchScreenState extends State<SearchScreen> {
   /// field stays the same.
   double _fieldRow = 48;
   static const _aboveField = 10.0, _belowField = 4.0;
-  late FeedTab tab = widget.initial ?? newSearch('');
+  late FeedTab tab = switch (widget.initial) {
+    null => newSearch(''),
+    FeedTab(source: catalogueSource, :final query) => newSearch(query.text),
+    final t => t,
+  };
+
+  /// Whether the words go to the catalogue. [tab] stays what the sources are asked, and both
+  /// keep their results, so going from one to the other asks nothing again.
+  late bool catalogue = widget.initial?.source == catalogueSource && catalogueOn;
+
+  /// The words the catalogue's results are for; null before its first search.
+  late String? looked = catalogue && !widget.focus && !widget.go && tab.query.text.isNotEmpty ? tab.query.text : null;
+  int lookups = 0;
   late final text = TextEditingController(text: tab.query.text);
   final focus = FocusNode();
-  late bool ran = widget.initial != null && !widget.focus && !widget.go;
+  late bool ran = widget.initial != null && widget.initial!.source != catalogueSource && !widget.focus && !widget.go;
   late FeedTab shown = FeedTab.fromJson(tab.toJson()); // what the results belong to
   Timer? auto, typing;
   List<({Tag tag, int count})> tips = [];
@@ -145,17 +170,17 @@ class _SearchScreenState extends State<SearchScreen> {
     auto?.cancel();
     if (typed) _closeTips();
     tab.query.text = text.text.trim();
-    lastSource = tab.source;
+    if (!catalogue) lastSource = tab.source;
     if (!typed) return _show();
-    // Pasted links and codes open directly.
+    // Pasted links and codes open directly. In the catalogue a number is a title.
     final order = [tab.source, ...app.sources.keys];
     for (final id in order) {
-      if (RegExp(r'^#?\d+$').hasMatch(tab.query.text) && id != tab.source) continue;
+      if (RegExp(r'^#?\d+$').hasMatch(tab.query.text) && (catalogue || id != tab.source)) continue;
       final g = app.sources[id]?.parseLink(tab.query.text);
       if (g != null) return openDetail(context, g);
     }
-    if (app.settings.b('search.history')) {
-      final snap = FeedTab.fromJson(tab.toJson());
+    if (app.settings.b('search.history') && !(catalogue && tab.query.text.isEmpty)) {
+      final snap = _asked;
       final d = describe(snap);
       app.settings.recent = [
         snap,
@@ -165,7 +190,33 @@ class _SearchScreenState extends State<SearchScreen> {
     _show();
   }
 
+  /// This search, to run again.
+  FeedTab get _asked => catalogue ? FeedTab('', catalogueSource, SearchQuery(text: text.text.trim())) : FeedTab.fromJson(tab.toJson());
+
+  bool get _showing => catalogue ? looked != null : ran;
+
+  /// Goes to the catalogue or back to the sources, with the words as they are: results for them
+  /// already there stay, others are asked for.
+  void _lookIn(bool there) {
+    if (there == catalogue) return;
+    auto?.cancel();
+    typing?.cancel();
+    final words = text.text.trim(), showing = _showing;
+    setState(() {
+      tips = [];
+      tipSeq++;
+      catalogue = there;
+    });
+    final same = there ? looked == words : ran && shown.query.text == words;
+    if (showing && !same) _go(typed: false);
+  }
+
   void _show() => setState(() {
+        if (catalogue) {
+          looked = tab.query.text.isEmpty ? null : tab.query.text;
+          lookups++;
+          return;
+        }
         shown = FeedTab.fromJson(tab.toJson());
         ran = true;
         run++;
@@ -173,7 +224,8 @@ class _SearchScreenState extends State<SearchScreen> {
       });
 
   void _use(FeedTab t) {
-    tab = FeedTab.fromJson(t.toJson());
+    catalogue = t.source == catalogueSource && catalogueOn;
+    tab = catalogue ? (newSearch(t.query.text)..source = tab.source) : FeedTab.fromJson(t.toJson());
     text.text = tab.query.text;
     formGen++;
     _go();
@@ -192,7 +244,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final my = ++tipSeq;
     final word = v.trim().split(RegExp(r'\s+')).last;
     setState(() => tips = []);
-    if (!app.settings.b('search.suggest') || word.length < 2) return;
+    if (catalogue || !app.settings.b('search.suggest') || word.length < 2) return;
     typing = Timer(Delays.typing, () async {
       try {
         final r = await app.sources[tab.source]?.suggest(word) ?? const [];
@@ -223,6 +275,7 @@ class _SearchScreenState extends State<SearchScreen> {
         tab = newSearch('')..source = tab.source;
         text.clear();
         ran = false;
+        looked = null;
         formGen++;
       });
 
@@ -230,7 +283,7 @@ class _SearchScreenState extends State<SearchScreen> {
     tab.query.text = text.text.trim();
     final n = await promptText(context, home ? _keepLabel : tr('Save search'), initial: tab.name, help: tr('Name'));
     if (n == null || n.trim().isEmpty || !mounted) return;
-    final t = FeedTab.fromJson(tab.toJson())..name = n.trim();
+    final t = _asked..name = n.trim();
     if (home) return keepAsFeed(context, t);
     app.settings.saved = [...app.settings.saved, t];
     toast(context, tr('Search saved'));
@@ -249,26 +302,28 @@ class _SearchScreenState extends State<SearchScreen> {
       // Opened before any extension was installed, or this one was removed.
       tab.source = shown.source = searchSource;
     }
+    if (!catalogueOn) catalogue = false;
     if (!desk) return _touch(context);
     final every = tab.source == allSources;
     return WidthBuilder(builder: (context, width) {
       final panelFits = desk && width > 760;
-      final panel = panelFits && s.b('search.panel') && !every;
+      final panel = panelFits && s.b('search.panel') && !every && !catalogue;
       return Pane(
         title: tr('Search'),
-        subtitle: total == null ? null : plural(total!, '1 result', '{n} results'),
+        subtitle: total == null || catalogue ? null : plural(total!, '1 result', '{n} results'),
         actions: [
           BarAction(Icons.saved_search, tr('Save search'), () => _save(home: false)),
-          BarAction(Icons.dynamic_feed_outlined, _keepLabel, () => _save(home: true)),
+          BarAction(Icons.dynamic_feed_outlined, _keepLabel, catalogue ? null : () => _save(home: true)),
           if (desk) const GridTools(),
-          BarAction(Icons.tune, tr('Filters'), every ? null : panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
+          BarAction(Icons.tune, tr('Filters'), every || catalogue ? null : panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
         ],
         toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Wrap(spacing: Gaps.wide, runSpacing: Gaps.min, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SearchBox(tr('Keywords, gallery code or link'),
+            SearchBox(searchHint(_target),
                 controller: text, focus: focus, width: 460, onSubmitted: (_) => _go(),
                 suffix: IconButton(tooltip: tr('Clear search'), icon: const Icon(Icons.close, size: 16), onPressed: _clear)),
-            MenuButton(Icons.public, tr('Site'), label: _siteName, () => _sites((id) {
+            ?_where(),
+            if (!catalogue) MenuButton(Icons.public, tr('Site'), label: _siteName, () => _sites((id) {
                   setState(() {
                     tab.source = lastSource = id;
                     formGen++;
@@ -277,7 +332,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 })),
             if (desk) FilledButton(onPressed: _go, child: Text(tr('Search'))),
           ]),
-          if (q.include.isNotEmpty || q.exclude.isNotEmpty)
+          if (!catalogue && (q.include.isNotEmpty || q.exclude.isNotEmpty))
             Padding(
               padding: const EdgeInsets.only(top: 10),
               child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
@@ -295,11 +350,7 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
         ]),
         body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(
-            child: ran
-                ? feedFor(shown, key: ValueKey(run), onTotal: (n) => setState(() => total = n))
-                : _start(context),
-          ),
+          Expanded(child: _results(context)),
           if (panel) _panel(context),
         ]),
       );
@@ -307,6 +358,25 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   String get _siteName => tab.source == allSources ? tr('All sources') : app.sources[tab.source]?.name ?? tab.source;
+
+  String get _target => catalogue ? catalogueSource : tab.source;
+
+  /// Sources or catalogue; none with the catalogue off.
+  Widget? _where({bool pill = false}) => catalogueOn
+      ? AppSegments<bool>(pill: pill, segments: [(false, tr('My sources')), (true, tr('Catalogue'))], selected: catalogue, onChanged: _lookIn)
+      : null;
+
+  Widget _results(BuildContext context) => IndexedStack(sizing: StackFit.expand, index: !_showing ? 0 : catalogue ? 2 : 1, children: [
+        _showing ? const SizedBox() : _start(context),
+        TickerMode(
+          enabled: ran && !catalogue,
+          child: ran ? feedFor(shown, key: ValueKey(run), onTotal: (n) => setState(() => total = n), onCatalogue: () => _lookIn(true)) : const SizedBox(),
+        ),
+        TickerMode(
+          enabled: catalogue,
+          child: looked == null ? const SizedBox() : CatalogueGrid(CatalogueQuery(sort: CatalogueSort.relevance, text: looked!), key: ValueKey(lookups)),
+        ),
+      ]);
 
   /// Every source, plus all of them at once when there are several.
   List<MenuAct> _sites(void Function(String id) pick) => [
@@ -357,16 +427,18 @@ class _SearchScreenState extends State<SearchScreen> {
           else
             const BackButton(),
           Expanded(
-            child: LayoutBuilder(builder: (context, box) => TextField(
+            child: LayoutBuilder(builder: (context, box) {
+              final hint = searchHint(_target), style = Theme.of(context).textTheme.bodyLarge;
+              return TextField(
               controller: text,
               focusNode: focus,
               textInputAction: TextInputAction.search,
-              style: Theme.of(context).textTheme.bodyLarge,
+              style: style,
               onChanged: _typed,
               onSubmitted: (_) => _go(),
               decoration: InputDecoration(
-                // The whole hint once it fits (small phones, large App size).
-                hintText: box.maxWidth < 290 ? tr('Search') : tr('Keywords, code or link'),
+                // Between the two icons, when it fits (small phones, large text).
+                hintText: measureText(context, hint, style, maxLines: 1).width > box.maxWidth - 2 * kMinInteractiveDimension ? tr('Search') : hint,
                 isDense: true,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.xl), borderSide: BorderSide.none),
                 enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.xl), borderSide: BorderSide.none),
@@ -374,7 +446,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 prefixIcon: const Icon(Icons.search, size: 21),
                 suffixIcon: ListenableBuilder(
                   listenable: text,
-                  builder: (_, _) => text.text.isEmpty && !ran
+                  builder: (_, _) => text.text.isEmpty && !_showing
                       ? const SizedBox()
                       : IconButton(
                           tooltip: tr('Clear search'),
@@ -386,14 +458,15 @@ class _SearchScreenState extends State<SearchScreen> {
                           }),
                 ),
               ),
-            )),
+            );
+            }),
           ),
           if (iosStyle(context)) const SizedBox(width: 8),
           barActions(context, [
             MenuButton(moreIcon(context), tr('Options'), () => [
                   MenuAct(tr('Save this search'), () => _save(home: false), icon: Icons.saved_search),
-                  MenuAct(_keepLabel, () => _save(home: true), icon: Icons.dynamic_feed_outlined),
-                  MenuAct(tr('Refresh'), ran ? () => nav.refreshSignal.value++ : null, icon: Icons.refresh),
+                  MenuAct(_keepLabel, catalogue ? null : () => _save(home: true), icon: Icons.dynamic_feed_outlined),
+                  MenuAct(tr('Refresh'), _showing ? () => nav.refreshSignal.value++ : null, icon: Icons.refresh),
                   ...layoutActions(),
                 ]),
           ]),
@@ -409,6 +482,8 @@ class _SearchScreenState extends State<SearchScreen> {
               padding: EdgeInsets.fromLTRB(16, pillsAbove, 16, pillsBelow),
               children: [
             for (final w in [
+              ?_where(pill: true),
+              if (!catalogue) ...[
               MenuButton(Icons.public, tr('Site'), label: _siteName, pill: true, () => _sites((id) => pick(() => tab.source = lastSource = id))),
               if (tab.source != allSources) PillButton(Icons.tune, n == 0 ? tr('Filters') : '${tr('Filters')}  $n', _filters, on: n > 0, menu: false),
               if (feeds.isNotEmpty)
@@ -434,6 +509,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       (identical(list, q.include) ? q.exclude : q.include).add(t);
                     }),
                   ),
+              ],
             ])
               Padding(padding: const EdgeInsets.only(right: 8), child: Center(child: w)),
           ]),
@@ -441,16 +517,14 @@ class _SearchScreenState extends State<SearchScreen> {
         Expanded(
           child: Stack(children: [
             Positioned.fill(
-              child: ran
-                  ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      if (total != null)
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      if (total != null && ran && !catalogue)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(18, 0, 18, 4),
                           child: Text(plural(total!, '1 result', '{n} results'), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
                         ),
-                      Expanded(child: feedFor(shown, key: ValueKey(run), onTotal: (n) => setState(() => total = n))),
-                    ])
-                  : _start(context),
+                      Expanded(child: _results(context)),
+                    ]),
             ),
             ListenableBuilder(
               listenable: Listenable.merge([focus, text]),
@@ -477,7 +551,7 @@ class _SearchScreenState extends State<SearchScreen> {
             title: Text(tr('Search “{text}”', {'text': v}), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
             onTap: _go),
         // Browse's search also finds the sources themselves.
-        if (tab.source == allSources)
+        if (!catalogue && tab.source == allSources)
           for (final src in sortedSources().where((x) => x.name.toLowerCase().contains(v.toLowerCase())).take(3))
             ListTile(
               leading: sourceIcon(src, size: 28),

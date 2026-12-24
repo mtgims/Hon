@@ -74,7 +74,7 @@ class ReaderSession {
   /// Continuous mode zoomed out below the screen's width; null at the screen's width.
   double? get keptZoom => _stripZoom[seriesKey];
 
-  /// Zooming out is kept, zooming in isn't: a double-tap goes back out to it.
+  /// Zooming out is kept, zooming in isn't.
   void zoomedTo(double z) {
     if (z < .99) {
       _stripZoom[seriesKey] = z;
@@ -97,6 +97,12 @@ class ReaderSession {
   final sizes = <int, Size>{};
 
   Set<int> strips = {};
+
+  /// Takes the [sizes] filled in before the chapter shows.
+  void sizesKnown() {
+    sizes.forEach((i, s) => heights[i] = s.height / s.width);
+    strips = stripsOf(sizes, count);
+  }
 
   /// Notes a page's size in the file. False when it was known already.
   bool measured(int i, Size size) {

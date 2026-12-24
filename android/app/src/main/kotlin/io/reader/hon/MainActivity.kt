@@ -13,7 +13,9 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -26,7 +28,9 @@ class MainActivity : FlutterActivity() {
     /** The hon:// link Hon was started with, until Dart asks for it. */
     private var firstLink: String? = null
     private var allowing: MethodChannel.Result? = null
-    private val saveFile = SaveFile(this)
+    private val sharedStorage = SharedStorage(this)
+    private val pickFiles = PickFiles(this)
+    private val saveFile = SaveFile(this, pickFiles)
 
     // One engine for the process, so a check started without the window shares it (HonEngine).
     override fun provideFlutterEngine(context: Context): FlutterEngine = HonEngine.get(context)
@@ -44,6 +48,7 @@ class MainActivity : FlutterActivity() {
         LoginWeb.register(flutterEngine, this)
         HiddenWeb.register(flutterEngine, this)
         saveFile.register(messenger)
+        sharedStorage.register(messenger)
         MethodChannel(messenger, "hon/window")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -52,6 +57,11 @@ class MainActivity : FlutterActivity() {
                         if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
                         result.success(null)
                     }
+                    "barRoom" -> result.success(
+                        ViewCompat.getRootWindowInsets(window.decorView)
+                            ?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.systemBars())
+                            ?.let { listOf(it.left, it.top, it.right, it.bottom) }
+                    )
                     "allowNotices" -> allowNotices(result)
                     else -> result.notImplemented()
                 }
@@ -130,12 +140,13 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (!saveFile.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
+        if (!saveFile.onResult(requestCode, resultCode, data) && !pickFiles.onResult(requestCode, resultCode, data) &&
+            !sharedStorage.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != ALLOW_NOTICES) return
+        if (sharedStorage.onPermissions(requestCode) || requestCode != ALLOW_NOTICES) return
         allowing?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         allowing = null
     }

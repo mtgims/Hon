@@ -9,8 +9,11 @@ import 'package:extension_engine/extension_engine.dart' show FileStorage, Memory
 import '../extensions/extensions.dart';
 import '../extensions/web_pages.dart';
 import '../sources/source.dart';
+import 'blacklist.dart' show BlAction;
 import 'downloads.dart';
 import 'library.dart';
+import 'library_folder.dart';
+import 'local_import.dart';
 import 'models.dart';
 import 'net.dart';
 import 'secrets.dart';
@@ -36,6 +39,7 @@ import 'work.dart';
 
 export 'chapter_lists.dart';
 export 'history.dart';
+export 'library_folder.dart';
 export 'library_rows.dart';
 export 'image_cache.dart';
 
@@ -56,7 +60,6 @@ class App {
   final History history;
   final ImageCacheDisk images;
   final Extensions extensions;
-  final String defaultRoot;
 
   /// Longest rate-limit or Retry-After wait right now, for any source.
   Duration get waiting => [Duration.zero, for (final s in sources.values) s.waiting].reduce((a, b) => a > b ? a : b);
@@ -86,7 +89,11 @@ class App {
     bringingIn.value = false;
   }
   late final series = SeriesPages(shelf);
-  late final copies = Copies(sources, settings, series, images);
+  late final copies = Copies(sources, settings, series, net);
+
+  /// The user's own files into the library.
+  late final localImport = LocalImport(library, shelf, settings, persist && cacheDir.isNotEmpty ? p.join(cacheDir, 'import') : null)
+    ..beforeWrite = () async => downloads.beforeWrite?.call();
 
   /// The app's cache folder; empty when nothing is written.
   String cacheDir = '';
@@ -124,12 +131,10 @@ class App {
   }
 
   App._(this.settings, this.secrets, this.net, this.sources, this.library, this.shelf, this.downloads,
-      this.history, this.images, this.extensions, this.defaultRoot);
+      this.history, this.images, this.extensions);
 
-  String get root {
-    final d = settings.s('dl.dir').trim();
-    return d.isEmpty ? defaultRoot : d;
-  }
+  late final LibraryFolder folder;
+  String get root => folder.path;
 
   /// Hon Test only: a library.json or history.json pushed to files/seed/ replaces its own (the
   /// first one kept as .bak), to try a big library on a phone; an empty files/seed/restore puts
@@ -164,14 +169,15 @@ class App {
   }
 
   /// [folders]: where the system keeps Hon's files, asked only when [dataDir] or [libraryDir] is
-  /// left out and Hon isn't portable.
+  /// left out and Hon isn't portable. [storage]: where Hon has to ask for the library's folder.
   static Future<App> create(
       {String? dataDir,
       String? libraryDir,
       Secrets? secrets,
       bool persist = true,
       PlatformClient platformTransport = dartClient,
-      Future<SystemFolders> Function()? folders}) async {
+      Future<SystemFolders> Function()? folders,
+      SharedStorage? storage}) async {
     final portable = dataDir == null ? portableDir(Platform.resolvedExecutable) : null;
     SystemFolders? found;
     Future<SystemFolders> system() async => found ??= await (folders ?? (throw StateError('App.create needs its folders')))();
@@ -211,12 +217,14 @@ class App {
 
     final sources = <String, Source>{};
     late App a;
-    final library = Library(() => a.root);
+    final library = Library(() => a.root, rest: () => a.folder.rest);
     if (persist) unawaited(Library.dropOldCaches(cache));
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
     final db = persist ? await Db.open(p.join(data, 'hon.db'), honSchema) : Db.memory(honSchema);
     final history = History(db, settings, json: p.join(data, 'history.json'));
     final shelf = Shelf(db: db, json: p.join(data, 'library.json'));
+    shelf.hides = (g) => settings.verdict(g, 'updates').action == BlAction.hide;
+    Listenable.merge([for (final k in Settings.filterParts) settings.part(k)]).addListener(shelf.refilter);
     // The first start after hon.db came in (or after an older Hon wrote the JSON files): the app
     // opens meanwhile, empty, and fills in when they're in.
     final bringIn = await history.toBringIn() || await shelf.toBringIn();
@@ -244,9 +252,11 @@ class App {
       extNet = now;
       unawaited(extensions.reconfigure());
     });
-    a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions, lib)
+    a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions)
       ..persist = persist
       ..cacheDir = cache;
+    a.folder = LibraryFolder(settings, library, [downloads, a.localImport], own: lib, storage: storage);
+    settings.keepsFolder = storage != null;
     a.summaries = Summaries(db, shelf, history, settings, library);
     if (bringIn) {
       a.bringingIn.value = true;
@@ -323,12 +333,21 @@ class App {
     if (Platform.isAndroid && settings.b('dl.nomedia') && await Directory(root).exists()) {
       await markNoMedia(root, true);
     }
+    await localImport.tidy();
     await library.scan();
     if (!settings.downloadsMoved) {
       settings.downloadsMoved = true;
       shelf.movedDownloads = notInLibrary(shelf, library).length;
     }
     await downloads.load();
+  }
+
+  /// Deletes [it]'s files. A title of the user's own leaves the library with its last file: no site
+  /// has it to download again.
+  Future<void> deleteFiles(LibraryItem it) async {
+    await library.delete(it);
+    final key = it.gallery.seriesKey;
+    if (it.gallery.source == 'local' && !library.byKey.containsKey(key)) shelf.remove(key);
   }
 
   /// Downloads nobody was asked about (favorites sync) only join the library when the user

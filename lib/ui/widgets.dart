@@ -10,7 +10,7 @@ import '../core/app.dart';
 import '../core/change.dart';
 import '../core/images.dart';
 import '../core/library.dart';
-import '../core/work.dart' show Retry, Stop, Stopped;
+import '../core/work.dart' show Retry, SharedStop, Stop, Stopped;
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
@@ -150,7 +150,11 @@ String timeAgo(DateTime t) {
   if (d.inMinutes < 1) return tr('just now');
   if (d.inHours < 1) return tr('{n} min ago', {'n': d.inMinutes});
   if (d.inDays < 1) return tr('{n} h ago', {'n': d.inHours});
-  return d.inDays == 1 ? tr('yesterday') : tr('{n} days ago', {'n': d.inDays});
+  if (d.inDays == 1) return tr('yesterday');
+  if (d.inDays < 14) return tr('{n} days ago', {'n': d.inDays});
+  if (d.inDays < 61) return tr('{n} weeks ago', {'n': d.inDays ~/ 7});
+  final months = d.inDays * 12 ~/ 365;
+  return months < 24 ? tr('{n} months ago', {'n': months}) : tr('{n} years ago', {'n': d.inDays ~/ 365});
 }
 
 /// Fetched through the app's own client (proxy, cookies, disk cache).
@@ -179,7 +183,27 @@ class AppImage extends ImageProvider<AppImage> {
   Future<AppImage> obtainKey(ImageConfiguration c) => SynchronousFuture(this);
 
   @override
+  void resolveStreamForKey(ImageConfiguration configuration, ImageStream stream, AppImage key, ImageErrorListener handleError) {
+    joinLoad(key);
+    super.resolveStreamForKey(configuration, stream, key, handleError);
+  }
+
+  @override
   ImageStreamCompleter loadImage(AppImage key, ImageDecoderCallback decode) => loadAs(this, decode);
+
+  /// Pages on their way, by the image cache's key.
+  static final _loads = <Object, SharedStop>{};
+
+  /// Before the image cache is asked for [cacheKey]: it hands out a load already on its way, so
+  /// this one's [stop] joins it. One everybody left, which ends only when the site answers, is
+  /// taken out, for the page to be asked for anew.
+  void joinLoad(Object cacheKey) {
+    final going = _loads[cacheKey];
+    if (going == null) return;
+    if (!going.stop.stopped) return going.join(stop);
+    _loads.remove(cacheKey);
+    PaintingBinding.instance.imageCache.evict(cacheKey);
+  }
 
   /// Loads it for the image cache's [cacheKey], which a failure takes out so it's asked for
   /// again next time ([BoxImage] keeps it under a key of its own).
@@ -216,11 +240,15 @@ class AppImage extends ImageProvider<AppImage> {
   }
 
   Future<ui.Codec> _load(Object cacheKey, ImageDecoderCallback decode) async {
+    final going = _loads[cacheKey] = SharedStop()..join(stop);
     try {
-      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, stop: stop, check: check, source: source)));
+      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, stop: going.stop, check: check, source: source)));
     } catch (_) {
-      _forget(cacheKey);
+      // Only while it's still this load the cache has there.
+      if (_loads[cacheKey] == going) _forget(cacheKey);
       rethrow;
+    } finally {
+      if (_loads[cacheKey] == going) _loads.remove(cacheKey);
     }
   }
 
@@ -343,6 +371,12 @@ class BoxImage extends ImageProvider<BoxImageKey> {
     return inner.then((k) => BoxImageKey(k, width, height, fit, page: page));
   }
 
+  @override
+  void resolveStreamForKey(ImageConfiguration configuration, ImageStream stream, BoxImageKey key, ImageErrorListener handleError) {
+    if (image case final AppImage a) a.joinLoad(key);
+    super.resolveStreamForKey(configuration, stream, key, handleError);
+  }
+
   /// The sizes each picture was last asked for at, newest last, to find one already decoded.
   static final _sizes = <ImageProvider, List<BoxImage>>{};
 
@@ -439,14 +473,18 @@ class BoxImageKey implements ImageShelf {
 /// [undo] or [action] adds a button.
 void toast(BuildContext c, String m, {VoidCallback? undo, (String, VoidCallback)? action}) {
   final a = undo != null ? (tr('Undo'), undo) : action;
-  ScaffoldMessenger.of(c)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(
-      content: Text(m),
-      duration: Duration(seconds: a == null ? 3 : 6),
-      persist: false,
-      action: a == null ? null : SnackBarAction(label: a.$1, onPressed: a.$2),
-    ));
+  showToast(ScaffoldMessenger.of(c), m, Duration(seconds: a == null ? 3 : 6), action: a);
+}
+
+/// In place of the toast on screen and any waiting; [after] them instead.
+void showToast(ScaffoldMessengerState to, String m, Duration shown, {(String, VoidCallback)? action, bool after = false}) {
+  if (!after) to.clearSnackBars();
+  to.showSnackBar(SnackBar(
+    content: Text(m),
+    duration: shown,
+    persist: false,
+    action: action == null ? null : SnackBarAction(label: action.$1, onPressed: action.$2),
+  ));
 }
 
 /// Centered text, two capsule buttons side by side.

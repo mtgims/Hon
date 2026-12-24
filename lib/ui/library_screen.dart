@@ -12,6 +12,7 @@ import '../core/telemetry.dart';
 import 'best_versions.dart' show BetterSourcesScreen;
 import 'kit/kit.dart';
 import 'gallery_card.dart';
+import 'import_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
@@ -138,7 +139,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (!await confirm(context, tr('Delete {n} from disk?', {'n': l.length}), tr('This cannot be undone.'), ok: tr('Delete'), danger: true)) return;
     for (final i in l) {
       try {
-        await app.library.delete(i);
+        await app.deleteFiles(i);
       } catch (e) {
         if (mounted) toast(context, tr('Could not delete {title}: {error}', {'title': i.gallery.title, 'error': e}));
       }
@@ -192,7 +193,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, app.summaries, nav.libraryTab]),
+        listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, app.summaries, app.localImport.active, nav.libraryTab]),
         builder: (context, _) {
           final desk = isDesktop(context), saved = widget.saved;
           final tabs = libraryTabs(), c = saved ? app.shelf.saved : shownCategory();
@@ -204,12 +205,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
           final showTabs = !saved && !inSidebar;
           final moved = saved ? 0 : app.shelf.movedDownloads;
           final banner = moved == 0 ? null : _MovedBanner(moved);
+          final importing = app.localImport.active.value ? const ImportBanner() : null;
 
           final header = desk
               ? null
               : _Unswiped(_swipe, child: PaneHeader(
                   key: _header,
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    ?importing,
                     ?banner,
                     if (widget.switcher case final w?) Padding(padding: const EdgeInsets.only(bottom: 8), child: w),
                     if (showTabs) _CategoryTabs(tabs, c, _swipe, key: ValueKey(tabs.map((t) => '${t.id}:${t.name}').join('\n'))),
@@ -230,6 +233,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ActionChip(avatar: const Icon(Icons.add, size: 16), label: Text(tr('Category')), onPressed: () => newCategory(context)),
                 ]);
           final deskBar = [
+            ?importing,
             ?banner,
             ?widget.switcher,
             ?chips,
@@ -237,7 +241,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Widget withHeader(Widget w) => header == null ? w : Column(children: [header, Expanded(child: w)]);
           final empty = total == 0
               ? saved
-                  ? tr('Nothing saved in {folder}', {'folder': app.root})
+                  ? tr('Nothing saved in {folder}', {'folder': app.folder.named(app.root)})
                   : tr('Nothing here yet')
               : query.isNotEmpty || filters > 0
                   ? tr('No matches')
@@ -277,6 +281,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       final r = (rows.toList()..shuffle()).first.title;
                       openDetail(context, r.gallery, item: r.item);
                     }, icon: Icons.casino_outlined),
+                    const MenuAct.divider(),
+                    ...importActions(context),
                     MenuAct(tr('Rescan folder'), app.library.scan, icon: Icons.refresh),
                     if (!saved) ...[
                       const MenuAct.divider(),
@@ -315,7 +321,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           : app.library.scanning
                           ? withHeader(const Center(child: Spinner()))
                           : withHeader(EmptyState(Icons.collections_bookmark_outlined, empty,
-                              action: filters > 0 ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters'))) : null)))
+                              action: filters > 0
+                                  ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters')))
+                                  : total == 0
+                                      ? Wrap(alignment: WrapAlignment.center, spacing: Gaps.min, runSpacing: Gaps.min, children: [
+                                          for (final a in importActions(context)) OutlinedButton.icon(onPressed: a.run, icon: Icon(a.icon, size: 18), label: Text(a.label)),
+                                        ])
+                                      : null)))
                       : SelectionScope(
                           selection: selection,
                           actions: (b) {

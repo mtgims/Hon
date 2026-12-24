@@ -100,6 +100,19 @@ class TransportResponse {
     return out.takeBytes();
   }
 
+  /// The body's first [bytes] bytes, or all of a shorter one, under the rules of [arriving], and
+  /// then lets go of the rest: a server that ignores a `Range` sends the whole file otherwise, and
+  /// one piece of it can be megabytes.
+  Future<Uint8List> readStart(int bytes, {required Duration stall, int atLeast = minArriving, Duration? within}) async {
+    final out = BytesBuilder(copy: false);
+    await for (final chunk in arriving(stall: stall, atLeast: atLeast, within: within)) {
+      final left = bytes - out.length;
+      out.add(chunk.length > left ? chunk.sublist(0, left) : chunk);
+      if (out.length >= bytes) break;
+    }
+    return out.takeBytes();
+  }
+
   /// Bytes a body must bring in each stall window: 1 KB in 15 s is about 70 bytes a second.
   static const minArriving = 1024;
 

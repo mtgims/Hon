@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -9,7 +7,7 @@ import '../core/catalogue.dart';
 import '../core/catalogue_session.dart';
 import '../core/l10n.dart';
 import 'catalogue_title_screen.dart';
-import 'gallery_card.dart';
+import 'gallery_card.dart' show blurredCover;
 import 'kit/kit.dart';
 import 'navigation.dart';
 import 'tokens.dart';
@@ -210,8 +208,8 @@ class _CatalogueGridState extends State<CatalogueGrid> with AutomaticKeepAliveCl
     if (scroll.position.extentAfter < 1600) session.more();
   }
 
-  Widget _tile(CatalogueTitle t, int coverPx, String layout) =>
-      _tiles[t.id] ??= RepaintBoundary(key: ValueKey(t.id), child: CatalogueTile(t, coverPx: coverPx, layout: layout, verdict: session.verdictOf(t)));
+  Widget _tile(CatalogueTitle t, int coverPx) =>
+      _tiles[t.id] ??= RepaintBoundary(key: ValueKey(t.id), child: CatalogueTile(t, coverPx: coverPx, verdict: session.verdictOf(t)));
 
   @override
   Widget build(BuildContext context) {
@@ -221,7 +219,7 @@ class _CatalogueGridState extends State<CatalogueGrid> with AutomaticKeepAliveCl
       builder: (context, _) {
         final s = app.settings, desk = isDesktop(context);
         final gap = s.d('grid.gap') + (desk ? 4 : 0), w = s.d('grid.width');
-        final layout = switch (s.s('grid.layout')) { 'list' => 'cover', final l => l };
+        final layout = GridLayout.covers(context);
         final edge = desk ? 24.0 : gap.clamp(2.0, 32.0);
         final count = session.count;
         return CustomScrollView(
@@ -244,10 +242,10 @@ class _CatalogueGridState extends State<CatalogueGrid> with AutomaticKeepAliveCl
                     crossAxisCount: cols,
                     mainAxisSpacing: gap,
                     crossAxisSpacing: gap,
-                    mainAxisExtent: cell / s.d('grid.aspect') + (layout == 'cover' ? captionHeight(c) : 0),
+                    mainAxisExtent: GridLayout.heightOf(c, layout, cell),
                   ),
                   itemCount: count,
-                  itemBuilder: (_, i) => _tile(session.at(i), px, layout),
+                  itemBuilder: (_, i) => _tile(session.at(i), px),
                 );
               }),
             ),
@@ -296,15 +294,14 @@ class _Footer extends StatelessWidget {
 /// A catalogue title's cover and name. Built once per title: everything it shows is fixed when
 /// it's made, apart from the "In library" mark, which follows the library on its own.
 class CatalogueTile extends StatelessWidget {
-  const CatalogueTile(this.title, {super.key, required this.coverPx, required this.layout, this.verdict});
+  const CatalogueTile(this.title, {super.key, required this.coverPx, this.verdict});
   final CatalogueTitle title;
   final int coverPx;
-  final String layout;
   final BlAction? verdict;
 
   @override
   Widget build(BuildContext context) {
-    final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme;
+    final s = app.settings, layout = GridLayout.covers(context), p = Palette(context), text = Theme.of(context).textTheme;
     final blurred = verdict == BlAction.blur;
     final url = title.coverAt(coverPx);
     Widget cover = ColoredBox(
@@ -318,10 +315,7 @@ class CatalogueTile extends StatelessWidget {
               filterQuality: FilterQuality.medium,
               errorBuilder: (_, _, _) => Center(child: Icon(Icons.image_outlined, color: p.s.outline))),
     );
-    if (blurred) {
-      final b = s.d('bl.blur');
-      cover = ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: b, sigmaY: b), child: cover));
-    }
+    if (blurred) cover = blurredCover(cover);
     final name = blurred ? tr('Blurred by your filters') : catalogueName(title);
     final lines = s.i('grid.titleLines');
     Widget body = Stack(fit: StackFit.expand, children: [
@@ -650,76 +644,6 @@ class _CatalogueEditorState extends State<_CatalogueEditor> {
           ),
         ]),
       ),
-    );
-  }
-}
-
-/// The catalogue's titles for a search's words, one row above the sources' answers.
-class CatalogueMatches extends StatefulWidget {
-  const CatalogueMatches(this.text, {super.key, required this.edge, required this.width, required this.height});
-  final String text;
-  final double edge, width, height;
-  @override
-  State<CatalogueMatches> createState() => _CatalogueMatchesState();
-}
-
-class _CatalogueMatchesState extends State<CatalogueMatches> {
-  late final query = CatalogueQuery(sort: CatalogueSort.relevance, text: widget.text);
-  late final session = CatalogueSession(app.catalogue, query, settings: app.settings)..more();
-
-  @override
-  void dispose() {
-    session.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette(context), edge = widget.edge;
-    final px = (widget.width * MediaQuery.devicePixelRatioOf(context)).ceil();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(edge, 0, edge - 8, 6),
-          child: Row(children: [
-            Icon(Icons.explore_outlined, size: 24, color: p.muted),
-            const SizedBox(width: 10),
-            Expanded(child: Text(tr('Catalogue'), style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
-            TextButton(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CatalogueQueryScreen(query))),
-              child: Text(tr('More')),
-            ),
-          ]),
-        ),
-        Watch(
-          on: [session.part(CatalogueSession.countPart), session.part(CatalogueSession.statePart), app.settings.part('catalogue.names')],
-          builder: (context, _) {
-            if (session.count == 0) {
-              final Widget line = session.loading
-                  ? Row(children: [const Spinner(size: 16), const SizedBox(width: 12), Text(tr('Searching…'), style: TextStyle(color: p.muted))])
-                  : Text(session.error != null ? '${session.error}' : session.hidden > 0 ? tr('Only titles your filters hide') : tr('Nothing found'),
-                      maxLines: 3, style: TextStyle(color: session.error != null ? p.s.error : p.muted));
-              return Padding(padding: EdgeInsets.symmetric(horizontal: edge, vertical: 8), child: line);
-            }
-            return SizedBox(
-              height: widget.height,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: EdgeInsets.symmetric(horizontal: edge),
-                itemCount: session.count,
-                separatorBuilder: (_, _) => const SizedBox(width: 10),
-                itemBuilder: (_, i) {
-                  final t = session.at(i);
-                  return SizedBox(
-                      width: widget.width,
-                      child: RepaintBoundary(child: CatalogueTile(t, key: ValueKey(t.id), coverPx: px, layout: 'cover', verdict: session.verdictOf(t))));
-                },
-              ),
-            );
-          },
-        ),
-      ]),
     );
   }
 }
