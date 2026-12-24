@@ -43,11 +43,14 @@ class AppSegments<T> extends StatelessWidget {
   final List<(T, String)> segments;
   final T selected;
   final ValueChanged<T> onChanged;
-  const AppSegments({super.key, required this.segments, required this.selected, required this.onChanged});
+
+  /// Drawn as high as a [PillButton], for a row of them.
+  final bool pill;
+  const AppSegments({super.key, required this.segments, required this.selected, required this.onChanged, this.pill = false});
 
   @override
   Widget build(BuildContext context) => iosStyle(context)
-      ? _IosSegments<T>(segments: segments, selected: selected, onChanged: onChanged)
+      ? _IosSegments<T>(segments: segments, selected: selected, onChanged: onChanged, reach: pill ? PillButton.reach(context) : 0)
       : SegmentedButton<T>(
           showSelectedIcon: false,
           segments: [for (final (v, l) in segments) ButtonSegment(value: v, label: Text(l))],
@@ -60,7 +63,10 @@ class _IosSegments<T> extends StatelessWidget {
   final List<(T, String)> segments;
   final T selected;
   final ValueChanged<T> onChanged;
-  const _IosSegments({super.key, required this.segments, required this.selected, required this.onChanged});
+
+  /// How far a touch reaches past the track, above and below; the track is a pill's height then.
+  final double reach;
+  const _IosSegments({super.key, required this.segments, required this.selected, required this.onChanged, this.reach = 0});
 
   @override
   Widget build(BuildContext context) {
@@ -91,18 +97,23 @@ class _IosSegments<T> extends StatelessWidget {
         onTapUp: (d) => pick(d.localPosition.dx),
         // The thumb follows a finger sliding along it.
         onHorizontalDragUpdate: (d) => pick(d.localPosition.dx),
-        child: Container(
+        child: SizedBox(
           width: width,
-          height: Glass.control,
-          decoration: ShapeDecoration(color: p.s.onSurface.withValues(alpha: dark ? .12 : .07), shape: const StadiumBorder()),
+          height: reach == 0 ? Glass.control : 40 + 2 * reach,
           // Only the thumb is inset: the segments under it take the whole height to be touched.
           child: Stack(children: [
+            Positioned.fill(
+              top: reach,
+              bottom: reach,
+              child: DecoratedBox(
+                  decoration: ShapeDecoration(color: p.s.onSurface.withValues(alpha: dark ? .12 : .07), shape: const StadiumBorder())),
+            ),
             AnimatedPositioned(
               duration: Motion.of(Motion.medium),
               curve: Curves.easeOutCubic,
               left: Glass.inset + at * each,
-              top: Glass.inset,
-              bottom: Glass.inset,
+              top: Glass.inset + reach,
+              bottom: Glass.inset + reach,
               width: each,
               child: DecoratedBox(
                 decoration: ShapeDecoration(

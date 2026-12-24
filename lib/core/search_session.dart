@@ -152,6 +152,9 @@ class SearchSession extends ChangeNotifier with Store {
   /// [done] changed.
   static const donePart = #done;
 
+  /// [nothing] changed.
+  static const nothingPart = #nothing;
+
   /// Which Best versions rows there are, or their order.
   static const bestPart = #best;
 
@@ -169,6 +172,7 @@ class SearchSession extends ChangeNotifier with Store {
   late final Listenable _filters, _parallel;
   final _answers = <String, SourceAnswer>{};
   final _dirty = <Object>{};
+  var _nothing = false;
 
   /// Sources searching for longer than [Copies.sourceWithin]: their answers still count, but
   /// nothing waits for them.
@@ -214,6 +218,28 @@ class SearchSession extends ChangeNotifier with Store {
     return _answers.length == sources.length;
   }
 
+  /// Whether the sources have nothing for this search, what the user's filters hide included. One
+  /// too slow to wait for counts as answered until it does; when all of them fail, it isn't known.
+  bool get nothing {
+    read(nothingPart);
+    return _nothing;
+  }
+
+  /// Works out [nothing] again. While it's so, each answer also changes who is [unanswered].
+  void _checkNothing() {
+    final was = _nothing;
+    _nothing = _answers.length + _slow.length >= sources.length &&
+        _answers.values.any((a) => a.error == null) &&
+        _answers.values.every((a) => a.items.isEmpty);
+    if (was || _nothing) _mark(const [nothingPart]);
+  }
+
+  /// Whether [id] failed or hasn't answered yet, as [nothing] last changed.
+  bool unanswered(String id) {
+    read(nothingPart);
+    return _answers[id]?.error != null || !_answers.containsKey(id);
+  }
+
   /// The keys of Best versions' rows, in order.
   List<String> get bestRows {
     read(bestPart);
@@ -246,6 +272,7 @@ class SearchSession extends ChangeNotifier with Store {
       _bestDirty = true;
     }
     _mark([sourcePart(s.id), if (was) donePart]);
+    _checkNothing();
     _run(s);
   }
 
@@ -261,6 +288,7 @@ class SearchSession extends ChangeNotifier with Store {
       return _stop.within(answered, copies?.sourceWithin ?? Copies.patience, onTimeout: () {
         _slow.add(s.id);
         _bestChanged();
+        _checkNothing();
       });
     }, stop: _stop).catchError((Object _) {}, test: (e) => e is Stopped));
   }
@@ -274,6 +302,7 @@ class SearchSession extends ChangeNotifier with Store {
       _bestDirty = true;
     }
     _mark([sourcePart(s.id), if (_answers.length == sources.length) donePart]);
+    _checkNothing();
   }
 
   List<Gallery> _shownOf(String id, List<Gallery> items) {

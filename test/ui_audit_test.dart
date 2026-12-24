@@ -95,6 +95,15 @@ class Site extends Source {
   Gallery? parseLink(String text) => null;
 }
 
+/// Finds nothing.
+class Empty extends Site {
+  Empty(this.id);
+  @override
+  final String id;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage(const []);
+}
+
 /// The same series as [Site] with fewer chapters, for the all-sources search's best versions.
 class OtherSite extends Site {
   @override
@@ -274,14 +283,17 @@ class Audit {
   void _gaps() {
     final screen = Offset.zero & t.view.physicalSize / t.view.devicePixelRatio;
     final boxes = <(Rect, String)>[];
-    void visit(RenderObject r) {
+    // Material's segments are laid out as high as a touch reaches, and painted without that margin.
+    void visit(RenderObject r, [double margin = 0]) {
+      if ('${r.runtimeType}'.startsWith('_RenderSegmentedButton')) margin = (r as dynamic).tapTargetVerticalPadding as double;
       if (r is RenderBox && r.attached && r.hasSize && _filled(r)) {
-        final box = r.localToGlobal(Offset.zero) & r.size;
+        final all = r.localToGlobal(Offset.zero) & r.size;
+        final box = Rect.fromLTRB(all.left, all.top + margin / 2, all.right, all.bottom - margin / 2);
         if (box.height >= 32 && box.height <= 72 && screen.intersect(box) == box && box.width < screen.width - 1 && _onTop(r, box.center)) {
           boxes.add((box, _label(r)));
         }
       }
-      r.visitChildren(visit);
+      r.visitChildren((c) => visit(c, margin));
     }
     for (final v in t.binding.renderViews) {
       visit(v);
@@ -574,14 +586,29 @@ Future<void> versions(Audit a) async {
     await a.check(step);
   }
 
+  final kept = <String, Source>{};
   await t.tap(find.descendant(of: find.byType(BestVersions), matching: find.byType(TextButton)).hitTestable().first);
   await settle(t);
   await a.check('All sources search › order');
   await a.close();
   await open(Icons.expand_more, 'All sources search › other sources');
   await open(Icons.expand_more, 'All sources search › all sources');
+  await t.tap(find.text(tr('Catalogue')).hitTestable().last);
+  await settle(t, 6);
+  await a.check('Search, catalogue');
   nav.keys['home']!.currentState!.pop();
   await settle(t);
+  for (final id in [...app.sources.keys]) {
+    kept[id] = app.sources[id]!;
+    app.sources[id] = Empty(id);
+  }
+  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(
+      builder: (_) => SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'series')))));
+  await settle(t, 6);
+  await a.check('All sources search, nothing found');
+  nav.keys['home']!.currentState!.pop();
+  await settle(t);
+  app.sources.addAll(kept);
   nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => VersionsScreen(Site.series)));
   await settle(t, 6);
   await a.check('Compare sources');

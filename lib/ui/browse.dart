@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/catalogue.dart' show catalogueSource;
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/l10n.dart';
@@ -11,7 +12,6 @@ import '../extensions/extension_source.dart';
 import '../extensions/protocol.dart' show siteOf;
 import '../sources/source.dart';
 import 'best_versions.dart';
-import 'catalogue_screen.dart' show CatalogueMatches;
 import 'blacklist_screen.dart';
 import 'kit/kit.dart';
 import 'extension_look.dart';
@@ -121,7 +121,7 @@ class _SearchLauncherState extends State<SearchLauncher> {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context);
-    final hint = target == allSources ? tr('Search all sources') : tr('Search {site}', {'site': app.sources[target]?.name ?? ''});
+    final hint = searchHint(target);
     if (isDesktop(context)) {
       return Row(children: [
         Flexible(
@@ -506,7 +506,10 @@ class AllSourcesResults extends StatefulWidget {
   /// Words, tags and page limits go to each source; sorts, lists and options are per site so
   /// they don't.
   final SearchQuery query;
-  const AllSourcesResults(this.query, {super.key});
+
+  /// Shows the catalogue's titles for the same words; null opens them on a page of their own.
+  final VoidCallback? onCatalogue;
+  const AllSourcesResults(this.query, {super.key, this.onCatalogue});
   @override
   State<AllSourcesResults> createState() => _AllSourcesResultsState();
 }
@@ -532,6 +535,9 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
   Widget build(BuildContext context) =>
       Watch(on: [for (final k in const ['grid.', 'versions.show', 'ui.layout', 'catalogue.on']) app.settings.part(k)], builder: (context, _) => _build(context));
 
+  void _openCatalogue() => Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => SearchScreen(initial: FeedTab('', catalogueSource, SearchQuery(text: widget.query.text)))));
+
   Widget _build(BuildContext context) {
     final edge = isDesktop(context) ? 24.0 : 16.0;
     // Narrow enough on a phone that the next cover peeks in.
@@ -539,23 +545,36 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
     final layout = GridLayout.covers(context), h = GridLayout.heightOf(context, layout, w);
     final p = Palette(context), text = Theme.of(context).textTheme;
     final versions = app.settings.b('versions.show') && sources.length > 1;
+    final nothingOn = [session.part(SearchSession.nothingPart), session.part(SearchSession.bestPart)];
+    final offer = catalogueOn && widget.query.text.trim().isNotEmpty;
+    bool nothing() => session.nothing && session.bestRows.isEmpty;
     // Sections one by one, built as they scroll in: a phone can have a hundred sources.
     return GridLayout(
       layout: layout,
       child: CustomScrollView(slivers: [
-        if (catalogueOn && widget.query.text.trim().isNotEmpty)
-          SliverPadding(
-            padding: EdgeInsets.only(top: edge),
-            sliver: SliverToBoxAdapter(child: CatalogueMatches(widget.query.text.trim(), edge: edge, width: w)),
+        SliverToBoxAdapter(
+          child: Watch(
+            on: nothingOn,
+            builder: (context, _) => nothing()
+                ? EmptyState(Icons.search_off, tr('Nothing found'),
+                    action: offer
+                        ? FilledButton.tonal(onPressed: widget.onCatalogue ?? _openCatalogue, child: Text(tr('Search the catalogue')))
+                        : null)
+                : const SizedBox.shrink(),
           ),
+        ),
         if (versions) SliverPadding(padding: EdgeInsets.fromLTRB(edge, edge, edge, 0), sliver: BestVersions(session)),
         SliverPadding(
           padding: withBarRoom(context, EdgeInsets.only(top: versions ? 0 : edge, bottom: edge)),
-          sliver: SliverList.builder(
-        itemCount: sources.length,
+          sliver: Watch(on: nothingOn, builder: (context, _) {
+            // Then only the sources that failed or are still searching say so.
+            final listed = nothing() ? [for (final s in sources) if (session.unanswered(s.id)) s] : sources;
+            return SliverList.builder(
+        itemCount: listed.length,
         itemBuilder: (context, i) {
-          final s = sources[i];
+          final s = listed[i];
           return Padding(
+            key: ValueKey(s.id),
             padding: const EdgeInsets.only(bottom: 20),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Padding(
@@ -608,7 +627,8 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
             ]),
           );
         },
-          ),
+            );
+          }),
         ),
       ]),
     );
