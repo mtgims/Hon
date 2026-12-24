@@ -81,6 +81,7 @@ and the files it exports and imports (settings, rules, backups).
 - Android: a web page a source opens out of sight (KuManga reads each chapter through one, browser checks run in one) is kept for a minute once it's done and used again, instead of a new one being made each time, which held up the screen for up to a tenth of a second.
 
 ### Fixed
+- Screen readers no longer lose track of Library or Downloads when its titles come or go while another page is open.
 - Deleting a comic of your own from disk takes it out of the Library too, instead of leaving a cover that can't be opened.
 - Best versions no longer splits a title in two rows because one source also lists another edition of it under the same name (Tower of God and its Book Version), and no longer takes short works by different authors for one title because their translated names and few chapters are the same.
 - One slow source no longer holds up Best versions, Compare sources or Better sources for minutes: each gets a minute, then the rest go on without it, and what it finds still joins when it comes.

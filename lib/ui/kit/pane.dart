@@ -331,22 +331,43 @@ class _PaneScope extends InheritedWidget {
 
 /// Toolbar a list page puts at the top of its list on touch, so it scrolls away instead of
 /// taking half the screen. Pass its key to [Pane.header]. Carries the large title on iOS.
-class PaneHeader extends StatelessWidget {
+class PaneHeader extends StatefulWidget {
   final Widget child;
   const PaneHeader({required GlobalKey super.key, required this.child});
+  @override
+  State<PaneHeader> createState() => _PaneHeaderState();
+}
+
+class _PaneHeaderState extends State<PaneHeader> {
+  var _tools = UniqueKey();
+  bool _moved = false;
+
+  @override
+  void activate() {
+    super.activate();
+    _moved = true;
+  }
 
   @override
   Widget build(BuildContext context) {
+    final shown = TickerMode.valuesOf(context).enabled;
+    // Moved to another list while its page is hidden, it starts over: Flutter's semantics tree would
+    // go on looking for it in the list it left.
+    if (_moved && !shown) _tools = UniqueKey();
+    _moved = false;
     final scope = _PaneScope.of(context);
-    final tools = SizedBox(width: double.infinity, child: child);
-    return switch (scope?.mode) {
-      'ios' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-          largeTitle(context, scope!.title, scope.subtitle),
-          Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: tools),
-        ]),
-      'tablet' => Padding(padding: const EdgeInsets.fromLTRB(24, 6, 24, 10), child: tools),
-      _ => Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: tools),
-    };
+    final tools = SizedBox(width: double.infinity, child: widget.child);
+    return KeyedSubtree(
+      key: _tools,
+      child: switch (scope?.mode) {
+        'ios' => Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+            largeTitle(context, scope!.title, scope.subtitle),
+            Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: tools),
+          ]),
+        'tablet' => Padding(padding: const EdgeInsets.fromLTRB(24, 6, 24, 10), child: tools),
+        _ => Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: tools),
+      },
+    );
   }
 }
 
