@@ -11,7 +11,9 @@ repo.
   site's, stays visible, editable and possible to turn off.
 - **Everything is customizable, and easily.** A new behavior that someone might reasonably want
   differently gets an option in `lib/core/settings.dart`; it then becomes searchable,
-  resettable and exportable by itself.
+  resettable and exportable by itself. It goes under
+  “More options” on its page unless most people would want it (`main: true`). One that asks for a
+  number the app could choose well itself needs a stated reason.
 - **Local first.** The library is plain folders and CBZ files. No telemetry, accounts or
   servers of our own, and no analytics or crash-reporting libraries. Each download is
   self-contained: its details go inside it, caches go in the cache folder, and nothing is

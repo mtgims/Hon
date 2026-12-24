@@ -611,7 +611,7 @@ void main() {
     ]));
   });
 
-  test('other sources are searched for copies a few at a time, as many as Settings says', () async {
+  test('other sources are searched for copies a few at a time', () async {
     final dir = await Directory.systemTemp.createTemp('hon-others');
     addTearDown(() => dir.delete(recursive: true));
     app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
@@ -622,7 +622,7 @@ void main() {
     for (var i = 0; i < 9; i++) {
       app.sources['s$i'] = HeldSource('s$i', held);
     }
-    app.settings.set('search.parallel', 2.0);
+    app.copies.atOnce = 2;
     final loader = CopyLoader(app.copies);
     addTearDown(loader.dispose);
     final search = NameSearch.title(app.copies, loader, Gallery(source: 'mine', id: 'x', title: 'Some title'), changed: () {})..askAll(app.sources.values);

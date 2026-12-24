@@ -224,7 +224,7 @@ void main() {
     expect(rows.evaluate().length, lessThan(30));
   });
 
-  testWidgets('all sources search a few at a time, as many as Settings says, and every one gets its turn', (t) async {
+  testWidgets('all sources search a few at a time, and every one gets its turn', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     final held = <Completer<void>>[];
     HeldSource.running = 0;
@@ -233,7 +233,7 @@ void main() {
     for (var i = 0; i < 9; i++) {
       app.sources['s$i'] = HeldSource('s$i', held);
     }
-    app.settings.set('search.parallel', 2.0);
+    app.copies.atOnce = 2;
     app.settings.set('versions.show', false);
     await t.pumpWidget(MaterialApp(home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'x')))));
     await t.pump();

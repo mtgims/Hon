@@ -312,10 +312,7 @@ mixin _ReaderBars on _ReaderBase {
           child: ListenableBuilder(
             listenable: app.settings,
             builder: (c, _) => ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-              Section(title: tr('Reader settings'), margin: EdgeInsets.zero, children: [
-                for (final o in options)
-                  if (o.group == 'Reader' && o.ui != 'desktop') OptTile(o, key: ValueKey(o.key)),
-              ]),
+              OptList('Reader', title: tr('Reader settings')),
             ]),
           ),
         ),

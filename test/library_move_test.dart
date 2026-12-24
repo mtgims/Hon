@@ -480,13 +480,6 @@ void main() {
       expect(left.title('a:tower').to?.source, 'b');
     });
 
-    test('turned off, it stays with the first answer', () async {
-      app.settings.set('versions.deeper', false);
-      final last = wide('z', 1600);
-      final m = await looked([last.pages.first.from('a')], agreed(last));
-      expect([ids(m, MoveState.best), last.searched], [['tower'], isEmpty]);
-    });
-
     test('nothing better there leaves the title as it was', () async {
       final last = wide('z', 900);
       final m = await looked([last.pages.first.from('a')], agreed(last));

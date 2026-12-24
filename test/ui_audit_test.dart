@@ -289,13 +289,15 @@ class Audit {
   void _gaps() {
     final screen = Offset.zero & t.view.physicalSize / t.view.devicePixelRatio;
     final boxes = <(Rect, String)>[];
+    // Boxes are as drawn, sizes and gaps as laid out: App size scales the one from the other.
+    final k = app.settings.d('theme.uiScale');
     // Material's segments are laid out as high as a touch reaches, and painted without that margin.
     void visit(RenderObject r, [double margin = 0]) {
       if ('${r.runtimeType}'.startsWith('_RenderSegmentedButton')) margin = (r as dynamic).tapTargetVerticalPadding as double;
       if (r is RenderBox && r.attached && r.hasSize && _filled(r)) {
-        final all = r.localToGlobal(Offset.zero) & r.size;
-        final box = Rect.fromLTRB(all.left, all.top + margin / 2, all.right, all.bottom - margin / 2);
-        if (box.height >= 32 && box.height <= 72 && screen.intersect(box) == box && box.width < screen.width - 1 && _onTop(r, box.center)) {
+        final all = _drawn(r);
+        final box = Rect.fromLTRB(all.left, all.top + margin * k / 2, all.right, all.bottom - margin * k / 2);
+        if (box.height >= 32 * k && box.height <= 72 * k && screen.intersect(box) == box && box.width < screen.width - 1 && _shown(r, box)) {
           boxes.add((box, _label(r)));
         }
       }
@@ -308,25 +310,30 @@ class Audit {
     for (final e in find.byWidgetPredicate((w) => w is InputDecorator && w.decoration.filled == true && (w.decoration.fillColor?.a ?? 1) > .05).evaluate()) {
       final r = e.renderObject;
       if (r is! RenderBox || !r.attached || !r.hasSize) continue;
-      final box = r.localToGlobal(Offset.zero) & r.size;
-      if (box.height >= 32 && box.height <= 72 && screen.intersect(box) == box && _onTop(r, box.center)) boxes.add((box, '"field"'));
+      final box = _drawn(r);
+      if (box.height >= 32 * k && box.height <= 72 * k && screen.intersect(box) == box && _shown(r, box)) boxes.add((box, '"field"'));
     }
     // Rows of one settings group are Expressive's tiles, Gaps.tile apart: one list, not controls.
     final tiles = [
       for (final e in find.byType(SettingsTile).evaluate())
-        if (e.renderObject case final RenderBox r when r.attached && r.hasSize) r.localToGlobal(Offset.zero) & r.size,
+        if (e.renderObject case final RenderBox r when r.attached && r.hasSize) _drawn(r),
     ];
     bool tile(Rect b) => tiles.any((r) => (r.left - b.left).abs() < .5 && (r.right - b.right).abs() < .5 && r.top <= b.top + .5 && b.bottom <= r.bottom + .5);
     for (final (a, an) in boxes) {
       for (final (b, bn) in boxes) {
         if (identical(a, b) || a.overlaps(b)) continue;
-        if (tile(a) && tile(b) && ((b.top - a.bottom - Gaps.tile).abs() < .5 || (a.top - b.bottom - Gaps.tile).abs() < .5)) continue;
+        if (tile(a) && tile(b) && ((b.top - a.bottom - Gaps.tile * k).abs() < .5 || (a.top - b.bottom - Gaps.tile * k).abs() < .5)) continue;
         final across = a.left < b.right && b.left < a.right, along = a.top < b.bottom && b.top < a.bottom;
-        final gap = across && b.top >= a.bottom ? b.top - a.bottom : along && b.left >= a.right ? b.left - a.right : null;
+        final gap = across && b.top >= a.bottom ? (b.top - a.bottom) / k : along && b.left >= a.right ? (b.left - a.right) / k : null;
         if (gap != null && gap > .5 && gap < Gaps.min - .5) add('too close (${gap.toStringAsFixed(1)} apart): $an and $bn');
       }
     }
   }
+
+  static Rect _drawn(RenderBox r) => MatrixUtils.transformRect(r.getTransformTo(null), Offset.zero & r.size);
+
+  /// Neither end of [box] is under a bar floating over the page.
+  bool _shown(RenderObject r, Rect box) => [box.topCenter + const Offset(0, 1), box.center, box.bottomCenter - const Offset(0, 1)].every((at) => _onTop(r, at));
 
   /// Not on a page kept offstage or covered by another.
   bool _onTop(RenderObject r, Offset at) {
@@ -752,6 +759,15 @@ Future<void> tour(Audit a) async {
     await settle(t);
     await a.check('Settings › $cat');
     await a.menusHere();
+    final more = find.text(tr('More options'));
+    if (more.evaluate().isNotEmpty) {
+      await t.ensureVisible(more);
+      await settle(t);
+      await t.tap(more);
+      await settle(t);
+      await a.check('Settings › $cat › More options', targets: false);
+      await a.menusHere();
+    }
   }
   nav.settingsCategory.value = null;
   nav.go('library');

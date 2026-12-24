@@ -22,7 +22,7 @@ void main() {
 
   test('a page the site refuses fails its chapter with the reason and leaves nothing in the library; Retry finishes it once the site is back', () async {
     final (h, app, _, series) = await ready('3');
-    app.settings.set('dl.retries', 0.0);
+    app.downloads.retries = 0;
     h.site.failing['/img/3/c1/2.png'] = 503;
     app.downloads.add(series);
     await settled(app.downloads);
@@ -48,7 +48,7 @@ void main() {
 
   test('a page that never comes fails its download at the limit instead of holding it', () async {
     final (h, app, src, _) = await ready('1');
-    app.settings.set('dl.retries', 0.0);
+    app.downloads.retries = 0;
     app.net.timeout = const Duration(seconds: 1);
     final hold = h.site.holdPages = Completer<void>();
     addTearDown(hold.complete);
@@ -61,7 +61,6 @@ void main() {
 
   test('removed while its pages are on the way, a download writes nothing; paused, it finishes without fetching again', () async {
     final (h, app, _, series) = await ready('2');
-    app.settings.set('dl.pages', 3.0);
     final hold = h.site.holdPages = Completer<void>();
     final chapter = series.chapterOf(series.chapters.first);
     app.downloads.add(chapter);

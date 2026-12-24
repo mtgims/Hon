@@ -124,8 +124,8 @@ void main() {
   });
   tearDown(() => dir.delete(recursive: true));
 
-  SearchSession session(List<Source> sources, {Duration batch = Duration.zero}) =>
-      SearchSession(sources, SearchQuery(text: 'x'), settings: app.settings, library: app.library, batch: batch);
+  SearchSession session(List<Source> sources, {Duration batch = Duration.zero, int? atOnce}) =>
+      SearchSession(sources, SearchQuery(text: 'x'), settings: app.settings, library: app.library, batch: batch, atOnce: atOnce);
 
   /// How often each part of [s] is told.
   Map<Object, int> count(SearchSession s, Iterable<Object> parts) {
@@ -208,8 +208,7 @@ void main() {
     GatedSource.running = 0;
     GatedSource.most = 0;
     final sources = [for (var i = 0; i < 4; i++) GatedSource('s$i', held)];
-    app.settings.set('search.parallel', 2.0);
-    final s = session(sources)..start();
+    final s = session(sources, atOnce: 2)..start();
     final told = count(s, [for (final x in sources) SearchSession.sourcePart(x.id)]);
     await pumpEventQueue();
     expect(held.length, 2);
@@ -263,8 +262,7 @@ void main() {
   test('a session closed with sources still waiting asks none of them and tells nothing more', () async {
     final held = <Completer<void>>[];
     final sources = [for (var i = 0; i < 4; i++) HeldSource('s$i', held)];
-    app.settings.set('search.parallel', 2.0);
-    final s = session(sources, batch: const Duration(milliseconds: 100))..start();
+    final s = session(sources, batch: const Duration(milliseconds: 100), atOnce: 2)..start();
     await pumpEventQueue();
     held[0].complete();
     await pumpEventQueue();
@@ -280,7 +278,7 @@ void main() {
 
   test('Compare sources closed while a source searches asks no other and tells nothing more', () async {
     app.settings.set('versions.quality', false);
-    app.settings.set('search.parallel', 1.0);
+    app.copies.atOnce = 1;
     final held = <Completer<void>>[];
     final mine = SeriesSource('a', 'A', [series('a', 'Solo Leveling', numbers: upTo(10))]);
     app.sources
@@ -352,9 +350,8 @@ void main() {
   });
 
   test('a title listed again further down a source\'s results joins its row once its page is in', () async {
-    app.settings
-      ..set('versions.quality', false)
-      ..set('versions.depth', 1.0);
+    app.settings.set('versions.quality', false);
+    app.copies.depth = 1;
     Gallery latna(String source, String id, String title, String alt) =>
         Gallery(source: source, id: id, title: title, titleAlt: alt, kind: 'series', tags: [Tag.parse('author:SoonQ')],
             chapters: [for (final n in upTo(20)) Chapter(id: '$n', title: '', number: n)]);
@@ -466,19 +463,6 @@ void main() {
     again.dispose();
   });
 
-  test('more sources searched at once as soon as the setting allows it', () async {
-    final held = <Completer<void>>[];
-    final sources = [for (var i = 0; i < 4; i++) HeldSource('s$i', held)];
-    app.settings.set('search.parallel', 1.0);
-    final s = session(sources)..start();
-    await pumpEventQueue();
-    expect(held.length, 1);
-    app.settings.set('search.parallel', 3.0);
-    await pumpEventQueue();
-    expect(held.length, 3);
-    s.dispose();
-  });
-
   test('Best versions turned off mid-search opens no more series pages, and on again picks up every answer', () async {
     app.settings.set('versions.quality', false);
     app.settings.set('versions.byLanguage', false);
@@ -506,8 +490,6 @@ void main() {
   test('settings changed mid-search change the rows as they would have from the start', () async {
     app.settings.set('versions.quality', false);
     app.settings.set('versions.byLanguage', false);
-    app.settings.set('versions.count', 1.0);
-    app.settings.set('versions.depth', 1.0);
     final a = HeldPages('a', 'A', [series('a', 'Solo Leveling', numbers: upTo(10)), series('a', 'Tower of God', numbers: upTo(3))],
         answered: true, paged: true);
     final b = HeldPages('b', 'B', [series('b', 'Solo Leveling (Official)', numbers: upTo(12)), series('b', 'Tower of God', numbers: upTo(4))],
@@ -518,18 +500,11 @@ void main() {
       ..addAll({'a': a, 'b': b, 'c': c});
     final s = best([a, b, c], 'Solo Leveling')..start();
     await pumpEventQueue();
-    expect(a.details, ['solo-leveling'], reason: 'one result per source opened');
-    expect(s.bestRows.length, 1, reason: 'one title compared');
-    final solo = s.bestRows.single;
+    expect(a.details, ['solo-leveling', 'tower-of-god']);
+    expect(s.bestRows.length, 2);
+    final solo = s.bestRows.first;
     expect(ranked(s, solo), [('b', 12), ('a', 10), ('c', 8)]);
 
-    app.settings.set('versions.depth', 2.0);
-    await pumpEventQueue();
-    expect(a.details, ['solo-leveling', 'tower-of-god']);
-
-    app.settings.set('versions.count', 2.0);
-    await pumpEventQueue();
-    expect(s.bestRows.length, 2);
     expect(ranked(s, s.bestRows.last), [('b', 4), ('a', 3)]);
 
     app.settings.set('versions.avoid', 'b');
@@ -558,9 +533,8 @@ void main() {
     final rule = BlRule(field: BlField.tag, pattern: 'gore');
 
     List<HeldPages> sites() {
-      app.settings
-        ..set('versions.quality', false)
-        ..set('versions.depth', 1.0);
+      app.settings.set('versions.quality', false);
+      app.copies.depth = 1;
       final all = [
         // B's copy comes second in its results, so its page is opened only once it's in the row.
         HeldPages('a', 'a', [tagged('a', '1', 'Solo Leveling')], answered: true, paged: true),
@@ -683,7 +657,7 @@ void main() {
     });
 
     test('its search by other names: it gives its place to the next source, and the search ends', () async {
-      app.settings.set('search.parallel', 1.0);
+      app.copies.atOnce = 1;
       final md = SiteLike('md', 'MangaDex', [series('md', 'Solo Leveling')..names = const [AltName('Solo Nivelando', 'es')]]);
       final stuck = _StuckByName('stuck');
       final es = SiteLike('es', 'Spanish', [series('es', 'Solo Nivelando')], langs: ['es']);

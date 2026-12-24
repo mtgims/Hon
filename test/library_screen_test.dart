@@ -711,7 +711,7 @@ void main() {
     await t.pumpAndSettle();
     expect(app.shelf.categories.single.name, 'Doujins');
     expect(find.text('0 titles · checked for new chapters'), findsNWidgets(2), reason: 'All and Doujins');
-    expect(find.text('Show how many titles each tab holds'), findsOneWidget);
+    expect(find.text('Downloading also adds to the library'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 

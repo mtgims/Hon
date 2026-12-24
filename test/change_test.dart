@@ -14,21 +14,21 @@ void main() {
     test('a setting tells its own listeners and its group, and no one else', () {
       final s = Settings();
       final heard = <String>[];
-      for (final k in ['theme.mode', 'theme.', 'reader.', 'dl.retries']) {
+      for (final k in ['theme.mode', 'theme.', 'reader.', 'dl.galleries']) {
         s.part(k).addListener(() => heard.add(k));
       }
       s.set('theme.mode', 'light');
       expect(heard, ['theme.mode', 'theme.']);
       heard.clear();
-      s.set('dl.retries', 5.0);
-      expect(heard, ['dl.retries']);
+      s.set('dl.galleries', 5.0);
+      expect(heard, ['dl.galleries']);
     });
 
     test('setting the value a setting already has tells nobody, lists and maps compared by content', () {
       final s = Settings();
       var told = 0;
       s.addListener(() => told++);
-      s.set('dl.retries', 3.0); // the default
+      s.set('dl.galleries', 2.0); // the default
       s.set('browse.languages', ['en', 'es']);
       expect(told, 1);
       s.set('browse.languages', ['en', 'es']);
@@ -39,7 +39,7 @@ void main() {
     test('resetting a group tells only the settings it put back', () {
       final s = Settings()
         ..set('theme.mode', 'light')
-        ..set('search.parallel', 20.0);
+        ..set('search.panelWidth', 400.0);
       final heard = <String>[];
       s.part('theme.').addListener(() => heard.add('theme.'));
       s.part('search.').addListener(() => heard.add('search.'));
@@ -102,7 +102,7 @@ void main() {
         return s.s('theme.mode');
       }, on: [s.part('theme.')]);
       expect(d.value, 'dark');
-      s.set('dl.retries', 5.0);
+      s.set('dl.galleries', 5.0);
       expect((d.value, runs), ('dark', 1));
       s.set('theme.mode', 'light');
       expect((d.value, runs), ('light', 2));
@@ -134,7 +134,7 @@ void main() {
         ),
       ));
       expect(builds, 1);
-      s.set('dl.retries', 5.0);
+      s.set('dl.galleries', 5.0);
       await t.pump();
       expect(builds, 1);
       s.set('reader.mode', 'webtoon');
@@ -167,7 +167,7 @@ void main() {
     await t.pump();
     MaterialApp root() => t.widget<MaterialApp>(find.byType(MaterialApp));
     final before = root();
-    app.settings.set('dl.retries', 5.0);
+    app.settings.set('dl.galleries', 5.0);
     await t.pump();
     expect(identical(root(), before), isTrue);
     app.settings.set('theme.mode', 'light');

@@ -397,7 +397,7 @@ class App {
     checkIfDue(starting: true);
     _updateTimer ??= Timer.periodic(const Duration(minutes: 30), (_) => checkIfDue());
     if (settings.b('dl.syncFavs')) {
-      final pool = Pool(settings.d('upd.parallel').round());
+      final pool = Pool(Copies.sourcesAtOnce);
       for (final s in sources.values.where((s) => s.signedIn && s.hasFavorites)) {
         unawaited(pool.run(() => downloads.syncFavorites(s, onQueued: keepDownload)).then((_) {}, onError: (_) {}));
       }
@@ -407,7 +407,7 @@ class App {
   /// The library or only [only], plus downloaded series when the user wants those.
   Future<int?> checkUpdates({ShelfCategory? only}) =>
       shelf.checkUpdates(sources,
-          downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only, parallel: settings.d('upd.parallel').round());
+          downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only, parallel: Copies.sourcesAtOnce);
 
   /// The files Hon keeps its state in, each with what it holds in the user's words.
   List<(String, Saved)> get stores => [

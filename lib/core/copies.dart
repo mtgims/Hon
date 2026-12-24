@@ -34,6 +34,19 @@ class Copies {
   /// all, a series page. A call may go on far longer (a site's Retry-After, a browser check).
   static const patience = Duration(seconds: 60);
   Duration sourceWithin = patience;
+
+  /// How many sources are asked at once.
+  static const sourcesAtOnce = 12;
+  int atOnce = sourcesAtOnce;
+
+  /// How many of a source's first results are opened as series pages.
+  int depth = 2;
+
+  /// How many titles Best versions compares.
+  int compared = 3;
+
+  /// The most searches by name one source gets for a title.
+  int names = 3;
   final _recentChecks = Shared<String, PageCheck>(keep: keepFor);
 
   /// Browse's My languages as base codes; with [chapters], Chapter languages first when set.
@@ -46,9 +59,6 @@ class Copies {
   Iterable<Source> get searched => sources.values.where((s) => !settings.skipsSource(s.id));
 
   bool shown(Gallery g) => settings.verdict(g, 'browse').action != BlAction.hide;
-
-  /// `versions.names`: the most searches by name one source gets for a title.
-  int get names => settings.d('versions.names').round();
 
   /// The language [g], with its chapters, is read in (a base code): what most of the chapters the
   /// user sees are in, or its source's only one. Empty when neither says.
@@ -70,7 +80,6 @@ class Copies {
   /// Throws when a search fails: another name won't answer either.
   Future<List<Gallery>> askByNames(Source s, NameList known, Set<String> asked, CopyLoader loader,
       {List<Gallery> have = const [], Stop? stop, int? deep, int? most}) async {
-    final depth = settings.d('versions.depth').round();
     var got = have;
     final facts = HashMap<Gallery, CopyFacts>.identity();
     bool matches(Gallery g) => shown(g) && known.matchesFacts(facts[g] ??= CopyFacts(g));
@@ -507,7 +516,7 @@ class NameSearch {
   /// The words searched, as a key; null for a known title.
   final String? _query;
   final Stop _stop;
-  late final _pool = Pool(copies.settings.d('search.parallel').round());
+  late final _pool = Pool(copies.atOnce);
 
   NameList? _names;
   final _asked = <String, Set<String>>{}, _running = <String>{}, _failed = <String>{}, _sources = <String>{};
@@ -678,7 +687,6 @@ class NameSearch {
   }
 
   /// `search.parallel` changed.
-  void setParallel(int n) => _pool.setLimit(n);
 
   void stop() => _stop.stop();
 }

@@ -152,6 +152,17 @@ Future<void> settle(WidgetTester t) async {
   }
 }
 
+/// Opens the rest of a settings page, and goes back to its top.
+Future<void> moreOptions(WidgetTester t) async {
+  final row = find.text('More options');
+  await t.ensureVisible(row);
+  await t.pumpAndSettle();
+  await t.tap(row);
+  await t.pumpAndSettle();
+  Scrollable.of(t.element(row)).position.jumpTo(0);
+  await t.pumpAndSettle();
+}
+
 void main() {
   testWidgets('App size scales everything and taps still land', (t) async {
     await start(t, size: const Size(400, 800));
@@ -1120,6 +1131,7 @@ void main() {
     await t.pump();
     openSettings('Appearance');
     await t.pumpAndSettle();
+    await moreOptions(t);
     expect(find.text('Back button in a section'), findsOneWidget);
     expect(find.text('Show feeds in the sidebar'), findsNothing);
     for (final c in ['Cover grid', 'Title page', 'Reader', 'Search', 'Navigation', 'Feeds', 'Library', 'Privacy', 'Network', 'Backup and reset']) {
@@ -1184,6 +1196,7 @@ void main() {
       ScrollPosition page(String row) => Scrollable.of(t.element(find.text(row))).position;
       openSettings('Appearance');
       await t.pumpAndSettle();
+      await moreOptions(t);
       final p = page('Back button in a section')..jumpTo(500);
       await t.pumpAndSettle();
       expect(p.pixels, greaterThan(300));
@@ -1193,7 +1206,7 @@ void main() {
         await t.pump();
         await t.pump(const Duration(milliseconds: 300));
       }
-      for (final (category, row) in [('Cover grid', 'Cover width'), ('Reader', 'Reading mode'), ('Appearance', 'Back button in a section')]) {
+      for (final (category, row) in [('Cover grid', 'Cover width'), ('Reader', 'Reading mode'), ('Appearance', 'Accent color')]) {
         openSettings(category);
         await t.pumpAndSettle();
         expect(page(row).pixels, 0, reason: category);
@@ -1378,7 +1391,7 @@ void main() {
       await t.pumpWidget(const ReaderApp());
       await t.pumpAndSettle();
       expect(find.text('Cover grid'), findsOneWidget);
-      expect(find.text('Two columns on wide screens'), findsOneWidget); // Appearance is open
+      expect(find.text('Pure black background'), findsOneWidget); // Appearance is open
       await t.tap(find.text('Reader'));
       await t.pumpAndSettle();
       expect(find.text('Two pages side by side'), findsOneWidget);
@@ -1428,6 +1441,7 @@ void main() {
     await t.pump();
     openSettings('Appearance');
     await t.pumpAndSettle();
+    await moreOptions(t);
     double bar() => t.getSize(find.byType(HidingBar)).height;
     final full = bar();
     expect(full, greaterThan(40));

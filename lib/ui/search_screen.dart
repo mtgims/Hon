@@ -185,7 +185,7 @@ class _SearchScreenState extends State<SearchScreen> {
       app.settings.recent = [
         snap,
         ...app.settings.recent.where((r) => describe(r) != d),
-      ].take(app.settings.i('search.historyMax')).toList();
+      ].take(30).toList();
     }
     _show();
   }

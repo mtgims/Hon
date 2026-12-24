@@ -401,6 +401,72 @@ extension on OptTile {
   }
 }
 
+/// The titled card a setting goes in, on a long page.
+String _card(String k) => switch (k) {
+      _ when k.startsWith('side.') => trKey('Sidebar'),
+      _ when k.startsWith('nav.') || k == 'ui.hideBars' => trKey('Navigation'),
+      _ when k.startsWith('theme.') || k.startsWith('ui.') => trKey('Look'),
+      _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' => trKey('Badges and actions'),
+      _ when k.startsWith('grid.title') => trKey('Titles'),
+      _ when k.startsWith('grid.') => trKey('Layout'),
+      _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => trKey('Mouse and touch'),
+      'reader.mode' || 'reader.modeStrip' || 'reader.stripKinds' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => trKey('Pages'),
+      _ when k.startsWith('reader.') => trKey('Behavior'),
+      'dl.dir' || 'dl.format' || 'dl.folder' || 'dl.chapter' || 'dl.file' => trKey('Files'),
+      'dl.autoResume' || 'dl.syncFavs' => trKey('On start'),
+      _ when k.startsWith('dl.') => trKey('Transfers'),
+      _ when k.startsWith('net.') => trKey('Connection'),
+      _ => '',
+    };
+
+/// The settings of one page: the ones most people set and the ones already changed, then the
+/// rest under "More options".
+class OptList extends StatefulWidget {
+  final String group;
+  final String? title;
+  const OptList(this.group, {super.key, this.title});
+  @override
+  State<OptList> createState() => _OptListState();
+}
+
+class _OptListState extends State<OptList> {
+  // Decided as the page opens: a row stays where it is while it's being changed.
+  late final _first = {
+    for (final o in options.where((o) => o.group == widget.group))
+      if (o.main || !app.settings.isDefault(o.key)) o.key,
+  };
+  var _more = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final other = isDesktop(context) ? 'touch' : 'desktop';
+    final all = [for (final o in options) if (o.group == widget.group && o.ui != other && _applies(o)) o];
+    Widget section(String? title, Iterable<Opt> shown) => Section(title: title, children: [for (final o in shown) OptTile(o, key: ValueKey(o.key))]);
+    if (!all.any((o) => o.main)) return section(widget.title, all);
+    final rest = <String, List<Opt>>{};
+    for (final o in all.where((o) => !_first.contains(o.key))) {
+      rest.putIfAbsent(_card(o.key), () => []).add(o);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      section(widget.title, all.where((o) => _first.contains(o.key))),
+      if (rest.isNotEmpty)
+        Section(children: [
+          Semantics(
+            expanded: _more,
+            child: FieldRow(
+              title: tr('More options'),
+              small: true,
+              control: Icon(_more ? Icons.expand_less : Icons.expand_more, color: Palette(context).muted),
+              onTap: () => setState(() => _more = !_more),
+            ),
+          ),
+        ]),
+      if (_more)
+        for (final e in rest.entries) section(e.key.isEmpty ? null : tr(e.key), e.value),
+    ]);
+  }
+}
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
   @override
@@ -464,8 +530,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (c.page != null)
           c.page!()
         else ...[
-          for (final e in _grouped(c.name).entries)
-            Section(title: e.key.isEmpty ? null : tr(e.key), children: [for (final o in e.value) OptTile(o, key: ValueKey(o.key))]),
+          OptList(c.name, key: ValueKey(c.name)),
           if (c.name == 'Search' && app.settings.versionsApart.isNotEmpty)
             Section(children: [
               FieldRow(
@@ -481,32 +546,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ]);
-
-  /// Long categories split into titled cards.
-  Map<String, List<Opt>> _grouped(String cat) {
-    String sub(String k) => switch (k) {
-          _ when k.startsWith('side.') => trKey('Sidebar'),
-          _ when k.startsWith('nav.') || k == 'ui.hideBars' => trKey('Navigation'),
-          _ when k.startsWith('theme.') || k.startsWith('ui.') => trKey('Look'),
-          _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' => trKey('Badges and actions'),
-          _ when k.startsWith('grid.title') => trKey('Titles'),
-          _ when k.startsWith('grid.') => trKey('Layout'),
-          _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => trKey('Mouse and touch'),
-          'reader.mode' || 'reader.modeStrip' || 'reader.stripKinds' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => trKey('Pages'),
-          _ when k.startsWith('reader.') => trKey('Behavior'),
-          'dl.dir' || 'dl.format' || 'dl.inCache' || 'dl.folder' || 'dl.file' => trKey('Files'),
-          'dl.autoResume' || 'dl.syncFavs' => trKey('On start'),
-          _ when k.startsWith('dl.') => trKey('Transfers'),
-          _ when k.startsWith('net.') => trKey('Connection'),
-          _ => '',
-        };
-    final m = <String, List<Opt>>{};
-    final other = isDesktop(context) ? 'touch' : 'desktop';
-    for (final o in options.where((o) => o.group == cat && o.ui != other && _applies(o))) {
-      m.putIfAbsent(sub(o.key), () => []).add(o);
-    }
-    return m;
-  }
 
   Widget _results() {
     final words = filter.trim().toLowerCase().split(RegExp(r'\s+'));
@@ -857,9 +896,7 @@ class LibraryPage extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 16),
-            Section(title: tr('Adding and showing'), children: [
-              for (final o in options.where((o) => o.group == 'Library')) OptTile(o, key: ValueKey(o.key)),
-            ]),
+            OptList('Library', title: tr('Adding and showing')),
           ]);
         },
       );

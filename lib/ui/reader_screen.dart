@@ -16,7 +16,7 @@ import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
 import 'gallery_card.dart' show displayTitle;
-import 'settings_screen.dart' show OptTile, readerActions;
+import 'settings_screen.dart' show OptList, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';

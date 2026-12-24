@@ -243,7 +243,7 @@ void main() {
     await a.flush();
   });
 
-  test('favorites are all found before any is queued, unless that is turned off', () async {
+  test('favorites are all found before any is queued', () async {
     final a = await fresh();
     final src = FavSource();
     a.downloads.paused = true;
@@ -257,25 +257,19 @@ void main() {
     expect(await a.downloads.syncFavorites(src, onProgress: (_, _) => ++pages == 2 ? stop.stop() : null, stop: stop), (4, 0));
     expect(a.downloads.tasks, isEmpty, reason: 'stopped while reading the list');
 
-    a.settings.set('dl.listFirst', false);
-    steps.clear();
-    expect(await a.downloads.syncFavorites(src, onProgress: (s, q) => steps.add((s, q, a.downloads.tasks.length))), (6, 6));
-    expect(steps, [(2, 2, 2), (4, 4, 4), (6, 6, 6)]);
     await a.flush();
   });
 
   test('a page of favorites that comes in after the sync was stopped queues nothing', () async {
     final a = await fresh();
     a.downloads.paused = true;
-    a.settings.set('dl.listFirst', false);
     final src = HeldFavSource(), stop = Stop();
     final sync = a.downloads.syncFavorites(src, stop: stop);
     await pumpEventQueue();
-    expect(a.downloads.tasks, hasLength(2), reason: 'the first page, while the second is on its way');
     stop.stop();
     src.hold.complete();
-    expect(await sync, (2, 2));
-    expect(a.downloads.tasks, hasLength(2));
+    expect(await sync, (2, 0));
+    expect(a.downloads.tasks, isEmpty);
     await a.flush();
   });
 
@@ -457,8 +451,8 @@ void main() {
       a.sources['fake'] = FakeSource(server.port);
       a.settings
         ..set('dl.folder', '{source}/{title} [{id}]')
-        ..set('dl.format', 'cbz')
-        ..set('dl.pages', 1.0);
+        ..set('dl.format', 'cbz');
+      a.downloads.pagesAtOnce = 1;
       final gate = pageGate = Completer<void>();
       a.downloads.add(Gallery(source: 'fake', id: '7', title: 'Busy', pages: 6));
       await started(a);
@@ -479,9 +473,8 @@ void main() {
     test("a removed CBZ download drops the cache's pages; a paused one keeps them", () async {
       final a = await fresh();
       a.sources['fake'] = FakeSource(server.port);
-      a.settings
-        ..set('dl.format', 'cbz')
-        ..set('dl.pages', 1.0);
+      a.settings.set('dl.format', 'cbz');
+      a.downloads.pagesAtOnce = 1;
       a.downloads.add(Gallery(source: 'fake', id: '1', title: 'Kept', pages: 20));
       a.downloads.add(Gallery(source: 'fake', id: '2', title: 'Gone', pages: 20));
       await started(a);
@@ -508,21 +501,6 @@ void main() {
       await settle(a);
       expect(hits, 2, reason: 'the page already there is kept');
       expect(under(a.library.root()), ['Old.cbz']);
-    });
-
-    test('with the cache off, a CBZ fills a folder beside its archive', () async {
-      final a = await fresh();
-      a.sources['fake'] = FakeSource(server.port);
-      a.settings
-        ..set('dl.folder', '{title}')
-        ..set('dl.format', 'cbz')
-        ..set('dl.inCache', false)
-        ..set('dl.pages', 1.0);
-      a.downloads.add(Gallery(source: 'fake', id: '4', title: 'Beside', pages: 6));
-      await started(a);
-      expect(under(a.library.root()), contains('Beside/.incomplete'));
-      await settle(a);
-      expect(under(a.library.root()), ['Beside.cbz']);
     });
 
     for (final fmt in ['folder', 'cbz']) {
@@ -830,7 +808,6 @@ void main() {
       final a = await fresh();
       a.sources['fake'] = FakeSource(server.port);
       a.downloads.retryWait = (_) => Duration.zero;
-      a.settings.set('dl.retries', 3.0);
       a.downloads.add(Gallery(source: 'fake', id: 'broken', title: 'Broken', pages: 1));
       await settle(a);
       expect(a.downloads.tasks.single.status, DlStatus.failed);

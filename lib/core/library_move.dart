@@ -180,7 +180,7 @@ class LibraryMove extends ChangeNotifier with Store {
   Stop? _searching, _moving;
   var _failures = 0, _chosen = 0;
   String? _trouble;
-  late final _pool = Pool(2 * settings.d('search.parallel').round());
+  late final _pool = Pool(2 * copies.atOnce);
   final _turns = <String, Pool>{};
 
   /// What the titles so far said of each source.
@@ -347,7 +347,6 @@ class LibraryMove extends ChangeNotifier with Store {
     _missed.clear();
     _pace.clear();
     _missedPages.clear();
-    _pool.setLimit(2 * settings.d('search.parallel').round());
     _mark([workPart]);
     try {
       while (!stop.stopped && (_queue.isNotEmpty || _deeper.isNotEmpty)) {
@@ -377,7 +376,7 @@ class LibraryMove extends ChangeNotifier with Store {
   /// Queues every title that has its first answer; without page sizes only those nothing was found
   /// for while some source failed, as the rest have nothing more to find.
   void _goDeeper() {
-    final all = settings.b('versions.deeper') && settings.b('versions.quality');
+    final all = settings.b('versions.quality');
     if (_deeper.isEmpty) _deeperOf = 0;
     final waiting = {..._deeper};
     for (final s in const [MoveState.best, MoveState.missing, MoveState.check, MoveState.ready]) {

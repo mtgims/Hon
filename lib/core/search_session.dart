@@ -120,11 +120,10 @@ bool _sameList<T>(List<T> a, List<T> b) {
 /// each shown row's copies compared. Each of those happens once per batch, never while drawing.
 class SearchSession extends ChangeNotifier with Store {
   SearchSession(this.sources, this.query,
-      {required this.settings, required this.library, this.copies, this.batch = const Duration(milliseconds: 100), bool away = true})
-      : _pool = Pool(settings.d('search.parallel').round()) {
+      {required this.settings, required this.library, this.copies, this.batch = const Duration(milliseconds: 100), bool away = true, int? atOnce})
+      : _pool = Pool(atOnce ?? copies?.atOnce ?? Copies.sourcesAtOnce) {
     _tellBatch = Batch(batch, _tell);
     _filters = Listenable.merge([for (final k in _filterParts) settings.part(k)])..addListener(_refilter);
-    _parallel = settings.part('search.parallel')..addListener(_setParallel);
     library.addListener(_libraryChanged);
     if (copies case final c?) {
       _loader = CopyLoader(c)..addListener(_bestChanged);
@@ -169,7 +168,7 @@ class SearchSession extends ChangeNotifier with Store {
 
   final Pool _pool;
   final _stop = Stop();
-  late final Listenable _filters, _parallel;
+  late final Listenable _filters;
   final _answers = <String, SourceAnswer>{};
   final _dirty = <Object>{};
   var _nothing = false;
@@ -342,12 +341,6 @@ class SearchSession extends ChangeNotifier with Store {
     _mark(parts);
   }
 
-  void _setParallel() {
-    final n = settings.d('search.parallel').round();
-    _pool.setLimit(n);
-    _other?.setParallel(n);
-  }
-
   void _bestChanged() {
     if (_stop.stopped) return;
     _bestDirty = true;
@@ -381,7 +374,7 @@ class SearchSession extends ChangeNotifier with Store {
   /// there), asked for once; then the rest, and what it was found to have by other names.
   List<(Gallery, CopyFacts)> _copiesOf(String id, List<Gallery> shown) {
     final loader = _loader!;
-    final depth = settings.d('versions.depth').round();
+    final depth = copies!.depth;
     final l = <(Gallery, CopyFacts)>[];
     for (final (i, g) in shown.indexed) {
       if (i >= depth) {
@@ -449,7 +442,7 @@ class SearchSession extends ChangeNotifier with Store {
         other.take(title, holding: _match.holding(title));
       }
     }
-    final groups = _match.order(grouping.groups).take(settings.d('versions.count').round()).toList();
+    final groups = _match.order(grouping.groups).take(copies!.compared).toList();
     for (final gr in groups) {
       grouping.load(gr, stop: _stop);
     }
@@ -512,7 +505,6 @@ class SearchSession extends ChangeNotifier with Store {
     _stop.stop();
     _tellBatch.close();
     _filters.removeListener(_refilter);
-    _parallel.removeListener(_setParallel);
     _bestSettings?.removeListener(_bestSettingsChanged);
     library.removeListener(_libraryChanged);
     _other?.stop();
