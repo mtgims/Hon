@@ -435,6 +435,7 @@ class App {
         // In f.error.
       }
     }
+    await library.indexed;
   }
 
   /// Something the user changed that no file holds yet.

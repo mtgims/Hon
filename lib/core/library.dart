@@ -43,6 +43,9 @@ class Library extends ChangeNotifier with Store {
   /// How anything is written in [root].
   final LibraryWrites writes;
   final LibraryIndex? _index;
+
+  /// Completes once the index has what the scans so far read.
+  Future<void> get indexed => _index?.idle ?? Future.value();
   static List<String> _none() => const [];
 
   List<String> get _roots {

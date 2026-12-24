@@ -134,8 +134,12 @@ class ListedPages extends FakeSource {
 Future<App> fresh({bool persist = true}) async {
   nav = Navigation();
   final d = await Directory.systemTemp.createTemp();
-  addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
-  return App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: persist);
+  final a = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: persist);
+  addTearDown(() async {
+    await a.library.indexed;
+    if (d.existsSync()) d.deleteSync(recursive: true);
+  });
+  return a;
 }
 
 class QuerySource extends Source {
