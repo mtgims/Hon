@@ -63,6 +63,10 @@ Changes that go against these aren't accepted.
   is left out. Limits count time the app could run (`Awake`), not the wall clock, which runs on
   while the phone keeps the app frozen. Nothing that shows overall progress waits for the slowest
   source.
+- Everything written in the library's folder goes through `library.writes`
+  (`lib/core/library_writes.dart`): `title` for one title, which stays hidden until it's
+  finished and is dropped after a failure or a crash, and `whole` for a change of the folder
+  itself. Never one inside the other. Look up what a write needs once it has its turn.
 - The library and reading history live in `hon.db`, written only through `Db`
   (`lib/core/db.dart`); settings, downloads and extensions through `JsonFile`
   (`lib/core/store.dart`). Both keep a failed write, retry it and show it in the app, so don't
