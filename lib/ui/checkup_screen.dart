@@ -117,7 +117,9 @@ class _CheckupScreenState extends State<CheckupScreen> {
           FieldRow(title: tr('Sign in on the extension\'s page to check it'), small: true, control: SizedBox()),
         if (c != null && c.done && c.status == CheckStatus.blocked && c.refusesNetwork)
           FieldRow(title: tr('The site refuses this network: try without a VPN, or another one'), small: true, control: SizedBox()),
-        if (c != null && c.done && c.status == CheckStatus.blocked && !c.needsSignIn && !c.refusesNetwork)
+        if (c != null && c.done && c.status == CheckStatus.blocked && c.asksToSlowDown)
+          FieldRow(title: tr('The site asks to slow down: try again later'), small: true, control: SizedBox()),
+        if (c != null && c.done && c.status == CheckStatus.blocked && !c.needsSignIn && !c.refusesNetwork && !c.asksToSlowDown)
           FieldRow(
             title: tr('The site wants its browser check passed'),
             small: true,

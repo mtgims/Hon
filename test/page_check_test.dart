@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/image_size.dart';
 import 'package:hon/core/net.dart';
 import 'package:hon/core/page_check.dart';
+import 'package:hon/sources/source.dart' show SourceException;
 import 'package:image/image.dart' as img;
 
 /// The start of 37×91 files from ImageMagick and avifenc.
@@ -68,9 +69,9 @@ void main() {
 
   group('sample pages', () {
     final asked = <(int, int)>[];
-    PageCheck check(Map<int, Object?> pages, [List<int> order = const [10, 5, 15]]) {
+    PageCheck check(Map<int, Object?> pages) {
       asked.clear();
-      return PageCheck(order, (i, attempt) async {
+      return PageCheck(3, (i, attempt) async {
         asked.add((i, attempt));
         final p = pages[i];
         if (p is Exception) throw p;
@@ -80,33 +81,35 @@ void main() {
 
     const page = (width: 900, height: 1300), spread = (width: 1800, height: 1300);
     test('one upright page is enough; a wide one asks for another', () async {
-      expect(await check({10: page}).first(), (px: 900, broken: false, slow: false));
-      expect(asked, [(10, 0)]);
-      expect((await check({10: spread, 5: page}).first()).px, 900);
-      expect(asked, [(10, 0), (5, 0)]);
+      expect(await check({0: page}).first(), (px: 900, broken: false, slow: false));
+      expect(asked, [(0, 0)]);
+      expect((await check({0: spread, 1: page}).first()).px, 900);
+      expect(asked, [(0, 0), (1, 0)]);
     });
 
     test('all asks only for the rest, once, however many ask', () async {
-      final c = check({10: page, 5: (width: 1600, height: 2300), 15: (width: 1600, height: 2300)});
+      final c = check({0: page, 1: (width: 1600, height: 2300), 2: (width: 1600, height: 2300)});
       final got = await Future.wait([c.first(), c.all(), c.all()]);
       expect([for (final p in got) p.px], [900, 1600, 1600]);
-      expect(asked, [(10, 0), (5, 0), (15, 0)]);
+      expect(asked, [(0, 0), (1, 0), (2, 0)]);
     });
 
     test('a page that fails gives way to the next, on another server; none loading is broken', () async {
       final gone = NetException('gone', 404);
-      expect(await check({10: gone, 5: page}).first(), (px: 900, broken: false, slow: false));
-      expect(asked, [(10, 0), (5, 1)]);
-      expect(await check({10: gone, 5: gone, 15: gone}).first(), (px: 0, broken: true, slow: false));
+      expect(await check({0: gone, 1: page}).first(), (px: 900, broken: false, slow: false));
+      expect(asked, [(0, 0), (1, 1)]);
+      expect(await check({0: gone, 1: gone, 2: gone}).first(), (px: 0, broken: true, slow: false));
     });
 
     test('a site that says it is asked too often isn\'t asked on, nor called broken', () async {
-      expect(await check({10: NetException('slow down', 429), 5: page}).first(), (px: 0, broken: false, slow: false));
-      expect(asked, [(10, 0)]);
+      expect(await check({0: NetException('slow down', 429), 1: page}).first(), (px: 0, broken: false, slow: false));
+      expect(asked, [(0, 0)]);
+      expect(await check({0: SourceException('slow down', code: 'limit'), 1: page}).first(), (px: 0, broken: false, slow: false));
+      expect(asked, [(0, 0)]);
     });
 
     test('a page whose start doesn\'t say its size isn\'t broken', () async {
-      expect(await check({10: null, 5: null, 15: null}).first(), (px: 0, broken: false, slow: false));
+      expect(await check({0: null, 1: null, 2: null}).first(), (px: 0, broken: false, slow: false));
     });
   });
 

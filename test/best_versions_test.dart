@@ -124,12 +124,15 @@ class PageSource extends SeriesSource {
   final String base;
   PageSource(String id, this.base) : super(id, id, []);
   final asked = <String>[];
+
+  /// Where the pages of some chapters are, by id.
+  Map<String, String> wider = const {};
   @override
   Future<Gallery> chapter(Gallery series, String chapterId) async => series.chapterOf(series.chapters.firstWhere((c) => c.id == chapterId))..pages = 20;
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async {
     asked.add('${g.chapter}#$index');
-    return Uri.parse('$base/$index');
+    return Uri.parse('${wider[g.chapter] ?? base}/$index');
   }
 }
 
@@ -285,7 +288,7 @@ void main() {
     final wrong = series('a', 'T', numbers: [...upTo(639), 6235]), right = series('b', 'T', numbers: upTo(640));
     final s = versionStats(wrong, const ChapterFilter());
     expect((s.chapters, s.last, s.missing), (639, 639.0, 0));
-    expect(sampleChapter(wrong, const ChapterFilter())?.id, 'c639.0');
+    expect([for (final c in sampleChapters(wrong, const ChapterFilter())) c.id], ['c320.0', 'c160.0', 'c480.0']);
     expect(const VersionRanking().rank([(wrong, s), (right, versionStats(right, const ChapterFilter()))]).first.$1.source, 'b');
     expect(strayFrom([...upTo(147), 301]), 301);
     expect(strayFrom([...upTo(640), 5000, 20000]), 5000);
@@ -305,10 +308,11 @@ void main() {
     expect(tied(const VersionRanking(), [copies.first]), '');
   });
 
-  test('the sample page: the latest chapter in your languages, a page from the middle', () {
+  test('the sample pages: from chapters across the title in your languages, a page from the middle', () {
     final g = series('a', 'T', numbers: [1, 2, 3]);
     g.chapters.add(const Chapter(id: 'es9', title: '', number: 9, language: 'es'));
-    expect(sampleChapter(g, const ChapterFilter(languages: {'en'}))?.id, 'c3.0');
+    expect([for (final c in sampleChapters(g, const ChapterFilter(languages: {'en'}))) c.id], ['c2.0', 'c1.0', 'c3.0']);
+    expect(sampleChapters(series('a', 'T', numbers: []), const ChapterFilter()), isEmpty);
     expect(samplePages(20), [10, 5, 15]);
     expect(samplePages(2), [1, 0]);
     expect(samplePages(0), [1, 0]);
@@ -690,9 +694,15 @@ void main() {
       final ok = PageSource('ok', 'http://127.0.0.1:${server.port}/900'), bad = PageSource('bad', 'http://127.0.0.1:${server.port}/x');
       final g = series('ok', 'T', numbers: [1, 2]);
       expect(await app.copies.probePages(ok, g), (px: 900, broken: false, slow: false));
-      expect(ok.asked, ['c2.0#10'], reason: 'the latest chapter, a middle page');
+      expect(ok.asked, ['c2.0#10'], reason: 'the middle chapter, a middle page');
       expect((await app.copies.probePages(bad, series('bad', 'T', numbers: [1]))).broken, isTrue);
       expect(bad.asked, ['c1.0#10', 'c1.0#5', 'c1.0#15']);
+    });
+
+    test('the pages of a title whose latest chapter is another uploader\'s in another size are as wide as the rest', () async {
+      final site = PageSource('ok', 'http://127.0.0.1:${server.port}/1100')..wider = {'c271.0': 'http://127.0.0.1:${server.port}/1600'};
+      expect((await app.copies.probePages(site, series('ok', 'T', numbers: upTo(271)), all: true)).px, 1100);
+      expect(site.asked, ['c136.0#10', 'c68.0#10', 'c204.0#10']);
     });
 
     test('ranking for the best alone looks only at pages that could decide it, and past a best copy whose pages are gone', () async {
@@ -715,7 +725,7 @@ void main() {
       addTearDown(loader.dispose);
       final gr = VersionGroup([...a.full, ...b.full, ...c.full]);
       await loader.load(gr);
-      expect([a.asked, b.asked, c.asked], [['c9.0#10'], ['c9.0#10', 'c9.0#10'], ['c5.0#10']]);
+      expect([a.asked, b.asked, c.asked], [['c5.0#10'], ['c5.0#10', 'c5.0#10'], ['c3.0#10']]);
       expect(loader.compare(gr)!.measuring, isTrue);
       var told = 0;
       final done = Completer<void>();

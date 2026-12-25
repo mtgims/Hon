@@ -339,7 +339,8 @@ last page of its first chapter decoded on this device, tag suggestions, the firs
 `updates` (dated, newest first), a search with each filter set, then the extension's own
 `tests`. Each step is timed. A browser check that wasn't
 passed counts as blocked, not failed, and so does a site that refuses the network Hon is on
-(Cloudflare's "you have been blocked", common with VPNs). With `support` set, a failed checkup offers to report it
+(Cloudflare's "you have been blocked", common with VPNs) or asks to slow down (`host.error('limit', …)`,
+or a 429 for an image); the checkup ends there. With `support` set, a failed checkup offers to report it
 there with the results attached; no cookies or keys go into a report.
 
 So keep the plain listing (an empty `SearchQuery`) and the first chapter cheap and stable, and
@@ -351,6 +352,8 @@ put what only your site does in `tests`.
   the site documents them that way; `images: true` when its limit covers the page images Hon
   fetches too, with a link to where it says so), cache what you reuse
   (`host.cache`), and ask for no more than the call needs.
+- A site's `Retry-After` is kept for you: `host.fetch` waits up to 5 minutes for it, and fails with
+  `limit` at once when the site asks for longer.
 - Prefer the site's API to its pages, and `host.select` to regexes over big pages.
 - Calls time out after 60 s, and scripts may run 2 s without waiting on the host.
 - Keep state in `host.cache` or `host.storage`. The engine stops when idle.

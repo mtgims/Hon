@@ -108,6 +108,8 @@ and the files it exports and imports (settings, rules, backups).
 - The rows in Settings › About line up on phones.
 - The highlight of a pressed tab or category is centered on its name.
 - Screen readers keep their place in Library and Downloads.
+- When a server asks Hon to wait a long time, the page says how long, and its downloads go on by themselves after that while other sites' carry on.
+- A page, cover or download no longer hangs forever when a site sends Hon to another address and never finishes doing so.
 
 ### Security
 - On Android, the page an extension uses while you're signed in to its site keeps its cookies to itself, so no other extension can read them.
@@ -141,6 +143,8 @@ and the files it exports and imports (settings, rules, backups).
 - The Linux runner passes the desktop font's family (`--hon-ui-font=`), and the theme asks for it alone, with no fallback families. `--dart-define=HON_STARTUP=true` logs startup to the first frame.
 - `Db` (`lib/core/db.dart`): SQLite 3.55.0, built from the amalgamation in `third_party/sqlite` through the `sqlite3` package's build hook, on its own isolate. Writes are batched in one transaction, fail and retry like `JsonFile`, and a damaged file is set aside for the daily `.bak`. History keeps only each series' last reading in memory; a series' readings are read from `hon.db` when something needs them (its page, the reader, Updates, automatic downloads), and every title's unread count, downloads outside the library included, is worked out there (`Summaries`). `Db.change` and `Db.flush` keep their order in the database isolate's zone, so writes no longer wait behind a change.
 - The library's chapter lists live in hon.db (`chapters`); each title's unread count, chapter count and languages are worked out on the database's isolate and kept (`summary`), marked stale in the same transaction as a reading or chapter list that changes them. `RawJson` is gone.
+- A Retry-After is kept as sent, a day at most. `SiteLimits.patience` (5 min) is the longest one a request waits out: past it the request fails with `SiteWait` without being sent (`AskedToWait` from `Net`, code `limit` for an extension's `host.fetch`), and `Source.asksToWaitUntil` says until when.
+- `Source.heldBack` tells how long a source's own rate limits held Hon's requests back, and `Stop.within(held:)` leaves that out of a limit, up to as long again: Hon's queue isn't the site's slowness. Checkup reports mark a checkup that isn't over as `unfinished`.
 
 ## [1.4.1] - 2026-12-17
 

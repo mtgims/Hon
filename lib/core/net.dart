@@ -15,10 +15,18 @@ class NetException implements Exception {
   String toString() => message;
 }
 
+/// A site asked for no requests until [until], too long to wait out: nothing was sent.
+class AskedToWait extends NetException {
+  final DateTime until;
+  AskedToWait(String host, this.until)
+      : super(tr('{host} asks to wait {n} min', {'host': host, 'n': SiteWait.minutes(until.difference(DateTime.now()))}), 429);
+}
+
 /// Holds the app's own requests to a source's sites (page images, covers, downloads) to the rate
 /// limits its extension marks `images` and to the Retry-After those sites send.
 abstract interface class SiteGate {
-  /// Fails with [SlotDropped] once [wanted] turns false; nothing was counted then.
+  /// Fails with [SlotDropped] once [wanted] turns false, and with [SiteWait] while the site asked
+  /// for a long wait; nothing was counted then.
   Future<void> slot(String source, Uri u, {bool later = false, bool Function()? wanted});
   void retryAfter(String source, String host, Duration wait);
 }
@@ -30,6 +38,15 @@ class Resp {
   final Uri uri;
   Resp(this.status, this.bytes, this.contentType, this.uri);
   String get text => utf8.decode(bytes, allowMalformed: true);
+
+  /// Why it isn't a picture; null when it may be one.
+  NetException? get noImage => status == 429
+      ? NetException(tr('{host} asks to slow down', {'host': uri.host}), status)
+      : status >= 400
+          ? NetException(tr('the server sent error {status}', {'status': status}), status)
+          : bytes.isEmpty
+              ? NetException(tr('the server sent nothing'), status)
+              : null;
   dynamic get json => jsonDecode(text);
 }
 
@@ -59,7 +76,8 @@ class Net {
   /// The platform's client for HTTPS (Cronet on Android, URLSession on iOS and macOS), when no proxy is set.
   Transport Function()? platform;
 
-  /// Without one, or without a source, a request waits only for its own Retry-After.
+  /// Without one, or without a source, a request waits only for its own Retry-After, a minute at
+  /// most.
   SiteGate? gate;
   Transport? _transport;
 
@@ -107,8 +125,15 @@ class Net {
     for (var attempt = 0;; attempt++) {
       stop?.check();
       try {
-        final r = await _once(method, uri, jsonBody, follow, site, source == null ? null : sourceAnswer, headers, stop?.dropped, start);
-        if (r.status == 429 && attempt < tries) continue;
+        final (r, wait) = await _once(method, uri, jsonBody, follow, site, source == null ? null : sourceAnswer, headers, stop?.dropped, start);
+        if (wait != null && attempt < tries) {
+          // With a gate, the next try waits there.
+          if (site == null) {
+            if (wait > const Duration(minutes: 1)) throw AskedToWait(r.uri.host, DateTime.now().add(wait));
+            await pause(wait);
+          }
+          continue;
+        }
         if (r.status >= 500 && attempt < tries && method == 'GET') {
           await pause(Duration(seconds: 1 << attempt));
           continue;
@@ -118,6 +143,8 @@ class Net {
         rethrow;
       } on SlotDropped {
         throw Stopped(stop?.reason ?? StopReason.gone);
+      } on SiteWait catch (e) {
+        throw AskedToWait(e.host, e.until);
       } on Exception catch (e) {
         if (e is NetException) rethrow;
         if (attempt >= tries || method != 'GET') {
@@ -205,7 +232,8 @@ class Net {
         _ => '$e',
       };
 
-  Future<Resp> _once(String method, Uri uri, Object? body, bool follow,
+  /// The answer, and how long a 429 asks to wait.
+  Future<(Resp, Duration?)> _once(String method, Uri uri, Object? body, bool follow,
       ({String source, SiteGate gate, bool later, bool Function()? wanted})? site, Duration? within, Map<String, String> extra, Stop? stop, int? start) async {
     try {
       final (u, res) = await _unless(stop, sendFollowing(
@@ -219,16 +247,10 @@ class Net {
           // Sites move images to plain http; credentials only go to https (Extensions.headersFor).
           allowInsecure: true,
           before: site == null ? null : (u) => site.gate.slot(site.source, u, later: site.later, wanted: site.wanted)), (late) => late.$2.cancel());
-      if (res.status == 429) {
-        final wait = retryAfter(res.header('retry-after')) ?? const Duration(seconds: 15);
-        if (site != null) {
-          // The next try, and every other request there, waits for it at the gate.
-          site.gate.retryAfter(site.source, u.host, wait);
-        } else {
-          await Future.delayed(wait > const Duration(minutes: 1) ? const Duration(minutes: 1) : wait);
-        }
-      }
-      return Resp(res.status, await _read(res, u, maxBytes, within: within, stop: stop, start: start), res.contentType?.mimeType ?? '', u);
+      final wait = res.status == 429 ? retryAfter(res.header('retry-after')) ?? const Duration(seconds: 15) : null;
+      if (wait != null) site?.gate.retryAfter(site.source, u.host, wait);
+      final r = Resp(res.status, await _read(res, u, maxBytes, within: within, stop: stop, start: start), res.contentType?.mimeType ?? '', u);
+      return (r, wait);
     } on TransportException catch (e) {
       if (e.code case 'tooManyRedirects' || 'noLocation') throw NetException('${uri.host}: ${_short(e)}');
       rethrow;

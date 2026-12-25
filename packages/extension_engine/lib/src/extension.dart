@@ -312,9 +312,20 @@ class Extension {
     return w == null || w.isNegative ? Duration.zero : w;
   }
 
+  /// Until when a site asked for no requests, when that's longer than any request waits.
+  DateTime? get asksToWaitUntil {
+    final soon = DateTime.now().add(SiteLimits.patience);
+    final long = [for (final t in siteLimits.blocked.values) if (t.isAfter(soon)) t];
+    return long.isEmpty ? null : long.reduce((a, b) => a.isAfter(b) ? a : b);
+  }
+
+  /// [SiteLimits.held].
+  Duration get heldBack => siteLimits.held;
+
   /// Completes when the app may send its own request to [u] (a page image, a cover, a download),
   /// counted against limits marked `images` and held back by Retry-After. [later] for what nobody
-  /// is looking at yet. Fails with [SlotDropped] once [wanted] turns false.
+  /// is looking at yet. Fails with [SlotDropped] once [wanted] turns false, and with [SiteWait]
+  /// while the host asked for a long wait.
   Future<void> slot(Uri u, {bool later = false, bool Function()? wanted}) =>
       siteLimits.slot(u, app: true, later: later, wanted: wanted);
 
@@ -337,9 +348,9 @@ class Extension {
             siteLimits.slot(u, owner: worker).then((_) {
               steps.end(step);
               worker.send([id, null]);
-            }, onError: (Object _) {
+            }, onError: (Object e) {
               steps.end(step, 'dropped');
-              worker.send([id, 'dropped']);
+              worker.send([id, e is SiteWait ? ['wait', '$e'] : 'dropped']);
             }).whenComplete(() => _slotWaits--);
           case ['blocked', final String host, final int ms]:
             siteLimits.retryAfter(host, Duration(milliseconds: ms));

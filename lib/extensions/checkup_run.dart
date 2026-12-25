@@ -10,6 +10,7 @@ import '../core/background.dart';
 import '../core/l10n.dart';
 import '../core/net.dart';
 import '../core/work.dart';
+import '../sources/source.dart';
 import 'checkup.dart';
 import 'extension_source.dart';
 import 'extensions.dart';
@@ -17,11 +18,18 @@ import 'extensions.dart';
 typedef CheckupFetch = Future<Uint8List> Function(ExtensionSource s, Uri u);
 
 /// Images as the reader gets them: through Hon's network (the extension's headers and cookies),
-/// then the extension's [ExtensionSource.fixPage].
-CheckupFetch netFetch(Net net) => (s, u) async {
-      final r = await net.get(u, source: s.id);
+/// then the extension's [ExtensionSource.fixPage]. A server that asks to slow down isn't waited
+/// for: it can ask for an hour, for each image.
+CheckupFetch netFetch(Net net) => (s, u) => Retry(net.retries + 1, when: (e) => e is NetException).run((_) async {
+      final Resp r;
+      try {
+        r = await net.get(u, source: s.id, maxRetries: 0);
+      } on AskedToWait catch (e) {
+        throw SourceException(e.message, code: 'limit');
+      }
+      if (r.status >= 500) throw NetException('HTTP ${r.status} for $u', r.status);
       return s.fixPage(u, imageOf(r.status, r.bytes, u));
-    };
+    });
 
 String platformName() {
   final v = Platform.operatingSystemVersion;
@@ -264,8 +272,7 @@ class _Recording {
         _http, 'GET', u, (u) => {if (net.userAgent.isNotEmpty) 'user-agent': net.userAgent, ...net.authHeaders(u)},
         timeout: net.timeout, allowInsecure: true);
     final bytes = await res.readAll(net.maxBytes, stall: net.timeout);
-    if (res.status >= 400 || bytes.isEmpty) throw Exception('HTTP ${res.status} for $u');
-    return s.fixPage(u, bytes);
+    return s.fixPage(u, imageOf(res.status, bytes, u));
   }
 
   void close() => _http.close();

@@ -52,6 +52,9 @@ class FakeSite {
   /// Paths starting with a key answer with its status instead, until removed.
   final failing = <String, int>{};
 
+  /// Paths starting with a key answer 429 and a Retry-After of as many seconds, until removed.
+  final busy = <String, int>{};
+
   /// While set, page images wait for it before answering.
   Completer<void>? holdPages;
 
@@ -90,6 +93,7 @@ function toItem(s) {
 async function api(path, query) {
   var r = await host.fetch(BASE + '/api/' + path, { query: query });
   if (r.status === 404) throw host.error('notFound', 'Not on Fake Site');
+  if (r.status === 429) throw host.error('limit', 'Fake Site asks to slow down');
   if (!r.ok) throw host.error('site', 'Fake Site answered ' + r.status);
   return r.json();
 }
@@ -120,6 +124,13 @@ var extension = {
       for (final MapEntry(:key, :value) in failing.entries) {
         if (path.startsWith(key)) {
           res.statusCode = value;
+          return;
+        }
+      }
+      for (final MapEntry(:key, :value) in busy.entries) {
+        if (path.startsWith(key)) {
+          res.statusCode = 429;
+          res.headers.set('retry-after', '$value');
           return;
         }
       }

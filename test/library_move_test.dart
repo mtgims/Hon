@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:extension_engine/extension_engine.dart' show RateLimit, SiteLimits;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/chapter_filter.dart';
@@ -389,14 +390,14 @@ void main() {
     expect([ids(m, MoveState.ready), m.title('a:mine').doubts, m.chosen], [['mine'], {MoveDoubt.fewer}, 1]);
   });
 
-  LibraryMove quick(List<Gallery> titles, List<Site> sites) {
+  LibraryMove quick(List<Gallery> titles, List<Site> sites, {Duration patience = const Duration(seconds: 15)}) {
     for (final s in sites) {
       app.sources[s.id] = s;
     }
     app.shelf.addAll(titles);
     final m = LibraryMove(
         copies: app.copies, shelf: app.shelf, history: app.history, settings: app.settings, filesKept: (_) => false,
-        batch: Duration.zero, grace: const Duration(milliseconds: 200), sluggish: const Duration(milliseconds: 100));
+        batch: Duration.zero, grace: const Duration(milliseconds: 200), sluggish: const Duration(milliseconds: 100), patience: patience);
     addTearDown(m.dispose);
     return m..add(titles);
   }
@@ -422,10 +423,19 @@ void main() {
     expect(late.searched.length, lessThan(10), reason: 'without the rule it is asked for every title');
   });
 
-  test("a source that failed at first is asked again, not taken to lack the title", () async {
+  test("a source held back by its own rate limit isn't taken for one that doesn't answer", () async {
+    final names = [for (var i = 0; i < 12; i++) 'Title $i'];
+    final limited = Limited('b', [for (final n in names) series('b', n, numbers: upTo(9))]);
+    final m = quick([for (final n in names) series('a', n, numbers: upTo(3))], [limited], patience: const Duration(milliseconds: 400));
+    await m.search();
+    expect((m.group(MoveState.ready).length, m.silent, m.trouble), (12, 0, null));
+    expect(limited.searched.length, 12, reason: 'a title was asked for again');
+  });
+
+  test("a source that failed once is asked again, not taken to lack the title", () async {
     final mine = series('a', 'Tower', numbers: upTo(3));
-    final starting = Starting('b', [series('b', 'Tower', numbers: upTo(9))]);
-    final m = await looked([mine], [Site('a', [mine]), starting, Site('c', const [])]);
+    final once = FailsOnce('b', [series('b', 'Tower', numbers: upTo(9))]);
+    final m = await looked([mine], [Site('a', [mine]), once, Site('c', const [])]);
     expect(m.title('a:tower').to?.source, 'b');
     expect(ids(m, MoveState.ready), ['tower']);
   });
@@ -536,14 +546,29 @@ class Wide extends Site {
   Future<Gallery> chapter(Gallery series, String chapterId) async => series.chapterOf(series.chapters.firstWhere((c) => c.id == chapterId))..pages = 5;
 }
 
-/// Its first search fails, as while its extension starts.
-class Starting extends Site {
-  Starting(super.id, super.pages);
+/// Its first search fails.
+class FailsOnce extends Site {
+  FailsOnce(super.id, super.pages);
   @override
   Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
     if (searched.isEmpty) {
       searched.add(q.text);
       throw TimeoutException(null);
+    }
+    return super.search(q, cursor: cursor, stop: stop);
+  }
+}
+
+/// A search takes it 5 requests, of which its limit lets one go each 60 ms.
+class Limited extends Site {
+  Limited(super.id, super.pages);
+  final _limits = SiteLimits([const RateLimit('b.test', 1, Duration(milliseconds: 60))]);
+  @override
+  Duration get heldBack => _limits.held;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
+    for (var i = 0; i < 5; i++) {
+      await _limits.slot(Uri.parse('https://b.test/$i'));
     }
     return super.search(q, cursor: cursor, stop: stop);
   }

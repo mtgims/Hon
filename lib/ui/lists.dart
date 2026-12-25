@@ -668,7 +668,10 @@ class _QueueScreenState extends State<_QueueScreen> {
                         final total = t.gallery.pages;
                         final (icon, color, label) = switch (t.status) {
                           DlStatus.running => (Icons.downloading, p.s.primary, tr('{done} of {n} pages', {'done': t.done, 'n': total})),
-                          DlStatus.queued => (Icons.schedule, p.muted, tr('Waiting')),
+                          DlStatus.queued => (Icons.schedule, p.muted, switch (d.waitsUntil(t)) {
+                              final u? => tr('The site asks to wait until {time}', {'time': TimeOfDay.fromDateTime(u).format(context)}),
+                              null => tr('Waiting'),
+                            }),
                           DlStatus.paused => (Icons.pause_circle_outline, p.muted, tr('Paused')),
                           DlStatus.failed => (Icons.error_outline, p.s.error, t.error.isEmpty ? tr('Failed') : t.error),
                           DlStatus.done => (Icons.check_circle_outline, p.s.primary, plural(total, '1 page saved', '{n} pages saved')),

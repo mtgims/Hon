@@ -102,12 +102,12 @@ class Copies {
     return got;
   }
 
-  /// How wide [g]'s pages are, a series' as in its latest chapter in the user's languages: one
-  /// page says, or with [all] the three of [samplePages]. Only the start of each file is
-  /// downloaded, which holds its size.
+  /// How wide [g]'s pages are: one page says, or with [all] three, a series' from the chapters of
+  /// [sampleChapters] in the user's languages. Only the start of each file is downloaded, which
+  /// holds its size.
   Future<PageProbe> probePages(Source src, Gallery g, {bool all = false}) async {
     Future<PageProbe> run() async {
-      final check = await _recentChecks.get(g.key, () => _check(src, g));
+      final check = await _recentChecks.get(g.key, () async => _check(src, g));
       return all ? check.all() : check.first();
     }
 
@@ -118,17 +118,17 @@ class Copies {
     }
   }
 
-  Future<PageCheck> _check(Source src, Gallery g) async {
-    var target = g;
-    if (g.isSeries) {
-      final c = sampleChapter(g, settings.chapterFilterFor(g.key));
-      if (c == null) return PageCheck(const [], (_, _) async => null);
-      target = await src.chapter(g, c.id);
-    }
-    return PageCheck(samplePages(target.pages), (i, attempt) async {
-      final u = await src.pageUrl(target, i, attempt: attempt);
+  PageCheck _check(Source src, Gallery g) {
+    final chapters = g.isSeries ? sampleChapters(g, settings.chapterFilterFor(g.key)) : null;
+    final opened = <int, Future<Gallery>>{};
+    final from = chapters?.length ?? 1;
+    return PageCheck(from == 0 ? 0 : 3, (i, attempt) async {
+      final target = chapters == null ? g : await (opened[i % from] ??= src.chapter(g, chapters[i % from].id));
+      final pages = samplePages(target.pages);
+      if (i ~/ from >= pages.length) throw NetException('No page to sample');
+      final u = await src.pageUrl(target, pages[i ~/ from], attempt: attempt);
       final r = await net.getStart(u, _pageStart, source: src.id);
-      if (r.status >= 400 || r.bytes.isEmpty) throw NetException('Image error ${r.status}', r.status);
+      if (r.noImage case final e?) throw e;
       return src.pageSize(u, r.bytes);
     });
   }
@@ -182,7 +182,7 @@ class CopyLoader extends ChangeNotifier {
             return d;
           }, onError: (Object _) => null);
           try {
-            d = await _stop.within(page, _within, onTimeout: () {
+            d = await _stop.within(page, _within, held: () => src.heldBack, onTimeout: () {
               late = true;
               loading?.stop();
               return null;
@@ -660,7 +660,7 @@ class NameSearch {
     final stop = _stop.child();
     try {
       Future<List<Gallery>> ask() =>
-          stop.within(copies.askByNames(s, names, asked, loader, have: results[s.id] ?? const [], stop: stop, deep: _deep, most: most), _within ?? copies.sourceWithin, onTimeout: () {
+          stop.within(copies.askByNames(s, names, asked, loader, have: results[s.id] ?? const [], stop: stop, deep: _deep, most: most), _within ?? copies.sourceWithin, held: () => s.heldBack, onTimeout: () {
             stop.stop();
             throw TimeoutException(null, _within ?? copies.sourceWithin);
           });

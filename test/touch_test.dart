@@ -4,14 +4,17 @@ import 'dart:math' as math show pow;
 import 'dart:math' show max;
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:extension_engine/extension_engine.dart' show SiteWait;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/background.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/net.dart';
 import 'package:hon/core/reading.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
@@ -105,6 +108,29 @@ class NamedSource extends ChapterSource {
   NamedSource(this.id, this.name);
 }
 
+class _AsksToWait extends SlowSource {
+  final DateTime until;
+  _AsksToWait(this.until);
+  @override
+  DateTime? get asksToWaitUntil => until;
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => throw SourceException('Slow down', code: 'limit');
+}
+
+class _LongWait implements SiteGate {
+  final DateTime until;
+  var asked = 0;
+  _LongWait(this.until);
+  @override
+  Future<void> slot(String source, Uri u, {bool later = false, bool Function()? wanted}) async {
+    asked++;
+    throw SiteWait(u.host, until);
+  }
+
+  @override
+  void retryAfter(String source, String host, Duration wait) {}
+}
+
 class SlowSource extends ChapterSource {
   Duration wait = Duration.zero;
   @override
@@ -113,6 +139,8 @@ class SlowSource extends ChapterSource {
   String get name => 'Slow site';
   @override
   Duration get waiting => wait;
+  @override
+  Future<Uri> pageUrl(Gallery g, int i, {int attempt = 0, bool original = false}) async => Uri.parse('https://img.test/$i.png');
 }
 
 class LongSource extends ChapterSource {
@@ -1567,6 +1595,50 @@ void main() {
     await g.up();
     await t.pumpAndSettle();
     expect(bar(), anyOf(0, full), reason: 'never left halfway');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a page whose server asks for a long wait says how long at once, and Retry sends nothing before then', (t) async {
+    await start(t);
+    app.sources['slow'] = SlowSource();
+    addTearDown(() => app.sources.remove('slow'));
+    final gate = _LongWait(DateTime.now().add(const Duration(hours: 1)));
+    app.net.gate = gate;
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'slow', id: '1', title: 'S', pages: 1))));
+    for (var i = 0; i < 10; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump();
+    }
+    expect(find.textContaining('img.test asks to wait 60 min'), findsOneWidget);
+    expect(gate.asked, 1);
+    await t.tap(find.text('Retry'));
+    for (var i = 0; i < 10; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump();
+    }
+    expect(find.textContaining('img.test asks to wait 60 min'), findsOneWidget);
+    expect(gate.asked, 2);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a download whose site asks for a long wait says until when, and doesn\'t keep Hon running', (t) async {
+    await start(t);
+    app.sources['slow'] = _AsksToWait(DateTime.now().add(const Duration(hours: 1)));
+    addTearDown(() => app.sources.remove('slow'));
+    final shown = <String?>[];
+    final keep = KeepRunning(app.downloads, app.settings, shown.add);
+    addTearDown(keep.dispose);
+    nav.downloadsView.value = 'queue';
+    await t.pumpWidget(const MaterialApp(home: DownloadsScreen()));
+    app.downloads.add(Gallery(source: 'slow', id: '1', title: 'S', pages: 1));
+    for (var i = 0; i < 10; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump();
+    }
+    expect(find.textContaining('The site asks to wait until'), findsOneWidget);
+    expect(shown.last, isNull);
+    expect(shown, contains('1 download left'));
+    app.downloads.cancelUnfinished();
     await t.pumpWidget(const SizedBox());
   });
 

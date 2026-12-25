@@ -90,8 +90,9 @@ class Stop {
   }
 
   /// [f]'s value, or [onTimeout]'s after [limit] ([Awake.within]). Throws [Stopped] as soon as
-  /// the work is stopped, so no limit outlives it.
-  Future<T> within<T>(Future<T> f, Duration limit, {FutureOr<T> Function()? onTimeout}) {
+  /// the work is stopped, so no limit outlives it. What [held] (how long Hon held such work back
+  /// so far) grows by meanwhile is added to [limit], up to as much again.
+  Future<T> within<T>(Future<T> f, Duration limit, {FutureOr<T> Function()? onTimeout, Duration Function()? held}) {
     final done = Completer<T>();
     f.then((v) {
       if (!done.isCompleted) done.complete(v);
@@ -101,7 +102,17 @@ class Stop {
     final off = onStop(() {
       if (!done.isCompleted) done.completeError(Stopped(_reason!));
     });
-    return Awake.within(done.future, limit, onTimeout: onTimeout).whenComplete(off);
+    final before = held?.call() ?? Duration.zero;
+    var added = Duration.zero;
+    Future<T> wait(Duration time) => Awake.within(done.future, time, onTimeout: () {
+          final grew = held == null ? Duration.zero : held() - before, more = (grew < limit ? grew : limit) - added;
+          if (more > Duration.zero) {
+            added += more;
+            return wait(more);
+          }
+          return onTimeout == null ? throw TimeoutException(null, limit) : onTimeout();
+        });
+    return wait(limit).whenComplete(off);
   }
 
   /// Runs [f] when stopped, at once if it already is. Returns what takes it back.

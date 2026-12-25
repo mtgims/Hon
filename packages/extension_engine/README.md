@@ -128,7 +128,8 @@ HTTP errors are responses, not exceptions. Failures throw with a `code`:
 - `hostNotListed`: the URL, or a redirect, leads to a host the manifest doesn't list;
 - `secretHost`: a secret was headed somewhere other than HTTPS to `hosts`;
 - `pageGone`: the app keeps your last 8 pages, so read what you need before fetching more;
-- `browserCheck`: the site checks browsers first and the app could not get past it.
+- `browserCheck`: the site checks browsers first and the app could not get past it;
+- `limit`: the site sent a `Retry-After` of more than 5 minutes; shorter ones are waited out.
 
 `await response.bytes(output?)` gives the body as it came (an array of numbers, or the
 encoding `output` names; see **Crypto**), unless a secret had to be hidden from it.

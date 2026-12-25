@@ -66,6 +66,32 @@ class Downloads extends ChangeNotifier with Store {
   Directory _work(String key) => Directory(p.join(workRoot!, sha1.convert(utf8.encode(key)).toString()));
   bool paused = false;
 
+  /// Sources a site of which asked for a long wait, until when: their tasks stay queued.
+  final _askedToWait = <String, DateTime>{};
+  Timer? _again;
+
+  /// Until when [t], queued, waits because its site asked for it.
+  DateTime? waitsUntil(DlTask t) => switch (_askedToWait[t.gallery.source]) {
+        final u? when t.status == DlStatus.queued && u.isAfter(DateTime.now()) => u,
+        _ => null,
+      };
+
+  /// Goes on when the first of the waits is over; none while no task waits.
+  void _wake() {
+    _again?.cancel();
+    _again = null;
+    if (_askedToWait.isEmpty) return;
+    DateTime? next;
+    for (final t in tasks) {
+      if (waitsUntil(t) case final u? when next == null || u.isBefore(next)) next = u;
+    }
+    if (next == null) return;
+    _again = Timer(next.difference(DateTime.now()) + const Duration(seconds: 1), () {
+      _changed();
+      _pump();
+    });
+  }
+
   int pagesAtOnce = 3;
 
   /// Tries a page gets after its first.
@@ -123,6 +149,7 @@ class Downloads extends ChangeNotifier with Store {
 
   void _changed() {
     _save();
+    _wake();
     notifyListeners();
   }
 
@@ -230,7 +257,7 @@ class Downloads extends ChangeNotifier with Store {
     while (!paused && library.writes.open && _active.length < settings.i('dl.galleries')) {
       // A paused task may still be finishing a page; never start it twice.
       final t = tasks
-          .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key))
+          .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key) && waitsUntil(t) == null)
           .firstOrNull;
       if (t == null) return;
       t.status = DlStatus.running;
@@ -326,7 +353,16 @@ class Downloads extends ChangeNotifier with Store {
       // Paused ones wait their turn again; removed ones are gone.
       if (t.status == DlStatus.running) t.status = DlStatus.queued;
     } catch (e) {
-      if (t.status == DlStatus.running) {
+      final until = switch (e) {
+        AskedToWait() => e.until,
+        SourceException(code: 'limit') => sources[t.gallery.source]?.asksToWaitUntil,
+        _ => null,
+      };
+      if (t.status != DlStatus.running) return;
+      if (until != null) {
+        _askedToWait[t.gallery.source] = until;
+        t.status = DlStatus.queued;
+      } else {
         t
           ..status = DlStatus.failed
           ..error = '$e';
@@ -389,7 +425,7 @@ class Downloads extends ChangeNotifier with Store {
   /// the page's address again (some move to a mirror). A page that arrives after its task was
   /// removed is dropped; a paused one keeps it so resuming doesn't fetch it again.
   Future<void> _page(Source src, Gallery g, int i, Directory dir, Stop stop) =>
-      Retry(retries + 1, wait: retryWait).run((attempt) async {
+      Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait).run((attempt) async {
         final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
         final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
         if (r.status >= 400 || r.bytes.isEmpty) {

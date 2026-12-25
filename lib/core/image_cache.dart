@@ -79,7 +79,7 @@ class ImageCacheDisk {
 
   /// Three tries, 1 s and 2 s apart, again only when the network failed.
   static const retries = Retry(3, when: _netFailed);
-  static bool _netFailed(Object e) => e is NetException;
+  static bool _netFailed(Object e) => e is NetException && e is! AskedToWait;
 
   Future<Uint8List> _fetch(File f, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix,
           Stop stop, bool disk, String? source, Retry tries, int first) =>
@@ -88,7 +88,7 @@ class ImageCacheDisk {
         final u = await stop.step(url(attempt));
         // These tries are the only ones: each asks the source for the address again.
         final r = await net.get(u, source: source, stop: stop, maxRetries: 0);
-        if (r.status >= 400 || r.bytes.isEmpty) throw NetException('Image error ${r.status}');
+        if (r.noImage case final e?) throw e;
         final bytes = fix == null ? r.bytes : await fix(u, r.bytes);
         stop.check();
         if (disk) {

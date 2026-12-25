@@ -665,9 +665,15 @@ List<Chapter> _numbered(List<Chapter> chapters) {
   return stray == null ? chapters : [for (final c in chapters) if ((c.number ?? 0) < stray) c];
 }
 
-/// The chapter to take sample pages from: the latest, as the site uploads now.
-Chapter? sampleChapter(Gallery series, ChapterFilter filter) =>
-    _numbered(readable(series, filter)).fold<Chapter?>(null, (best, c) => best == null || (c.number ?? -1) > (best.number ?? -1) ? c : best);
+/// The chapters to take sample pages from, in order: the middle one, then one from each half. A
+/// title's chapters can come from several uploaders, in sizes of their own, the latest above all:
+/// that one is often a day old, or an extra.
+List<Chapter> sampleChapters(Gallery series, ChapterFilter filter) {
+  final shown = _numbered(readable(series, filter));
+  final all = [for (final c in shown) if (c.number != null) c]..sort((a, b) => a.number!.compareTo(b.number!));
+  final from = all.isEmpty ? shown : all;
+  return from.isEmpty ? const [] : [for (final i in {from.length ~/ 2, from.length ~/ 4, from.length * 3 ~/ 4}) from[i]];
+}
 
 /// How copies are ordered, best first. Avoided sources go last, then copies whose pages didn't
 /// load, then those not in the user's languages. A preferred one goes first among copies that are

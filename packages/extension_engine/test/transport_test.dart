@@ -24,11 +24,41 @@ class FakeTransport implements Transport {
 }
 
 TransportResponse moved(String to, [int status = 302]) => TransportResponse(status, {'location': [to]}, const Stream.empty());
+/// Never ends; [on] tells whether someone still listens.
+TransportResponse endless(void Function(bool) on, {int status = 200, Map<String, List<String>> headers = const {}}) {
+  final c = StreamController<List<int>>(onListen: () => on(true), onCancel: () => on(false));
+  c.add([1]);
+  return TransportResponse(status, headers, c.stream);
+}
+
 TransportResponse ok(String body) => TransportResponse(200, const {}, Stream.value(utf8.encode(body)));
 
 Matcher fails(String code) => throwsA(isA<TransportException>().having((e) => e.code, 'code', code));
 
 void main() {
+  test('a body nobody wants is let go of when it never ends, or is long', () async {
+    var listening = false;
+    await endless((on) => listening = on).drain(within: const Duration(milliseconds: 100)).timeout(const Duration(seconds: 3));
+    expect(listening, isFalse);
+
+    var read = 0;
+    final long = TransportResponse(200, const {}, Stream.fromIterable([for (var i = 0; i < 1000; i++) List.filled(1024, 0)]).map((c) {
+      read++;
+      return c;
+    }));
+    await long.drain();
+    expect(read, lessThan(100));
+  });
+
+  test("a redirect whose own body never ends is still followed", () async {
+    final t = FakeTransport({
+      'https://a.test/': () => endless((_) {}, status: 302, headers: const {'location': ['https://a.test/there']}),
+      'https://a.test/there': () => ok('here'),
+    });
+    final (u, res) = await sendFollowing(t, 'GET', Uri.parse('https://a.test/'), (_) => {}, timeout: const Duration(seconds: 1)).timeout(const Duration(seconds: 10));
+    expect((u.path, res.status), ('/there', 200));
+  });
+
   const wait = Duration(seconds: 5);
   Map<String, String> none(Uri _) => {};
 

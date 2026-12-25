@@ -126,7 +126,7 @@ class MovingTitle {
 /// Its parts are the titles' keys, [groupsPart] (which titles are where, and how many are
 /// ticked) and [workPart] (what it's doing).
 class LibraryMove extends ChangeNotifier with Store {
-  LibraryMove({required this.copies, required this.shelf, required this.history, required this.settings, required this.filesKept, Duration batch = const Duration(milliseconds: 100), this.grace = const Duration(milliseconds: 2500), this.sluggish = const Duration(seconds: 2)}) {
+  LibraryMove({required this.copies, required this.shelf, required this.history, required this.settings, required this.filesKept, Duration batch = const Duration(milliseconds: 100), this.grace = const Duration(milliseconds: 2500), this.sluggish = const Duration(seconds: 2), this.patience = const Duration(seconds: 15)}) {
     _tell = Batch(batch, _told);
   }
 
@@ -145,12 +145,16 @@ class LibraryMove extends ChangeNotifier with Store {
   /// [grace], or one dropped after it would never be known as slow.
   final Duration sluggish;
 
+  /// How long a source's search may take, for a title nothing was found for yet.
+  final Duration patience;
+
   static const groupsPart = #groups, workPart = #work;
 
   /// Titles compared at once, so a slow source holds up its own answers and not the others'.
   static const atOnce = 10;
 
-  /// Titles one source is asked for at once.
+  /// Titles one source is asked for at once, until its rate limit holds them back: then one, as
+  /// more would only wait on each other.
   static const perSource = 3;
 
   /// Sources a title is asked of at a time, and after how many it's given up as missing,
@@ -159,9 +163,6 @@ class LibraryMove extends ChangeNotifier with Store {
 
   /// Sources whose copies are the best one's length that say it's complete.
   static const agreeing = 3;
-
-  /// How long a source's search may take, for a title nothing was found for yet.
-  static const patience = Duration(seconds: 15);
 
   /// Titles moved in one go: the most a stop waits for.
   static const chunk = 50;
@@ -387,12 +388,6 @@ class LibraryMove extends ChangeNotifier with Store {
         _deeperOf++;
       }
     }
-    if (_deeper.isNotEmpty) {
-      // The first titles are asked for while the extensions still start: a source slow or failing
-      // then gets another chance.
-      _pace.clear();
-      _missed.clear();
-    }
     _mark([workPart]);
   }
 
@@ -458,26 +453,36 @@ class LibraryMove extends ChangeNotifier with Store {
     }
   }
 
-  /// [job], which asks [s], in its turn: [perSource] of them at once, and `search.parallel` in
+  /// [job], which asks [s], in its turn: [perSource] of them at once, and twice [Copies.atOnce] in
   /// all. [missed] counts the source's failures in a row; past [failuresInARow] it isn't asked.
-  Future<T> _ask<T>(Source s, Map<String, int> missed, Stop stop, Future<T> Function() job) =>
-      (_turns[s.id] ??= Pool(perSource)).run(() => _pool.run(() async {
-            if ((missed[s.id] ?? 0) >= failuresInARow) throw SourceException(tr("{site} isn't answering", {'site': s.name}));
-            final took = Stopwatch()..start();
-            try {
-              final r = await job();
-              missed[s.id] = 0;
-              if (!identical(missed, _missedPages)) _timed(s.id, took.elapsed);
-              return r;
-            } on Stopped {
-              if (!identical(missed, _missedPages)) _timed(s.id, took.elapsed, ended: false);
-              rethrow;
-            } catch (_) {
-              if (!identical(missed, _missedPages)) _timed(s.id, took.elapsed, ended: false);
-              if (!stop.stopped) missed[s.id] = (missed[s.id] ?? 0) + 1;
-              rethrow;
-            }
-          }, stop: stop), stop: stop);
+  Future<T> _ask<T>(Source s, Map<String, int> missed, Stop stop, Future<T> Function() job) {
+    final turns = _turns[s.id] ??= Pool(perSource);
+    return turns.run(() => _pool.run(() async {
+          if ((missed[s.id] ?? 0) >= failuresInARow) throw SourceException(tr("{site} isn't answering", {'site': s.name}));
+          final took = Stopwatch()..start(), before = s.heldBack, sharing = turns.running;
+          void timed({bool ended = true}) {
+            if (identical(missed, _missedPages)) return;
+            // Titles held back together each waited for the others' requests too.
+            _timed(s.id, took.elapsed - (s.heldBack - before) * (1 - 1 / sharing), ended: ended);
+          }
+
+          try {
+            final r = await job();
+            missed[s.id] = 0;
+            timed();
+            return r;
+          } on Stopped {
+            timed(ended: false);
+            rethrow;
+          } catch (_) {
+            timed(ended: false);
+            if (!stop.stopped) missed[s.id] = (missed[s.id] ?? 0) + 1;
+            rethrow;
+          } finally {
+            if (s.heldBack > before) turns.setLimit(1);
+          }
+        }, stop: stop), stop: stop);
+  }
 
   /// The sources [t] can be on: not its own, and in [language] when they say theirs.
   List<Source> _sourcesFor(MovingTitle t, String language) => [

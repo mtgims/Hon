@@ -25,7 +25,8 @@ class CheckStep {
   String detail = '';
   Duration took = Duration.zero;
 
-  /// `browserCheck`, `login` or `blocked` (the site refuses this network) when blocked.
+  /// `browserCheck`, `login`, `limit` (the site asks to slow down) or `blocked` (it refuses this
+  /// network) when blocked.
   String? code;
   String? _warning;
   CheckStep(this.name);
@@ -54,6 +55,7 @@ class Checkup {
 
   bool get needsSignIn => steps.any((s) => s.code == 'login');
   bool get refusesNetwork => steps.any((s) => s.code == 'blocked');
+  bool get asksToSlowDown => steps.any((s) => s.code == 'limit');
 
   /// The worst step, ignoring skipped ones.
   CheckStatus get status {
@@ -75,6 +77,7 @@ class Checkup {
         'started': started.toUtc().toIso8601String(),
         'ms': took.inMilliseconds,
         'seed': seed,
+        if (!done) 'unfinished': true,
         if (net.isNotEmpty) 'net': net,
         'steps': [for (final s in steps) s.toJson()],
       };
@@ -96,6 +99,7 @@ class NetworkBlocked implements Exception {
 /// The image in an answer for [u], for an [ImageFetch].
 Uint8List imageOf(int status, Uint8List bytes, Uri u) {
   final failed = 'HTTP $status for $u';
+  if (status == 429) throw SourceException('${u.host} asks to slow down', code: 'limit');
   if (status == 403 && isBlockPage(status, utf8.decode(bytes, allowMalformed: true))) throw NetworkBlocked(failed);
   if (status >= 400 || bytes.isEmpty) throw Exception(failed);
   return bytes;
@@ -142,10 +146,12 @@ String searchWords(String title) {
 }
 
 /// Why later steps can't learn anything from the site, or null: once it asks for a browser check
-/// or an account, or doesn't answer at all, every later request would only wait to meet it again.
+/// or an account or to slow down, or doesn't answer at all, every later request would only wait to
+/// meet it again.
 String? _ends(String? code) => switch (code) {
       'browserCheck' => 'blocked by the browser check',
       'login' => 'blocked: needs an account',
+      'limit' => 'the site asks to slow down',
       'blocked' => 'the site refuses this network',
       'network' => 'the site did not answer',
       'timeout' => 'an earlier step timed out',
@@ -153,7 +159,7 @@ String? _ends(String? code) => switch (code) {
     };
 
 void _failed(CheckStep st, String? code, String message) {
-  final blocked = code == 'browserCheck' || code == 'login' || code == 'blocked';
+  final blocked = const {'browserCheck', 'login', 'blocked', 'limit'}.contains(code);
   st
     ..status = blocked ? CheckStatus.blocked : CheckStatus.fail
     ..code = blocked ? code : null
@@ -275,6 +281,7 @@ Future<Checkup> checkSource(ExtensionSource s,
       try {
         await _decodes(await image(Uri.parse(g.thumb)), 'cover');
       } catch (e) {
+        if (e is SourceException && _ending(e)) rethrow;
         if (e is NetworkBlocked) walled++;
         bad.add('${g.title}: ${'$e'.replaceFirst('Exception: ', '')}');
       }
@@ -309,14 +316,20 @@ Future<Checkup> checkSource(ExtensionSource s,
 
   final series = await step('Title page', (st) async {
     if (first == null) throw _Skip('no listing');
-    // A title the site lists before it has chapters is the site's doing: the next of the first
-    // three, and a failure only when none has any.
+    // A title the site lists before it has chapters, or after taking it out, is the site's doing:
+    // the next of the first three, and a failure only when none opens.
     final empty = <String>[];
     Gallery? listed;
     late Gallery g;
     for (final item in first.take(3)) {
       if (empty.isNotEmpty && (cancelled?.call() ?? false)) break;
-      g = await s.detail(item);
+      try {
+        g = await s.detail(item);
+      } on SourceException catch (e) {
+        if (e.code != 'notFound') rethrow;
+        empty.add('${item.title}: ${e.message}');
+        continue;
+      }
       if (g.title.isEmpty) throw Exception('no title');
       if (g.isSeries && g.chapters.isEmpty) {
         empty.add('${g.title}: no chapters');
@@ -346,6 +359,7 @@ Future<Checkup> checkSource(ExtensionSource s,
       try {
         await _decodes(await image(Uri.parse(g.thumb)), 'cover');
       } catch (e) {
+        if (e is SourceException && _ending(e)) rethrow;
         st.warn('${st.detail}, but its cover: ${'$e'.replaceFirst('Exception: ', '')}');
       }
     }
@@ -481,7 +495,7 @@ Future<Checkup> checkSource(ExtensionSource s,
     final r = await s.ext.selfTest();
     if (r.isEmpty) throw _Skip('none');
     final failed = [for (final t in r) if (!t.passed) '${t.name}: ${t.error?.message}'];
-    for (final code in ['login', 'browserCheck']) {
+    for (final code in ['login', 'browserCheck', 'limit']) {
       if (r.any((t) => t.error?.code == code)) throw SourceException(failed.join('; '), code: code);
     }
     if (failed.isNotEmpty) throw Exception(failed.join('; '));
@@ -503,7 +517,7 @@ Future<Checkup> checkSource(ExtensionSource s,
 String checkupText(List<Checkup> runs, {required String hon, required String platform}) {
   final b = StringBuffer('Hon $hon on $platform, ${DateTime.now().toUtc().toIso8601String()}\n');
   for (final c in runs) {
-    b.writeln('\n${c.name} ${c.version}: ${c.status.name} (${(c.took.inMilliseconds / 1000).toStringAsFixed(1)} s)');
+    b.writeln('\n${c.name} ${c.version}: ${c.done ? '' : 'unfinished, '}${c.status.name} (${(c.took.inMilliseconds / 1000).toStringAsFixed(1)} s)');
     for (final s in c.steps) {
       b.writeln('  ${s.status.name.padRight(7)} ${s.name}${s.detail.isEmpty ? '' : ': ${s.detail}'}'
           '${s.status == CheckStatus.skipped ? '' : ' (${s.took.inMilliseconds} ms)'}');
