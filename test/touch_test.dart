@@ -1851,7 +1851,7 @@ void main() {
       app.history.markUnread([s.chapterOf(s.chapters[1])]);
       await settle(t);
       expect(readLabel('Continue: Chapter 3'), findsOneWidget);
-      expect(find.text('2026-03-01  ·  Page 2 of 4'), findsOneWidget);
+      expect(find.text('Page 2 of 4  ·  2026-03-01'), findsOneWidget);
       app.settings.set('detail.chapterLongPress', 'select');
       await t.longPress(find.text('Chapter 3'));
       await settle(t);

@@ -70,6 +70,7 @@ and the files it exports and imports (settings, rules, backups).
 ### Changed
 - **Cover size.** Three covers across on a phone, four to seven on a tablet or PC. On a phone you can pick 2, 3 or 4 in Settings › Cover grid.
 - **New title pages.** A large cover on top, colors taken from it, and tabs for chapters, details and similar titles.
+- **Read and unread chapters look different.** Unread ones have a dot, read ones are dimmer, and the page you reached is in color.
 - **Best versions.** Bigger covers, a row per language, and copies compared side by side in columns. You choose what counts as best: most chapters, newest or largest pages.
 - **Downloads are CBZ files.** One file per chapter or gallery, which other readers open too. Folders you already have stay as they are; Settings › Downloads › Save as changes it back.
 - **Search finds titles with typos.** The closest match comes first, also when you type only part of the name.

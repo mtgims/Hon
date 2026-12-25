@@ -100,5 +100,8 @@ class Palette {
   Color get raised => s.surfaceContainerHighest;
   Color get border => s.outlineVariant;
   Color get muted => s.onSurfaceVariant;
+
+  /// What's done with, on a [card]: as dim as text there can be and stay readable.
+  Color get done => Color.alphaBlend(muted.withValues(alpha: s.brightness == Brightness.dark ? .65 : .82), card);
   BorderSide get side => app.settings.b('theme.borders') ? BorderSide(color: border) : BorderSide.none;
 }

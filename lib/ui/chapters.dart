@@ -349,11 +349,12 @@ class _ChapterRow extends StatelessWidget {
           final pages = e.gallery.pages > 0 ? e.gallery.pages : e.chapter.pages;
           final task = app.downloads.taskFor(e.gallery);
           final busy = task != null && task.status != DlStatus.failed && task.status != DlStatus.done;
+          final reached = h != null && !done && pages > 0 ? tr('Page {page} of {pages}', {'page': h.page + 1, 'pages': pages}) : null;
           final facts = [
             if (e.chapter.posted != null && e.chapter.posted!.year > 2000) e.chapter.posted!.toIso8601String().substring(0, 10),
             if (e.chapter.groups.isNotEmpty) e.chapter.groups.join(', '),
             if (e.chapter.language.isNotEmpty) e.chapter.language.toUpperCase(),
-            if (h != null && !done && pages > 0) tr('Page {page} of {pages}', {'page': h.page + 1, 'pages': pages}) else if (pages > 0) plural(pages, '1 page', '{n} pages'),
+            if (reached == null && pages > 0) plural(pages, '1 page', '{n} pages'),
             if (e.item != null) tr('Saved'),
           ];
           final picking = sel?.active ?? false, picked = sel?.keys.contains(e.gallery.key) ?? false;
@@ -399,17 +400,34 @@ class _ChapterRow extends StatelessWidget {
             child: Ink(
              color: picked ? p.s.primaryContainer.withValues(alpha: .45) : null,
              child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+              padding: const EdgeInsets.fromLTRB(0, 6, 4, 6),
               child: Row(children: [
+                SizedBox(
+                  width: 16,
+                  child: done
+                      ? null
+                      : Center(
+                          child: Semantics(
+                            label: tr('Unread'),
+                            child: Container(width: 6, height: 6, decoration: BoxDecoration(color: p.s.primary, shape: BoxShape.circle)),
+                          ),
+                        ),
+                ),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(e.chapter.label,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: text.bodyLarge?.copyWith(
-                            color: done || !app.chapters.readable(e) ? p.muted : null, fontWeight: h != null && !done ? FontWeight.w600 : null)),
-                    if (facts.isNotEmpty)
-                      Text(facts.join('  ·  '), style: text.bodySmall?.copyWith(color: p.muted)),
+                            color: done ? p.done : app.chapters.readable(e) ? null : p.muted, fontWeight: h != null && !done ? FontWeight.w600 : null)),
+                    if (reached != null || facts.isNotEmpty)
+                      Text.rich(
+                          TextSpan(children: [
+                            if (reached != null) TextSpan(text: reached, style: TextStyle(color: p.s.primary)),
+                            if (reached != null && facts.isNotEmpty) const TextSpan(text: '  ·  '),
+                            TextSpan(text: facts.join('  ·  ')),
+                          ]),
+                          style: text.bodySmall?.copyWith(color: done ? p.done : p.muted)),
                   ]),
                 ),
                 trailing,
