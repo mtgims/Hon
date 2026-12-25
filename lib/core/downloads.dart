@@ -425,9 +425,10 @@ class Downloads extends ChangeNotifier with Store {
   /// the page's address again (some move to a mirror). A page that arrives after its task was
   /// removed is dropped; a paused one keeps it so resuming doesn't fetch it again.
   Future<void> _page(Source src, Gallery g, int i, Directory dir, Stop stop) =>
-      Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait).run((attempt) async {
+      Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused).run((attempt) async {
         final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
         final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
+        if (r.noImage case final NetworkRefused e) throw e;
         if (r.status >= 400 || r.bytes.isEmpty) {
           throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
         }

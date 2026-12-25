@@ -19,6 +19,21 @@ class ImageCacheDisk {
 
   File _f(String key) => File(p.join(dir.path, sha1.convert(key.codeUnits).toString()));
 
+  /// The picture [key]'s place had under its last address, until the new one is in.
+  File _before(String key) => File('${_f(key).path}.before');
+
+  /// A cover's address changed: what was fetched from [from] stands in for [to] until that has
+  /// loaded, since the site may be out of reach.
+  Future<void> moved(String from, String to) async {
+    if (from.isEmpty || to.isEmpty || from == to || await _f(to).exists()) return;
+    for (final old in [_f(from), _before(from)]) {
+      if (!await old.exists()) continue;
+      final part = await old.copy('${_before(to).path}.part');
+      await part.rename(_before(to).path);
+      return;
+    }
+  }
+
   /// [key] stays stable when the URL doesn't (some sites sign image URLs that expire). [fix]
   /// turns the download into the picture to keep (see [Source.fixPage]). Once every caller's
   /// [stop] has stopped (the reader closed, the cover left the screen), the download ends where
@@ -69,17 +84,19 @@ class ImageCacheDisk {
       return await _fetch(f, url, fix, stop, disk, source, tries, attempt);
     } on Stopped {
       rethrow;
-    } on Exception {
+    } on Exception catch (e) {
       // A file from before files said where they came from is kept when it can't be replaced;
       // one known to be from elsewhere isn't.
       if (kept != null && kept.from == null) return kept.bytes;
+      final before = _before(key);
+      if (disk && e is NetException && await before.exists()) return _Cached.read(await before.readAsBytes()).bytes;
       rethrow;
     }
   }
 
   /// Three tries, 1 s and 2 s apart, again only when the network failed.
   static const retries = Retry(3, when: _netFailed);
-  static bool _netFailed(Object e) => e is NetException && e is! AskedToWait;
+  static bool _netFailed(Object e) => e is NetException && e is! AskedToWait && e is! NetworkRefused;
 
   Future<Uint8List> _fetch(File f, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix,
           Stop stop, bool disk, String? source, Retry tries, int first) =>
@@ -102,6 +119,8 @@ class ImageCacheDisk {
             await out.close();
           }
           await tmp.rename(f.path);
+          final before = File('${f.path}.before');
+          if (await before.exists()) await before.delete();
         }
         return bytes;
       }, stop: stop);
@@ -109,18 +128,21 @@ class ImageCacheDisk {
   /// What a cached file's address is compared by: its file name, without the server or query.
   static String _name(Uri u) => u.path.split('/').lastWhere((s) => s.isNotEmpty, orElse: () => u.path);
 
-  Future<void> trim() async {
+  /// Down to the size set, the oldest first. What [keep] names stays, and doesn't count,
+  /// unless nothing is to be kept (0 MB).
+  Future<void> trim({Iterable<String> keep = const []}) async {
     if (!await dir.exists()) return;
+    final max = settings.i('net.cacheMb') * 1024 * 1024;
+    final kept = {if (max > 0) for (final k in keep) ...[_f(k).path, _before(k).path]};
     final files = <(File, FileStat)>[];
     var total = 0;
     await for (final e in dir.list()) {
-      if (e is! File) continue;
+      if (e is! File || kept.contains(e.path)) continue;
       final s = await e.stat();
       total += s.size;
       files.add((e, s));
     }
     files.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
-    final max = settings.i('net.cacheMb') * 1024 * 1024;
     for (final (f, s) in files) {
       if (total <= max) break;
       try {

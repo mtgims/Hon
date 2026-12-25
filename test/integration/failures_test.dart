@@ -60,6 +60,17 @@ void main() {
     expect(h.libraryFiles(), contains('${FakeSite.extensionId}/Paper Lanterns [3]/001 Chapter 1.cbz'));
   });
 
+  test('a page of a site that refuses this network is asked for once, and the download says why', () async {
+    final (h, app, _, series) = await ready('3');
+    h.site.refusing.add('/img/3/c1/2.png');
+    app.downloads.add(series);
+    await settled(app.downloads);
+    final t = app.downloads.tasks.single;
+    expect(t.status, DlStatus.failed);
+    expect(t.error, contains('The site refuses this network'));
+    expect(h.site.hits.where((p) => p == '/img/3/c1/2.png'), hasLength(1));
+  });
+
   test('a series the site no longer has fails with the extension\'s message', () async {
     final h = await Harness.start();
     final app = await h.open();

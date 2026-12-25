@@ -151,6 +151,9 @@ class Shelf extends ChangeNotifier with Store {
 
   final Db db;
 
+  /// Told when a title's cover has another address.
+  void Function(String from, String to)? onCover;
+
   /// library.json from before hon.db: brought in the first time, and again when an older Hon
   /// has written it since. Never written.
   final String? json;
@@ -581,6 +584,7 @@ class Shelf extends ChangeNotifier with Store {
     final next = _details(g, keep: e.gallery);
     var changed = false;
     if (!_same(next, e.gallery)) {
+      if (next.thumb != e.gallery.thumb) onCover?.call(e.gallery.thumb, next.thumb);
       e.gallery = next;
       changed = true;
       _save([e.key]);

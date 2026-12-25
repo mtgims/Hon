@@ -300,6 +300,7 @@ class App {
       await shelf.load();
     }
     final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
+    shelf.onCover = (from, to) => unawaited(images.moved(from, to).then((_) {}, onError: (_) {}));
     final extDir = Directory(p.join(data, 'extensions'));
     final extensions = Extensions(extDir, sec, settings, sources, platform: platformTransport,
         file: JsonFile(p.join(data, 'extensions.json'), persist: persist, away: true),
@@ -427,9 +428,16 @@ class App {
     if (settings.s('dl.addToLibrary') == 'always' && !shelf.contains(g)) shelf.add(g);
   }
 
+  /// The covers of the library stay: a site can be out of reach when they're needed again.
+  Future<void> _trimImages() async {
+    // A library that couldn't be read looks empty.
+    if (shelf.db.unreadable != null) return;
+    await images.trim(keep: [for (final e in shelf.entries.values) e.gallery.thumb]);
+  }
+
   Future<void> start() async {
     await _load();
-    unawaited(images.trim());
+    unawaited(broughtIn.then((_) => _trimImages()));
     unawaited(shelf.pullImports(sources));
     void checkIfDue({bool starting = false}) {
       if (shelf.checkDue(settings.s('upd.every'), starting: starting)) unawaited(checkUpdates());

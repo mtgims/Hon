@@ -76,6 +76,7 @@ and the files it exports and imports (settings, rules, backups).
 - **Search finds titles with typos.** The closest match comes first, also when you type only part of the name.
 - **Faster with big libraries.** Covers show as soon as Hon opens, History opens at once, and Hon uses less memory. The first start after this update takes longer.
 - **Shorter settings pages.** The most used settings come first, the rest are under More options. Gallery grid is now Cover grid, and Gallery page is Title page.
+- **Library covers stay.** Once a cover has loaded, Hon keeps it while the title is in your library, so it also shows offline or when the site refuses your VPN.
 - **Smoother zoom.** Double-tap zooms in and out gradually in every reading mode, and the reader's bars come up sooner after a tap.
 - **Dates.** “3 weeks ago” instead of a number of days.
 - **Extension checks.** They say “Blocked” when a site refuses your network, as many do with VPNs. A source that takes too long says what it was waiting for.
@@ -94,6 +95,7 @@ and the files it exports and imports (settings, rules, backups).
 - A chapter counts as read when you reach its end, also when its last images are short or shown together.
 - Zooming in a continuous strip keeps your place, and a double-tap brings a zoomed-out strip back to normal size.
 - Retry on a page that failed really asks the site again.
+- When a site refuses your network, as many do with VPNs, the title's page and the reader say so.
 - A page or cover that arrives very slowly no longer blocks a download or the reader for hours.
 - Sources no longer fail when you come back to Hon after a while in another app.
 - On Android, sites that need a hidden browser check no longer make Hon stutter or close.

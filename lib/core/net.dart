@@ -22,6 +22,11 @@ class AskedToWait extends NetException {
       : super(tr('{host} asks to wait {n} min', {'host': host, 'n': SiteWait.minutes(until.difference(DateTime.now()))}), 429);
 }
 
+/// The site turned this network away, as many do with VPNs' addresses: asking again won't help.
+class NetworkRefused extends NetException {
+  NetworkRefused() : super(tr('The site refuses this network: try without a VPN, or another one'), 403);
+}
+
 /// Holds the app's own requests to a source's sites (page images, covers, downloads) to the rate
 /// limits its extension marks `images` and to the Retry-After those sites send.
 abstract interface class SiteGate {
@@ -42,11 +47,13 @@ class Resp {
   /// Why it isn't a picture; null when it may be one.
   NetException? get noImage => status == 429
       ? NetException(tr('{host} asks to slow down', {'host': uri.host}), status)
-      : status >= 400
-          ? NetException(tr('the server sent error {status}', {'status': status}), status)
-          : bytes.isEmpty
-              ? NetException(tr('the server sent nothing'), status)
-              : null;
+      : status == 403 && isBlockPage(status, text)
+          ? NetworkRefused()
+          : status >= 400
+              ? NetException(tr('the server sent error {status}', {'status': status}), status)
+              : bytes.isEmpty
+                  ? NetException(tr('the server sent nothing'), status)
+                  : null;
   dynamic get json => jsonDecode(text);
 }
 

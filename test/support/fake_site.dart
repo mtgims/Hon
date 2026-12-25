@@ -55,6 +55,11 @@ class FakeSite {
   /// Paths starting with a key answer 429 and a Retry-After of as many seconds, until removed.
   final busy = <String, int>{};
 
+  /// Paths starting with one of these get what Cloudflare answers a network its site refuses.
+  final refusing = <String>{};
+  static const refusal = '<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body>'
+      '<div id="cf-error-details"><h1 data-translate="block_headline">Sorry, you have been blocked</h1></div></body></html>';
+
   /// While set, page images wait for it before answering.
   Completer<void>? holdPages;
 
@@ -134,6 +139,12 @@ var extension = {
           res.headers.set('retry-after', '$value');
           return;
         }
+      }
+      if (refusing.any(path.startsWith)) {
+        res.statusCode = 403;
+        res.headers.contentType = ContentType.html;
+        res.write(refusal);
+        return;
       }
       switch (path.split('/').where((s) => s.isNotEmpty).toList()) {
         case ['repo', 'index.json']:

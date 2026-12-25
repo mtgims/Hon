@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -13,12 +14,15 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
 import 'favorites_test.dart' show start;
+import 'support/fake_site.dart';
 import 'touch_test.dart' show ChapterSource;
 
 /// A series whose own page has its cover at another address than the list's.
 class _Site extends ChapterSource {
+  _Site([this.cover = 'full']);
+  final String cover;
   @override
-  Future<Gallery> detail(Gallery g, {Stop? stop}) async => title('full');
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => title(cover);
 }
 
 Gallery title(String thumb) => Gallery(source: 'ch', id: 'moon', title: 'Moon', kind: 'series', thumb: thumb, chapters: [Chapter(id: 'c1', title: 'One', number: 1, pages: 4)]);
@@ -98,6 +102,42 @@ void main() {
     expect(buttons, isNotEmpty);
     expect([for (final b in buttons) isRed(Theme.of(b).colorScheme.primary)], everyElement(isTrue), reason: 'those floating over the page too');
     await t.pumpAndSettle();
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a title whose cover the site refuses this network says so, and Retry asks for it again', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    HttpOverrides.global = null;
+    var refuses = true, asked = 0;
+    late HttpServer server;
+    await t.runAsync(() async {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((r) {
+        asked++;
+        r.response.persistentConnection = false;
+        if (refuses) {
+          r.response
+            ..statusCode = 403
+            ..write(FakeSite.refusal);
+        } else {
+          r.response.add(redCover());
+        }
+        r.response.close();
+      });
+    });
+    addTearDown(() => server.close(force: true));
+    final address = 'http://127.0.0.1:${server.port}/cover.png';
+    app.sources['ch'] = _Site(address);
+    await t.pumpWidget(MaterialApp(home: DetailScreen(title(address))));
+    const why = 'The site refuses this network: try without a VPN, or another one';
+    await colours(t);
+    expect(find.text(why), findsOneWidget);
+    expect(asked, 1, reason: 'asking again at once is no use');
+    refuses = false;
+    await t.tap(find.text('Retry'));
+    await colours(t);
+    expect(find.text(why), findsNothing);
+    expect(asked, 2);
     await t.pumpWidget(const SizedBox());
   });
 

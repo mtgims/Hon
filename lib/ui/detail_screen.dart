@@ -12,6 +12,7 @@ import '../core/downloads.dart';
 import '../core/library.dart';
 import '../core/local_pages.dart';
 import '../core/models.dart';
+import '../core/net.dart' show NetworkRefused;
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
@@ -52,6 +53,9 @@ class _DetailScreenState extends State<DetailScreen> {
 
   /// The series page asked of the site, given up when this page closes (unless Read still wants it).
   final _stop = Stop();
+
+  /// The site turned the cover away; [_coverTry] counts the times it was asked for again.
+  var _refused = false, _coverTry = 0;
 
   Source? get src => app.sources[g.source];
   LibraryItem? get item => app.library.byKey[g.key] ?? _given;
@@ -109,6 +113,8 @@ class _DetailScreenState extends State<DetailScreen> {
     setState(() {
       loading = true;
       error = errorCode = null;
+      if (_refused) _coverTry++;
+      _refused = false;
     });
     try {
       // Shared with Read pressed meanwhile: the site is asked once.
@@ -241,10 +247,18 @@ class _DetailScreenState extends State<DetailScreen> {
               : const SizedBox.expand());
       if (art == null) return blank;
       return CoverImage(BoxImage.of(context, art, box, fit),
+          key: ValueKey(_coverTry),
           fit: fit,
           gaplessPlayback: true,
           frameBuilder: (_, child, frame, sync) => frame != null || sync ? child : blank,
-          errorBuilder: (_, _, _) => blank);
+          errorBuilder: (_, e, _) {
+            if (e is NetworkRefused && !_refused) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) setState(() => _refused = true);
+              });
+            }
+            return blank;
+          });
     }
 
     final look = switch (s.s('detail.cover')) { 'side' => CoverLook.side, 'none' => CoverLook.none, _ => CoverLook.poster };
@@ -292,7 +306,7 @@ class _DetailScreenState extends State<DetailScreen> {
     ];
     final notice = loading
         ? const Padding(padding: EdgeInsets.only(bottom: 8), child: ProgressBar())
-        : error == null
+        : error == null && !_refused
             ? null
             : Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -300,7 +314,7 @@ class _DetailScreenState extends State<DetailScreen> {
                   Row(children: [
                     Icon(Icons.error_outline, color: p.s.error, size: 20),
                     const SizedBox(width: 10),
-                    Expanded(child: SelectableText(error!, style: TextStyle(color: p.s.error))),
+                    Expanded(child: SelectableText(error ?? '${NetworkRefused()}', style: TextStyle(color: p.s.error))),
                   ]),
                   if (errorCode == 'notFound')
                     for (final o in elsewhere(g, app.sources))
