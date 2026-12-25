@@ -60,12 +60,13 @@ void main() {
       await app.folder.use(home, bring: true);
       expect(app.root, home);
       expect(app.library.byKey.keys, containsAll(chapters), reason: 'they show before they are brought');
-      final seen = <double>[];
+      final seen = <MoveProgress>[];
       await app.folder.bringRest(Stop(), progress: seen.add);
 
       expect(filesIn(home), before);
       expect(Directory(h.libraryDir).existsSync(), isFalse);
-      expect(seen.last, 1);
+      final (:done, :titles, :total, :left) = seen.last;
+      expect((done, titles, total, left), (1.0, 1, 1, null), reason: 'its chapters are one title');
       expect(app.folder.rest, isEmpty);
       expect(app.library.items.single.path, p.join(home, id, 'Moonlit Garden [1]'));
       expect({for (final c in app.library.items.single.chapters) c.added.toUtc()}, {old});

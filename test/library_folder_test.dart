@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/ui/library_folder.dart';
 import 'package:hon/ui/navigation.dart';
+import 'package:hon/ui/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -89,6 +91,39 @@ void main() {
     expect({for (final i in app.library.items) i.path}, {p.join(app.root, 'One'), p.join(app.root, 'Two')});
     expect(File(p.join(phone.dir.path, 'Hon', 'One', '001.png')).readAsStringSync(), 'One');
     expect(Directory(p.join(dir.path, 'app', 'Hon')).existsSync(), isFalse);
+  });
+
+  testWidgets('a move says how many titles are over, in a window that keeps its size', (t) async {
+    await start(t, titles: [for (var i = 0; i < 60; i++) 'Title $i']);
+    final hold = phone.secondBatch = Completer<void>();
+    await tap(t, 'Continue', then: () => shows('Move titles'));
+    await tap(t, 'Move titles', then: () => shows('Moving your library'));
+    final size = t.getSize(find.byType(AlertDialog).last);
+    final some = find.textContaining(RegExp(r'^(10|50) of 60 titles$'));
+    for (var i = 0; i < 200 && some.evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await t.pump(const Duration(milliseconds: 20));
+    }
+    expect(some, findsOneWidget);
+    expect(t.getSize(find.byType(AlertDialog).last), size);
+    hold.complete();
+    for (var i = 0; i < 200 && shows('Moving your library'); i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await t.pump(const Duration(milliseconds: 20));
+    }
+    expect(app.folder.rest, isEmpty);
+    await t.pumpAndSettle();
+  });
+
+  test('the time left of a move follows from what it took so far', () {
+    expect(moveLeft(const Duration(minutes: 1), .25), const Duration(minutes: 3));
+    expect(moveLeft(const Duration(seconds: 2), .5), isNull, reason: 'too early to tell');
+    expect(moveLeft(const Duration(minutes: 1), .01), isNull, reason: 'too little to tell by');
+    expect(moveLeft(const Duration(minutes: 1), 1), isNull, reason: 'nothing left');
+    expect(timeLeft(const Duration(seconds: 5)), 'about 1 min left');
+    expect(timeLeft(const Duration(minutes: 2)), 'about 2 min left');
+    expect(timeLeft(const Duration(seconds: 121)), 'about 3 min left');
+    expect(timeLeft(const Duration(hours: 2)), 'about 2 h left');
   });
 
   testWidgets('a folder of their own can be picked', (t) async {

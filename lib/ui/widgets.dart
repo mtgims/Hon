@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show max;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -16,6 +17,9 @@ import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
 import 'tokens.dart';
+
+/// "about 12 min left".
+String timeLeft(Duration d) => d.inMinutes >= 90 ? tr('about {n} h left', {'n': (d.inMinutes / 60).round()}) : tr('about {n} min left', {'n': max(1, (d.inSeconds / 60).ceil())});
 
 /// For pages that keep taking in answers while another covers them (the reader over a search):
 /// [whenShown] changes the state at once, but rebuilds only while the page shows, and once when

@@ -72,6 +72,10 @@ String whyFile(Object e) => e is FileSystemException ? e.osError?.message ?? e.m
 /// Where the library is, and bringing it along when that changes. The new folder counts from the
 /// start: what isn't there yet waits in [rest], which the library shows too, so a move that is
 /// stopped, fails or dies with the app hides nothing and can go on later.
+/// How far a move is: [done] from 0 to 1, the titles that are over, and about how long is [left]
+/// once there is enough to tell by.
+typedef MoveProgress = ({double done, int titles, int total, Duration? left});
+
 class LibraryFolder {
   LibraryFolder(this._settings, this._library, {required this.own, this.storage});
   final Settings _settings;
@@ -198,13 +202,13 @@ class LibraryFolder {
     if (storage case final s? when !_isOwn(from) && !await s.allowed()) throw FolderClosed(named(from));
   }
 
-  /// Brings what [rest] holds, telling [progress] from 0 to 1. A title that fails doesn't keep
+  /// Brings what [rest] holds, telling [progress]. A title that fails doesn't keep
   /// the others back: [NotMoved] comes at the end. Returns whether the old files are gone too;
   /// a read-only card keeps them.
-  Future<bool> bringRest(Stop stop, {void Function(double done)? progress}) =>
+  Future<bool> bringRest(Stop stop, {void Function(MoveProgress)? progress}) =>
       _library.writes.whole(() => _bringRest(stop, progress));
 
-  Future<bool> _bringRest(Stop stop, void Function(double done)? progress) async {
+  Future<bool> _bringRest(Stop stop, void Function(MoveProgress)? progress) async {
     var gone = true;
     NotMoved? failed;
     try {
@@ -214,6 +218,12 @@ class LibraryFolder {
         await _checkOpen(from);
         final steps = await stop.step(_plan(from, to));
         final total = [for (final s in steps) ...s].fold(0, (n, b) => n + _weight(b));
+        // A title is over with the last of its chapters.
+        final chapters = <String, int>{};
+        for (final u in steps.expand((s) => s).expand((b) => b)) {
+          if (u.title case final t?) chapters.update(t, (n) => n + 1, ifAbsent: () => 1);
+        }
+        final titles = chapters.length, clock = Stopwatch()..start();
         var done = 0;
         for (final s in steps) {
           // A chapter that stays keeps its series' details beside it.
@@ -226,7 +236,12 @@ class LibraryFolder {
                 final (dates, problem) = await _bring(b, from);
                 failed ??= problem;
                 if (dates.isNotEmpty) await storage?.dateFolders(dates);
-                progress?.call((done += _weight(b)) / total);
+                done += _weight(b);
+                for (final u in b) {
+                  if (u.title case final t?) chapters.update(t, (n) => n - 1);
+                }
+                chapters.removeWhere((_, n) => n == 0);
+                progress?.call((done: done / total, titles: titles - chapters.length, total: titles, left: moveLeft(clock.elapsed, done / total)));
               }, stop: step).catchError((Object e) {
                 if (e is Stopped) return;
                 ended ??= e;
@@ -260,6 +275,12 @@ class LibraryFolder {
   static Future<bool> _leave(String from, String to) => Isolate.run(() => _leaveFolder(from, to));
 }
 
+/// What a move that took [spent] for [done] of its work still needs; null while it's too early
+/// to tell, and at the end.
+@visibleForTesting
+Duration? moveLeft(Duration spent, double done) =>
+    spent < const Duration(seconds: 3) || done < .02 || done >= 1 ? null : spent * ((1 - done) / done);
+
 enum MoveKind {
   /// A folder of pages.
   pages,
@@ -287,7 +308,10 @@ class MoveUnit {
 
   /// The old folder's date, which titles in folders are sorted by.
   final DateTime date;
-  const MoveUnit(this.kind, this.from, this.to, this.files, this.size, this.date);
+
+  /// The old folder of the series it's a chapter of, or its own; null for a series' details.
+  final String? title;
+  const MoveUnit(this.kind, this.from, this.to, this.files, this.size, this.date, {this.title});
 }
 
 /// Batches that can go side by side, one step after another: every series' details, so chapters
@@ -341,7 +365,7 @@ List<MoveUnit> planMove(String from, String to) {
     throw FolderGone(from);
   }
   final out = <MoveUnit>[];
-  void visit(Directory d, String there, int depth) {
+  void visit(Directory d, String there, int depth, String? series) {
     final entries = d.listSync(followLinks: false), when = d.statSync().modified;
     final names = {for (final e in entries) if (e is File) p.basename(e.path)};
     int size(Iterable<String> of) => of.fold(0, (n, x) => n + File(p.join(d.path, x)).lengthSync());
@@ -352,7 +376,7 @@ List<MoveUnit> planMove(String from, String to) {
       final unfinished = names.contains('.incomplete');
       final own = [for (final n in names) if (isImage(n) || _details.contains(n.toLowerCase()) || (unfinished && n.endsWith('.part'))) n];
       if (unfinished || own.any((n) => isImage(n) && !isSeriesArt(n))) {
-        out.add(MoveUnit(MoveKind.pages, d.path, there, own, size(own), when));
+        out.add(MoveUnit(MoveKind.pages, d.path, there, own, size(own), when, title: series ?? d.path));
       } else if (own.isNotEmpty) {
         // What tells the series apart comes first.
         about = own..sort((a, b) => a == 'info.json' ? -1 : b == 'info.json' ? 1 : 0);
@@ -362,15 +386,16 @@ List<MoveUnit> planMove(String from, String to) {
     for (final n in names) {
       if (!_archives.contains(p.extension(n).toLowerCase())) continue;
       final parts = [for (final end in const ['', '.json', '.cover']) if (names.contains('$n$end')) end];
-      out.add(MoveUnit(MoveKind.archive, p.join(d.path, n), p.join(place, n), parts, size([for (final x in parts) '$n$x']), when));
+      out.add(MoveUnit(MoveKind.archive, p.join(d.path, n), p.join(place, n), parts, size([for (final x in parts) '$n$x']), when,
+          title: about != null ? d.path : series ?? p.join(d.path, n)));
     }
     for (final e in entries) {
-      if (e is Directory && !p.equals(e.path, to)) visit(e, p.join(place, p.basename(e.path)), depth + 1);
+      if (e is Directory && !p.equals(e.path, to)) visit(e, p.join(place, p.basename(e.path)), depth + 1, about != null ? d.path : series);
     }
     if (about != null) out.add(MoveUnit(MoveKind.series, d.path, place, about, 0, when));
   }
 
-  visit(root, to, 0);
+  visit(root, to, 0, null);
   return out;
 }
 

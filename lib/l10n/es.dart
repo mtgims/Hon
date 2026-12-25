@@ -1398,6 +1398,7 @@ const es419 = <String, Object>{
   "its source didn't open it": 'su fuente no lo abrió',
   "{site} isn't answering": '{site} no responde',
   'Comparing sources: {done} of {n}': 'Comparando fuentes: {done} de {n}',
+  '{done} of {n} titles': ['{done} de 1 título', '{done} de {n} títulos'],
   'about {n} min left': 'quedan unos {n} min',
   'about {n} h left': 'quedan unas {n} h',
   'Moved {n} titles': ['1 título pasado', '{n} títulos pasados'],

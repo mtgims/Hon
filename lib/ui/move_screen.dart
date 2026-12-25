@@ -126,11 +126,7 @@ class MoveScreen extends StatelessWidget {
 }
 
 /// "about 12 min left", while it compares.
-String? _left(LibraryMove move) => switch (move.left) {
-      null => null,
-      final d when d.inMinutes >= 90 => tr('about {n} h left', {'n': (d.inMinutes / 60).round()}),
-      final d => tr('about {n} min left', {'n': d.inMinutes + 1}),
-    };
+String? _left(LibraryMove move) => switch (move.left) { null => null, final d => timeLeft(d) };
 
 class _Review extends StatefulWidget {
   final LibraryMove move;
