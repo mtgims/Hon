@@ -69,6 +69,7 @@ and the files it exports and imports (settings, rules, backups).
 - **Cover size.** Three covers across on a phone, four to seven on a tablet or PC. On a phone you can pick 2, 3 or 4 in Settings › Cover grid.
 - **New title pages.** A large cover on top, colors taken from it, and tabs for chapters, details and similar titles.
 - **Best versions.** Bigger covers, a row per language, and copies compared side by side in columns. You choose what counts as best: most chapters, newest or largest pages.
+- **Downloads are CBZ files.** One file per chapter or gallery, which other readers open too. Folders you already have stay as they are; Settings › Downloads › Save as changes it back.
 - **Search finds titles with typos.** The closest match comes first, also when you type only part of the name.
 - **Faster with big libraries.** Covers show as soon as Hon opens, History opens at once, and Hon uses less memory. The first start after this update takes longer.
 - **Shorter settings pages.** The most used settings come first, the rest are under More options. Gallery grid is now Cover grid, and Gallery page is Title page.

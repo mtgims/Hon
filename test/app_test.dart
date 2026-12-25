@@ -547,6 +547,31 @@ void main() {
       });
     }
 
+    test('a series saved as folders goes on as CBZ, the default, in the same folder, and keeps the old chapters as they are', () async {
+      final a = await fresh();
+      final src = SeriesSource(server.port);
+      a.sources['fake'] = src;
+      a.settings
+        ..set('dl.folder', '{title} [{id}]')
+        ..set('dl.format', 'folder');
+      final series = Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series');
+      a.downloads.add(series);
+      await settle(a);
+      final before = hits;
+      a.settings.set('dl.format', null);
+      src.chapters.add(const Chapter(id: 'c3', title: '', number: 3, pages: 1));
+      a.downloads
+        ..clearDone()
+        ..add(series);
+      await settle(a);
+      expect(hits - before, 1, reason: 'only the new chapter is fetched');
+      expect(Directory('${a.library.root()}/Series [s1]').listSync().map((e) => p.basename(e.path)).toSet(),
+          {'info.json', '001 Chapter 1', '002 The middle', '003 Chapter 3.cbz'});
+      final saved = a.library.items.single;
+      expect(saved.chapters.map((c) => c.gallery.key), ['fake:s1#c1', 'fake:s1#c2', 'fake:s1#c3']);
+      expect([for (final c in saved.chapters) (await a.library.pages(c)).length], [2, 3, 1]);
+    });
+
     test("downloading a series fetches only the chapters its filter shows", () async {
       final a = await fresh();
       final src = SeriesSource(server.port);
@@ -569,11 +594,11 @@ void main() {
       a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series'));
       await settle(a);
       final home = Directory('${a.library.root()}/Series [s1]');
-      expect(home.listSync().map((e) => p.basename(e.path)).toSet(), {'info.json', 'cover.png', '001 Chapter 1', '002 The middle'});
+      expect(home.listSync().map((e) => p.basename(e.path)).toSet(), {'info.json', 'cover.png', '001 Chapter 1.cbz', '002 The middle.cbz'});
       final series = a.library.items.single;
       expect((series.isSeries, series.chapters.length), (true, 2), reason: 'the cover is not a page, so the folder stays a series');
       expect((await a.library.cover(series) as FilePage).file.path, endsWith('cover.png'));
-      expect((await a.library.cover(series.chapters.first) as FilePage).file.path, isNot(endsWith('cover.png')));
+      expect(await a.library.cover(series.chapters.first), isA<ZipPage>(), reason: 'a chapter shows its own first page');
 
       for (final c in [...series.chapters]) {
         await a.library.delete(c);
@@ -586,6 +611,7 @@ void main() {
       a.sources['fake'] = CoveredSeriesSource(server.port);
       a.settings
         ..set('dl.folder', '{title} [{id}]')
+        ..set('dl.format', 'folder')
         ..set('dl.seriesCover', false);
       a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series'));
       await settle(a);
@@ -789,20 +815,24 @@ void main() {
       expect(hits, 1);
     });
 
-    test('a page that arrives after cancel all is not written', () async {
-      final a = await fresh();
-      a.sources['fake'] = FakeSource(server.port);
-      a.settings.set('dl.folder', '{title}');
-      a.downloads.add(Gallery(source: 'fake', id: 'g', title: 'Slow', pages: 1));
-      for (var i = 0; i < 100 && hits == 0; i++) {
-        await Future.delayed(const Duration(milliseconds: 2));
-      }
-      expect(hits, 1, reason: 'the page is on its way');
-      a.downloads.cancelUnfinished();
-      await Future.delayed(const Duration(milliseconds: 200));
-      final dir = Directory('${a.library.root()}/Slow');
-      expect(dir.listSync().where((f) => !f.path.endsWith('.incomplete')), isEmpty);
-    });
+    for (final fmt in ['folder', 'cbz']) {
+      test('a page that arrives after cancel all is not written ($fmt)', () async {
+        final a = await fresh();
+        a.sources['fake'] = FakeSource(server.port);
+        a.settings
+          ..set('dl.folder', '{title}')
+          ..set('dl.format', fmt);
+        a.downloads.add(Gallery(source: 'fake', id: 'g', title: 'Slow', pages: 1));
+        for (var i = 0; i < 100 && hits == 0; i++) {
+          await Future.delayed(const Duration(milliseconds: 2));
+        }
+        expect(hits, 1, reason: 'the page is on its way');
+        a.downloads.cancelUnfinished();
+        await Future.delayed(const Duration(milliseconds: 200));
+        expect(under(a.library.root()).where((f) => f.endsWith('.png')), isEmpty);
+        expect(under(a.downloads.workRoot!).where((f) => f.endsWith('.png')), isEmpty);
+      });
+    }
 
     test('a page the server keeps failing costs one request per try, then fails its chapter', () async {
       final a = await fresh();
@@ -834,23 +864,27 @@ void main() {
       expect(hits, 2);
     });
 
-    test('a page that arrives after its paused download was removed is not written', () async {
-      final a = await fresh();
-      a.sources['fake'] = FakeSource(server.port);
-      a.settings.set('dl.folder', '{title}');
-      a.downloads.add(Gallery(source: 'fake', id: 'g', title: 'Slow', pages: 1));
-      for (var i = 0; i < 100 && hits == 0; i++) {
-        await Future.delayed(const Duration(milliseconds: 2));
-      }
-      expect(hits, 1, reason: 'the page is on its way');
-      final t = a.downloads.tasks.single;
-      a.downloads
-        ..pause(t)
-        ..remove(t);
-      await Future.delayed(const Duration(milliseconds: 200));
-      final dir = Directory('${a.library.root()}/Slow');
-      expect(dir.listSync().where((f) => !f.path.endsWith('.incomplete')), isEmpty);
-    });
+    for (final fmt in ['folder', 'cbz']) {
+      test('a page that arrives after its paused download was removed is not written ($fmt)', () async {
+        final a = await fresh();
+        a.sources['fake'] = FakeSource(server.port);
+        a.settings
+          ..set('dl.folder', '{title}')
+          ..set('dl.format', fmt);
+        a.downloads.add(Gallery(source: 'fake', id: 'g', title: 'Slow', pages: 1));
+        for (var i = 0; i < 100 && hits == 0; i++) {
+          await Future.delayed(const Duration(milliseconds: 2));
+        }
+        expect(hits, 1, reason: 'the page is on its way');
+        final t = a.downloads.tasks.single;
+        a.downloads
+          ..pause(t)
+          ..remove(t);
+        await Future.delayed(const Duration(milliseconds: 200));
+        expect(under(a.library.root()).where((f) => f.endsWith('.png')), isEmpty);
+        expect(under(a.downloads.workRoot!).where((f) => f.endsWith('.png')), isEmpty);
+      });
+    }
 
     test('parallel galleries all reach the library', () async {
       final a = await fresh();
