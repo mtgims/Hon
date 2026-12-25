@@ -90,10 +90,11 @@ typedef ReadingMove = ({Gallery from, Gallery to, ChapterFilter filter});
 /// What a [ReadingMove] did to [series]: how many readings came along, how many had no chapter to
 /// go to, and for [History.takeBack] what was there ([before]) and the chapters of [from] taken off
 /// History's list, which shows the new copy's instead.
-typedef CopiedReadings = ({String from, String series, int moved, int unmatched, List<_Before> before, List<String> hid});
+typedef CopiedReadings = ({String from, String series, int moved, int unmatched, List<ReadingBefore> before, List<String> hid});
 
-/// A row written with the time [at], and the one it replaced, if any.
-typedef _Before = ({String series, String chapter, int at, List<Object?>? row});
+/// A row written ([wrote]: its time, page, and whether it's marked and read), and the one it
+/// replaced, if any.
+typedef ReadingBefore = ({String series, String chapter, List<Object?> wrote, List<Object?>? row});
 
 const _upsertRow = '''
 INSERT INTO history (series, chapter, page, at, pages, title, number, posted, gallery, marked, hidden, read, spot)
@@ -523,6 +524,7 @@ class History extends ChangeNotifier with Store {
       ops
         ..add(('DELETE FROM history', const []))
         ..add(('DELETE FROM series', const []))
+        ..add((forgetImported, const []))
         ..add((staleAll, const []));
       _detailsWritten.clear();
       _cleared = false;
@@ -703,6 +705,11 @@ class History extends ChangeNotifier with Store {
     return db.read(_wouldCopy, m);
   }
 
+  /// [f] writes readings of [series] (through [ReadingWriter]) where the database is, in one
+  /// transaction with whatever else it writes there. [f] is a top-level function.
+  Future<R> changeThere<A, R>(R Function(Database db, A arg) f, A arg, Set<String> series) =>
+      _changeThere(_withHeads<A, R>, (f, arg), series);
+
   /// [f] writes readings of [series] where the database is; what's kept of them here follows.
   Future<R> _changeThere<A, R>((R, Map<String, _Head>) Function(Database db, (A, List<String>) arg) f, A arg, Set<String> series) async {
     await settled();
@@ -870,8 +877,8 @@ List<HistoryEntry?> _matched(Database db, ReadingMove m) {
         switch (byNumber[e.number ?? numbers[e.chapter]]) {
           null => null,
           // At its end there, so at its end here, which may have another page count or not say it.
-          final c when !e.marked && !e.read && History.isFinished(e, e.pages) => switch (c.pages > 0 ? c.pages : e.pages) {
-              final n => HistoryEntry(to.chapterOf(c)..pages = n, n - 1, e.at, hidden: e.hidden),
+          final c when !e.marked && History._atEnd(e, e.pages) => switch (c.pages > 0 ? c.pages : e.pages) {
+              final n => HistoryEntry(to.chapterOf(c)..pages = n, n - 1, e.at, hidden: e.hidden, read: e.read),
             },
           final c => HistoryEntry(to.chapterOf(c), e.page, e.at, marked: e.marked, hidden: e.hidden, read: e.read),
         },
@@ -916,61 +923,111 @@ Map<String, _Head> _headsIn(Database db, List<String> series) => {
             ..solo = value[''],
     };
 
-/// A reading made later in [ReadingMove.to] stays.
-(List<CopiedReadings>, Map<String, _Head>) _copyReadings(Database db, (List<ReadingMove>, List<String>) a) {
-  final (moves, series) = a;
-  final had = db.prepare('SELECT series, chapter, page, at, pages, title, number, posted, gallery, marked, hidden, read, spot FROM history WHERE series = ? AND chapter = ?');
-  final put = db.prepare(_upsertRow), details = db.prepare(_upsertSeries), stale = db.prepare(staleSeries);
+(R, Map<String, _Head>) _withHeads<A, R>(Database db, ((R Function(Database, A), A), List<String>) a) {
+  final ((f, arg), series) = a;
+  final r = f(db, arg);
+  return (r, _headsIn(db, series));
+}
+
+/// Readings from elsewhere (another copy of the title, another app) joined with those hon.db has,
+/// without losing any: for use where the database is.
+class ReadingWriter {
+  final Database db;
+  ReadingWriter(this.db);
+
+  late final _had = db.prepare('SELECT series, chapter, page, at, pages, title, number, posted, gallery, marked, hidden, read, spot FROM history WHERE series = ? AND chapter = ?');
+  late final _put = db.prepare(_upsertRow);
+  late final _gone = db.prepare(_deleteRow);
+  late final _stale = db.prepare(staleSeries);
+
+  bool has(String series, String chapter) => _had.select([series, chapter]).isNotEmpty;
+
+  /// [e] goes in, or joins the reading its chapter has: the one made later says where it was left,
+  /// and it's read if either is. What [takeBack] needs, or null when nothing changed.
+  ReadingBefore? join(HistoryEntry e) {
+    final g = e.gallery, series = g.seriesKey;
+    final row = _had.select([series, g.chapter]).firstOrNull;
+    var args = History._row(e).$2;
+    if (row != null) {
+      final old = _progressFrom(row, series);
+      final oldRead = History.isFinished(old, old.pages), newRead = History.isFinished(Progress.of(e), g.pages);
+      if (!e.at.isAfter(old.at)) {
+        if (oldRead || !newRead) return null;
+        args = [...row.values];
+      }
+      if (oldRead || newRead) args[_readAt] = 1;
+    }
+    _put.execute(args);
+    _stale.execute([series]);
+    return (series: series, chapter: g.chapter, wrote: [args[3], args[2], args[9], args[_readAt]], row: row == null ? null : [...row.values]);
+  }
+
+  // Where [History._row] has it.
+  static const _readAt = 11;
+
+  /// The details History shows [g]'s chapters with. [keep]: those it has already stay.
+  void describe(Gallery g, {bool keep = false}) => db.execute(keep ? _keepSeries : _upsertSeries, [g.seriesKey, History._details(g)]);
+
+  /// Whether the chapter is as [join] left it: not read, marked or marked unread since.
+  bool untouched(ReadingBefore b) => switch (_had.select([b.series, b.chapter]).firstOrNull) {
+        null => false,
+        final now => listEquals([now['at'], now['page'], now['marked'], now['read']], b.wrote),
+      };
+
+  /// Undoes a [join], unless the chapter was touched since.
+  void takeBack(ReadingBefore b) {
+    if (!untouched(b)) return;
+    b.row == null ? _gone.execute([b.series, b.chapter]) : _put.execute(b.row!);
+    _stale.execute([b.series]);
+  }
+
+  void close() {
+    for (final st in [_had, _put, _gone, _stale]) {
+      st.close();
+    }
+  }
+}
+
+(List<CopiedReadings>, Map<String, _Head>) _copyReadings(Database db, (List<ReadingMove>, List<String>) a) => (copyReadingsIn(db, a.$1), _headsIn(db, a.$2));
+
+/// [History.copyReadings], for a [History.changeThere].
+List<CopiedReadings> copyReadingsIn(Database db, List<ReadingMove> moves) {
+  final w = ReadingWriter(db);
   final listed = db.prepare('SELECT chapter FROM history WHERE series = ? AND marked = 0 AND hidden = 0');
   final hide = db.prepare('UPDATE history SET hidden = 1 WHERE series = ? AND marked = 0 AND hidden = 0');
   try {
     final out = <CopiedReadings>[];
     for (final m in moves) {
-      final before = <_Before>[], key = m.to.seriesKey, l = _matched(db, m);
-      var described = false;
+      final before = <ReadingBefore>[], key = m.to.seriesKey, l = _matched(db, m);
       for (final e in l.nonNulls) {
-        final g = e.gallery, at = e.at.microsecondsSinceEpoch;
-        final old = had.select([key, g.chapter]).firstOrNull;
-        if (old != null && (old['at'] as int) > at) continue;
-        if (g.chapter.isNotEmpty && !described) {
-          details.execute([key, History._details(g)]);
-          described = true;
-        }
-        put.execute(History._row(e).$2);
-        before.add((series: key, chapter: g.chapter, at: at, row: old == null ? null : [...old.values]));
+        if (w.join(e) case final b?) before.add(b);
       }
       if (before.isNotEmpty) {
+        w.describe(m.to);
         for (final e in _passed(db, m)) {
-          if (had.select([key, e.gallery.chapter]).isNotEmpty) continue;
-          put.execute(History._row(e).$2);
-          before.add((series: key, chapter: e.gallery.chapter, at: e.at.microsecondsSinceEpoch, row: null));
+          if (!w.has(key, e.gallery.chapter)) before.add(w.join(e)!);
         }
-        stale.execute([key]);
       }
       final moved = l.nonNulls.length, old = m.from.seriesKey;
       final hid = moved == 0 ? const <String>[] : [for (final r in listed.select([old])) r['chapter'] as String];
       if (hid.isNotEmpty) hide.execute([old]);
       out.add((from: old, series: key, moved: moved, unmatched: l.length - moved, before: before, hid: hid));
     }
-    return (out, _headsIn(db, series));
+    return out;
   } finally {
-    for (final st in [had, put, details, stale, listed, hide]) {
-      st.close();
-    }
+    w.close();
+    listed.close();
+    hide.close();
   }
 }
 
 (void, Map<String, _Head>) _takeBack(Database db, (List<CopiedReadings>, List<String>) a) {
   final (copied, series) = a;
-  final same = db.prepare('SELECT 1 FROM history WHERE series = ? AND chapter = ? AND at = ?');
-  final put = db.prepare(_upsertRow), gone = db.prepare(_deleteRow), stale = db.prepare(staleSeries);
+  final w = ReadingWriter(db), stale = db.prepare(staleSeries);
   final show = db.prepare('UPDATE history SET hidden = 0 WHERE series = ? AND chapter = ?');
   try {
     for (final c in copied) {
-      for (final b in c.before.reversed) {
-        if (same.select([b.series, b.chapter, b.at]).isEmpty) continue;
-        b.row == null ? gone.execute([b.series, b.chapter]) : put.execute(b.row!);
-      }
+      c.before.reversed.forEach(w.takeBack);
       for (final chapter in c.hid) {
         show.execute([c.from, chapter]);
       }
@@ -980,8 +1037,8 @@ Map<String, _Head> _headsIn(Database db, List<String> series) => {
     }
     return (null, _headsIn(db, series));
   } finally {
-    for (final st in [same, put, gone, stale, show]) {
-      st.close();
-    }
+    w.close();
+    stale.close();
+    show.close();
   }
 }

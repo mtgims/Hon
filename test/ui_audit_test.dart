@@ -46,14 +46,16 @@ import 'package:hon/core/catalogue.dart';
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/core/work.dart';
-import 'package:hon/platform/pick_files.dart' show testPick;
+import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
 import 'package:hon/ui/import_screen.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/library_folder.dart';
 import 'package:hon/ui/library_top.dart' show LibraryTop;
 import 'package:hon/core/library_move.dart';
+import 'package:hon/ui/mihon_screen.dart';
 import 'package:hon/ui/move_screen.dart';
 import 'support/fake_storage.dart';
+import 'support/mihon_file.dart';
 
 final shots = Platform.environment['AUDIT_SHOTS'];
 final _flutter = File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path;
@@ -289,7 +291,7 @@ class Audit {
   /// touch, as one group, or keep [Gaps.min] apart; less reads as a mistake.
   void _gaps() {
     final screen = Offset.zero & t.view.physicalSize / t.view.devicePixelRatio;
-    final boxes = <(Rect, String)>[];
+    final boxes = <(Rect, String, RenderObject)>[];
     // Boxes are as drawn, sizes and gaps as laid out: App size scales the one from the other.
     final k = app.settings.d('theme.uiScale');
     // Material's segments are laid out as high as a touch reaches, and painted without that margin.
@@ -299,7 +301,7 @@ class Audit {
         final all = _drawn(r);
         final box = Rect.fromLTRB(all.left, all.top + margin * k / 2, all.right, all.bottom - margin * k / 2);
         if (box.height >= 32 * k && box.height <= 72 * k && screen.intersect(box) == box && box.width < screen.width - 1 && _shown(r, box)) {
-          boxes.add((box, _label(r)));
+          boxes.add((box, _label(r), r));
         }
       }
       r.visitChildren((c) => visit(c, margin));
@@ -312,7 +314,7 @@ class Audit {
       final r = e.renderObject;
       if (r is! RenderBox || !r.attached || !r.hasSize) continue;
       final box = _drawn(r);
-      if (box.height >= 32 * k && box.height <= 72 * k && screen.intersect(box) == box && _shown(r, box)) boxes.add((box, '"field"'));
+      if (box.height >= 32 * k && box.height <= 72 * k && screen.intersect(box) == box && _shown(r, box)) boxes.add((box, '"field"', r));
     }
     // Rows of one settings group are Expressive's tiles, Gaps.tile apart: one list, not controls.
     final tiles = [
@@ -320,9 +322,13 @@ class Audit {
         if (e.renderObject case final RenderBox r when r.attached && r.hasSize) _drawn(r),
     ];
     bool tile(Rect b) => tiles.any((r) => (r.left - b.left).abs() < .5 && (r.right - b.right).abs() < .5 && r.top <= b.top + .5 && b.bottom <= r.bottom + .5);
-    for (final (a, an) in boxes) {
-      for (final (b, bn) in boxes) {
-        if (identical(a, b) || a.overlaps(b)) continue;
+    // What scrolls passes behind a floating button at any distance.
+    final floating = {for (final e in find.byType(FloatingActionButton).evaluate()) e.renderObject};
+    bool floats(RenderObject? r) => r != null && (floating.contains(r) || floats(r.parent));
+    bool passes(RenderObject a, RenderObject b) => floats(a) && !floats(b) && RenderAbstractViewport.maybeOf(b) != null;
+    for (final (a, an, ar) in boxes) {
+      for (final (b, bn, br) in boxes) {
+        if (identical(a, b) || a.overlaps(b) || passes(ar, br) || passes(br, ar)) continue;
         if (tile(a) && tile(b) && ((b.top - a.bottom - Gaps.tile * k).abs() < .5 || (a.top - b.bottom - Gaps.tile * k).abs() < .5)) continue;
         final across = a.left < b.right && b.left < a.right, along = a.top < b.bottom && b.top < a.bottom;
         final gap = across && b.top >= a.bottom ? (b.top - a.bottom) / k : along && b.left >= a.right ? (b.left - a.right) / k : null;
@@ -562,6 +568,45 @@ Future<Audit> boot(WidgetTester t, Config c) async {
   return Audit(t, c);
 }
 
+Future<void> importMihon(Audit a) async {
+  final t = a.t, settings = nav.keys['settings']!;
+  openSettings('Backup and reset');
+  await settle(t, 6);
+  testPickFile = () async => mihonFile([
+        for (final (i, x) in ['Tower of Dawn', 'The Long Road Home', 'Quiet Harbor'].indexed)
+          mihonTitle(x, source: 7 + i, categories: [0], chapters: [mihonCh(1, read: true, at: 1762000000000), mihonCh(2)]),
+        mihonTitle('Only read there', favorite: false),
+      ], categories: ['Reading now'], sources: {7: 'Site', 8: 'Another site with a long name', 9: 'Harbor'});
+  // hon.db and the file are read outside the fake clock.
+  Future<void> wait() async {
+    for (var i = 0; i < 20; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  unawaited(openMihonImport(settings.currentContext!));
+  await settle(t, 6);
+  await a.check('Settings › import from Mihon');
+  await t.tap(find.text(tr('Choose a backup…')));
+  await wait();
+  await a.check('Settings › import from Mihon › what it holds');
+  await t.tap(find.text(plural(3, 'Import 1 title', 'Import {n} titles')));
+  await wait();
+  await a.check('Settings › import from Mihon › imported');
+  await t.tap(find.text(tr('Undo the last import…')));
+  await settle(t, 6);
+  await a.check('Settings › import from Mihon › undo');
+  await t.tap(find.text(tr('Undo')).last);
+  await wait();
+  expect(app.shelf.entries.keys.where((k) => k.startsWith('mihon/')), isEmpty);
+  testPickFile = null;
+  settings.currentState!.pop();
+  await settle(t);
+  nav.go('library');
+  await settle(t);
+}
+
 /// The library's titles from [Site] moved to another source: picking it, what was found there with
 /// each kind of doubt, choosing by hand, and the library's banner.
 Future<void> moveLibrary(Audit a) async {
@@ -755,6 +800,10 @@ Future<void> tour(Audit a) async {
     }
   }
   nav.go('settings');
+  await t.runAsync(() async {
+    await app.earlierSettings.import(app.settings.snapshot());
+    await app.shelf.import(await app.shelf.exportJson());
+  });
   for (final cat in settingsPages.where((p) => p.ui != (a.touch ? 'desktop' : 'touch')).map((p) => p.name)) {
     nav.settingsCategory.value = cat;
     await settle(t);
@@ -804,6 +853,10 @@ Future<void> tour(Audit a) async {
   }
   app.settings.set('ui.language', before);
   await settle(t);
+  // Read, started and unread chapters.
+  app.history
+    ..markRead([for (final c in Site.series.chapters.take(9)) Site.series.chapterOf(c)])
+    ..record(Site.series.chapterOf(Site.series.chapters[9]), 4);
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
   await settle(t, 6);
   await a.check('Series page');
@@ -884,6 +937,8 @@ Future<void> tour(Audit a) async {
   nav.keys['library']!.currentState!.pop();
   await settle(t);
   own.deleteSync(recursive: true);
+
+  await importMihon(a);
 
   await moveLibrary(a);
 

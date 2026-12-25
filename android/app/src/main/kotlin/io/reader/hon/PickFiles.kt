@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * The user's own comics (lib/platform/pick_files.dart). Android's document picker gives documents,
  * not paths: what's on the device is read where it is once Hon may use all files, and of the rest
- * what Hon can use is copied into its cache, a piece at a time.
+ * what Hon can use is copied into its cache, a piece at a time. Also any one file ("one"), of at
+ * most "max" bytes. A file is read to its end: the size a provider gives can be wrong.
  */
 class PickFiles(private val activity: Activity, private val storage: SharedStorage) {
     private var channel: MethodChannel? = null
@@ -38,7 +39,7 @@ class PickFiles(private val activity: Activity, private val storage: SharedStora
             if (folder) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             // Any type: many .cbz files have none Android knows, and a narrower picker hides them.
             else Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, asked.argument<Boolean>("one") != true)
         try {
             activity.startActivityForResult(pick, REQUEST)
         } catch (e: Exception) {
@@ -65,7 +66,7 @@ class PickFiles(private val activity: Activity, private val storage: SharedStora
         Thread {
             val answer = runCatching { Copy(asked, stopped).run(uris) }
             activity.runOnUiThread {
-                if (waiting === mine) finish { r -> answer.fold({ r.success(it) }, { r.error("failed", it.message, null) }) }
+                if (waiting === mine) finish { r -> answer.fold({ r.success(it) }, { r.error(if (it is TooLarge) "tooLarge" else "failed", it.message, null) }) }
             }
         }.start()
         return true
@@ -78,12 +79,16 @@ class PickFiles(private val activity: Activity, private val storage: SharedStora
         answer(r)
     }
 
+    private class TooLarge : IOException()
+
     private inner class Copy(asked: MethodCall, private val stopped: AtomicBoolean) {
         private val folder = asked.argument<Boolean>("folder") == true
         private val to = File(asked.argument<String>("to")!!)
-        private val take = asked.argument<List<String>>("take")!!.toSet()
-        private val names = asked.argument<List<String>>("names")!!.toSet()
-        private val report = asked.argument<List<String>>("report")!!.toSet()
+        private val one = asked.argument<Boolean>("one") == true
+        private val max = asked.argument<Number>("max")?.toLong() ?: Long.MAX_VALUE
+        private val take = asked.argument<List<String>>("take").orEmpty().toSet()
+        private val names = asked.argument<List<String>>("names").orEmpty().toSet()
+        private val report = asked.argument<List<String>>("report").orEmpty().toSet()
         private val paths = mutableListOf<String>()
         private val skipped = mutableListOf<String>()
         private var bytes = 0L
@@ -116,7 +121,7 @@ class PickFiles(private val activity: Activity, private val storage: SharedStora
 
         private fun ext(name: String) = name.substringAfterLast('.', "").lowercase()
 
-        private fun wanted(name: String) = ext(name) in take || name.lowercase() in names
+        private fun wanted(name: String) = one || ext(name) in take || name.lowercase() in names
 
         private fun tree(root: Uri, id: String, home: File, depth: Int) {
             if (depth > 8) return
@@ -176,6 +181,7 @@ class PickFiles(private val activity: Activity, private val storage: SharedStora
                         if (n < 0) break
                         out.write(piece, 0, n)
                         bytes += n
+                        if (bytes > max) throw TooLarge()
                         if (bytes - told >= 1 shl 20) {
                             told = bytes
                             val now = bytes

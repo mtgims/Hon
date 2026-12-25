@@ -54,6 +54,8 @@ and the files it exports and imports (settings, rules, backups).
 ### Added
 - **New Library.** It opens on large covers of the books you're reading. Swipe through them and tap Continue to open the page you left. As you scroll down, the cover shrinks into a slim bar.
 - **Reading progress on covers.** A ribbon shows how far you've read, and the line under the title how many chapters are left.
+- **Import your library from Mihon.** Settings › Backup and reset › Import from Mihon reads a backup made there: titles, categories and read chapters. Hon then finds each title on your sources, and Undo takes it all back.
+- **Earlier versions.** Importing a library or settings, or resetting everything, keeps what you had. Go back to it in Settings › Backup and reset.
 - **Migrate library.** Library › More › Migrate library finds a better copy of each title, or another source when the old one is gone. You compare both copies before anything moves, and Undo puts everything back.
 - **Catalogue in Browse.** Find manga, manhwa and manhua by what's trending, top rated, recently updated or new. Tap a title and Hon finds its best copy on your sources.
 - **Catalogue tabs.** Filter by genre, tag, author or year and keep the result as a tab. The data comes from [MangaBaka](https://mangabaka.org) and [MangaUpdates](https://www.mangaupdates.com).
@@ -110,6 +112,10 @@ and the files it exports and imports (settings, rules, backups).
 - Screen readers keep their place in Library and Downloads.
 - When a server asks Hon to wait a long time, the page says how long, and its downloads go on by themselves after that while other sites' carry on.
 - A page, cover or download no longer hangs forever when a site sends Hon to another address and never finishes doing so.
+- A title whose source isn't installed offers to find it on another one, instead of a Read button that does nothing.
+- After moving a title to another source, Continue no longer opens a chapter you had finished.
+- On Android, files another app has just saved can be imported; some were read as empty.
+- Choosing the wrong file in Import settings no longer resets your settings.
 
 ### Security
 - On Android, the page an extension uses while you're signed in to its site keeps its cookies to itself, so no other extension can read them.
@@ -145,6 +151,8 @@ and the files it exports and imports (settings, rules, backups).
 - The library's chapter lists live in hon.db (`chapters`); each title's unread count, chapter count and languages are worked out on the database's isolate and kept (`summary`), marked stale in the same transaction as a reading or chapter list that changes them. `RawJson` is gone.
 - A Retry-After is kept as sent, a day at most. `SiteLimits.patience` (5 min) is the longest one a request waits out: past it the request fails with `SiteWait` without being sent (`AskedToWait` from `Net`, code `limit` for an extension's `host.fetch`), and `Source.asksToWaitUntil` says until when.
 - `Source.heldBack` tells how long a source's own rate limits held Hon's requests back, and `Stop.within(held:)` leaves that out of a limit, up to as long again: Hon's queue isn't the site's slowness. Checkup reports mark a checkup that isn't over as `unfinished`.
+- `MihonBackup` (`lib/core/mihon_backup.dart`) reads a `.tachibk`, and `App.importMihon` adds it in one transaction with a record in `hon.db`'s `meta` that its undo reads, also after a restart or once titles moved on. The schema stays at 4.
+- `pickFile` (`lib/platform/pick_files.dart`) is the one way to pick a single file: on Android it reads to the end, since the size other apps state can be 0.
 
 ## [1.4.1] - 2026-12-17
 

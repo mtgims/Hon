@@ -8,10 +8,13 @@ import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
 import 'package:hon/platform/pick_files.dart';
 import 'package:hon/ui/navigation.dart';
+import 'package:hon/ui/kit/kit.dart' show FieldRow;
+import 'package:hon/ui/settings_screen.dart' show openSettings;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/local_files.dart';
+import 'support/mihon_file.dart';
 
 void main() {
   late Directory dir;
@@ -65,6 +68,38 @@ void main() {
       expect(find.text('Import files…'), findsNothing);
       expect([for (final e in app.shelf.entries.values) e.gallery.title], ['Akira']);
       await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final layout in ['touch', 'desktop']) {
+    testWidgets('a Mihon backup comes in from an empty library, after showing what it holds, and Undo takes it back ($layout)', (t) async {
+      await start(t, layout: layout);
+      addTearDown(() => testPickFile = null);
+      testPickFile = () async => Uint8List.fromList([1, 2, 3, 4]);
+      await t.tap(find.text('Import from Mihon…'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Choose a backup…'));
+      await until(t, find.text("It isn't a Mihon backup"));
+
+      testPickFile = () async => mihonFile([
+            mihonTitle('Solo', categories: [0], chapters: [mihonCh(1, read: true, at: 1762000000000), mihonCh(2)]),
+            mihonTitle('Tower'),
+          ], categories: ['Reading']);
+      await t.tap(find.text('Choose a backup…'));
+      await until(t, find.text('Seven Scans'));
+      expect(find.text("It isn't a Mihon backup"), findsNothing);
+      expect(app.shelf.entries, isEmpty);
+      await t.tap(find.text('Import 2 titles'));
+      await until(t, find.text('Imported 2 titles'));
+      expect([for (final e in app.shelf.entries.values) e.gallery.title], ['Solo', 'Tower']);
+
+      await t.tap(find.text('Undo the last import…'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Undo'));
+      await until(t, find.text('2 titles left the library'));
+      expect(app.shelf.entries, isEmpty);
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 10));
     });
   }
 
@@ -159,5 +194,47 @@ void main() {
     expect(Directory(args['to'] as String).existsSync(), isFalse, reason: 'nothing came of the copies');
     await t.pumpWidget(const SizedBox());
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('Reset everything can be gone back from in Backup and reset', (t) async {
+    await start(t, layout: 'desktop');
+    app.settings.set('theme.mode', 'light');
+    await t.runAsync(() async => app.shelf.import(await app.shelf.exportJson()));
+    openSettings('Backup and reset');
+    await t.pumpAndSettle();
+    expect(find.text('Earlier versions'), findsNothing);
+    await t.tap(find.text('Reset…'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Reset').last);
+    await until(t, find.text('Settings and filters'));
+    expect(app.settings.isDefault('theme.mode'), isTrue);
+    await t.tap(find.text('Settings and filters'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Go back'));
+    await t.pumpAndSettle();
+    // The settings gone back from are written first, outside the fake clock.
+    await t.runAsync(() => app.earlierSettings.file.flush());
+    await t.pumpAndSettle();
+    expect(app.settings.s('theme.mode'), 'light');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('Import from Mihon is in Backup and reset, and Settings search finds it by name', (t) async {
+    await start(t, layout: 'touch');
+    openSettings('');
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).hitTestable().first, 'mihon');
+    await t.pumpAndSettle();
+    await t.tap(find.text('Backup and reset').hitTestable().first);
+    await t.pumpAndSettle();
+    final row = find.widgetWithText(FieldRow, 'Import from Mihon');
+    await t.ensureVisible(row);
+    await t.pumpAndSettle();
+    await t.tap(find.descendant(of: row, matching: find.text('Import…')));
+    await t.pumpAndSettle();
+    expect(find.text('Choose a backup…'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 10));
   });
 }

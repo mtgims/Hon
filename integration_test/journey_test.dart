@@ -12,8 +12,9 @@ import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
 import 'package:hon/platform/shared_storage.dart';
-import 'package:hon/platform/pick_files.dart' show testPick;
+import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
+import 'package:hon/ui/kit/kit.dart' show FieldRow;
 import 'package:hon/ui/reader_screen.dart' show ReaderScreen;
 import 'package:hon/ui/shell.dart' show Sidebar;
 import 'package:integration_test/integration_test.dart';
@@ -21,6 +22,7 @@ import 'package:path/path.dart' as p;
 
 import '../test/support/fake_site.dart';
 import '../test/support/local_files.dart';
+import '../test/support/mihon_file.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -71,6 +73,35 @@ void main() {
     await t.enterText(await seen(t, field), text);
     await t.testTextInput.receiveAction(TextInputAction.search);
   }
+
+  testWidgets('a Mihon backup comes in with its progress, is still there after a restart, and Undo takes it back then', (t) async {
+    testPickFile = () async => mihonFile([
+          mihonTitle('Solo', categories: [0], chapters: [mihonCh(1, read: true, at: 1762000000000), mihonCh(2)]),
+          mihonTitle('Tower', chapters: [mihonCh(1)]),
+        ], categories: ['Reading']);
+    addTearDown(() => testPickFile = null);
+    var a = await launch(t);
+    await firstStart(t);
+    await section(t, tr('Library'));
+    await tapOn(t, find.text(tr('Import from Mihon…')));
+    await tapOn(t, find.text(tr('Choose a backup…')));
+    await tapOn(t, find.text(plural(2, 'Import 1 title', 'Import {n} titles')));
+    await seen(t, find.text(plural(2, 'Imported 1 title', 'Imported {n} titles')));
+    await quit(t, a);
+
+    a = await launch(t);
+    expect([for (final e in a.shelf.entries.values) e.gallery.title], ['Solo', 'Tower']);
+    expect((await a.history.everything()).values.single.read, isTrue);
+    await section(t, tr('Settings'));
+    await tapOn(t, find.text(tr('Backup and reset')));
+    await tapOn(t, find.descendant(of: find.widgetWithText(FieldRow, tr('Import from Mihon')), matching: find.text(tr('Import…'))));
+    await tapOn(t, find.text(tr('Undo the last import…')));
+    await tapOn(t, find.text(tr('Undo')));
+    await seen(t, find.text(plural(2, '1 title left the library', '{n} titles left the library')));
+    expect(a.shelf.entries, isEmpty);
+    expect(await a.history.everything(), isEmpty);
+    await quit(t, a);
+  });
 
   testWidgets('a first start through to reading a downloaded chapter, and all of it there after a restart', (t) async {
     var a = await launch(t);

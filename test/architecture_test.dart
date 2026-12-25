@@ -202,6 +202,16 @@ void main() {
     expect(found, isEmpty, reason: 'History.of/loadSeries for a series\' readings, Summaries for unread counts');
   });
 
+  test("files are picked through pickFile and pickWorks, which read a file to its end", () {
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        if (!f.path.endsWith('pick_files.dart'))
+          for (final (i, line) in f.readAsLinesSync().indexed)
+            if (RegExp(r'\bopenFiles?\(').hasMatch(line)) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'lib/platform/pick_files.dart');
+  });
+
   test("pictures' pixels are read from decoded pictures, not from ones drawn for it", () {
     final drawn = RegExp(r'\.toImage(Sync)?\(');
     final found = [

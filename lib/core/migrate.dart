@@ -23,11 +23,13 @@ ChapterFilter filterAlong(Settings settings, Gallery from, Gallery to, String la
 
 /// Library titles moved to other sources, and how to take it back.
 class Migration {
-  Migration._(this.readings, this.undo);
+  Migration._(this.readings, this.arrived, this.undo);
 
   /// Per title, in order: the chapters whose progress came along, and read ones the new source
   /// has no number for.
   final List<CopiedReadings> readings;
+  /// Old series key → new one, of titles whose copy wasn't in the library already.
+  final Map<String, String> arrived;
   final Future<void> Function() undo;
 }
 
@@ -50,7 +52,7 @@ Future<Migration> migrate(List<Move> titles, {required History history, required
     ..setChapterFilters(filters)
     ..setSeriesModes(modes);
 
-  return Migration._(readings, () async {
+  return Migration._(readings, {for (final r in replaced) if (r.there == null) r.from: r.to}, () async {
     shelf.undoReplace(replaced);
     s
       ..setChapterFilters({for (final k in filters.keys) k: null})

@@ -7,6 +7,7 @@ import 'package:extension_engine/extension_engine.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/models.dart' show Gallery;
 import '../core/secrets.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
@@ -558,6 +559,23 @@ class Extensions extends ChangeNotifier implements SiteGate {
   /// The names of extensions uninstalled, by id: titles in the library may still be theirs.
   final _gone = <String, String>{};
 
+  /// Keeps [names] (by source id) for titles brought in from another app.
+  void nameMissing(Map<String, String> names) {
+    _gone.addAll(names);
+    _save();
+    notifyListeners();
+  }
+
+  /// The title at [path] on [id]'s site, by its extension's link rules; null when they don't know it.
+  Gallery? pageAt(String id, String path) {
+    final src = sources[id], m = installed[id]?.manifest;
+    if (src == null || m == null) return null;
+    for (final link in path.startsWith('http') ? [path] : [for (final k in const ['hosts', 'fetchHosts']) for (final h in m[k] as List? ?? const []) 'https://$h/${path.replaceFirst('/', '')}']) {
+      if (src.parseLink(link) case final g?) return g;
+    }
+    return null;
+  }
+
   /// What a manifest says of [id]'s looks (name, icon), as far as it's known when it isn't installed.
   Map<String, Object?> looksOf(String id) {
     if (installed[id] case final i?) return i.manifest;
@@ -1009,6 +1027,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
     themeUpdates = newThemes.values.toList();
     return best.values.toList();
   }
+
+  /// What the added repos offer, as the last check read them.
+  List<({RepoEntry entry, Repo repo})> get listed => [for (final r in _fetched.values) for (final e in r.extensions) (entry: e, repo: r)];
 
   /// Repos as the last check read them, by link.
   final _fetched = <String, Repo>{};

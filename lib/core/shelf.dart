@@ -12,6 +12,7 @@ import 'change.dart';
 import 'db.dart';
 import 'hon_db.dart';
 import 'library.dart';
+import 'mihon_backup.dart' show mihonPrefix;
 import 'models.dart';
 import 'telemetry.dart';
 import 'work.dart';
@@ -183,6 +184,19 @@ class Shelf extends ChangeNotifier with Store {
   /// Downloaded series removed from the library with their files kept, so checks don't re-add them.
   Set<String> leftOut = {};
 
+  /// Titles brought in from another app that Migrate library moved since: from its key to the next,
+  /// so bringing them in again finds them.
+  final _movedTo = <String, String>{};
+
+  /// Where the imported title [key] is now: [key] itself unless it was moved to another source.
+  String whereNow(String key) {
+    final been = <String>{};
+    while (been.add(key)) {
+      key = _movedTo[key] ?? key;
+    }
+    return key;
+  }
+
   /// For auto-download.
   void Function(ShelfEntry e, List<Chapter> fresh)? onNewChapters;
 
@@ -291,6 +305,9 @@ class Shelf extends ChangeNotifier with Store {
       lastCheck = DateTime.tryParse('${j['lastCheck']}');
       lastSeen = DateTime.tryParse('${j['lastSeen']}');
       leftOut = {for (final k in j['leftOut'] is List ? j['leftOut'] as List : const []) if (k is String) k};
+      _movedTo
+        ..clear()
+        ..addAll({for (final MapEntry(:key, :value) in (j['movedTo'] is Map ? j['movedTo'] as Map : const {}).entries) '$key': '$value'});
     }
     if (ups != null) updates = ups;
     if (list == null) return;
@@ -399,6 +416,7 @@ class Shelf extends ChangeNotifier with Store {
         if (lastCheck != null) 'lastCheck': lastCheck!.toIso8601String(),
         if (lastSeen != null) 'lastSeen': lastSeen!.toIso8601String(),
         if (leftOut.isNotEmpty) 'leftOut': leftOut.toList(),
+        if (_movedTo.isNotEmpty) 'movedTo': {..._movedTo},
       };
 
   /// After a change to the library's own settings or to [keys]' titles.
@@ -493,6 +511,8 @@ class Shelf extends ChangeNotifier with Store {
       _put(key, to, old.added, {...?there?.categories, ...old.categories}.toList());
       if (filesKept) leftOut.add(from);
       leftOut.remove(key);
+      _movedTo.remove(key);
+      if (from.startsWith(mihonPrefix) || _movedTo.containsValue(from)) _movedTo[from] = key;
     }
     if (done.isNotEmpty) _save([for (final r in done) ...[r.from, r.to]]);
     return done;
@@ -508,6 +528,7 @@ class Shelf extends ChangeNotifier with Store {
       entries[r.from] = r.old;
       if (!r.wasLeftOut) leftOut.remove(r.from);
       if (r.toLeftOut) leftOut.add(r.to);
+      _movedTo.remove(r.from);
     }
     if (titles.isNotEmpty) _save([for (final r in titles) ...[r.from, r.to]]);
   }
@@ -518,6 +539,33 @@ class Shelf extends ChangeNotifier with Store {
       entries[k]?.categories = [...known];
     }
     _save(keys);
+  }
+
+  /// Titles written to hon.db from elsewhere ([added]), and those whose chapters were ([longer]).
+  void adopt(Iterable<ShelfEntry> added, {Iterable<String> longer = const []}) {
+    for (final e in added) {
+      entries[e.key] = e;
+      if (_movedTo.remove(e.key) != null) _headDirty = true;
+      _chaptersChanged(e.key);
+    }
+    longer.forEach(_chaptersChanged);
+    if (_headDirty) db.schedule();
+    notifyListeners();
+  }
+
+  /// Titles taken out of hon.db there.
+  void forget(Iterable<String> keys) {
+    final gone = keys.toSet(), known = _movedTo.length;
+    _movedTo.removeWhere((_, to) => gone.contains(to));
+    if (_movedTo.length != known) _headDirty = true;
+    for (final k in keys) {
+      entries.remove(k);
+      _dirty.remove(k);
+      _chapters.remove(k);
+      _chaptersChanged(k);
+    }
+    if (_headDirty) db.schedule();
+    notifyListeners();
   }
 
   /// Takes in what a source just said about a series in the library. Without [news], chapters it
@@ -883,10 +931,42 @@ class Shelf extends ChangeNotifier with Store {
     }
   }
 
-  /// Replaces everything with an export; files on disk aren't touched.
-  void import(Object? j) {
-    if (j is! Map || j['entries'] is! List) throw FormatException(tr('Not a library file'));
-    final list = [for (final e in j['entries'] as List) ?ShelfEntry.fromJson(e)];
+  static List<ShelfEntry> _entriesOf(Object? j) {
+    final list = j is Map && j['entries'] is List ? j['entries'] as List : throw FormatException(tr('Not a library file'));
+    try {
+      final read = [for (final e in list) ?ShelfEntry.fromJson(e)];
+      if (list.isEmpty || read.isNotEmpty) return read;
+    } on TypeError {
+      // Said below.
+    }
+    throw FormatException(tr('Not a library file'));
+  }
+
+  /// How many titles the export [j] has; a [FormatException] when it isn't one.
+  static int titlesIn(Object? j) => _entriesOf(j).length;
+
+  /// Replaces everything with an export, once what was there is kept ([earlier]); without that
+  /// nothing changes. Files on disk aren't touched.
+  Future<void> import(Object? j) => _import(j);
+
+  /// Whether it's written; else the save banner says why, and it's tried again.
+  Future<bool> _import(Object? j, {String? from}) async {
+    _entriesOf(j);
+    await db.change(_keepEarlier, (DateTime.now().microsecondsSinceEpoch, _head(), from));
+    _replaceWith(j as Map);
+    return db.flush().then((_) => true, onError: (Object _) => false);
+  }
+
+  /// The libraries that imports replaced, newest first.
+  Future<List<EarlierLibrary>> earlier() => db.read(_earlier, null);
+
+  /// The library now is kept in the place of the one gone back to.
+  Future<void> goBack(EarlierLibrary to) async {
+    if (await _import(await db.read(_readEarlier, to.key), from: to.key)) await db.change(_dropEarlier, to.key);
+  }
+
+  void _replaceWith(Map j) {
+    final list = _entriesOf(j);
     _read(j, null, [for (final u in j['updates'] is List ? j['updates'] as List : const []) ?ShelfUpdate.fromJson(u)]);
     entries = {};
     _chapters.clear();
@@ -899,6 +979,49 @@ class Shelf extends ChangeNotifier with Store {
     _wipe = _replaced = true;
     _save();
   }
+}
+
+typedef EarlierLibrary = ({String key, DateTime at, int titles});
+
+const _earlierKey = 'library.earlier/';
+const _mostEarlier = 5;
+
+/// The library as [Shelf.exportJson] gives it, into `meta`: its key has the time and how many
+/// titles. Of those there, the oldest goes past [_mostEarlier], but not the one gone back to.
+Object? _keepEarlier(Database db, (int, Map<String, dynamic>, String?) a) {
+  final (now, head, to) = a;
+  final titles = db.select('SELECT added, categories, checked, details FROM titles ORDER BY rowid');
+  if (titles.isEmpty) return null;
+  final lists = _allChapters(db, null);
+  final json = jsonEncode({
+    ...head,
+    'updates': [
+      for (final r in db.select('SELECT series, chapter, at FROM updates ORDER BY rowid DESC'))
+        if (Chapter.fromJson(jsonDecode(r['chapter'] as String)) case final c?)
+          ShelfUpdate(r['series'] as String, c, DateTime.fromMicrosecondsSinceEpoch(r['at'] as int)).toJson(),
+    ],
+    'entries': [
+      for (final e in titles.map(_entryFrom))
+        {...e.toJson(), 'gallery': {...e.gallery.toJson(), if (lists[e.key] case final l?) 'chapters': [for (final c in l) c.toJson()]}},
+    ],
+  });
+  db.execute('INSERT INTO meta (key, value) VALUES (?, ?)', ['$_earlierKey${'$now'.padLeft(20, '0')}/${titles.length}', gzip.encode(utf8.encode(json))]);
+  db.execute("DELETE FROM meta WHERE key IN (SELECT key FROM meta WHERE key LIKE '$_earlierKey%' AND key IS NOT ? ORDER BY key DESC LIMIT -1 OFFSET $_mostEarlier)", [to]);
+  return null;
+}
+
+List<EarlierLibrary> _earlier(Database db, Object? _) => [
+      for (final r in db.select("SELECT key FROM meta WHERE key LIKE '$_earlierKey%' ORDER BY key DESC"))
+        if ((r['key'] as String).split('/') case [_, final at, final n])
+          (key: r['key'] as String, at: DateTime.fromMicrosecondsSinceEpoch(int.parse(at)), titles: int.parse(n)),
+    ];
+
+Object? _readEarlier(Database db, String key) =>
+    jsonDecode(utf8.decode(gzip.decode(db.select('SELECT value FROM meta WHERE key = ?', [key]).first.columnAt(0) as List<int>)));
+
+Object? _dropEarlier(Database db, String key) {
+  db.execute('DELETE FROM meta WHERE key = ?', [key]);
+  return null;
 }
 
 Map<String, LibraryItem> _bySeries(Library disk) {
@@ -932,6 +1055,12 @@ int? countUnread(List<Chapter> listed, ChapterFilter filter, Set<String> saved, 
   bool read(Chapter c) => finished != null && finished(c.id, c.pages);
   return pickChapters(listed, filter, (c) => c, isRead: read, isSaved: (c) => saved.contains(c.id)).where((c) => !read(c)).length;
 }
+
+/// A new title for hon.db; one already there stays as it is.
+Op insertTitle(ShelfEntry e) => (
+      'INSERT INTO titles (key, added, categories, checked, details) VALUES (?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING',
+      [e.key, e.added.microsecondsSinceEpoch, e.categories.isEmpty ? '' : jsonEncode(e.categories), e.checked, encodedGallery(e.gallery)],
+    );
 
 const _upsertTitle = '''
 INSERT INTO titles (key, added, categories, checked, details) VALUES (?, ?, ?, ?, ?)
@@ -1020,6 +1149,15 @@ Map<String, dynamic> mergeHead(Map base, Map mine, Map? theirs) {
     out.remove('leftOut');
   } else {
     out['leftOut'] = kept.toList();
+  }
+  Map<Object?, Object?> moved(Map m) => {...?(m['movedTo'] as Map?)};
+  final at = moved(theirs)
+    ..removeWhere((k, _) => moved(base).containsKey(k) && !moved(mine).containsKey(k))
+    ..addAll({for (final MapEntry(:key, :value) in moved(mine).entries) if (moved(base)[key] != value) key: value});
+  if (at.isEmpty) {
+    out.remove('movedTo');
+  } else {
+    out['movedTo'] = at;
   }
   return out;
 }

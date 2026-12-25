@@ -182,6 +182,7 @@ void main() {
     const screens = {
       'lib/ui/settings_screen.dart': ['_SettingsScreenState', 'CategoriesScreen'],
       'lib/ui/extensions_screen.dart': ['ExtensionsScreen', '_RepoPageState', '_ExtensionPageState', '_AddSiteScreenState'],
+      'lib/ui/mihon_screen.dart': ['_MihonScreenState'],
     };
     final bad = <String>[];
     for (final MapEntry(key: path, value: classes) in screens.entries) {

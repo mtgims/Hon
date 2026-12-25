@@ -18,6 +18,7 @@ import '../core/work.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
+import 'move_screen.dart' show openLibraryMove;
 import 'gallery_card.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
@@ -135,6 +136,22 @@ class _DetailScreenState extends State<DetailScreen> {
   Future<void> _read({Spot? at}) async {
     await (g.isSeries ? continueSeries(context, g) : openReader(context, g, item: item, at: at));
     if (mounted) setState(() {});
+  }
+
+  /// Where an imported title went while its page was open.
+  Gallery? get _movedOn => switch (app.shelf.whereNow(g.seriesKey)) { final k when k != g.seriesKey => app.shelf[k]?.gallery, _ => null };
+
+  /// For a title of the library whose source isn't installed.
+  Future<void> _findSource() async {
+    if (_movedOn case final to?) {
+      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => DetailScreen(to)));
+      return;
+    }
+    if (app.imported.any((x) => x.seriesKey == g.seriesKey)) {
+      app.findImported([app.shelf[g.seriesKey]!.gallery]);
+      return openLibraryMove(context);
+    }
+    return openLibraryMove(context, titles: [app.shelf[g.seriesKey]!.gallery], leave: true);
   }
 
   /// "Continue: Chapter 4" for a series, the page number otherwise.
@@ -373,11 +390,13 @@ class _DetailScreenState extends State<DetailScreen> {
           final kept = app.shelf.contains(g);
           return TitleButtons(
             blur: floating,
-            main: FilledButton.icon(
-              icon: const Icon(Icons.menu_book, size: 20),
-              label: ReadLabel(_readLabel(progress, short: true)),
-              onPressed: readable ? _read : null,
-            ),
+            main: !readable && app.sources.isNotEmpty && (kept || _movedOn != null)
+                ? FilledButton.icon(icon: const Icon(Icons.travel_explore, size: 20), label: ReadLabel(tr('Find a source')), onPressed: _findSource)
+                : FilledButton.icon(
+                    icon: const Icon(Icons.menu_book, size: 20),
+                    label: ReadLabel(_readLabel(progress, short: true)),
+                    onPressed: readable ? _read : null,
+                  ),
             side: [
               if (it != null && g.isSeries && src != null && !busy && !_allThere)
                 TitleButton(const Icon(Icons.download), _downloadLabel, (_) => queueDownloads(context, [g])),

@@ -22,7 +22,8 @@ import 'models.dart';
 /// worked out with that isn't in this file (the chapter filter, chapters saved on disk). `done` of
 /// `total` is how far the title is read.
 ///
-/// `meta` also notes the history.json and library.json last brought in.
+/// `meta` also notes the history.json and library.json last brought in, what each import from
+/// another app did ([importRecord]), and libraries an import replaced (gzipped).
 const honSchema = Schema(4, [
   'CREATE TABLE series (key TEXT PRIMARY KEY, details TEXT NOT NULL) WITHOUT ROWID',
   '''CREATE TABLE history (
@@ -59,6 +60,15 @@ const _library = [
 /// For writes that change what a series' summary is worked out from.
 const staleSeries = 'UPDATE summary SET stale = 1 WHERE series = ?';
 const staleAll = 'UPDATE summary SET stale = 1';
+
+/// Where `meta` keeps what an import did, for its undo.
+const importRecord = 'mihon.import/';
+
+/// And where the titles it brought in went since, for the same undo.
+const movedRecord = 'mihon.moved/';
+
+/// Clearing the history clears what imports note of it too.
+const forgetImported = "UPDATE meta SET value = json_set(value, '\$.readings', json('{}'), '\$.hid', json('{}')) WHERE key LIKE '$importRecord%' OR key LIKE '$movedRecord%'";
 
 String? readMeta(Database db, String key) {
   final r = db.select('SELECT value FROM meta WHERE key = ?', [key]);

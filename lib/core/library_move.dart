@@ -65,15 +65,30 @@ enum MoveDoubt {
   unread,
 }
 
+/// Where an imported title was read: that site's [source], null when it isn't installed, and the
+/// title's [page] there when its address says.
+typedef Home = ({String? source, Gallery? page});
+
 /// A library title being moved, by its series key: it's looked up in the library when needed.
 class MovingTitle {
-  MovingTitle(this.gallery, {this.leave = false});
+  MovingTitle(this.gallery, {this.leave = false, this.home});
 
   /// As it was in the library when it joined the move, for showing it.
   final Gallery gallery;
 
   /// It goes to its best copy elsewhere, however good its own is.
   final bool leave;
+
+  /// An imported title, which nothing opens until it's on a source: it moves by itself once its
+  /// copy is certain. That's looked for first on the site it was read on.
+  final Home? home;
+
+  /// [home]'s site didn't answer: another source's copy waits for the user.
+  bool _homeSilent = false;
+
+  /// It moved by itself and was put back: the user decides from there.
+  bool _putBack = false;
+  bool get _goes => home != null && !_homeSilent && !_putBack && !_settled;
   String get key => gallery.seriesKey;
 
   MoveState state = MoveState.waiting;
@@ -126,7 +141,7 @@ class MovingTitle {
 /// Its parts are the titles' keys, [groupsPart] (which titles are where, and how many are
 /// ticked) and [workPart] (what it's doing).
 class LibraryMove extends ChangeNotifier with Store {
-  LibraryMove({required this.copies, required this.shelf, required this.history, required this.settings, required this.filesKept, Duration batch = const Duration(milliseconds: 100), this.grace = const Duration(milliseconds: 2500), this.sluggish = const Duration(seconds: 2), this.patience = const Duration(seconds: 15)}) {
+  LibraryMove({required this.copies, required this.shelf, required this.history, required this.settings, required this.filesKept, Duration batch = const Duration(milliseconds: 100), this.grace = const Duration(milliseconds: 2500), this.sluggish = const Duration(seconds: 2), this.patience = const Duration(seconds: 15), this.onMoved}) {
     _tell = Batch(batch, _told);
   }
 
@@ -137,6 +152,9 @@ class LibraryMove extends ChangeNotifier with Store {
 
   /// Whether a series has downloads, which stay on disk.
   final bool Function(String seriesKey) filesKept;
+
+  /// Told of each move made, before the next.
+  final Future<void> Function(Migration)? onMoved;
 
   /// How long a title waits for a [wave] before going on with the copies that are in.
   final Duration grace;
@@ -204,18 +222,19 @@ class LibraryMove extends ChangeNotifier with Store {
   }
 
   /// [titles] join it, those it doesn't have yet. [leave]: whatever their own copies are like.
-  void add(Iterable<Gallery> titles, {bool leave = false}) {
+  /// [home]: they were imported ([MovingTitle.home]).
+  void add(Iterable<Gallery> titles, {bool leave = false, Home Function(Gallery)? home}) {
     for (final g in titles) {
       // The user's own files aren't a site's.
       if (g.source == 'local') continue;
       final old = _titles[g.seriesKey];
       if (old != null) {
-        if (_moving != null || _going.contains(old.key) || _goingDeeper.contains(old.key) || old.leave == leave && !old._gone) continue;
+        if (_moving != null || _going.contains(old.key) || _goingDeeper.contains(old.key) || old.leave == leave && (old.home != null || home == null) && !old._gone) continue;
         _drop([old]);
         _queue.remove(old.key);
         _deeper.remove(old.key);
       }
-      _titles[g.seriesKey] = MovingTitle(g, leave: leave);
+      _titles[g.seriesKey] = MovingTitle(g, leave: leave, home: home?.call(g));
       if (old == null && !leave) _held[g.source] = (_held[g.source] ?? 0) + 1;
       _queue.add(g.seriesKey);
     }
@@ -223,6 +242,7 @@ class LibraryMove extends ChangeNotifier with Store {
   }
 
   int get total => _titles.length;
+  bool get hasImported => _titles.values.any((t) => t.home != null);
 
   /// How many were looked for.
   int get looked {
@@ -402,6 +422,7 @@ class LibraryMove extends ChangeNotifier with Store {
         await _find(t, stop, deep: true);
         t._deep = true;
         _failures = 0;
+        _goSoon();
       } on Stopped {
         _deeper.addFirst(t.key);
       } catch (e) {
@@ -430,6 +451,7 @@ class LibraryMove extends ChangeNotifier with Store {
       try {
         await _find(t, stop);
         _failures = 0;
+        _goSoon();
       } on Stopped {
         _queue.addFirst(t.key);
       } catch (e) {
@@ -529,6 +551,7 @@ class LibraryMove extends ChangeNotifier with Store {
     if (!shelf.contains(from)) return _drop([t]);
     final kept = await _kept(from, stop), language = copies.languageOf(kept);
     t._language = language;
+    if (t.home?.source != null && (!deep || t._homeSilent) && await _findHome(t, kept, stop)) return;
     final sources = [for (final s in _likeliest(t, language)) if (!deep || !t._answered.contains(s.id) && _worthAsking(t, s)) s];
     if (deep && sources.isEmpty) return;
     final before = deep ? t.to : null;
@@ -636,6 +659,7 @@ class LibraryMove extends ChangeNotifier with Store {
         }
         final hits = [for (final l in found) ...l];
         if (hits.isNotEmpty && hits.every((g) => loader.fetched[g.key] == null)) throw SourceException(tr("Its page didn't load"));
+        if (t._homeSilent) return _put(t, MoveState.failed);
         return _stays(t, own, alone: !t._unsure);
       }
 
@@ -654,6 +678,71 @@ class LibraryMove extends ChangeNotifier with Store {
         if (match.authors == false && !(ours.reaches(theirs) && ours.tells(theirs))) MoveDoubt.authors,
         if (found.expand((l) => l).any((g) => g.source == best.$1.source && g.key != best.$1.key && _Match(CopyFacts(g), ours).rank <= match.rank)) MoveDoubt.several,
       });
+    } finally {
+      search?.stop();
+      loader.dispose();
+    }
+  }
+
+  /// Looks for [t] on the site it was read on: at its address there, else by name. Whether it has it.
+  Future<bool> _findHome(MovingTitle t, Gallery kept, Stop stop) async {
+    final src = copies.sources[t.home!.source];
+    if (src == null) return false;
+    t._homeSilent = false;
+    final loader = CopyLoader(copies, keep: false, within: patience), ours = CopyFacts(kept);
+    NameSearch? search;
+    Future<Gallery?> open(Gallery g) async {
+      try {
+        final d = await _ask(src, _missedPages, stop, () async => await stop.step(loader.fetch(g)) ?? (throw SourceException(tr("Its page didn't load"))));
+        return d.chapters.isEmpty ? null : d;
+      } on SourceException {
+        t._homeSilent = true;
+        return null;
+      }
+    }
+
+    try {
+      var doubts = const <MoveDoubt>{};
+      Gallery? page;
+      if (t.home!.page case final at?) {
+        page = await open(at);
+        if (page != null && !CopyFacts(page).names.keys.any(ours.names.containsKey)) page = null;
+      }
+      if (page == null) {
+        final names = search = NameSearch.title(copies, loader, kept, deep: 0, most: 2, within: patience, stop: stop, changed: () {}, run: (s, job, inner) async {
+          try {
+            final r = await _ask(s, _missed, inner, job);
+            // It answers, so an address it didn't open is an old one.
+            t._homeSilent = false;
+            return r;
+          } on Stopped {
+            rethrow;
+          } catch (_) {
+            t._homeSilent = true;
+            rethrow;
+          }
+        });
+        names.askAll([src]);
+        await stop.step(names.done);
+        final same = [
+          for (final g in names.results[src.id] ?? const <Gallery>[])
+            if (loader.fetched[g.key] ?? g case final d when d.isSeries == kept.isSeries && copies.shown(d) && names.names!.matches(d)) (d, _Match(CopyFacts(d), ours).rank),
+        ]..sort((a, b) => a.$2 - b.$2);
+        if (same.isEmpty) return false;
+        page = same.first.$1.chapters.isEmpty ? await open(same.first.$1) : same.first.$1;
+        if (page == null) return false;
+        final theirs = CopyFacts(page), match = _Match(theirs, ours);
+        doubts = {
+          if (match.names == 2 && match.authors != true) MoveDoubt.names,
+          if (match.authors == false && !(ours.reaches(theirs) && ours.tells(theirs))) MoveDoubt.authors,
+          if (same.length > 1 && same[1].$2 <= same.first.$2) MoveDoubt.several,
+        };
+      }
+      t._homeSilent = false;
+      final filter = settings.chapterFilterFor(t.key);
+      VersionStats stats(Gallery g) => versionStats(g, filter, languages: copies.myLanguages());
+      await _weigh(t, (page, stats(page)), stats(kept), stop, doubts);
+      return true;
     } finally {
       search?.stop();
       loader.dispose();
@@ -683,7 +772,8 @@ class LibraryMove extends ChangeNotifier with Store {
       ..lost = reading?.unmatched ?? 0;
     t.doubts = {
       ...?doubts,
-      if (page.isSeries ? stats.chapters < mine.chapters : stats.pages < mine.pages) MoveDoubt.fewer,
+      // Its own site's list is what there is to read there.
+      if (page.source != t.home?.source && (page.isSeries ? stats.chapters < mine.chapters : stats.pages < mine.pages)) MoveDoubt.fewer,
       if (t.lost > 0) MoveDoubt.unread,
     };
     final sure = doubts == null || t._sure;
@@ -720,6 +810,7 @@ class LibraryMove extends ChangeNotifier with Store {
     final own = await _kept(t.gallery, _stop);
     t._language = copies.languageOf(own);
     final filter = settings.chapterFilterFor(key);
+    await _auto;
     if (t.state == MoveState.moved || _moving != null || !identical(_titles[key], t)) return;
     _queue.remove(key);
     t._settled = true;
@@ -757,14 +848,39 @@ class LibraryMove extends ChangeNotifier with Store {
   /// Moves the ticked titles, [chunk] at a time. Stopped, or failing, it keeps those already
   /// moved. How many it moved.
   Future<int> move() async {
-    if (_moving != null || _stop.stopped) return 0;
-    final stop = _moving = _stop.child();
-    _trouble = null;
-    final keys = [
+    await _auto;
+    return _move([
       for (final s in const [MoveState.ready, MoveState.check])
         for (final k in _groups[s]!)
           if (_titles[k]!.on) k,
-    ];
+    ]);
+  }
+
+  Future<void>? _auto;
+  void _goSoon() => unawaited(_auto ??= _go().whenComplete(() => _auto = null));
+
+  /// Moves the titles that go by themselves and are certain, until there's none.
+  Future<void> _go() async {
+    while (true) {
+      final keys = [for (final k in _groups[MoveState.ready]!) if (_titles[k] case final t? when t._goes && t.on) k];
+      if (keys.isEmpty || await _move(keys) == 0) return;
+    }
+  }
+
+  /// Stops looking and moving; done once nothing is being moved any more.
+  Future<void> halt() async {
+    pause();
+    stopMoving();
+    await _auto;
+    await _moved?.future;
+  }
+
+  Completer<void>? _moved;
+
+  Future<int> _move(List<String> keys) async {
+    if (_moving != null || _stop.stopped) return 0;
+    final stop = _moving = _stop.child(), over = _moved = Completer<void>();
+    _trouble = null;
     _mark([workPart]);
     var moved = 0;
     try {
@@ -776,6 +892,7 @@ class LibraryMove extends ChangeNotifier with Store {
         if (here.isEmpty) continue;
         final m = await Telemetry.span('library.move', () => migrate([for (final (_, m) in here) m], history: history, shelf: shelf, settings: settings), {'titles': here.length});
         _done.add(m);
+        await onMoved?.call(m);
         moved += here.length;
         _putAll([for (final (t, _) in here) t], MoveState.moved);
         // A frame between two chunks.
@@ -785,6 +902,7 @@ class LibraryMove extends ChangeNotifier with Store {
       _trouble = e.message;
     } finally {
       _moving = null;
+      over.complete();
       _mark([workPart]);
     }
     return moved;
@@ -822,6 +940,7 @@ class LibraryMove extends ChangeNotifier with Store {
 
   /// Puts every title moved so far back where it was.
   Future<void> undo() async {
+    await _auto;
     if (_moving != null || _done.isEmpty) return;
     _moving = _stop.child();
     _trouble = null;
@@ -832,7 +951,7 @@ class LibraryMove extends ChangeNotifier with Store {
         _done.removeLast();
         await Future<void>.delayed(Duration.zero);
       }
-      final back = [for (final k in _groups[MoveState.moved]!) _titles[k]!];
+      final back = [for (final k in _groups[MoveState.moved]!) _titles[k]!.._putBack = true];
       final sure = [for (final t in back) if (t._sure) t];
       _putAll(sure, MoveState.ready);
       _putAll([for (final t in back) if (!t._sure) t], MoveState.check);

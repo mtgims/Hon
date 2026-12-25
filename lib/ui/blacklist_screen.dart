@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +8,7 @@ import '../core/blacklist.dart';
 import '../core/catalogue.dart' show catalogueSource;
 import '../core/l10n.dart';
 import '../core/settings.dart' show options;
+import '../platform/pick_files.dart';
 import '../platform/save_file.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
@@ -204,10 +204,8 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
   }
 
   Future<void> _file() async {
-    final f = await openFile();
-    if (f == null) return;
-    final s = await f.readAsString();
-    if (mounted) _add(_parse(s));
+    final f = await pickFile();
+    if (f != null && mounted) _add(_parse(utf8.decode(f)));
   }
 
   String get _json => const JsonEncoder.withIndent('  ').convert([for (final r in app.settings.rules) r.toJson()]);
@@ -230,7 +228,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
         }, icon: Icons.copy),
         const MenuAct.divider(),
         MenuAct(tr('Delete all rules…'), () async {
-          if (await confirm(context, tr('Delete every rule?'), tr('All your lists will be empty.'), ok: tr('Delete'), danger: true)) app.settings.rules = [];
+          if (await confirm(context, tr('Delete every rule?'), tr('Settings › Backup and reset can bring them back.'), ok: tr('Delete'), danger: true)) await _run(app.earlierSettings.deleteRules);
         }, icon: Icons.delete_outline, danger: true),
       ];
 

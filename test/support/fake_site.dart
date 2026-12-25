@@ -99,7 +99,8 @@ async function api(path, query) {
 }
 var extension = {
   manifest: { id: '$extensionId', name: '$extensionName', version: '$version', api: 1, languages: ['en'],${adult ? ' adult: true,' : ''}
-    fetchHosts: ['127.0.0.1'] },
+    fetchHosts: ['127.0.0.1'],
+    links: [{ match: '^https?://127\\\\.0\\\\.0\\\\.1(?::[0-9]+)?/series/([^/?#]+)', id: '\$1' }] },
   async search(query, cursor) {
     var j = await api('search', { q: query.text, page: String(cursor || 1) });
     return { items: j.results.map(toItem), next: j.more ? (cursor || 1) + 1 : null };

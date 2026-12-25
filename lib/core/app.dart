@@ -11,11 +11,14 @@ import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'blacklist.dart' show BlAction;
 import 'downloads.dart';
+import 'earlier_settings.dart';
 import 'library.dart';
 import 'library_folder.dart';
 import 'library_writes.dart';
 import 'local_import.dart';
 import 'models.dart';
+import 'mihon_backup.dart' show mihonPrefix, mihonUrl;
+import 'mihon_import.dart';
 import 'net.dart';
 import 'reading_now.dart';
 import 'secrets.dart';
@@ -102,15 +105,46 @@ class App {
 
   /// Finds [titles]' best copies, with those of a move already going on. [leave]: on another
   /// source than their own.
-  LibraryMove moveLibrary(Iterable<Gallery> titles, {bool leave = false}) {
+  LibraryMove moveLibrary(Iterable<Gallery> titles, {bool leave = false, Home Function(Gallery)? home}) {
     final m = libraryMove.value ??
         LibraryMove(
             copies: copies, shelf: shelf, history: history, settings: settings,
             filesKept: (key) => chapters.savedSeries(key) != null,
+            onMoved: mihonImport.followed,
             batch: persist ? const Duration(milliseconds: 100) : Duration.zero);
-    m.add(titles, leave: leave);
+    m.add(titles, leave: leave, home: home);
     unawaited(m.search());
     return libraryMove.value = m;
+  }
+
+  /// Imported titles not on a source yet.
+  List<Gallery> get imported => [for (final e in shelf.entries.values) if (e.gallery.source.startsWith(mihonPrefix)) e.gallery];
+
+  /// Puts them on the user's sources, the site each was read on first ([MovingTitle.home]).
+  void findImported([Iterable<Gallery>? titles]) {
+    final all = titles ?? imported;
+    if (all.isEmpty || sources.isEmpty) return;
+    moveLibrary(all, leave: true, home: (g) {
+      final name = siteKey('${extensions.looksOf(g.source)['name'] ?? ''}');
+      final id = name.isEmpty ? null : sources.values.where((s) => siteKey(s.name) == name).firstOrNull?.id;
+      final at = id == null ? null : extensions.pageAt(id, mihonUrl(g.id));
+      return (source: id, page: at == null ? null : Gallery(source: at.source, id: at.id, title: g.title, url: at.url, kind: g.kind));
+    });
+  }
+
+  Future<MihonResult> importMihon(MihonLook l) async {
+    final r = await mihonImport.bringIn(l);
+    findImported();
+    return r;
+  }
+
+  Future<int> undoMihon() async {
+    final m = libraryMove.value;
+    if (m != null && m.hasImported) {
+      await m.halt();
+      endMove();
+    }
+    return mihonImport.undo();
   }
 
   void endMove() {
@@ -120,7 +154,9 @@ class App {
   }
 
   /// The user's own files into the library.
+  late final EarlierSettings earlierSettings;
   late final LocalImport localImport;
+  late final mihonImport = MihonImport(shelf, history, settings, nameSources: extensions.nameMissing);
 
   /// The app's cache folder; empty when nothing is written.
   String cacheDir = '';
@@ -217,6 +253,8 @@ class App {
 
     final settings = Settings(jf('settings.json'));
     await settings.load();
+    final earlier = EarlierSettings(settings, jf('settings-earlier.json'));
+    await earlier.load();
     settings.ensureBrowser();
     var browser = settings.s('net.browser');
     settings.addListener(() {
@@ -284,6 +322,7 @@ class App {
     });
     a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions)
       ..persist = persist
+      ..earlierSettings = earlier
       ..cacheDir = cache;
     a.folder = LibraryFolder(settings, library, own: lib, storage: storage);
     a.localImport = LocalImport(library, shelf, settings, dataDir == null && portable == null ? (await system()).inbox : p.join(cache, 'import'));
@@ -417,6 +456,7 @@ class App {
         (tr('your library and history'), history.db),
         if (downloads.file case final f?) (tr('your download list'), f),
         (tr('your extensions'), extensions.file),
+        (tr('your settings'), earlierSettings.file),
         if (extensions.checksFile case final f?) (tr('your extensions'), f),
       ];
 

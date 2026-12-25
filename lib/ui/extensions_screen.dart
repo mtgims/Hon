@@ -1,8 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:extension_engine/extension_engine.dart';
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector/file_selector.dart' show XTypeGroup;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -16,6 +15,7 @@ import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
 import '../extensions/protocol.dart';
 import '../sources/source.dart';
+import '../platform/pick_files.dart';
 import 'browse.dart' show languageName;
 import 'checkup_screen.dart';
 import 'kit/kit.dart';
@@ -120,24 +120,22 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
       if (mounted) toast(context, e.message);
     } on ArgumentError catch (e) {
       if (mounted) toast(context, '${e.message}');
+    } on FormatException catch (e) {
+      if (mounted) toast(context, e.message);
+    } on Exception catch (e) {
+      if (mounted) toast(context, '$e');
     }
   }
 
   Future<void> _addRepo() => _guard(() => addRepo(context));
 
   Future<void> _installFile() => _guard(() async {
-        // Android has no type for .honx and would hide those files, so let anything through and
-        // refuse what isn't an extension when reading it.
-        final f = await openFile(acceptedTypeGroups: [
-          Platform.isAndroid
-              ? XTypeGroup(label: tr('Hon extensions'))
-              : XTypeGroup(
-                  label: tr('Hon extensions'),
-                  extensions: ['js', 'honx'],
-                  uniformTypeIdentifiers: ['com.netscape.javascript-source', 'public.zip-archive', 'public.data']),
-        ]);
-        if (f == null) return;
-        final bytes = await f.readAsBytes();
+        final bytes = await pickFile(
+            type: XTypeGroup(
+                label: tr('Hon extensions'),
+                extensions: ['js', 'honx'],
+                uniformTypeIdentifiers: ['com.netscape.javascript-source', 'public.zip-archive', 'public.data']));
+        if (bytes == null) return;
         String id;
         try {
           id = await ext.installFile(bytes);

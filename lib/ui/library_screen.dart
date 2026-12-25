@@ -14,6 +14,7 @@ import 'library_top.dart';
 import 'move_screen.dart';
 import 'gallery_card.dart';
 import 'import_screen.dart';
+import 'mihon_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
@@ -344,7 +345,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters')))
                                   : total == 0
                                       ? Wrap(alignment: WrapAlignment.center, spacing: Gaps.min, runSpacing: Gaps.min, children: [
-                                          for (final a in importActions(context)) OutlinedButton.icon(onPressed: a.run, icon: Icon(a.icon, size: 18), label: Text(a.label)),
+                                          for (final a in [...importActions(context), MenuAct(tr('Import from Mihon…'), () => openMihonImport(context), icon: Icons.move_to_inbox_outlined)])
+                                            OutlinedButton.icon(onPressed: a.run, icon: Icon(a.icon, size: 18), label: Text(a.label)),
                                         ])
                                       : null)))
                       : SelectionScope(

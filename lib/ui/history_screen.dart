@@ -201,7 +201,7 @@ class _Row extends StatelessWidget {
     final read = e.gallery, chapter = read.chapter.isNotEmpty;
     final g = _titleOf(e);
     final item = app.library.byKey[g.key], readItem = app.library.byKey[read.key];
-    final page = read.pages > 0 ? 'p. ${e.page + 1}/${read.pages}' : 'p. ${e.page + 1}';
+    final page = read.pages > 1 ? 'p. ${e.page + 1}/${read.pages}' : 'p. ${e.page + 1}';
     final line = [if (chapter) read.chapterTitle, page, TimeOfDay.fromDateTime(e.at).format(context)].join(' · ');
     Future<void> remove() async {
       final chapters = await app.history.hide(g.seriesKey);

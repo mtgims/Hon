@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector/file_selector.dart' show getDirectoryPath;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,11 +13,14 @@ import '../core/settings.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
 import '../core/locale.dart';
+import '../platform/pick_files.dart';
 import '../platform/save_file.dart';
 import 'about_screen.dart';
 import 'kit/kit.dart';
 import 'extensions_screen.dart';
+import 'history_screen.dart' show dayLabel;
 import 'library_folder.dart';
+import 'mihon_screen.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
 import 'shell.dart';
@@ -69,7 +73,7 @@ final _cats = <String, List<_Cat>>{
     _Cat(trKey('Privacy'), Icons.lock_outline, trKey('What the app remembers')),
     _Cat(trKey('Downloads'), Icons.download_outlined, trKey('Folder, format and naming')),
     _Cat(trKey('Network'), Icons.public, trKey('Proxy, limits and cache')),
-    _Cat(trKey('Backup and reset'), Icons.settings_backup_restore, trKey('Export, import, reset'), BackupPage.new),
+    _Cat(trKey('Backup and reset'), Icons.settings_backup_restore, trKey('Export, import, Mihon, reset'), BackupPage.new),
     _Cat(trKey('Hon updates'), Icons.system_update_alt, trKey('New versions of Hon'), UpdatesPage.new),
     _Cat(trKey('About'), Icons.info_outline, trKey("Version, what's new and licenses"), AboutPage.new),
   ],
@@ -700,8 +704,56 @@ extension on _SettingsScreenState {
       );
 }
 
-class BackupPage extends StatelessWidget {
+class BackupPage extends StatefulWidget {
   const BackupPage({super.key});
+  @override
+  State<BackupPage> createState() => _BackupPageState();
+}
+
+class _BackupPageState extends State<BackupPage> {
+  List<EarlierLibrary> _libraries = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_look());
+  }
+
+  Future<void> _look() async {
+    try {
+      final l = await app.shelf.earlier();
+      if (mounted) setState(() => _libraries = l);
+    } on StateError {
+      // hon.db can't be read: the save banner says so.
+    }
+  }
+
+  /// [change], with why it couldn't be made.
+  Future<void> _change(Future<void> Function() change) async {
+    String? why;
+    try {
+      await change();
+    } on Exception catch (e) {
+      why = '$e';
+    } on StateError catch (e) {
+      why = e.message;
+    }
+    if (why != null && mounted) toast(context, why);
+    await _look();
+  }
+
+  String _when(BuildContext context, DateTime at) => '${dayLabel(context, DateUtils.dateOnly(at))}, ${TimeOfDay.fromDateTime(at).format(context)}';
+
+  Widget _earlier(BuildContext context, IconData icon, String title, String when, Future<void> Function() back) => FieldRow(
+        leading: Icon(icon),
+        title: title,
+        help: when,
+        control: Icon(Icons.chevron_right, color: Palette(context).muted),
+        small: true,
+        onTap: () async {
+          if (await confirm(context, tr('Go back to this version?'), tr("What's there now is kept here too."), ok: tr('Go back'))) await _change(back);
+        },
+      );
 
   Future<void> _export(BuildContext context) async {
     try {
@@ -714,15 +766,15 @@ class BackupPage extends StatelessWidget {
 
   Future<void> _import(BuildContext context) async {
     try {
-      final f = await openFile();
+      final f = await pickFile();
       if (f == null) return;
-      final j = jsonDecode(await f.readAsString());
-      if (j is! Map<String, dynamic>) throw FormatException(tr('Not a settings file'));
+      final j = jsonDecode(utf8.decode(f));
+      if (!Settings.isExport(j)) throw FormatException(tr('Not a settings file'));
       if (!context.mounted ||
-          !await confirm(context, tr('Replace all settings?'), tr('Your current settings and filters will be overwritten.'), ok: tr('Replace'), danger: true)) {
+          !await confirm(context, tr('Replace all settings?'), tr('You can go back to the ones you have now.'), ok: tr('Replace'), danger: true)) {
         return;
       }
-      app.settings.import(j);
+      await _change(() => app.earlierSettings.import((j as Map).cast<String, dynamic>()));
     } catch (e) {
       if (context.mounted) toast(context, tr('Import failed: {error}', {'error': e}));
     }
@@ -739,23 +791,25 @@ class BackupPage extends StatelessWidget {
 
   Future<void> _importLibrary(BuildContext context) async {
     try {
-      final f = await openFile();
+      final f = await pickFile();
       if (f == null) return;
-      final j = jsonDecode(await f.readAsString());
-      if (j is! Map || j['entries'] is! List) throw FormatException(tr('Not a library file'));
+      final j = jsonDecode(utf8.decode(f));
+      final n = Shelf.titlesIn(j);
       if (!context.mounted ||
-          !await confirm(context, tr('Replace your library list?'), tr('Titles and categories are replaced by the file\'s. Nothing on disk is deleted.'),
+          !await confirm(context, tr('Replace your library list?'), tr('Titles now: {now}. In the file: {n}. Nothing on disk is deleted, and you can go back.', {'now': app.shelf.entries.length, 'n': n}),
               ok: tr('Replace'), danger: true)) {
         return;
       }
-      app.shelf.import(j);
+      await _change(() => app.shelf.import(j));
     } catch (e) {
       if (context.mounted) toast(context, tr('Import failed: {error}', {'error': e}));
     }
   }
 
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+  Widget build(BuildContext context) => ListenableBuilder(listenable: app.earlierSettings, builder: (context, _) => _page(context));
+
+  Widget _page(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Section(title: tr('Backup'), children: [
           FieldRow(
               title: tr('Export settings and filters'),
@@ -769,7 +823,16 @@ class BackupPage extends StatelessWidget {
           FieldRow(
               title: tr('Import library'),
               control: OutlinedButton(onPressed: () => _importLibrary(context), child: Text(tr('Import…')))),
+          FieldRow(
+              title: tr('Import from Mihon'),
+              control: OutlinedButton(onPressed: () => openMihonImport(context), child: Text(tr('Import…')))),
         ]),
+        if (_libraries.isNotEmpty || app.earlierSettings.times.isNotEmpty)
+          Section(title: tr('Earlier versions'), children: [
+            for (final l in _libraries)
+              _earlier(context, Icons.collections_bookmark_outlined, tr('Library'), '${_when(context, l.at)} · ${plural(l.titles, '1 title', '{n} titles')}', () => app.shelf.goBack(l)),
+            for (final at in app.earlierSettings.times) _earlier(context, Icons.tune, tr('Settings and filters'), _when(context, at), () => app.earlierSettings.goBack(at)),
+          ]),
         Section(title: tr('Reset'), children: [
           FieldRow(
               title: tr('Clear image cache'),
@@ -784,8 +847,8 @@ class BackupPage extends StatelessWidget {
               control: OutlinedButton(
                   style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
                   onPressed: () async {
-                    if (await confirm(context, tr('Reset everything?'), tr('All settings, filters, tabs and saved searches go back to defaults.'), ok: tr('Reset'), danger: true)) {
-                      app.settings.resetAll();
+                    if (await confirm(context, tr('Reset everything?'), tr('Settings, filters, tabs and saved searches go back to their defaults. You can bring them back here.'), ok: tr('Reset'), danger: true)) {
+                      await _change(app.earlierSettings.resetAll);
                     }
                   },
                   child: Text(tr('Reset…')))),

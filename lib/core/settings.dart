@@ -461,6 +461,13 @@ class Settings extends ChangeNotifier with Store {
       };
   void import(Map<String, dynamic> m) => _replace(_placed(Map.of(m)..remove('lib.rest')..remove('lib.folderAsked')));
 
+  /// Whether [j] is what [export] writes, and not another file of Hon's.
+  static bool isExport(Object? j) => j is Map<String, dynamic> && !j.containsKey('entries') && j.keys.any((k) => _byKey.containsKey(k) || const {'rules', 'nav', 'tabs'}.contains(k));
+
+  /// Every value as it is, for [restore].
+  Map<String, dynamic> snapshot() => {..._v};
+  void restore(Map<String, dynamic> values) => _replace({...values});
+
   List<BlRule>? _cacheRules;
   List<BlRule> get rules {
     read('rules');
