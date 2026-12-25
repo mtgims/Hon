@@ -17,12 +17,17 @@ import 'shelf.dart';
 import 'telemetry.dart';
 
 /// What the library shows of a series' chapters: how many are unread (null when none are
-/// known), how many its site lists, and in which languages (lower case).
+/// known), how many its site lists, in which languages (lower case), and how far it's read: [done]
+/// of the [total] chapters the user reads, or of the pages of a gallery without chapters.
 class TitleSummary {
   final int? unread;
   final int chapters;
   final Set<String> languages;
-  const TitleSummary(this.unread, this.chapters, this.languages);
+  final int done, total;
+  const TitleSummary(this.unread, this.chapters, this.languages, {this.done = 0, this.total = 0});
+
+  /// 0 to 1; 0 while nothing of it is read to its end.
+  double get part => total == 0 ? 0 : (done / total).clamp(0.0, 1.0);
 }
 
 /// The [TitleSummary] of each title the library shows, downloaded ones outside it too. Chapter
@@ -39,7 +44,7 @@ class Summaries extends ChangeNotifier with Store {
   final Library library;
 
   // Bump when what a summary says, or how it's worked out, changes: every stored one is redone.
-  static const _algorithm = 1;
+  static const _algorithm = 2;
 
   // By series: the summary, and the inputs it was worked out with, or for one read from hon.db
   // (null) what it was worked out with there and whether a write since made it stale.
@@ -170,10 +175,11 @@ class _Ask {
 }
 
 List<(String, TitleSummary, String, bool)> _loadSummaries(Database db, Object? _) => [
-      for (final r in db.select('SELECT series, unread, chapters, languages, inputs, stale FROM summary'))
+      for (final r in db.select('SELECT series, unread, chapters, languages, done, total, inputs, stale FROM summary'))
         (
           r['series'] as String,
-          TitleSummary(r['unread'] as int?, r['chapters'] as int, {for (final l in (r['languages'] as String).split('\n')) if (l.isNotEmpty) l}),
+          TitleSummary(r['unread'] as int?, r['chapters'] as int, {for (final l in (r['languages'] as String).split('\n')) if (l.isNotEmpty) l},
+              done: r['done'] as int, total: r['total'] as int),
           r['inputs'] as String,
           r['stale'] != 0,
         ),
@@ -182,7 +188,7 @@ List<(String, TitleSummary, String, bool)> _loadSummaries(Database db, Object? _
 Map<String, TitleSummary> _summarize(Database db, List<_Ask> asks) {
   final out = <String, TitleSummary>{};
   final read = db.prepare('SELECT chapter, page, pages, at, marked, hidden, read FROM history WHERE series = ?');
-  final put = db.prepare('INSERT OR REPLACE INTO summary (series, unread, chapters, languages, inputs, stale) VALUES (?, ?, ?, ?, ?, 0)');
+  final put = db.prepare('INSERT OR REPLACE INTO summary (series, unread, chapters, languages, done, total, inputs, stale) VALUES (?, ?, ?, ?, ?, ?, ?, 0)');
   try {
     for (final a in asks) {
       final stored = readChapters(db, a.key);
@@ -195,12 +201,25 @@ Map<String, TitleSummary> _summarize(Database db, List<_Ask> asks) {
       final unread = a.single != null ? (History.isFinished(progress[''], a.single!) ? 0 : 1) : countUnread(listed, a.filter, {for (final c in a.saved) c.id},
           progress.isEmpty ? null : (chapter, pages) => History.isFinished(progress[chapter], pages));
       final languages = {for (final c in stored) if (c.language.isNotEmpty) c.language.toLowerCase()};
-      put.execute([a.key, unread, stored.length, languages.join('\n'), a.inputs]);
-      out[a.key] = TitleSummary(unread, stored.length, languages);
+      final (done, total) = _howFar(a, listed, progress);
+      put.execute([a.key, unread, stored.length, languages.join('\n'), done, total, a.inputs]);
+      out[a.key] = TitleSummary(unread, stored.length, languages, done: done, total: total);
     }
   } finally {
     read.close();
     put.close();
   }
   return out;
+}
+
+(int, int) _howFar(_Ask a, List<Chapter> listed, Map<String, Progress> progress) {
+  if (a.single case final pages?) {
+    final h = progress[''], n = h != null && h.pages > 0 ? h.pages : pages;
+    return h == null ? (0, n) : (History.isFinished(h, pages) ? n : h.page, n);
+  }
+  bool read(Chapter c) => History.isFinished(progress[c.id], c.pages);
+  final saved = {for (final c in a.saved) c.id};
+  // Not the filters on what's read or saved: hiding read chapters doesn't unread them.
+  final all = pickChapters(listed, a.filter.copyWith(read: 'all', saved: 'all'), (c) => c, isRead: read, isSaved: (c) => saved.contains(c.id));
+  return (all.where(read).length, all.length);
 }

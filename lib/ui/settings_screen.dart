@@ -199,7 +199,7 @@ class OptTile extends StatelessWidget {
       case SType.toggle:
         return row(AppSwitch(value: s.b(o.key), onChanged: (v) => s.set(o.key, v)), onTap: () => s.set(o.key, !s.b(o.key)));
       case SType.slider:
-        final v = s.d(o.key).clamp(o.min, o.max);
+        final v = sliderValue(context, o);
         final label = v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
         return row(
           wide: true,
@@ -294,7 +294,7 @@ extension on OptTile {
     final changed = !s.isDefault(k);
     final reset = IconButton(icon: const Icon(Icons.undo, size: 20), tooltip: tr('Reset to default'), onPressed: () => s.set(k, null));
     final help = Padding(padding: const EdgeInsets.only(top: 3), child: Text(o.hint, style: text.bodySmall?.copyWith(color: p.muted)));
-    Widget row({String value = '', Widget? trailing, Widget? below, VoidCallback? onTap, bool onTitleLine = false}) => InkWell(
+    Widget row({String? title, String value = '', Widget? trailing, Widget? below, VoidCallback? onTap, bool onTitleLine = false}) => InkWell(
           onTap: onTap,
           child: Padding(
             padding: EdgeInsets.fromLTRB(16, 12, trailing == null && !changed ? 16 : 8, below == null ? 12 : 4),
@@ -302,7 +302,7 @@ extension on OptTile {
               Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(o.label, style: RowText.title(context)),
+                    Text(title ?? o.label, style: RowText.title(context)),
                     if (value.isNotEmpty)
                       Padding(
                           padding: const EdgeInsets.only(top: 2),
@@ -323,8 +323,10 @@ extension on OptTile {
     switch (o.type) {
       case SType.toggle:
         return row(trailing: AppSwitch(label: o.label, value: s.b(k), onChanged: (v) => s.set(k, v)), onTap: () => s.set(k, !s.b(k)));
+      case SType.slider when k == 'grid.width' && coversPerRow(context):
+        return row(title: tr('Covers per row'), below: const Padding(padding: EdgeInsets.only(top: 8, right: 8, bottom: 8), child: SizedBox(width: double.infinity, child: CoversPerRow())));
       case SType.slider:
-        final v = s.d(k).clamp(o.min, o.max);
+        final v = sliderValue(context, o);
         final label = v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
         return row(
           trailing: TextButton(
@@ -1172,7 +1174,7 @@ class _OptSliderState extends State<OptSlider> {
   Widget build(BuildContext context) {
     final o = widget.o, s = app.settings;
     return AppSlider(
-      value: (_held ?? s.d(o.key)).clamp(o.min, o.max),
+      value: _held ?? sliderValue(context, o),
       min: o.min,
       max: o.max,
       divisions: o.divisions == 0 ? null : o.divisions,

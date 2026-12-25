@@ -102,7 +102,8 @@ const options = <Opt>[
   Opt('grid.layout', 'Cover grid', 'Layout', SType.choice, 'overlay', main: true, choices: {
     'cover': 'Cover + title', 'overlay': 'Title over cover', 'bare': 'Cover only', 'list': 'Detailed list',
   }),
-  Opt('grid.width', 'Cover grid', 'Cover width', SType.slider, 170.0, main: true, min: 90, max: 420, divisions: 33),
+  // 0: what fits the screen (coverWidth).
+  Opt('grid.width', 'Cover grid', 'Cover width', SType.slider, 0.0, main: true, min: 90, max: 420, divisions: 33),
   Opt('grid.aspect', 'Cover grid', 'Cover shape (width ÷ height)', SType.slider, .7, min: .5, max: 1.5, divisions: 20),
   Opt('grid.gap', 'Cover grid', 'Spacing', SType.slider, 8.0, min: 0, max: 32, divisions: 32),
   Opt('grid.radius', 'Cover grid', 'Corner radius', SType.slider, 10.0, min: 0, max: 32, divisions: 32),
@@ -118,6 +119,7 @@ const options = <Opt>[
   Opt('grid.badgeLang', 'Cover grid', 'Show language', SType.toggle, true),
   Opt('grid.badgeSource', 'Cover grid', 'Show source', SType.toggle, false),
   Opt('grid.badgeRating', 'Cover grid', 'Show rating / favorites', SType.toggle, false),
+  Opt('grid.ribbon', 'Cover grid', 'Ribbon showing how far you’ve read', SType.toggle, true, main: true),
   Opt('grid.badgeUnread', 'Cover grid', 'Show unread chapters in the library', SType.toggle, true, main: true),
   Opt('grid.badgeDone', 'Cover grid', 'Show chapter count and language on read series', SType.toggle, false),
   Opt('grid.badgeLibrary', 'Cover grid', 'Mark titles in your library', SType.toggle, true, main: true),
@@ -207,6 +209,8 @@ const options = <Opt>[
   Opt('lib.count', 'Library', 'Show how many titles there are', SType.toggle, false),
   Opt('lib.tabCounts', 'Library', 'Show how many titles each tab holds', SType.toggle, false),
   Opt('lib.swipe', 'Library', 'Swipe between categories', SType.toggle, true, ui: 'touch'),
+  Opt('lib.reading', 'Library', 'Books you’re reading', SType.choice, 'covers', main: true,
+      choices: {'covers': 'Large covers', 'line': 'One line', 'off': 'Off'}),
   Opt('lib.openOn', 'Library', 'Library opens on', SType.choice, 'last', main: true,
       choices: {'last': 'The category I left it on', 'all': 'All'}),
   Opt('search.source', 'Search', 'Default source', SType.choice, '', main: true, open: true,

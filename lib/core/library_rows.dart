@@ -16,6 +16,7 @@ class LibraryRow {
   final LibraryTitle title;
   final LibraryRows _rows;
   const LibraryRow(this.title, this._rows);
+  TitleSummary? get summary => _rows.summaries.of(title);
   int? get unread => _rows.unreadOf(title);
 }
 

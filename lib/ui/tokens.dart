@@ -133,6 +133,9 @@ abstract final class TextSizes {
   /// Code in release notes.
   static const code = 13.0;
 
+  /// The title under the Library's big covers on phones.
+  static const bigCoverTitle = 20.0;
+
   /// iOS large titles.
   static const largeTitle = 34.0;
 }

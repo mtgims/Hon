@@ -797,7 +797,7 @@ class _CoverThemeState extends State<CoverTheme> {
     final image = c.$2;
     if (image == null) return;
     app.coverColors.of(c.$1, () => coverPixels(image)).then((s) {
-      if (mounted && widget.colors?.$1 == c.$1 && s != null) setState(() => _seed = s);
+      if (mounted && widget.colors?.$1 == c.$1 && s != _seed) setState(() => _seed = s);
     });
   }
 

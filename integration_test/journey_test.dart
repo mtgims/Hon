@@ -14,6 +14,7 @@ import 'package:hon/main.dart' show startHon;
 import 'package:hon/platform/shared_storage.dart';
 import 'package:hon/platform/pick_files.dart' show testPick;
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
+import 'package:hon/ui/reader_screen.dart' show ReaderScreen;
 import 'package:hon/ui/shell.dart' show Sidebar;
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
@@ -154,6 +155,12 @@ void main() {
     await section(t, tr('History'));
     await seen(t, find.text('My Series'));
     expect(a.library.byKey.keys, contains(key));
+
+    // The Library goes on from there: chapter 1 is still to be read, chapter 2 was left open.
+    await section(t, tr('Library'));
+    await until(t, () => 'being read', () => a.readingNow.of(a.libraryRows.rows(a.shelf.all, '')).isNotEmpty);
+    await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Continue'))}\$')));
+    await seen(t, find.byType(ReaderScreen));
     await quit(t, a);
   });
 

@@ -21,6 +21,7 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/ui/navigation.dart';
+import 'package:hon/ui/library_top.dart';
 
 late Directory dir;
 
@@ -67,10 +68,19 @@ void fill() {
     ..byKey = {delta.key: d, gamma.key: g};
 }
 
+/// Goes to a category by its name in the title line, which may have to be scrolled to first.
+Future<void> category(WidgetTester t, String name) async {
+  final f = find.text(name).first;
+  await t.ensureVisible(f);
+  await t.pumpAndSettle();
+  await t.tap(f);
+  await t.pumpAndSettle();
+}
+
 Iterable<String> shown() => find.byType(GalleryCard).evaluate().map((e) => (e.widget as GalleryCard).gallery.title);
 
 /// The site of [series]: one chapter more than the library knows.
-class _Grown extends Source {
+class Grown extends Source {
   @override
   String get id => 'plain';
   @override
@@ -249,14 +259,11 @@ void main() {
       await t.pumpAndSettle();
       expect(shown().toSet(), {'Alpha', 'Beta', 'Gamma'}, reason: 'Delta is only downloaded');
 
-      await t.tap(find.text('Reading').first);
-      await t.pumpAndSettle();
+      await category(t, 'Reading');
       expect(shown(), ['Alpha']);
-      await t.tap(find.text('Done').first);
-      await t.pumpAndSettle();
+      await category(t, 'Done');
       expect(shown(), ['Beta']);
-      await t.tap(find.text('All').first);
-      await t.pumpAndSettle();
+      await category(t, 'All');
       expect(shown(), hasLength(3));
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
@@ -288,16 +295,14 @@ void main() {
       expect(shown(), ['Alpha'], reason: 'back to Reading');
 
       // A short, slow drag springs back; the tabs stay put while the list moves.
-      final tabAt = t.getTopLeft(find.text('All'));
+      final tabAt = t.getTopLeft(find.text('Reading')), listAt = t.getTopLeft(find.text('Alpha')).dx;
       final g = await t.startGesture(t.getCenter(grid));
       for (var i = 0; i < 6; i++) {
         await g.moveBy(const Offset(-10, 0));
         await t.pump(const Duration(milliseconds: 100));
       }
-      expect(t.getTopLeft(find.text('All')), tabAt);
-      expect(t.getTopLeft(find.text('+').evaluate().isEmpty ? find.byTooltip('New category') : find.text('+')).dx, lessThan(390),
-          reason: 'the tabs are not cut');
-      expect(t.getTopLeft(find.text('Alpha')).dx, lessThan(t.getTopLeft(find.text('All')).dx), reason: 'the list follows the finger');
+      expect(t.getTopLeft(find.text('Reading')), tabAt);
+      expect(t.getTopLeft(find.text('Alpha')).dx, lessThan(listAt), reason: 'the list follows the finger');
       // Neighbours must show during the swipe, not only after it ends.
       expect(find.text('Beta'), findsOneWidget, reason: "Done's titles show beside Reading's while swiping");
       expect(t.getTopLeft(find.text('Beta')).dx, lessThan(390));
@@ -344,8 +349,7 @@ void main() {
 
     await launch();
     expect(shown().toSet(), {'Alpha', 'Beta', 'Gamma'});
-    await t.tap(find.text('Reading').first);
-    await t.pumpAndSettle();
+    await category(t, 'Reading');
     expect(shown(), ['Alpha']);
     expect(app.settings.libraryTab, reading.id);
 
@@ -357,8 +361,7 @@ void main() {
     expect(shown(), hasLength(3));
 
     app.settings.set('lib.openOn', 'last');
-    await t.tap(find.text('Done').first);
-    await t.pumpAndSettle();
+    await category(t, 'Done');
     app.shelf.deleteCategory(done.id);
     await launch();
     expect(shown(), hasLength(3), reason: 'a deleted category leaves All');
@@ -371,7 +374,7 @@ void main() {
     app.shelf.add(single('3', 'Gamma'));
     await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
     await t.pumpAndSettle();
-    expect(find.byType(TabBar), findsOneWidget);
+    expect(find.byType(CategoryLine), findsOneWidget);
     expect(find.text('All'), findsOneWidget);
     expect(shown(), ['Gamma']);
 
@@ -446,7 +449,7 @@ void main() {
   testWidgets('pulling a category down checks its series for new chapters; ⋯ edits categories', (t) async {
     await start(t);
     fill();
-    app.sources['plain'] = _Grown();
+    app.sources['plain'] = Grown();
     await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
     await t.pumpAndSettle();
     Future<void> pull() async {
@@ -454,13 +457,11 @@ void main() {
       await t.pumpAndSettle();
     }
 
-    await t.tap(find.text('Done'));
-    await t.pumpAndSettle();
+    await category(t, 'Done');
     await pull();
     expect(find.text('No series in Done to check'), findsOneWidget);
 
-    await t.tap(find.text('Reading'));
-    await t.pumpAndSettle();
+    await category(t, 'Reading');
     await pull();
     expect(find.text('1 new chapter'), findsOneWidget);
     expect(app.shelf.updates, hasLength(1));
@@ -497,9 +498,10 @@ void main() {
     await t.pumpAndSettle();
 
     // Alpha has 2 of 3 chapters unread, Gamma (not a series) counts as one.
-    final unread = {for (final e in find.byType(GalleryCard).evaluate()) (e.widget as GalleryCard).gallery.title: (e.widget as GalleryCard).unread};
+    final unread = {for (final e in find.byType(GalleryCard).evaluate()) (e.widget as GalleryCard).gallery.title: (e.widget as GalleryCard).summary?.unread};
     expect(unread, {'Alpha': 2, 'Beta': 0, 'Gamma': 1});
-    expect(find.text('2'), findsOneWidget);
+    expect(find.text('2 left'), findsOneWidget);
+    expect(find.text('Finished'), findsOneWidget);
 
     // One sheet for filter, sort and display, as Mihon has; changes apply as they are made.
     Future<void> sheet([String tab = '']) async {
@@ -539,8 +541,7 @@ void main() {
     expect(app.shelf.all.sort, 'title');
     expect(reading.sort, 'added');
 
-    await t.tap(find.text('Reading').first);
-    await t.pumpAndSettle();
+    await category(t, 'Reading');
     await sheet('Display');
     await t.tap(find.text('Detailed list'));
     await t.pumpAndSettle();
@@ -736,6 +737,7 @@ void main() {
     await start(t);
     final alpha = series('1', 'Alpha');
     app.shelf.add(alpha);
+    app.settings.set('grid.layout', 'cover');
     await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
     await t.pumpAndSettle();
     expect(find.text('3'), findsOneWidget);

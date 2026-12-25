@@ -28,6 +28,41 @@ class GridLayout extends InheritedWidget {
   bool updateShouldNotify(GridLayout old) => old.layout != layout;
 }
 
+const phoneCover = 130.0;
+
+/// How wide covers are, about: the user's size, or one that suits the screen: three across on a
+/// phone, four and more on what's wider.
+double coverWidth(BuildContext c) =>
+    app.settings.isDefault('grid.width') ? (coversPerRow(c) ? phoneCover : 185) : app.settings.d('grid.width');
+
+/// Whether the size of covers is picked as how many go in a row, as on a phone, where a width in
+/// between changes nothing.
+bool coversPerRow(BuildContext c) => !isDesktop(c) && !isTablet(c);
+
+/// [coverWidth] as how many covers go in a row of the phone held upright.
+class CoversPerRow extends StatelessWidget {
+  const CoversPerRow({super.key});
+
+  static const choices = [2, 3, 4];
+
+  @override
+  Widget build(BuildContext context) =>
+      Watch(on: [for (final k in const ['grid.width', 'grid.gap', 'ui.layout']) app.settings.part(k)], builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
+    final gap = app.settings.d('grid.gap'), room = MediaQuery.sizeOf(context).shortestSide - 2 * gap.clamp(2.0, 32.0) + gap;
+    int across(double w) => (room / (w + gap)).round().clamp(choices.first, choices.last);
+    return AppSegments(
+      segments: [for (final n in choices) (n, '$n')],
+      selected: across(coverWidth(context)),
+      onChanged: (n) => app.settings.set('grid.width', n == across(phoneCover) ? null : (room / n - gap).clamp(90.0, 420.0)),
+    );
+  }
+}
+
+/// What a slider shows for [o]: its value, or the one Hon picks while the user left it alone.
+double sliderValue(BuildContext c, Opt o) => (o.key == 'grid.width' ? coverWidth(c) : app.settings.d(o.key)).clamp(o.min, o.max).toDouble();
+
 /// The room of a title under its cover.
 double captionHeight(BuildContext c) => app.settings.i('grid.titleLines') * MediaQuery.textScalerOf(c).scale(12) / 12 * 16.5 + 14;
 
@@ -58,15 +93,14 @@ class GridTools extends StatelessWidget {
             message: tr('Cover size (Ctrl + wheel)'),
             child: SizedBox(
                 width: 120,
-                child: Slider(value: s.d('grid.width').clamp(90, 420), min: 90, max: 420, onChanged: (v) => s.set('grid.width', v))),
+                child: Slider(value: coverWidth(context).clamp(90, 420), min: 90, max: 420, onChanged: (v) => s.set('grid.width', v))),
           ),
       ]),
     );
   }
 }
 
-void zoomGrid(int d) =>
-    app.settings.set('grid.width', (app.settings.d('grid.width') + d * 20).clamp(90.0, 420.0));
+void zoomGrid(BuildContext c, int d) => app.settings.set('grid.width', (coverWidth(c) + d * 20).clamp(90.0, 420.0));
 
 
 /// Ctrl/Shift multi-selection over an ordered list of keys.

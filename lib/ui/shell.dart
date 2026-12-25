@@ -210,9 +210,9 @@ class _ShellState extends State<Shell> {
     } else if (on('app.blacklist')) {
       nav.go('blacklist');
     } else if (on('app.zoomIn')) {
-      zoomGrid(1);
+      zoomGrid(context, 1);
     } else if (on('app.zoomOut')) {
-      zoomGrid(-1);
+      zoomGrid(context, -1);
     } else {
       return false;
     }

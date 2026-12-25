@@ -543,7 +543,7 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
   Widget _build(BuildContext context) {
     final edge = isDesktop(context) ? 24.0 : 16.0;
     // Narrow enough on a phone that the next cover peeks in.
-    final w = math.min(app.settings.d('grid.width'), MediaQuery.sizeOf(context).width / 2.6).clamp(100.0, 180.0);
+    final w = math.min(coverWidth(context), MediaQuery.sizeOf(context).width / 2.6).clamp(100.0, 180.0);
     final layout = GridLayout.covers(context), h = GridLayout.heightOf(context, layout, w);
     final p = Palette(context), text = Theme.of(context).textTheme;
     final versions = app.settings.b('versions.show') && sources.length > 1;

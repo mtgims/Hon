@@ -239,6 +239,9 @@ class History extends ChangeNotifier with Store {
   /// When something of the series was last read (not marked or hidden); null if never.
   DateTime? lastReadIn(String seriesKey) => _heads?[seriesKey]?.last?.at;
 
+  /// The reading [lastReadIn] goes by.
+  Progress? lastIn(String seriesKey) => _heads?[seriesKey]?.last;
+
   /// [g]'s reading. A chapter's is known once its series is here ([loadSeries]); until then this
   /// is null and the series is on its way, and its part is told when it's in.
   Progress? of(Gallery g) {

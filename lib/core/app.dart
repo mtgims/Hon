@@ -17,6 +17,7 @@ import 'library_writes.dart';
 import 'local_import.dart';
 import 'models.dart';
 import 'net.dart';
+import 'reading_now.dart';
 import 'secrets.dart';
 import 'settings.dart';
 import 'shelf.dart';
@@ -70,6 +71,7 @@ class App {
   late Updater updates;
   late final chapters = ChapterLists(library, history, settings, downloads, sources);
   late final Summaries summaries;
+  late final readingNow = ReadingNow(shelf, library, history, chapters, summaries, settings);
   late final libraryRows = LibraryRows(shelf, library, history, summaries, settings, sources);
 
   /// While library.json and history.json are brought into hon.db, on the first start after it.

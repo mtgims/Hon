@@ -14,6 +14,9 @@ class Pane extends StatelessWidget {
   final List<Widget> compact;
   /// [BarSearch] shown over the title bar.
   final Widget? search;
+
+  /// In the title's place; [title] is still the page's name.
+  final Widget? heading;
   const Pane(
       {super.key,
       required this.title,
@@ -25,13 +28,14 @@ class Pane extends StatelessWidget {
       this.onBack,
       this.header,
       this.compact = const [],
-      this.search});
+      this.search,
+      this.heading});
 
   String _mode(BuildContext context) {
     if (isDesktop(context)) return 'desktop';
     final top = onBack == null && !hasPageBelow(context);
     if (top && isTablet(context)) return 'tablet';
-    if (top && iosStyle(context)) return titleInBar(context, title, subtitle, actions) ? 'ios-inline' : 'ios';
+    if (top && iosStyle(context)) return heading != null || titleInBar(context, title, subtitle, actions) ? 'ios-inline' : 'ios';
     return 'phone';
   }
 
@@ -71,7 +75,7 @@ class Pane extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(24, 14, 14, 6),
               child: Row(children: [
                 Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                  child: heading ?? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
                     Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.headlineMedium?.copyWith(fontWeight: FontWeight.w800)),
                     if (subtitle != null)
                       Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
@@ -91,6 +95,7 @@ class Pane extends StatelessWidget {
       return _LargeTitle(
           inline: _mode(context) == 'ios-inline',
           title: title,
+          heading: heading,
           subtitle: subtitle,
           actions: this.actions,
           leading: link == null || compact.isEmpty ? null : link.compact(compact, glassy: true),
@@ -108,8 +113,8 @@ class Pane extends StatelessWidget {
           leadingWidth: ios ? Glass.leadingWidth : null,
           toolbarHeight: ios ? Glass.bar + 4 : null,
           // Apple centres titles whatever the bar holds; Flutter only with fewer than two actions.
-          centerTitle: ios ? true : null,
-          title: Column(crossAxisAlignment: ios ? CrossAxisAlignment.center : CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          centerTitle: ios ? heading == null : null,
+          title: heading ?? Column(crossAxisAlignment: ios ? CrossAxisAlignment.center : CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
             if (subtitle != null)
               Text(subtitle!, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.muted)),
@@ -153,7 +158,7 @@ class Pane extends StatelessWidget {
               const SizedBox(width: 8),
             ],
             Expanded(
-              child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+              child: heading ?? Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
                 Flexible(
                   child: Tooltip(
                     message: title.length > 60 ? title : '',
@@ -198,11 +203,11 @@ class _LargeTitle extends StatefulWidget {
   final Widget? toolbar, fab;
   final Widget body;
   final _Link? link; // in the list header instead (PaneHeader)
-  final Widget? leading, search;
+  final Widget? leading, search, heading;
   /// In the bar beside the buttons, see [titleInBar].
   final bool inline;
   const _LargeTitle(
-      {this.inline = false, required this.title, this.subtitle, required this.actions, this.leading, this.toolbar, required this.body, this.fab, this.link, this.search});
+      {this.inline = false, this.heading, required this.title, this.subtitle, required this.actions, this.leading, this.toolbar, required this.body, this.fab, this.link, this.search});
   @override
   State<_LargeTitle> createState() => _LargeTitleState();
 }
@@ -228,7 +233,7 @@ class _LargeTitleState extends State<_LargeTitle> {
             child: child);
     final bar = NavigationToolbar(
       leading: widget.leading == null ? null : Padding(padding: const EdgeInsets.only(left: Glass.margin), child: widget.leading),
-      middle: fade(small),
+      middle: widget.heading == null ? fade(small) : null,
       trailing: Padding(padding: const EdgeInsets.only(right: Glass.margin), child: barActions(context, widget.actions)),
       middleSpacing: 8,
     );
@@ -248,7 +253,9 @@ class _LargeTitleState extends State<_LargeTitle> {
                       top: 0,
                       bottom: 0,
                       right: barActionsWidth(widget.actions) + Glass.margin,
-                      child: IgnorePointer(
+                      child: widget.heading != null
+                          ? Padding(padding: const EdgeInsets.only(left: 18, right: Gaps.min), child: widget.heading)
+                          : IgnorePointer(
                         child: fade(
                             out: true,
                             Padding(

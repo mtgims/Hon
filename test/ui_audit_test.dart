@@ -50,6 +50,7 @@ import 'package:hon/platform/pick_files.dart' show testPick;
 import 'package:hon/ui/import_screen.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/library_folder.dart';
+import 'package:hon/ui/library_top.dart' show LibraryTop;
 import 'package:hon/core/library_move.dart';
 import 'package:hon/ui/move_screen.dart';
 import 'support/fake_storage.dart';
@@ -386,7 +387,7 @@ class Audit {
       if (_brokenWord(r) case final w?) add('a word broken across lines: "$w" in "$s"');
       if (!r.didExceedMaxLines || s.length > 32) continue;
       // Titles of galleries and of pages in the top bar may be cut; labels may not.
-      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
+      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is LibraryTop || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
         continue;
       }
       add('cut off: "$s"');
@@ -820,6 +821,15 @@ Future<void> tour(Audit a) async {
   nav.keys['library']!.currentState!.pop();
   await settle(t);
 
+  await t.drag(find.byType(GalleryGrid).hitTestable().first, const Offset(0, -500));
+  await settle(t);
+  await a.check('Library, scrolled', targets: false);
+  await t.drag(find.byType(GalleryGrid).hitTestable().first, const Offset(0, 2000));
+  await settle(t);
+  app.settings.set('lib.reading', 'line');
+  await settle(t);
+  await a.check('Library, one line');
+
   // A card's own menu: long press on touch, right click on desktop.
   final card = find.byType(GalleryCard).hitTestable().first;
   List<MenuAct>? items;
@@ -841,10 +851,15 @@ Future<void> tour(Audit a) async {
     a._texts();
   }
   await a.close();
+  app.settings.set('lib.reading', null);
+  await settle(t);
 
   await t.tap(find.byTooltip(tr('Filter, sort and display')).hitTestable().first);
   await settle(t, 3);
   await a.check('Library › filter, sort and display');
+  await t.tap(find.text(tr('Display')).hitTestable().first);
+  await settle(t, 2);
+  await a.check('Library › filter, sort and display › Display');
   await a.close();
 
   // The user's own files, found but not imported yet: a series, titles and what can't be read.

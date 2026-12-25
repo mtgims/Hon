@@ -218,7 +218,7 @@ class _CatalogueGridState extends State<CatalogueGrid> with AutomaticKeepAliveCl
       on: [app.settings.part('grid.'), app.settings.part('ui.layout'), app.settings.part('catalogue.names'), session.part(CatalogueSession.countPart)],
       builder: (context, _) {
         final s = app.settings, desk = isDesktop(context);
-        final gap = s.d('grid.gap') + (desk ? 4 : 0), w = s.d('grid.width');
+        final gap = s.d('grid.gap') + (desk ? 4 : 0), w = coverWidth(context);
         final layout = GridLayout.covers(context);
         final edge = desk ? 24.0 : gap.clamp(2.0, 32.0);
         final count = session.count;

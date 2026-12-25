@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/app.dart';
 import '../../core/l10n.dart';
+import '../../core/settings.dart' show Opt;
 import '../navigation.dart';
 import '../tokens.dart';
 import '../widgets.dart' show Watch;

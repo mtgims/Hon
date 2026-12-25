@@ -19,10 +19,11 @@ import 'models.dart';
 ///
 /// `summary` is what the library shows of each title's chapters, worked out from the others:
 /// `stale` is set by every write to that series' history or chapters, `inputs` names what it was
-/// worked out with that isn't in this file (the chapter filter, chapters saved on disk).
+/// worked out with that isn't in this file (the chapter filter, chapters saved on disk). `done` of
+/// `total` is how far the title is read.
 ///
 /// `meta` also notes the history.json and library.json last brought in.
-const honSchema = Schema(3, [
+const honSchema = Schema(4, [
   'CREATE TABLE series (key TEXT PRIMARY KEY, details TEXT NOT NULL) WITHOUT ROWID',
   '''CREATE TABLE history (
     series TEXT NOT NULL, chapter TEXT NOT NULL, page INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -31,10 +32,17 @@ const honSchema = Schema(3, [
     spot REAL, PRIMARY KEY (series, chapter)) WITHOUT ROWID''',
   'CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID',
   ..._library,
+  ..._howFar,
 ], upgrade: {
   1: _library,
   2: ['ALTER TABLE history ADD COLUMN spot REAL'],
+  3: _howFar,
 });
+
+const _howFar = [
+  'ALTER TABLE summary ADD COLUMN done INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE summary ADD COLUMN total INTEGER NOT NULL DEFAULT 0',
+];
 
 const _library = [
   '''CREATE TABLE titles (key TEXT NOT NULL UNIQUE, added INTEGER NOT NULL, categories TEXT NOT NULL DEFAULT '',

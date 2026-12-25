@@ -1,0 +1,823 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app.dart';
+import '../core/blacklist.dart';
+import '../core/l10n.dart';
+import '../core/local_pages.dart';
+import '../core/shelf.dart';
+import 'gallery_card.dart';
+import 'kit/kit.dart';
+import 'title_page.dart' show CoverTheme;
+import 'tokens.dart';
+import 'widgets.dart';
+
+/// Sideways swipe progress between categories, in list widths; the names follow it.
+class CategorySwipe extends ValueNotifier<double> {
+  CategorySwipe() : super(0);
+  double width = 1;
+
+  /// The category sliding in when it isn't the one beside: its name was tapped.
+  int? far;
+}
+
+/// The library's categories as its page's title: the shown one stands out, a tap goes to another.
+class CategoryLine extends StatefulWidget {
+  const CategoryLine({super.key, required this.tabs, required this.current, required this.swipe, required this.label, required this.onPick, required this.onMenu, required this.onAdd});
+  final List<ShelfCategory> tabs;
+  final ShelfCategory current;
+  final CategorySwipe swipe;
+  final String Function(ShelfCategory) label;
+  final void Function(ShelfCategory) onPick;
+  final void Function(BuildContext anchor, ShelfCategory c, Offset? at) onMenu;
+  final VoidCallback onAdd;
+  @override
+  State<CategoryLine> createState() => _CategoryLineState();
+}
+
+class _CategoryLineState extends State<CategoryLine> {
+  final _keys = <String, GlobalKey>{};
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _reveal(jump: true);
+  }
+
+  @override
+  void didUpdateWidget(CategoryLine old) {
+    super.didUpdateWidget(old);
+    if (old.current.id != widget.current.id) _reveal();
+  }
+
+  void _reveal({bool jump = false}) => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = mounted ? _keys[widget.current.id]?.currentContext : null;
+        if (c != null) Scrollable.ensureVisible(c, alignment: .5, duration: jump ? Duration.zero : Motion.of(Motion.medium), curve: Curves.easeOut);
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), desk = isDesktop(context);
+    final style = (desk ? Theme.of(context).textTheme.titleLarge : Theme.of(context).textTheme.headlineSmall)
+        ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -.3);
+    final at = widget.tabs.indexOf(widget.current);
+    final line = SingleChildScrollView(
+      controller: _scroll,
+      scrollDirection: Axis.horizontal,
+      child: Row(children: [
+        for (final (i, t) in widget.tabs.indexed)
+          Builder(
+            key: _keys[t.id] ??= GlobalKey(),
+            builder: (c) => Semantics(
+              button: true,
+              selected: i == at,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(Radii.sm),
+                onTap: () => widget.onPick(t),
+                onLongPress: () {
+                  haptic();
+                  widget.onMenu(c, t, null);
+                },
+                onSecondaryTapUp: (d) => widget.onMenu(c, t, d.globalPosition),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.only(start: i == 0 ? 0 : 8, end: 8),
+                    child: Align(
+                      widthFactor: 1,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: widget.swipe,
+                        builder: (_, o, _) {
+                          final near = i == at ? 1 - o.abs() : i == (widget.swipe.far ?? at + o.sign.toInt()) ? o.abs() : 0.0;
+                          return Text(widget.label(t), maxLines: 1, style: style?.copyWith(color: Color.lerp(p.s.outline, p.s.onSurface, near)));
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        IconButton(tooltip: tr('New category'), icon: const Icon(Icons.add), color: p.muted, onPressed: widget.onAdd),
+      ]),
+    );
+    final page = desk ? p.page : Theme.of(context).scaffoldBackgroundColor;
+    Widget fade(bool start) => PositionedDirectional(
+          start: start ? 0 : null,
+          end: start ? null : 0,
+          top: 0,
+          bottom: 0,
+          width: 24,
+          child: IgnorePointer(
+            child: DecoratedBox(
+                decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                        begin: start ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
+                        end: start ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
+                        colors: [page.withValues(alpha: 0), page]))),
+          ),
+        );
+    // Names go on past the edge they fade at.
+    return Stack(alignment: AlignmentDirectional.centerStart, children: [
+      line,
+      ListenableBuilder(listenable: _scroll, builder: (_, _) => _scroll.hasClients && _scroll.offset > 1 ? fade(true) : const SizedBox.shrink()),
+      fade(false),
+    ]);
+  }
+}
+
+/// How big the covers of the books being read are drawn.
+typedef _Look = ({double width, double height, double gap, bool wide});
+
+/// The books being read over a category's [grid]: large covers to swipe through, and the one in
+/// the middle's name with a button to read on. Scrolled up, that cover shrinks with the page into
+/// a slim line that stays. They slide away under the bar while [hidden], and back. [room] is the
+/// size of the page's list, [scroll] its position.
+class LibraryTop extends StatefulWidget {
+  const LibraryTop({super.key, required this.category, required this.books, required this.room, required this.grid, this.scroll, this.hidden = false});
+  final String category;
+  final List<LibraryRow> books;
+  final Size room;
+  final Widget Function(List<Widget> slivers) grid;
+  final ScrollController? scroll;
+  final bool hidden;
+  @override
+  State<LibraryTop> createState() => _LibraryTopState();
+}
+
+class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateMixin {
+  PageController? _pages;
+  final _at = ValueNotifier(0);
+  double _slot = 0;
+  bool _round = false;
+
+  /// Blurred by the user's filters, and tapped to be shown.
+  final _revealed = <String>{};
+
+  /// Still the last ones while they slide away.
+  late List<LibraryRow> _books = widget.books;
+
+  bool get _wanted => widget.books.isNotEmpty && !widget.hidden && app.settings.s('lib.reading') != 'off';
+  late final _slide = AnimationController(vsync: this, value: _wanted ? 1 : 0)
+    ..addListener(_keepPlace)
+    ..addStatusListener(_gone);
+  late final _shown = CurvedAnimation(parent: _slide, curve: Curves.easeInOutCubic);
+  double _was = 1;
+  final _header = GlobalKey();
+
+  // Turning a round of pages either way never ends in practice.
+  static const _rounds = 1000;
+  int get _count => _books.length;
+
+  LibraryRow _book(int page) => _books[page % _count];
+
+  @override
+  void initState() {
+    super.initState();
+    _was = _shown.value;
+  }
+
+  @override
+  void didUpdateWidget(LibraryTop old) {
+    super.didUpdateWidget(old);
+    final to = _wanted ? 1.0 : 0.0, moved = old.category != widget.category;
+    if (moved || !Motion.on) {
+      _was = to;
+      _slide.value = to;
+    } else if (_slide.isAnimating ? (_slide.status == AnimationStatus.forward) != (to == 1) : _slide.value != to) {
+      _slide.duration = Motion.of(Motion.slow);
+      to == 1 ? _slide.forward() : _slide.reverse();
+    }
+    if (identical(old.books, widget.books) || widget.books.isEmpty) return;
+    final last = _books;
+    _books = widget.books;
+    if (moved || last.isEmpty) return _drop(0);
+    final before = [for (final b in last) b.title.key], now = [for (final b in _books) b.title.key];
+    if (before.length == now.length && before.indexed.every((e) => now[e.$1] == e.$2)) return;
+    // One just read comes first and is shown; else the one in the middle stays there.
+    final same = before.first == now.first ? now.indexOf(before[_at.value % before.length]) : 0;
+    _drop(math.max(0, same));
+  }
+
+  /// Away, they're not built: they come back on the same book.
+  void _gone(AnimationStatus s) {
+    if (s == AnimationStatus.dismissed && _pages != null) setState(() => _drop(_at.value % _count));
+  }
+
+  /// The covers scrolled past give or take their room without moving what's on screen.
+  void _keepPlace() {
+    final was = _was, now = _was = _shown.value, scroll = widget.scroll;
+    final sliver = _header.currentContext?.findRenderObject();
+    if (sliver is RenderSliver) _above = sliver.constraints.precedingScrollExtent;
+    if (was == now || scroll == null || !scroll.hasClients) return;
+    final before = _above, past = scroll.position.pixels - before;
+    if (past <= 0) return;
+    scroll.position.correctPixels(before + (past <= _full * was ? past * now / was : past - _full * (was - now)));
+  }
+
+  /// What's above them in the list, and all their room.
+  double _above = 0, _full = 0;
+
+  /// Starts the pages again with book [at] in the middle.
+  void _drop(int at) {
+    final old = _pages;
+    _pages = null;
+    if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    _start = at;
+  }
+
+  int _start = 0;
+
+  PageController _controller(double slot) {
+    final round = _count > 2;
+    if (_pages != null && (slot != _slot || round != _round)) _drop(_at.value % _count);
+    if (_pages case final c?) return c;
+    _slot = slot;
+    _round = round;
+    final first = _start + (round ? _rounds * _count : 0);
+    _at.value = first;
+    return _pages = PageController(initialPage: first, viewportFraction: (slot / widget.room.width).clamp(.05, 1.0));
+  }
+
+  @override
+  void dispose() {
+    _shown.dispose();
+    _slide.dispose();
+    _pages?.dispose();
+    _at.dispose();
+    _keys.dispose();
+    super.dispose();
+  }
+
+  /// The arrow keys turn the covers once one was clicked.
+  final _keys = FocusNode(debugLabel: 'big covers');
+
+  void _go(int page) {
+    if (isDesktop(context)) _keys.requestFocus();
+    Motion.page(_pages!, page, d: Motion.slow);
+  }
+
+  _Look? _look(BuildContext context) {
+    if (app.settings.s('lib.reading') != 'covers') return null;
+    final room = widget.room, wide = isDesktop(context) || isTablet(context);
+    final aspect = app.settings.d('grid.aspect');
+    // Room for its name under it and the start of the grid.
+    final height = math.min(room.width * (wide ? .6 : .74) / aspect, (room.height - BarRoom.of(context)) * .7);
+    if (height < 280) return null;
+    return (width: height * aspect, height: height, gap: wide ? 26.0 : 14.0, wide: wide);
+  }
+
+  // Always one sliver, so the grid under it isn't made again when the covers come or go.
+  @override
+  Widget build(BuildContext context) => widget.grid([_count == 0 ? const SliverToBoxAdapter() : _top(context)]);
+
+  Widget _top(BuildContext context) {
+    final look = _look(context);
+    // One is a slim line without the covers.
+    final pages = look == null ? null : _controller(look.width * .95 + look.gap);
+    if (pages == null) _at.value = 0;
+    final width = widget.room.width, wide = look?.wide ?? false, edge = isDesktop(context) ? 24.0 : 16.0, side = wide ? 32.0 : 24.0;
+    final text = Theme.of(context).textTheme, big = _bigStyle(context, wide: wide);
+    final ratio = (text.titleSmall?.fontSize ?? 14) / (big?.fontSize ?? 24);
+    final spot = text.bodyMedium, spotRatio = (text.bodySmall?.fontSize ?? 12) / (spot?.fontSize ?? 14);
+    final titleHeight = measureText(context, 'Ag', big).height, spotHeight = measureText(context, 'Ag', spot).height;
+    final slim = math.max(62.0, titleHeight * ratio + 2 + spotHeight * spotRatio + 16);
+    final names = math.max(slim, math.max(48.0, titleHeight + 2 + spotHeight) + 40);
+    final button = wide ? measureText(context, tr('Continue'), text.labelLarge).width + 80 : 60.0;
+    // Room for the words under the cover and in the line: they're cut once, where they fit in both.
+    final cover = look?.height ?? 0, beside = width - 2 * edge - _Shape.thumb.width - 12 - 8 - button;
+    final under = look == null ? double.infinity : width - 2 * side - (wide ? 28 : 12) - button;
+    final shape = _Shape(
+      width: width,
+      cover: cover,
+      names: names,
+      slim: slim,
+      edge: edge,
+      side: side,
+      wide: wide,
+      ratio: ratio,
+      spotRatio: spotRatio,
+      titleHeight: titleHeight,
+      spotHeight: spotHeight,
+      title: math.max(0, math.min(under, beside / ratio)),
+      spot: math.max(0, math.min(under, beside / spotRatio)),
+      pixels: MediaQuery.devicePixelRatioOf(context),
+    );
+    _full = shape.full;
+
+    Widget now(Widget Function(BuildContext context, LibraryRow row) build) => ValueListenableBuilder<int>(
+        valueListenable: _at, builder: (_, i, _) => _CoverAccent(_book(i), child: Builder(builder: (c) => build(c, _book(i)))));
+    // Swiped halfway, the words fade out and the next one's in.
+    Widget words(Widget Function(BuildContext context, LibraryRow row) build) => IgnorePointer(
+          child: pages == null
+              ? now(build)
+              : AnimatedBuilder(
+                  animation: pages,
+                  builder: (_, child) => Opacity(opacity: (1 - 2 * _away(pages, _at.value).abs()).clamp(0.0, 1.0), child: child),
+                  child: now(build)),
+        );
+    final titled = _Drawn(), placed = _Drawn();
+    // Made here, not per scrolled frame: scrolling only moves and scales them.
+    final parts = [
+      for (final w in [
+        ExcludeSemantics(
+          child: now((c, r) {
+            final p = Palette(c);
+            return Material(
+              color: p.s.surfaceContainerLow,
+              shape: Border(bottom: BorderSide(color: p.border)),
+              child: InkWell(canRequestFocus: false, onTap: () => openDetail(context, r.title.gallery, item: r.title.item)),
+            );
+          }),
+        ),
+        look == null ? const SizedBox() : now((_, _) => const _Glow()),
+        look == null
+            ? const SizedBox()
+            : _Covers(
+                key: ObjectKey(pages), pages: pages!, keys: _keys, count: _count, round: _round, look: look, book: _book, revealed: _revealed, onPage: (i) => _at.value = i, go: _go, onReveal: _reveal),
+        IgnorePointer(
+          child: ExcludeSemantics(
+            child: now((_, r) {
+              final cover = GalleryCover(r.title.gallery, key: ValueKey(r.title.key), item: r.title.item, width: _Shape.thumb.width);
+              return ClipRRect(borderRadius: BorderRadius.circular(Radii.xs), child: _hidden(r) ? blurredCover(cover) : cover);
+            }),
+          ),
+        ),
+        _Line(titled, child: words((_, r) => Text(_hidden(r) ? tr('Blurred by your filters') : displayTitle(r.title.gallery), maxLines: 1, overflow: TextOverflow.ellipsis, style: big))),
+        _Line(placed, child: words((c, r) => _Spot(r, style: spot?.copyWith(color: Palette(c).muted)))),
+        now((c, r) {
+          void read() => unawaited(openReader(context, r.title.gallery, item: r.title.item));
+          return wide
+              ? FilledButton.icon(icon: const Icon(Icons.play_arrow_rounded), label: Text(tr('Continue')), onPressed: read)
+              : IconButton.filled(
+                  tooltip: tr('Continue'), style: IconButton.styleFrom(fixedSize: const Size(60, 48)), icon: const Icon(Icons.play_arrow_rounded, size: 28), onPressed: read);
+        }),
+      ])
+        w is _Line ? w : RepaintBoundary(child: w),
+    ];
+    return AnimatedBuilder(
+      animation: _shown,
+      builder: (_, _) => _shown.value == 0
+          ? const SliverToBoxAdapter()
+          : SliverPersistentHeader(key: _header, pinned: true, delegate: _TopDelegate(shape, _shown.value, parts, titled, placed)),
+    );
+  }
+
+  bool _hidden(LibraryRow r) => !_revealed.contains(r.title.key) && app.settings.verdict(r.title.gallery, 'library').action == BlAction.blur;
+
+  void _reveal(LibraryRow r) => setState(() => _revealed.add(r.title.key));
+}
+
+/// On phones no larger than leaves room for as much of a long title as the line has.
+TextStyle? _bigStyle(BuildContext context, {required bool wide}) => Theme.of(context)
+    .textTheme
+    .headlineSmall
+    ?.copyWith(fontSize: wide ? null : TextSizes.bigCoverTitle, fontWeight: FontWeight.w800, letterSpacing: -.3, height: 1.15);
+
+class _Covers extends StatelessWidget {
+  const _Covers(
+      {super.key, required this.pages, required this.keys, required this.count, required this.round, required this.look, required this.book, required this.revealed, required this.onPage, required this.go, required this.onReveal});
+  final PageController pages;
+  final FocusNode keys;
+  final int count;
+  final bool round;
+  final _Look look;
+  final LibraryRow Function(int page) book;
+  final Set<String> revealed;
+  final void Function(int page) onPage, go;
+  final void Function(LibraryRow) onReveal;
+
+  int get _now => pages.hasClients && pages.position.haveDimensions ? pages.page!.round() : pages.initialPage;
+
+  void _step(int by) {
+    final to = _now + by;
+    if (round || to >= 0 && to < count) go(to);
+  }
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _step(-1),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () => _step(1),
+        },
+        child: Focus(
+          focusNode: keys,
+          child: Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: SizedBox(
+            height: look.height,
+            // The page's bars follow its own list only.
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (_) => true,
+              child: PageView.builder(
+                controller: pages,
+                clipBehavior: Clip.none,
+                physics: count == 1 ? const NeverScrollableScrollPhysics() : null,
+                itemCount: round ? null : count,
+                onPageChanged: onPage,
+                itemBuilder: (context, i) => _BigCover(book(i), page: i, pages: pages, look: look, revealed: revealed, go: go, onReveal: onReveal),
+              ),
+            ),
+          ),
+        ),
+        ),
+      );
+}
+
+/// How far [page] is from the middle, in pages.
+double _away(PageController pages, int page) => (pages.hasClients && pages.position.haveDimensions ? pages.page! : pages.initialPage) - page.toDouble();
+
+class _BigCover extends StatelessWidget {
+  const _BigCover(this.row, {required this.page, required this.pages, required this.look, required this.revealed, required this.go, required this.onReveal});
+  final LibraryRow row;
+  final int page;
+  final PageController pages;
+  final _Look look;
+  final Set<String> revealed;
+  final void Function(int) go;
+  final void Function(LibraryRow) onReveal;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = row.title, g = t.gallery, s = app.settings;
+    final action = revealed.contains(t.key) ? null : s.verdict(g, 'library').action;
+    final blurred = action == BlAction.blur;
+    Widget cover = GalleryCover(g, item: t.item, width: look.width);
+    if (blurred) cover = blurredCover(cover);
+    if (action == BlAction.dim) cover = Opacity(opacity: s.d('bl.dim'), child: cover);
+    void menu([Offset? at]) => showGalleryMenu(context, g, at: at, item: t.item);
+    final radius = BorderRadius.circular(Radii.md);
+    final card = RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(borderRadius: radius, boxShadow: const [BoxShadow(color: Color.fromARGB(120, 0, 0, 0), blurRadius: 28, offset: Offset(0, 10))]),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: CustomPaint(
+            foregroundPainter: s.b('grid.ribbon') ? RibbonPainter(row.summary?.part ?? 0, Theme.of(context).colorScheme.primary, width: look.wide ? 24 : 20, right: look.wide ? 28 : 20) : null,
+            child: cover,
+          ),
+        ),
+      ),
+    );
+    return OverflowBox(
+      minWidth: look.width,
+      maxWidth: look.width,
+      child: AnimatedBuilder(
+        animation: pages,
+        child: card,
+        builder: (context, card) {
+          final from = _away(pages, page), away = from.abs().clamp(0.0, 1.0), middle = away < .5;
+          return _Aside(
+            from: from,
+            scale: 1 - .1 * away,
+            // The covers beside it are reached by turning the pages.
+            child: ExcludeSemantics(excluding: !middle, child: Stack(fit: StackFit.expand, children: [
+              card!,
+              if (away > 0) IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(color: Colors.black.withValues(alpha: .5 * away), borderRadius: radius))),
+              Semantics(
+                button: true,
+                label: blurred ? tr('Blurred by your filters') : displayTitle(g),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    borderRadius: radius,
+                    onTap: () => !middle
+                        ? go(page)
+                        : blurred
+                            ? onReveal(row)
+                            : openDetail(context, g, item: t.item),
+                    onLongPress: isDesktop(context)
+                        ? null
+                        : () {
+                            haptic();
+                            menu();
+                          },
+                    onSecondaryTapUp: (d) => menu(d.globalPosition),
+                  ),
+                ),
+              ),
+            ])),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// The middle cover's colour behind the covers.
+class _Glow extends StatelessWidget {
+  const _Glow();
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: p.s.primary),
+      duration: Motion.of(Motion.slow),
+      builder: (_, c, _) => DecoratedBox(
+        decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: const [0, .55, 1], colors: [
+          c!.withValues(alpha: 0),
+          c.withValues(alpha: .26),
+          c.withValues(alpha: 0),
+        ])),
+      ),
+    );
+  }
+}
+
+/// The covers beside the middle one leave by the sides as it shrinks.
+class _Aside extends StatelessWidget {
+  const _Aside({required this.from, required this.scale, required this.child});
+  final double from, scale;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = context.dependOnInheritedWidgetOfExactType<_Leaving>()!;
+    return Transform.translate(offset: Offset(-from * a.by, 0), child: Transform.scale(scale: scale, child: child));
+  }
+}
+
+class _Leaving extends InheritedWidget {
+  const _Leaving({required this.by, required super.child});
+  final double by;
+  @override
+  bool updateShouldNotify(_Leaving old) => old.by != by;
+}
+
+/// How a line of words is drawn, set just before it's painted: [scale] of its size, placed on a whole
+/// pixel [rest] short of where it goes.
+class _Drawn {
+  Offset rest = Offset.zero;
+  double scale = 1;
+  bool changing = false;
+}
+
+/// A line of words that changes size. Letters are drawn at whole pixels of height, so one scaled a
+/// little at a time stays as tall while it gets narrower, then drops: while its size changes it's
+/// scaled as a picture instead, always one taken on whole pixels, or its letters come out a row
+/// taller or shorter from one frame to the next.
+class _Line extends SingleChildRenderObjectWidget {
+  const _Line(this.drawn, {required super.child});
+  final _Drawn drawn;
+  @override
+  _RenderLine createRenderObject(BuildContext context) => _RenderLine(drawn);
+  @override
+  void updateRenderObject(BuildContext context, _RenderLine r) => r.drawn = drawn;
+}
+
+class _RenderLine extends RenderProxyBox {
+  _RenderLine(this._drawn);
+  _Drawn _drawn;
+  set drawn(_Drawn v) {
+    if (v == _drawn) return;
+    _drawn = v;
+    markNeedsPaint();
+  }
+
+  Matrix4 get _scale => Matrix4.translationValues(_drawn.rest.dx, _drawn.rest.dy, 0)..scaleByDouble(_drawn.scale, _drawn.scale, 1, 1);
+
+  @override
+  bool get alwaysNeedsCompositing => child != null;
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) => transform.multiply(_scale);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_drawn.changing) {
+      layer = context.pushTransform(needsCompositing, offset, _scale, super.paint, oldLayer: layer is TransformLayer ? layer as TransformLayer : null);
+      return;
+    }
+    final about = Matrix4.translationValues(offset.dx, offset.dy, 0)
+      ..multiply(_scale)
+      ..translateByDouble(-offset.dx, -offset.dy, 0, 1);
+    final picture = layer is ImageFilterLayer ? layer! as ImageFilterLayer : ImageFilterLayer();
+    picture.imageFilter = ImageFilter.matrix(about.storage, filterQuality: FilterQuality.medium);
+    layer = picture;
+    context.pushLayer(picture, super.paint, offset);
+  }
+}
+
+/// The sizes everything at the top is laid out from, once.
+class _Shape {
+  const _Shape(
+      {required this.width, required this.cover, required this.names, required this.slim, required this.edge, required this.side, required this.wide,
+      required this.ratio, required this.spotRatio, required this.titleHeight, required this.spotHeight, required this.title, required this.spot, required this.pixels});
+
+  /// [cover] is the large cover's height, 0 for the slim line only; [names] the room of the words
+  /// under it and [slim] the line's. [title] and [spot] are how wide the two lines of words can be at
+  /// their full size, [ratio] and [spotRatio] how small they get in the line.
+  final double width, cover, names, slim, edge, side, ratio, spotRatio, titleHeight, spotHeight, title, spot, pixels;
+  final bool wide;
+
+  static const thumb = Size(32, 46);
+  static const above = 6.0;
+
+  /// How wide a cover [tall] tall is.
+  static double wideAt(double tall) => thumb.width * tall / thumb.height;
+
+  double get full => cover == 0 ? slim : above + cover + names;
+
+  BoxConstraints of(int part) => switch (part) {
+        0 => BoxConstraints.tightFor(width: width, height: slim),
+        1 || 2 => BoxConstraints.tightFor(width: width, height: cover == 0 ? 0 : above + cover),
+        3 => BoxConstraints.tight(thumb),
+        4 => BoxConstraints(maxWidth: title),
+        5 => BoxConstraints(maxWidth: spot),
+        _ => BoxConstraints(maxWidth: width),
+      };
+}
+
+class _TopDelegate extends SliverPersistentHeaderDelegate {
+  const _TopDelegate(this.shape, this.shown, this.parts, this.titled, this.placed);
+  final _Drawn titled, placed;
+  final _Shape shape;
+  final double shown;
+  final List<Widget> parts;
+
+  @override
+  double get maxExtent => shape.full * shown;
+  @override
+  double get minExtent => shape.slim * shown;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    final room = maxExtent - minExtent, m = _Morph(shape, room <= 0 ? 1 : (shrinkOffset / room).clamp(0.0, 1.0), shown, titled, placed);
+    return _Leaving(by: m.aside, child: Flow.unwrapped(delegate: m, children: parts));
+  }
+
+  @override
+  bool shouldRebuild(_TopDelegate old) => old.shape != shape || old.shown != shown || old.parts != parts;
+}
+
+/// Where each part is [t] of the way from the large covers to the slim line. The cover, its words
+/// and the button set off together. The words ride up with the page, shrinking, and go right no
+/// further than their place in the line. The cover shrinks at one speed, then slows down evenly to
+/// its size there, narrow enough by the time the words come up beside it.
+class _Morph extends FlowDelegate {
+  _Morph(this.shape, this.t, this.shown, this.titled, this.placed);
+  final _Drawn titled, placed;
+  final _Shape shape;
+  final double t, shown;
+
+  late final double _height = _mix(shape.full, shape.slim, t);
+  late final double _margin = (shape.slim - _Shape.thumb.height) / 2;
+
+  /// How much of the scroll is left when the words are about to come up beside the cover.
+  late final double _level = _Shape.thumb.height - 2 + _margin;
+  late final double _words = shape.cover == 0 ? 1 : math.sin(math.pi / 2 * _part(shape.full - _height, 0, shape.full - shape.slim - _level + 14));
+  late final double _tall = _Shape.thumb.height + _more();
+  late final double _scale = shape.cover == 0 ? 1 : _tall / shape.cover;
+
+  /// How much taller than in the line the cover is.
+  double _more() {
+    final way = shape.full - shape.slim, more = shape.cover - _Shape.thumb.height, left = _height - shape.slim;
+    if (shape.cover == 0 || way <= 0) return 0;
+    // Hardly wider than in the line once the words are level with it.
+    final slowing = math.max(11 / (_level * _level), more / (way * way));
+    final speed = 2 * slowing * (way - math.sqrt(math.max(0, way * way - more / slowing))), from = speed / (2 * slowing);
+    return left > from ? speed * (left - from / 2) : slowing * left * left;
+  }
+
+  /// How far the covers beside it have moved off, before they're scaled down with it.
+  double get aside => shape.cover == 0 ? 0 : _part(t, 0, .5) * shape.width * 1.1 / _scale;
+
+  static double _mix(double a, double b, double t) => a + (b - a) * t;
+  static double _part(double t, double from, double to) => ((t - from) / (to - from)).clamp(0.0, 1.0);
+
+  @override
+  Size getSize(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  BoxConstraints getConstraintsForChild(int i, BoxConstraints constraints) => shape.of(i);
+
+  @override
+  void paintChildren(FlowPaintingContext context) {
+    final s = shape, lift = -_height * (1 - shown), left = _height - s.slim;
+    void put(int i, double x, double y, {double scale = 1, double tall = 1, double opacity = 1}) {
+      if (opacity <= 0) return;
+      context.paintChild(i, transform: Matrix4.translationValues(x, y + lift, 0)..scaleByDouble(scale, scale * tall, 1, 1), opacity: opacity);
+    }
+
+    // As tall as the room left, so the whole of it opens the title.
+    put(0, 0, 0, tall: _height / s.slim, opacity: s.cover == 0 ? 1 : 1 - _part(left, 0, 40));
+
+    final thumb = _Shape.thumb, wide = _Shape.wideAt(_tall);
+    final x = _mix(s.width / 2, s.edge + wide / 2, _words);
+    final y = _mix(_margin, _Shape.above, Curves.easeInOutSine.transform(_part(left, 0, 160)));
+    // Drawn at its own size near the end, or a large picture this small shimmers.
+    final crisp = 1 - _part(_tall / thumb.height, 1.08, 1.4);
+    if (s.cover > 0) {
+      // Slid away, not faded: a see-through layer this large is slow to draw.
+      if (t < 1) put(1, 0, -(_Shape.above + s.cover) * t);
+      if (crisp < 1) put(2, x - s.width / 2 * _scale, y - _Shape.above * _scale, scale: _scale);
+    }
+    put(3, x - wide / 2, y, scale: _tall / thumb.height, opacity: crisp);
+
+    final button = context.getChildSize(6)!, width = math.max(context.getChildSize(4)!.width, context.getChildSize(5)!.width);
+    final start = s.wide ? (s.width - width - 28 - button.width) / 2 : s.side;
+    final size = _mix(1, s.ratio, _words), spotSize = _mix(1, s.spotRatio, _words);
+    final middle = _height - _mix(s.names / 2, s.slim / 2, Curves.easeInOutSine.transform(t));
+    titled
+      ..scale = size
+      ..changing = _words > 0 && _words < 1;
+    placed
+      ..scale = spotSize
+      ..changing = titled.changing;
+    // On whole pixels when drawn as letters, both by the same amount, or the two lines take turns moving.
+    double whole(double v) => titled.changing ? v : (v * s.pixels).round() / s.pixels;
+    void write(int i, _Drawn line, double x, double y) {
+      final at = Offset((x * s.pixels + .001).floor() / s.pixels, (y * s.pixels + .001).floor() / s.pixels);
+      line.rest = titled.changing ? Offset(x, y) - at : Offset.zero;
+      put(i, at.dx, at.dy);
+    }
+
+    final lx = whole(_mix(start, s.edge + thumb.width + 12, _words)), ly = whole(middle - (s.titleHeight * size + 2 + s.spotHeight * spotSize) / 2);
+    write(4, titled, lx, ly);
+    write(5, placed, lx, ly + whole(s.titleHeight * size + 2));
+    put(6, _mix(s.wide ? start + width + 28 : s.width - s.side - button.width, s.width - s.edge - button.width, _words), middle - button.height / 2);
+  }
+
+  @override
+  bool shouldRelayout(_Morph old) => old.shape != shape;
+
+  @override
+  bool shouldRepaint(_Morph old) => old.shape != shape || old.t != t || old.shown != shown;
+}
+
+/// "Chapter 212, page 12 of 19", where [row]'s book goes on.
+class _Spot extends StatelessWidget {
+  const _Spot(this.row, {this.style});
+  final LibraryRow row;
+  final TextStyle? style;
+
+  String _text() {
+    final at = app.readingNow.goesOn(row.title);
+    if (at == null) return '';
+    final (:chapter, :page, :pages) = at;
+    if (chapter.isEmpty) return pages > 0 ? tr('Page {page} of {pages}', {'page': page + 1, 'pages': pages}) : tr('Page {page}', {'page': page + 1});
+    if (page == 0) return chapter;
+    return pages > 0
+        ? tr('{chapter}, page {page} of {pages}', {'chapter': chapter, 'page': page + 1, 'pages': pages})
+        : tr('{chapter}, page {page}', {'chapter': chapter, 'page': page + 1});
+  }
+
+  @override
+  Widget build(BuildContext context) => Watch(
+        on: [app.readingNow.part(row.title.key), app.history.part(row.title.key), app.settings],
+        builder: (_, _) => Text(_text(), maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+      );
+}
+
+/// [child] in the accent of [row]'s cover, when the user wants colours from covers.
+class _CoverAccent extends StatefulWidget {
+  const _CoverAccent(this.row, {required this.child});
+  final LibraryRow row;
+  final Widget child;
+  @override
+  State<_CoverAccent> createState() => _CoverAccentState();
+}
+
+class _CoverAccentState extends State<_CoverAccent> {
+  LocalPage? _local;
+
+  @override
+  void initState() {
+    super.initState();
+    _find();
+  }
+
+  @override
+  void didUpdateWidget(_CoverAccent old) {
+    super.didUpdateWidget(old);
+    if (old.row.title.item != widget.row.title.item) _find();
+  }
+
+  void _find() {
+    final it = widget.row.title.item;
+    _local = it == null ? null : app.library.lastCover(it);
+    if (it == null || _local != null) return;
+    app.library.cover(it).then((c) {
+      if (mounted && widget.row.title.item == it && c != null) setState(() => _local = c);
+    }, onError: (Object _) {}); // the cover itself shows that it can't be read
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.row.title, g = t.gallery;
+    final ImageProvider? art = _local != null ? pageImage(_local!) : t.item == null && g.thumb.isNotEmpty ? AppImage.url(g.thumb, source: g.source) : null;
+    return CoverTheme(colors: (coverKey(g, t.item), art), child: widget.child);
+  }
+}

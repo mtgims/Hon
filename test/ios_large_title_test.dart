@@ -4,6 +4,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/kit/kit.dart';
+import 'package:hon/ui/library_top.dart';
 import 'package:hon/ui/tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -59,7 +60,7 @@ void main() {
     expect(t.getTopLeft(large('Configuración de la biblioteca')).dy, greaterThanOrEqualTo(t.getBottomLeft(find.byType(GlassGroup)).dy));
   });
 
-  testWidgets('iOS Library on the owner’s phone (375 dp, text 1.25×): title beside the buttons', (t) async {
+  testWidgets('iOS Library on the owner’s phone (375 dp, text 1.25×): the categories beside the buttons', (t) async {
     await realFonts(t);
     await start(t, layout: 'touch', size: const Size(375, 812), style: 'ios');
     t.platformDispatcher.textScaleFactorTestValue = 1.25;
@@ -67,8 +68,9 @@ void main() {
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
     final group = find.byType(GlassGroup).first;
-    expect(t.getCenter(large('Library')).dy, closeTo(t.getCenter(group).dy, 1));
-    expect(large('Library'), findsOneWidget, reason: 'not again in the list header');
+    expect(t.getCenter(find.text('All')).dy, closeTo(t.getCenter(group).dy, 1));
+    expect(t.getRect(find.byType(CategoryLine)).right, lessThanOrEqualTo(t.getRect(group).left));
+    expect(large('Library'), findsNothing);
     expect(t.takeException(), isNull);
   });
 }

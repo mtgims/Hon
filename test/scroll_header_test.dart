@@ -118,7 +118,6 @@ void main() {
       app.shelf.addAll([for (final i in app.library.items) i.gallery]);
       for (final (page, title, view) in const [
         ('favorites', 'Favorites', ''),
-        ('library', 'Library', ''),
         ('downloads', 'Downloads', 'queue'),
         ('downloads', 'Downloads', 'saved'),
       ]) {

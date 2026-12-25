@@ -10,6 +10,7 @@ import '../core/store.dart' show inSlices;
 import '../core/l10n.dart';
 import '../core/telemetry.dart';
 import 'kit/kit.dart';
+import 'library_top.dart';
 import 'move_screen.dart';
 import 'gallery_card.dart';
 import 'import_screen.dart';
@@ -82,8 +83,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final selection = Selection();
   final _header = GlobalKey(), _icon = GlobalKey(), _search = FocusNode(), _text = TextEditingController();
 
-  /// Sideways swipe progress in list widths; the tabs follow it.
-  final _swipe = _Swipe();
+  final _swipe = CategorySwipe(), _categories = GlobalKey<_SwipeCategoriesState>();
   final _scroll = ScrollController();
 
   // Each category's, kept until anything they come from changes, so a build per scroll frame
@@ -106,15 +106,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
   // Kept by gallery: the rows' titles are made again whenever the rows are.
   final _cards = Expando<(Object, GalleryCard)>();
   GalleryCard _card(LibraryRow r, bool saved) {
-    final t = r.title, stamp = (app.settings.generation, app.library.generation, r.unread, saved, t.item, t.key);
+    final t = r.title, stamp = (app.settings.generation, app.library.generation, (r.unread, r.summary?.done, r.summary?.total), saved, t.item, t.key);
     if (_cards[t.gallery] case (final at, final card) when at == stamp) return card;
     final card = GalleryCard(t.gallery,
-        key: ValueKey(t.key), where: 'library', markKept: saved, item: t.item, unread: r.unread, selection: selection);
+        key: ValueKey(t.key), where: 'library', markKept: saved, item: t.item, summary: r.summary, selection: selection);
     _cards[t.gallery] = (stamp, card);
     return card;
   }
 
-  List<LibraryRow> _rowsFor(ShelfCategory c) {
+  List<LibraryRow> _allRows(ShelfCategory c) {
     final key = app.libraryRows.keyOf(c);
     final List<LibraryRow> all;
     if (_cached[c.id] case (final at, final rows) when at == key) {
@@ -123,6 +123,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       all = Telemetry.time('rows', () => app.libraryRows.rows(c, ''), () => {'unread': app.libraryRows.unreadCounted});
       _cached[c.id] = (key, all);
     }
+    return all;
+  }
+
+  List<LibraryRow> _rowsFor(ShelfCategory c) {
+    final all = _allRows(c);
     if (query.isEmpty) return all;
     // Typing only narrows the sorted rows down.
     if (_found[c.id] case (final at, final q, final rows) when identical(at, all) && q == query) return rows;
@@ -149,20 +154,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   void _openSearch() => setState(() => searching = true);
 
-  /// [c]'s top titles, shown beside the list while swiping. Its header is a spacer; the real
-  /// one stays put over it.
-  Widget _peek(ShelfCategory c) {
+  /// What [c]'s big covers show, whatever is searched for: nothing in Downloads.
+  List<LibraryRow> _reading(ShelfCategory c) => widget.saved ? const [] : app.readingNow.of(_allRows(c));
+
+  /// The list's size without the keyboard, which covers the page for a moment and changes nothing on it.
+  Size? _room;
+  Size _roomOf(BuildContext context, Size box) {
+    if (_room case final last? when last.width == box.width && View.of(context).viewInsets.bottom > 0) return last;
+    return _room = box;
+  }
+
+  /// [c]'s top titles, shown beside the list while swiping.
+  Widget _peek(ShelfCategory c, Size room) {
     final rows = _rowsFor(c);
-    final room = (_header.currentContext?.findRenderObject() as RenderBox?)?.size.height ?? 0;
     return IgnorePointer(
       child: GridLayout(
         layout: c.display,
         child: rows.isEmpty
-            ? Padding(padding: EdgeInsets.only(top: room), child: EmptyState(Icons.collections_bookmark_outlined, tr('Nothing in {category} yet', {'category': c.name})))
-            : GalleryGrid(
+            ? EmptyState(Icons.collections_bookmark_outlined, tr('Nothing in {category} yet', {'category': c.name}))
+            : LibraryTop(category: c.id, books: _reading(c), hidden: searching, room: room, grid: (top) => GalleryGrid(
                 rows.length,
-                (i) => GalleryCard(rows[i].title.gallery, key: ValueKey(rows[i].title.key), where: 'library', item: rows[i].title.item, unread: rows[i].unread),
-                header: SizedBox(height: room)),
+                (i) => GalleryCard(rows[i].title.gallery, key: ValueKey(rows[i].title.key), where: 'library', item: rows[i].title.item, summary: rows[i].summary),
+                header: SizedBox(height: (_header.currentContext?.findRenderObject() as RenderBox?)?.size.height ?? 0),
+                top: top)),
       ),
     );
   }
@@ -208,38 +222,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
           final importing = app.localImport.active.value ? const ImportBanner() : null;
           final moving = saved ? null : switch (app.libraryMove.value) { final m? => MoveBanner(m), null => null };
 
+          final count = total == 0 || !app.settings.b('lib.count')
+              ? null
+              : rows.length == total && (c.id == Shelf.allId || saved)
+                  ? plural(total, '1 title', '{n} titles')
+                  : tr('{n} of {total}', {'n': rows.length, 'total': total});
+          final heading = !showTabs
+              ? null
+              : CategoryLine(
+                  tabs: tabs,
+                  current: c,
+                  swipe: _swipe,
+                  label: tabLabel,
+                  onPick: (t) => _categories.currentState?.slideTo(tabs.indexOf(t)),
+                  onMenu: (b, t, at) => showActions(b, at: at, categoryActions(context, t)),
+                  onAdd: () => newCategory(context));
           final header = desk
               ? null
-              : _Unswiped(_swipe, child: PaneHeader(
+              : PaneHeader(
                   key: _header,
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     ?importing,
                     ?moving,
                     ?banner,
                     if (widget.switcher case final w?) Padding(padding: const EdgeInsets.only(bottom: 8), child: w),
-                    if (showTabs) _CategoryTabs(tabs, c, _swipe, key: ValueKey(tabs.map((t) => '${t.id}:${t.name}').join('\n'))),
-                  ])));
+                    if (count != null && heading != null) Text(count, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Palette(context).muted)),
+                  ]));
           final swipes = showTabs && header != null && app.settings.b('lib.swipe');
-          final chips = !desk || !showTabs
-              ? null
-              : Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
-                  for (final t in tabs)
-                    Builder(
-                      builder: (b) => MergeSemantics(
-                          child: GestureDetector(
-                        onSecondaryTapUp: (d) => showActions(b, at: d.globalPosition, categoryActions(context, t)),
-                        onLongPress: () => showActions(b, categoryActions(context, t)),
-                        child: ChoiceChip(label: Text(tabLabel(t)), selected: t == c, onSelected: (_) => nav.libraryTab.value = t.id),
-                      )),
-                    ),
-                  ActionChip(avatar: const Icon(Icons.add, size: 16), label: Text(tr('Category')), onPressed: () => newCategory(context)),
-                ]);
           final deskBar = [
             ?importing,
             ?moving,
             ?banner,
             ?widget.switcher,
-            ?chips,
+            if (count != null && heading != null) Text(count, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Palette(context).muted)),
           ];
           Widget withHeader(Widget w) => header == null ? w : Column(children: [header, Expanded(child: w)]);
           final empty = total == 0
@@ -253,20 +268,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
               () => showLibraryOptions(context, c), iconOnly: filters == 0);
           final label = saved ? tr('Search downloads') : tr('Search the library');
           final search = BarAction(Icons.search, label, _openSearch, iconOnly: true);
-          final grid = GalleryGrid(
+          final books = _reading(c);
+          Widget grid(Size room) => LibraryTop(category: c.id, books: books, room: room, scroll: _scroll, hidden: searching, grid: (top) => GalleryGrid(
                 rows.length,
                 (i) => _card(rows[i], saved),
                 controller: _scroll,
-                // The swipe clips; the list's own clip would cut off the tabs held in place.
-                clip: swipes ? Clip.none : Clip.hardEdge,
-                header: header);
+                header: header,
+                top: top));
           return Pane(
             title: saved ? tr('Downloads') : desk && c.id != Shelf.allId ? c.name : tr('Library'),
-            subtitle: total == 0 || !app.settings.b('lib.count')
-                ? null
-                : rows.length == total && (c.id == Shelf.allId || saved)
-                    ? '$total ${total == 1 ? 'title' : 'titles'}'
-                    : '${rows.length} of $total',
+            heading: heading,
+            subtitle: heading == null ? count : null,
             search: !searching
                 ? null
                 : BarSearch(desk ? tr('Search: text, artist:name, -tag, pages:>20') : tr('Search: text, artist:x, -tag'),
@@ -302,7 +314,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       ])
                 : null,
             header: header == null ? null : _header,
-            body: _SwipeCategories(
+            body: LayoutBuilder(builder: (context, box) {
+              final room = _roomOf(context, box.biggest);
+              return _SwipeCategories(
+              key: _categories,
               enabled: swipes,
               swipe: _swipe,
               selection: selection,
@@ -313,7 +328,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 // It comes in from the top, as shown beside the old one.
                 if (_scroll.hasClients) _scroll.jumpTo(0);
               },
-              peek: (i) => _peek(tabs[i]),
+              peek: (i) => _peek(tabs[i], room),
               warm: (i) => _rowsFor(tabs[i]),
               child: GridLayout(
               layout: c.display,
@@ -360,10 +375,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             ];
                           },
                           // Pull to check for new chapters, like other readers.
-                          child: saved || desk ? grid : RefreshIndicator(onRefresh: () async => unawaited(_checkNow(c)), child: grid),
+                          child: saved || desk ? grid(room) : RefreshIndicator(onRefresh: () async => unawaited(_checkNow(c)), child: grid(room)),
                         ),
             ),
-            ),
+            );
+            }),
           );
         },
       );
@@ -493,13 +509,16 @@ class _LibraryOptions extends StatelessWidget {
                           c.display = e.key;
                           app.shelf.categoryChanged(c);
                         }, icon: e.value.$2),
-                      FieldRow(
+                      if (coversPerRow(context)) Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [Text(tr('Covers per row'), style: RowText.title(context)), const CoversPerRow()]),
+                      ) else FieldRow(
                         title: tr('Cover size'),
                         small: true,
                         control: SizedBox(
                           width: 180,
                           child: AppSlider(
-                              value: app.settings.d('grid.width').clamp(90, 420),
+                              value: coverWidth(context).clamp(90, 420),
                               min: 90,
                               max: 420,
                               onChanged: (v) => app.settings.set('grid.width', v)),
@@ -522,79 +541,11 @@ class _LibraryOptions extends StatelessWidget {
       );
 }
 
-class _CategoryTabs extends StatefulWidget {
-  final List<ShelfCategory> tabs;
-  final ShelfCategory current;
-  final _Swipe swipe;
-  const _CategoryTabs(this.tabs, this.current, this.swipe, {super.key});
-  @override
-  State<_CategoryTabs> createState() => _CategoryTabsState();
-}
-
-class _CategoryTabsState extends State<_CategoryTabs> with SingleTickerProviderStateMixin {
-  late final tab = TabController(length: widget.tabs.length, initialIndex: widget.tabs.indexOf(widget.current).clamp(0, widget.tabs.length - 1), vsync: this);
-
-  @override
-  void initState() {
-    super.initState();
-    widget.swipe.addListener(_follow);
-  }
-
-  void _follow() {
-    final o = widget.swipe.value.clamp(-1.0, 1.0);
-    if (!tab.indexIsChanging && tab.index + o >= 0 && tab.index + o <= widget.tabs.length - 1) tab.offset = o;
-  }
-
-  @override
-  void didUpdateWidget(_CategoryTabs old) {
-    super.didUpdateWidget(old);
-    final i = widget.tabs.indexOf(widget.current);
-    if (i >= 0 && i != tab.index) tab.index = i;
-    _follow();
-  }
-
-  @override
-  void dispose() {
-    widget.swipe.removeListener(_follow);
-    tab.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bar = TabBar(
-              controller: tab,
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              onTap: (i) => nav.libraryTab.value = widget.tabs[i].id,
-              tabs: [
-                for (final t in widget.tabs)
-                  Builder(
-                    builder: (c) => GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onLongPress: () {
-                        haptic();
-                        showActions(c, categoryActions(context, t));
-                      },
-                      child: Tab(text: tabLabel(t), height: 42),
-                    ),
-                  ),
-              ],
-            );
-    // A fixed box: the tabs lay out again on every frame of a swipe as they follow the finger,
-    // and without it that spread to the header and the list under it.
-    return Row(children: [
-        Expanded(child: SizedBox(height: bar.preferredSize.height, child: Align(alignment: Alignment.centerLeft, child: bar))),
-        IconButton(tooltip: tr('New category'), icon: const Icon(Icons.add), onPressed: () => newCategory(context)),
-      ]);
-  }
-}
-
 /// Swiping sideways moves between categories: the list follows the finger, and past a quarter
 /// of the width (or on a fling) the next one slides in.
 class _SwipeCategories extends StatefulWidget {
   final bool enabled;
-  final _Swipe swipe;
+  final CategorySwipe swipe;
   final Selection selection;
 
   /// The shown category's place among [count].
@@ -606,7 +557,8 @@ class _SwipeCategories extends StatefulWidget {
   final void Function(int index) warm;
   final Widget child;
   const _SwipeCategories(
-      {required this.enabled,
+      {super.key,
+      required this.enabled,
       required this.swipe,
       required this.selection,
       required this.index,
@@ -693,10 +645,31 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
     if (step == 0) return;
     final o = done ? 0.0 : widget.swipe.value - step;
     _to = 0;
-    _at += step;
+    _at = widget.swipe.far ?? _at + step;
+    widget.swipe.far = null;
     _forget(); // its neighbours are different now
     widget.go(_at);
     widget.swipe.value = o;
+  }
+
+  /// Its name was tapped: it slides in from its side, however far it is.
+  void slideTo(int index) {
+    _settle.stop();
+    _takeOver();
+    if (index == _at) return;
+    if (!widget.enabled || !Motion.on || widget.selection.active) return widget.go(index);
+    final step = index > _at ? 1 : -1;
+    if (index != _at + step) _peeks.remove(step);
+    widget.swipe.far = index;
+    _slide(step, widget.swipe.value);
+  }
+
+  void _slide(int to, double from) {
+    _from = from;
+    _to = to;
+    _settle
+      ..duration = Motion.of(Motion.medium)
+      ..forward(from: 0);
   }
 
   void _start(DragStartDetails _) {
@@ -723,11 +696,7 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
   void _end(DragEndDetails d) {
     final o = widget.swipe.value, v = -(d.primaryVelocity ?? 0) / _width;
     final step = o > 0.25 || (v > 1 && o > 0) ? 1 : o < -0.25 || (v < -1 && o < 0) ? -1 : 0;
-    _from = o;
-    _to = step != 0 && _canGo(step) ? step : 0;
-    _settle
-      ..duration = Motion.of(Motion.medium)
-      ..forward(from: 0);
+    _slide(step != 0 && _canGo(step) ? step : 0, o);
   }
 
   @override
@@ -764,7 +733,7 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
                     offstage: !on,
                     child: TickerMode(
                       enabled: on,
-                      child: Transform.translate(offset: Offset((step - o) * _width, 0), child: _peeks[step] ??= widget.peek(_at + step)),
+                      child: Transform.translate(offset: Offset((step - o) * _width, 0), child: _peeks[step] ??= widget.peek(widget.swipe.far ?? _at + step)),
                     ),
                   ),
                   ),
@@ -783,26 +752,6 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
       );
     }));
   }
-}
-
-class _Swipe extends ValueNotifier<double> {
-  _Swipe() : super(0);
-  double width = 1;
-}
-
-/// Keeps the tabs in place while the list is swiped.
-class _Unswiped extends StatelessWidget {
-  final _Swipe swipe;
-  final Widget child;
-  const _Unswiped(this.swipe, {required this.child});
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder<double>(
-        valueListenable: swipe,
-        builder: (context, o, child) =>
-            o == 0 ? child! : Transform.translate(offset: Offset(o * swipe.width, 0), child: child),
-        child: child,
-      );
 }
 
 /// Shown once after downloads stopped being part of the library: where they went, and a way back.

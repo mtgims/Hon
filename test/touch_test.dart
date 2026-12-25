@@ -1206,7 +1206,7 @@ void main() {
         await t.pump();
         await t.pump(const Duration(milliseconds: 300));
       }
-      for (final (category, row) in [('Cover grid', 'Cover width'), ('Reader', 'Reading mode'), ('Appearance', 'Accent color')]) {
+      for (final (category, row) in [('Cover grid', size.width < 600 ? 'Covers per row' : 'Cover width'), ('Reader', 'Reading mode'), ('Appearance', 'Accent color')]) {
         openSettings(category);
         await t.pumpAndSettle();
         expect(page(row).pixels, 0, reason: category);
