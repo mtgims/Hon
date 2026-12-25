@@ -95,6 +95,7 @@ and the files it exports and imports (settings, rules, backups).
 - Opening a chapter again goes straight to the right place, with no squeezed pages or black screen.
 - A chapter counts as read when you reach its end, also when its last images are short or shown together.
 - Zooming in a continuous strip keeps your place, and a double-tap brings a zoomed-out strip back to normal size.
+- A long word in a title no longer breaks in the middle on covers and in lists: the title is drawn a little smaller.
 - Retry on a page that failed really asks the site again.
 - When a site refuses your network, as many do with VPNs, the title's page and the reader say so.
 - A page or cover that arrives very slowly no longer blocks a download or the reader for hours.

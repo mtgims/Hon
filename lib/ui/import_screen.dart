@@ -216,7 +216,7 @@ class _ImportScreenState extends State<ImportScreen> {
             controlAffinity: ListTileControlAffinity.leading,
             contentPadding: const EdgeInsetsDirectional.only(start: 8),
             value: w.on,
-            title: Text(w.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+            title: TitleText(w.title, maxLines: 2),
             subtitle: Text(_about(plan, w)),
             onChanged: w.nothingNew ? null : (_) => plan.toggle(w),
           ),
@@ -272,7 +272,7 @@ class _Running extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 520),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (!r.over) ...[
-              Text(r.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleMedium),
+              TitleText(r.title, maxLines: 2, style: text.titleMedium),
               const SizedBox(height: 12),
               ProgressBar(value: r.progress),
               const SizedBox(height: 12),

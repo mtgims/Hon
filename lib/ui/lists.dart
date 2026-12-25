@@ -694,7 +694,7 @@ class _QueueScreenState extends State<_QueueScreen> {
                                 const SizedBox(width: 14),
                                 Expanded(
                                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text(displayTitle(t.gallery), maxLines: isDesktop(context) ? 1 : 2, overflow: TextOverflow.ellipsis,
+                                    TitleText(displayTitle(t.gallery), maxLines: isDesktop(context) ? 1 : 2,
                                         style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
                                     const SizedBox(height: 3),
                                     Text('${app.sources[t.gallery.source]?.name ?? ''}  ·  $label', maxLines: 2, overflow: TextOverflow.ellipsis,

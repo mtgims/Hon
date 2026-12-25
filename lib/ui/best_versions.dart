@@ -181,7 +181,7 @@ class BestCard extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(right: _pad),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
+                      TitleText(title, maxLines: 2, style: RowText.title(context)),
                       const SizedBox(height: 4),
                       SourceName(head.source, note: row.telling ? row.language.toUpperCase() : ''),
                       const SizedBox(height: 2),
@@ -595,7 +595,7 @@ class CopyRow extends StatelessWidget {
                 child: KeepWords(
                   need: [widestWord(context, title, RowText.title(context)), SourceName.need(context, gallery.source)].reduce(math.max),
                   main: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                    Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
+                    TitleText(title, maxLines: 2, style: RowText.title(context)),
                     const SizedBox(height: 3),
                     line,
                   ]),

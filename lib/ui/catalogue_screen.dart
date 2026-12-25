@@ -334,8 +334,8 @@ class CatalogueTile extends StatelessWidget {
                     end: Alignment.bottomCenter,
                     stops: const [0, .5, 1],
                     colors: [Colors.transparent, Colors.black.withValues(alpha: .7), Colors.black.withValues(alpha: .9)])),
-            child: Text(name,
-                maxLines: lines, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
+            child: TitleText(name,
+                maxLines: lines, style: text.bodySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
           ),
         ),
       if (s.b('grid.badgeLibrary')) Positioned(top: 2, right: 6, child: _InLibraryMark(title.key)),
@@ -347,7 +347,7 @@ class CatalogueTile extends StatelessWidget {
           height: captionHeight(context),
           child: Padding(
               padding: const EdgeInsets.fromLTRB(9, 7, 9, 0),
-              child: Text(name, maxLines: lines, overflow: TextOverflow.ellipsis, style: text.bodySmall?.copyWith(color: p.s.onSurface, height: 1.35))),
+              child: TitleText(name, maxLines: lines, style: text.bodySmall?.copyWith(color: p.s.onSurface, height: 1.35))),
         ),
       ]);
     }

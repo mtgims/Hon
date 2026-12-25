@@ -165,11 +165,12 @@ class _FoldTitleState extends State<FoldTitle> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-        final long = measureText(context, widget.text, widget.style, maxLines: widget.lines, maxWidth: box.maxWidth).cut;
-        if (!long || open) return SelectableText(widget.text, style: widget.style, onTap: long ? _toggle : null);
+        final scaler = titleFits(context, widget.text, widget.style, box.maxWidth);
+        final long = measureText(context, widget.text, widget.style, maxLines: widget.lines, maxWidth: box.maxWidth, textScaler: scaler).cut;
+        if (!long || open) return SelectableText(widget.text, style: widget.style, textScaler: scaler, onTap: long ? _toggle : null);
         return GestureDetector(
           onTap: _toggle,
-          child: Text(widget.text, style: widget.style, maxLines: widget.lines, overflow: TextOverflow.ellipsis),
+          child: Text(widget.text, style: widget.style, textScaler: scaler, maxLines: widget.lines, overflow: TextOverflow.ellipsis),
         );
       });
 }

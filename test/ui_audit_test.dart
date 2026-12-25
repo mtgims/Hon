@@ -89,7 +89,7 @@ class Site extends Source {
       chapters: [
         for (var i = 1; i <= 12; i++) Chapter(id: 'c$i', title: i == 2 ? 'The middle one' : '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2026, i)),
       ]);
-  static Gallery single(int i) => Gallery(source: 'site', id: '$i', title: 'Title number $i', pages: 20 + i, tags: [Tag.parse('tag:comedy')]);
+  static Gallery single(int i) => Gallery(source: 'site', id: '$i', title: i == 2 ? "The Swordmaster's Youngest Son" : 'Title number $i', pages: 20 + i, tags: [Tag.parse('tag:comedy')]);
   @override
   Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([series, for (var i = 0; i < 9; i++) single(i)]);
   @override
@@ -393,7 +393,7 @@ class Audit {
       if (_brokenWord(r) case final w?) add('a word broken across lines: "$w" in "$s"');
       if (!r.didExceedMaxLines || s.length > 32) continue;
       // Titles of galleries and of pages in the top bar may be cut; labels may not.
-      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is LibraryTop || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
+      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is TitleText || w is GalleryCard || w is LibraryTop || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
         continue;
       }
       add('cut off: "$s"');
@@ -401,14 +401,13 @@ class Audit {
   }
 
   /// A word of a label split across two lines, as when its box was sized by text measured
-  /// without what the screen draws it with. Gallery titles, which may be long words in a narrow
-  /// card, and scripts written without spaces are left out.
+  /// without what the screen draws it with. Scripts written without spaces are left out.
   String? _brokenWord(RenderParagraph r) {
     final s = r.text.toPlainText();
     if (s.length > 80 || !s.contains(_letter)) return null;
     final e = find.byElementPredicate((x) => x.renderObject == r).evaluate();
     if (e.isEmpty ||
-        find.ancestor(of: find.byElementPredicate((x) => x == e.first), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
+        find.ancestor(of: find.byElementPredicate((x) => x == e.first), matching: find.byType(NavigationToolbar)).evaluate().isNotEmpty) {
       return null;
     }
     final painter = TextPainter(

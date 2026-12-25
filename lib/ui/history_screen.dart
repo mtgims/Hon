@@ -237,7 +237,7 @@ class _Row extends StatelessWidget {
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: RowText.title(context)),
+                TitleText(title, maxLines: 2, style: RowText.title(context)),
                 const SizedBox(height: 3),
                 Text(line, style: RowText.help(context)),
               ]),

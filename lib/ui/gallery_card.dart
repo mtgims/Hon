@@ -226,7 +226,7 @@ class _SheetHead extends StatelessWidget {
       const SizedBox(width: 14),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(displayTitle(g), maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.3)),
+          TitleText(displayTitle(g), maxLines: 2, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.3)),
           const SizedBox(height: 4),
           Text([
             if (g.tagsIn('artist').isNotEmpty) g.tagsIn('artist').first,
@@ -476,7 +476,7 @@ class _GalleryCardState extends State<GalleryCard> {
     Widget title(TextStyle? st) => Tooltip(
         message: desk ? name : '',
         waitDuration: Delays.coverTooltip,
-        child: Text(name, maxLines: lines, overflow: TextOverflow.ellipsis, style: st));
+        child: TitleText(name, maxLines: lines, style: st));
     final quick = desk && s.b('grid.hover') && hover && !blurred
         ? Row(mainAxisSize: MainAxisSize.min, children: [
             if (canRead(g, widget.item))

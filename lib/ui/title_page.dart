@@ -320,7 +320,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
       if (widget.altTitle.isNotEmpty && widget.altTitle != widget.title)
         Padding(
           padding: const EdgeInsets.only(top: 4),
-          child: Text(widget.altTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted, shadows: shadow)),
+          child: TitleText(widget.altTitle, maxLines: 2, style: text.bodyMedium?.copyWith(color: p.muted, shadows: shadow)),
         ),
       if (widget.people != null) Padding(padding: const EdgeInsets.only(top: 6), child: widget.people!),
     ]);

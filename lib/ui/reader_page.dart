@@ -39,7 +39,7 @@ class ChapterGap extends StatelessWidget {
       if (d < 0 && other != null && reading.runsOn) muted(tr('Previous: {chapter}', {'chapter': other})),
       if (title != null) ...[
         if (before != null || d < 0 && other != null && reading.runsOn) const SizedBox(height: 6),
-        Text(title, textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: fg, fontWeight: FontWeight.w600)),
+        TitleText(title, textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: fg, fontWeight: FontWeight.w600)),
       ],
     ];
     final state = edge?.state;
