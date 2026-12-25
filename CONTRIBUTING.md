@@ -96,6 +96,8 @@ Changes that go against these aren't accepted.
   control: help text only for live state, a field's format or a real consequence, not to
   explain.
 - No comment that excuses a shortcut ("for now", "for simplicity", TODO, FIXME, hack): make the real fix, or say in the pull request what's left. `test/comments_test.dart` checks it.
+- The logo and icons are generated from one drawing in `tool/icons.py`: run
+  `python3 tool/icons.py` after changing it.
 - Please don't run `dart format` over the project; keep the style of the code around you.
 
 ## Extensions

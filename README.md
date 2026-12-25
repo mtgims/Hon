@@ -15,10 +15,10 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> ·
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
-  <a href="#usage">Usage</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#tips">Tips</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#contributing">Contributing</a> ·
   <a href="CHANGELOG.md">Changelog</a>
@@ -30,110 +30,24 @@
 
 ---
 
-Hon reads manga, comics and image galleries, and keeps your library as ordinary files on your own disk. It ships with no built-in sources: it reads the folders and CBZ archives you already have, and sites come as extensions you choose to install. It speaks English and Spanish. It is built on three rules:
+Hon reads the manga, comics and image galleries on your disk, and the sites you add as extensions. It comes with no sites of its own.
 
-- **You decide what is filtered.** The app ships with no blacklist, no hidden filter and no remote list. A new install asks whether to show adult content; you see everything, minus what you chose to hide there and the rules you write yourself, and all of it can be edited or switched off.
-- **Everything can be customized.** Every setting is searchable, can be reset on its own, and is included when you export your configuration.
-- **Your data stays local.** Downloads are plain folders or CBZ archives with a readable `info.json`. There is no telemetry, no Hon account and no server.
-
-## Install
-
-Downloads are on the [Releases](https://github.com/mtgims/hon/releases) page. What changed in each version is in the [changelog](CHANGELOG.md), which the app also shows under Settings › About.
-
-### Android
-
-Requires Android 7.0 or later. Download one APK:
-
-| File | For |
-|---|---|
-| `hon-android-arm64-v8a.apk` | Almost every phone from the last several years |
-| `hon-android-armeabi-v7a.apk` | Older 32-bit phones |
-| `hon-android-x86_64.apk` | Chromebooks and emulators |
-
-Allow your browser or file manager to install apps when Android asks. The app updates itself (see [Updates](#updates)); [Obtainium](https://github.com/ImranR98/Obtainium) works too, if you prefer it.
-
-### Linux
-
-Two downloads with the same app:
-
-- **AppImage** (`hon-linux-x64.AppImage`): one file. Make it executable and run it:
-
-  ```sh
-  chmod +x hon-linux-x64.AppImage
-  ./hon-linux-x64.AppImage
-  ```
-
-- **Tarball** (`hon-linux-x64.tar.gz`): a folder.
-
-  ```sh
-  tar -xzf hon-linux-x64.tar.gz
-  ./hon/hon
-  ```
-
-Keep the AppImage or the `hon` folder somewhere you can write to (for example `~/Applications`), so the app can update itself.
-
-Needs GTK 3. Logins are stored in your desktop's keyring (GNOME Keyring, KWallet or another Secret Service). Without one, the app still works, but logins last only until you close it.
-
-On Wayland with an NVIDIA card, the app runs through XWayland by default. If the window flickers, try another option in Settings › Appearance › Linux display mode.
-
-### Windows
-
-Windows 10 or 11, 64-bit. Two downloads with the same app:
-
-- **Installer** (`hon-windows-x64-setup.exe`): installs for your user only, without administrator rights, with a Start menu entry and an uninstaller. Settings stay in `%APPDATA%\Hon`, the library in `Documents\Hon`.
-- **Portable** (`hon-windows-x64.zip`): unzip anywhere you can write to, even a USB drive, and run `Hon\hon.exe`. Settings, cache and library stay in `Hon\userdata`, so the whole folder moves together.
-
-The files aren't signed with a paid certificate, so Windows SmartScreen may warn the first time: choose *More info*, then *Run anyway*. Logins are stored in Windows Credential Manager, on this computer only.
-
-### iOS
-
-`hon-ios.ipa` is unsigned: install it with a sideloading tool such as [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io), which sign it with your own Apple ID. Your library shows up in the Files app under *On My iPhone › Hon*. iOS doesn't let a sideloaded app replace itself, so Hon tells you when a new version is out and you install it the same way.
-
-### Other platforms
-
-A macOS project is included, but it has not been built or tested yet. Reports and fixes are welcome.
-
-### Verifying a download
-
-Each release includes a `SHA256SUMS` file:
-
-```sh
-sha256sum -c SHA256SUMS --ignore-missing
-```
-
-Every APK is signed with the same key (`CN=Hon`), whose SHA-256 certificate fingerprint is
-
-```
-6d:5d:ee:1e:0c:0a:ee:a6:8f:28:57:c0:42:59:23:8a:a9:31:8f:3b:ca:a2:41:5f:e4:7e:9b:e3:e6:71:4f:65
-```
-
-Check it with `apksigner verify --print-certs <file>.apk` or `keytool -printcert -jarfile <file>.apk`. Android also refuses an update signed with a different key.
-
-### Updates
-
-Every download except iOS looks for a new version once a day and installs it by itself. Settings › Hon updates changes that: install automatically, ask first, only tell you, or never check, and how often to look.
-
-- **Linux:** the new version is downloaded in the background and replaces the `hon` folder when you close the app (or right away with *Restart now*). The previous version is kept next to it as `.hon.previous`: to go back, close the app and rename that folder to `hon`.
-- **AppImage:** the new file replaces the old one right away and runs from the next start. The old one is kept as `.hon-linux-x64.AppImage.previous` (or whatever you named it); rename it back to go back.
-- **Windows:** the installer version runs the new installer silently when you close the app. The portable version replaces its folder when you close the app, keeps `userdata`, and leaves the previous version next to it as a hidden `.Hon.previous` folder.
-- **iOS:** you are told about a new version, with a link to the download.
-- **Android:** the update is installed when you leave the app. The first time, Android asks you to allow Hon to install apps; from Android 12 on, later updates need no confirmation. Downloads wait for Wi-Fi unless you allow mobile data.
-
-Every release is described by `update.json`, signed with the developers' Ed25519 key, and the app installs nothing that doesn't match that signature. Updates come from this repository's releases by default. If it ever moves, point Settings › Hon updates › Update address at a mirror: a mirror can serve the files but cannot change them. The update check asks only for that one file; nothing about you or your library is sent. Builds made from source don't update themselves.
+- **You decide what is filtered.** No built-in blacklist, no hidden filter.
+- **Everything can be customized.** Every setting can be searched, reset and exported.
+- **Your library is yours.** Plain folders and CBZ files on your disk. No account, no telemetry.
 
 ## Features
 
-| Area | What you can do |
-|---|---|
-| **Library** | Reads folders of images and CBZ archives, with a readable `info.json` for titles and tags. Imports your own files, with their `ComicInfo.xml` details, as titles or series. Sort it into categories, search it, and pick up where you left off. Series show their unread chapters, Updates lists new chapters as they come out, and History lists what you read by day. Move a title to a source with a better copy (“Compare sources”, or “Migrate library” for a whole source or everything at once), keeping its categories and reading progress |
-| **Series** | Every chapter in one list, filtered by language and scanlation group, with one copy of each chapter by default and the chapter numbers missing from the list marked. Download a series, only its new chapters, or a few chosen ones |
-| **Blacklists** | Match tags, titles, uploaders, categories, languages, artists, groups, parodies, characters, page counts, ratings, favorite counts or single galleries. Exact text, contains, wildcard or regular expression. Hide, blur, dim or always allow. Separate lists, each applied where you choose. Import and export as text or JSON, or import the blacklist of your account on a site. What a site's account blacklist marks is shown unless you choose to hide, blur or dim it |
-| **Search** | A builder for included and excluded tags, sort and page range, with tag suggestions, or type the site's own search syntax. Each site's own options (rating, categories and so on) are filters you can set per search, with defaults you choose. Text added to every search on a site, a default site, recent searches, saved searches, and Home tabs built from any search. Search all your sources at once (a few at a time, as many as you set), with “Best versions” on top: for titles several sources have, the copy with the most chapters in your languages, the newest or the one with the largest pages, and the other copies one tap away |
-| **Favorites** | Browse your favorites on the sites you're signed in to, by folder where the site has them. Add and remove them from the gallery page or a cover's menu, download a folder at once, or download new favorites when the app starts |
-| **Reader** | Left to right, right to left, vertical and continuous scrolling. Manhwa, webtoons and other long strips open in continuous scroll by themselves, and you can pick a mode per series. Two-page spreads, fit modes with pinch and double-tap zoom in all of them, thin strips joined to their page, configurable tap zones, keyboard shortcuts, background color, preloading and auto-advance. It opens at once and loads the chapter inside |
-| **Interface** | A desktop layout with a sidebar, context menus and rebindable shortcuts, and a touch layout with bottom bars, sheets and gestures. On touch, a Material style, or an iOS style drawn after Apple's own apps: a floating tab bar and buttons of frosted glass, grouped lists, inset sheets, and a reader whose controls float over the page. Theme, accent color, text size, app size, grid layout, badges and the order of every section |
-| **Languages** | English and Spanish, for Latin America and for Spain. Hon asks on first start; Settings › Appearance › Language changes it or follows the system |
-| **Extensions** | Add sites from repos you choose, or from a file (Settings › Extensions). They bring search, Home tabs, downloads, favorites and account features, and your search filters, saved searches and blacklists work the same with all of them. Sign in on the site's own page inside Hon (in a window of its own on Linux and Windows), paste your cookies, or enter an API key. Each extension runs in a sandbox, and its sign-in is only ever sent to the sites it declares. Repos are signed, and Hon only accepts updates from the key you trusted. A repo's page installs, updates or removes everything in a language at once, and an “Add to Hon” link (`hon://add-repo?url=…`) adds a repo in one tap. When a gallery is missing from one site but its mirror has it, Hon offers to open it there |
+- **Best versions.** Search all your sources at once, and see which one has the best copy of each title.
+- **Migrate library.** Move one title, or your whole library, to better copies. Your reading progress comes along.
+- **Catalogue.** Find something new among trending, top rated and just updated titles.
+- **Your own files.** Import CBZ and ZIP archives or folders of images, `ComicInfo.xml` included.
+- **Reader.** Single pages, two-page spreads or continuous scroll, running from one chapter into the next. Webtoons open the right way by themselves.
+- **Library.** Categories, unread counts, new chapters as they come out, and missing chapters marked.
+- **Downloads.** A whole series, only the new chapters, or just the ones you pick.
+- **Filters.** Hide, blur or dim by tag, title, artist, language and more.
+- **Extensions.** Add sites from the repos you choose. Each one runs in a sandbox and never sees your sign-in.
+- **At home on every device.** A desktop layout with shortcuts, and a touch layout in Material or iOS style. In English and Spanish.
 
 ## Screenshots
 
@@ -172,11 +86,77 @@ Every release is described by `update.json`, signed with the developers' Ed25519
 
 <p align="center"><sub>…and in the iOS style (Settings › Appearance › Style). All screenshots use generated placeholder titles.</sub></p>
 
-## Usage
+## Install
 
-### Desktop
+Get the latest version from [Releases](https://github.com/mtgims/hon/releases).
 
-Settings › Appearance › Interface switches between the desktop and touch layouts. Every shortcut can be changed in Settings › Shortcuts.
+| System | Download | Good to know |
+|---|---|---|
+| **Android** 7.0+ | `hon-android-arm64-v8a.apk` | For almost every phone. Older 32-bit phones: `armeabi-v7a`. Chromebooks and emulators: `x86_64` |
+| **Windows** 10, 11 | `hon-windows-x64-setup.exe` | No administrator rights needed. Portable version: `hon-windows-x64.zip` |
+| **Linux** | `hon-linux-x64.AppImage` | Make it executable and run it. As a folder: `hon-linux-x64.tar.gz` |
+| **iOS** | `hon-ios.ipa` | Install it with [AltStore](https://altstore.io), [SideStore](https://sidestore.io) or [Sideloadly](https://sideloadly.io) |
+
+Hon tells you about new versions and installs them when you say so, or by itself if you prefer (Settings › Hon updates). On iOS you install them the same way as the first time.
+
+<details>
+<summary>Windows: the SmartScreen warning, and where files are kept</summary>
+
+The files aren't signed with a paid certificate, so SmartScreen may warn the first time: choose *More info*, then *Run anyway*.
+
+The installed version keeps settings in `%APPDATA%\Hon` and the library in `Documents\Hon`. The portable one keeps everything in `Hon\userdata`, so the whole folder can move, even on a USB drive.
+
+</details>
+
+<details>
+<summary>Linux: requirements, sign-ins and flicker</summary>
+
+- Needs GTK 3.
+- Keep the AppImage or the `hon` folder somewhere you can write to, such as `~/Applications`, so Hon can update itself.
+- Sign-ins are kept in your desktop's keyring (GNOME Keyring, KWallet or another Secret Service). Without one, they last until you close Hon.
+- If the window flickers with an NVIDIA card on Wayland, try another option in Settings › Appearance › Linux display mode.
+
+</details>
+
+<details>
+<summary>How updates work, and going back to the previous version</summary>
+
+Hon looks for a new version once a day. One you agreed to is installed when you close or leave the app; an AppImage is replaced right away and runs from the next start. On Android, downloads wait for Wi-Fi unless you allow mobile data.
+
+Every update is signed, and Hon refuses one that doesn't match the signature, whichever address serves it. Builds made from source don't update themselves.
+
+The previous version is kept beside the new one. To go back, close Hon and rename it to the original name:
+
+- **AppImage:** `.hon-linux-x64.AppImage.previous`
+- **Linux folder:** `.hon.previous`
+- **Windows portable:** `.Hon.previous` (a hidden folder)
+
+</details>
+
+<details>
+<summary>Verifying a download</summary>
+
+Each release includes a `SHA256SUMS` file:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+Every APK is signed with the same key (`CN=Hon`), whose SHA-256 certificate fingerprint is
+
+```
+6d:5d:ee:1e:0c:0a:ee:a6:8f:28:57:c0:42:59:23:8a:a9:31:8f:3b:ca:a2:41:5f:e4:7e:9b:e3:e6:71:4f:65
+```
+
+Check it with `apksigner verify --print-certs <file>.apk` or `keytool -printcert -jarfile <file>.apk`. Android also refuses an update signed with a different key.
+
+</details>
+
+## Tips
+
+- **Touch:** hold a cover for its actions. Hold a tab in Browse to edit, move or remove it.
+- **Reader:** tap the sides to turn pages and the middle for the menu. Double-tap or pinch to zoom.
+- **Desktop:** <kbd>Ctrl</kbd>+<kbd>K</kbd> searches. Every shortcut can be changed in Settings › Shortcuts.
 
 <details>
 <summary>Default shortcuts</summary>
@@ -195,16 +175,10 @@ Settings › Appearance › Interface switches between the desktop and touch lay
 
 </details>
 
-### Touch
+<details>
+<summary>Filters as text, to import or export</summary>
 
-- Long-press a cover for its actions, or to select several (Settings › Cover grid).
-- Long-press a Home tab to edit, move or remove it. Tap the current section again to jump to the top.
-- Settings › Appearance › Style picks the Material or the iOS look on any phone or tablet; Automatic follows the device.
-- In the reader, tap the sides to turn pages (as fast as you like) and the middle for the menu. Double-tap or pinch to zoom, in any page fit. Volume-button paging, rotation lock and keeping the screen on are in the reader's settings.
-
-### Blacklist text format
-
-Blacklists can be imported and exported as plain text, one rule per line:
+One rule per line:
 
 | Syntax | Meaning |
 |---|---|
@@ -225,38 +199,21 @@ artist=someone
 !group=favorite circle
 ```
 
+</details>
+
 ## Privacy
 
-Without extensions, the only address Hon contacts is the update address in Settings › Hon updates (GitHub by default). Extensions contact the sites they are for, and the repos you added are checked when you ask for updates.
+Nothing about you or your library is collected. Hon only contacts:
 
-- Logins live in your system's keyring. They are never written to settings, exports or logs, and are only sent over HTTPS to their own site. Extensions never see them: they get stand-ins that Hon replaces only in requests to the sites the extension declares.
-- Settings exports exclude logins and proxy passwords.
-- The update check downloads `update.json` and nothing else; turn it off in Settings › Hon updates.
-- Nothing is collected or sent anywhere else.
+- **the update address**, GitHub by default, for new versions (Settings › Hon updates);
+- **[MangaBaka](https://mangabaka.org) and [MangaUpdates](https://www.mangaupdates.com)**, for the catalogue (Settings › Browse › Catalogue turns it off);
+- **the sites and repos of the extensions you add.**
+
+Sign-ins stay in your system's keyring, never in settings, exports or logs, and are only sent over HTTPS to their own site. Extensions never see them.
 
 ## Contributing
 
-Bug reports, fixes, translations and ideas are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has what Hon stands for, the setup and what a pull request needs; in short:
-
-- **Never filter on the user's behalf**, and give new behavior a setting in `lib/core/settings.dart`.
-- **`flutter analyze` and `flutter test` pass**, with a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) ([Keep a Changelog](https://keepachangelog.com/en/1.1.0/), [Semantic Versioning](https://semver.org/)).
-- **Every text goes through `tr()`**, with its Spanish in [`lib/l10n/es.dart`](lib/l10n/es.dart).
-- **Sites are extensions** ([`docs/EXTENSIONS.md`](docs/EXTENSIONS.md), [`extension-template/`](extension-template/)), and their problems go to [hon-extensions](https://github.com/mtgims/hon-extensions) or the repo they came from.
-- **Logo and icons** are generated from one drawing in `tool/icons.py`; run `python3 tool/icons.py` after changing it.
-
-Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md). Report security problems privately, as [SECURITY.md](SECURITY.md) explains.
-
-<details>
-<summary>Changelog commands</summary>
-
-```sh
-dart run tool/changelog.dart check            # report mistakes
-dart run tool/changelog.dart release 1.2.0    # turn Unreleased into 1.2.0, update the links, bump pubspec.yaml
-dart run tool/changelog.dart tag              # after committing it: tag the release v1.2.0
-dart run tool/changelog.dart notes 1.2.0      # print release notes as Markdown
-```
-
-</details>
+Bug reports, fixes, translations and ideas are welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md). Sites are [extensions](docs/EXTENSIONS.md), so problems with one go to [hon-extensions](https://github.com/mtgims/hon-extensions) or the repo it came from. Security problems are reported privately, as [SECURITY.md](SECURITY.md) explains, and everyone follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Thanks
 
