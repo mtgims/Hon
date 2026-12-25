@@ -79,6 +79,7 @@ void main() {
     late History history;
     late MihonImport into;
     late Map<String, String> names;
+    var ahead = Duration.zero;
 
     Future<void> start() async {
       db = await Db.open(p.join(dir.path, 'hon.db'), honSchema);
@@ -88,7 +89,7 @@ void main() {
       await history.load();
       await shelf.load();
       names = {};
-      into = MihonImport(shelf, history, settings, nameSources: names.addAll);
+      into = MihonImport(shelf, history, settings, nameSources: names.addAll, clock: () => DateTime.now().add(ahead));
     }
 
     Future<void> restart() async {
@@ -105,6 +106,7 @@ void main() {
     Future<MihonResult> bring(Uint8List f) async => into.bringIn(await MihonImport.look(f));
 
     setUp(() async {
+      ahead = Duration.zero;
       dir = Directory.systemTemp.createTempSync('hon-mihon');
       await start();
     });
@@ -272,6 +274,133 @@ void main() {
       expect(shelf.entries, isEmpty);
     });
 
+    Future<int> back() async => into.bringBack((await into.undone()).first);
+
+    test('an import can be undone for 7 days, and not after', () async {
+      await bring(file);
+      ahead = const Duration(days: 6, hours: 23);
+      expect(await into.wouldUndo(), (go: 2, stay: 0));
+      ahead = const Duration(days: 7, minutes: 1);
+      final before = await all();
+      expect((await into.last(), await into.wouldUndo()), (null, null));
+      expect(await into.undo(), 0);
+      expect(await all(), before);
+      expect(shelf.entries, hasLength(2));
+    });
+
+    test('an undone import comes back as it was, also after a restart, and can be undone again', () async {
+      shelf.addCategory('Mine');
+      await bring(file);
+      final before = await all();
+      expect(await into.undo(), 2);
+      await restart();
+      expect(shelf.entries, isEmpty);
+      final u = (await into.undone()).single;
+      expect(u.titles, 2);
+      expect(await into.bringBack(u), 2);
+      expect(await all(), before);
+      expect(await into.undone(), isEmpty);
+      await restart();
+      expect([for (final c in shelf.categories) c.name], ['Mine', 'Reading', 'Later']);
+      expect([for (final c in shelf[solo]!.categories) shelf.category(c)!.name], ['Reading']);
+      expect(await into.undo(), 2);
+    });
+
+    test('it comes back on the source its titles had moved to', () async {
+      await bring(file);
+      final to = Gallery(source: 'site', id: 'solo', title: 'Solo', kind: 'series', chapters: [for (var i = 1; i <= 4; i++) Chapter(id: 'c$i', title: '', number: i.toDouble())]);
+      await into.followed(await migrate([(from: shelf[solo]!.gallery, to: to, filesKept: false, language: '')], history: history, shelf: shelf, settings: settings));
+      final before = await all();
+      expect(await into.undo(), 2);
+      expect(shelf.entries, isEmpty);
+      expect(await back(), 2);
+      expect(await all(), before);
+      expect(shelf.whereNow(solo), to.seriesKey);
+    });
+
+    test('says how many stay, and bringing the rest back leaves what was read since', () async {
+      await bring(file);
+      final list = await shelf.chaptersOf(tower), g = Gallery.fromJson(shelf[tower]!.gallery.toJson())..chapters = list;
+      await history.loadSeries(tower);
+      history.record(g.chapterOf(list[1]), 11);
+      expect(await into.wouldUndo(), (go: 1, stay: 1));
+      expect(await into.undo(), 1);
+      history.record(g.chapterOf(list[2]), 2);
+      expect(await back(), 1);
+      expect(shelf.entries.keys, unorderedEquals([solo, tower]));
+      final h = await history.everything();
+      expect((h['$tower#/ch/2.0']!.page, h['$tower#/ch/3.0']!.page, h['$solo#/ch/1.0']!.read), (11, 2, true));
+    });
+
+    test('the backup brought in again since is not doubled, and what was read in between wins', () async {
+      await bring(file);
+      await into.undo();
+      await bring(file);
+      final list = await shelf.chaptersOf(solo), g = Gallery.fromJson(shelf[solo]!.gallery.toJson())..chapters = list;
+      await history.loadSeries(solo);
+      history.record(g.chapterOf(list[1]), 9);
+      final mine = shelf.addCategory('Mine');
+      shelf.setCategories([solo], [mine.id]);
+      expect(await back(), 0);
+      expect(shelf.entries.keys, [solo, tower]);
+      expect(shelf[solo]!.categories, [mine.id]);
+      expect([for (final c in shelf.categories) c.name], ['Reading', 'Later', 'Mine']);
+      expect((await history.everything())['$solo#/ch/2.0']!.page, 9);
+    });
+
+    test('a failure while bringing it back leaves it there to try again', () async {
+      await bring(file);
+      await into.undo();
+      final before = await all();
+      await db.close();
+      sqlite3.open(p.join(dir.path, 'hon.db'))
+        ..execute("CREATE TRIGGER full BEFORE INSERT ON history WHEN NEW.series = '$tower' BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        ..close();
+      await start();
+      await expectLater(back(), throwsStateError);
+      expect(await all(), before);
+      expect((shelf.entries.length, shelf.categories.length), (0, 0));
+      await db.close();
+      sqlite3.open(p.join(dir.path, 'hon.db'))
+        ..execute('DROP TRIGGER full')
+        ..close();
+      await start();
+      expect(await back(), 2);
+    });
+
+    test('a failure while undoing keeps the import, and nothing to bring back', () async {
+      await bring(file);
+      await db.close();
+      sqlite3.open(p.join(dir.path, 'hon.db'))
+        ..execute("CREATE TRIGGER full BEFORE INSERT ON meta WHEN NEW.key LIKE '$undoneRecord%' BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        ..close();
+      await start();
+      final before = await all();
+      await expectLater(into.undo(), throwsStateError);
+      expect(await all(), before);
+      expect(shelf.entries, hasLength(2));
+      expect(await into.undone(), isEmpty);
+    });
+
+    test('clearing the history clears what was read in an undone import; its titles still come back', () async {
+      await bring(file);
+      await into.undo();
+      history.clear();
+      await db.flush();
+      expect(await back(), 2);
+      expect(await history.everything(), isEmpty);
+    });
+
+    test('of undone imports the last 5 are kept', () async {
+      for (var i = 0; i < 7; i++) {
+        await bring(mihonFile([mihonTitle('T$i')]));
+        await into.undo();
+      }
+      expect(await into.undone(), hasLength(5));
+      await back();
+      expect(shelf.entries.keys, ['mihon/7:/title/T6']);
+    });
+
     test('a chapter read there is at its end, also in a copy with other pages', () async {
       await bring(mihonFile([mihonTitle('Done', url: '/done', chapters: [mihonCh(1, read: true, at: _nov), mihonCh(2, read: true, page: 7, at: _dec), mihonCh(3, page: 4, at: _nov)])]));
       final from = shelf['mihon/7:/done']!.gallery;
@@ -323,5 +452,5 @@ String _notes(Database db, Object? _) => db.select("SELECT group_concat(value) F
 String _dump(Database db, Object? _) => jsonEncode({
       for (final (t, order) in [('titles', 'key'), ('chapters', 'series, pos'), ('history', 'series, chapter'), ('series', 'key'), ('updates', 'rowid')])
         t: [for (final r in db.select('SELECT * FROM $t ORDER BY $order')) r.values],
-      'meta': [for (final r in db.select('SELECT * FROM meta ORDER BY key')) if (r['key'] != 'library' || (jsonDecode(r['value'] as String)['categories'] as List).isNotEmpty) r.values],
+      'meta': [for (final r in db.select('SELECT * FROM meta ORDER BY key')) if (!(r['key'] as String).startsWith(undoneRecord) && (r['key'] != 'library' || (jsonDecode(r['value'] as String)['categories'] as List).isNotEmpty)) r.values],
     });

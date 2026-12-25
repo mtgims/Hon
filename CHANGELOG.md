@@ -54,8 +54,8 @@ and the files it exports and imports (settings, rules, backups).
 ### Added
 - **New Library.** It opens on large covers of the books you're reading. Swipe through them and tap Continue to open the page you left. As you scroll down, the cover shrinks into a slim bar.
 - **Reading progress on covers.** A ribbon shows how far you've read, and the line under the title how many chapters are left.
-- **Import your library from Mihon.** Settings › Backup and reset › Import from Mihon reads a backup made there: titles, categories and read chapters. Hon then finds each title on your sources, and Undo takes it all back.
-- **Earlier versions.** Importing a library or settings, or resetting everything, keeps what you had. Go back to it in Settings › Backup and reset.
+- **Import your library from Mihon.** Settings › Backup and reset › Import from Mihon reads a backup made there: titles, categories and read chapters. Hon then finds each title on your sources. For 7 days, Undo takes it all back.
+- **Earlier versions.** Importing a library or settings, undoing an import, or resetting everything keeps what you had. Go back to it in Settings › Backup and reset.
 - **Migrate library.** Library › More › Migrate library finds a better copy of each title, or another source when the old one is gone. You compare both copies before anything moves, and Undo puts everything back.
 - **Catalogue in Browse.** Find manga, manhwa and manhua by what's trending, top rated, recently updated or new. Tap a title and Hon finds its best copy on your sources.
 - **Catalogue tabs.** Filter by genre, tag, author or year and keep the result as a tab. The data comes from [MangaBaka](https://mangabaka.org) and [MangaUpdates](https://www.mangaupdates.com).

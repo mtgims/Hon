@@ -7,6 +7,7 @@ import 'package:file_selector/file_selector.dart' show getDirectoryPath;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/mihon_undone.dart' show UndoneImport;
 import '../core/app.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
@@ -712,17 +713,29 @@ class BackupPage extends StatefulWidget {
 
 class _BackupPageState extends State<BackupPage> {
   List<EarlierLibrary> _libraries = const [];
+  List<UndoneImport> _undone = const [];
 
   @override
   void initState() {
     super.initState();
+    app.mihonImport.addListener(_look);
     unawaited(_look());
+  }
+
+  @override
+  void dispose() {
+    app.mihonImport.removeListener(_look);
+    super.dispose();
   }
 
   Future<void> _look() async {
     try {
-      final l = await app.shelf.earlier();
-      if (mounted) setState(() => _libraries = l);
+      final l = await app.shelf.earlier(), u = await app.mihonImport.undone();
+      if (!mounted) return;
+      setState(() {
+        _libraries = l;
+        _undone = u;
+      });
     } on StateError {
       // hon.db can't be read: the save banner says so.
     }
@@ -744,14 +757,14 @@ class _BackupPageState extends State<BackupPage> {
 
   String _when(BuildContext context, DateTime at) => '${dayLabel(context, DateUtils.dateOnly(at))}, ${TimeOfDay.fromDateTime(at).format(context)}';
 
-  Widget _earlier(BuildContext context, IconData icon, String title, String when, Future<void> Function() back) => FieldRow(
+  Widget _earlier(BuildContext context, IconData icon, String title, String when, Future<void> Function() back, {String? ask, String? what, String? ok}) => FieldRow(
         leading: Icon(icon),
         title: title,
         help: when,
         control: Icon(Icons.chevron_right, color: Palette(context).muted),
         small: true,
         onTap: () async {
-          if (await confirm(context, tr('Go back to this version?'), tr("What's there now is kept here too."), ok: tr('Go back'))) await _change(back);
+          if (await confirm(context, ask ?? tr('Go back to this version?'), what ?? tr("What's there now is kept here too."), ok: ok ?? tr('Go back'))) await _change(back);
         },
       );
 
@@ -855,8 +868,12 @@ class _BackupPageState extends State<BackupPage> {
       Section(title: tr('From another app'), children: [
         _action(Icons.move_to_inbox_outlined, tr('Import from Mihon'), () => openMihonImport(context), control: Icon(Icons.chevron_right, color: Palette(context).muted)),
       ]),
-      if (_libraries.isNotEmpty || app.earlierSettings.times.isNotEmpty)
+      if (_undone.isNotEmpty || _libraries.isNotEmpty || app.earlierSettings.times.isNotEmpty)
         Section(title: tr('Earlier versions'), children: [
+          for (final u in _undone)
+            _earlier(context, Icons.move_to_inbox_outlined, tr('Mihon import'), [_when(context, u.at), if (u.titles > 0) plural(u.titles, '1 title', '{n} titles')].join(' · '),
+                () => app.mihonImport.bringBack(u),
+                ask: tr('Bring the import back?'), what: tr('Its titles, categories and read chapters return. Nothing you have now goes.'), ok: tr('Bring back')),
           for (final l in _libraries)
             _earlier(context, Icons.collections_bookmark_outlined, tr('Library'), '${_when(context, l.at)} · ${plural(l.titles, '1 title', '{n} titles')}', () => app.shelf.goBack(l)),
           for (final at in app.earlierSettings.times) _earlier(context, Icons.tune, tr('Settings and filters'), _when(context, at), () => app.earlierSettings.goBack(at)),

@@ -525,6 +525,7 @@ class History extends ChangeNotifier with Store {
         ..add(('DELETE FROM history', const []))
         ..add(('DELETE FROM series', const []))
         ..add((forgetImported, const []))
+        ..add((forgetUndone, const []))
         ..add((staleAll, const []));
       _detailsWritten.clear();
       _cleared = false;
@@ -944,13 +945,14 @@ class ReadingWriter {
 
   /// [e] goes in, or joins the reading its chapter has: the one made later says where it was left,
   /// and it's read if either is. What [takeBack] needs, or null when nothing changed.
-  ReadingBefore? join(HistoryEntry e) {
-    final g = e.gallery, series = g.seriesKey;
-    final row = _had.select([series, g.chapter]).firstOrNull;
-    var args = History._row(e).$2;
+  ReadingBefore? join(HistoryEntry e) => _join(History._row(e).$2, Progress.of(e));
+
+  ReadingBefore? _join(List<Object?> args, Progress e) {
+    final series = e.seriesKey, chapter = e.chapter;
+    final row = _had.select([series, chapter]).firstOrNull;
     if (row != null) {
       final old = _progressFrom(row, series);
-      final oldRead = History.isFinished(old, old.pages), newRead = History.isFinished(Progress.of(e), g.pages);
+      final oldRead = History.isFinished(old, old.pages), newRead = History.isFinished(e, e.pages);
       if (!e.at.isAfter(old.at)) {
         if (oldRead || !newRead) return null;
         args = [...row.values];
@@ -959,7 +961,7 @@ class ReadingWriter {
     }
     _put.execute(args);
     _stale.execute([series]);
-    return (series: series, chapter: g.chapter, wrote: [args[3], args[2], args[9], args[_readAt]], row: row == null ? null : [...row.values]);
+    return (series: series, chapter: chapter, wrote: [args[3], args[2], args[9], args[_readAt]], row: row == null ? null : [...row.values]);
   }
 
   // Where [History._row] has it.
@@ -979,6 +981,19 @@ class ReadingWriter {
     if (!untouched(b)) return;
     b.row == null ? _gone.execute([b.series, b.chapter]) : _put.execute(b.row!);
     _stale.execute([b.series]);
+  }
+
+  /// Puts back a row as it [was], when the chapter is still as it was [left] (null: with none);
+  /// one read since is joined.
+  void bringBack(List<Object?> was, List<Object?>? left) {
+    final [series as String, chapter as String, page as int, at as int, pages as int, _, number as num?, _, _, marked, hidden, read, spot as num?] = was;
+    if (listEquals(_had.select([series, chapter]).firstOrNull?.values, left)) {
+      _put.execute(was);
+      _stale.execute([series]);
+    } else {
+      _join([...was], Progress(series, chapter, page, DateTime.fromMicrosecondsSinceEpoch(at),
+          within: spot?.toDouble(), pages: pages, number: number?.toDouble(), marked: marked != 0, hidden: hidden != 0, read: read != 0));
+    }
   }
 
   void close() {

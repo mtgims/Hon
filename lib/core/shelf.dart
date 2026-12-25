@@ -556,6 +556,35 @@ class Shelf extends ChangeNotifier with Store {
     notifyListeners();
   }
 
+  /// Makes room for titles that come back: their [categories], but for those here by id or name,
+  /// and where they [went]. Gives the ids to use for theirs, and what takes it all back.
+  ({Map<String, String> ids, void Function() undo}) expect(List<ShelfCategory> categories, Map<String, String> went) {
+    final ids = <String, String>{}, made = <ShelfCategory>[];
+    for (final c in categories) {
+      final here = category(c.id) ?? this.categories.where((x) => x.name.toLowerCase() == c.name.toLowerCase()).firstOrNull;
+      if (here == null) {
+        this.categories.add(c);
+        made.add(c);
+      }
+      ids[c.id] = (here ?? c).id;
+    }
+    final before = {for (final k in went.keys) k: _movedTo[k]};
+    _movedTo.addAll(went);
+    _save();
+    return (
+      ids: ids,
+      undo: () {
+        for (final c in made) {
+          deleteCategory(c.id);
+        }
+        for (final MapEntry(:key, :value) in before.entries) {
+          value == null ? _movedTo.remove(key) : _movedTo[key] = value;
+        }
+        _save();
+      }
+    );
+  }
+
   /// Titles taken out of hon.db there.
   void forget(Iterable<String> keys) {
     final gone = keys.toSet(), known = _movedTo.length;
@@ -1065,6 +1094,15 @@ Op insertTitle(ShelfEntry e) => (
       'INSERT INTO titles (key, added, categories, checked, details) VALUES (?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING',
       [e.key, e.added.microsecondsSinceEpoch, e.categories.isEmpty ? '' : jsonEncode(e.categories), e.checked, encodedGallery(e.gallery)],
     );
+
+List<ShelfEntry> readTitles(Database db, Iterable<String> keys) {
+  final of = db.prepare('SELECT key, added, categories, checked, details FROM titles WHERE key = ?');
+  try {
+    return [for (final k in keys) for (final r in of.select([k])) _entryFrom(r)];
+  } finally {
+    of.close();
+  }
+}
 
 const _upsertTitle = '''
 INSERT INTO titles (key, added, categories, checked, details) VALUES (?, ?, ?, ?, ?)

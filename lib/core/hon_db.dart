@@ -23,7 +23,8 @@ import 'models.dart';
 /// `total` is how far the title is read.
 ///
 /// `meta` also notes the history.json and library.json last brought in, what each import from
-/// another app did ([importRecord]), and libraries an import replaced (gzipped).
+/// another app did ([importRecord]), what undoing one took out ([undoneRecord]) and libraries an
+/// import replaced (both gzipped).
 const honSchema = Schema(4, [
   'CREATE TABLE series (key TEXT PRIMARY KEY, details TEXT NOT NULL) WITHOUT ROWID',
   '''CREATE TABLE history (
@@ -66,6 +67,12 @@ const importRecord = 'mihon.import/';
 
 /// And where the titles it brought in went since, for the same undo.
 const movedRecord = 'mihon.moved/';
+
+/// What undoing an import took out, to bring it back: `<time>/<titles>/titles` and `…/read`.
+const undoneRecord = 'mihon.undone/';
+
+/// Clearing the history clears what was read in those too.
+const forgetUndone = "DELETE FROM meta WHERE key LIKE '$undoneRecord%/read' OR key LIKE '$undoneRecord%/0/titles'";
 
 /// Clearing the history clears what imports note of it too.
 const forgetImported = "UPDATE meta SET value = json_set(value, '\$.readings', json('{}'), '\$.hid', json('{}')) WHERE key LIKE '$importRecord%' OR key LIKE '$movedRecord%'";

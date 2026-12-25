@@ -9,6 +9,7 @@ import 'history.dart';
 import 'hon_db.dart';
 import 'l10n.dart';
 import 'mihon_backup.dart';
+import 'mihon_undone.dart';
 import 'migrate.dart';
 import 'models.dart';
 import 'settings.dart';
@@ -46,13 +47,18 @@ typedef MihonDone = ({DateTime at, int titles});
 /// what was read is joined ([ReadingWriter.join]). All of it goes into hon.db in one transaction,
 /// with what [undo] needs.
 class MihonImport extends ChangeNotifier {
-  MihonImport(this.shelf, this.history, this.settings, {required this.nameSources});
+  MihonImport(this.shelf, this.history, this.settings, {required this.nameSources, this.clock = DateTime.now});
   final Shelf shelf;
   final History history;
   final Settings settings;
 
   /// Keeps the names of Mihon's sources, for titles whose source isn't installed.
   final void Function(Map<String, String> names) nameSources;
+
+  final DateTime Function() clock;
+
+  /// How long an import can be undone.
+  static const undoable = Duration(days: 7);
 
   bool get busy => _busy;
   var _busy = false;
@@ -92,7 +98,7 @@ class MihonImport extends ChangeNotifier {
                     made: {for (final c in made) c.id: c.name},
                     moved: moved,
                     readings: settings.b('priv.history'),
-                    now: DateTime.now(),
+                    now: clock(),
                   ),
                   {...l._keys, for (final m in moved.values) m.to.seriesKey}));
           shelf.adopt(added, longer: longer);
@@ -107,7 +113,7 @@ class MihonImport extends ChangeNotifier {
 
   /// The last import, when it can be undone.
   Future<MihonDone?> last() async {
-    final r = await shelf.db.read(_lastDone, null);
+    final r = await shelf.db.read(_lastDone, clock());
     return r == null ? null : (at: r.$1, titles: r.$2);
   }
 
@@ -124,17 +130,49 @@ class MihonImport extends ChangeNotifier {
 
   /// Takes the last import back, also from the sources its titles moved to. One the user moved on
   /// from there, or with something read or marked since, stays with its progress. How many left
-  /// the library.
+  /// the library. [bringBack] returns all of it.
   Future<int> undo() => _alone(() async {
         await shelf.db.backupNow();
-        final series = await shelf.db.read(_lastSeries, null);
-        final now = {for (final k in series) if (shelf.whereNow(k) case final at when at != k && shelf[at] != null) k: at};
-        final (gone, made) = await history.changeThere(_undo, now, {...series, ...now.values});
+        final at = clock(), series = await shelf.db.read(_lastSeries, at), now = _whereNow(series);
+        final (gone, made) = await history.changeThere(
+            _undo, (now: now, at: at, categories: [for (final c in shelf.categories) c.toJson()]), {...series, ...now.values});
+        final out = gone.where((k) => shelf[k] != null).length;
         shelf.forget(gone);
         for (final MapEntry(key: id, value: name) in made.entries) {
           if (shelf.categories.any((c) => c.id == id && c.name == name) && !shelf.entries.values.any((e) => e.categories.contains(id))) shelf.deleteCategory(id);
         }
-        return gone.length;
+        return out;
+      });
+
+  Map<String, String> _whereNow(List<String> series) =>
+      {for (final k in series) if (shelf.whereNow(k) case final at when at != k && shelf[at] != null) k: at};
+
+  /// How many titles [undo] would take out and leave, or null when there's nothing to undo.
+  Future<({int go, int stay})?> wouldUndo() async {
+    await history.flush().then((_) {}, onError: (Object _) {});
+    final at = clock();
+    return shelf.db.read(_wouldUndo, (now: _whereNow(await shelf.db.read(_lastSeries, at)), at: at));
+  }
+
+  /// The imports undone, newest first.
+  Future<List<UndoneImport>> undone() => shelf.db.read(undoneImports, null);
+
+  /// Puts back what an undo took out, with its categories and what was read. How many titles.
+  Future<int> bringBack(UndoneImport u) => _alone(() async {
+        await shelf.db.backupNow();
+        final needs = await shelf.db.read(undoneNeeds, u.key);
+        if (needs == null) return 0;
+        // One brought in again since is wherever it is now.
+        final there = {for (final k in needs.titles) if (shelf[k] != null || shelf[shelf.whereNow(needs.from[k] ?? k)] != null) k};
+        final room = shelf.expect(needs.categories, {for (final at in needs.titles) if (needs.from[at] case final k? when k != at && !there.contains(at)) k: at});
+        try {
+          final (added, longer) = await history.changeThere(bringUndoneBack, (key: u.key, there: there, categories: room.ids), needs.series.toSet());
+          shelf.adopt(added, longer: longer);
+          return added.length;
+        } catch (_) {
+          room.undo();
+          rethrow;
+        }
       });
 
   Future<T> _alone<T>(Future<T> Function() f) async {
@@ -250,17 +288,20 @@ typedef _Job = ({
   return (added, longer.keys.toList(), (added: added.length, there: there, readings: before.length));
 }
 
-(String, Map)? _last(Database db) {
+/// The last import, while it can be undone at [now].
+(String, Map)? _last(Database db, DateTime now) {
   final r = db.select("SELECT key, value FROM meta WHERE key LIKE '$importRecord%' ORDER BY key DESC LIMIT 1").firstOrNull;
-  return r == null ? null : (r['key'] as String, jsonDecode(r['value'] as String) as Map);
+  if (r == null) return null;
+  final j = jsonDecode(r['value'] as String) as Map;
+  return now.difference(DateTime.fromMicrosecondsSinceEpoch(j['at'] as int)) >= MihonImport.undoable ? null : (r['key'] as String, j);
 }
 
-(DateTime, int)? _lastDone(Database db, Object? _) => switch (_last(db)) {
+(DateTime, int)? _lastDone(Database db, DateTime now) => switch (_last(db, now)) {
       null => null,
       (_, final r) => (DateTime.fromMicrosecondsSinceEpoch(r['at'] as int), (r['titles'] as List).length),
     };
 
-List<String> _lastSeries(Database db, Object? _) => switch (_last(db)) {
+List<String> _lastSeries(Database db, DateTime now) => switch (_last(db, now)) {
       null => const [],
       (_, final r) => {...(r['titles'] as List).cast<String>(), ...(r['readings'] as Map).keys.cast<String>(), ...(r['hid'] as Map).keys.cast<String>()}.toList(),
     };
@@ -284,13 +325,44 @@ List<ReadingBefore> _noted(Map r, String series) => [
         if (x case [final String chapter, final List wrote, final List? row]) (series: series, chapter: chapter, wrote: wrote, row: row),
     ];
 
-/// [now]: where titles are that went to another source since. Gives those taken out, and the
-/// categories the import made.
-(List<String>, Map<String, String>) _undo(Database db, Map<String, String> now) {
-  final last = _last(db);
+/// What the import and a move since wrote for the title [k], now at [at] when that's another
+/// source, or null when it stays: the user moved it on, or something in it was read or marked.
+({List<ReadingBefore> joined, Map? note})? _undoing(Database db, ReadingWriter w, Map r, String k, String? at) {
+  final note = switch (readMeta(db, '$movedRecord$k')) { final j? => jsonDecode(j) as Map, null => null };
+  final joined = [..._noted(r, k), if (at != null && note != null) ..._noted(note, at)];
+  if (at != null && note?['to'] != at || !{for (final b in joined) (b.series, b.chapter): b}.values.every(w.untouched)) return null;
+  return (joined: joined, note: note);
+}
+
+({int go, int stay})? _wouldUndo(Database db, ({Map<String, String> now, DateTime at}) a) {
+  final last = _last(db, a.at);
+  if (last == null) return null;
+  final w = ReadingWriter(db);
+  try {
+    var go = 0, stay = 0;
+    for (final k in (last.$2['titles'] as List).cast<String>()) {
+      // One the user took out since is neither.
+      if (readTitles(db, [a.now[k] ?? k]).isEmpty) continue;
+      _undoing(db, w, last.$2, k, a.now[k]) == null ? stay++ : go++;
+    }
+    return (go: go, stay: stay);
+  } finally {
+    w.close();
+  }
+}
+
+/// `now`: where titles are that went to another source since. Gives those taken out, and the
+/// categories the import made. What it takes out is kept ([UndoneWriter]).
+(List<String>, Map<String, String>) _undo(Database db, ({Map<String, String> now, DateTime at, List<Map<String, dynamic>> categories}) a) {
+  final now = a.now, last = _last(db, a.at);
   if (last == null) return (const [], const {});
   final (key, r) = last;
   final w = ReadingWriter(db), added = (r['titles'] as List).cast<String>();
+  final kept = UndoneWriter(
+      db,
+      {...added, ...(r['readings'] as Map).keys.cast<String>(), ...(r['hid'] as Map).keys.cast<String>(), ...(r['chapters'] as Map).keys.cast<String>(), ...now.values},
+      [key, for (final k in added) '$movedRecord$k']);
+  final from = <String, String>{};
   final gone = <String>[], stays = <String>{}, seen = <String>{};
   void show(Map from, String series) {
     for (final c in (from['hid'] as Map)[series] as List? ?? const []) {
@@ -300,18 +372,17 @@ List<ReadingBefore> _noted(Map r, String series) => [
 
   try {
     for (final k in added) {
-      final note = switch (readMeta(db, '$movedRecord$k')) { final j? => jsonDecode(j) as Map, null => null };
-      final at = now[k];
+      final at = now[k], undoing = _undoing(db, w, r, k, at);
       db.execute('DELETE FROM meta WHERE key = ?', ['$movedRecord$k']);
       // A title that stays keeps all it came with.
-      final joined = [..._noted(r, k), if (at != null && note != null) ..._noted(note, at)];
-      if (at != null && note?['to'] != at || !{for (final b in joined) (b.series, b.chapter): b}.values.every(w.untouched)) {
+      if (undoing == null) {
         stays.add(k);
         continue;
       }
-      joined.reversed.forEach(w.takeBack);
-      if (note != null) show(note, k);
+      undoing.joined.reversed.forEach(w.takeBack);
+      if (undoing.note case final note?) show(note, k);
       gone.add(at ?? k);
+      from[at ?? k] = k;
       seen.addAll([k, ?at]);
     }
     for (final series in (r['readings'] as Map).keys.cast<String>()) {
@@ -329,6 +400,7 @@ List<ReadingBefore> _noted(Map r, String series) => [
     if (now.containsKey(series) || stays.contains(series)) continue;
     runOps(db, chapterOps(series, [for (final c in readChapters(db, series)) if (!ids.contains(c.id)) c]));
   }
+  final titles = kept.titles(gone);
   for (final k in gone) {
     db
       ..execute('DELETE FROM titles WHERE key = ?', [k])
@@ -339,5 +411,7 @@ List<ReadingBefore> _noted(Map r, String series) => [
     db.execute('DELETE FROM series WHERE key = ? AND NOT EXISTS (SELECT 1 FROM history WHERE series = ?)', [k, k]);
   }
   db.execute('DELETE FROM meta WHERE key = ?', [key]);
-  return (gone, (r['categories'] as Map).cast<String, String>());
+  final made = (r['categories'] as Map).cast<String, String>();
+  kept.write(at: a.at, titles: titles, from: from, categories: a.categories, made: made.keys);
+  return (gone, made);
 }

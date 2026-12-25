@@ -95,7 +95,7 @@ void main() {
     await tapOn(t, find.text(tr('Backup and reset')));
     await tapOn(t, find.text(tr('Import from Mihon')));
     await tapOn(t, find.text(tr('Undo the last import…')));
-    await tapOn(t, find.text(tr('Undo')));
+    await tapOn(t, find.text(plural(2, 'Remove 1 title', 'Remove {n} titles')));
     await seen(t, find.text(plural(2, '1 title left the library', '{n} titles left the library')));
     expect(a.shelf.entries, isEmpty);
     expect(await a.history.everything(), isEmpty);

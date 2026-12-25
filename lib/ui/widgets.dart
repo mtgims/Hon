@@ -538,18 +538,31 @@ void showToast(ScaffoldMessengerState to, String m, Duration shown, {(String, Vo
   ));
 }
 
-/// Centered text, two capsule buttons side by side.
+/// Centered text, two capsule buttons side by side, or stacked when a label needs the width.
 class IosAlert extends StatelessWidget {
   final String title, ok;
   final String? cancel;
   final Widget? content;
   final bool danger;
   final VoidCallback onOk;
+  static const _side = 16.0;
   const IosAlert({super.key, required this.title, this.content, required this.ok, this.cancel, this.danger = false, required this.onOk});
 
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
+    final label = Theme.of(context).filledButtonTheme.style?.textStyle?.resolve(const {}) ?? text.labelLarge;
+    Widget button(String words, Color? back, Color? front, VoidCallback press) => FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(46),
+            padding: const EdgeInsets.symmetric(horizontal: _side),
+            shape: const StadiumBorder(),
+            backgroundColor: back,
+            foregroundColor: front,
+          ),
+          onPressed: press,
+          child: Text(words, maxLines: 1, overflow: TextOverflow.ellipsis),
+        );
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 36, vertical: 24),
       child: ConstrainedBox(
@@ -563,33 +576,15 @@ class IosAlert extends StatelessWidget {
               DefaultTextStyle.merge(textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: p.muted), child: content!),
             ],
             SizedBox(height: 18),
-            Row(children: [
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    minimumSize: Size.fromHeight(46),
-                    shape: StadiumBorder(),
-                    backgroundColor: p.s.surfaceContainerHighest,
-                    foregroundColor: p.s.onSurface,
-                  ),
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(cancel ?? tr('Cancel'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-              ),
-              SizedBox(width: 10),
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    minimumSize: Size.fromHeight(46),
-                    shape: StadiumBorder(),
-                    backgroundColor: danger ? StatusColors.iosRed(context) : null,
-                    foregroundColor: danger ? Colors.white : null,
-                  ),
-                  onPressed: onOk,
-                  child: Text(ok, maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-              ),
-            ]),
+            LayoutBuilder(builder: (context, box) {
+              final no = button(cancel ?? tr('Cancel'), p.s.surfaceContainerHighest, p.s.onSurface, () => Navigator.pop(context));
+              final yes = button(ok, danger ? StatusColors.iosRed(context) : null, danger ? Colors.white : null, onOk);
+              final room = (box.maxWidth - 10) / 2 - 2 * _side;
+              final fits = [ok, cancel ?? tr('Cancel')].every((l) => measureText(context, l, label).width <= room);
+              return fits
+                  ? Row(children: [Expanded(child: no), const SizedBox(width: 10), Expanded(child: yes)])
+                  : Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [yes, const SizedBox(height: 10), no]);
+            }),
           ]),
         ),
       ),

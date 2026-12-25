@@ -595,13 +595,24 @@ Future<void> importMihon(Audit a) async {
   await wait();
   await a.check('Settings › import from Mihon › imported');
   await t.tap(find.text(tr('Undo the last import…')));
-  await settle(t, 6);
+  await wait();
   await a.check('Settings › import from Mihon › undo');
-  await t.tap(find.text(tr('Undo')).last);
+  await t.tap(find.text(plural(3, 'Remove 1 title', 'Remove {n} titles')));
   await wait();
   expect(app.shelf.entries.keys.where((k) => k.startsWith('mihon/')), isEmpty);
   testPickFile = null;
   settings.currentState!.pop();
+  await settle(t);
+  final undone = find.text(tr('Mihon import'));
+  await t.ensureVisible(undone);
+  // The message that they left goes first.
+  await t.pump(const Duration(seconds: 10));
+  await settle(t);
+  await a.check('Settings › Backup and reset › an undone import', targets: false);
+  await t.tap(undone);
+  await settle(t);
+  await a.check('Settings › Backup and reset › bring it back');
+  await t.tap(find.text(tr('Cancel')).last);
   await settle(t);
   nav.go('library');
   await settle(t);

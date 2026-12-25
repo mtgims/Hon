@@ -80,12 +80,20 @@ class _MihonScreenState extends State<MihonScreen> {
   }
 
   Future<void> _undo() async {
-    if (!await confirm(context, tr('Undo the import?'), tr('Titles you moved or read since stay.'), ok: tr('Undo'), danger: true) || !mounted) return;
     try {
-      final n = await app.undoMihon();
+      final n = await app.mihonImport.wouldUndo();
+      // Its week is over.
+      if (n == null) return await _readLast();
+      final what = [
+        n.go > 0 ? plural(n.go, '1 title leaves the library.', '{n} titles leave the library.') : tr('What was read in Mihon goes.'),
+        if (n.stay > 0) plural(n.stay, '1 stays: you moved or read it since.', '{n} stay: you moved or read them since.'),
+        tr('You can bring it all back in Backup and reset.'),
+      ].join(' ');
+      if (!mounted || !await confirm(context, tr('Undo the import?'), what, ok: n.go > 0 ? plural(n.go, 'Remove 1 title', 'Remove {n} titles') : tr('Undo'), danger: true) || !mounted) return;
+      final left = await app.undoMihon();
       if (!mounted) return;
       setState(() => _result = null);
-      toast(context, plural(n, '1 title left the library', '{n} titles left the library'));
+      toast(context, plural(left, '1 title left the library', '{n} titles left the library'));
     } on StateError catch (e) {
       if (mounted) setState(() => _error = e.message);
     }

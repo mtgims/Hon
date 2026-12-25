@@ -5,6 +5,7 @@ import 'dart:math' show max;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:extension_engine/extension_engine.dart' show SiteWait;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/local_pages.dart';
@@ -36,6 +37,7 @@ import 'package:hon/ui/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/ui/navigation.dart';
+import 'support/fonts.dart';
 
 Future<void> start(WidgetTester t, {Size size = const Size(375, 834)}) async {
   t.view.physicalSize = size;
@@ -1537,6 +1539,27 @@ void main() {
       await t.pumpAndSettle();
       expect(small(), 1);
       await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an iOS alert stacks its buttons when a label needs the width, and cuts neither', (t) async {
+      await realFonts(t);
+      await ios(t);
+      Future<(Rect, Rect)> open(String ok) async {
+        await t.pumpWidget(MaterialApp(
+          key: UniqueKey(),
+          theme: ThemeData(fontFamily: 'Roboto'),
+          home: Builder(builder: (c) => TextButton(onPressed: () => confirm(c, 'Undo the import?', 'They leave.', ok: ok), child: const Text('go'))),
+        ));
+        await t.tap(find.text('go'));
+        await t.pumpAndSettle();
+        expect(t.renderObject<RenderParagraph>(find.text(ok)).didExceedMaxLines, isFalse);
+        return (t.getRect(find.text('Cancel')), t.getRect(find.text(ok)));
+      }
+
+      var (no, yes) = await open('Delete');
+      expect((no.center.dy == yes.center.dy, no.right < yes.left), (true, true));
+      (no, yes) = await open('Remove 1200 titles');
+      expect(yes.bottom < no.top, isTrue);
     });
 
     testWidgets('confirmations look like iOS alerts', (t) async {

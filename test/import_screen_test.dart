@@ -97,9 +97,27 @@ void main() {
 
       await t.tap(find.text('Undo the last import…'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Undo'));
+      await until(t, find.text('2 titles leave the library. You can bring it all back in Backup and reset.'));
+      await t.tap(find.text('Remove 2 titles'));
       await until(t, find.text('2 titles left the library'));
       expect(app.shelf.entries, isEmpty);
+      expect(find.text('Undo the last import…'), findsNothing);
+
+      openSettings('Backup and reset');
+      await until(t, find.text('Mihon import'));
+      await t.ensureVisible(find.text('Mihon import'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Mihon import'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Bring back'));
+      for (var i = 0; i < 100 && app.shelf.entries.isEmpty; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect([for (final e in app.shelf.entries.values) e.gallery.title], ['Solo', 'Tower']);
+      await until(t, find.text('2 titles · 1 category'));
+      await t.pump(const Duration(seconds: 1));
+      expect(find.text('Mihon import'), findsNothing);
       await t.pumpWidget(const SizedBox());
       await t.pump(const Duration(seconds: 10));
     });
