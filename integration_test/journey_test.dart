@@ -188,7 +188,7 @@ void main() {
 
     a = await launch(t);
     await section(t, tr('Library'));
-    await seen(t, find.text('Moonlit Garden'));
+    await seen(t, find.descendant(of: find.byType(GalleryCard), matching: find.text('Moonlit Garden')));
     await a.history.loadSeries(key);
     expect([for (final e in a.history.readingsIn(key)!.values) (e.number, History.isFinished(e, e.pages))], [(2.0, true)]);
     await quit(t, a);
