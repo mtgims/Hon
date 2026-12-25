@@ -515,6 +515,30 @@ void main() {
     expect(t.getRect(covers), box);
   });
 
+  for (final (layout, size, style, left) in const [
+    ('touch', Size(412, 915), 'material', 16.0),
+    ('touch', Size(390, 844), 'ios', 18.0),
+    ('touch', Size(834, 1194), 'material', 24.0),
+    ('desktop', Size(640, 700), 'auto', 24.0),
+  ]) {
+    testWidgets('a pressed category lights up evenly around its name ($layout, $style, ${size.width.toInt()})', (t) async {
+      await open(t, 1, layout: layout, size: size, style: style);
+      app.shelf.addCategory('Manhwa');
+      await t.pumpAndSettle();
+      final line = find.byType(CategoryLine);
+      for (final name in ['All', 'Manhwa']) {
+        final word = find.descendant(of: line, matching: find.text(name)), text = t.getRect(word);
+        final lit = t.getRect(find.ancestor(of: word, matching: find.byType(InkWell)).first);
+        expect(text.left - lit.left, closeTo(lit.right - text.right, .5), reason: '$name: $text in $lit');
+        expect(text.center.dy, closeTo(lit.center.dy, 1), reason: name);
+        expect(text.left - lit.left, greaterThanOrEqualTo(8), reason: name);
+        expect(lit.left, greaterThanOrEqualTo(t.getRect(line).left), reason: '$name is cut off');
+      }
+      final page = layout == 'desktop' ? t.getRect(find.byType(LibraryTop)).left : 0;
+      expect(t.getRect(find.descendant(of: line, matching: find.text('All'))).left - page, closeTo(left, 2), reason: 'in line with the page');
+    });
+  }
+
   testWidgets('a tapped category slides in, also one further along', (t) async {
     await open(t, 2);
     for (final n in ['A', 'B']) {

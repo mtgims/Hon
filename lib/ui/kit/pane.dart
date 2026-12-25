@@ -17,6 +17,10 @@ class Pane extends StatelessWidget {
 
   /// In the title's place; [title] is still the page's name.
   final Widget? heading;
+
+  /// The room a [heading] has at its start for what lights up around its first word, which is in
+  /// line with other pages' titles.
+  static const headingInset = 10.0;
   const Pane(
       {super.key,
       required this.title,
@@ -72,7 +76,7 @@ class Pane extends StatelessWidget {
           bottom: false,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             _covered(search, Theme.of(context).scaffoldBackgroundColor, Padding(
-              padding: const EdgeInsets.fromLTRB(24, 14, 14, 6),
+              padding: EdgeInsets.fromLTRB(heading == null ? 24 : 24 - headingInset, 14, 14, 6),
               child: Row(children: [
                 Expanded(
                   child: heading ?? Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
@@ -114,6 +118,7 @@ class Pane extends StatelessWidget {
           toolbarHeight: ios ? Glass.bar + 4 : null,
           // Apple centres titles whatever the bar holds; Flutter only with fewer than two actions.
           centerTitle: ios ? heading == null : null,
+          titleSpacing: heading == null ? null : NavigationToolbar.kMiddleSpacing - headingInset,
           title: heading ?? Column(crossAxisAlignment: ios ? CrossAxisAlignment.center : CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
             if (subtitle != null)
@@ -147,7 +152,7 @@ class Pane extends StatelessWidget {
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _covered(search, p.page, Container(
           constraints: const BoxConstraints(minHeight: 60),
-          padding: EdgeInsets.only(left: canPop ? 8 : 24, right: 16),
+          padding: EdgeInsets.only(left: canPop ? 8 : heading == null ? 24 : 24 - Pane.headingInset, right: 16),
           decoration: BoxDecoration(border: Border(bottom: toolbar == null ? BorderSide(color: p.border) : BorderSide.none)),
           child: Row(children: [
             if (canPop) ...[
@@ -254,7 +259,7 @@ class _LargeTitleState extends State<_LargeTitle> {
                       bottom: 0,
                       right: barActionsWidth(widget.actions) + Glass.margin,
                       child: widget.heading != null
-                          ? Padding(padding: const EdgeInsets.only(left: 18, right: Gaps.min), child: widget.heading)
+                          ? Padding(padding: const EdgeInsets.only(left: 18 - Pane.headingInset, right: Gaps.min), child: widget.heading)
                           : IgnorePointer(
                         child: fade(
                             out: true,

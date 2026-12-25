@@ -94,10 +94,9 @@ class _CategoryLineState extends State<CategoryLine> {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
                   child: Padding(
-                    padding: EdgeInsetsDirectional.only(start: i == 0 ? 0 : 8, end: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: Pane.headingInset),
                     child: Align(
                       widthFactor: 1,
-                      alignment: AlignmentDirectional.centerStart,
                       child: ValueListenableBuilder<double>(
                         valueListenable: widget.swipe,
                         builder: (_, o, _) {
