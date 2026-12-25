@@ -14,7 +14,6 @@ import 'package:hon/main.dart' show startHon;
 import 'package:hon/platform/shared_storage.dart';
 import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
-import 'package:hon/ui/kit/kit.dart' show FieldRow;
 import 'package:hon/ui/reader_screen.dart' show ReaderScreen;
 import 'package:hon/ui/shell.dart' show Sidebar;
 import 'package:integration_test/integration_test.dart';
@@ -94,7 +93,7 @@ void main() {
     expect((await a.history.everything()).values.single.read, isTrue);
     await section(t, tr('Settings'));
     await tapOn(t, find.text(tr('Backup and reset')));
-    await tapOn(t, find.descendant(of: find.widgetWithText(FieldRow, tr('Import from Mihon')), matching: find.text(tr('Import…'))));
+    await tapOn(t, find.text(tr('Import from Mihon')));
     await tapOn(t, find.text(tr('Undo the last import…')));
     await tapOn(t, find.text(tr('Undo')));
     await seen(t, find.text(plural(2, '1 title left the library', '{n} titles left the library')));

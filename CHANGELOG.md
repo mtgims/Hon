@@ -78,6 +78,7 @@ and the files it exports and imports (settings, rules, backups).
 - **Shorter settings pages.** The most used settings come first, the rest are under More options. Gallery grid is now Cover grid, and Gallery page is Title page.
 - **Library covers stay.** Once a cover has loaded, Hon keeps it while the title is in your library, so it also shows offline or when the site refuses your VPN.
 - **Smoother zoom.** Double-tap zooms in and out gradually in every reading mode, and the reader's bars come up sooner after a tap.
+- **Easier Backup and reset page.** Your library and your settings each have a card that says what's in them, with Export and Import side by side.
 - **Dates.** “3 weeks ago” instead of a number of days.
 - **Extension checks.** They say “Blocked” when a site refuses your network, as many do with VPNs. A source that takes too long says what it was waiting for.
 - **Font on Linux.** Hon uses your desktop's font.

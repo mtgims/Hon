@@ -8,7 +8,6 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/settings_screen.dart';
-import 'package:material_ui/material_ui.dart';
 
 void main() {
   const files = MethodChannel('hon/files');
@@ -46,7 +45,7 @@ void main() {
   }
 
   Future<void> exportSettings(WidgetTester t) async {
-    await t.tap(find.widgetWithText(OutlinedButton, 'Export…').first);
+    await t.tap(find.bySemanticsLabel('Export settings and filters'));
     await t.pumpAndSettle();
   }
 

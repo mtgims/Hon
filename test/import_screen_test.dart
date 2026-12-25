@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
 import 'package:hon/platform/pick_files.dart';
@@ -13,6 +14,7 @@ import 'package:hon/ui/settings_screen.dart' show openSettings;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/fonts.dart';
 import 'support/local_files.dart';
 import 'support/mihon_file.dart';
 
@@ -196,6 +198,46 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('Backup and reset says what the library and the settings hold, and follows them', (t) async {
+    await start(t, layout: 'touch');
+    app.shelf
+      ..addCategory('Reading')
+      ..addAll([for (var i = 0; i < 3; i++) Gallery(source: 'x', id: '$i', title: 'Title $i')]);
+    openSettings('Backup and reset');
+    await t.pumpAndSettle();
+    expect(find.text('3 titles · 1 category'), findsOneWidget);
+    final before = t.widget<Text>(find.textContaining('changed')).data!;
+    app.settings.set('reader.background', 'gray');
+    await t.pumpAndSettle();
+    int count(String s) => int.parse(s.split(' ').first);
+    expect(count(t.widget<Text>(find.textContaining('changed')).data!), count(before) + 1);
+    for (final name in ['Export library', 'Import library', 'Export settings and filters', 'Import settings and filters']) {
+      expect(find.bySemanticsLabel(name), findsOneWidget);
+    }
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('Export and Import keep their size when the app is made bigger, and lose their icons instead', (t) async {
+    await realFonts(t);
+    await start(t, layout: 'touch');
+    app.settings.set('theme.font', 'Roboto');
+    t.view.physicalSize = const Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    openSettings('Backup and reset');
+    await t.pumpAndSettle();
+    double height() => t.getRect(find.text('Export…').first).height;
+    final icon = find.byIcon(Icons.save_alt), normal = height();
+    expect(icon, findsNWidgets(2));
+    app.settings.set('theme.uiScale', 1.5);
+    await t.pumpAndSettle();
+    expect(icon, findsNothing);
+    expect(height(), closeTo(normal * 1.5, 1));
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 10));
+  });
+
   testWidgets('Reset everything can be gone back from in Backup and reset', (t) async {
     await start(t, layout: 'desktop');
     app.settings.set('theme.mode', 'light');
@@ -203,12 +245,16 @@ void main() {
     openSettings('Backup and reset');
     await t.pumpAndSettle();
     expect(find.text('Earlier versions'), findsNothing);
-    await t.tap(find.text('Reset…'));
+    await t.ensureVisible(find.text('Reset everything…'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Reset everything…'));
     await t.pumpAndSettle();
     await t.tap(find.text('Reset').last);
-    await until(t, find.text('Settings and filters'));
+    await until(t, find.text('Earlier versions'));
     expect(app.settings.isDefault('theme.mode'), isTrue);
-    await t.tap(find.text('Settings and filters'));
+    await t.ensureVisible(find.text('Settings and filters').last);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Settings and filters').last);
     await t.pumpAndSettle();
     await t.tap(find.text('Go back'));
     await t.pumpAndSettle();
@@ -231,7 +277,7 @@ void main() {
     final row = find.widgetWithText(FieldRow, 'Import from Mihon');
     await t.ensureVisible(row);
     await t.pumpAndSettle();
-    await t.tap(find.descendant(of: row, matching: find.text('Import…')));
+    await t.tap(row);
     await t.pumpAndSettle();
     expect(find.text('Choose a backup…'), findsOneWidget);
     await t.pumpWidget(const SizedBox());

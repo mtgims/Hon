@@ -806,54 +806,74 @@ class _BackupPageState extends State<BackupPage> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(listenable: app.earlierSettings, builder: (context, _) => _page(context));
+  /// What can be saved to a file and read from one. [names]: what a screen reader calls the buttons.
+  Widget _kept(BuildContext context, IconData icon, String title, String holds, {required (String, String) names, required VoidCallback export, required VoidCallback import}) {
+    Widget button(IconData icon, String text, String name, VoidCallback press) => Expanded(
+        child: OutlinedButton(
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: Gaps.wide)),
+            onPressed: press,
+            child: Semantics(
+                label: name,
+                excludeSemantics: true,
+                child: LayoutBuilder(
+                    builder: (context, box) => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          // The label needs the room more than its icon.
+                          if (18 + Gaps.min + measureText(context, text, null).width <= box.maxWidth) ...[Icon(icon, size: 18), const SizedBox(width: Gaps.min)],
+                          Flexible(child: SlotLabel(text, maxLines: 1)),
+                        ])))));
+    return FieldRow(
+      leading: Icon(icon),
+      title: title,
+      help: holds,
+      wide: true,
+      control: Row(children: [
+        button(Icons.save_alt, tr('Export…'), names.$1, export),
+        const SizedBox(width: Gaps.min),
+        button(Icons.file_open_outlined, tr('Import…'), names.$2, import),
+      ]),
+    );
+  }
 
-  Widget _page(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Section(title: tr('Backup'), children: [
-          FieldRow(
-              title: tr('Export settings and filters'),
-              control: OutlinedButton(onPressed: () => _export(context), child: Text(tr('Export…')))),
-          FieldRow(
-              title: tr('Import settings'),
-              control: OutlinedButton(onPressed: () => _import(context), child: Text(tr('Import…')))),
-          FieldRow(
-              title: tr('Export library'),
-              control: OutlinedButton(onPressed: () => _exportLibrary(context), child: Text(tr('Export…')))),
-          FieldRow(
-              title: tr('Import library'),
-              control: OutlinedButton(onPressed: () => _importLibrary(context), child: Text(tr('Import…')))),
-          FieldRow(
-              title: tr('Import from Mihon'),
-              control: OutlinedButton(onPressed: () => openMihonImport(context), child: Text(tr('Import…')))),
+  Widget _action(IconData icon, String title, VoidCallback act, {Widget control = const SizedBox()}) =>
+      FieldRow(leading: Icon(icon), title: title, control: control, small: true, onTap: act);
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Listenable.merge([app.earlierSettings, app.settings, app.shelf]), builder: (context, _) => _page(context));
+
+  Widget _page(BuildContext context) {
+    final titles = app.shelf.entries.length, categories = app.shelf.categories.length, rules = app.settings.rules.length;
+    final changed = options.where((o) => !app.settings.isDefault(o.key)).length;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Section(title: tr('Backup'), children: [
+        _kept(context, Icons.collections_bookmark_outlined, tr('Library'),
+            [plural(titles, '1 title', '{n} titles'), if (categories > 0) plural(categories, '1 category', '{n} categories')].join(' · '),
+            names: (tr('Export library'), tr('Import library')), export: () => _exportLibrary(context), import: () => _importLibrary(context)),
+        _kept(context, Icons.tune, tr('Settings and filters'),
+            [plural(changed, '1 setting changed', '{n} settings changed'), if (rules > 0) plural(rules, '1 filter', '{n} filters')].join(' · '),
+            names: (tr('Export settings and filters'), tr('Import settings and filters')), export: () => _export(context), import: () => _import(context)),
+      ]),
+      Section(title: tr('From another app'), children: [
+        _action(Icons.move_to_inbox_outlined, tr('Import from Mihon'), () => openMihonImport(context), control: Icon(Icons.chevron_right, color: Palette(context).muted)),
+      ]),
+      if (_libraries.isNotEmpty || app.earlierSettings.times.isNotEmpty)
+        Section(title: tr('Earlier versions'), children: [
+          for (final l in _libraries)
+            _earlier(context, Icons.collections_bookmark_outlined, tr('Library'), '${_when(context, l.at)} · ${plural(l.titles, '1 title', '{n} titles')}', () => app.shelf.goBack(l)),
+          for (final at in app.earlierSettings.times) _earlier(context, Icons.tune, tr('Settings and filters'), _when(context, at), () => app.earlierSettings.goBack(at)),
         ]),
-        if (_libraries.isNotEmpty || app.earlierSettings.times.isNotEmpty)
-          Section(title: tr('Earlier versions'), children: [
-            for (final l in _libraries)
-              _earlier(context, Icons.collections_bookmark_outlined, tr('Library'), '${_when(context, l.at)} · ${plural(l.titles, '1 title', '{n} titles')}', () => app.shelf.goBack(l)),
-            for (final at in app.earlierSettings.times) _earlier(context, Icons.tune, tr('Settings and filters'), _when(context, at), () => app.earlierSettings.goBack(at)),
-          ]),
-        Section(title: tr('Reset'), children: [
-          FieldRow(
-              title: tr('Clear image cache'),
-              control: OutlinedButton(
-                  onPressed: () async {
-                    await app.images.clear();
-                    if (context.mounted) toast(context, tr('Cache cleared'));
-                  },
-                  child: Text(tr('Clear')))),
-          FieldRow(
-              title: tr('Reset everything'),
-              control: OutlinedButton(
-                  style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-                  onPressed: () async {
-                    if (await confirm(context, tr('Reset everything?'), tr('Settings, filters, tabs and saved searches go back to their defaults. You can bring them back here.'), ok: tr('Reset'), danger: true)) {
-                      await _change(app.earlierSettings.resetAll);
-                    }
-                  },
-                  child: Text(tr('Reset…')))),
-        ]),
-      ]);
+      Section(title: tr('Reset'), children: [
+        _action(Icons.cleaning_services_outlined, tr('Clear image cache'), () async {
+          await app.images.clear();
+          if (context.mounted) toast(context, tr('Cache cleared'));
+        }),
+        _action(Icons.restart_alt, tr('Reset everything…'), () async {
+          if (await confirm(context, tr('Reset everything?'), tr('Settings, filters, tabs and saved searches go back to their defaults. You can bring them back here.'), ok: tr('Reset'), danger: true)) {
+            await _change(app.earlierSettings.resetAll);
+          }
+        }),
+      ]),
+    ]);
+  }
 }
 
 class TabsPage extends StatelessWidget {
