@@ -6,11 +6,11 @@ library;
 /// turned on.
 const changeKinds = <String, String>{
   'Added': 'New',
-  'Changed': 'Changed',
-  'Fixed': 'Fixed',
+  'Changed': 'Improved',
   'Removed': 'Removed',
   'Deprecated': 'Going away',
   'Security': 'Security',
+  'Fixed': 'Fixed',
   'Internal': 'For developers',
 };
 

@@ -76,7 +76,8 @@ Changes that go against these aren't accepted.
   CHANGELOG's header comment, and comes with a test that the old format still reads.
 - A new dependency needs a reason and a licence compatible with GPL-3.0.
 - A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
-  use the app (the comment at the top of that file explains the sections and versions).
+  use the app: a short headline and a sentence, no technical words (the comment at the top of
+  that file explains how, and the sections and versions).
 - Every text the app shows goes through `tr()` or `plural()`, with its Spanish in
   [`lib/l10n/es.dart`](lib/l10n/es.dart); `test/l10n_test.dart` checks it. Translations
   should read like an app written in that language.

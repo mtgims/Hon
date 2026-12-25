@@ -40,15 +40,18 @@ class AppInfo {
 List<String> get _months => [tr('January'), tr('February'), tr('March'), tr('April'), tr('May'), tr('June'), tr('July'), tr('August'), tr('September'), tr('October'), tr('November'), tr('December')];
 String _day(DateTime d) => '${d.day} ${_months[d.month - 1]} ${d.year}';
 
-const _icons = <String, IconData>{
-  'Added': Icons.auto_awesome_outlined,
-  'Changed': Icons.tune,
-  'Fixed': Icons.build_outlined,
-  'Removed': Icons.remove_circle_outline,
-  'Deprecated': Icons.schedule,
-  'Security': Icons.shield_outlined,
-  'Internal': Icons.code,
-};
+(IconData, String) _kind(String kind) => switch (kind) {
+      'Added' => (Icons.auto_awesome_outlined, tr('New', const {}, 'changes')),
+      'Changed' => (Icons.trending_up, tr('Improved')),
+      'Fixed' => (Icons.build_outlined, tr('Fixed')),
+      'Removed' => (Icons.remove_circle_outline, tr('Removed')),
+      'Deprecated' => (Icons.schedule, tr('Going away')),
+      'Security' => (Icons.shield_outlined, tr('Security')),
+      'Internal' => (Icons.code, tr('For developers')),
+      _ => (Icons.label_outline, kind),
+    };
+
+final _headline = RegExp(r'^\*\*(.+?)\*\*\s*(.*)$');
 
 /// `code`, **bold** and [link](url); links show their text.
 TextSpan _inline(BuildContext context, String s) {
@@ -73,47 +76,97 @@ TextSpan _inline(BuildContext context, String s) {
   return TextSpan(children: spans);
 }
 
-/// Grouped as New, Changed, Fixed, …
-class ReleaseChanges extends StatelessWidget {
+/// What's new and improved first, each change under its headline; a long list of fixes is folded.
+class ReleaseChanges extends StatefulWidget {
   final Release release;
   const ReleaseChanges(this.release, {super.key});
+  @override
+  State<ReleaseChanges> createState() => _ReleaseChangesState();
+}
+
+class _ReleaseChangesState extends State<ReleaseChanges> {
+  static const _fewFixes = 3;
+  var _fixes = false;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final groups = [
       for (final k in changeKinds.keys)
-        for (final g in release.groups)
+        for (final g in widget.release.groups)
           if (g.kind == k && g.items.isNotEmpty) g,
-      for (final g in release.groups)
+      for (final g in widget.release.groups)
         if (!changeKinds.containsKey(g.kind) && g.items.isNotEmpty) g,
     ];
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      for (final g in groups)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Icon(_icons[g.kind] ?? Icons.label_outline, size: 16, color: p.s.primary),
-              const SizedBox(width: 6),
-              Text(changeKinds[g.kind] ?? g.kind,
-                  style: text.labelLarge?.copyWith(color: p.s.primary, fontWeight: FontWeight.w700)),
-            ]),
-            const SizedBox(height: 6),
-            for (final i in g.items)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 10, 0),
-                    child: Text('•', style: text.bodyMedium?.copyWith(color: p.muted)),
-                  ),
-                  Expanded(child: Text.rich(_inline(context, i), style: text.bodyMedium?.copyWith(height: 1.4))),
-                ]),
-              ),
+
+    Widget title(IconData icon, String label, {Widget? trailing}) => Row(children: [
+          Icon(icon, size: 18, color: p.s.primary),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label, style: text.titleSmall?.copyWith(color: p.s.primary, fontWeight: FontWeight.w700))),
+          ?trailing,
+        ]);
+
+    Widget change(String s) {
+      final m = _headline.firstMatch(s);
+      if (m == null) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 10, 0),
+              child: Text('•', style: text.bodyMedium?.copyWith(color: p.muted)),
+            ),
+            Expanded(child: Text.rich(_inline(context, s), style: text.bodyMedium?.copyWith(height: 1.4))),
           ]),
-        ),
-    ]);
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(m[1]!.replaceFirst(RegExp(r'[.,]$'), ''), style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w700)),
+          if (m[2]!.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text.rich(_inline(context, m[2]!), style: text.bodyMedium?.copyWith(color: p.muted, height: 1.4)),
+          ],
+        ]),
+      );
+    }
+
+    Widget group(ChangeGroup g) {
+      final (icon, label) = _kind(g.kind);
+      final folds = g.kind == 'Fixed' && g.items.length > _fewFixes;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (folds)
+          MergeSemantics(
+            child: Semantics(
+              expanded: _fixes,
+              child: InkWell(
+                onTap: () => setState(() => _fixes = !_fixes),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: title(icon, plural(g.items.length, '1 fix', '{n} fixes'),
+                        trailing: Icon(_fixes ? Icons.keyboard_arrow_up_rounded : Icons.keyboard_arrow_down_rounded, color: p.muted)),
+                  ),
+                ),
+              ),
+            ),
+          )
+        else
+          Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 10), child: title(icon, label)),
+        if (!folds || _fixes)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final i in g.items) change(i)]),
+          ),
+      ]);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final g in groups) group(g)]),
+    );
   }
 }
 
@@ -145,20 +198,18 @@ class _AboutPageState extends State<AboutPage> {
               ),
               const UpdateRow(),
               FieldRow(
-                title: tr('License'),
+                title: tr('Licenses'),
                 help: tr('GNU GPL 3.0 or later'),
-                control: OutlinedButton(
-                  onPressed: () =>
-                      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LicensesPage(version: info?.version))),
-                  child: Text(tr('Licenses…')),
-                ),
+                small: true,
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LicensesPage(version: info?.version))),
+                control: const Icon(Icons.chevron_right),
               ),
               FieldRow(
-                title: tr('Catalogue data'),
-                control: TextButton(
-                  onPressed: () => launchUrl(mangaBakaSite, mode: LaunchMode.externalApplication),
-                  child: const Text('MangaBaka'),
-                ),
+                title: tr('Catalogue by MangaBaka'),
+                help: mangaBakaSite.host,
+                small: true,
+                onTap: () => launchUrl(mangaBakaSite, mode: LaunchMode.externalApplication),
+                control: const Icon(Icons.open_in_new, size: 20),
               ),
             ]),
             Section(title: tr("What's new"), children: [OptTile(_opt('about.whatsNew')), OptTile(_opt('about.internal'))]),
