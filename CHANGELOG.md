@@ -56,6 +56,7 @@ and the files it exports and imports (settings, rules, backups).
 - **New look on computers.** The Library shows the picked title beside your covers, with its chapters: click a cover to see it, double-click to read. It can also be a list you sort by column. A title's chapters sit beside its cover in a wide window.
 - **Browse on computers.** Click a cover to read about it beside the others, and add it or start reading from there. Browse's lists are in the sidebar, with Genre and Type menus on top. Settings › Browse turns the side panel off.
 - **Search on computers.** Type in the sidebar's box. A search of all your sources lists each title once, with the languages it's in. Beside it are the best versions in each language: pick another copy with Use this.
+- **Updates and History on computers.** Both are tables by day, with the picked title and its chapters beside them. Double-click a row to read. Ctrl+click several to mark, download or remove them together. Updates can show unread chapters only.
 - **Keyboard on computers.** Page Up, Page Down, Home and End scroll any page, Escape goes back, the menu key opens an item's menu, and Tab moves between the sidebar and the page.
 - **Window size.** On computers Hon opens at the size you left it, maximized or not.
 - **Reading progress on covers.** A ribbon shows how far you've read, and the line under the title how many chapters are left.

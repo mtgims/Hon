@@ -19,7 +19,7 @@ import '../platform/save_file.dart';
 import 'about_screen.dart';
 import 'kit/kit.dart';
 import 'extensions_screen.dart';
-import 'history_screen.dart' show dayLabel;
+import 'day_table.dart' show dayLabel;
 import 'library_folder.dart';
 import 'mihon_screen.dart';
 import 'search_screen.dart';

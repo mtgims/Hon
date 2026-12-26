@@ -4,6 +4,10 @@ import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
+import '../core/library.dart' show LibraryItem;
+import 'beside.dart';
+import 'chapters.dart' show spotLabel;
+import 'day_table.dart';
 import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
@@ -19,6 +23,7 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   final _icon = GlobalKey(), _focus = FocusNode(), _text = TextEditingController();
+  final _pick = Pick(), _selection = Selection();
   bool searching = false;
   String query = '';
 
@@ -72,6 +77,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void dispose() {
     _focus.dispose();
     _text.dispose();
+    _pick.dispose();
+    _selection.dispose();
     super.dispose();
   }
 
@@ -82,16 +89,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
           final all = app.history.latest;
           _read();
           final l = [for (final e in _rows ?? const <HistoryEntry>[]) if (app.settings.verdict(_titleOf(e), 'history').action != BlAction.hide) e];
-          // Headings and rows in one flat list, for a lazy builder.
-          final rows = <Object>[];
-          DateTime? day;
-          for (final e in l) {
-            final d = DateUtils.dateOnly(e.at);
-            if (d != day) rows.add(day = d);
-            rows.add(e);
-          }
+          final read = [for (final e in l) _Read(e)], rows = byDay(read, (r) => r.e.at);
           final desk = isDesktop(context);
-          return Pane(
+          return DayBeside(
+            where: 'history',
+            pick: _pick,
+            selection: _selection,
+            rows: [for (final r in read) r.row(context)],
+            columns: _Read.columns,
+            more: _next == null ? null : _More(_readMore),
+            actions: (context, picked) => [
+              BarAction(Icons.history_toggle_off, tr('Remove'), () {
+                _selection.clear();
+                _remove(context, [for (final r in picked) r.gallery.seriesKey]);
+              }),
+            ],
+            page: (context, table) => Pane(
+            clear: table != null,
             title: tr('History'),
             search: !searching
                 ? null
@@ -121,19 +135,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ? const SizedBox()
                     : l.isEmpty && _next == null
                     ? EmptyState(Icons.search_off, _rows!.isEmpty ? tr('No matches') : tr('Only titles your filters hide'))
-                    : WidthBuilder(builder: (context, width) {
+                    : table ?? WidthBuilder(builder: (context, width) {
                         final pad = desk ? 24.0 : 8.0, side = ((width - 860) / 2).clamp(pad, double.infinity);
                         return ListView.builder(
                           padding: withBarRoom(context, EdgeInsets.fromLTRB(side, 8, side, 16)),
                           itemCount: rows.length + (_next == null ? 0 : 1),
                           itemBuilder: (context, i) => switch (i < rows.length ? rows[i] : null) {
-                            final DateTime d => _Day(d),
-                            final HistoryEntry e => _Row(e, key: ValueKey(e.gallery.seriesKey)),
+                            final DateTime d => DayHeading(d),
+                            final _Read r => _Row(r, key: ValueKey(r.e.gallery.seriesKey)),
                             null => _More(_readMore),
                             _ => const SizedBox(),
                           },
                         );
                       }),
+          ),
           );
         },
       );
@@ -171,62 +186,87 @@ class _MoreState extends State<_More> {
   Widget build(BuildContext context) => const SizedBox(height: 64);
 }
 
-/// "Today", "Yesterday", the weekday this past week, else the date.
-String dayLabel(BuildContext context, DateTime d) {
-  final today = DateUtils.dateOnly(DateTime.now()), days = today.difference(d).inDays;
-  final l = MaterialLocalizations.of(context);
-  if (days == 0) return tr('Today');
-  if (days == 1) return tr('Yesterday');
-  if (days > 1 && days < 7) return l.formatFullDate(d).split(',').first;
-  return d.year == today.year ? l.formatMediumDate(d) : l.formatFullDate(d).split(', ').skip(1).join(', ');
+Future<void> _remove(BuildContext context, List<String> series) async {
+  final gone = {for (final s in series) s: await app.history.hide(s)}..removeWhere((_, chapters) => chapters.isEmpty);
+  if (gone.isEmpty || !context.mounted) return;
+  toast(context, tr('Removed from history'), undo: () => gone.forEach(app.history.unhide));
 }
 
-class _Day extends StatelessWidget {
-  final DateTime d;
-  const _Day(this.d);
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(8, 16, 8, 6),
-        child: Text(dayLabel(context, d),
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700, color: Palette(context).muted)),
+/// A title read, and where.
+class _Read {
+  _Read(this.e);
+  final HistoryEntry e;
+  late final Gallery g = _titleOf(e);
+
+  Gallery get read => e.gallery;
+  bool get chapter => read.chapter.isNotEmpty;
+  LibraryItem? get _item => app.library.byKey[g.key];
+  LibraryItem? get _readItem => app.library.byKey[read.key];
+
+  void resume(BuildContext context) => openReader(context, read, item: _readItem);
+  void details(BuildContext context) => openDetail(context, g, item: _item);
+  void remove(BuildContext context) => _remove(context, [g.seriesKey]);
+
+  void menu(BuildContext context, [Offset? at]) => showGalleryMenu(context, g, at: at, item: _item, extra: [
+        MenuAct(chapter ? tr('Continue {chapter}', {'chapter': read.chapterTitle}) : tr('Continue'), () => resume(context), icon: Icons.play_arrow),
+        MenuAct(tr('Remove from history'), () => remove(context), icon: Icons.history_toggle_off),
+      ]);
+
+  static List<ListColumn> get columns => [
+        const ListColumn('', width: ListColumns.thumb),
+        ListColumn(tr('Title')),
+        ListColumn(tr('Where you stopped'), width: 230),
+        ListColumn(tr('Progress'), width: 72, from: 580),
+        ListColumn(tr('Read', const {}, 'when'), width: 72, from: 660),
+      ];
+
+  DayRow row(BuildContext page) => DayRow(
+        key: g.seriesKey,
+        gallery: g,
+        at: e.at,
+        onOpen: () => canRead(read, _readItem) ? resume(page) : null,
+        onMenu: menu,
+        cells: (context, cover, name) {
+          final style = Theme.of(context).textTheme.bodyMedium, muted = style?.copyWith(color: Palette(context).muted);
+          return [
+            ListColumns.cover(cover, height: ListColumns.height(context) - 4),
+            ListColumns.cell(name, style?.copyWith(fontWeight: FontWeight.w600)),
+            ListColumns.cell(spotLabel(chapter ? read.chapterTitle : '', e.page, read.pages), muted),
+            read.pages > 1
+                ? ClipRRect(borderRadius: BorderRadius.circular(Radii.xs), child: ProgressBar(value: ((e.page + 1) / read.pages).clamp(0.0, 1.0), height: 4))
+                : null,
+            ListColumns.cell(TimeOfDay.fromDateTime(e.at).format(context), muted),
+          ];
+        },
+        main: (context) => PickedHead.button(Icons.play_arrow_rounded,
+            chapter ? '${tr('Continue')}: ${read.chapterTitle}' : tr('Continue, page {page}', {'page': e.page + 1}), canRead(read, _readItem) ? () => resume(context) : null),
+        buttons: (context) => [(tr('Remove'), () => remove(context)), (tr('Details'), () => details(context))],
       );
 }
 
 class _Row extends StatelessWidget {
-  final HistoryEntry e;
-  const _Row(this.e, {super.key});
+  final _Read r;
+  const _Row(this.r, {super.key});
 
   @override
   Widget build(BuildContext context) {
-    final read = e.gallery, chapter = read.chapter.isNotEmpty;
-    final g = _titleOf(e);
-    final item = app.library.byKey[g.key], readItem = app.library.byKey[read.key];
+    final e = r.e, read = r.read, chapter = r.chapter, g = r.g;
     final page = read.pages > 1 ? 'p. ${e.page + 1}/${read.pages}' : 'p. ${e.page + 1}';
     final line = [if (chapter) read.chapterTitle, page, TimeOfDay.fromDateTime(e.at).format(context)].join(' · ');
-    Future<void> remove() async {
-      final chapters = await app.history.hide(g.seriesKey);
-      if (chapters.isNotEmpty && context.mounted) toast(context, tr('Removed from history'), undo: () => app.history.unhide(g.seriesKey, chapters));
-    }
-
-    void resume() => openReader(context, read, item: readItem);
-    void menu([Offset? at]) => showGalleryMenu(context, g, at: at, item: item, extra: [
-          MenuAct(chapter ? tr('Continue {chapter}', {'chapter': read.chapterTitle}) : tr('Continue'), resume, icon: Icons.play_arrow),
-          MenuAct(tr('Remove from history'), remove, icon: Icons.history_toggle_off),
-        ]);
     const coverW = 52.0;
     return FilteredRow(
       g,
       where: 'history',
-      cover: GalleryCover(g, item: item, width: coverW),
-      onTap: () => openDetail(context, g, item: item),
+      cover: GalleryCover(g, item: r._item, width: coverW),
+      onTap: () => r.details(context),
       builder: (context, cover, title, onTap) => InkWell(
         borderRadius: BorderRadius.circular(Radii.md),
         onTap: onTap,
         onLongPress: () {
           haptic();
-          menu();
+          r.menu(context);
         },
-        onSecondaryTapUp: (d) => menu(d.globalPosition),
+        onSecondaryTapUp: (d) => r.menu(context, d.globalPosition),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Row(children: [
@@ -244,8 +284,8 @@ class _Row extends StatelessWidget {
             ),
             // Narrow (a big app size): the title needs the room; Remove stays in the menu.
             if (MediaQuery.sizeOf(context).width >= 360)
-              IconButton(tooltip: tr('Remove from history'), icon: const Icon(Icons.delete_outline), onPressed: remove),
-            IconButton(tooltip: chapter ? tr('Continue {chapter}', {'chapter': read.chapterTitle}) : tr('Continue'), icon: const Icon(Icons.play_arrow), onPressed: resume),
+              IconButton(tooltip: tr('Remove from history'), icon: const Icon(Icons.delete_outline), onPressed: () => r.remove(context)),
+            IconButton(tooltip: chapter ? tr('Continue {chapter}', {'chapter': read.chapterTitle}) : tr('Continue'), icon: const Icon(Icons.play_arrow), onPressed: () => r.resume(context)),
           ]),
         ),
       ),

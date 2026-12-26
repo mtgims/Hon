@@ -11,6 +11,7 @@ import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/library_top.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/reader_screen.dart';
+import 'package:hon/ui/picked_series.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:hon/ui/title_page.dart';
 import 'package:material_ui/material_ui.dart';
@@ -45,7 +46,7 @@ void main() {
   }
 
   final reader = find.byType(ReaderLoading);
-  final panel = find.byWidgetPredicate((w) => '${w.runtimeType}' == '_PickedTitle');
+  final panel = find.byWidgetPredicate((w) => w is PickedSeries);
 
   /// The title beside the library.
   Finder shows(String name) => find.descendant(of: panel, matching: find.text(name));

@@ -10,7 +10,7 @@ import '../core/mihon_import.dart';
 import '../platform/pick_files.dart';
 import 'extension_look.dart';
 import 'extensions_screen.dart' show askReach;
-import 'history_screen.dart' show dayLabel;
+import 'day_table.dart' show dayLabel;
 import 'kit/kit.dart';
 import 'move_screen.dart' show MoveBanner;
 import 'widgets.dart';

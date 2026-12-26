@@ -215,8 +215,11 @@ List<(String, VoidCallback?)> _buttons(BuildContext context, Gallery g, LibraryI
 
 /// The rest of a title its site only tells on its own page, asked for once the user picked it and
 /// stayed on it a moment.
-mixin _Asking<T extends StatefulWidget> on State<T> {
+mixin AskingRest<T extends StatefulWidget> on State<T> {
   Gallery? _full;
+
+  /// All that's known of it so far, once its site has answered.
+  Gallery? get full => _full;
   Object? _error;
   var _loading = false;
   Stop? _stop;
@@ -292,7 +295,7 @@ class _PickedGallery extends StatefulWidget {
   State<_PickedGallery> createState() => _PickedGalleryState();
 }
 
-class _PickedGalleryState extends State<_PickedGallery> with _Asking {
+class _PickedGalleryState extends State<_PickedGallery> with AskingRest {
   @override
   void initState() {
     super.initState();
@@ -353,7 +356,7 @@ class _PickedFound extends StatefulWidget {
   State<_PickedFound> createState() => _PickedFoundState();
 }
 
-class _PickedFoundState extends State<_PickedFound> with _Asking {
+class _PickedFoundState extends State<_PickedFound> with AskingRest {
   /// The language to read in, once the user picked one, and the copy to go on with, once they chose
   /// one in it.
   String? _language;

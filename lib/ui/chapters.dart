@@ -315,6 +315,24 @@ double chapterOffset(BuildContext context, Gallery series, ChapterEntry e) {
   return 40 + (at + before) * _plainHeight(context);
 }
 
+class UnreadDot extends StatelessWidget {
+  const UnreadDot({super.key});
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: tr('Unread'),
+        child: Container(width: 6, height: 6, decoration: BoxDecoration(color: Palette(context).s.primary, shape: BoxShape.circle)),
+      );
+}
+
+/// "Chapter 212, page 12 of 19"; [chapter] is empty for a single book, [pages] 0 when not known.
+String spotLabel(String chapter, int page, int pages) {
+  if (chapter.isEmpty) return pages > 0 ? tr('Page {page} of {pages}', {'page': page + 1, 'pages': pages}) : tr('Page {page}', {'page': page + 1});
+  if (page == 0) return chapter;
+  return pages > 0
+      ? tr('{chapter}, page {page} of {pages}', {'chapter': chapter, 'page': page + 1, 'pages': pages})
+      : tr('{chapter}, page {page}', {'chapter': chapter, 'page': page + 1});
+}
+
 /// "Continue: Chapter 4".
 String readLabel(Gallery series) {
   final (:at, :started) = app.chapters.progress(series);
@@ -456,10 +474,7 @@ class _ChapterRow extends StatelessWidget {
                   child: done
                       ? null
                       : Center(
-                          child: Semantics(
-                            label: tr('Unread'),
-                            child: Container(width: 6, height: 6, decoration: BoxDecoration(color: p.s.primary, shape: BoxShape.circle)),
-                          ),
+                          child: const UnreadDot(),
                         ),
                 ),
                 if (plain) ...[

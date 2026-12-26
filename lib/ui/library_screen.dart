@@ -331,7 +331,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 controller: _scroll,
                 header: header,
                 top: top,
-                rowHeight: columns == null ? null : LibraryColumns.height(context));
+                rowHeight: columns == null ? null : ListColumns.height(context));
             final covers = LibraryTop(category: c.id, books: beside ? const [] : books, room: room, scroll: _scroll, hidden: searching, grid: list);
             return head == null ? covers : Column(children: [head, Expanded(child: covers)]);
           }

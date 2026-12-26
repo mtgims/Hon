@@ -8,16 +8,12 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/l10n.dart';
-import '../core/local_pages.dart';
-import '../core/models.dart';
 import '../core/shelf.dart';
 import 'beside.dart';
 import 'chapters.dart';
-import 'detail_screen.dart' show TagChip;
 import 'gallery_card.dart';
 import 'kit/kit.dart';
-import 'shelf_ui.dart';
-import 'title_page.dart' show CoverTheme;
+import 'picked_series.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
@@ -317,7 +313,7 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
     _full = shape.full;
 
     Widget now(Widget Function(BuildContext context, LibraryRow row) build) => ValueListenableBuilder<int>(
-        valueListenable: _at, builder: (_, i, _) => _CoverAccent(_book(i), child: Builder(builder: (c) => build(c, _book(i)))));
+        valueListenable: _at, builder: (_, i, _) => CoverAccent(_book(i).title.gallery, item: _book(i).title.item, child: Builder(builder: (c) => build(c, _book(i)))));
     // Swiped halfway, the words fade out and the next one's in.
     Widget words(Widget Function(BuildContext context, LibraryRow row) build) => IgnorePointer(
           child: pages == null
@@ -747,12 +743,7 @@ class _Spot extends StatelessWidget {
   String _text() {
     final at = app.readingNow.goesOn(row.title);
     if (at == null) return '';
-    final (:chapter, :page, :pages) = at;
-    if (chapter.isEmpty) return pages > 0 ? tr('Page {page} of {pages}', {'page': page + 1, 'pages': pages}) : tr('Page {page}', {'page': page + 1});
-    if (page == 0) return chapter;
-    return pages > 0
-        ? tr('{chapter}, page {page} of {pages}', {'chapter': chapter, 'page': page + 1, 'pages': pages})
-        : tr('{chapter}, page {page}', {'chapter': chapter, 'page': page + 1});
+    return spotLabel(at.chapter, at.page, at.pages);
   }
 
   @override
@@ -760,45 +751,4 @@ class _Spot extends StatelessWidget {
         on: [app.readingNow.part(row.title.key), app.history.part(row.title.key), app.settings],
         builder: (_, _) => Text(_text(), maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
       );
-}
-
-/// [child] in the accent of [row]'s cover, when the user wants colours from covers.
-class _CoverAccent extends StatefulWidget {
-  const _CoverAccent(this.row, {super.key, required this.child});
-  final LibraryRow row;
-  final Widget child;
-  @override
-  State<_CoverAccent> createState() => _CoverAccentState();
-}
-
-class _CoverAccentState extends State<_CoverAccent> {
-  LocalPage? _local;
-
-  @override
-  void initState() {
-    super.initState();
-    _find();
-  }
-
-  @override
-  void didUpdateWidget(_CoverAccent old) {
-    super.didUpdateWidget(old);
-    if (old.row.title.item != widget.row.title.item) _find();
-  }
-
-  void _find() {
-    final it = widget.row.title.item;
-    _local = it == null ? null : app.library.lastCover(it);
-    if (it == null || _local != null) return;
-    app.library.cover(it).then((c) {
-      if (mounted && widget.row.title.item == it && c != null) setState(() => _local = c);
-    }, onError: (Object _) {}); // the cover itself shows that it can't be read
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = widget.row.title, g = t.gallery;
-    final ImageProvider? art = _local != null ? pageImage(_local!) : t.item == null && g.thumb.isNotEmpty ? AppImage.url(g.thumb, source: g.source) : null;
-    return CoverTheme(colors: (coverKey(g, t.item), art), child: widget.child);
-  }
 }

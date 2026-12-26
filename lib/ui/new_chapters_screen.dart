@@ -6,21 +6,14 @@ import '../core/models.dart';
 import '../core/settings.dart' show Settings;
 import '../core/shelf.dart';
 import '../core/l10n.dart';
+import 'beside.dart';
 import 'chapters.dart';
+import 'day_table.dart';
 import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
-
-String _day(DateTime t) {
-  final now = DateTime.now(), today = DateTime(now.year, now.month, now.day), d = DateTime(t.year, t.month, t.day);
-  final n = today.difference(d).inDays;
-  if (n == 0) return tr('Today');
-  if (n == 1) return tr('Yesterday');
-  final months = [tr('Jan'), tr('Feb'), tr('Mar'), tr('Apr'), tr('May'), tr('Jun'), tr('Jul'), tr('Aug'), tr('Sep'), tr('Oct'), tr('Nov'), tr('Dec')];
-  return '${d.day} ${months[d.month - 1]}${d.year == now.year ? '' : ' ${d.year}'}';
-}
 
 /// Newest first.
 class NewChaptersScreen extends StatefulWidget {
@@ -30,6 +23,8 @@ class NewChaptersScreen extends StatefulWidget {
 }
 
 class _NewChaptersScreenState extends State<NewChaptersScreen> {
+  final _pick = Pick(), _selection = Selection();
+
   @override
   void initState() {
     super.initState();
@@ -42,6 +37,8 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
   void dispose() {
     nav.removeListener(_seen);
     app.shelf.removeListener(_seen);
+    _pick.dispose();
+    _selection.dispose();
     super.dispose();
   }
 
@@ -64,25 +61,41 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
         on: [app.shelf, app.shelf.checkProgress, app.history, app.downloads, app.library, for (final k in const ['upd.', 'ui.layout', ...Settings.filterParts]) app.settings.part(k)],
         builder: (context, _) {
           final shelf = app.shelf, run = shelf.checking;
-          final rows = <Object>[];
-          String? day;
-          for (final u in shelf.shownUpdates) {
-            final e = shelf[u.key];
-            if (e == null) continue;
-            final d = _day(u.at);
-            if (d != day) rows.add(day = d);
-            rows.add((update: u, entry: e));
-          }
+          final unread = app.settings.b('upd.unread');
+          final found = [
+            for (final u in shelf.shownUpdates)
+              if (shelf[u.key]?.gallery case final g?)
+                if (!unread || !app.history.finished(g.chapterOf(u.chapter))) _New(u, g),
+          ];
           // In the list, not under the title: Updates' title stays the height of every other page's.
           final status = run != null
               ? tr('Checking {at} of {n}…', {'at': run.done, 'n': run.total})
               : shelf.lastCheck == null
                   ? null
                   : tr('Checked {when}', {'when': timeAgo(shelf.lastCheck!)});
-          final p = Palette(context);
-          return Pane(
+          return DayBeside(
+            where: 'updates',
+            pick: _pick,
+            selection: _selection,
+            rows: [for (final n in found) n.row(context)],
+            columns: _New.columns,
+            status: status,
+            actions: (context, picked) => [
+              BarAction(Icons.done_all, tr('Mark read'), () {
+                app.history.markRead([for (final n in _of(found, picked)) n.chapter]);
+                _selection.clear();
+              }),
+              BarAction(Icons.download, tr('Download'), () {
+                queueDownloads(context, [for (final n in _of(found, picked)) if (n.canDownload) n.chapter]);
+                _selection.clear();
+              }),
+            ],
+            page: (context, table) => Pane(
+            clear: table != null,
             title: tr('Updates'),
             actions: [
+              if (shelf.updates.isNotEmpty)
+                BarAction(unread ? Icons.filter_alt : Icons.filter_alt_outlined, tr('Unread only'), () => app.settings.set('upd.unread', !unread)),
               run == null
                   ? BarAction(Icons.refresh, tr('Check now'), _check)
                   : BarAction(Icons.stop_circle_outlined, tr('Stop'), shelf.stopCheck),
@@ -90,34 +103,41 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
             body: Column(children: [
               if (run != null) ProgressBar(value: run.total == 0 ? null : run.done / run.total, height: 2),
               Expanded(
-                child: rows.isEmpty
+                child: table ?? (found.isEmpty
                     ? EmptyState(
                         Icons.new_releases_outlined,
-                        shelf.updates.isNotEmpty && shelf.shownUpdates.isEmpty
+                        unread && shelf.shownUpdates.isNotEmpty
+                            ? tr('No unread chapters')
+                            : shelf.updates.isNotEmpty && shelf.shownUpdates.isEmpty
                             ? tr('Only titles your filters hide')
                             : shelf.entries.values.any((e) => e.gallery.isSeries)
                             ? '${tr('No new chapters yet.\nSeries in your library are checked {when}.', {'when': _every()})}${status == null ? '' : '\n$status.'}'
                             : tr('No series in your library'),
                         action: run == null && shelf.entries.isNotEmpty ? FilledButton.tonal(onPressed: _check, child: Text(tr('Check now'))) : null)
-                    : ListView.builder(
-                        padding: withBarRoom(context, EdgeInsets.symmetric(horizontal: isDesktop(context) ? 24 : 8, vertical: 8)),
-                        itemCount: rows.length + (status == null ? 0 : 1),
-                        itemBuilder: (context, i) => switch (status == null ? rows[i] : i == 0 ? (status: status) : rows[i - 1]) {
-                          (status: final String t) => Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                              child: Text(t, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: p.muted)),
-                            ),
-                          final String d => Padding(
-                              padding: EdgeInsets.fromLTRB(12, i == 0 ? 4 : (i == 1 && status != null ? 10 : 18), 12, 6),
-                              child: Text(d, style: Theme.of(context).textTheme.titleSmall?.copyWith(color: p.muted, fontWeight: FontWeight.w700)),
-                            ),
-                          final ({ShelfUpdate update, ShelfEntry entry}) r => _UpdateRow(r.update, r.entry.gallery, key: ValueKey('${r.update.key}#${r.update.chapter.id}')),
-                          _ => const SizedBox.shrink(),
-                        },
-                      ),
+                    : _list(context, byDay(found, (n) => n.update.at), status)),
               ),
             ]),
+          ),
           );
+        },
+      );
+
+  Iterable<_New> _of(List<_New> found, List<DayRow> picked) {
+    final keys = {for (final r in picked) r.key};
+    return found.where((n) => keys.contains(n.key));
+  }
+
+  Widget _list(BuildContext context, List<Object> rows, String? status) => ListView.builder(
+        padding: withBarRoom(context, EdgeInsets.symmetric(horizontal: isDesktop(context) ? 24 : 8, vertical: 8)),
+        itemCount: rows.length + (status == null ? 0 : 1),
+        itemBuilder: (context, i) => switch (status == null ? rows[i] : i == 0 ? status : rows[i - 1]) {
+          final String t => Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+              child: Text(t, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Palette(context).muted)),
+            ),
+          final DateTime d => DayHeading(d, top: i == 0 ? 4 : (i == 1 && status != null ? 10 : 18)),
+          final _New n => _UpdateRow(n, key: ValueKey(n.key)),
+          _ => const SizedBox.shrink(),
         },
       );
 
@@ -130,24 +150,94 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
       };
 }
 
-class _UpdateRow extends StatelessWidget {
+/// A chapter found by a check, and its series.
+class _New {
+  _New(this.update, this.series);
   final ShelfUpdate update;
   final Gallery series;
-  const _UpdateRow(this.update, this.series, {super.key});
 
-  Gallery get _chapter => series.chapterOf(update.chapter);
+  String get key => '${update.key}#${update.chapter.id}';
+  late final Gallery chapter = series.chapterOf(update.chapter);
+  bool get read => app.history.finished(chapter);
+  bool get canDownload => app.library.byKey[chapter.key] == null && app.sources.containsKey(series.source);
+  ChapterEntry get _entry => ChapterEntry(update.chapter, chapter, app.library.byKey[chapter.key]);
 
-  void _menu(BuildContext context, [Offset? at]) {
-    final g = _chapter, read = app.history.finished(g);
-    showActions(context, at: at, [
-      MenuAct.header('${series.title} · ${update.chapter.label}'),
-      MenuAct(read ? tr('Mark unread') : tr('Mark read'), () => read ? app.history.markUnread([g]) : app.history.markRead([g]),
-          icon: read ? Icons.remove_done : Icons.done_all),
-      if (app.library.byKey[g.key] == null && app.sources.containsKey(series.source))
-        MenuAct(tr('Download'), () => queueDownloads(context, [g]), icon: Icons.download),
-      MenuAct(tr('Open series'), () => openDetail(context, series, item: app.library.byKey[series.key]), icon: Icons.info_outline),
-    ]);
-  }
+  void open(BuildContext context) => openChapter(context, series, _entry);
+  void details(BuildContext context) => openDetail(context, series, item: app.library.byKey[series.key]);
+  void mark() => read ? app.history.markUnread([chapter]) : app.history.markRead([chapter]);
+
+  void menu(BuildContext context, [Offset? at]) => showActions(context, at: at, [
+        MenuAct.header('${series.title} · ${update.chapter.label}'),
+        MenuAct(read ? tr('Mark unread') : tr('Mark read'), mark, icon: read ? Icons.remove_done : Icons.done_all),
+        if (canDownload) MenuAct(tr('Download'), () => queueDownloads(context, [chapter]), icon: Icons.download),
+        MenuAct(tr('Open series'), () => details(context), icon: Icons.info_outline),
+      ]);
+
+  static List<ListColumn> get columns => [
+        const ListColumn('', width: ListColumns.thumb),
+        ListColumn(tr('Title')),
+        ListColumn(tr('Chapter'), width: 190),
+        ListColumn(tr('Source'), width: 130, from: 640),
+        ListColumn(tr('Found'), width: 72, from: 540),
+        const ListColumn('', width: 24),
+      ];
+
+  DayRow row(BuildContext page) => DayRow(
+        key: key,
+        gallery: series,
+        at: update.at,
+        chapter: update.chapter,
+        onOpen: () => open(page),
+        onMenu: menu,
+        cells: (context, cover, name) {
+          final p = Palette(context), done = read, style = Theme.of(context).textTheme.bodyMedium;
+          final muted = style?.copyWith(color: done ? p.done : p.muted), main = done ? muted : style;
+          return [
+            ListColumns.cover(cover, height: ListColumns.height(context) - 4),
+            Row(children: [
+              SizedBox(width: 14, child: done ? null : const Align(alignment: AlignmentDirectional.centerStart, child: UnreadDot())),
+              Expanded(child: ListColumns.cell(name, main?.copyWith(fontWeight: done ? null : FontWeight.w600))),
+            ]),
+            ListColumns.cell(update.chapter.label, main),
+            ListColumns.cell(app.sources[series.source]?.name ?? tr('Local'), muted),
+            ListColumns.cell(TimeOfDay.fromDateTime(update.at).format(context), muted),
+            _DownloadMark(chapter),
+          ];
+        },
+        main: (context) => PickedHead.button(Icons.play_arrow_rounded, '${tr('Read')}: ${update.chapter.label}', app.chapters.readable(_entry) ? () => open(context) : null),
+        buttons: (context) => [
+          (read ? tr('Mark unread') : tr('Mark read'), mark),
+          if (canDownload) (tr('Download'), () => queueDownloads(context, [chapter])),
+          (tr('Details'), () => details(context)),
+        ],
+      );
+}
+
+/// Whether [chapter] is saved, or how far its download is.
+class _DownloadMark extends StatelessWidget {
+  const _DownloadMark(this.chapter);
+  final Gallery chapter;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: app.downloads.part(chapter.key),
+        builder: (context, _) {
+          if (app.library.byKey[chapter.key] != null) {
+            return Icon(Icons.download_done, size: 18, color: Palette(context).muted, semanticLabel: tr('Downloaded'));
+          }
+          final task = app.downloads.taskFor(chapter);
+          if (task == null || task.status == DlStatus.done || task.status == DlStatus.failed) return const SizedBox();
+          return Center(child: Spinner(size: 16, strokeWidth: 2, value: task.done == 0 || chapter.pages == 0 ? null : task.done / chapter.pages));
+        },
+      );
+}
+
+class _UpdateRow extends StatelessWidget {
+  final _New found;
+  const _UpdateRow(this.found, {super.key});
+
+  Gallery get series => found.series;
+  Gallery get _chapter => found.chapter;
 
   // Pages done tell only the task's own part: the screen around it isn't built again for them.
   @override
@@ -156,7 +246,7 @@ class _UpdateRow extends StatelessWidget {
   Widget _build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final g = _chapter, saved = app.library.byKey[g.key], task = app.downloads.taskFor(g);
-    final read = app.history.finished(g);
+    final read = found.read;
     final busy = task != null && task.status != DlStatus.done && task.status != DlStatus.failed;
     final Widget trailing = saved != null
         ? Padding(padding: const EdgeInsets.all(12), child: Icon(Icons.download_done, size: 20, color: p.muted))
@@ -177,14 +267,14 @@ class _UpdateRow extends StatelessWidget {
         series,
         where: 'updates',
         cover: GalleryCover(series, item: app.library.byKey[series.key], width: 42),
-        onTap: () => openChapter(context, series, ChapterEntry(update.chapter, g, saved)),
+        onTap: () => found.open(context),
         builder: (context, cover, title, onTap) => InkWell(
           borderRadius: BorderRadius.circular(Radii.md),
-          onSecondaryTapUp: (d) => _menu(context, d.globalPosition),
+          onSecondaryTapUp: (d) => found.menu(context, d.globalPosition),
           onTap: onTap,
           onLongPress: () {
             haptic();
-            _menu(context);
+            found.menu(context);
           },
           child: Opacity(
             opacity: read ? .5 : 1,
@@ -200,7 +290,7 @@ class _UpdateRow extends StatelessWidget {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w600)),
                     const SizedBox(height: 2),
-                    Text(update.chapter.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
+                    Text(found.update.chapter.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
                   ]),
                 ),
                 trailing,

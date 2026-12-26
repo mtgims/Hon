@@ -346,10 +346,17 @@ class GalleryCard extends StatefulWidget {
   /// What the card is to [pick], when that's not its own key and gallery.
   final (String, Object)? pickAs;
 
+  /// What it is to [selection], where a title is listed more than once.
+  final String? selectAs;
+
+  /// In place of reading on (a double click, Enter) and of the title's menu.
+  final VoidCallback? onOpen;
+  final void Function(Offset? at)? onMenu;
+
   /// Drawn as a row of a list instead, given the cover and the name to show.
   final Widget Function(BuildContext context, Widget cover, String name)? row;
   const GalleryCard(this.gallery,
-      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.summary, this.markKept, this.pick, this.pickAs, this.row});
+      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.summary, this.markKept, this.pick, this.pickAs, this.selectAs, this.onOpen, this.onMenu, this.row});
   @override
   State<GalleryCard> createState() => _GalleryCardState();
 }
@@ -361,7 +368,8 @@ class _GalleryCardState extends State<GalleryCard> {
 
   // Each card follows the selection itself and redraws only when it flips, so a tap doesn't
   // rebuild the whole grid.
-  bool get _selected => widget.selection?.keys.contains(g.key) ?? false;
+  String get _selectKey => widget.selectAs ?? g.key;
+  bool get _selected => widget.selection?.keys.contains(_selectKey) ?? false;
   late bool _wasSelected = _selected;
   (String, Object) get _pickAs => widget.pickAs ?? (g.key, g);
   bool get _picked => widget.pick != null && widget.pick!.key == _pickAs.$1;
@@ -426,8 +434,8 @@ class _GalleryCardState extends State<GalleryCard> {
 
   void _tap(bool blurred) {
     final sel = widget.selection, h = HardwareKeyboard.instance;
-    if (sel != null && h.isShiftPressed) return sel.extendTo(g.key);
-    if (sel != null && (h.isControlPressed || h.isMetaPressed || sel.active)) return sel.toggle(g.key);
+    if (sel != null && h.isShiftPressed) return sel.extendTo(_selectKey);
+    if (sel != null && (h.isControlPressed || h.isMetaPressed || sel.active)) return sel.toggle(_selectKey);
     if (widget.pick case final pick?) {
       _node.requestFocus();
       if (blurred) pick.reveal(g.key);
@@ -439,11 +447,12 @@ class _GalleryCardState extends State<GalleryCard> {
   }
 
   void _read() {
+    if (widget.onOpen case final open?) return open();
     final it = widget.item ?? app.library.byKey[g.key];
     if (canRead(g, it)) openReader(context, g, item: it);
   }
 
-  void _menu([Offset? at]) => showGalleryMenu(context, g, at: at, item: widget.item, selection: widget.selection, extra: widget.extra);
+  void _menu([Offset? at]) => widget.onMenu != null ? widget.onMenu!(at) : showGalleryMenu(context, g, at: at, item: widget.item, selection: widget.selection, extra: widget.extra);
 
   void _longPress() {
     haptic();

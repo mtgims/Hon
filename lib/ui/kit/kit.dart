@@ -23,6 +23,7 @@ part 'bar_tools.dart';
 part 'controls.dart';
 part 'search.dart';
 part 'grid.dart';
+part 'columns.dart';
 part 'bars.dart';
 part 'fold.dart';
 part 'measure.dart';

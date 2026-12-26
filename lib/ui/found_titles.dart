@@ -241,42 +241,23 @@ class _FailedState extends State<_Failed> {
 
 /// The columns, as many as [width] has room for.
 class _Columns {
-  const _Columns(this.width, {required this.by});
-  final double width;
+  /// [by]: whether any title says whose it is, as most sites' results don't.
+  _Columns(double width, {required bool by}) : _columns = ListColumns([
+          const ListColumn('', width: _thumb),
+          ListColumn(tr('Title')),
+          ListColumn(tr('Artist'), width: 140, from: by ? 720 : double.infinity),
+          ListColumn(tr('Languages'), width: 104, from: 660),
+          ListColumn(tr('Chapters'), width: 88),
+          ListColumn(tr('Best copy'), width: 150, from: 560),
+          ListColumn(tr('Sources'), width: 72),
+        ], width);
+  final ListColumns _columns;
 
-  /// Whether any title says whose it is: most sites' results don't.
-  final bool by;
-
-  static const _thumb = 44.0, _author = 140.0, _languages = 104.0, _chapters = 88.0, _best = 150.0, _sources = 72.0, _gap = 16.0;
-  bool get author => by && width >= 720;
-  bool get best => width >= 560;
-  bool get languages => width >= 660;
+  static const _thumb = 44.0;
 
   double height(BuildContext context) => measureText(context, 'Ag', Theme.of(context).textTheme.bodyMedium).height * 2 + 32;
 
-  Widget _cells({Widget? thumb, required Widget title, required Widget author, required Widget languages, required Widget chapters, required Widget best, required Widget sources}) => Row(children: [
-        const SizedBox(width: 8),
-        SizedBox(width: _thumb, child: thumb),
-        const SizedBox(width: _gap),
-        Expanded(child: title),
-        if (this.author) ...[const SizedBox(width: _gap), SizedBox(width: _author, child: author)],
-        if (this.languages) ...[const SizedBox(width: _gap), SizedBox(width: _languages, child: languages)],
-        const SizedBox(width: _gap),
-        SizedBox(width: _chapters, child: chapters),
-        if (this.best) ...[const SizedBox(width: _gap), SizedBox(width: _best, child: best)],
-        const SizedBox(width: _gap),
-        SizedBox(width: _sources, child: sources),
-        const SizedBox(width: 8),
-      ]);
-
-  Widget head(BuildContext context) {
-    final style = Theme.of(context).textTheme.labelLarge?.copyWith(color: Palette(context).muted);
-    Widget name(String s) => Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 4),
-      child: _cells(title: name(tr('Title')), author: name(tr('Artist')), languages: name(tr('Languages')), chapters: name(tr('Chapters')), best: name(tr('Best copy')), sources: name(tr('Sources'))),
-    );
-  }
+  Widget head(BuildContext context) => _columns.head(context);
 
   /// "EN · ES · FR +4", all of them by name when pointed at.
   Widget _languagesOf(FoundTitle t, TextStyle? style) {
@@ -293,16 +274,10 @@ class _Columns {
     final p = Palette(context), g = t.head, style = Theme.of(context).textTheme.bodyMedium, muted = style?.copyWith(color: p.muted);
     final n = t.row?.stats?.chapters ?? g.chapters.length;
     final said = !g.isSeries && g.pages > 0 ? '${g.pages}p' : n > 0 ? '$n' : '';
-    Widget cell(String s) => Text(s, maxLines: 1, overflow: TextOverflow.ellipsis, style: muted);
-    return _cells(
-      thumb: Center(
-        child: SizedBox(
-          width: _thumb,
-          height: height(context) - 10,
-          child: ClipRRect(borderRadius: BorderRadius.circular(Radii.xs), child: cover),
-        ),
-      ),
-      title: Row(children: [
+    Widget cell(String s) => ListColumns.cell(s, muted);
+    return _columns.row([
+      ListColumns.cover(cover, width: _thumb, height: height(context) - 10),
+      Row(children: [
         Flexible(child: TitleText(name, maxLines: 2, style: style?.copyWith(fontWeight: FontWeight.w600))),
         ListenableBuilder(
           listenable: app.shelf,
@@ -313,11 +288,11 @@ class _Columns {
               : const SizedBox(),
         ),
       ]),
-      author: cell(_by(g).join(', ')),
-      languages: _languagesOf(t, muted),
-      chapters: cell(said),
-      best: SourceName(g.source),
-      sources: cell('${t.copies.length}'),
-    );
+      cell(_by(g).join(', ')),
+      _languagesOf(t, muted),
+      cell(said),
+      SourceName(g.source),
+      cell('${t.copies.length}'),
+    ]);
   }
 }

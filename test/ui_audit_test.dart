@@ -824,6 +824,17 @@ Future<void> tour(Audit a) async {
     await settle(t);
     await a.check(sections[s]!.$1);
     await a.menusHere();
+    if (s == 'updates') {
+      final series = app.shelf[Site.series.seriesKey]!.gallery, chapters = await app.shelf.chaptersOf(series.seriesKey);
+      app.shelf.refresh(Gallery(source: series.source, id: series.id, title: series.title, kind: 'series', chapters: [
+        ...chapters,
+        for (var n = 901; n <= 903; n++) Chapter(id: 'new$n', title: 'The one with a long name of its own', number: n.toDouble(), pages: 12),
+      ]));
+      app.history.markRead([series.chapterOf(Chapter(id: 'new902', title: '', number: 902, pages: 12))]);
+      await settle(t);
+      await a.check('Updates, with new chapters');
+      await a.menusHere();
+    }
     if (s == 'search' && !a.touch) {
       final filters = find.byTooltip(tr('Filters')).hitTestable();
       if (filters.evaluate().isNotEmpty) {
