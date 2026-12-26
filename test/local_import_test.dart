@@ -55,6 +55,14 @@ final class _Journal extends IOOverrides {
   }
 }
 
+String _target(Link l) {
+  try {
+    return l.targetSync();
+  } on FileSystemException {
+    return '';
+  }
+}
+
 void main() {
   late Directory dir;
   late App a;
@@ -371,6 +379,25 @@ void main() {
     await expectLater(search, throwsA(isA<Stopped>()));
     expect(heard, [1]);
   });
+
+  test('a search that was stopped has let go of the files', () async {
+    for (var i = 0; i < 40; i++) {
+      cbz(mine('many/$i.cbz'), pages: 200);
+    }
+    String? open() => [
+          for (final f in Directory('/proc/self/fd').listSync(followLinks: false))
+            if (f is Link) _target(f)
+        ].where((x) => x.startsWith(mine('many'))).firstOrNull;
+    for (var round = 0; round < 40; round++) {
+      final stop = Stop();
+      final search = findWorks([mine('many')], stop: stop);
+      search.ignore();
+      await Future<void>.delayed(Duration(milliseconds: 2 + round));
+      stop.stop();
+      await search.then((_) {}, onError: (_) {});
+      expect(open(), isNull, reason: 'round $round');
+    }
+  }, skip: Platform.isLinux ? false : 'reads /proc');
 
   test('a search that breaks fails with something the page can show', () async {
     await expectLater(findWorks(<Object>[5].cast<String>()), throwsException);

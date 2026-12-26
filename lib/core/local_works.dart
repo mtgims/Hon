@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:extension_engine/extension_engine.dart' show Awake, AwakeTimer;
+import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
 import 'comic_info.dart';
@@ -83,11 +86,20 @@ typedef FoundWorks = ({List<LocalWork> works, List<({String name, String why})> 
 Future<FoundWorks> findWorks(List<String> picked, {String? nameless, String? library, Stop? stop, void Function(int files)? onFiles}) async {
   stop?.check();
   final port = ReceivePort(), done = Completer<FoundWorks>();
+  // Set for the search to end by itself between two files: one ended from outside leaves the file
+  // it's reading open, which on Windows nobody can delete then.
+  final enough = calloc<Uint8>();
+  var ended = false;
   void fail(Object e, [StackTrace? at]) => done.isCompleted ? null : done.completeError(e, at);
   port.listen((m) {
+    final stopped = stop?.reason;
+    if (m is int) {
+      if (!done.isCompleted && stopped == null) onFiles?.call(m);
+      return;
+    }
+    ended = true;
+    if (stopped != null) return fail(Stopped(stopped));
     switch (m) {
-      case final int n:
-        if (!done.isCompleted) onFiles?.call(n);
       case final FoundWorks found:
         if (!done.isCompleted) done.complete(found);
       case [final Object e, final Object? at]:
@@ -99,32 +111,46 @@ Future<FoundWorks> findWorks(List<String> picked, {String? nameless, String? lib
   // A stop can come while the isolate starts, before this is awaited.
   done.future.ignore();
   Isolate? search;
+  AwakeTimer? limit;
   final off = stop?.onStop(() {
-    search?.kill(priority: Isolate.immediate);
-    fail(Stopped(stop.reason!));
+    enough.value = 1;
+    // A file on a drive that doesn't answer.
+    limit = Awake.timer(const Duration(seconds: 2), () {
+      search?.kill(priority: Isolate.immediate);
+      fail(Stopped(stop.reason!));
+    });
   });
   try {
-    search = await Isolate.spawn(_find, (picked: picked, nameless: nameless, library: library, language: language, to: port.sendPort),
+    search = await Isolate.spawn(_find, (picked: picked, nameless: nameless, library: library, language: language, enough: enough.address, to: port.sendPort),
         onError: port.sendPort, onExit: port.sendPort, debugName: 'find titles');
-    // Stopped while it started, when there was nothing to end yet.
-    if (stop?.stopped ?? false) search.kill(priority: Isolate.immediate);
     return await done.future;
   } finally {
     off?.call();
+    limit?.cancel();
     port.close();
+    // One that never ended may still look at it.
+    if (ended || search == null) calloc.free(enough);
   }
 }
 
-void _find(({List<String> picked, String? nameless, String? library, String language, SendPort to}) x) {
+class _Enough implements Exception {}
+
+void _find(({List<String> picked, String? nameless, String? library, String language, int enough, SendPort to}) x) {
   setLanguage(x.language);
-  final since = Stopwatch();
-  final found = findWorksSync(x.picked, nameless: x.nameless, library: x.library, onFiles: (n) {
-    if (since.isRunning && since.elapsedMilliseconds < 200) return;
-    since
-      ..reset()
-      ..start();
-    x.to.send(n);
-  });
+  final since = Stopwatch(), enough = Pointer<Uint8>.fromAddress(x.enough);
+  final FoundWorks found;
+  try {
+    found = findWorksSync(x.picked, nameless: x.nameless, library: x.library, onFiles: (n) {
+      if (enough.value != 0) throw _Enough();
+      if (since.isRunning && since.elapsedMilliseconds < 200) return;
+      since
+        ..reset()
+        ..start();
+      x.to.send(n);
+    });
+  } on _Enough {
+    return;
+  }
   Isolate.exit(x.to, found);
 }
 

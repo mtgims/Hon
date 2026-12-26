@@ -826,6 +826,11 @@ Future<void> versions(Audit a) async {
 
 /// Opens every section, then every settings page, then a series page.
 Future<void> tour(Audit a) async {
+  await tourSections(a);
+  await tourPages(a);
+}
+
+Future<void> tourSections(Audit a) async {
   final t = a.t;
   for (final s in sections.keys) {
     nav.go(s);
@@ -956,6 +961,11 @@ Future<void> tour(Audit a) async {
       await settle(t);
     }
   }
+}
+
+/// The settings pages, a title's, the reader and what opens over them.
+Future<void> tourPages(Audit a) async {
+  final t = a.t;
   nav.go('settings');
   await t.runAsync(() async {
     await app.earlierSettings.import(app.settings.snapshot());
