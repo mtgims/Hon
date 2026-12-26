@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
@@ -15,6 +17,7 @@ import 'kit/kit.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
 import 'lists.dart';
+import 'picked_title.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
@@ -133,6 +136,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (widget.initial == null) {
       nav.searchRequest.addListener(_requested);
       nav.searchFocusRequest.addListener(focus.requestFocus);
+      nav.searchWords.addListener(_worded);
       // The request itself may have created the section.
       if (nav.searchRequest.value != null) WidgetsBinding.instance.addPostFrameCallback((_) => _requested());
     }
@@ -144,6 +148,7 @@ class _SearchScreenState extends State<SearchScreen> {
   void dispose() {
     nav.searchRequest.removeListener(_requested);
     nav.searchFocusRequest.removeListener(focus.requestFocus);
+    nav.searchWords.removeListener(_worded);
     auto?.cancel();
     typing?.cancel();
     text.dispose();
@@ -156,6 +161,14 @@ class _SearchScreenState extends State<SearchScreen> {
     if (r == null || !mounted) return;
     nav.searchRequest.value = null;
     _use(r);
+  }
+
+  void _worded() {
+    final words = nav.searchWords.value;
+    if (words == null || !mounted) return;
+    nav.searchWords.value = null;
+    text.text = words;
+    _go();
   }
 
   /// Searches again shortly after a filter changes, if the user wants that.
@@ -193,6 +206,9 @@ class _SearchScreenState extends State<SearchScreen> {
   /// This search, to run again.
   FeedTab get _asked => catalogue ? FeedTab('', catalogueSource, SearchQuery(text: text.text.trim())) : FeedTab.fromJson(tab.toJson());
 
+  Object get _sourcesView => ('sources', run);
+  Object get _catalogueView => ('catalogue', lookups);
+
   bool get _showing => catalogue ? looked != null : ran;
 
   /// Goes to the catalogue or back to the sources, with the words as they are: results for them
@@ -211,17 +227,20 @@ class _SearchScreenState extends State<SearchScreen> {
     if (showing && !same) _go(typed: false);
   }
 
-  void _show() => setState(() {
-        if (catalogue) {
-          looked = tab.query.text.isEmpty ? null : tab.query.text;
-          lookups++;
-          return;
-        }
-        shown = FeedTab.fromJson(tab.toJson());
-        ran = true;
-        run++;
-        total = null;
-      });
+  void _show() {
+    setState(() {
+      if (catalogue) {
+        looked = tab.query.text.isEmpty ? null : tab.query.text;
+        lookups++;
+        return;
+      }
+      shown = FeedTab.fromJson(tab.toJson());
+      ran = true;
+      run++;
+      total = null;
+    });
+    _tellBox();
+  }
 
   void _use(FeedTab t) {
     catalogue = t.source == catalogueSource && catalogueOn;
@@ -229,6 +248,11 @@ class _SearchScreenState extends State<SearchScreen> {
     text.text = tab.query.text;
     formGen++;
     _go();
+  }
+
+  /// The sidebar's search box and this page's are one while both show: what's searched is in it.
+  void _tellBox() {
+    if (widget.initial == null) nav.searched.value = _showing ? text.text.trim() : '';
   }
 
   void _closeTips() {
@@ -271,13 +295,16 @@ class _SearchScreenState extends State<SearchScreen> {
     if (r != null) _use(r);
   }
 
-  void _clear() => setState(() {
-        tab = newSearch('')..source = tab.source;
-        text.clear();
-        ran = false;
-        looked = null;
-        formGen++;
-      });
+  void _clear() {
+    setState(() {
+      tab = newSearch('')..source = tab.source;
+      text.clear();
+      ran = false;
+      looked = null;
+      formGen++;
+    });
+    _tellBox();
+  }
 
   Future<void> _save({required bool home}) async {
     tab.query.text = text.text.trim();
@@ -304,57 +331,80 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     if (!catalogueOn) catalogue = false;
     if (!desk) return _touch(context);
-    final every = tab.source == allSources;
-    return WidthBuilder(builder: (context, width) {
-      final panelFits = desk && width > 760;
-      final panel = panelFits && s.b('search.panel') && !every && !catalogue;
-      return Pane(
-        title: tr('Search'),
-        subtitle: total == null || catalogue ? null : plural(total!, '1 result', '{n} results'),
-        actions: [
-          BarAction(Icons.saved_search, tr('Save search'), () => _save(home: false)),
-          BarAction(Icons.dynamic_feed_outlined, _keepLabel, catalogue ? null : () => _save(home: true)),
-          if (desk) const GridTools(),
-          BarAction(Icons.tune, tr('Filters'), every || catalogue ? null : panelFits ? () => s.set('search.panel', !s.b('search.panel')) : _filters, iconOnly: true),
-        ],
-        toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Wrap(spacing: Gaps.wide, runSpacing: Gaps.min, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            SearchBox(searchHint(_target),
-                controller: text, focus: focus, width: 460, onSubmitted: (_) => _go(),
-                suffix: IconButton(tooltip: tr('Clear search'), icon: const Icon(Icons.close, size: 16), onPressed: _clear)),
-            ?_where(),
-            if (!catalogue) MenuButton(Icons.public, tr('Site'), label: _siteName, () => _sites((id) {
-                  setState(() {
-                    tab.source = lastSource = id;
-                    formGen++;
-                  });
-                  if (ran) _go();
-                })),
-            if (desk) FilledButton(onPressed: _go, child: Text(tr('Search'))),
-          ]),
-          if (!catalogue && (q.include.isNotEmpty || q.exclude.isNotEmpty))
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
-                for (final (list, sign) in [(q.include, '+'), (q.exclude, '−')])
-                  for (final t in [...list])
-                    InputChip(
-                      label: Text('$sign $t'),
-                      onDeleted: () {
-                        list.remove(t);
-                        formGen++;
-                        _go();
-                      },
-                    ),
-              ]),
-            ),
-        ]),
-        body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(child: _results(context)),
-          if (panel) _panel(context),
-        ]),
-      );
-    });
+    final filterable = tab.source != allSources && !catalogue;
+    final docked = filterable && s.b('search.panel');
+    return BrowseBeside(
+      view: catalogue ? _catalogueView : _sourcesView,
+      on: _showing || docked,
+      instead: docked ? _panel(context) : null,
+      onPicked: docked ? () => s.set('search.panel', false) : null,
+      builder: (context, beside, width) {
+        final boxed = widget.initial == null && SidebarSearch.of(context), words = _showing ? (catalogue ? looked! : shown.query.text) : '';
+        final n = _filterCount;
+        final field = SearchBox(searchHint(_target),
+            controller: text, focus: focus, width: 460, onSubmitted: (_) => _go(),
+            suffix: IconButton(tooltip: tr('Clear search'), icon: const Icon(Icons.close, size: 16), onPressed: _clear));
+        final tools = <Widget>[
+          if (!catalogue) MenuButton(Icons.public, tr('Site'), label: _siteName, () => _sites((id) {
+                setState(() {
+                  tab.source = lastSource = id;
+                  formGen++;
+                });
+                if (ran) _go();
+              })),
+          if (filterable)
+            IconButton(
+                tooltip: n == 0 ? tr('Filters') : tr('Filters ({n})', {'n': n}),
+                isSelected: docked,
+                icon: Badge(isLabelVisible: n > 0, label: Text('$n'), child: const Icon(Icons.tune, size: 20)),
+                onPressed: width > 440 ? () => s.set('search.panel', !s.b('search.panel')) : _filters),
+          ?_where(),
+        ];
+        final more = MenuButton(moreIcon(context), tr('More'), () => [
+              MenuAct(tr('Save search'), () => _save(home: false), icon: Icons.saved_search),
+              MenuAct(_keepLabel, catalogue ? null : () => _save(home: true), icon: Icons.dynamic_feed_outlined),
+              MenuAct(tr('Refresh'), _showing ? () => nav.refreshSignal.value++ : null, icon: Icons.refresh),
+              if (_showing) MenuAct(tr('Clear search'), _clear, icon: Icons.close),
+              if (tab.source != allSources || catalogue) ...layoutActions(),
+            ]);
+        final oneRow = width >= 760;
+        final chips = [
+          for (final (list, sign) in [(q.include, '+'), (q.exclude, '−')])
+            for (final t in [...list])
+              InputChip(
+                label: Text('$sign $t'),
+                onDeleted: () {
+                  list.remove(t);
+                  formGen++;
+                  _go();
+                },
+              ),
+        ];
+        final under = [
+          if (!oneRow) Wrap(spacing: Gaps.wide, runSpacing: Gaps.min, crossAxisAlignment: WrapCrossAlignment.center, children: tools),
+          if (!catalogue && chips.isNotEmpty) Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: chips),
+        ];
+        final results = _results(context);
+        return Pane(
+          clear: beside,
+          title: words.isEmpty ? tr('Search') : '“$words”',
+          heading: boxed ? null : Padding(padding: const EdgeInsets.fromLTRB(Pane.headingInset, 8, 0, 8), child: Align(alignment: AlignmentDirectional.centerStart, child: field)),
+          subtitle: total == null || catalogue ? null : plural(total!, '1 result', '{n} results'),
+          actions: [if (oneRow) for (final w in tools) Padding(padding: const EdgeInsets.only(right: 4), child: w), more],
+          toolbar: under.isEmpty
+              ? null
+              : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  for (final (i, w) in under.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 10), child: w),
+                ]),
+          body: !docked || beside
+              ? results
+              : Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Expanded(child: results),
+                  SizedBox(width: math.min(s.d('search.panelWidth'), width / 2), child: _panel(context)),
+                ]),
+        );
+      },
+    );
   }
 
   String get _siteName => tab.source == allSources ? tr('All sources') : app.sources[tab.source]?.name ?? tab.source;
@@ -370,11 +420,13 @@ class _SearchScreenState extends State<SearchScreen> {
         _showing ? const SizedBox() : _start(context),
         TickerMode(
           enabled: ran && !catalogue,
-          child: ran ? feedFor(shown, key: ValueKey(run), onTotal: (n) => setState(() => total = n), onCatalogue: () => _lookIn(true)) : const SizedBox(),
+          child: ran ? PickList(view: _sourcesView, child: feedFor(shown, key: ValueKey(run), onTotal: (n) => setState(() => total = n), onCatalogue: () => _lookIn(true))) : const SizedBox(),
         ),
         TickerMode(
           enabled: catalogue,
-          child: looked == null ? const SizedBox() : CatalogueGrid(CatalogueQuery(sort: CatalogueSort.relevance, text: looked!), key: ValueKey(lookups)),
+          child: looked == null
+              ? const SizedBox()
+              : PickList(view: _catalogueView, child: CatalogueGrid(CatalogueQuery(sort: CatalogueSort.relevance, text: looked!), key: ValueKey(lookups))),
         ),
       ]);
 
@@ -580,7 +632,6 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget _panel(BuildContext context) {
     final p = Palette(context);
     return Container(
-      width: app.settings.d('search.panelWidth'),
       decoration: BoxDecoration(color: p.sidebar, border: Border(left: BorderSide(color: p.border))),
       child: Material(type: MaterialType.transparency, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
@@ -594,6 +645,7 @@ class _SearchScreenState extends State<SearchScreen> {
                       if (ran) _changed();
                     }),
                 child: Text(tr('Reset'))),
+            IconButton(tooltip: tr('Close'), icon: const Icon(Icons.close, size: 20), onPressed: () => app.settings.set('search.panel', false)),
           ]),
         ),
         Expanded(

@@ -334,6 +334,27 @@ void main() {
     s.dispose();
   });
 
+  test('titles are listed once with all their copies, the closest to the words first', () async {
+    app.settings.set('versions.quality', false);
+    app.settings.set('versions.byLanguage', false);
+    final a = HeldPages('a', 'A', [series('a', 'Tower of God'), series('a', 'Solo Leveling')], answered: true, paged: true);
+    final b = HeldPages('b', 'B', [series('b', 'Solo Leveling')], paged: true);
+    app.sources
+      ..clear()
+      ..addAll({'a': a, 'b': b});
+    final s = best([a, b], 'solo leveling')..start()..listTitles();
+    await pumpEventQueue();
+    List<(String, String)> listed() => [for (final t in s.titles) (t.head.title, ([for (final c in t.copies) c.source]..sort()).join())];
+    expect(listed(), [('Solo Leveling', 'a'), ('Tower of God', 'a')]);
+    expect((s.answered, s.failed.length), (1, 0));
+    final shown = s.titles.first.head;
+    b.answer.complete();
+    await pumpEventQueue();
+    expect(listed(), [('Solo Leveling', 'ab'), ('Tower of God', 'a')]);
+    expect(s.titleWith(shown)?.key, s.titles.first.key, reason: 'still found by the copy shown before');
+    s.dispose();
+  });
+
   test('the title searched for comes first, though another is on more sources', () async {
     app.settings.set('versions.quality', false);
     final all = [

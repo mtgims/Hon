@@ -974,11 +974,11 @@ Widget Function(BuildContext, Size, BoxFit) urlCover(String Function(int px) at,
       final p = Palette(context);
       final px = (box.width * MediaQuery.devicePixelRatioOf(context)).ceil();
       final url = at(px);
-      if (url.isEmpty) return ColoredBox(color: p.raised, child: Center(child: Icon(Icons.image_outlined, color: p.s.outline)));
+      if (url.isEmpty) return ColoredBox(color: p.raised, child: const NoCover());
       return ColoredBox(
         color: p.raised,
         child: CoverImage(BoxImage.of(context, AppImage.url(url, source: source), box, fit),
-            fit: fit, errorBuilder: (_, _, _) => Center(child: Icon(Icons.image_outlined, color: p.s.outline))),
+            fit: fit, errorBuilder: (_, _, _) => const NoCover()),
       );
     };
 

@@ -1106,6 +1106,9 @@ void main() {
     await t.tap(find.text('Test').last);
     await t.pumpAndSettle();
     expect(find.text('Test'), findsOneWidget, reason: 'the menu shows the source picked');
+    expect(find.byType(QueryForm), findsNothing);
+    await t.tap(find.byTooltip('Filters').hitTestable());
+    await t.pumpAndSettle();
     final form = find.byType(QueryForm);
     await t.enterText(find.descendant(of: form, matching: find.widgetWithText(TextFormField, 'From')), '25');
     expect(asked, isEmpty);

@@ -99,6 +99,9 @@ Future<void> start(WidgetTester t, {String layout = 'desktop', Size size = const
   app.settings.set('browse.openOn', 'sources');
 }
 
+/// In a list: a wide desktop has the picked title beside it too.
+Finder listed(String title) => find.descendant(of: find.byType(GalleryCard), matching: find.text(title));
+
 void main() {
   for (final (layout, size, style) in const [
     ('desktop', Size(1400, 860), 'auto'),
@@ -140,12 +143,12 @@ void main() {
 
       await t.tap(find.text('Zeta'));
       await t.pumpAndSettle();
-      expect(find.text('Zeta newest'), findsOneWidget);
+      expect(listed('Zeta newest'), findsOneWidget);
       expect(find.text('Popular'), findsOneWidget);
       await t.tap(find.text('Popular'));
       await t.pumpAndSettle();
       expect(zeta.asked, ['', 'popular']);
-      expect(find.text('Zeta popular'), findsOneWidget);
+      expect(listed('Zeta popular'), findsOneWidget);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });
@@ -444,7 +447,7 @@ var extension = {
   });
 
   for (final (layout, size, style) in const [
-    ('desktop', Size(1400, 860), 'auto'),
+    ('desktop', Size(900, 860), 'auto'),
     ('touch', Size(390, 844), 'material'),
   ]) {
     testWidgets('one search to all sources, a row each; More opens that source\'s search ($layout)', (t) async {
@@ -492,8 +495,8 @@ var extension = {
       await t.pumpAndSettle();
       expect(a.texts, ['cats']);
       expect(z.texts, ['cats']);
-      expect(find.text('Alpha newest'), findsOneWidget);
-      expect(find.text('Zeta newest'), findsOneWidget);
+      expect(listed('Alpha newest'), findsOneWidget);
+      expect(listed('Zeta newest'), findsOneWidget);
       expect(app.settings.recent.map((r) => (r.source, r.query.text)), [(allSources, 'cats')]);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
@@ -529,7 +532,7 @@ var extension = {
       app.settings.tabs = [FeedTab('My feed', 'z', SearchQuery(feed: 'popular'))];
       await t.pumpWidget(const MaterialApp(home: FeedsScreen()));
       await t.pumpAndSettle();
-      expect(find.text('Zeta popular'), findsOneWidget);
+      expect(listed('Zeta popular'), findsOneWidget);
       expect(find.text('Sources'), findsNothing);
 
       app.settings
@@ -580,10 +583,10 @@ var extension = {
       await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'cats')))));
       await t.pumpAndSettle();
       expect(find.textContaining('wants a person'), findsOneWidget);
-      expect(find.text('Alpha newest'), findsOneWidget, reason: 'the others carry on');
+      expect(listed('Alpha newest'), findsOneWidget, reason: 'the others carry on');
       await t.tap(find.text('Open the check'));
       await t.pumpAndSettle();
-      expect(find.text('Checked newest'), findsOneWidget);
+      expect(listed('Checked newest'), findsOneWidget);
 
       c.passed = false;
       await t.pumpWidget(MaterialApp(home: Scaffold(body: feedFor(FeedTab('', 'c', SearchQuery())))));
@@ -591,7 +594,7 @@ var extension = {
       expect(find.text('Open the check'), findsOneWidget);
       await t.tap(find.text('Open the check'));
       await t.pumpAndSettle();
-      expect(find.text('Checked newest'), findsOneWidget);
+      expect(listed('Checked newest'), findsOneWidget);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });

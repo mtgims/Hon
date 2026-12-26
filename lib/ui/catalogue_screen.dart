@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -6,10 +7,12 @@ import '../core/blacklist.dart';
 import '../core/catalogue.dart';
 import '../core/catalogue_session.dart';
 import '../core/l10n.dart';
+import 'beside.dart' show Pick;
 import 'catalogue_title_screen.dart';
 import 'gallery_card.dart' show blurredCover;
 import 'kit/kit.dart';
 import 'navigation.dart';
+import 'picked_title.dart' show PickList;
 import 'tokens.dart';
 import 'widgets.dart';
 
@@ -208,8 +211,8 @@ class _CatalogueGridState extends State<CatalogueGrid> with AutomaticKeepAliveCl
     if (scroll.position.extentAfter < 1600) session.more();
   }
 
-  Widget _tile(CatalogueTitle t, int coverPx) =>
-      _tiles[t.id] ??= RepaintBoundary(key: ValueKey(t.id), child: CatalogueTile(t, coverPx: coverPx, verdict: session.verdictOf(t)));
+  Widget _tile(CatalogueTitle t, int coverPx, Pick? pick) =>
+      _tiles[t.id] ??= RepaintBoundary(key: ValueKey(t.id), child: CatalogueTile(t, coverPx: coverPx, verdict: session.verdictOf(t), pick: pick));
 
   @override
   Widget build(BuildContext context) {
@@ -221,7 +224,8 @@ class _CatalogueGridState extends State<CatalogueGrid> with AutomaticKeepAliveCl
         final gap = s.d('grid.gap') + (desk ? 4 : 0), w = coverWidth(context);
         final layout = GridLayout.covers(context);
         final edge = desk ? 24.0 : gap.clamp(2.0, 32.0);
-        final count = session.count;
+        final count = session.count, pick = PickList.of(context);
+        if (count > 0) pick?.offer(session.at(0).key, session.at(0));
         return CustomScrollView(
           controller: scroll,
           slivers: [
@@ -232,20 +236,21 @@ class _CatalogueGridState extends State<CatalogueGrid> with AutomaticKeepAliveCl
                 final cols = ((width + gap) / (w + gap)).round().clamp(1, 40);
                 final cell = (width - gap * (cols - 1)) / cols;
                 final px = (cell * MediaQuery.devicePixelRatioOf(c)).ceil();
-                final look = (px, layout, s.d('grid.aspect'), s.i('grid.titleLines'), s.d('grid.radius'), s.b('grid.badgeLibrary'), s.s('catalogue.names'), session.refiltered);
+                final look = (px, layout, s.d('grid.aspect'), s.i('grid.titleLines'), s.d('grid.radius'), s.b('grid.badgeLibrary'), s.s('catalogue.names'), session.refiltered, pick);
                 if (look != _look) {
                   _look = look;
                   _tiles.clear();
                 }
                 return SliverGrid.builder(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cols,
-                    mainAxisSpacing: gap,
-                    crossAxisSpacing: gap,
-                    mainAxisExtent: GridLayout.heightOf(c, layout, cell),
+                  gridDelegate: CoverGridDelegate.of(
+                    c,
+                    count: count,
+                    columns: cols,
+                    gap: gap,
+                    height: GridLayout.heightOf(c, layout, cell),
                   ),
                   itemCount: count,
-                  itemBuilder: (_, i) => _tile(session.at(i), px),
+                  itemBuilder: (_, i) => _tile(session.at(i), px, pick),
                 );
               }),
             ),
@@ -294,10 +299,13 @@ class _Footer extends StatelessWidget {
 /// A catalogue title's cover and name. Built once per title: everything it shows is fixed when
 /// it's made, apart from the "In library" mark, which follows the library on its own.
 class CatalogueTile extends StatelessWidget {
-  const CatalogueTile(this.title, {super.key, required this.coverPx, this.verdict});
+  const CatalogueTile(this.title, {super.key, required this.coverPx, this.verdict, this.pick});
   final CatalogueTitle title;
   final int coverPx;
   final BlAction? verdict;
+
+  /// Where a click shows it, on a wide desktop; a double one opens its page.
+  final Pick? pick;
 
   @override
   Widget build(BuildContext context) {
@@ -307,37 +315,23 @@ class CatalogueTile extends StatelessWidget {
     Widget cover = ColoredBox(
       color: p.raised,
       child: url.isEmpty
-          ? Center(child: Icon(Icons.image_outlined, color: p.s.outline))
+          ? const NoCover()
           : CoverImage(
               BoxImage.of(context, AppImage.url(url), Size(coverPx / MediaQuery.devicePixelRatioOf(context),
                   coverPx / MediaQuery.devicePixelRatioOf(context) / s.d('grid.aspect')), BoxFit.cover),
               colorKey: title.key,
               fit: BoxFit.cover,
               filterQuality: FilterQuality.medium,
-              errorBuilder: (_, _, _) => Center(child: Icon(Icons.image_outlined, color: p.s.outline))),
+              errorBuilder: (_, _, _) => const NoCover()),
     );
     if (blurred) cover = blurredCover(cover);
     final name = blurred ? tr('Blurred by your filters') : catalogueName(title);
     final lines = s.i('grid.titleLines');
     Widget body = Stack(fit: StackFit.expand, children: [
-      cover,
       if (layout == 'overlay')
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(8, 26, 8, 8),
-            decoration: BoxDecoration(
-                gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0, .5, 1],
-                    colors: [Colors.transparent, Colors.black.withValues(alpha: .7), Colors.black.withValues(alpha: .9)])),
-            child: TitleText(name,
-                maxLines: lines, style: text.bodySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
-          ),
-        ),
+        TitledCover(cover: cover, title: TitleText(name, maxLines: lines, style: text.bodySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)))
+      else
+        cover,
       if (s.b('grid.badgeLibrary')) Positioned(top: 2, right: 6, child: _InLibraryMark(title.key)),
     ]);
     if (layout == 'cover') {
@@ -358,11 +352,69 @@ class CatalogueTile extends StatelessWidget {
       child: Material(
         color: p.card,
         clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(s.d('grid.radius')), side: p.side),
-        child: InkWell(onTap: () => openCatalogueTitle(context, title), child: body),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(s.d('grid.radius'))),
+        child: pick == null ? InkWell(onTap: () => openCatalogueTitle(context, title), child: body) : _Pickable(title, pick!, child: body),
       ),
     );
   }
+}
+
+/// [child] clicked to show [title] beside the grid, outlined while it is.
+class _Pickable extends StatefulWidget {
+  const _Pickable(this.title, this.pick, {required this.child});
+  final CatalogueTitle title;
+  final Pick pick;
+  final Widget child;
+  @override
+  State<_Pickable> createState() => _PickableState();
+}
+
+class _PickableState extends State<_Pickable> {
+  final _node = FocusNode();
+  late bool _on = widget.pick.key == widget.title.key;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.pick.addListener(_check);
+  }
+
+  @override
+  void dispose() {
+    widget.pick.removeListener(_check);
+    _node.dispose();
+    super.dispose();
+  }
+
+  void _check() {
+    if ((widget.pick.key == widget.title.key) != _on) setState(() => _on = !_on);
+  }
+
+  void _open() => openCatalogueTitle(context, widget.title);
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.enter): _open,
+          const SingleActivator(LogicalKeyboardKey.numpadEnter): _open,
+        },
+        child: InkWell(
+          focusNode: _node,
+          onTap: () {
+            _node.requestFocus();
+            if (widget.pick.click(widget.title.key, widget.title)) _open();
+          },
+          onFocusChange: (on) => on ? widget.pick.show(widget.title.key, widget.title) : null,
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(app.settings.d('grid.radius')),
+              border: _on ? Border.all(color: Palette(context).s.primary, width: 2.5) : null,
+            ),
+            child: widget.child,
+          ),
+        ),
+      );
 }
 
 /// The bookmark on a tile whose title is in the library, rebuilt only when that flips.
@@ -434,6 +486,38 @@ class CatalogueFilterBar extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The tab [index]'s genre, type and every other filter, for the bar of a desktop page, in [room]:
+/// what doesn't fit is only in the last.
+List<Widget> catalogueFilters(BuildContext context, int index, double room) {
+  final t = app.settings.catalogueTabs[index], q = t.query, n = q.narrowing;
+  void set(CatalogueQuery to) => app.settings.catalogueTabs = [...app.settings.catalogueTabs]..[index] = CatalogueTab(t.name, to);
+  String label(String name, Iterable<String> on) => on.isEmpty ? name : on.length == 1 ? on.single : '$name  ${on.length}';
+  final genre = label(tr('Genre'), [...q.genres.map(genreName), ...q.genresNot.map((g) => '−${genreName(g)}')]), type = label(tr('Type'), q.types.map(typeName));
+  final style = Theme.of(context).textTheme.labelLarge;
+  double widthOf(String s) => measureText(context, s, style).width + 66;
+  final all = n == 0 ? tr('Filters') : tr('Filters ({n})', {'n': n});
+  var left = room - 48;
+  bool fits(String s) => (left -= widthOf(s)) >= 0;
+  return [
+    if (fits(genre))
+      MenuButton(Icons.category_outlined, tr('Genre'), label: genre, () => [
+            MenuAct(tr('All'), () => set(q.copyWith(genres: {}, genresNot: {})), checked: q.genres.isEmpty && q.genresNot.isEmpty),
+            const MenuAct.divider(),
+            for (final g in catalogueGenres) MenuAct(genreName(g), () => set(q.copyWith(genres: {g}, genresNot: {})), checked: q.genres.contains(g)),
+          ]),
+    if (fits(type))
+      MenuButton(Icons.auto_stories_outlined, tr('Type'), label: type, () => [
+            MenuAct(tr('All'), () => set(q.copyWith(types: {})), checked: q.types.isEmpty),
+            const MenuAct.divider(),
+            for (final x in catalogueTypes) MenuAct(typeName(x), () => set(q.copyWith(types: {x})), checked: q.types.contains(x)),
+          ]),
+    IconButton(
+        tooltip: all,
+        icon: Badge(isLabelVisible: n > 0, label: Text('$n'), child: const Icon(Icons.tune, size: 20)),
+        onPressed: () => editCatalogueTab(context, index)),
+  ];
 }
 
 /// Edits the catalogue tab [index] in place.

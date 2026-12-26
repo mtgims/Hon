@@ -542,8 +542,9 @@ class LanguageRow {
 /// empty when unknown), a copy with chapters in several in each of them. The user's languages
 /// ([mine], in order) come first; then the language of the copies titled as [query]; then the
 /// language most copies are in. Only languages with two copies or more make a row (one copy is
-/// nothing to choose from); copies of unknown language join the first row.
-List<LanguageRow> languageRows(VersionGroup gr, Set<String>? Function(Gallery) languagesOf, {List<String> mine = const [], String query = ''}) {
+/// nothing to choose from) unless [least] is 1; copies of unknown language join the first row.
+List<LanguageRow> languageRows(VersionGroup gr, Set<String>? Function(Gallery) languagesOf,
+    {List<String> mine = const [], String query = '', int least = 2}) {
   final by = <String, List<Gallery>>{};
   final unknown = <Gallery>[];
   final key = titleKey(query);
@@ -568,7 +569,7 @@ List<LanguageRow> languageRows(VersionGroup gr, Set<String>? Function(Gallery) l
       ];
       return steps.firstWhere((s) => s != 0, orElse: () => 0);
     });
-  final rows = [for (final l in order) if (by[l]!.length >= 2) l];
+  final rows = [for (final l in order) if (by[l]!.length >= least) l];
   // Copies of unknown language join the first row of two known copies or, when there's none, the
   // first language's one copy.
   final joins = rows.isNotEmpty ? rows.first : (by[order.first]!.length + unknown.length >= 2 ? order.first : null);

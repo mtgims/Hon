@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,6 +11,7 @@ import '../core/l10n.dart';
 import '../core/local_pages.dart';
 import '../core/models.dart';
 import '../core/shelf.dart';
+import 'beside.dart';
 import 'chapters.dart';
 import 'detail_screen.dart' show TagChip;
 import 'gallery_card.dart';

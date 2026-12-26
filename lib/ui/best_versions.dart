@@ -101,9 +101,7 @@ class _BestTitle extends StatelessWidget {
   Widget build(BuildContext context) => Watch(
         on: [session.part(SearchSession.statusPart), app.settings.part('versions.')],
         builder: (context, _) {
-          final status = session.status, rank = options.firstWhere((o) => o.key == 'versions.rank');
-          final by = app.settings.s('versions.rank');
-          final p = Palette(context);
+          final status = session.status;
           return SectionTitle(
             tr('Best versions'),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -115,23 +113,32 @@ class _BestTitle extends StatelessWidget {
                   },
                   child: const Padding(padding: EdgeInsets.all(8), child: Spinner(size: 14)),
                 ),
-              Builder(
-                builder: (context) => TextButton(
-                  style: TextButton.styleFrom(foregroundColor: p.muted, padding: const EdgeInsets.only(left: 12, right: 4)),
-                  onPressed: () => showActions(context, [
-                    MenuAct.header(tr('Best version')),
-                    for (final MapEntry(key: k, value: name) in rank.choiceLabels.entries)
-                      // Without page sizes there's nothing to order by them.
-                      if (k != 'quality' || k == by || app.settings.b('versions.quality'))
-                        MenuAct(name, () => app.settings.set('versions.rank', k), checked: k == by),
-                  ]),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [Text(rank.choiceLabels[by] ?? by), const Icon(Icons.arrow_drop_down, size: 20)]),
-                ),
-              ),
+              const BestBy(),
             ]),
           );
         },
       );
+}
+
+/// What makes a copy the best one, and the way to change it.
+class BestBy extends StatelessWidget {
+  const BestBy({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final rank = options.firstWhere((o) => o.key == 'versions.rank'), by = app.settings.s('versions.rank');
+    return TextButton(
+      style: TextButton.styleFrom(foregroundColor: Palette(context).muted, padding: const EdgeInsets.only(left: 12, right: 4)),
+      onPressed: () => showActions(context, [
+        MenuAct.header(tr('Best version')),
+        for (final MapEntry(key: k, value: name) in rank.choiceLabels.entries)
+          // Without page sizes there's nothing to order by them.
+          if (k != 'quality' || k == by || app.settings.b('versions.quality'))
+            MenuAct(name, () => app.settings.set('versions.rank', k), checked: k == by),
+      ]),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [Text(rank.choiceLabels[by] ?? by), const Icon(Icons.arrow_drop_down, size: 20)]),
+    );
+  }
 }
 
 /// One title: the best copy's cover, source and figures, and the other sources behind the line at
@@ -150,7 +157,7 @@ class BestCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final head = row.head, stats = row.stats, item = app.library.byKey[head.key], others = row.others;
     final closed = row.open == RowOpen.closed;
-    void menu({Offset? at}) => showActions(context, _menu(context, head, row.whole), at: at);
+    void menu({Offset? at}) => showActions(context, copyMenu(context, head, row.whole), at: at);
     return FilteredRow(
       head,
       cover: GalleryCover(head, item: item, width: _cover.width),
@@ -230,7 +237,7 @@ class BestCard extends StatelessWidget {
     final shown = row.open == RowOpen.all || others.length <= _some + 1 ? others : others.take(_some).toList();
     final columns = CopyColumns.of(context, shown);
     return [
-      for (final o in shown) CopyLine(o, columns, menu: o.waiting ? null : () => _menu(context, o.gallery, row.whole)),
+      for (final o in shown) CopyLine(o, columns, menu: o.waiting ? null : () => copyMenu(context, o.gallery, row.whole)),
       if (shown.length < others.length)
         InkWell(
           onTap: () => session.show(row.key, RowOpen.all),
@@ -367,7 +374,7 @@ class CopyLine extends StatelessWidget {
   }
 }
 
-List<MenuAct> _menu(BuildContext context, Gallery g, VersionGroup gr) => [
+List<MenuAct> copyMenu(BuildContext context, Gallery g, VersionGroup gr) => [
       MenuAct(tr('Open'), () => openDetail(context, g, item: app.library.byKey[g.key]), icon: Icons.open_in_new),
       MenuAct(tr('Not the same title'), () => keepApart(context, g, gr), icon: Icons.call_split),
     ];
@@ -448,7 +455,7 @@ class _VersionsScreenState extends State<VersionsScreen> {
           CopyRow(
             gallery: g,
             line: CopyInfo(g.source, st),
-            menu: g.key == current.key ? null : () => _menu(context, g, gr),
+            menu: g.key == current.key ? null : () => copyMenu(context, g, gr),
             trailing: g.key == current.key
                 ? Padding(padding: const EdgeInsets.only(right: 8), child: Text(tr('Current'), style: RowText.help(context)))
                 : g.key == widget.chosen
@@ -544,11 +551,14 @@ class SourceName extends StatelessWidget {
 class CopyInfo extends StatelessWidget {
   final String source, note;
   final VersionStats stats;
-  const CopyInfo(this.source, this.stats, {super.key, this.note = ''});
+
+  /// Off where the copies around it are all in its language.
+  final bool language;
+  const CopyInfo(this.source, this.stats, {super.key, this.note = '', this.language = true});
 
   @override
   Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        SourceName(source, note: [if (stats.language.isNotEmpty) stats.language.toUpperCase(), if (note.isNotEmpty) note].join(' · ')),
+        SourceName(source, note: [if (language && stats.language.isNotEmpty) stats.language.toUpperCase(), if (note.isNotEmpty) note].join(' · ')),
         const SizedBox(height: 2),
         CopyFigures(stats),
       ]);

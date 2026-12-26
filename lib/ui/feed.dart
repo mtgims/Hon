@@ -8,6 +8,7 @@ import '../core/work.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
 import 'gallery_card.dart';
+import 'picked_title.dart' show PickList;
 import 'shelf_ui.dart';
 import 'navigation.dart';
 
@@ -24,6 +25,22 @@ Widget openCheckButton(String id, VoidCallback retry) => FilledButton.icon(
         retry();
       },
     );
+
+/// What can be done with several results at once.
+List<Widget> foundActions(BuildContext context, List<Gallery> picked, Selection selection) => [
+      BarAction(Icons.download, tr('Download'), () {
+        queueDownloads(context, picked);
+        selection.clear();
+      }),
+      BarAction(Icons.bookmark_add_outlined, tr('Add to library'), () async {
+        await addToLibrary(context, picked);
+        selection.clear();
+      }),
+      BarAction(Icons.visibility_off_outlined, tr('Hide'), () {
+        hideGalleries(context, picked);
+        selection.clear();
+      }),
+    ];
 
 /// Infinite list, filtered locally.
 class Feed extends StatefulWidget {
@@ -146,27 +163,14 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
     super.build(context);
     return SelectionScope(
       selection: selection,
-      actions: (context) => [
-        BarAction(Icons.download, tr('Download'), () {
-          queueDownloads(context, _picked);
-          selection.clear();
-        }),
-        BarAction(Icons.bookmark_add_outlined, tr('Add to library'), () async {
-          final l = _picked;
-          await addToLibrary(context, l);
-          selection.clear();
-        }),
-        BarAction(Icons.visibility_off_outlined, tr('Hide'), () {
-          hideGalleries(context, _picked);
-          selection.clear();
-        }),
-      ],
+      actions: (context) => foundActions(context, _picked, selection),
       child: ListenableBuilder(
         listenable: Listenable.merge([app.settings, app.library, selection]),
         builder: (context, _) {
           final visible = showHidden ? items : [for (final g in items) if (!_hidden(g)) g];
           selection.order = [for (final g in visible) g.key];
-          final hidden = items.length - visible.length;
+          final hidden = items.length - visible.length, pick = PickList.of(context);
+          if (visible.firstOrNull case final g?) pick?.offer(g.key, g);
           final p = Palette(context);
           final footer = Padding(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
@@ -221,7 +225,7 @@ class _FeedState extends State<Feed> with AutomaticKeepAliveClientMixin {
             child: GalleryGrid(
               visible.length,
               (i) => GalleryCard(visible[i],
-                  key: ValueKey(visible[i].key), where: showHidden ? 'none' : widget.where, selection: selection),
+                  key: ValueKey(visible[i].key), where: showHidden ? 'none' : widget.where, selection: selection, pick: pick),
               footer: footer,
               controller: scroll,
               header: widget.header,

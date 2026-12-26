@@ -443,16 +443,19 @@ class Shelf extends ChangeNotifier with Store {
   bool contains(Gallery g) => entries.containsKey(g.seriesKey);
 
   /// Whether a title in the library was added as the catalogue title [key].
-  bool hasCatalogue(String key) {
+  bool hasCatalogue(String key) => fromCatalogue(key) != null;
+
+  /// The library's title added as the catalogue title [key].
+  Gallery? fromCatalogue(String key) {
     if (_catalogueAt != generation) {
       _catalogueAt = generation;
-      _catalogueKeys = {for (final e in entries.values) if (e.gallery.catalogue.isNotEmpty) e.gallery.catalogue};
+      _byCatalogue = {for (final e in entries.values) if (e.gallery.catalogue.isNotEmpty) e.gallery.catalogue: e.gallery};
     }
-    return _catalogueKeys.contains(key);
+    return _byCatalogue[key];
   }
 
   var _catalogueAt = -1;
-  var _catalogueKeys = <String>{};
+  var _byCatalogue = <String, Gallery>{};
   ShelfEntry? operator [](String seriesKey) => entries[seriesKey];
 
   /// Adds [g]'s series (or [g]), or moves it to [categories] if it's already in.

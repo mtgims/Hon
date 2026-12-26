@@ -1,6 +1,8 @@
 part of 'kit.dart';
 
-bool isDesktop(BuildContext c) => switch (app.settings.s('ui.layout')) {
+bool isDesktop(BuildContext c) => onDesktop;
+
+bool get onDesktop => switch (app.settings.s('ui.layout')) {
       'desktop' => true,
       'touch' => false,
       _ => defaultTargetPlatform == TargetPlatform.linux ||

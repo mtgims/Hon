@@ -28,6 +28,90 @@ class GridLayout extends InheritedWidget {
   bool updateShouldNotify(GridLayout old) => old.layout != layout;
 }
 
+/// [cover] with its title over it, on a fade to black.
+class TitledCover extends StatelessWidget {
+  const TitledCover({super.key, required this.cover, required this.title});
+  final Widget cover, title;
+
+  @override
+  Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
+        // A card's clip covers each layer's share of the pixels its edge goes through by itself, so
+        // the cover would show past the fade there: under those pixels it's black instead.
+        const Positioned(left: 0, right: 0, bottom: 0, height: 2, child: ColoredBox(color: Colors.black)),
+        Positioned.fill(bottom: 1, child: cover),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(8, 26, 8, 8),
+            decoration: BoxDecoration(
+                // Dark enough by the first line of a two-line title, on light covers too.
+                gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0, .5, 1],
+                    colors: [Colors.transparent, Colors.black.withValues(alpha: .7), Colors.black.withValues(alpha: .9)])),
+            child: title,
+          ),
+        ),
+      ]);
+}
+
+/// Covers in [columns], every edge on a whole pixel, or borders blur over two. Tiles in a row can
+/// differ by a pixel so the row ends where the page does.
+class CoverGridDelegate extends SliverGridDelegate {
+  const CoverGridDelegate({required this.columns, required this.gap, required this.height, required this.pixelRatio, required this.count});
+  CoverGridDelegate.of(BuildContext context, {required this.columns, required this.gap, required this.height, required this.count})
+      : pixelRatio = MediaQuery.devicePixelRatioOf(context);
+  final int columns;
+  final double gap, height, pixelRatio;
+
+  /// Flutter keeps a grid's old scroll extent when only off-screen children are added, so feeds
+  /// thought they were always near the end.
+  final int count;
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) {
+    double snap(double x) => (x * pixelRatio).roundToDouble() / pixelRatio;
+    final tall = snap(height), width = math.max(0.0, (constraints.crossAxisExtent - gap * (columns - 1)) / columns);
+    return _PixelTiles(
+      snap,
+      crossAxisCount: columns,
+      mainAxisStride: tall + snap(gap),
+      crossAxisStride: width + gap,
+      childMainAxisExtent: tall,
+      childCrossAxisExtent: width,
+      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
+    );
+  }
+
+  @override
+  bool shouldRelayout(CoverGridDelegate old) =>
+      old.columns != columns || old.gap != gap || old.height != height || old.pixelRatio != pixelRatio || old.count != count;
+}
+
+class _PixelTiles extends SliverGridRegularTileLayout {
+  const _PixelTiles(this.snap,
+      {required super.crossAxisCount,
+      required super.mainAxisStride,
+      required super.crossAxisStride,
+      required super.childMainAxisExtent,
+      required super.childCrossAxisExtent,
+      required super.reverseCrossAxis});
+  final double Function(double) snap;
+
+  @override
+  SliverGridGeometry getGeometryForChildIndex(int index) {
+    final g = super.getGeometryForChildIndex(index), start = snap(g.crossAxisOffset);
+    return SliverGridGeometry(
+        scrollOffset: g.scrollOffset,
+        crossAxisOffset: start,
+        mainAxisExtent: g.mainAxisExtent,
+        crossAxisExtent: snap(g.crossAxisOffset + g.crossAxisExtent) - start);
+  }
+}
+
 const phoneCover = 130.0;
 
 /// How wide covers are, about: the user's size, or one that suits the screen: three across on a

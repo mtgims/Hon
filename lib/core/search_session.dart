@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -102,6 +103,35 @@ class BestRow {
                   identical(o.compared!.ranked[i].$1, compared!.ranked[i].$1) && identical(o.compared!.ranked[i].$2, compared!.ranked[i].$2)));
 }
 
+/// One title of a whole search, once however many of the sources have it.
+class FoundTitle {
+  const FoundTitle(this.key, this.copies, {this.languages = const [], this.rows = const []});
+
+  /// [VersionGroup.key].
+  final String key;
+
+  /// One per source, in every language.
+  final List<Gallery> copies;
+
+  /// The base codes its copies are known to be in, the user's first.
+  final List<String> languages;
+
+  /// Its copies compared, a row for each language, as [languages] goes; one row when the user
+  /// wants no row per language. Empty for one copy, and until [SearchSession.compare] asks.
+  final List<BestRow> rows;
+
+  /// What the title shows until another language is asked for.
+  BestRow? get row => rows.firstOrNull;
+  Gallery get head => row?.head ?? copies.first;
+
+  bool _same(FoundTitle o) =>
+      o.key == key &&
+      _sameList(o.copies, copies) &&
+      listEquals(o.languages, languages) &&
+      o.rows.length == rows.length &&
+      [for (var i = 0; i < rows.length; i++) i].every((i) => rows[i]._same(o.rows[i]));
+}
+
 bool _sameList<T>(List<T> a, List<T> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {
@@ -160,6 +190,13 @@ class SearchSession extends ChangeNotifier with Store {
   /// [status] changed.
   static const statusPart = #status;
 
+  /// Which [titles] there are, or their order.
+  static const titlesPart = #titles;
+  static Object titlePart(String key) => ('title', key);
+
+  /// [answered], [failed] or [hidden] changed.
+  static const answersPart = #answers;
+
   /// Everything [_hidden] reads.
   static const _filterParts = [...Settings.filterParts, 'grid.hideSaved'];
 
@@ -197,6 +234,61 @@ class SearchSession extends ChangeNotifier with Store {
   final _rowsByKey = <String, BestRow>{};
   final _open = <String, RowOpen>{};
   BestStatus? _status;
+
+  /// Every group, the closest to the words searched first, and the rows made of the compared ones.
+  var _groupsInOrder = const <VersionGroup>[];
+
+  /// The groups compared.
+  final _comparing = <VersionGroup>{};
+  final _also = <String>{};
+  var _listed = false;
+  var _titles = <FoundTitle>[];
+  final _titlesByKey = <String, FoundTitle>{};
+
+  /// Works out [titles] from now on.
+  void listTitles() {
+    if (_listed) return;
+    _listed = true;
+    _bestChanged();
+  }
+
+  /// Every title found, once however many sources have it and in whatever languages, the closest
+  /// to the words searched first. Empty until [listTitles].
+  List<FoundTitle> get titles {
+    read(titlesPart);
+    return _titles;
+  }
+
+  FoundTitle? title(String key) {
+    read(titlePart(key));
+    return _titlesByKey[key];
+  }
+
+  /// The title [g] is a copy of, whatever its key is by now.
+  FoundTitle? titleWith(Gallery g) => _titles.where((t) => t.copies.any((c) => c.key == g.key)).firstOrNull;
+
+  /// Compares [t]'s copies, if they aren't yet.
+  void compare(FoundTitle t) {
+    if (t.row == null && t.copies.length > 1 && _also.add(t.copies.first.key)) _bestChanged();
+  }
+
+  /// How many sources have answered, with an error too.
+  int get answered {
+    read(answersPart);
+    return _answers.length;
+  }
+
+  /// The sources whose search failed.
+  List<(Source, Object)> get failed {
+    read(answersPart);
+    return [for (final s in sources) if (_answers[s.id]?.error case final e?) (s, e)];
+  }
+
+  /// How many results the user's filters hide.
+  int get hidden {
+    read(answersPart);
+    return _answers.values.fold(0, (n, a) => n + a.items.length - a.shown.length);
+  }
 
   void start() {
     Telemetry.log('allSearch', {'sources': sources.length});
@@ -270,7 +362,7 @@ class SearchSession extends ChangeNotifier with Store {
       _sourcesChanged.add(s.id);
       _bestDirty = true;
     }
-    _mark([sourcePart(s.id), if (was) donePart]);
+    _mark([sourcePart(s.id), answersPart, if (was) donePart]);
     _checkNothing();
     _run(s);
   }
@@ -300,7 +392,7 @@ class SearchSession extends ChangeNotifier with Store {
       _sourcesChanged.add(s.id);
       _bestDirty = true;
     }
-    _mark([sourcePart(s.id), if (_answers.length == sources.length) donePart]);
+    _mark([sourcePart(s.id), answersPart, if (_answers.length == sources.length) donePart]);
     _checkNothing();
   }
 
@@ -335,7 +427,7 @@ class SearchSession extends ChangeNotifier with Store {
       final shown = _shownOf(id, a.items);
       if (listEquals(shown, a.shown)) continue;
       _answers[id] = (items: a.items, shown: shown, error: null);
-      parts.add(sourcePart(id));
+      parts.addAll([sourcePart(id), answersPart]);
     }
     _bestDirty = true;
     _mark(parts);
@@ -402,7 +494,12 @@ class SearchSession extends ChangeNotifier with Store {
   /// the shown rows are worked out over everything.
   void _updateBest() {
     _bestDirty = false;
-    if (!_bestOn) return;
+    if (!_bestOn) {
+      _groupsInOrder = const [];
+      _comparing.clear();
+      _updateTitles();
+      return;
+    }
     final loader = _loader!, other = _other!, c = copies!;
     for (final id in [..._sourcesChanged]) {
       _sourcesChanged.remove(id);
@@ -442,7 +539,13 @@ class SearchSession extends ChangeNotifier with Store {
         other.take(title, holding: _match.holding(title));
       }
     }
-    final groups = _match.order(grouping.groups).take(copies!.compared).toList();
+    final inOrder = _groupsInOrder = _match.order(grouping.groups), first = copies!.compared;
+    final groups = [
+      ...inOrder.take(first),
+      if (_also.isNotEmpty)
+        for (final gr in inOrder.skip(first))
+          if (gr.copies.any((g) => _also.contains(g.key))) gr,
+    ];
     for (final gr in groups) {
       grouping.load(gr, stop: _stop);
     }
@@ -455,9 +558,7 @@ class SearchSession extends ChangeNotifier with Store {
     final telling = {for (final (_, row) in languages) row.language}.length > 1;
     final rows = [
       for (final (gr, row) in languages)
-        BestRow(row.key, row.language, gr, row.group.copies, loader.compare(row.group, partial: true, language: row.language),
-            {for (final g in row.group.copies) if (loader.copy(g, language: row.language)?.$2 != null) g.key}, _open[row.key] ?? RowOpen.closed,
-            telling: telling),
+        _bestRow(gr, row, telling: telling),
     ];
     final parts = <Object>[];
     if (!listEquals([for (final r in rows) r.key], [for (final r in _rows) r.key])) parts.add(bestPart);
@@ -480,6 +581,71 @@ class SearchSession extends ChangeNotifier with Store {
     if (status != _status) parts.add(statusPart);
     _status = status;
     _dirty.addAll(parts);
+    _comparing
+      ..clear()
+      ..addAll(groups);
+    _updateTitles();
+  }
+
+  BestRow _bestRow(VersionGroup whole, LanguageRow row, {required bool telling}) {
+    final loader = _loader!, copies = row.group.copies;
+    return BestRow(row.key, row.language, whole, copies, loader.compare(row.group, partial: true, language: row.language),
+        {for (final g in copies) if (loader.copy(g, language: row.language)?.$2 != null) g.key}, _open[row.key] ?? RowOpen.closed,
+        telling: telling);
+  }
+
+  FoundTitle _titleOf(VersionGroup gr) {
+    final loader = _loader;
+    if (loader == null) return FoundTitle(gr.key, BestRow._onePerSource(gr.copies));
+    final by = languageRows(gr, loader.languagesOf, mine: copies!.myLanguages(chapters: true).toList(), query: query.text, least: 1);
+    return FoundTitle(
+      gr.key,
+      BestRow._onePerSource(gr.copies),
+      languages: [for (final r in by) if (r.language.isNotEmpty) r.language],
+      rows: [
+        if (_comparing.contains(gr))
+          for (final r in settings.b('versions.byLanguage') ? by : [LanguageRow('', gr)]) _bestRow(gr, r, telling: by.length > 1),
+      ],
+    );
+  }
+
+  void _updateTitles() {
+    if (!_listed) return;
+    final all = <({int close, int single, int place, FoundTitle title})>[];
+    final placed = <String>{};
+    void add(FoundTitle t, int place) {
+      placed.addAll([for (final g in t.copies) g.key]);
+      all.add((close: t.copies.map(_match.closeness).reduce(math.min), single: t.copies.length > 1 ? 0 : 1, place: place, title: t));
+    }
+
+    for (final gr in _groupsInOrder) {
+      // A source can list one title twice; the second is no other title.
+      placed.addAll([for (final g in gr.copies) g.key]);
+      add(_titleOf(gr), all.length);
+    }
+    for (final s in sources) {
+      final found = _bestOn ? [for (final (g, _) in _bySource[s.id] ?? const <(Gallery, CopyFacts)>[]) g] : _answers[s.id]?.shown ?? const [];
+      for (final (i, g) in found.indexed) {
+        if (!placed.contains(g.key)) add(_titleOf(VersionGroup([g])), i);
+      }
+    }
+    final order = [for (var i = 0; i < all.length; i++) i]
+      ..sort((a, b) {
+        final x = all[a], y = all[b];
+        final by = x.close != y.close ? x.close - y.close : x.single != y.single ? x.single - y.single : x.place - y.place;
+        return by != 0 ? by : a - b;
+      });
+    final titles = [for (final i in order) all[i].title];
+    final byKey = {for (final t in titles) t.key: t};
+    if (!listEquals([for (final t in titles) t.key], [for (final t in _titles) t.key])) _dirty.add(titlesPart);
+    for (final MapEntry(key: k, value: was) in _titlesByKey.entries) {
+      final now = byKey[k];
+      if (now == null || !now._same(was)) _dirty.add(titlePart(k));
+    }
+    _titles = titles;
+    _titlesByKey
+      ..clear()
+      ..addAll(byKey);
   }
 
   void _mark(Iterable<Object> parts) {

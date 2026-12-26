@@ -606,8 +606,8 @@ var extension = {
     await t.tap(find.text('Search Example'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 100));
-    // Search isn't in the default bar: it opens over Browse.
-    expect(nav.current, 'home');
+    // Its way in is the sidebar's box, so it needs no place in the bar.
+    expect(nav.current, 'search');
     await t.pump(const Duration(milliseconds: 500));
     expect(find.byType(SearchScreen), findsOneWidget);
     await t.pumpWidget(const SizedBox());

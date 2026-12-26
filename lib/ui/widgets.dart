@@ -288,9 +288,15 @@ class CoverImage extends StatefulWidget {
 }
 
 class _CoverImageState extends State<CoverImage> {
-  ImageProvider? _drawn;
+  ImageProvider? _drawn, _told;
   String? _colored;
   void Function()? _giveUp;
+
+  void _settled() {
+    if (_told == widget.image) return;
+    _told = widget.image;
+    CoverSettled.tell(this);
+  }
 
   void _color() {
     final key = widget.colorKey;
@@ -325,14 +331,45 @@ class _CoverImageState extends State<CoverImage> {
         if (frame != null || sync) {
           _drawn = image;
           _color();
+          _settled();
         } else if (image is BoxImage) {
           final other = image.decodedElsewhere();
-          if (other != null) return Image(image: other, fit: widget.fit, filterQuality: widget.filterQuality);
+          if (other != null) {
+            _settled();
+            return Image(image: other, fit: widget.fit, filterQuality: widget.filterQuality);
+          }
         }
         return widget.frameBuilder?.call(context, child, frame, sync) ?? child;
       },
     );
   }
+}
+
+/// A cover has something to show: its picture, or that there is none.
+class CoverSettled extends Notification {
+  const CoverSettled();
+
+  /// After this frame, since covers find out while building.
+  static void tell(State cover) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => cover.mounted ? const CoverSettled().dispatch(cover.context) : null);
+}
+
+/// In place of a cover that isn't there or can't be read.
+class NoCover extends StatefulWidget {
+  const NoCover({super.key});
+  @override
+  State<NoCover> createState() => _NoCoverState();
+}
+
+class _NoCoverState extends State<NoCover> {
+  @override
+  void initState() {
+    super.initState();
+    CoverSettled.tell(this);
+  }
+
+  @override
+  Widget build(BuildContext context) => Center(child: Icon(Icons.image_outlined, color: Palette(context).s.outline));
 }
 
 /// Some of [image]'s pixels, spread evenly, for [coverSeed]: from a decoded copy of it at any

@@ -51,6 +51,12 @@ class Navigation extends ChangeNotifier {
   /// What the desktop search field holds, so the list can narrow to matching sources.
   final browseTyped = ValueNotifier('');
 
+  /// Words from the sidebar's box for the search the Search section already shows.
+  final searchWords = ValueNotifier<String?>(null);
+
+  /// What the Search section shows results for, for the sidebar's box.
+  final searched = ValueNotifier('');
+
   /// Set by the sidebar.
   final searchRequest = ValueNotifier<FeedTab?>(null);
   final searchFocusRequest = ValueNotifier<int>(0);

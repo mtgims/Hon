@@ -10,6 +10,7 @@ import '../core/shelf.dart';
 import '../core/store.dart' show inSlices;
 import '../core/l10n.dart';
 import '../core/telemetry.dart';
+import 'beside.dart';
 import 'kit/kit.dart';
 import 'library_top.dart';
 import 'move_screen.dart';
@@ -87,7 +88,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   final _swipe = CategorySwipe(), _categories = GlobalKey<_SwipeCategoriesState>();
   final _scroll = ScrollController();
-  final _pick = LibraryPick();
+  final _pick = Pick();
 
   /// How each category's covers were drawn before it became a list, to go back to.
   final _covers = <String, String>{};
@@ -254,7 +255,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => WidthBuilder(builder: (context, width) => _build(context, width, isDesktop(context) && LibraryBeside.fits(width)));
+  Widget build(BuildContext context) => WidthBuilder(builder: (context, width) => _build(context, width, isDesktop(context) && Beside.fits(width)));
 
   Widget _build(BuildContext context, double width, bool roomy) => ListenableBuilder(
         listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, app.summaries, app.localImport.active, app.libraryMove, nav.libraryTab]),
@@ -348,7 +349,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     onChanged: (v) => setState(() => query = v),
                     onClosed: () => setState(() => searching = false)),
             actions: [
-              if (roomy) ..._tools(context, c, label, beside ? width - LibraryBeside.panelOf(width) : width) else KeyedSubtree(key: _icon, child: search),
+              if (roomy) ..._tools(context, c, label, beside ? width - Beside.panelOf(width) : width) else KeyedSubtree(key: _icon, child: search),
               if (desk)
                 BarAction(asList ? Icons.grid_view : Icons.view_list, asList ? tr('Show as covers') : tr('Show as a list'), () => _switchView(c, asList), iconOnly: true),
               options,
@@ -444,7 +445,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             );
             }),
           );
-          return beside ? LibraryBeside(pick: _pick, rows: _allRows(c), reading: books, child: page) : page;
+          if (!desk) return page;
+          return Beside(on: beside, follow: _pick, shown: (_) => pickedInLibrary(_pick, _allRows(c), books), child: page);
         },
       );
 }

@@ -13,6 +13,7 @@ import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
 import 'package:hon/platform/shared_storage.dart';
 import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
+import 'package:hon/ui/beside.dart' show PickedBody;
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
 import 'package:hon/ui/reader_screen.dart' show ReaderScreen;
 import 'package:hon/ui/shell.dart' show Sidebar;
@@ -118,6 +119,7 @@ void main() {
 
     await search(t, 'garden');
     await tapOn(t, onSource('Moonlit Garden'));
+    if (find.byType(PickedBody).evaluate().isNotEmpty) await tapOn(t, find.text(tr('Details')));
     await seen(t, find.text('Chapter 3'));
 
     await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Download'))} ')));
@@ -146,6 +148,8 @@ void main() {
     await section(t, tr('Browse'));
     await seen(t, find.text(tr('Data: MangaBaka')));
     await tapOn(t, find.text('Iron Harbor'));
+    // Beside the covers on a wide window, else its page.
+    if (find.byType(PickedBody).evaluate().isNotEmpty) await tapOn(t, find.text(tr('Details')));
     await tapOn(t, find.textContaining(tr('Versions')));
     await seen(t, find.textContaining('${FakeSite.extensionName} · '));
     final read = find.ancestor(of: find.text(tr('Read')), matching: find.byType(FilledButton));

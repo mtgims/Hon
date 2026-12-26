@@ -18,7 +18,7 @@ import '../sources/source.dart';
 import 'blacklist_screen.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
-import 'library_top.dart' show LibraryPick;
+import 'beside.dart' show Pick;
 import 'detail_screen.dart';
 import 'reader_screen.dart';
 import 'best_versions.dart' show openVersions;
@@ -293,7 +293,6 @@ class GalleryCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), it = item;
-    Widget broken() => Center(child: Icon(Icons.image_outlined, color: p.s.outline));
     Widget img(ImageProvider i) => LayoutBuilder(builder: (context, box) {
           final w = box.maxWidth.isFinite ? box.maxWidth : width;
           final h = box.maxHeight.isFinite ? box.maxHeight : w * 2;
@@ -303,7 +302,7 @@ class GalleryCover extends StatelessWidget {
               colorKey: coverKey(g, it),
               gaplessPlayback: true,
               filterQuality: FilterQuality.medium,
-              errorBuilder: (_, _, _) => broken());
+              errorBuilder: (_, _, _) => const NoCover());
         });
     return ColoredBox(
       color: p.raised,
@@ -313,8 +312,8 @@ class GalleryCover extends StatelessWidget {
               initialData: app.library.lastCover(it),
               builder: (_, f) => f.data != null
                   ? img(pageImage(f.data!))
-                  : f.connectionState == ConnectionState.done ? broken() : const SizedBox())
-          : g.thumb.isEmpty ? broken() : img(AppImage.url(g.thumb, source: g.source)),
+                  : f.connectionState == ConnectionState.done ? const NoCover() : const SizedBox())
+          : g.thumb.isEmpty ? const NoCover() : img(AppImage.url(g.thumb, source: g.source)),
     );
   }
 }
@@ -341,13 +340,16 @@ class GalleryCard extends StatefulWidget {
   /// The "in your library" badge; off by default in the library itself.
   final bool? markKept;
 
-  /// On a wide desktop's library: a click shows the title beside the list, a double one reads on.
-  final LibraryPick? pick;
+  /// On a wide desktop: a click shows the title beside the list, a double one reads on.
+  final Pick? pick;
+
+  /// What the card is to [pick], when that's not its own key and gallery.
+  final (String, Object)? pickAs;
 
   /// Drawn as a row of a list instead, given the cover and the name to show.
   final Widget Function(BuildContext context, Widget cover, String name)? row;
   const GalleryCard(this.gallery,
-      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.summary, this.markKept, this.pick, this.row});
+      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.summary, this.markKept, this.pick, this.pickAs, this.row});
   @override
   State<GalleryCard> createState() => _GalleryCardState();
 }
@@ -361,7 +363,8 @@ class _GalleryCardState extends State<GalleryCard> {
   // rebuild the whole grid.
   bool get _selected => widget.selection?.keys.contains(g.key) ?? false;
   late bool _wasSelected = _selected;
-  bool get _picked => widget.pick?.key == g.key;
+  (String, Object) get _pickAs => widget.pickAs ?? (g.key, g);
+  bool get _picked => widget.pick != null && widget.pick!.key == _pickAs.$1;
   late bool _wasPicked = _picked;
   final _node = FocusNode();
   void _pickChanged() {
@@ -428,7 +431,7 @@ class _GalleryCardState extends State<GalleryCard> {
     if (widget.pick case final pick?) {
       _node.requestFocus();
       if (blurred) pick.reveal(g.key);
-      if (pick.click(g.key)) _read();
+      if (pick.click(_pickAs.$1, _pickAs.$2)) _read();
       return;
     }
     if (blurred) return setState(() => revealed = true);
@@ -568,22 +571,16 @@ class _GalleryCardState extends State<GalleryCard> {
       ]);
     } else {
       body = Stack(fit: StackFit.expand, children: [
-        cover,
         if (layout == 'overlay')
-          Positioned(
-            left: 0, right: 0, bottom: 0,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(8, 26, 8, 8),
-              decoration: BoxDecoration(
-                  // Dark enough by the first line of a two-line title, on light covers too.
-                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: const [0, .5, 1],
-                      colors: [Colors.transparent, Colors.black.withValues(alpha: .7), Colors.black.withValues(alpha: .9)])),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                title(text.bodySmall?.copyWith(color: Colors.white, fontWeight: counts ? FontWeight.w700 : FontWeight.w600)),
-                if (counts) Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelSmall?.copyWith(color: Colors.white.withValues(alpha: .85))),
-              ]),
-            ),
-          ),
+          TitledCover(
+            cover: cover,
+            title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              title(text.bodySmall?.copyWith(color: Colors.white, fontWeight: counts ? FontWeight.w700 : FontWeight.w600)),
+              if (counts) Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelSmall?.copyWith(color: Colors.white.withValues(alpha: .85))),
+            ]),
+          )
+        else
+          cover,
         Positioned(top: 2, right: 6, left: 2, child: Wrap(alignment: widget.summary != null && s.b('grid.ribbon') ? WrapAlignment.start : WrapAlignment.end, children: badges)),
         if (widget.note != null) Positioned(left: 2, bottom: 6, child: _badge(widget.note!)),
         if (quick != null) Positioned(right: 6, bottom: 6, child: quick),
@@ -614,7 +611,7 @@ class _GalleryCardState extends State<GalleryCard> {
             ? focused ? BorderSide(color: p.s.primary, width: 1.5) : BorderSide.none
             : strong
             ? BorderSide(color: p.s.primary, width: 2.5)
-            : hover && desk ? BorderSide(color: p.s.outline, width: 1.5) : p.side,
+            : hover && desk ? BorderSide(color: p.s.outline, width: 1.5) : layout == 'list' ? p.side : BorderSide.none,
       ),
       child: InkWell(
         focusNode: _node,
@@ -624,7 +621,7 @@ class _GalleryCardState extends State<GalleryCard> {
         onHover: (h) => setState(() => hover = h),
         onFocusChange: (f) {
           setState(() => focused = f);
-          if (f) widget.pick?.show(g.key);
+          if (f) widget.pick?.show(_pickAs.$1, _pickAs.$2);
         },
         child: Stack(fit: StackFit.expand, children: [
           body,
@@ -778,12 +775,12 @@ class _GalleryGridState extends State<GalleryGrid> {
               final cols = list ? (width / 720).floor().clamp(1, 6) : ((width + gap) / (w + gap)).round().clamp(1, 40);
               final cell = (width - gap * (cols - 1)) / cols;
               return SliverGrid.builder(
-                gridDelegate: _CountedGrid(
+                gridDelegate: CoverGridDelegate.of(
+                  context,
                   count: widget.count,
-                  crossAxisCount: cols,
-                  mainAxisSpacing: gap,
-                  crossAxisSpacing: gap,
-                  mainAxisExtent: list ? w / s.d('grid.aspect') * .72 : GridLayout.heightOf(context, layout, cell),
+                  columns: cols,
+                  gap: gap,
+                  height: list ? w / s.d('grid.aspect') * .72 : GridLayout.heightOf(context, layout, cell),
                 ),
                 itemCount: widget.count,
                 itemBuilder: (_, i) => widget.item(i),
@@ -796,21 +793,6 @@ class _GalleryGridState extends State<GalleryGrid> {
       ),
     );
   }
-}
-
-/// Flutter keeps a grid's old scroll extent when only off-screen children are added, so feeds
-/// thought they were always near the end.
-class _CountedGrid extends SliverGridDelegateWithFixedCrossAxisCount {
-  final int count;
-  const _CountedGrid({
-    required this.count,
-    required super.crossAxisCount,
-    super.mainAxisSpacing,
-    super.crossAxisSpacing,
-    super.mainAxisExtent,
-  });
-  @override
-  bool shouldRelayout(covariant _CountedGrid old) => old.count != count || super.shouldRelayout(old);
 }
 
 class _NoCtrlScroll extends AlwaysScrollableScrollPhysics {

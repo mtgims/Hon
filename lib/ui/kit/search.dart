@@ -117,6 +117,15 @@ class BarSearchState extends State<BarSearch> with SingleTickerProviderStateMixi
   }
 }
 
+/// Whether the sidebar beside the page has its search box, so Search needs none of its own.
+class SidebarSearch extends InheritedWidget {
+  const SidebarSearch({super.key, required this.shown, required super.child});
+  final bool shown;
+  static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<SidebarSearch>()?.shown ?? false;
+  @override
+  bool updateShouldNotify(SidebarSearch old) => old.shown != shown;
+}
+
 class SearchBox extends StatelessWidget {
   final String hint;
   final ValueChanged<String>? onChanged, onSubmitted;

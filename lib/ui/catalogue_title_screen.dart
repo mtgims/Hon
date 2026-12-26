@@ -14,6 +14,7 @@ import 'best_versions.dart';
 import 'catalogue_screen.dart';
 import 'gallery_card.dart';
 import 'kit/kit.dart';
+import 'picked_title.dart' show BrowseBeside;
 import 'shelf_ui.dart';
 import 'title_page.dart';
 import 'tokens.dart';
@@ -251,11 +252,12 @@ class _Similar extends StatelessWidget {
             final w = (c.crossAxisExtent - (cols - 1) * Gaps.wide) / cols;
             final px = (w * MediaQuery.devicePixelRatioOf(context)).ceil();
             return SliverGrid.builder(
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: cols,
-                crossAxisSpacing: Gaps.wide,
-                mainAxisSpacing: Gaps.wide,
-                mainAxisExtent: GridLayout.heightOf(context, GridLayout.covers(context), w),
+              gridDelegate: CoverGridDelegate.of(
+                context,
+                count: l.length,
+                columns: cols,
+                gap: Gaps.wide,
+                height: GridLayout.heightOf(context, GridLayout.covers(context), w),
               ),
               itemCount: l.length,
               itemBuilder: (_, i) => RepaintBoundary(child: CatalogueTile(l[i], coverPx: px)),
@@ -312,13 +314,14 @@ class CatalogueQueryScreen extends StatelessWidget {
   String get _name => [...query.genres.map(genreName), ...query.tags, ...query.authors].join(', ');
 
   @override
-  Widget build(BuildContext context) => Pane(
+  Widget build(BuildContext context) => BrowseBeside(builder: (context, beside, _) => Pane(
+        clear: beside,
         title: _name.isEmpty ? sortName(query.sort) : _name,
         onBack: () => Navigator.of(context).maybePop(),
         actions: [
           BarAction(Icons.add, tr('Keep as a tab'), () => addCatalogueTab(context, query: query, name: _name)),
         ],
         body: CatalogueGrid(query),
-      );
+      ));
 }
 

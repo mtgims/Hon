@@ -24,6 +24,9 @@ import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
+import 'package:hon/ui/beside.dart' show PickedBody;
+import 'package:hon/ui/chapter_filter_sheet.dart' show languageName;
+import 'package:hon/ui/found_titles.dart';
 import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/widgets.dart' show confirm;
 import 'package:hon/ui/kit/kit.dart';
@@ -34,7 +37,7 @@ import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
 import 'package:image/image.dart' as img;
-import 'package:hon/ui/browse.dart';
+import 'package:hon/ui/browse.dart' hide languageName;
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
@@ -135,7 +138,8 @@ class OtherSite extends Site {
 /// [Site.series] on one more source, with [has] chapters whose pages are [px] wide on [server]
 /// (0: they don't load). Its series page comes once [gate] opens.
 class Mirror extends OtherSite {
-  Mirror(this.id, this.name, this.has, this.px, this.server, {this.gate});
+  Mirror(this.id, this.name, this.has, this.px, this.server, {this.gate, this.lang = 'en'});
+  final String lang;
   @override
   final String id, name;
   final List<int> has;
@@ -151,7 +155,7 @@ class Mirror extends OtherSite {
   @override
   Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     await gate?.future;
-    return _found..chapters.addAll([for (final i in has) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2025, 1, 1 + i))]);
+    return _found..chapters.addAll([for (final i in has) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 18, language: lang, posted: DateTime.utc(2025, 1, 1 + i))]);
   }
 
   @override
@@ -706,6 +710,9 @@ Future<void> versions(Audit a) async {
     Mirror('m5', 'Broken images', Mirror.upTo(250), 0, pages),
     Mirror('m6', 'Another reader', Mirror.upTo(120), 800, pages),
     Mirror('m7', 'Slow site', Mirror.upTo(9), 800, pages, gate: late),
+    Mirror('m8', 'Lectura', Mirror.upTo(290), 900, pages, lang: 'es'),
+    Mirror('m9', 'Manga en español', Mirror.upTo(140), 720, pages, lang: 'es'),
+    Mirror('m10', 'Scans FR', Mirror.upTo(80), 720, pages, lang: 'fr'),
   ];
   for (final m in [OtherSite(), ...mirrors]) {
     app.sources[m.id] = m;
@@ -716,7 +723,7 @@ Future<void> versions(Audit a) async {
   await a.check('All sources search');
   late.complete();
   await settle(t, 6);
-  final card = find.byType(BestCard).first;
+  final found = find.byType(FoundTitles).evaluate().isNotEmpty, card = find.byType(BestCard).first;
   Future<void> open(IconData icon, String step) async {
     final at = find.descendant(of: card, matching: find.byIcon(icon));
     await t.ensureVisible(at.last);
@@ -729,12 +736,24 @@ Future<void> versions(Audit a) async {
   }
 
   final kept = <String, Source>{};
-  await t.tap(find.descendant(of: find.byType(BestVersions), matching: find.byType(TextButton)).hitTestable().first);
-  await settle(t);
-  await a.check('All sources search › order');
-  await a.close();
-  await open(Icons.expand_more, 'All sources search › other sources');
-  await open(Icons.expand_more, 'All sources search › all sources');
+  if (found) {
+    await t.tap(find.descendant(of: find.byType(FoundTitles), matching: find.byType(GalleryCard)).first);
+    await settle(t, 6);
+    await a.check('All sources search › title picked');
+    await t.tap(find.text(tr('Use this')).hitTestable().first);
+    await settle(t, 6);
+    await a.check('All sources search › copy chosen');
+    await t.tap(find.text('${languageName('es')}  2').hitTestable());
+    await settle(t, 6);
+    await a.check('All sources search › another language');
+  } else {
+    await t.tap(find.descendant(of: find.byType(BestVersions), matching: find.byType(TextButton)).hitTestable().first);
+    await settle(t);
+    await a.check('All sources search › order');
+    await a.close();
+    await open(Icons.expand_more, 'All sources search › other sources');
+    await open(Icons.expand_more, 'All sources search › all sources');
+  }
   await t.tap(find.text(tr('Catalogue')).hitTestable().last);
   await settle(t, 6);
   await a.check('Search, catalogue');
@@ -780,6 +799,11 @@ Future<void> versions(Audit a) async {
   nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const CatalogueQueryScreen(CatalogueQuery(genres: {'action'}))));
   await settle(t, 6);
   await a.check('Catalogue by genre');
+  if (find.byType(PickedBody).hitTestable().evaluate().isNotEmpty) {
+    await t.tap(find.byType(CatalogueTile).hitTestable().first);
+    await settle(t, 6);
+    await a.check('Catalogue by genre › title picked');
+  }
   nav.keys['home']!.currentState!.pop();
   await settle(t);
   unawaited(editCatalogueTab(nav.keys['home']!.currentContext!, 0));
@@ -800,6 +824,16 @@ Future<void> tour(Audit a) async {
     await settle(t);
     await a.check(sections[s]!.$1);
     await a.menusHere();
+    if (s == 'search' && !a.touch) {
+      final filters = find.byTooltip(tr('Filters')).hitTestable();
+      if (filters.evaluate().isNotEmpty) {
+        await t.tap(filters.first);
+        await settle(t);
+        await a.check('Search › filters');
+        app.settings.set('search.panel', false);
+        await a.close();
+      }
+    }
     // Bars change as a page scrolls (compact buttons, folded titles).
     final lists = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).hitTestable();
     if (lists.evaluate().isNotEmpty) {

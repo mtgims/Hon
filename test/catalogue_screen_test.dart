@@ -88,7 +88,7 @@ void main() {
       await t.pumpAndSettle();
       expect(t.getRect(find.text('Catalogue')), before);
       if (layout == 'desktop') expect(find.text('Search the catalogue'), findsOneWidget);
-      expect(find.text('Iron Harbor'), findsOneWidget);
+      expect(find.text('Iron Harbor'), findsWidgets);
       expect(find.text('Iron Kettle'), findsNothing);
       expect(find.text('All sources'), findsNothing);
 
@@ -100,7 +100,7 @@ void main() {
       await t.tap(find.text('Catalogue'));
       await t.pumpAndSettle();
       await search(t, 'moonlit');
-      expect(find.text('Moonlit Garden'), findsOneWidget);
+      expect(find.text('Moonlit Garden'), findsWidgets);
       expect(a.searches, hasLength(asked));
       expect(app.settings.recent.map(describe).first, 'Catalogue: moonlit');
       await t.tap(find.text('My sources'));
@@ -163,6 +163,8 @@ void main() {
       void check(Type type, String name) {
         final card = find.byType(type), title = find.descendant(of: card, matching: find.text(name));
         expect(card, findsOneWidget, reason: name);
+        final edge = t.widget<Material>(find.descendant(of: card, matching: find.byType(Material)).first).shape! as RoundedRectangleBorder;
+        expect(edge.side, BorderSide.none, reason: '$name: no line round a cover');
         final r = t.getRect(card), coverEnds = r.top + r.width * 10 / 7;
         expect(r.bottom, where == 'under' ? greaterThan(coverEnds + 20) : moreOrLessEquals(coverEnds, epsilon: 1), reason: name);
         if (where == 'none') return expect(title, findsNothing);

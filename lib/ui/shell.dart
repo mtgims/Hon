@@ -63,17 +63,26 @@ const _filled = <String, IconData>{
   'history': Icons.history, 'blacklist': Icons.filter_alt, 'extensions': Icons.extension, 'settings': Icons.settings,
 };
 
+/// On desktop its way in is the sidebar's box, so it needs no entry in the navigation.
+bool get _searchIsSection => onDesktop || app.settings.nav.contains('search');
+
 /// In Search, or over Browse when Search isn't in the navigation.
 void searchFor(FeedTab t) {
-  if (!app.settings.nav.contains('search')) return openBrowseSearch(t);
+  if (!_searchIsSection) return openBrowseSearch(t);
   if (nav.current == 'search') nav.keys['search']!.currentState?.popUntil((r) => r.isFirst);
   nav.searchRequest.value = t;
   nav.go('search');
 }
 
-/// Search if it's shown, else all sources.
-void searchText(String text) =>
-    searchFor(app.settings.nav.contains('search') ? newSearch(text) : FeedTab('', app.sources.length > 1 ? allSources : searchSource, SearchQuery(text: text)));
+/// In the search already open, with its site and filters; else in Search if it's shown, else all sources.
+void searchText(String text) {
+  if (onDesktop && nav.current == 'search') {
+    nav.keys['search']!.currentState?.popUntil((r) => r.isFirst);
+    nav.searchWords.value = text;
+    return;
+  }
+  searchFor(app.settings.nav.contains('search') ? newSearch(text) : FeedTab('', app.sources.length > 1 ? allSources : searchSource, SearchQuery(text: text)));
+}
 
 /// Search over Browse (or wherever the user is, without Browse): runs [t], or opens empty to
 /// search all sources.
@@ -90,7 +99,7 @@ void openBrowseSearch([FeedTab? t]) {
 
 /// Search key on touch or with the sidebar folded, and iOS's search button.
 void openSearchAnywhere() {
-  if (!app.settings.nav.contains('search')) return openBrowseSearch();
+  if (!_searchIsSection) return openBrowseSearch();
   nav.go('search');
   nav.searchFocusRequest.value++;
 }
@@ -120,6 +129,7 @@ class _ShellState extends State<Shell> {
     super.initState();
     nav.restart();
     HardwareKeyboard.instance.addHandler(_key);
+    nav.searched.addListener(_showSearched);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (app.persist && !app.settings.languageAsked && mounted) await askLanguage(context);
       // Only a new install: `about.seen` is set at the end of every first start.
@@ -153,6 +163,7 @@ class _ShellState extends State<Shell> {
     app.extensions.removeListener(_tellExtensions);
     _life.dispose();
     _searchFocus.dispose();
+    nav.searched.removeListener(_showSearched);
     _searchText.dispose();
     super.dispose();
   }
@@ -220,6 +231,8 @@ class _ShellState extends State<Shell> {
     return true;
   }
 
+  void _showSearched() => _searchText.text = nav.searched.value;
+
   void _focusSearch() {
     if (_collapsed(context) || !isDesktop(context)) {
       openSearchAnywhere();
@@ -279,7 +292,7 @@ class _ShellState extends State<Shell> {
       listenable: Listenable.merge([app.settings, nav]),
       builder: (context, _) {
         final order = app.settings.nav;
-        if (!order.contains(nav.current)) {
+        if (!order.contains(nav.current) && !(onDesktop && nav.current == 'search')) {
           nav.current = order.first;
           nav.visited.add(nav.current);
         }
@@ -319,7 +332,7 @@ class _ShellState extends State<Shell> {
         child: Scaffold(
           body: Row(children: [
             Sidebar(order: order, collapsed: _collapsed(context), focus: _searchFocus, text: _searchText),
-            Expanded(child: _body()),
+            Expanded(child: SidebarSearch(shown: !_collapsed(context), child: _body())),
           ]),
         ),
       );
@@ -536,8 +549,9 @@ class Sidebar extends StatelessWidget {
     final p = Palette(context), s = app.settings;
     // Groups follow the user's section order.
     final groups = <String, List<String>>{};
-    for (final n in order) {
-      groups.putIfAbsent(_groupOf[n]!, () => []).add(n);
+    for (final n in [...order, if (nav.current == 'search' && !order.contains('search')) 'search']) {
+      // Its box is above.
+      if (n != 'search' || collapsed) groups.putIfAbsent(_groupOf[n]!, () => []).add(n);
     }
     final top = [for (final g in groups.keys) if (g != 'Customize') g];
     final saved = s.b('side.saved') && !collapsed ? s.saved : const <FeedTab>[];
@@ -560,9 +574,11 @@ class Sidebar extends StatelessWidget {
                 controller: text,
                 focus: focus,
                 width: 400,
-                onSubmitted: (v) {
-                  if (v.trim().isNotEmpty) searchText(v.trim());
-                },
+                onSubmitted: (v) => v.trim().isEmpty ? _openSearch() : searchText(v.trim()),
+                suffix: IconButton(tooltip: tr('Search with filters'), icon: const Icon(Icons.tune, size: 18), onPressed: () {
+                  s.set('search.panel', true);
+                  _openSearch();
+                }),
               ),
             ),
           Expanded(
@@ -619,6 +635,8 @@ class Sidebar extends StatelessWidget {
     ));
   }
 
+  void _openSearch() => nav.go('search');
+
   Widget _heading(BuildContext context, String t) => Padding(
         padding: const EdgeInsets.fromLTRB(10, 14, 10, 4),
         child: Text(t.toUpperCase(),
@@ -642,7 +660,7 @@ class Sidebar extends StatelessWidget {
     Widget item({String badge = '', double? progress}) => SideItem(
           icon: sections[n]!.$2,
           label: sections[n]!.$1,
-          hint: order.indexOf(n) < 9 ? 'Ctrl+${order.indexOf(n) + 1}' : '',
+          hint: order.take(9).contains(n) ? 'Ctrl+${order.indexOf(n) + 1}' : '',
           collapsed: collapsed,
           selected: nav.current == n && !feedsShown,
           parent: nav.current == n && feedsShown,

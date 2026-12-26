@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/catalogue.dart' show catalogueSource;
 import '../core/downloads.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
@@ -16,6 +18,7 @@ import 'kit/kit.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
 import 'library_screen.dart';
+import 'picked_title.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
@@ -168,46 +171,46 @@ class _TabbedState extends State<_Tabbed> {
                     ? const SizedBox()
                     : i == Navigation.sourcesTab
                         ? const SourcesView()
-                        : TickerMode(enabled: i == shown && TickerMode.valuesOf(context).enabled, child: browseTabBody(i, tabs)),
+                        : TickerMode(enabled: i == shown && TickerMode.valuesOf(context).enabled, child: PickList(view: i, child: browseTabBody(context, i, tabs))),
             ],
           );
-          if (Navigation.catalogueIndex(shown) case final c?) {
-            return Pane(
-              title: catalogueTabName(app.settings.catalogueTabs[c]),
+          final c = Navigation.catalogueIndex(shown), field = browse && app.settings.b('nav.search');
+          // As wide as its hint, and no wider than the other two buttons leave.
+          double fieldWidth(double room) => math.min(room - 104, measureText(context, searchHint(c == null ? allSources : catalogueSource), Theme.of(context).textTheme.bodyMedium).width + 68);
+          final feed = c == null && shown != Navigation.sourcesTab ? tabs[shown] : null;
+          return BrowseBeside(
+            view: shown,
+            on: shown != Navigation.sourcesTab,
+            builder: (context, beside, width) {
+              final room = width * Pane.actionsShare, fieldWide = fieldWidth(room);
+              return Pane(
+              clear: beside,
+              title: feed?.name ?? (c == null ? tr('Sources') : catalogueTabName(app.settings.catalogueTabs[c])),
+              subtitle: feed == null ? null : describe(feed),
               actions: [
-                BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
-                MenuButton(moreIcon(context), tr('More'), () => catalogueTabActions(context, c)),
+                if (field && feed == null) SizedBox(width: fieldWide, child: SearchLauncher(key: ValueKey(c == null), source: c == null ? null : catalogueSource, width: fieldWide)),
+                if (c != null) ...[
+                  const SizedBox(width: Gaps.min),
+                  ...catalogueFilters(context, c, room - (field ? fieldWide + Gaps.min : 0) - 40),
+                  MenuButton(moreIcon(context), tr('More'), () => [
+                        ...catalogueTabActions(context, c),
+                        const MenuAct.divider(),
+                        MenuAct(tr('Refresh'), () => nav.refreshSignal.value++, icon: Icons.refresh),
+                      ]),
+                ],
+                if (feed != null) ...[
+                  BarAction(Icons.edit_outlined, tr('Edit feed'), () async {
+                    final r = await editQuery(context, feed, withName: true);
+                    if (r != null) app.settings.tabs = [...tabs]..[shown] = r;
+                  }),
+                  BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
+                  const GridTools(),
+                ],
               ],
-              toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (app.settings.b('nav.search')) const Padding(padding: EdgeInsets.only(bottom: 10), child: SearchLauncher()),
-                ?chips,
-              ]),
+              toolbar: chips,
               body: body,
             );
-          }
-          if (shown == Navigation.sourcesTab) {
-            return Pane(
-                title: tr('Sources'),
-                toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (app.settings.b('nav.search')) const Padding(padding: EdgeInsets.only(bottom: 10), child: SearchLauncher()),
-                  ?chips,
-                ]),
-                body: body);
-          }
-          final t = tabs[shown];
-          return Pane(
-            title: t.name,
-            subtitle: describe(t),
-            actions: [
-              BarAction(Icons.edit_outlined, tr('Edit feed'), () async {
-                final r = await editQuery(context, t, withName: true);
-                if (r != null) app.settings.tabs = [...tabs]..[shown] = r;
-              }),
-              BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
-              const GridTools(),
-            ],
-            toolbar: chips,
-            body: body,
+            },
           );
         },
       );
@@ -225,10 +228,10 @@ String browseTabName(int i) {
 }
 
 /// What a catalogue or feed tab shows.
-Widget browseTabBody(int i, List<FeedTab> tabs) {
+Widget browseTabBody(BuildContext context, int i, List<FeedTab> tabs) {
   if (Navigation.catalogueIndex(i) case final c?) {
     final q = app.settings.catalogueTabs[c].query;
-    return CatalogueGrid(q, header: CatalogueFilterBar(c), key: ValueKey('catalogue $c ${q.toJson()}'));
+    return CatalogueGrid(q, header: isDesktop(context) ? null : CatalogueFilterBar(c), key: ValueKey('catalogue $c ${q.toJson()}'));
   }
   return feedFor(tabs[i], key: ValueKey('${tabs[i].source}${tabs[i].query.toJson()}'));
 }
@@ -358,7 +361,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
                 for (final i in order)
                   i == Navigation.sourcesTab
                       ? const SourcesView()
-                      : TickerMode(enabled: i == shownBrowseOrFeed(widget.browse) && TickerMode.valuesOf(context).enabled, child: browseTabBody(i, tabs)),
+                      : TickerMode(enabled: i == shownBrowseOrFeed(widget.browse) && TickerMode.valuesOf(context).enabled, child: browseTabBody(context, i, tabs)),
               ]),
             ),
           ),

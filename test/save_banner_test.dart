@@ -6,7 +6,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/library_top.dart';
+import 'package:hon/ui/beside.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -119,13 +119,13 @@ void main() {
     final notice = find.ancestor(of: find.textContaining("Sign-ins won't be kept"), matching: find.byType(Material)).first;
     final bottom = t.getRect(notice).bottom;
     expect(bottom, greaterThan(40));
-    expect(t.getRect(find.byType(LibraryBeside)).top, 0, reason: 'the blurred cover starts at the top');
+    expect(t.getRect(find.byType(Beside)).top, 0, reason: 'the blurred cover starts at the top');
     final titles = find.text('Work 1');
     expect(titles, findsWidgets);
     for (var i = 0; i < titles.evaluate().length; i++) {
       expect(t.getRect(titles.at(i)).top, greaterThan(bottom));
     }
-    final header = find.descendant(of: find.byType(LibraryBeside), matching: find.byType(IconButton)).first;
+    final header = find.descendant(of: find.byType(Beside), matching: find.byType(IconButton)).first;
     final before = t.getRect(header).top;
     expect(before, greaterThanOrEqualTo(bottom));
     app.secrets.dismissProblem();

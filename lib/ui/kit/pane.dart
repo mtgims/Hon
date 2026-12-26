@@ -24,6 +24,9 @@ class Pane extends StatelessWidget {
 
   /// Desktop: over what the page draws behind it, without a colour or a line of its own.
   final bool clear;
+
+  /// How much of a desktop bar its buttons may take, without a [fab] beside them.
+  static const actionsShare = .65;
   const Pane(
       {super.key,
       required this.title,
@@ -185,7 +188,7 @@ class Pane extends StatelessWidget {
             ),
             const SizedBox(width: 12),
             ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: width * .6),
+              constraints: BoxConstraints(maxWidth: width * (fab == null ? Pane.actionsShare : .6)),
               child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal, reverse: true, child: Row(mainAxisSize: MainAxisSize.min, children: actions)),
             ),
