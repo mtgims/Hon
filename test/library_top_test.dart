@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart' show OffsetLayer, RenderFlow;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show OffsetLayer, RenderFlow, RenderSliverPersistentHeader;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/blacklist.dart';
@@ -19,7 +20,7 @@ void main() {
   final covers = find.descendant(of: find.byType(LibraryTop), matching: find.byType(PageView));
 
   /// [n] series being read (Book n the last one), and enough others to scroll.
-  Future<void> open(WidgetTester t, int n, {String layout = 'touch', Size size = const Size(412, 915), String style = 'material'}) async {
+  Future<void> open(WidgetTester t, int n, {String layout = 'touch', Size size = const Size(412, 915), String style = 'material', int others = 30}) async {
     await l.start(t, layout: layout, size: size, style: style);
     for (var i = 1; i <= n; i++) {
       final s = l.series('b$i', 'Book $i', chapters: 5);
@@ -27,7 +28,7 @@ void main() {
       app.history.record(s.chapterOf(s.chapters[1]), 2);
       app.history.lastIn(s.key)!.at = DateTime(2026, 1, i);
     }
-    for (var i = 0; i < 30; i++) {
+    for (var i = 0; i < others; i++) {
       app.shelf.add(l.single('x$i', 'Other $i'));
     }
     await t.pumpWidget(const ReaderApp());
@@ -128,6 +129,143 @@ void main() {
     list.jumpTo(0);
     await t.pump();
     expect(t.getCenter(play).dy, start);
+  });
+
+  ScrollPosition list(WidgetTester t) => Scrollable.of(t.element(find.byType(PaneHeader, skipOffstage: false))).position;
+  final bigCover = find.descendant(of: covers, matching: find.byType(GalleryCover)).first;
+
+  /// Whether the slim line is all that's left.
+  bool slim(WidgetTester t) {
+    final top = t.renderObject<RenderSliverPersistentHeader>(find.byType(SliverPersistentHeader, skipOffstage: false));
+    return top.geometry!.paintExtent < top.minExtent + .5;
+  }
+
+  for (final (style, size) in const [('material', Size(412, 915)), ('ios', Size(390, 844)), ('material', Size(834, 1194))]) {
+    testWidgets('however few titles there are, a page that scrolls gets to the slim line ($style, ${size.width.toInt()})', (t) async {
+      var scrolled = 0;
+      for (final others in [0, 2, 3, 6, 9, 12, 20]) {
+        await open(t, 1, others: others, size: size, style: style);
+        final at = list(t);
+        if (at.maxScrollExtent > 0) {
+          scrolled++;
+          at.jumpTo(at.maxScrollExtent);
+          await t.pump();
+          expect(slim(t), isTrue, reason: 'with $others others');
+        }
+        await t.pumpWidget(const SizedBox());
+      }
+      expect(scrolled, greaterThan(2));
+    });
+  }
+
+  testWidgets('a page with all its titles on screen still does not scroll', (t) async {
+    await open(t, 1, others: 1);
+    expect(list(t).maxScrollExtent, 0);
+  });
+
+  testWidgets('a category with plenty of titles ends right after them', (t) async {
+    await open(t, 1);
+    list(t).jumpTo(list(t).maxScrollExtent);
+    await t.pump();
+    final bar = t.getRect(find.byType(HidingBar)).top;
+    expect(bar - t.getRect(find.byType(GalleryCard).last).bottom, inInclusiveRange(0, 24));
+  });
+
+  /// Drags the page up by [by], slowly, and lets go.
+  Future<void> dragUp(WidgetTester t, double by) async {
+    final g = await t.startGesture(const Offset(300, 700));
+    for (var i = 0; i < 20; i++) {
+      await g.moveBy(Offset(0, -by / 20));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    await t.pump(const Duration(milliseconds: 500));
+    await g.up();
+  }
+
+  for (final style in ['material', 'ios']) {
+    testWidgets('let go halfway, the covers go to the nearer end; held, they stay with the finger ($style)', (t) async {
+      await open(t, 1, style: style);
+      app.settings.set('theme.animations', true);
+      await t.pumpAndSettle();
+      final whole = t.getRect(bigCover).height;
+      await dragUp(t, 140);
+      final let = t.getRect(bigCover).height;
+      expect(let, lessThan(whole - 20), reason: 'it followed the finger');
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 60));
+      expect(t.getRect(bigCover).height, inExclusiveRange(let, whole), reason: 'it moves there');
+      await t.pumpAndSettle();
+      expect(t.getRect(bigCover).height, closeTo(whole, 1));
+
+      await dragUp(t, 360);
+      expect(slim(t), isFalse);
+      await t.pumpAndSettle();
+      expect(slim(t), isTrue);
+      final line = list(t).pixels;
+      await dragUp(t, 200);
+      await t.pumpAndSettle();
+      expect(list(t).pixels, greaterThan(line + 150), reason: 'past them the page stops anywhere');
+    });
+  }
+
+  testWidgets('a tap that stops the covers on their way does not leave them halfway', (t) async {
+    await open(t, 1);
+    app.settings.set('theme.animations', true);
+    await t.pumpAndSettle();
+    await dragUp(t, 360);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    final g = await t.startGesture(const Offset(300, 700));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(slim(t), isFalse);
+    await g.cancel();
+    await t.pumpAndSettle();
+    expect(slim(t), isTrue);
+  });
+
+  testWidgets('without animations they are at the nearer end at once', (t) async {
+    await open(t, 1);
+    app.settings.set('theme.animations', false);
+    await t.pumpAndSettle();
+    await dragUp(t, 360);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 16));
+    expect(slim(t), isTrue);
+  });
+
+  testWidgets('a mouse wheel is never pulled back', (t) async {
+    await open(t, 1);
+    await dragUp(t, 60);
+    await t.pumpAndSettle();
+    final from = list(t).pixels, mouse = TestPointer(1, PointerDeviceKind.mouse)..hover(const Offset(300, 700));
+    for (var i = 1; i <= 3; i++) {
+      await t.sendEventToBinding(mouse.scroll(const Offset(0, 50)));
+      await t.pumpAndSettle();
+      expect(list(t).pixels, closeTo(from + 50 * i, .01));
+    }
+  });
+
+  testWidgets('Settings › Library › Large covers open or close fully', (t) async {
+    await open(t, 1);
+    app.settings.set('lib.settle', false);
+    await t.pumpAndSettle();
+    await dragUp(t, 200);
+    final let = list(t).pixels;
+    await t.pumpAndSettle();
+    expect(list(t).pixels, let);
+  });
+
+  testWidgets('scrolling leaves no edge in the colour behind the covers', (t) async {
+    await open(t, 1);
+    final at = list(t);
+    for (final px in [100.0, 200.0, 300.0]) {
+      at.jumpTo(px);
+      await t.pump();
+      final glow = t.getRect(find.byWidgetPredicate((w) => w.runtimeType.toString() == '_Glow'));
+      final top = t.getRect(find.byType(GalleryGrid)).top;
+      expect(glow.top, closeTo(top, 1), reason: 'at $px it starts, see-through, under the bar');
+      expect(glow.bottom, greaterThan(top + 40));
+    }
   });
 
   testWidgets('the book read last comes to the middle', (t) async {

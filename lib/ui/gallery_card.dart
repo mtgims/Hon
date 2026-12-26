@@ -740,9 +740,14 @@ class GalleryGrid extends StatefulWidget {
   /// Between the header and the covers.
   final List<Widget> top;
 
+  /// After everything else, a sliver.
+  final Widget? end;
+
+  final ScrollPhysics? physics;
+
   /// A list with rows this tall instead of covers side by side.
   final double? rowHeight;
-  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller, this.header, this.top = const [], this.rowHeight});
+  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller, this.header, this.top = const [], this.end, this.physics, this.rowHeight});
   @override
   State<GalleryGrid> createState() => _GalleryGridState();
 }
@@ -784,7 +789,7 @@ class _GalleryGridState extends State<GalleryGrid> {
       child: CustomScrollView(
         controller: _scroll,
         // Ctrl + wheel resizes covers instead of scrolling.
-        physics: const _NoCtrlScroll(),
+        physics: _NoCtrlScroll(parent: widget.physics),
         slivers: [
           if (widget.header != null) SliverToBoxAdapter(child: widget.header),
           ...widget.top,
@@ -808,6 +813,7 @@ class _GalleryGridState extends State<GalleryGrid> {
           ),
           if (widget.footer != null) SliverToBoxAdapter(child: widget.footer),
           SliverToBoxAdapter(child: SizedBox(height: BarRoom.of(context))),
+          ?widget.end,
         ],
       ),
     );

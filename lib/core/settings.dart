@@ -214,6 +214,7 @@ const options = <Opt>[
   Opt('lib.swipe', 'Library', 'Swipe between categories', SType.toggle, true, ui: 'touch'),
   Opt('lib.reading', 'Library', 'Books you’re reading', SType.choice, 'covers', main: true,
       choices: {'covers': 'Large covers', 'line': 'One line', 'off': 'Off'}),
+  Opt('lib.settle', 'Library', 'Large covers open or close fully', SType.toggle, true, ui: 'touch'),
   Opt('lib.panel', 'Library', 'Show the picked title beside the library', SType.toggle, true, main: true, ui: 'desktop'),
   Opt('days.panel', 'Library', 'Show the picked title beside Updates and History', SType.toggle, true, ui: 'desktop'),
   Opt('lib.openOn', 'Library', 'Library opens on', SType.choice, 'last', main: true,

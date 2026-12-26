@@ -221,11 +221,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         layout: c.display,
         child: rows.isEmpty
             ? EmptyState(Icons.collections_bookmark_outlined, tr('Nothing in {category} yet', {'category': c.name}))
-            : LibraryTop(category: c.id, books: _reading(c), hidden: searching, room: room, grid: (top) => GalleryGrid(
+            : LibraryTop(category: c.id, books: _reading(c), hidden: searching, room: room, grid: (top, end, physics) => GalleryGrid(
                 rows.length,
                 (i) => GalleryCard(rows[i].title.gallery, key: ValueKey(rows[i].title.key), where: 'library', item: rows[i].title.item, summary: rows[i].summary),
                 header: SizedBox(height: (_header.currentContext?.findRenderObject() as RenderBox?)?.size.height ?? 0),
-                top: top)),
+                top: top,
+                end: end,
+                physics: physics)),
       ),
     );
   }
@@ -325,12 +327,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
           Widget grid(Size room) {
             final columns = asList ? LibraryColumns(room.width - 48) : null;
             final head = columns?.head(context, sort: c.sort, onSort: (s) => _sort(c, s));
-            Widget list(List<Widget> top) => GalleryGrid(
+            Widget list(List<Widget> top, Widget? end, ScrollPhysics? physics) => GalleryGrid(
                 rows.length,
                 (i) => _card(rows[i], saved, beside: beside, columns: columns),
                 controller: _scroll,
                 header: header,
                 top: top,
+                end: end,
+                physics: physics,
                 rowHeight: columns == null ? null : ListColumns.height(context));
             final covers = LibraryTop(category: c.id, books: beside ? const [] : books, room: room, scroll: _scroll, hidden: searching, grid: list);
             return head == null ? covers : Column(children: [head, Expanded(child: covers)]);

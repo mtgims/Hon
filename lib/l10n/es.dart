@@ -270,6 +270,7 @@ const es419 = <String, Object>{
   '{chapter}, page {page}': '{chapter}, página {page}',
   'Ribbon showing how far you’ve read': 'Cinta que muestra cuánto has leído',
   'Books you’re reading': 'Lo que estás leyendo',
+  'Large covers open or close fully': 'Las portadas grandes se abren o cierran del todo',
   'Large covers': 'Portadas grandes',
   'One line': 'Una línea',
   'Covers per row': 'Portadas por fila',

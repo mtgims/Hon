@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -143,6 +144,9 @@ class _CategoryLineState extends State<CategoryLine> {
 /// How big the covers of the books being read are drawn.
 typedef _Look = ({double width, double height, double gap, bool wide});
 
+/// Where the list stands with the large covers whole, and with only their slim line left.
+typedef _Ends = ({double whole, double line});
+
 /// The books being read over a category's [grid]: large covers to swipe through, and the one in
 /// the middle's name with a button to read on. Scrolled up, that cover shrinks with the page into
 /// a slim line that stays; a desktop has only that line. They slide away under the bar while [hidden], and back. [room] is the
@@ -152,7 +156,7 @@ class LibraryTop extends StatefulWidget {
   final String category;
   final List<LibraryRow> books;
   final Size room;
-  final Widget Function(List<Widget> slivers) grid;
+  final Widget Function(List<Widget> top, Widget? end, ScrollPhysics? physics) grid;
   final ScrollController? scroll;
   final bool hidden;
   @override
@@ -232,6 +236,23 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
   /// What's above them in the list, and all their room.
   double _above = 0, _full = 0;
 
+  /// How much shorter the slim line is than all their room.
+  double _shrinks = 0;
+
+  /// The last touch of the page was a finger's, not a mouse wheel's: that one stops where it's left.
+  bool _byFinger = false;
+
+  late final _physics = _WholeOrLine(() => _byFinger && app.settings.b('lib.settle') ? _ends() : null);
+
+  /// Null without the large covers, and while they slide away or back.
+  _Ends? _ends() {
+    if (_shrinks <= 0 || _shown.value != 1) return null;
+    final sliver = _header.currentContext?.findRenderObject();
+    if (sliver is! RenderSliver) return null;
+    final above = sliver.constraints.precedingScrollExtent;
+    return (whole: above, line: above + _shrinks);
+  }
+
   /// Starts the pages again with book [at] in the middle.
   void _drop(int at) {
     final old = _pages;
@@ -276,7 +297,11 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
 
   // Always one sliver, so the grid under it isn't made again when the covers come or go.
   @override
-  Widget build(BuildContext context) => widget.grid([_count == 0 ? const SliverToBoxAdapter() : _top(context)]);
+  Widget build(BuildContext context) => Listener(
+        onPointerDown: (_) => _byFinger = true,
+        onPointerSignal: (_) => _byFinger = false,
+        child: widget.grid([_count == 0 ? const SliverToBoxAdapter() : _top(context)], _ShrinkRoom(_ends), _physics),
+      );
 
   Widget _top(BuildContext context) {
     final look = _look(context);
@@ -311,6 +336,7 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
       pixels: MediaQuery.devicePixelRatioOf(context),
     );
     _full = shape.full;
+    _shrinks = shape.full - shape.slim;
 
     Widget now(Widget Function(BuildContext context, LibraryRow row) build) => ValueListenableBuilder<int>(
         valueListenable: _at, builder: (_, i, _) => CoverAccent(_book(i).title.gallery, item: _book(i).title.item, child: Builder(builder: (c) => build(c, _book(i)))));
@@ -587,6 +613,63 @@ class _RenderLine extends RenderProxyBox {
   }
 }
 
+/// What a list too short for the large covers to shrink all the way still needs to scroll, or it
+/// would end with them halfway. Nothing on one that doesn't scroll.
+class _ShrinkRoom extends LeafRenderObjectWidget {
+  const _ShrinkRoom(this.ends);
+  final _Ends? Function() ends;
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderShrinkRoom(ends);
+  // The covers' size may be another one with the list as long as before.
+  @override
+  void updateRenderObject(BuildContext context, _RenderShrinkRoom r) => r
+    ..ends = ends
+    ..markNeedsLayout();
+}
+
+class _RenderShrinkRoom extends RenderSliver {
+  _RenderShrinkRoom(this.ends);
+  _Ends? Function() ends;
+
+  @override
+  void performLayout() {
+    final line = ends()?.line, over = constraints.precedingScrollExtent - constraints.viewportMainAxisExtent;
+    final room = line == null || over <= precisionErrorTolerance ? 0.0 : math.max(0.0, line - over), painted = calculatePaintOffset(constraints, from: 0, to: room);
+    geometry = SliverGeometry(scrollExtent: room, paintExtent: painted, maxPaintExtent: room);
+  }
+}
+
+/// A scroll that would stop between the two [ends] goes to the nearer one instead.
+class _WholeOrLine extends ScrollPhysics {
+  const _WholeOrLine(this.ends, {super.parent});
+  final _Ends? Function() ends;
+
+  @override
+  _WholeOrLine applyTo(ScrollPhysics? ancestor) => _WholeOrLine(ends, parent: buildParent(ancestor));
+
+  @override
+  Simulation? createBallisticSimulation(ScrollMetrics position, double velocity) {
+    final own = super.createBallisticSimulation(position, velocity), at = ends();
+    if (at == null || position.outOfRange) return own;
+    // Longer than any fling lasts.
+    final stop = own?.x(60) ?? position.pixels, near = toleranceFor(position);
+    if (stop <= at.whole + near.distance || stop >= at.line - near.distance) return own;
+    final to = math.min(stop < (at.whole + at.line) / 2 ? at.whole : at.line, position.maxScrollExtent);
+    return Motion.on ? ScrollSpringSimulation(spring, position.pixels, to, velocity, tolerance: near) : _AtOnce(to);
+  }
+}
+
+class _AtOnce extends Simulation {
+  _AtOnce(this.to);
+  final double to;
+  @override
+  double x(double time) => to;
+  @override
+  double dx(double time) => 0;
+  @override
+  bool isDone(double time) => true;
+}
+
 /// The sizes everything at the top is laid out from, once.
 class _Shape {
   const _Shape(
@@ -697,8 +780,8 @@ class _Morph extends FlowDelegate {
     // Drawn at its own size near the end, or a large picture this small shimmers.
     final crisp = 1 - _part(_tall / thumb.height, 1.08, 1.4);
     if (s.cover > 0) {
-      // Slid away, not faded: a see-through layer this large is slow to draw.
-      if (t < 1) put(1, 0, -(_Shape.above + s.cover) * t);
+      // Made lower, not faded: a see-through layer this large is slow to draw.
+      if (t < 1) put(1, 0, 0, tall: 1 - t);
       if (crisp < 1) put(2, x - s.width / 2 * _scale, y - _Shape.above * _scale, scale: _scale);
     }
     put(3, x - wide / 2, y, scale: _tall / thumb.height, opacity: crisp);
