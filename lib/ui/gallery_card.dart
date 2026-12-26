@@ -150,7 +150,7 @@ Future<String?> pickFavoriteFolder(BuildContext context, Source s) async {
 
 /// [ownPage]: opened from the title's own page, which has no page of details to go to.
 Future<void> showGalleryMenu(BuildContext context, Gallery g,
-    {bool ownPage = false, Offset? at, LibraryItem? item, Selection? selection, List<MenuAct> extra = const []}) {
+    {bool ownPage = false, Offset? at, LibraryItem? item, VoidCallback? select, List<MenuAct> extra = const []}) {
   final src = app.sources[g.source];
   final it = item ?? app.library.byKey[g.key];
   final rule = app.settings.verdict(g, 'browse').rule;
@@ -162,7 +162,7 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
     if (src != null && (it == null || g.isSeries))
       MenuAct(g.isSeries ? (it == null ? tr('Download all chapters') : tr('Download new chapters')) : tr('Download'), () => queueDownloads(context, [g]),
           icon: Icons.download, quick: true, short: g.isSeries ? (it == null ? tr('Download all') : tr('Download new')) : null),
-    if (selection != null) MenuAct(tr('Select'), () => selection.toggle(g.key), icon: Icons.check_circle_outline, quick: true),
+    if (select != null) MenuAct(tr('Select'), select, icon: Icons.check_circle_outline, quick: true),
     ...libraryActions(context, g),
     if (src != null && app.shelf.contains(g) && app.sources.length > 1)
       MenuAct(tr('Compare sources'), () => openVersions(context, g), icon: Icons.compare_arrows),
@@ -347,11 +347,9 @@ class GalleryCard extends StatefulWidget {
   /// On a wide desktop: a click shows the title beside the list, a double one reads on.
   final Pick? pick;
 
-  /// What the card is to [pick], when that's not its own key and gallery.
+  /// What the card is to [pick] and, by its key, to [selection], when that's not its own key and
+  /// gallery.
   final (String, Object)? pickAs;
-
-  /// What it is to [selection], where a title is listed more than once.
-  final String? selectAs;
 
   /// In place of reading on (a double click, Enter) and of the title's menu.
   final VoidCallback? onOpen;
@@ -360,7 +358,7 @@ class GalleryCard extends StatefulWidget {
   /// Drawn as a row of a list instead, given the cover and the name to show.
   final Widget Function(BuildContext context, Widget cover, String name)? row;
   const GalleryCard(this.gallery,
-      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.summary, this.markKept, this.pick, this.pickAs, this.selectAs, this.onOpen, this.onMenu, this.row});
+      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.summary, this.markKept, this.pick, this.pickAs, this.onOpen, this.onMenu, this.row});
   @override
   State<GalleryCard> createState() => _GalleryCardState();
 }
@@ -372,14 +370,14 @@ class _GalleryCardState extends State<GalleryCard> {
 
   // Each card follows the selection itself and redraws only when it flips, so a tap doesn't
   // rebuild the whole grid.
-  String get _selectKey => widget.selectAs ?? g.key;
-  bool get _selected => widget.selection?.keys.contains(_selectKey) ?? false;
+  bool get _selected => widget.selection?.keys.contains(_key) ?? false;
   late bool _wasSelected = _selected;
 
-  /// While others are selected, a row that isn't doesn't look it, whether shown or focused.
-  bool get _selecting => widget.row != null && (widget.selection?.active ?? false);
+  /// While others are selected, one that isn't doesn't look it, whether shown or focused.
+  bool get _selecting => widget.selection?.active ?? false;
   late bool _wasSelecting = _selecting;
   (String, Object) get _pickAs => widget.pickAs ?? (g.key, g);
+  String get _key => _pickAs.$1;
   bool get _picked => widget.pick != null && widget.pick!.key == _pickAs.$1;
   late bool _wasPicked = _picked;
   final _node = FocusNode();
@@ -444,10 +442,10 @@ class _GalleryCardState extends State<GalleryCard> {
     final sel = widget.selection, h = HardwareKeyboard.instance;
     final held = h.isShiftPressed || h.isControlPressed || h.isMetaPressed;
     if (sel != null && held) {
-      if (widget.pick case Pick(asked: true, :final key?) when key != _pickAs.$1) sel.startFrom(key);
+      if (widget.pick?.key case final shown? when shown != _key) sel.startFrom(shown);
     }
-    if (sel != null && h.isShiftPressed) return sel.extendTo(_selectKey);
-    if (sel != null && (held || sel.active)) return sel.toggle(_selectKey);
+    if (sel != null && h.isShiftPressed) return sel.extendTo(_key);
+    if (sel != null && (held || sel.active)) return sel.toggle(_key);
     if (widget.pick case final pick?) {
       _node.requestFocus();
       if (blurred) pick.reveal(g.key);
@@ -464,16 +462,16 @@ class _GalleryCardState extends State<GalleryCard> {
     if (canRead(g, it)) openReader(context, g, item: it);
   }
 
-  void _menu([Offset? at]) => widget.onMenu != null ? widget.onMenu!(at) : showGalleryMenu(context, g, at: at, item: widget.item, selection: widget.selection, extra: widget.extra);
+  void _menu([Offset? at]) => widget.onMenu != null ? widget.onMenu!(at) : showGalleryMenu(context, g, at: at, item: widget.item, select: widget.selection == null ? null : () => widget.selection!.toggle(_key), extra: widget.extra);
 
   void _longPress() {
     haptic();
     final sel = widget.selection;
-    if (sel != null && sel.active) return sel.extendTo(g.key);
+    if (sel != null && sel.active) return sel.extendTo(_key);
     final it = widget.item ?? app.library.byKey[g.key];
     switch (app.settings.s('grid.longPress')) {
       case 'select' when sel != null:
-        sel.toggle(g.key);
+        sel.toggle(_key);
       case 'read' when canRead(g, it):
         openReader(context, g, item: it);
       case 'download' when app.sources.containsKey(g.source) && (it == null || g.isSeries):
@@ -620,7 +618,7 @@ class _GalleryCardState extends State<GalleryCard> {
     }
     if (v == BlAction.dim) body = Opacity(opacity: s.d('bl.dim'), child: body);
 
-    final strong = selected || focused || picked, asRow = widget.row != null;
+    final strong = selected || (focused || picked) && !selecting, asRow = widget.row != null;
     final card = Material(
       color: asRow
           ? selected || picked && !selecting ? p.s.primaryContainer.withValues(alpha: .6) : p.s.onSurface.withValues(alpha: hover ? .06 : 0)
@@ -634,6 +632,7 @@ class _GalleryCardState extends State<GalleryCard> {
                 : focused ? BorderSide(color: p.s.outline, width: 1.5) : BorderSide.none
             : strong
             ? BorderSide(color: p.s.primary, width: 2.5)
+            : focused ? BorderSide(color: p.s.outline, width: 2.5)
             : hover && desk ? BorderSide(color: p.s.outline, width: 1.5) : layout == 'list' ? p.side : BorderSide.none,
       ),
       child: InkWell(

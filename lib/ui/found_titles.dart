@@ -53,6 +53,9 @@ class _FoundTitlesState extends State<FoundTitles> {
     super.dispose();
   }
 
+  /// A copy of each title listed, by its key.
+  var _copies = <String, Gallery>{};
+
   /// The first title until one is picked, then that one, by its key now.
   void _keepPick(List<FoundTitle> titles) {
     final pick = widget.pick;
@@ -75,7 +78,9 @@ class _FoundTitlesState extends State<FoundTitles> {
   Widget _build(BuildContext context, double width) {
     final titles = session.titles, columns = _Columns(width, by: titles.any((t) => _by(t.head).isNotEmpty));
     _keepPick(titles);
-    selection.order = [for (final t in titles) t.head.key];
+    // A title's key changes as more of its copies are found.
+    selection.list([for (final t in titles) t.key], moved: (gone) => switch (_copies[gone]) { final g? => session.titleWith(g)?.key, null => null });
+    _copies = {for (final t in titles) t.key: t.head};
     final failed = _Failed(session);
     final p = Palette(context);
     if (titles.isEmpty) {
@@ -98,7 +103,7 @@ class _FoundTitlesState extends State<FoundTitles> {
     }
     return SelectionScope(
       selection: selection,
-      actions: (context) => foundActions(context, [for (final t in titles) if (selection.keys.contains(t.head.key)) t.head], selection),
+      actions: (context) => foundActions(context, [for (final t in titles) if (selection.keys.contains(t.key)) t.head], selection),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _Status(session),
         columns.head(context),

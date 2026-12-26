@@ -106,11 +106,11 @@ void main() {
     app.shelf.add(series('1', 'Alpha', 2));
     app.shelf.refresh(series('1', 'Alpha', 4));
     await open(t, const NewChaptersScreen());
+    // The page opens on chapter 4: taken along by the first Ctrl+click.
     await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await t.tap(row('Chapter 3'));
     await t.pumpAndSettle();
-    expect(find.text('1 selected'), findsOneWidget);
-    await t.tap(row('Chapter 4'));
+    expect(find.text('2 selected'), findsOneWidget);
     await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await t.pumpAndSettle();
     await t.tap(find.descendant(of: find.byType(SelectionScope), matching: find.text('Mark read')));
@@ -190,11 +190,13 @@ void main() {
     expect(outlined(t), {'Alpha', 'Beta', 'Gamma'});
   });
 
-  testWidgets('Ctrl+click with no row clicked before selects only its own', (t) async {
+  testWidgets('Ctrl+click adds to the row the page opened on, highlighted without a click', (t) async {
     await threeRead(t);
+    final first = t.widget<GalleryCard>(find.byType(GalleryCard).first).gallery.title;
+    expect(first, 'Gamma');
     await tapHolding(t, LogicalKeyboardKey.controlLeft, 'Beta');
-    expect(find.text('1 selected'), findsOneWidget);
-    expect(outlined(t), {'Beta'});
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(outlined(t), {'Beta', 'Gamma'});
   });
 
   testWidgets('History shows where each title stopped, goes on there from the panel, and Remove can be undone', (t) async {

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/catalogue.dart';
@@ -122,6 +123,28 @@ void main() {
     await t.tap(panel('Add to library'));
     await t.pumpAndSettle();
     expect(app.shelf.entries.keys, ['a:solo-leveling']);
+  });
+
+  testWidgets('Ctrl+click in a search of every source adds to the row clicked before, whichever copy it shows', (t) async {
+    await run(t);
+    sources([
+      SeriesSource('a', 'Site A', [series('a', 'Solo Leveling', numbers: upTo(10)), series('a', 'Tower of God', numbers: upTo(4))]),
+      SeriesSource('b', 'Site B', [series('b', 'Solo Leveling', numbers: upTo(12))]),
+    ]);
+    await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'solo leveling')), go: true)));
+    await t.pumpAndSettle();
+    await t.tap(row('Solo Leveling'));
+    await t.pump(kDoubleTapTimeout);
+    await t.pumpAndSettle();
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.tap(row('Tower of God'));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await t.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
+    await t.tap(find.text('Download').first);
+    await t.pumpAndSettle();
+    expect({for (final d in app.downloads.tasks) d.gallery.title}, {'Solo Leveling', 'Tower of God'});
+    app.downloads.tasks.clear();
   });
 
   testWidgets('a title found in several languages is one row, and each language has its own best copy beside it', (t) async {

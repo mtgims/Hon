@@ -202,10 +202,42 @@ class Selection extends ChangeNotifier {
   final keys = <String>{};
   List<String> order = [];
   String? _anchor;
+
+  /// What's listed now. Called while building, so what's gone from it leaves the selection after
+  /// the frame.
+  ///
+  /// [moved]: what one no longer listed goes by now.
+  void list(List<String> now, {String? Function(String gone)? moved}) {
+    order = now;
+    if (keys.isEmpty) return;
+    final here = now.toSet();
+    for (final k in moved == null ? const <String>[] : [...keys.difference(here)]) {
+      if (moved!(k) case final to? when here.contains(to)) {
+        keys
+          ..remove(k)
+          ..add(to);
+        if (_anchor == k) _anchor = to;
+      }
+    }
+    if (here.containsAll(keys)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_closed) return;
+      keys.retainWhere(order.toSet().contains);
+      notifyListeners();
+    });
+  }
+
+  bool _closed = false;
+  @override
+  void dispose() {
+    _closed = true;
+    super.dispose();
+  }
+
   bool get active => keys.isNotEmpty;
 
-  /// Selects [k], the row picked before the first Ctrl or Shift click, along with what that click
-  /// is about to.
+  /// Selects [k], the one highlighted before the first Ctrl or Shift click, along with what that
+  /// click is about to.
   void startFrom(String k) {
     if (active || !order.contains(k)) return;
     keys.add(k);

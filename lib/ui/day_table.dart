@@ -147,7 +147,6 @@ class DayBeside extends StatelessWidget {
             where: where,
             item: r.item,
             selection: selection,
-            selectAs: r.key,
             pick: pick,
             pickAs: (r.key, r),
             onOpen: r.onOpen,
