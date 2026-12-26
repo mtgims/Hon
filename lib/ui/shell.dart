@@ -209,6 +209,7 @@ class _ShellState extends State<Shell> {
         return true;
       }
     }
+    if (e.logicalKey == LogicalKeyboardKey.escape && nav.escape()) return true;
     if (on('app.search')) {
       _focusSearch();
     } else if (on('app.back')) {

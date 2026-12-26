@@ -267,7 +267,8 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
               final need = _tabsPin + c.viewportMainAxisExtent - c.precedingScrollExtent - end;
               return SliverToBoxAdapter(child: SizedBox(height: math.max(0, need)));
             }),
-          SliverToBoxAdapter(child: SizedBox(height: end)),
+          // The list can have more room under it than the page: a selection's bar.
+          SliverToBoxAdapter(child: Builder(builder: (context) => SizedBox(height: 24 + widget.bottomRoom + BarRoom.of(context)))),
         ];
         Widget view = CustomScrollView(controller: scroll, physics: const AlwaysScrollableScrollPhysics(), slivers: slivers);
         if (widget.onRefresh != null) view = RefreshIndicator(onRefresh: widget.onRefresh!, edgeOffset: barH, child: view);
@@ -328,7 +329,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
           sliver: SliverMainAxisGroup(slivers: now == null ? const [SliverToBoxAdapter()] : widget.tabs[now].slivers(context)),
         ),
       ),
-      SliverToBoxAdapter(child: SizedBox(height: 24 + widget.bottomRoom)),
+      SliverToBoxAdapter(child: Builder(builder: (context) => SizedBox(height: 24 + widget.bottomRoom + BarRoom.of(context)))),
     ]);
     if (widget.onRefresh != null) list = RefreshIndicator(onRefresh: widget.onRefresh!, child: list);
     list = PlainRows(child: TopFade(child: list));

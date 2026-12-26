@@ -20,6 +20,10 @@ class Navigation extends ChangeNotifier {
 
   final popups = RootPopups();
 
+  /// What Escape does before it goes back, the newest first: true from one that had something to end.
+  final escapes = <bool Function()>[];
+  bool escape() => escapes.reversed.any((f) => f());
+
   /// Bumped when the current section is tapped again; visible lists go to the top.
   final topSignal = ValueNotifier<int>(0);
 

@@ -219,6 +219,21 @@ void main() {
     expect(item, findsNothing);
   });
 
+  testWidgets('Escape clears the chapters selected on a page first, and only then leaves it', (t) async {
+    await open(t);
+    await openPage(t);
+    await t.tap(find.text('Select all').hitTestable());
+    await t.pumpAndSettle();
+    expect(find.text('60 selected'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(find.text('60 selected'), findsNothing);
+    expect(find.byType(DetailScreen), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(find.byType(DetailScreen), findsNothing);
+  });
+
   testWidgets('Escape closes a menu and stays on the page', (t) async {
     await open(t);
     await openPage(t);

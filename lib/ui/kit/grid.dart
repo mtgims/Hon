@@ -257,74 +257,127 @@ class _SelectionScopeState extends State<SelectionScope> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_key);
+    nav.escapes.add(_escape);
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_key);
+    nav.escapes.remove(_escape);
     super.dispose();
   }
 
   bool _key(KeyEvent e) {
-    if (e is! KeyDownEvent || !mounted || !_on || typingInField) return false;
-    if (!(ModalRoute.of(context)?.isCurrent ?? true) || !rootIsCurrent) return false;
+    if (e is! KeyDownEvent || !_here || typingInField || !rootIsCurrent) return false;
     if (app.settings.keysFor('app.selectAll').contains(chordOf(e))) {
       widget.selection.all();
-      return true;
-    }
-    if (e.logicalKey == LogicalKeyboardKey.escape && widget.selection.active) {
-      widget.selection.clear();
       return true;
     }
     return false;
   }
 
+  /// On the page shown.
+  bool get _here => mounted && _on && (ModalRoute.of(context)?.isCurrent ?? true);
+
+  bool _escape() {
+    if (!_here || !widget.selection.active) return false;
+    widget.selection.clear();
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     _on = TickerMode.valuesOf(context).enabled;
-    final p = Palette(context);
-    final sel = widget.selection, desk = isDesktop(context);
+    final sel = widget.selection;
     return ListenableBuilder(
       listenable: sel,
-      builder: (context, child) {
-        final fg = p.s.onPrimaryContainer;
-        final clear = IconButton(tooltip: desk ? tr('Clear (Esc)') : tr('Clear'), icon: Icon(Icons.close, size: desk ? 18 : 23), onPressed: sel.clear);
-        return PopScope(
-          // Back leaves selection mode first.
-          canPop: desk || !sel.active,
-          onPopInvokedWithResult: (didPop, _) => didPop || desk ? null : sel.clear(),
-          // Laid out bottom up so the bar is painted after the page: lists that draw past their
-          // top (the library's, so its tabs stay put in a swipe) went over it.
-          child: Column(verticalDirection: VerticalDirection.up, children: [
-            Expanded(child: child!),
-            if (sel.active)
-              Material(
-                color: p.s.primaryContainer,
-                child: IconTheme.merge(
-                  data: IconThemeData(color: desk ? null : fg),
+      builder: (context, child) => isDesktop(context) ? _desktop(context, child!) : _touch(context, child!),
+      child: widget.child,
+    );
+  }
+
+  String get _count => tr('{n} selected', {'n': widget.selection.keys.length});
+
+  Widget _touch(BuildContext context, Widget child) {
+    final p = Palette(context), sel = widget.selection, fg = p.s.onPrimaryContainer;
+    return PopScope(
+      // Back leaves selection mode first.
+      canPop: !sel.active,
+      onPopInvokedWithResult: (didPop, _) => didPop ? null : sel.clear(),
+      // Laid out bottom up so the bar is painted after the page: lists that draw past their
+      // top (the library's, so its tabs stay put in a swipe) went over it.
+      child: Column(verticalDirection: VerticalDirection.up, children: [
+        Expanded(child: child),
+        if (sel.active)
+          Material(
+            color: p.s.primaryContainer,
+            child: IconTheme.merge(
+              data: IconThemeData(color: fg),
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Row(children: [
+                  IconButton(tooltip: tr('Clear'), icon: const Icon(Icons.close, size: 23), onPressed: sel.clear),
+                  Text(_count, style: TextStyle(fontWeight: FontWeight.w600, color: fg)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SingleChildScrollView(scrollDirection: Axis.horizontal, reverse: true, child: Row(children: widget.actions(context))),
+                  ),
+                  IconButton(tooltip: tr('Select all'), icon: const Icon(Icons.select_all), onPressed: sel.all),
+                ]),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  static const _barHeight = 48.0, _barGap = 16.0;
+
+  /// Over the foot of the page, so nothing under the mouse moves as a selection starts; the list
+  /// gets room to scroll its last row clear of it.
+  Widget _desktop(BuildContext context, Widget child) {
+    final p = Palette(context), sel = widget.selection, under = context.dependOnInheritedWidgetOfExactType<BarRoom>();
+    final room = under?.height ?? 0;
+    Widget line() => Container(width: 1, height: 20, margin: const EdgeInsets.symmetric(horizontal: 8), color: p.border);
+    return Stack(children: [
+      Positioned.fill(
+        child: BarRoom(height: room + (sel.active ? _barHeight + _barGap : 0), inset: under?.inset ?? 0, child: child),
+      ),
+      if (sel.active)
+        Positioned(
+          left: _barGap,
+          right: _barGap,
+          bottom: room + _barGap,
+          height: _barHeight,
+          child: Center(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(Radii.md),
+                boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .3), blurRadius: 18, offset: const Offset(0, 4))],
+              ),
+              child: Material(
+                color: p.s.surfaceContainerHigh,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: BorderSide(color: p.border)),
+                child: TextButtonTheme(
+                  data: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: p.s.onSurface).merge(Theme.of(context).textButtonTheme.style)),
                   child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: desk ? 16 : 4, vertical: 4),
-                    child: Row(children: [
-                      if (!desk) clear,
-                      Text(tr('{n} selected', {'n': sel.keys.length}), style: TextStyle(fontWeight: FontWeight.w600, color: fg)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal, reverse: !desk, child: Row(children: widget.actions(context))),
+                    padding: const EdgeInsets.only(left: 16, right: 6),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(_count, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      line(),
+                      Flexible(
+                        child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(mainAxisSize: MainAxisSize.min, children: widget.actions(context))),
                       ),
-                      if (desk)
-                        TextButton(onPressed: sel.all, child: Text(tr('Select all')))
-                      else
-                        IconButton(tooltip: tr('Select all'), icon: const Icon(Icons.select_all), onPressed: sel.all),
-                      if (desk) clear,
+                      line(),
+                      TextButton(onPressed: sel.all, child: Text(tr('Select all'))),
+                      IconButton(tooltip: tr('Clear (Esc)'), icon: const Icon(Icons.close, size: 18), onPressed: sel.clear),
                     ]),
                   ),
                 ),
               ),
-          ]),
-        );
-      },
-      child: widget.child,
-    );
+            ),
+          ),
+        ),
+    ]);
   }
 }

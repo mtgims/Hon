@@ -155,6 +155,32 @@ void main() {
     expect(outlined(t), {'Beta', 'Gamma'}, reason: 'Alpha still has the keyboard, but is not selected');
   });
 
+  testWidgets('selecting moves no row: its bar floats over the list, whose last row still scrolls clear of it', (t) async {
+    await start(t, layout: 'desktop', size: const Size(1400, 860));
+    for (var i = 0; i < 40; i++) {
+      app.history.record(chapter('$i', 'Title $i', 2), 1);
+    }
+    await open(t, const HistoryScreen());
+    final before = t.getRect(row('Title 38'));
+    await tapHolding(t, LogicalKeyboardKey.controlLeft, 'Title 38');
+    expect(t.getRect(row('Title 38')), before);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await t.pumpAndSettle();
+    final bar = t.getRect(find.ancestor(of: find.text('40 selected'), matching: find.byType(Material)).first);
+    final list = t.getRect(find.byType(ListView));
+    expect(bar.left, greaterThan(list.left));
+    expect(bar.right, lessThan(list.right));
+    expect(bar.bottom, lessThan(list.bottom));
+    final at = t.state<ScrollableState>(find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable))).position;
+    for (var i = 0; i < 5; i++) {
+      at.jumpTo(at.maxScrollExtent);
+      await t.pumpAndSettle();
+    }
+    expect(t.getRect(find.byType(GalleryCard).last).bottom, lessThanOrEqualTo(bar.top));
+  });
+
   testWidgets('Shift+click selects from the row clicked before', (t) async {
     await threeRead(t);
     await t.tap(row('Gamma'));

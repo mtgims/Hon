@@ -925,6 +925,13 @@ Future<void> tour(Audit a) async {
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
   await settle(t, 6);
   await a.check('Series page');
+  if (!a.touch) {
+    await t.tap(find.text(tr('Select all')).hitTestable().first);
+    await settle(t, 2);
+    await a.check('Series page › every chapter selected');
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(t, 2);
+  }
   app.settings.setChapterFilter(Site.series.key, app.settings.chapterFilterFor(Site.series.key).copyWith(saved: 'saved'));
   await settle(t, 2);
   expect(find.text(tr('No chapters match the filter'), skipOffstage: false), findsWidgets);

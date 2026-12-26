@@ -167,7 +167,7 @@ class DayBeside extends StatelessWidget {
           ),
         table.head(context),
         Expanded(
-          child: ListView.builder(
+          child: Builder(builder: (context) => ListView.builder(
             padding: withBarRoom(context, const EdgeInsets.fromLTRB(24, 0, 24, 16)),
             itemCount: all.length + (more == null ? 0 : 1),
             itemBuilder: (context, i) => switch (i < all.length ? all[i] : null) {
@@ -175,7 +175,7 @@ class DayBeside extends StatelessWidget {
               final DayRow r => row(context, r),
               _ => more,
             },
-          ),
+          )),
         ),
       ]),
     );

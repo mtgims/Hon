@@ -89,6 +89,7 @@ and the files it exports and imports (settings, rules, backups).
 - **Extension checks.** They say “Blocked” when a site refuses your network, as many do with VPNs. A source that takes too long says what it was waiting for.
 - **Font on Linux.** Hon uses your desktop's font.
 - **Menus on computers open at once.** Right-click menus and the ones on buttons no longer unfold.
+- **Selecting on computers.** What you can do with the titles or chapters selected is in a small bar over the bottom of the list, so the list no longer moves down.
 
 ### Removed
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
