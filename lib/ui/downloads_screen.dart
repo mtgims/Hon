@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
@@ -90,7 +92,7 @@ class DownloadsHeading extends StatelessWidget {
   static double _switch(BuildContext context) {
     final style = Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700);
     // With room for the queue's count, which comes and goes.
-    final widest = [for (final s in ['${tr('Queue')}  000', DownloadsSwitch._segments().last.$2]) measureText(context, s, style, maxLines: 1).width].reduce((a, b) => a > b ? a : b);
+    final widest = [for (final s in ['${tr('Queue')}  000', DownloadsSwitch._segments().last.$2]) measureText(context, s, style, maxLines: 1).width].reduce(math.max);
     return ((widest + 40) * 2).ceilToDouble();
   }
 
@@ -249,7 +251,8 @@ class _Row extends StatelessWidget {
         // Pages done tell only their task: its row is built again, not the list.
         on: [app.downloads.part(t.gallery.key), app.settings.part('grid.titleLang'), app.settings.part('theme.borders')],
         builder: (context, _) {
-          final p = Palette(context), text = Theme.of(context).textTheme, total = t.gallery.pages;
+          final p = Palette(context), text = Theme.of(context).textTheme, total = t.gallery.pages, small = text.bodySmall;
+          final source = app.sources[t.gallery.source]?.name ?? '', state = _state(context, t);
           final (icon, color) = switch (t.status) {
             DlStatus.running => (Icons.downloading, p.s.primary),
             DlStatus.queued => (Icons.schedule, p.muted),
@@ -272,26 +275,27 @@ class _Row extends StatelessWidget {
                 onSecondaryTapUp: (e) => showGalleryMenu(context, t.gallery, at: e.globalPosition),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
-                  child: Row(children: [
-                    Icon(icon, color: color),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  child: KeepWords(
+                    // The source and how it's going, on a line each. An error is as long as it is.
+                    need: [source, if (t.status != DlStatus.failed) state].map((s) => measureText(context, '$s  ·', small, maxLines: 1).width).reduce(math.max),
+                    lead: Padding(padding: const EdgeInsetsDirectional.only(end: 14), child: Icon(icon, color: color)),
+                    main: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         TitleText(displayTitle(t.gallery), maxLines: 2, style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
                         const SizedBox(height: 3),
-                        Text('${app.sources[t.gallery.source]?.name ?? ''}  ·  ${_state(context, t)}', maxLines: 2, overflow: TextOverflow.ellipsis,
-                            style: text.bodySmall?.copyWith(color: t.status == DlStatus.failed ? p.s.error : p.muted)),
+                        Text('$source  ·  $state', maxLines: 2, overflow: TextOverflow.ellipsis,
+                            style: small?.copyWith(color: t.status == DlStatus.failed ? p.s.error : p.muted)),
                         if (t.status == DlStatus.running) ...[
-                          WaitLine(app.sources[t.gallery.source], textAlign: TextAlign.start, style: text.bodySmall?.copyWith(color: p.muted)),
+                          WaitLine(app.sources[t.gallery.source], textAlign: TextAlign.start, style: small?.copyWith(color: p.muted)),
                           Padding(
                               padding: const EdgeInsets.only(top: 7, right: 8),
                               child: ProgressBar(value: total > 0 ? t.done / total : null, height: 5, radius: BorderRadius.circular(Radii.xs))),
                         ],
                       ]),
+                    side: Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 8),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: _buttons(context, t)),
                     ),
-                    const SizedBox(width: 8),
-                    ..._buttons(context, t),
-                  ]),
+                  ),
                 ),
               ),
             ),
