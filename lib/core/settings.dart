@@ -173,6 +173,7 @@ const options = <Opt>[
   Opt('reader.resume', 'Reader', 'Resume where you left off', SType.toggle, true),
   Opt('reader.runOn', 'Reader', 'Read on into the next chapter', SType.toggle, true),
   Opt('reader.glow', 'Reader', 'Colors from the pages between chapters', SType.toggle, true),
+  Opt('reader.chapters', 'Reader', 'Chapters beside the page', SType.toggle, false, ui: 'desktop'),
   Opt('reader.wheel', 'Reader', 'Mouse wheel', SType.choice, 'page', ui: 'desktop',
       choices: {'page': 'Turn pages', 'zoom': 'Zoom'}),
   Opt('reader.hoverMenu', 'Reader', 'Show bars when the mouse nears an edge', SType.toggle, true, ui: 'desktop'),

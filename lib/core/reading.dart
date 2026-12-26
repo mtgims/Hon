@@ -290,7 +290,7 @@ class Reading extends ChangeNotifier {
         ..link = n
         ..state = n == null ? EdgeState.none : EdgeState.found;
     } on Exception catch (err) {
-      if (_gone) return;
+      if (_gone || !identical(from, d > 0 ? chapters.last : chapters.first)) return;
       e
         ..state = EdgeState.failed
         ..error = err;
@@ -341,8 +341,17 @@ class Reading extends ChangeNotifier {
   /// Opens the chapter past an end in place of those loaded: where reading stops at a gap, and
   /// the reader chooses to go on.
   Future<void> open(int direction) async {
-    final c = await _fetch(direction);
-    if (c == null) return;
+    if (await _fetch(direction) case final c?) _replace(c);
+  }
+
+  /// To another chapter, picked by the reader: those between are neither loaded nor read.
+  void goTo(ChapterPages chapter, {String label = '', int start = 0, double? within}) {
+    if (_gone) return;
+    recordWithin();
+    _replace(_sized(ReadChapter(chapter, label: label, start: start)), within);
+  }
+
+  void _replace(ReadChapter c, [double? within]) {
     for (final old in chapters) {
       old.stop.stop();
     }
@@ -352,7 +361,7 @@ class Reading extends ChangeNotifier {
       ..add(c);
     _chapter = c;
     _gap = null;
-    _within = null;
+    _within = within;
     _build();
     recordNow();
     _find(-1);

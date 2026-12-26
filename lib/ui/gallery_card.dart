@@ -68,10 +68,14 @@ Future<Widget> readerFor(Gallery g, {LibraryItem? item, Spot? at}) async {
     if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
   }
   await app.history.loadSeries(g.seriesKey);
-  final h = app.history.of(g);
-  final spot = at ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.spot : chapterStart);
-  final saved = app.chapters.savedSeries(g.key);
+  final spot = at ?? leftAt(g), saved = app.chapters.savedSeries(g.key);
   return ReaderScreen(g, pages: pages, start: spot.page, within: spot.within, chapters: g.chapter.isNotEmpty || saved != null ? neighbourChapter : null);
+}
+
+/// Where [g] opens: where it was left, unless the user wants the start.
+Spot leftAt(Gallery g) {
+  final h = app.history.of(g);
+  return app.settings.b('reader.resume') && h != null && !h.marked ? h.spot : chapterStart;
 }
 
 void queueDownloads(BuildContext context, Iterable<Gallery> gs) {

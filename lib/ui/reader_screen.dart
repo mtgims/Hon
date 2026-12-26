@@ -17,11 +17,13 @@ import '../core/settings.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
-import 'gallery_card.dart' show coverKey, displayTitle;
+import 'chapters.dart' show chapterPages;
+import 'gallery_card.dart' show coverKey, displayTitle, leftAt;
 import 'settings_screen.dart' show OptList, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
+import 'reader_chapters.dart';
 import 'reader_glow.dart';
 import 'reader_page.dart';
 
@@ -153,6 +155,10 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   bool get webtoon => mode == 'webtoon';
 
   Color get background => Color(app.settings.i('reader.background'));
+
+  /// A chapter of a series, whose others can be read from here.
+  bool get _ofSeries => widget.chapters != null;
+  bool get _besideOn => app.settings.b('reader.chapters');
 
   bool get glowing => app.settings.b('reader.glow');
   late final glows = Glows(this,
@@ -421,11 +427,28 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   /// Chapters came in front: the view stays on what it showed.
   void _prepended(int slots) => webtoon ? stripPrepended(slots) : pagerPrepended(slots);
 
-  void _replaced() => WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        webtoon ? stripToReading() : pagerToReading();
-        _measureAhead();
-      });
+  void _replaced() {
+    // The strip still scrolled as for the chapters before isn't being read there.
+    if (webtoon) _placing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      webtoon ? stripToReading() : pagerToReading();
+      _measureAhead();
+    });
+  }
+
+  ChapterEntry? _wanted;
+
+  /// Another chapter of the series, picked beside the page. The last one picked wins.
+  Future<void> _readChapter(Gallery series, ChapterEntry e, Spot? at) async {
+    _wanted = e;
+    if (e.gallery.key == chapter.gallery.key) return at == chapterStart ? goTo(0) : null;
+    final c = await chapterPages(series, e);
+    if (!mounted || !identical(_wanted, e)) return;
+    final spot = at ?? leftAt(e.gallery);
+    setState(() => zoomed = sharp = false);
+    reading.goTo(c, label: e.chapter.label, start: spot.page, within: spot.within);
+  }
 
   /// Pages decoded ahead, held until the reader moves past them: a page only in the image
   /// cache could be pushed out by covers before it is shown.
@@ -672,9 +695,11 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     });
   }
 
+  final _view = GlobalKey();
+
   /// Where on the reader a tap was: tap zones are the screen's, not a page's, which may be halfway
   /// in while it slides.
-  Offset _onScreen(Offset global) => (context.findRenderObject() as RenderBox?)?.globalToLocal(global) ?? global;
+  Offset _onScreen(Offset global) => (_view.currentContext?.findRenderObject() as RenderBox?)?.globalToLocal(global) ?? global;
 
   void _fingerDown(PointerDownEvent e) {
     settleStripZoom();
@@ -753,7 +778,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         body: Focus(
           autofocus: true,
           onKeyEvent: _key,
-          child: LayoutBuilder(builder: (context, box) {
+          child: Row(children: [
+            if (_ofSeries && _besideOn && ReaderChapters.fits(context)) ReaderChapters(chapter.gallery, onRead: _readChapter),
+            Expanded(key: _view, child: LayoutBuilder(builder: (context, box) {
             viewW = box.maxWidth;
             viewH = box.maxHeight;
             if (!isDesktop(context)) unawaited(_askBarRoom(box.biggest));
@@ -812,7 +839,8 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                   ),
                 ),
             ])));
-          }),
+          })),
+          ]),
         ),
       ),
     );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -132,8 +133,9 @@ Future<Widget> seriesReader(Gallery series) async {
 }
 
 
-/// The chapter after ([direction] 1) or before (-1) [chapter] among those shown, to read on into.
-Future<Neighbour?> neighbourChapter(Gallery chapter, int direction) async {
+/// The series [chapter] is of, with its chapters: as last seen, the library's, or its site's. Null
+/// when none of them has it.
+Future<Gallery?> seriesOf(Gallery chapter) async {
   final saved = app.chapters.savedSeries(chapter.key);
   Gallery? series = app.series.known(chapter.seriesKey) ?? saved?.gallery;
   if (series == null || series.chapters.isEmpty) {
@@ -150,6 +152,12 @@ Future<Neighbour?> neighbourChapter(Gallery chapter, int direction) async {
       // Offline: only saved chapters.
     }
   }
+  return series;
+}
+
+/// The chapter after ([direction] 1) or before (-1) [chapter] among those shown, to read on into.
+Future<Neighbour?> neighbourChapter(Gallery chapter, int direction) async {
+  final series = await seriesOf(chapter);
   if (series == null) return null;
   // Position among all chapters: the current one may be filtered out by now.
   final list = app.chapters.of(series), shown = {for (final e in app.chapters.shown(series)) e.gallery.key};
@@ -158,8 +166,7 @@ Future<Neighbour?> neighbourChapter(Gallery chapter, int direction) async {
   final run = direction > 0 ? list.skip(i + 1) : list.take(i).toList().reversed;
   final next = run.where((e) => app.chapters.readable(e) && shown.contains(e.gallery.key)).firstOrNull;
   if (next == null) return null;
-  final s = series;
-  return (label: next.chapter.label, load: () => chapterPages(s, next));
+  return (label: next.chapter.label, load: () => chapterPages(series, next));
 }
 
 /// A chapter's pages: its saved copy's, or else its source's.
@@ -200,7 +207,13 @@ List<ChapterEntry> _inOrder(Gallery series) {
 class ChapterList extends StatelessWidget {
   final Gallery series;
   final Selection? selection;
-  const ChapterList(this.series, {super.key, this.selection});
+
+  /// The key of the one being read beside the list; null in a list by itself.
+  final String? now;
+
+  /// Reads a chapter, in place of opening the reader.
+  final void Function(ChapterEntry e, Spot? at)? onRead;
+  const ChapterList(this.series, {super.key, this.selection, this.now, this.onRead});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -289,7 +302,7 @@ class ChapterList extends StatelessWidget {
                     : list.isEmpty
                     ? Padding(padding: PlainRows.of(context) ? const EdgeInsets.symmetric(horizontal: 4, vertical: 8) : const EdgeInsets.all(16), child: Text(tr('No chapters yet'), style: TextStyle(color: p.muted)))
                     : switch (rowAt(i - 1)) {
-                        final int k => _ChapterRow(series, list[k], sel, list),
+                        final int k => _ChapterRow(series, list[k], sel, list, now: now, onRead: onRead),
                         final g => _GapRow(g as List<(int, int)>),
                       },
               );
@@ -347,13 +360,17 @@ class _ChapterRow extends StatelessWidget {
   final ChapterEntry e;
   final Selection? sel;
   final List<ChapterEntry> shown; // as shown, for "Mark the ones above as read"
-  const _ChapterRow(this.series, this.e, this.sel, this.shown);
+  final String? now;
+  final void Function(ChapterEntry e, Spot? at)? onRead;
+  const _ChapterRow(this.series, this.e, this.sel, this.shown, {this.now, this.onRead});
+
+  void _read(BuildContext context, Spot? at) => onRead != null ? onRead!(e, at) : unawaited(openChapter(context, series, e, at: at));
 
   void _tap(BuildContext context, {required bool done, Spot? spot}) {
     final sel = this.sel, k = HardwareKeyboard.instance;
     if (sel != null && k.isShiftPressed) return sel.extendTo(e.gallery.key);
     if (sel != null && (sel.active || k.isControlPressed || k.isMetaPressed)) return sel.toggle(e.gallery.key);
-    if (app.chapters.readable(e)) openChapter(context, series, e, at: done ? chapterStart : spot);
+    if (app.chapters.readable(e)) _read(context, done ? chapterStart : spot);
   }
 
   void _longPress(BuildContext context, {required bool done}) {
@@ -371,7 +388,7 @@ class _ChapterRow extends StatelessWidget {
         : app.settings.s('detail.chapterOrder') == 'newest' ? shown.sublist(i + 1) : shown.sublist(0, i);
     showActions(context, at: at, [
       MenuAct.header(e.chapter.label),
-      if (app.chapters.readable(e)) MenuAct(tr('Read'), () => openChapter(context, series, e, at: chapterStart), icon: Icons.menu_book, quick: true),
+      if (app.chapters.readable(e)) MenuAct(tr('Read'), () => _read(context, chapterStart), icon: Icons.menu_book, quick: true),
       if (sel != null) MenuAct(tr('Select'), () => sel!.toggle(e.gallery.key), icon: Icons.check_circle_outline, quick: true),
       done
           ? MenuAct(tr('Mark as unread'), () => markChapters(context, [e], read: false), icon: Icons.remove_done)
@@ -436,7 +453,7 @@ class _ChapterRow extends StatelessWidget {
           } else {
             trailing = const SizedBox(width: 48);
           }
-          final plain = PlainRows.of(context), started = h != null && !done;
+          final plain = PlainRows.of(context), here = now == e.gallery.key, started = now == null ? h != null && !done : here;
           final under = reached != null || facts.isNotEmpty
               ? Text.rich(
                   TextSpan(children: [
@@ -462,7 +479,7 @@ class _ChapterRow extends StatelessWidget {
             child: Ink(
              decoration: BoxDecoration(
                  borderRadius: radius,
-                 color: picked
+                 color: picked || here
                      ? p.s.primaryContainer.withValues(alpha: .45)
                      // The one being read, as rows on the page have no lines to find it by.
                      : plain && started
@@ -481,7 +498,11 @@ class _ChapterRow extends StatelessWidget {
                 ),
                 if (plain) ...[
                   Expanded(flex: 3, child: name),
-                  if (under != null) ...[const SizedBox(width: 16), Expanded(flex: 2, child: Align(alignment: AlignmentDirectional.centerEnd, child: under))],
+                  if (under != null) ...[
+                    const SizedBox(width: 16),
+                    // In a narrow column it's a few words, which the name makes room for.
+                    if (PlainRows.shortOf(context)) under else Expanded(flex: 2, child: Align(alignment: AlignmentDirectional.centerEnd, child: under)),
+                  ],
                   const SizedBox(width: 8),
                 ] else
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [name, ?under])),

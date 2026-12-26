@@ -1125,6 +1125,18 @@ Future<void> tour(Audit a) async {
   root.pop();
   await settle(t);
 
+  if (isDesktop(t.element(find.byType(Navigator).first)) && t.view.physicalSize.width / t.view.devicePixelRatio >= 800) {
+    app.settings.set('reader.chapters', true);
+    root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.series.chapterOf(Site.series.chapters[4]), pages: pages, chapters: (_, _) async => null)));
+    await settle(t, 6);
+    await t.tapAt(t.getCenter(find.byType(PageView)));
+    await settle(t, 4);
+    await a.check('Reader › chapters beside the page');
+    root.pop();
+    await settle(t);
+    app.settings.set('reader.chapters', false);
+  }
+
   // Past a chapter's last page, where reading waits at the gap: what ended and what comes next.
   app.settings.set('reader.runOn', false);
   final chapter = Site.series.chapterOf(Site.series.chapters[1]);
