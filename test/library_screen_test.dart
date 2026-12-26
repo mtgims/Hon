@@ -403,7 +403,7 @@ void main() {
   });
 
   for (final (layout, size, style) in const [
-    ('desktop', Size(1400, 860), 'auto'),
+    ('desktop', Size(900, 700), 'auto'),
     ('desktop', Size(640, 700), 'auto'),
     ('touch', Size(390, 844), 'material'),
     ('touch', Size(390, 844), 'ios'),

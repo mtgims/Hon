@@ -32,6 +32,7 @@ import 'shelf_ui.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
+import 'page_keys.dart';
 
 Map<String, (String, IconData, Widget)> get sections => {
   'home': (tr('Browse'), Icons.explore_outlined, HomeScreen()),
@@ -259,6 +260,8 @@ class _ShellState extends State<Shell> {
                       },
                       child: Navigator(
                         key: nav.keys[e.key],
+                        // Tab goes on from a page to the sidebar rather than round in the page.
+                        routeTraversalEdgeBehavior: isDesktop(context) ? TraversalEdgeBehavior.parentScope : kDefaultRouteTraversalEdgeBehavior,
                         observers: [_heroes[e.key]!, _bars[e.key]!, if (Telemetry.on) TelemetryHooks.pagesFor(e.key)],
                         onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => e.value.$3),
                       ),
@@ -538,7 +541,7 @@ class Sidebar extends StatelessWidget {
     }
     final top = [for (final g in groups.keys) if (g != 'Customize') g];
     final saved = s.b('side.saved') && !collapsed ? s.saved : const <FeedTab>[];
-    return Container(
+    return FocusTraversalGroup(policy: SidebarFocus(), child: Container(
       width: collapsed ? 60 : s.d('side.width'),
       decoration: BoxDecoration(color: p.sidebar, border: Border(right: BorderSide(color: p.border))),
       child: Material(
@@ -613,7 +616,7 @@ class Sidebar extends StatelessWidget {
           ],
         ]),
       ),
-    );
+    ));
   }
 
   Widget _heading(BuildContext context, String t) => Padding(
@@ -628,6 +631,14 @@ class Sidebar extends StatelessWidget {
     final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && browseTabbed && browseTabs().isNotEmpty ||
         n == 'feeds' && !collapsed && s.b('side.feeds') && feedTabs().isNotEmpty ||
         n == 'library' && !collapsed && s.b('side.categories');
+    final folds = collapsed
+        ? null
+        : switch (n) {
+            'home' when browseTabbed && browseTabs().isNotEmpty => 'side.feeds',
+            'feeds' when feedTabs().isNotEmpty => 'side.feeds',
+            'library' => 'side.categories',
+            _ => null,
+          };
     Widget item({String badge = '', double? progress}) => SideItem(
           icon: sections[n]!.$2,
           label: sections[n]!.$1,
@@ -637,6 +648,8 @@ class Sidebar extends StatelessWidget {
           parent: nav.current == n && feedsShown,
           badge: s.b('side.badges') ? badge : '',
           progress: progress,
+          open: folds == null ? null : s.b(folds),
+          onFold: folds == null ? null : () => s.set(folds, !s.b(folds)),
           onTap: () => nav.go(n),
           onMenu: (at) => showActions(context, at: at, sectionMenu(n, order)),
         );
@@ -757,12 +770,16 @@ class SideItem extends StatelessWidget {
   final String? tooltip;
   final bool collapsed, selected, parent, indent;
   final double? progress;
+
+  /// Whether what's under it shows; null when there's nothing to fold.
+  final bool? open;
+  final VoidCallback? onFold;
   final VoidCallback onTap;
   final void Function(Offset at)? onMenu;
   const SideItem({
     super.key, this.icon, required this.label, this.hint = '', this.badge = '', this.tooltip,
     this.collapsed = false, this.selected = false, this.parent = false, this.indent = false,
-    this.progress, required this.onTap, this.onMenu,
+    this.progress, this.open, this.onFold, required this.onTap, this.onMenu,
   });
 
   @override
@@ -770,7 +787,7 @@ class SideItem extends StatelessWidget {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final fg = selected ? p.s.onPrimaryContainer : p.s.onSurface;
     final tip = collapsed ? [label, if (hint.isNotEmpty) '($hint)'].join(' ') : tooltip ?? hint;
-    return Padding(
+    return SidebarStop(selected: selected, child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: Tooltip(
         message: tip,
@@ -811,6 +828,15 @@ class SideItem extends StatelessWidget {
                                 decoration: BoxDecoration(color: p.raised, borderRadius: BorderRadius.circular(Radii.pill)),
                                 child: Text(badge, style: text.labelSmall?.copyWith(color: p.s.onSurface)),
                               ),
+                            if (open case final open?)
+                              IconButton(
+                                tooltip: open ? tr('Collapse {section}', {'section': label}) : tr('Expand {section}', {'section': label}),
+                                style: IconButton.styleFrom(
+                                    fixedSize: const Size.square(28), minimumSize: Size.zero, padding: EdgeInsets.zero, foregroundColor: p.muted),
+                                iconSize: 20,
+                                icon: Icon(open ? Icons.expand_more : Icons.chevron_right),
+                                onPressed: onFold,
+                              ),
                           ]),
                   ),
                   if (progress != null)
@@ -821,7 +847,7 @@ class SideItem extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

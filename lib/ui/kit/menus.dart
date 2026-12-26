@@ -76,7 +76,7 @@ Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at,
       pos = b.localToGlobal(Offset(0, b.size.height));
     }
     final a = await showMenu<MenuAct>(
-      popUpAnimationStyle: Motion.popup,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       context: context,
       useRootNavigator: true,
       position: RelativeRect.fromRect(pos & Size.zero, Offset.zero & overlay.size),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -86,6 +87,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   final _swipe = CategorySwipe(), _categories = GlobalKey<_SwipeCategoriesState>();
   final _scroll = ScrollController();
+  final _pick = LibraryPick();
+
+  /// How each category's covers were drawn before it became a list, to go back to.
+  final _covers = <String, String>{};
 
   // Each category's, kept until anything they come from changes, so a build per scroll frame
   // or a swipe doesn't merge and sort the whole library again.
@@ -97,6 +102,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void dispose() {
     selection.dispose();
     _swipe.dispose();
+    _pick.dispose();
     _scroll.dispose();
     _search.dispose();
     _text.dispose();
@@ -106,11 +112,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
   // The same card widget while nothing it shows changed, so Flutter skips it when typing in search.
   // Kept by gallery: the rows' titles are made again whenever the rows are.
   final _cards = Expando<(Object, GalleryCard)>();
-  GalleryCard _card(LibraryRow r, bool saved) {
-    final t = r.title, stamp = (app.settings.generation, app.library.generation, (r.unread, r.summary?.done, r.summary?.total), saved, t.item, t.key);
+  GalleryCard _card(LibraryRow r, bool saved, {bool beside = false, LibraryColumns? columns}) {
+    final t = r.title, stamp = (app.settings.generation, app.library.generation, (r.unread, r.summary?.done, r.summary?.total), saved, t.item, t.key, beside, columns?.width, columns == null ? null : app.history.lastReadIn(t.key));
     if (_cards[t.gallery] case (final at, final card) when at == stamp) return card;
     final card = GalleryCard(t.gallery,
-        key: ValueKey(t.key), where: 'library', markKept: saved, item: t.item, summary: r.summary, selection: selection);
+        key: ValueKey(t.key), where: 'library', markKept: saved, item: t.item, summary: r.summary, selection: selection,
+        pick: beside ? _pick : null, row: columns == null ? null : (context, cover, name) => columns.row(context, r, cover, name));
     _cards[t.gallery] = (stamp, card);
     return card;
   }
@@ -151,6 +158,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
     }
     selection.clear();
+  }
+
+  void _sort(ShelfCategory c, String by) {
+    c.sort = by;
+    app.shelf.categoryChanged(c);
+  }
+
+  void _switchView(ShelfCategory c, bool asList) {
+    if (!asList) _covers[c.id] = c.display;
+    c.display = !asList ? 'list' : _covers[c.id] ?? (app.settings.s('grid.layout') == 'list' ? 'overlay' : '');
+    app.shelf.categoryChanged(c);
+  }
+
+  /// The search field and the order, in the bar of a window with room for them.
+  List<Widget> _tools(BuildContext context, ShelfCategory c, String label, double width) {
+    final sorts = librarySorts, sort = sorts[c.sort] ?? '';
+    // The bar gives its buttons six tenths of itself, and three more stand after these.
+    final room = width * .6 - 3 * 48 - Gaps.min;
+    final named = room - measureText(context, sort, Theme.of(context).textTheme.labelLarge).width - 76, least = measureText(context, label, Theme.of(context).textTheme.bodyLarge).width + 72, fits = named >= least;
+    return [
+      SizedBox(
+        width: (fits ? named : math.min(room - 48, least + 40)).clamp(120.0, 260.0),
+        child: SearchBox(label,
+            controller: _text,
+            focus: _search,
+            onChanged: (v) => setState(() => query = v),
+            suffix: query.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: tr('Clear'),
+                    icon: const Icon(Icons.close, size: 16),
+                    onPressed: () {
+                      _text.clear();
+                      setState(() => query = '');
+                    })),
+      ),
+      const SizedBox(width: Gaps.min),
+      MenuButton(Icons.sort, fits ? tr('Sort') : '${tr('Sort')}: $sort', label: fits ? sort : null,
+          () => [for (final e in sorts.entries) MenuAct(e.value, () => _sort(c, e.key), checked: c.sort == e.key)]),
+    ];
   }
 
   void _openSearch() => setState(() => searching = true);
@@ -207,12 +254,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => WidthBuilder(builder: (context, width) => _build(context, width, isDesktop(context) && LibraryBeside.fits(width)));
+
+  Widget _build(BuildContext context, double width, bool roomy) => ListenableBuilder(
         listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, app.summaries, app.localImport.active, app.libraryMove, nav.libraryTab]),
         builder: (context, _) {
           final desk = isDesktop(context), saved = widget.saved;
           final tabs = libraryTabs(), c = saved ? app.shelf.saved : shownCategory();
           final rows = _rows = _rowsFor(c);
+          final beside = roomy && !saved && app.settings.b('lib.panel') && _allRows(c).isNotEmpty;
+          final asList = desk && (c.display.isEmpty ? app.settings.s('grid.layout') : c.display) == 'list';
           selection.order = [for (final r in rows) r.title.gallery.key];
           final total = saved ? savedTitles(app.shelf, app.library).length : libraryCount(app.shelf);
           final filters = c.filter.length;
@@ -270,17 +321,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
           final label = saved ? tr('Search downloads') : tr('Search the library');
           final search = BarAction(Icons.search, label, _openSearch, iconOnly: true);
           final books = _reading(c);
-          Widget grid(Size room) => LibraryTop(category: c.id, books: books, room: room, scroll: _scroll, hidden: searching, grid: (top) => GalleryGrid(
+          Widget grid(Size room) {
+            final columns = asList ? LibraryColumns(room.width - 48) : null;
+            final head = columns?.head(context, sort: c.sort, onSort: (s) => _sort(c, s));
+            Widget list(List<Widget> top) => GalleryGrid(
                 rows.length,
-                (i) => _card(rows[i], saved),
+                (i) => _card(rows[i], saved, beside: beside, columns: columns),
                 controller: _scroll,
                 header: header,
-                top: top));
-          return Pane(
+                top: top,
+                rowHeight: columns == null ? null : LibraryColumns.height(context));
+            final covers = LibraryTop(category: c.id, books: beside ? const [] : books, room: room, scroll: _scroll, hidden: searching, grid: list);
+            return head == null ? covers : Column(children: [head, Expanded(child: covers)]);
+          }
+          final page = Pane(
+            clear: beside,
             title: saved ? tr('Downloads') : desk && c.id != Shelf.allId ? c.name : tr('Library'),
             heading: heading,
             subtitle: heading == null ? count : null,
-            search: !searching
+            search: roomy || !searching && query.isEmpty
                 ? null
                 : BarSearch(desk ? tr('Search: text, artist:name, -tag, pages:>20') : tr('Search: text, artist:x, -tag'),
                     controller: _text,
@@ -289,7 +348,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     onChanged: (v) => setState(() => query = v),
                     onClosed: () => setState(() => searching = false)),
             actions: [
-              KeyedSubtree(key: _icon, child: search),
+              if (roomy) ..._tools(context, c, label, beside ? width - LibraryBeside.panelOf(width) : width) else KeyedSubtree(key: _icon, child: search),
+              if (desk)
+                BarAction(asList ? Icons.grid_view : Icons.view_list, asList ? tr('Show as covers') : tr('Show as a list'), () => _switchView(c, asList), iconOnly: true),
               options,
               MenuButton(moreIcon(context), tr('More'), () => [
                     if (!saved) MenuAct(c.id == Shelf.allId ? tr('Check the library for new chapters') : tr('Check {category} for new chapters', {'category': c.name}), () => _checkNow(c), icon: Icons.new_releases_outlined),
@@ -383,6 +444,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             );
             }),
           );
+          return beside ? LibraryBeside(pick: _pick, rows: _allRows(c), reading: books, child: page) : page;
         },
       );
 }

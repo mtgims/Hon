@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter, lerpDouble;
 
@@ -9,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/app.dart';
 import '../../core/l10n.dart';
-import '../../core/settings.dart' show Opt;
+import '../../core/settings.dart' show Opt, Settings;
 import '../navigation.dart';
 import '../tokens.dart';
 import '../widgets.dart' show Watch;

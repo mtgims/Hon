@@ -88,6 +88,28 @@ class AppWindow {
     }
   }
 
+  /// Gives the window the size it was left with, before it shows, and keeps the one the user gives
+  /// it from then on. macOS does both by itself.
+  static void remember(Settings settings) {
+    if (defaultTargetPlatform != TargetPlatform.linux && defaultTargetPlatform != TargetPlatform.windows) return;
+    _c.setMethodCallHandler((call) async {
+      if (call.method != 'placed') return;
+      final a = call.arguments as Map, last = settings.window;
+      final maximized = a['maximized'] == true;
+      // Maximized, it keeps the size it goes back to.
+      settings.window = (
+        width: maximized ? last?.width ?? 0 : (a['width'] as num).toDouble(),
+        height: maximized ? last?.height ?? 0 : (a['height'] as num).toDouble(),
+        maximized: maximized,
+      );
+    });
+    final at = settings.window;
+    if (at == null) return;
+    unawaited(_c.invokeMethod<void>('place', {'width': at.width.round(), 'height': at.height.round(), 'maximized': at.maximized}).catchError(
+        (Object _) {}, // The window keeps its usual size.
+        test: (e) => e is MissingPluginException));
+  }
+
   static Future<void> toggle() async => setFullscreen(!await isFullscreen());
 }
 

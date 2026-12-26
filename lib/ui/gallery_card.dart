@@ -18,6 +18,7 @@ import '../sources/source.dart';
 import 'blacklist_screen.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
+import 'library_top.dart' show LibraryPick;
 import 'detail_screen.dart';
 import 'reader_screen.dart';
 import 'best_versions.dart' show openVersions;
@@ -318,6 +319,14 @@ class GalleryCover extends StatelessWidget {
   }
 }
 
+/// "36 left", or what there is of one not started.
+String howFar(Gallery g, TitleSummary s) {
+  if (s.total == 0) return '';
+  if (s.done >= s.total) return tr('Finished', const {}, 'title');
+  if (g.isSeries) return s.done == 0 ? plural(s.total, '1 chapter', '{n} chapters') : plural(s.unread ?? s.total - s.done, '1 left', '{n} left');
+  return s.done == 0 ? plural(s.total, '1 page', '{n} pages') : tr('Page {page} of {pages}', {'page': s.done + 1, 'pages': s.total});
+}
+
 class GalleryCard extends StatefulWidget {
   final Gallery gallery;
   final String where; // browse | favorites | library | none
@@ -331,8 +340,14 @@ class GalleryCard extends StatefulWidget {
 
   /// The "in your library" badge; off by default in the library itself.
   final bool? markKept;
+
+  /// On a wide desktop's library: a click shows the title beside the list, a double one reads on.
+  final LibraryPick? pick;
+
+  /// Drawn as a row of a list instead, given the cover and the name to show.
+  final Widget Function(BuildContext context, Widget cover, String name)? row;
   const GalleryCard(this.gallery,
-      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.summary, this.markKept});
+      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.summary, this.markKept, this.pick, this.row});
   @override
   State<GalleryCard> createState() => _GalleryCardState();
 }
@@ -346,6 +361,19 @@ class _GalleryCardState extends State<GalleryCard> {
   // rebuild the whole grid.
   bool get _selected => widget.selection?.keys.contains(g.key) ?? false;
   late bool _wasSelected = _selected;
+  bool get _picked => widget.pick?.key == g.key;
+  late bool _wasPicked = _picked;
+  final _node = FocusNode();
+  void _pickChanged() {
+    final shown = !revealed && (widget.pick?.revealed.contains(g.key) ?? false);
+    if (_picked != _wasPicked || shown) {
+      setState(() {
+        _wasPicked = _picked;
+        revealed = revealed || shown;
+      });
+    }
+  }
+
   void _selectionChanged() {
     if (_selected != _wasSelected) setState(() => _wasSelected = _selected);
   }
@@ -354,11 +382,17 @@ class _GalleryCardState extends State<GalleryCard> {
   void initState() {
     super.initState();
     widget.selection?.addListener(_selectionChanged);
+    widget.pick?.addListener(_pickChanged);
+    revealed = widget.pick?.revealed.contains(g.key) ?? false;
   }
 
   @override
   void didUpdateWidget(GalleryCard old) {
     super.didUpdateWidget(old);
+    if (old.pick != widget.pick) {
+      old.pick?.removeListener(_pickChanged);
+      widget.pick?.addListener(_pickChanged);
+    }
     if (old.selection != widget.selection) {
       old.selection?.removeListener(_selectionChanged);
       widget.selection?.addListener(_selectionChanged);
@@ -368,6 +402,8 @@ class _GalleryCardState extends State<GalleryCard> {
   @override
   void dispose() {
     widget.selection?.removeListener(_selectionChanged);
+    widget.pick?.removeListener(_pickChanged);
+    _node.dispose();
     super.dispose();
   }
 
@@ -385,20 +421,23 @@ class _GalleryCardState extends State<GalleryCard> {
             : Text(t, style: TextStyle(color: ink, fontSize: TextSizes.badge, fontWeight: FontWeight.w600)),
       );
 
-  /// "36 left", or what there is of one not started.
-  String _howFar(TitleSummary s) {
-    if (s.total == 0) return '';
-    if (s.done >= s.total) return tr('Finished', const {}, 'title');
-    if (g.isSeries) return s.done == 0 ? plural(s.total, '1 chapter', '{n} chapters') : plural(s.unread ?? s.total - s.done, '1 left', '{n} left');
-    return s.done == 0 ? plural(s.total, '1 page', '{n} pages') : tr('Page {page} of {pages}', {'page': s.done + 1, 'pages': s.total});
-  }
-
   void _tap(bool blurred) {
     final sel = widget.selection, h = HardwareKeyboard.instance;
     if (sel != null && h.isShiftPressed) return sel.extendTo(g.key);
     if (sel != null && (h.isControlPressed || h.isMetaPressed || sel.active)) return sel.toggle(g.key);
+    if (widget.pick case final pick?) {
+      _node.requestFocus();
+      if (blurred) pick.reveal(g.key);
+      if (pick.click(g.key)) _read();
+      return;
+    }
     if (blurred) return setState(() => revealed = true);
     openDetail(context, g, item: widget.item);
+  }
+
+  void _read() {
+    final it = widget.item ?? app.library.byKey[g.key];
+    if (canRead(g, it)) openReader(context, g, item: it);
   }
 
   void _menu([Offset? at]) => showGalleryMenu(context, g, at: at, item: widget.item, selection: widget.selection, extra: widget.extra);
@@ -446,17 +485,17 @@ class _GalleryCardState extends State<GalleryCard> {
     final lines = s.i('grid.titleLines');
     final text = Theme.of(context).textTheme;
     final saved = app.library.byKey.containsKey(g.key);
-    final selected = _wasSelected = _selected;
+    final selected = _wasSelected = _selected, picked = _wasPicked = _picked;
     final blurred = v == BlAction.blur;
 
     Widget cover = _cover(context);
     if (blurred) cover = blurredCover(cover);
     final left = widget.summary?.unread;
     // Over the cover there's room to say it under the title.
-    final line = layout == 'overlay' && s.b('grid.badgeUnread') && widget.summary != null && !blurred ? _howFar(widget.summary!) : '';
+    final line = layout == 'overlay' && s.b('grid.badgeUnread') && widget.summary != null && !blurred ? howFar(g, widget.summary!) : '';
     final counts = line.isNotEmpty;
     final ribbon = s.b('grid.ribbon') ? widget.summary?.part ?? 0 : 0.0;
-    if (ribbon > 0) cover = CustomPaint(foregroundPainter: RibbonPainter(ribbon, p.s.primary), child: cover);
+    if (ribbon > 0 && widget.row == null) cover = CustomPaint(foregroundPainter: RibbonPainter(ribbon, p.s.primary), child: cover);
     final unread = !counts && s.b('grid.badgeUnread') && g.isSeries && (left ?? 0) > 0;
     final done = g.isSeries && left == 0 && !s.b('grid.badgeDone');
     final badges = <Widget>[
@@ -477,7 +516,8 @@ class _GalleryCardState extends State<GalleryCard> {
         message: desk ? name : '',
         waitDuration: Delays.coverTooltip,
         child: TitleText(name, maxLines: lines, style: st));
-    final quick = desk && s.b('grid.hover') && hover && !blurred
+    // Its buttons are beside the list when it's shown there.
+    final quick = desk && widget.pick == null && widget.row == null && s.b('grid.hover') && hover && !blurred
         ? Row(mainAxisSize: MainAxisSize.min, children: [
             if (canRead(g, widget.item))
               _quick(Icons.menu_book, tr('Read'), () => openReader(context, g, item: widget.item ?? app.library.byKey[g.key])),
@@ -491,7 +531,9 @@ class _GalleryCardState extends State<GalleryCard> {
         : null;
 
     Widget body;
-    if (layout == 'list') {
+    if (widget.row case final row?) {
+      body = row(context, cover, name);
+    } else if (layout == 'list') {
       body = Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         AspectRatio(aspectRatio: s.d('grid.aspect'), child: cover),
         Expanded(
@@ -560,25 +602,33 @@ class _GalleryCardState extends State<GalleryCard> {
     }
     if (v == BlAction.dim) body = Opacity(opacity: s.d('bl.dim'), child: body);
 
-    final strong = selected || focused;
+    final strong = selected || focused || picked, asRow = widget.row != null;
     final card = Material(
-      color: hover ? p.s.surfaceContainerHigh : p.card,
+      color: asRow
+          ? selected || picked ? p.s.primaryContainer.withValues(alpha: .6) : p.s.onSurface.withValues(alpha: hover ? .06 : 0)
+          : hover ? p.s.surfaceContainerHigh : p.card,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(s.d('grid.radius')),
-        side: strong
+        borderRadius: BorderRadius.circular(asRow ? Radii.sm : s.d('grid.radius')),
+        side: asRow
+            ? focused ? BorderSide(color: p.s.primary, width: 1.5) : BorderSide.none
+            : strong
             ? BorderSide(color: p.s.primary, width: 2.5)
             : hover && desk ? BorderSide(color: p.s.outline, width: 1.5) : p.side,
       ),
       child: InkWell(
+        focusNode: _node,
         onTap: () => _tap(blurred),
         onLongPress: desk ? null : _longPress,
         onSecondaryTapUp: (d) => _menu(d.globalPosition),
         onHover: (h) => setState(() => hover = h),
-        onFocusChange: (f) => setState(() => focused = f),
+        onFocusChange: (f) {
+          setState(() => focused = f);
+          if (f) widget.pick?.show(g.key);
+        },
         child: Stack(fit: StackFit.expand, children: [
           body,
-          if (selected)
+          if (selected && !asRow)
             Positioned(
               left: 8, top: 8,
               child: CircleAvatar(radius: 12, backgroundColor: p.s.primary, child: Icon(Icons.check, size: 16, color: p.s.onPrimary)),
@@ -586,7 +636,11 @@ class _GalleryCardState extends State<GalleryCard> {
         ]),
       ),
     );
-    return card;
+    if (widget.pick == null) return card;
+    return CallbackShortcuts(bindings: {
+      const SingleActivator(LogicalKeyboardKey.enter): _read,
+      const SingleActivator(LogicalKeyboardKey.numpadEnter): _read,
+    }, child: card);
   }
 }
 
@@ -669,7 +723,10 @@ class GalleryGrid extends StatefulWidget {
 
   /// Between the header and the covers.
   final List<Widget> top;
-  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller, this.header, this.top = const []});
+
+  /// A list with rows this tall instead of covers side by side.
+  final double? rowHeight;
+  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller, this.header, this.top = const [], this.rowHeight});
   @override
   State<GalleryGrid> createState() => _GalleryGridState();
 }
@@ -716,8 +773,8 @@ class _GalleryGridState extends State<GalleryGrid> {
           if (widget.header != null) SliverToBoxAdapter(child: widget.header),
           ...widget.top,
           SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: edge, vertical: isDesktop(context) ? 16 : edge),
-            sliver: SliverWidthBuilder(builder: (c, width) {
+            padding: EdgeInsets.symmetric(horizontal: edge, vertical: widget.rowHeight != null ? 8 : isDesktop(context) ? 16 : edge),
+            sliver: widget.rowHeight != null ? SliverFixedExtentList.builder(itemExtent: widget.rowHeight!, itemCount: widget.count, itemBuilder: (_, i) => widget.item(i)) : SliverWidthBuilder(builder: (c, width) {
               final cols = list ? (width / 720).floor().clamp(1, 6) : ((width + gap) / (w + gap)).round().clamp(1, 40);
               final cell = (width - gap * (cols - 1)) / cols;
               return SliverGrid.builder(

@@ -29,7 +29,7 @@ class _Series extends ChapterSource {
 
 void main() {
   for (final (name, size, layout) in [('phone', const Size(390, 844), 'touch'), ('desktop', const Size(1400, 900), 'desktop')]) {
-    testWidgets("a series' tags come before its chapters, cut to the tag rows, and a name longer than the row stays on screen ($name)", (t) async {
+    testWidgets("a series' tags come before its chapters or beside them, cut to the tag rows, and a name longer than the row stays on screen ($name)", (t) async {
       await start(t, layout: layout, size: size, style: 'material');
       app.settings.set('detail.tagRows', 2.0);
       app.sources['ch'] = _Series();
@@ -44,7 +44,12 @@ void main() {
       expect(chip, findsOneWidget, reason: 'the artist; the author is the same name');
       final page = t.getRect(find.byType(DetailScreen));
       expect(t.getRect(chip).right, lessThanOrEqualTo(page.right), reason: 'the long name wraps inside its chip');
-      expect(t.getRect(chip).bottom, lessThan(t.getRect(find.descendant(of: find.byType(TitlePage), matching: find.text('Chapters')).last).top), reason: 'before the chapters');
+      final chapters = t.getRect(find.descendant(of: find.byType(TitlePage), matching: layout == 'desktop' ? find.text('Chapters (30)') : find.text('Chapters')).last);
+      if (layout == 'desktop') {
+        expect(t.getRect(chip).right, lessThan(chapters.left), reason: 'beside the chapters');
+      } else {
+        expect(t.getRect(chip).bottom, lessThan(chapters.top), reason: 'before the chapters');
+      }
       expect(find.text('gacha'), findsNothing, reason: 'past the tag rows until opened');
       expect(find.byTooltip('More'), findsWidgets);
 

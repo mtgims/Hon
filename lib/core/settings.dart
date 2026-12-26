@@ -78,7 +78,7 @@ const options = <Opt>[
       choices: {'auto': 'Collapse when narrow', 'full': 'Always full', 'icons': 'Icons only'}, ui: 'desktop'),
   Opt('side.width', 'Appearance', 'Sidebar width', SType.slider, 224.0, min: 170, max: 360, divisions: 19, ui: 'desktop'),
   Opt('side.groups', 'Appearance', 'Sidebar group headings', SType.toggle, true),
-  Opt('side.feeds', 'Appearance', 'Show feeds in the sidebar', SType.toggle, true, ui: 'desktop'),
+  Opt('side.feeds', 'Appearance', 'Show feeds in the sidebar', SType.toggle, false, ui: 'desktop'),
   Opt('side.saved', 'Appearance', 'Show saved searches in the sidebar', SType.toggle, true),
   Opt('side.categories', 'Appearance', 'Show library categories in the sidebar', SType.toggle, true, ui: 'desktop'),
   Opt('side.badges', 'Appearance', 'Show counts in the sidebar', SType.toggle, true),
@@ -211,6 +211,7 @@ const options = <Opt>[
   Opt('lib.swipe', 'Library', 'Swipe between categories', SType.toggle, true, ui: 'touch'),
   Opt('lib.reading', 'Library', 'Books you’re reading', SType.choice, 'covers', main: true,
       choices: {'covers': 'Large covers', 'line': 'One line', 'off': 'Off'}),
+  Opt('lib.panel', 'Library', 'Show the picked title beside the library', SType.toggle, true, main: true, ui: 'desktop'),
   Opt('lib.openOn', 'Library', 'Library opens on', SType.choice, 'last', main: true,
       choices: {'last': 'The category I left it on', 'all': 'All'}),
   Opt('search.source', 'Search', 'Default source', SType.choice, '', main: true, open: true,
@@ -325,7 +326,7 @@ const defaultKeys = <String, List<String>>{
   'zoomOut': ['Ctrl+-'],
   'zoomReset': ['Ctrl+0'],
   'app.search': ['Ctrl+K', 'Ctrl+F'],
-  'app.back': ['Alt+Arrow Left'],
+  'app.back': ['Alt+Arrow Left', 'Escape'],
   'app.refresh': ['F5', 'Ctrl+R'],
   'app.sidebar': ['Ctrl+B'],
   'app.fullscreen': ['F11'],
@@ -636,6 +637,21 @@ class Settings extends ChangeNotifier with Store {
       _v.remove('lib.lastTab');
     } else {
       _v['lib.lastTab'] = id;
+    }
+    _file?.schedule(() => _v);
+  }
+
+  /// The desktop window's size and whether it was maximized, as Hon was last left.
+  ({double width, double height, bool maximized})? get window => switch (_r('ui.window')) {
+        {'width': final num w, 'height': final num h, 'maximized': final bool m} => (width: w.toDouble(), height: h.toDouble(), maximized: m),
+        _ => null,
+      };
+  // Shown nowhere, so listeners aren't told.
+  set window(({double width, double height, bool maximized})? v) {
+    if (v == null) {
+      _v.remove('ui.window');
+    } else {
+      _v['ui.window'] = {'width': v.width, 'height': v.height, 'maximized': v.maximized};
     }
     _file?.schedule(() => _v);
   }

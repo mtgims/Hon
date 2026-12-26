@@ -21,6 +21,9 @@ class Pane extends StatelessWidget {
   /// The room a [heading] has at its start for what lights up around its first word, which is in
   /// line with other pages' titles.
   static const headingInset = 10.0;
+
+  /// Desktop: over what the page draws behind it, without a colour or a line of its own.
+  final bool clear;
   const Pane(
       {super.key,
       required this.title,
@@ -33,7 +36,8 @@ class Pane extends StatelessWidget {
       this.header,
       this.compact = const [],
       this.search,
-      this.heading});
+      this.heading,
+      this.clear = false});
 
   String _mode(BuildContext context) {
     if (isDesktop(context)) return 'desktop';
@@ -148,12 +152,12 @@ class Pane extends StatelessWidget {
     }
     final canPop = hasPageBelow(context);
     return Scaffold(
-      backgroundColor: p.page,
+      backgroundColor: clear ? Colors.transparent : p.page,
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _covered(search, p.page, Container(
           constraints: const BoxConstraints(minHeight: 60),
           padding: EdgeInsets.only(left: canPop ? 8 : heading == null ? 24 : 24 - Pane.headingInset, right: 16),
-          decoration: BoxDecoration(border: Border(bottom: toolbar == null ? BorderSide(color: p.border) : BorderSide.none)),
+          decoration: BoxDecoration(border: Border(bottom: toolbar == null && !clear ? BorderSide(color: p.border) : BorderSide.none)),
           child: Row(children: [
             if (canPop) ...[
               IconButton(
@@ -191,13 +195,26 @@ class Pane extends StatelessWidget {
         if (toolbar != null)
           Container(
             padding: const EdgeInsets.fromLTRB(24, 0, 16, 12),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.border))),
+            decoration: clear ? null : BoxDecoration(border: Border(bottom: BorderSide(color: p.border))),
             child: toolbar,
           ),
-        Expanded(child: body),
+        Expanded(child: clear ? TopFade(child: body) : body),
       ]),
     );
   }
+}
+
+/// Fades out what scrolls past the top of [child].
+class TopFade extends StatelessWidget {
+  const TopFade({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (r) => LinearGradient(
+            begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: [0, math.min(1, 14 / math.max(1, r.height))], colors: const [Colors.transparent, Colors.black]).createShader(r),
+        child: child,
+      );
 }
 
 /// iOS large title that shrinks into the bar on scroll.

@@ -162,11 +162,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   /// "Continue: Chapter 4" for a series, the page number otherwise.
   String _readLabel(int progress, {bool short = false}) {
-    if (g.isSeries) {
-      final (:at, :started) = app.chapters.progress(g);
-      if (at == null) return tr('Read');
-      return '${started ? tr('Continue') : tr('Read')}: ${at.entry.chapter.label}';
-    }
+    if (g.isSeries) return readLabel(g);
     if (progress == 0) return tr('Read');
     return short ? tr('Continue, page {page}', {'page': progress + 1}) : tr('Continue from page {page}', {'page': progress + 1});
   }
@@ -342,7 +338,7 @@ class _DetailScreenState extends State<DetailScreen> {
             ]),
           )
         : null;
-    final about = TitleTab(tr('About'), (context) => [SliverToBoxAdapter(child: _about(context, resume))]);
+    final about = TitleTab(tr('About'), aside: true, (context) => [SliverToBoxAdapter(child: _about(context, resume))]);
     final room = max(BarRoom.of(context), MediaQueryData.fromView(View.of(context)).viewPadding.bottom / uiScale);
     final page = TitlePage(
       title: displayTitle(g),
@@ -457,9 +453,9 @@ class _DetailScreenState extends State<DetailScreen> {
     final labels = {'artist': tr('Artist'), 'group': tr('Circle'), 'parody': tr('Parody'), 'character': tr('Characters'), 'language': tr('Language'), 'category': tr('Category'), 'female': tr('Female'), 'male': tr('Male'), 'mixed': tr('Mixed'), 'other': tr('Other'), 'tag': tr('Tags')};
     final above = !desk && app.settings.s('detail.tagLabels') == 'above';
     if (groups.isEmpty) return null;
-    return FoldChips(
+    return LayoutBuilder(builder: (context, box) => FoldChips(
       rows: app.settings.d('detail.tagRows').round(),
-      labelWidth: above ? null : (desk ? 110 : 84),
+      labelWidth: above || desk && box.maxWidth < 480 ? null : (desk ? 110 : 84),
       groups: [
         for (final e in groups.entries)
           ChipGroup(
@@ -469,7 +465,7 @@ class _DetailScreenState extends State<DetailScreen> {
             chip: (i) => TagChip(e.value[i], g.source),
           ),
       ],
-    );
+    ));
   }
 
   Widget _about(BuildContext context, Widget? resume) {

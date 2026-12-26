@@ -6,11 +6,17 @@
 #include "flutter/generated_plugin_registrant.h"
 #include "web_pages.h"
 
+// The smallest window Hon's screens are laid out for.
+static const gint kMinWidth = 640;
+static const gint kMinHeight = 480;
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   FlMethodChannel* window_channel;
   FlMethodChannel* links_channel;
+  // Tells Dart the window's size once it has kept still for a moment.
+  guint placed_timer;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -45,7 +51,55 @@ static gchar* desktop_font_family() {
   return family;
 }
 
-// Handles hon/window: setFullscreen(bool), isFullscreen().
+static gint64 int_in(FlValue* map, const gchar* key) {
+  FlValue* v = fl_value_lookup_string(map, key);
+  return v != nullptr && fl_value_get_type(v) == FL_VALUE_TYPE_INT
+             ? fl_value_get_int(v)
+             : 0;
+}
+
+static gboolean tell_placed(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->placed_timer = 0;
+  GtkWindow* window =
+      gtk_application_get_active_window(GTK_APPLICATION(self));
+  GdkWindow* gdk =
+      window == nullptr ? nullptr : gtk_widget_get_window(GTK_WIDGET(window));
+  if (gdk == nullptr || self->window_channel == nullptr) return G_SOURCE_REMOVE;
+  // A tile's size is the desktop's choice, not one to open with next time
+  // (where the desktop says it's a tile: Hyprland doesn't, and picks the size
+  // again itself).
+  const int not_chosen =
+      GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_ICONIFIED |
+      GDK_WINDOW_STATE_WITHDRAWN | GDK_WINDOW_STATE_TILED |
+      GDK_WINDOW_STATE_TOP_TILED | GDK_WINDOW_STATE_RIGHT_TILED |
+      GDK_WINDOW_STATE_BOTTOM_TILED | GDK_WINDOW_STATE_LEFT_TILED;
+  const gboolean maximized = gtk_window_is_maximized(window);
+  if (!maximized && (gdk_window_get_state(gdk) & not_chosen) != 0) {
+    return G_SOURCE_REMOVE;
+  }
+  gint width = 0, height = 0;
+  gtk_window_get_size(window, &width, &height);
+  g_autoptr(FlValue) at = fl_value_new_map();
+  fl_value_set_string_take(at, "width", fl_value_new_int(width));
+  fl_value_set_string_take(at, "height", fl_value_new_int(height));
+  fl_value_set_string_take(at, "maximized", fl_value_new_bool(maximized));
+  fl_method_channel_invoke_method(self->window_channel, "placed", at, nullptr,
+                                  nullptr, nullptr);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean window_changed_cb(GtkWidget* window, GdkEvent* event,
+                                  gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->placed_timer != 0) g_source_remove(self->placed_timer);
+  self->placed_timer = g_timeout_add(300, tell_placed, self);
+  return FALSE;
+}
+
+// Handles hon/window: setFullscreen(bool), isFullscreen(), and place({width,
+// height, maximized}), sent before the window shows. "placed" goes back the
+// same way when the user changes it.
 static void window_method_call_cb(FlMethodChannel* channel,
                                   FlMethodCall* call, gpointer user_data) {
   GtkWindow* window = GTK_WINDOW(user_data);
@@ -68,6 +122,24 @@ static void window_method_call_cb(FlMethodChannel* channel,
                                      GDK_WINDOW_STATE_FULLSCREEN) != 0;
     response = FL_METHOD_RESPONSE(
         fl_method_success_response_new(fl_value_new_bool(on)));
+  } else if (g_strcmp0(name, "place") == 0) {
+    FlValue* args = fl_method_call_get_args(call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      const gint64 width = int_in(args, "width");
+      const gint64 height = int_in(args, "height");
+      if (width >= kMinWidth && width <= 16384 && height >= kMinHeight &&
+          height <= 16384) {
+        gtk_window_set_default_size(window, width, height);
+        gtk_window_resize(window, width, height);
+      }
+      FlValue* maximized = fl_value_lookup_string(args, "maximized");
+      if (maximized != nullptr &&
+          fl_value_get_type(maximized) == FL_VALUE_TYPE_BOOL &&
+          fl_value_get_bool(maximized)) {
+        gtk_window_maximize(window);
+      }
+    }
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else {
     response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
   }
@@ -99,6 +171,11 @@ static void my_application_activate(GApplication* application) {
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1400, 880);
+  // A hint, which tiling desktops may go below, unlike a size request.
+  GdkGeometry least = {};
+  least.min_width = kMinWidth;
+  least.min_height = kMinHeight;
+  gtk_window_set_geometry_hints(window, nullptr, &least, GDK_HINT_MIN_SIZE);
 
   gtk_window_set_title(window, "Hon");
 
@@ -153,6 +230,10 @@ static void my_application_activate(GApplication* application) {
       "hon/window", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->window_channel, window_method_call_cb, window, nullptr);
+  g_signal_connect(window, "configure-event", G_CALLBACK(window_changed_cb),
+                   self);
+  g_signal_connect(window, "window-state-event", G_CALLBACK(window_changed_cb),
+                   self);
 
   self->links_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)), "hon/links",
@@ -233,6 +314,8 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->placed_timer != 0) g_source_remove(self->placed_timer);
+  self->placed_timer = 0;
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->window_channel);
   g_clear_object(&self->links_channel);

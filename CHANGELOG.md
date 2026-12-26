@@ -53,6 +53,9 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Added
 - **New Library.** It opens on large covers of the books you're reading. Swipe through them and tap Continue to open the page you left. As you scroll down, the cover shrinks into a slim bar.
+- **New look on computers.** The Library shows the picked title beside your covers, with its chapters: click a cover to see it, double-click to read. It can also be a list you sort by column. A title's chapters sit beside its cover in a wide window.
+- **Keyboard on computers.** Page Up, Page Down, Home and End scroll any page, Escape goes back, the menu key opens an item's menu, and Tab moves between the sidebar and the page.
+- **Window size.** On computers Hon opens at the size you left it, maximized or not.
 - **Reading progress on covers.** A ribbon shows how far you've read, and the line under the title how many chapters are left.
 - **Import your library from Mihon.** Settings › Backup and reset › Import from Mihon reads a backup made there: titles, categories and read chapters. Hon then finds each title on your sources. For 7 days, Undo takes it all back.
 - **Earlier versions.** Importing a library or settings, undoing an import, or resetting everything keeps what you had. Go back to it in Settings › Backup and reset.
@@ -82,6 +85,7 @@ and the files it exports and imports (settings, rules, backups).
 - **Dates.** “3 weeks ago” instead of a number of days.
 - **Extension checks.** They say “Blocked” when a site refuses your network, as many do with VPNs. A source that takes too long says what it was waiting for.
 - **Font on Linux.** Hon uses your desktop's font.
+- **Menus on computers open at once.** Right-click menus and the ones on buttons no longer unfold.
 
 ### Removed
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.

@@ -1,8 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show OffsetLayer, RenderFlow;
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/blacklist.dart';
@@ -43,6 +41,24 @@ void main() {
       .where((e) => e.findAncestorWidgetOfExactType<GalleryCard>() == null)
       .map((e) => (e.widget as Text).data ?? '')
       .firstWhere((x) => x.startsWith('Book '), orElse: () => '');
+
+  testWidgets('a window made narrower or wider keeps the big covers apart, on the same book', (t) async {
+    await open(t, 5, size: const Size(1280, 800));
+    await t.fling(covers, const Offset(-300, 0), 1000);
+    await t.pumpAndSettle();
+    expect(now(t), 'Book 4');
+    for (final width in [834.0, 1280.0]) {
+      t.view.physicalSize = Size(width, 800) * t.view.devicePixelRatio;
+      await t.pumpAndSettle();
+      expect(now(t), 'Book 4');
+      final at = [for (final e in find.descendant(of: covers, matching: find.byType(GalleryCover)).evaluate()) t.getRect(find.byWidget(e.widget))]
+        ..sort((a, b) => a.left.compareTo(b.left));
+      expect(at.length, greaterThanOrEqualTo(3));
+      for (var i = 1; i < at.length; i++) {
+        expect(at[i].left, greaterThan(at[i - 1].right), reason: '$width wide');
+      }
+    }
+  });
 
   testWidgets('swiping the big covers moves through the books and round again; swiping the grid changes category', (t) async {
     await open(t, 3);
@@ -167,26 +183,12 @@ void main() {
     expect(now(t), 'Book 1');
   });
 
-  testWidgets('PC: a click on a side cover, then the arrow keys', (t) async {
-    await open(t, 3, layout: 'desktop', size: const Size(1400, 860));
-    final box = t.getRect(covers);
-    await t.tapAt(Offset(box.right - 40, box.center.dy), kind: PointerDeviceKind.mouse);
-    await t.pumpAndSettle();
-    expect(now(t), 'Book 2');
-    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await t.pumpAndSettle();
-    expect(now(t), 'Book 1');
-    await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-    await t.pumpAndSettle();
-    expect(now(t), 'Book 2');
-  });
-
   for (final (layout, size, columns) in const [
     ('touch', Size(412, 915), 3),
     ('touch', Size(834, 1194), 4),
     ('touch', Size(1194, 834), 6),
     ('touch', Size(1280, 800), 7),
-    ('desktop', Size(1400, 860), 6),
+    ('desktop', Size(1400, 860), 4),
   ]) {
     testWidgets('$columns covers across at ${size.width.toInt()} ($layout), and the user\'s own size stays', (t) async {
       await open(t, 0, layout: layout, size: size);
@@ -198,7 +200,7 @@ void main() {
       expect(across(), columns);
       app.settings.set('grid.width', 300.0);
       await t.pumpAndSettle();
-      expect(across(), (size.width / 300).round() - (layout == 'desktop' ? 1 : 0));
+      expect(across(), layout == 'desktop' ? 2 : (size.width / 300).round());
       app.settings.set('grid.width', null);
       await t.pumpAndSettle();
       expect(across(), columns);

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -227,9 +229,7 @@ class ChapterList extends StatelessWidget {
             }
             return r - skipped;
           }
-          return SliverList.builder(
-            itemCount: rows + 2,
-            itemBuilder: (context, i) {
+          Widget item(BuildContext context, int i) {
               if (i == 0) {
                 final head = Padding(
                   padding: EdgeInsets.fromLTRB(4, 0, 0, gaps.isEmpty ? 8 : 0),
@@ -293,9 +293,32 @@ class ChapterList extends StatelessWidget {
                         final g => _GapRow(g as List<(int, int)>),
                       },
               );
-            },
-          );
+          }
+          if (!PlainRows.of(context)) return SliverList.builder(itemCount: rows + 2, itemBuilder: item);
+          // All as tall, so opening far down the list builds only what's there.
+          return SliverMainAxisGroup(slivers: [
+            SliverToBoxAdapter(child: item(context, 0)),
+            SliverFixedExtentList.builder(itemExtent: _plainHeight(context), itemCount: rows, itemBuilder: (context, i) => item(context, i + 1)),
+            SliverToBoxAdapter(child: item(context, rows + 1)),
+          ]);
   }
+}
+
+/// How tall a chapter's row is in [PlainRows].
+double _plainHeight(BuildContext context) => math.max(40, measureText(context, 'Ag', Theme.of(context).textTheme.bodyLarge).height + 12);
+
+/// How far down a [ChapterList] in [PlainRows] [e]'s row is.
+double chapterOffset(BuildContext context, Gallery series, ChapterEntry e) {
+  final list = _inOrder(series), at = list.indexWhere((x) => x.gallery.key == e.gallery.key);
+  final gaps = app.settings.b('chapters.gaps') ? app.chapters.gaps(series) : const <(int, int)>[];
+  final before = _gapsBetween(list, gaps).where((g) => g.$1 < at).length;
+  return 40 + (at + before) * _plainHeight(context);
+}
+
+/// "Continue: Chapter 4".
+String readLabel(Gallery series) {
+  final (:at, :started) = app.chapters.progress(series);
+  return at == null ? tr('Read') : '${started ? tr('Continue') : tr('Read')}: ${at.entry.chapter.label}';
 }
 
 /// Listens to downloads itself, so a finished page only rebuilds rows on screen.
@@ -350,7 +373,7 @@ class _ChapterRow extends StatelessWidget {
           final task = app.downloads.taskFor(e.gallery);
           final busy = task != null && task.status != DlStatus.failed && task.status != DlStatus.done;
           final reached = h != null && !done && pages > 0 ? tr('Page {page} of {pages}', {'page': h.page + 1, 'pages': pages}) : null;
-          final facts = [
+          final facts = PlainRows.shortOf(context) ? [if (reached == null && pages > 0) plural(pages, '1 page', '{n} pages')] : [
             if (e.chapter.posted != null && e.chapter.posted!.year > 2000) e.chapter.posted!.toIso8601String().substring(0, 10),
             if (e.chapter.groups.isNotEmpty) e.chapter.groups.join(', '),
             if (e.chapter.language.isNotEmpty) e.chapter.language.toUpperCase(),
@@ -393,14 +416,40 @@ class _ChapterRow extends StatelessWidget {
           } else {
             trailing = const SizedBox(width: 48);
           }
+          final plain = PlainRows.of(context), started = h != null && !done;
+          final under = reached != null || facts.isNotEmpty
+              ? Text.rich(
+                  TextSpan(children: [
+                    if (reached != null) TextSpan(text: reached, style: TextStyle(color: p.s.primary)),
+                    if (reached != null && facts.isNotEmpty) const TextSpan(text: '  ·  '),
+                    TextSpan(text: facts.join('  ·  ')),
+                  ]),
+                  maxLines: plain ? 1 : null,
+                  overflow: plain ? TextOverflow.ellipsis : null,
+                  style: text.bodySmall?.copyWith(color: done && !plain ? p.done : p.muted))
+              : null;
+          final radius = plain ? BorderRadius.circular(Radii.sm) : null;
+          final name = Text(e.chapter.label,
+              maxLines: plain ? 1 : 2,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodyLarge?.copyWith(
+                  color: done ? (plain ? p.muted : p.done) : app.chapters.readable(e) ? null : p.muted, fontWeight: started ? FontWeight.w600 : null));
           return InkWell(
+            borderRadius: radius,
             onTap: app.chapters.readable(e) || sel != null ? () => _tap(context, done: done, spot: h?.spot) : null,
             onLongPress: () => _longPress(context, done: done),
             onSecondaryTapUp: (d) => _menu(context, d.globalPosition, done: done),
             child: Ink(
-             color: picked ? p.s.primaryContainer.withValues(alpha: .45) : null,
-             child: Padding(
-              padding: const EdgeInsets.fromLTRB(0, 6, 4, 6),
+             decoration: BoxDecoration(
+                 borderRadius: radius,
+                 color: picked
+                     ? p.s.primaryContainer.withValues(alpha: .45)
+                     // The one being read, as rows on the page have no lines to find it by.
+                     : plain && started
+                         ? p.s.onSurface.withValues(alpha: .07)
+                         : null),
+             child: ConstrainedBox(constraints: BoxConstraints(minHeight: plain ? _plainHeight(context) : 0), child: Padding(
+              padding: plain ? const EdgeInsets.fromLTRB(4, 0, 4, 0) : const EdgeInsets.fromLTRB(0, 6, 4, 6),
               child: Row(children: [
                 SizedBox(
                   width: 16,
@@ -413,26 +462,15 @@ class _ChapterRow extends StatelessWidget {
                           ),
                         ),
                 ),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(e.chapter.label,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.bodyLarge?.copyWith(
-                            color: done ? p.done : app.chapters.readable(e) ? null : p.muted, fontWeight: h != null && !done ? FontWeight.w600 : null)),
-                    if (reached != null || facts.isNotEmpty)
-                      Text.rich(
-                          TextSpan(children: [
-                            if (reached != null) TextSpan(text: reached, style: TextStyle(color: p.s.primary)),
-                            if (reached != null && facts.isNotEmpty) const TextSpan(text: '  ·  '),
-                            TextSpan(text: facts.join('  ·  ')),
-                          ]),
-                          style: text.bodySmall?.copyWith(color: done ? p.done : p.muted)),
-                  ]),
-                ),
+                if (plain) ...[
+                  Expanded(flex: 3, child: name),
+                  if (under != null) ...[const SizedBox(width: 16), Expanded(flex: 2, child: Align(alignment: AlignmentDirectional.centerEnd, child: under))],
+                  const SizedBox(width: 8),
+                ] else
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [name, ?under])),
                 trailing,
               ]),
-             ),
+             )),
             ),
           );
         },
@@ -446,11 +484,11 @@ class _GapRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        padding: PlainRows.of(context) ? const EdgeInsets.symmetric(horizontal: 16) : const EdgeInsets.fromLTRB(16, 10, 16, 10),
         child: Row(children: [
           Icon(Icons.warning_amber_rounded, size: 18, color: StatusColors.warn(context)),
           const SizedBox(width: 10),
-          Expanded(child: Text(_missingLabel(gaps), style: RowText.help(context))),
+          Expanded(child: Text(_missingLabel(gaps), maxLines: PlainRows.of(context) ? 1 : null, overflow: PlainRows.of(context) ? TextOverflow.ellipsis : null, style: RowText.help(context))),
         ]),
       );
 }

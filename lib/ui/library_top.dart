@@ -2,20 +2,26 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/l10n.dart';
 import '../core/local_pages.dart';
+import '../core/models.dart';
 import '../core/shelf.dart';
+import 'chapters.dart';
+import 'detail_screen.dart' show TagChip;
 import 'gallery_card.dart';
 import 'kit/kit.dart';
+import 'shelf_ui.dart';
 import 'title_page.dart' show CoverTheme;
 import 'tokens.dart';
 import 'widgets.dart';
+
+part 'library_panel.dart';
 
 /// Sideways swipe progress between categories, in list widths; the names follow it.
 class CategorySwipe extends ValueNotifier<double> {
@@ -143,7 +149,7 @@ typedef _Look = ({double width, double height, double gap, bool wide});
 
 /// The books being read over a category's [grid]: large covers to swipe through, and the one in
 /// the middle's name with a button to read on. Scrolled up, that cover shrinks with the page into
-/// a slim line that stays. They slide away under the bar while [hidden], and back. [room] is the
+/// a slim line that stays; a desktop has only that line. They slide away under the bar while [hidden], and back. [room] is the
 /// size of the page's list, [scroll] its position.
 class LibraryTop extends StatefulWidget {
   const LibraryTop({super.key, required this.category, required this.books, required this.room, required this.grid, this.scroll, this.hidden = false});
@@ -160,7 +166,7 @@ class LibraryTop extends StatefulWidget {
 class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateMixin {
   PageController? _pages;
   final _at = ValueNotifier(0);
-  double _slot = 0;
+  double _share = 0;
   bool _round = false;
 
   /// Blurred by the user's filters, and tapped to be shown.
@@ -241,14 +247,14 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
   int _start = 0;
 
   PageController _controller(double slot) {
-    final round = _count > 2;
-    if (_pages != null && (slot != _slot || round != _round)) _drop(_at.value % _count);
+    final round = _count > 2, share = (slot / widget.room.width).clamp(.05, 1.0);
+    if (_pages != null && (share != _share || round != _round)) _drop(_at.value % _count);
     if (_pages case final c?) return c;
-    _slot = slot;
+    _share = share;
     _round = round;
     final first = _start + (round ? _rounds * _count : 0);
     _at.value = first;
-    return _pages = PageController(initialPage: first, viewportFraction: (slot / widget.room.width).clamp(.05, 1.0));
+    return _pages = PageController(initialPage: first, viewportFraction: share);
   }
 
   @override
@@ -257,21 +263,14 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
     _slide.dispose();
     _pages?.dispose();
     _at.dispose();
-    _keys.dispose();
     super.dispose();
   }
 
-  /// The arrow keys turn the covers once one was clicked.
-  final _keys = FocusNode(debugLabel: 'big covers');
-
-  void _go(int page) {
-    if (isDesktop(context)) _keys.requestFocus();
-    Motion.page(_pages!, page, d: Motion.slow);
-  }
+  void _go(int page) => Motion.page(_pages!, page, d: Motion.slow);
 
   _Look? _look(BuildContext context) {
-    if (app.settings.s('lib.reading') != 'covers') return null;
-    final room = widget.room, wide = isDesktop(context) || isTablet(context);
+    if (app.settings.s('lib.reading') != 'covers' || isDesktop(context)) return null;
+    final room = widget.room, wide = isTablet(context);
     final aspect = app.settings.d('grid.aspect');
     // Room for its name under it and the start of the grid.
     final height = math.min(room.width * (wide ? .6 : .74) / aspect, (room.height - BarRoom.of(context)) * .7);
@@ -346,7 +345,7 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
         look == null
             ? const SizedBox()
             : _Covers(
-                key: ObjectKey(pages), pages: pages!, keys: _keys, count: _count, round: _round, look: look, book: _book, revealed: _revealed, onPage: (i) => _at.value = i, go: _go, onReveal: _reveal),
+                key: ObjectKey(pages), pages: pages!, count: _count, round: _round, look: look, book: _book, revealed: _revealed, onPage: (i) => _at.value = i, go: _go, onReveal: _reveal),
         IgnorePointer(
           child: ExcludeSemantics(
             child: now((_, r) {
@@ -388,9 +387,8 @@ TextStyle? _bigStyle(BuildContext context, {required bool wide}) => Theme.of(con
 
 class _Covers extends StatelessWidget {
   const _Covers(
-      {super.key, required this.pages, required this.keys, required this.count, required this.round, required this.look, required this.book, required this.revealed, required this.onPage, required this.go, required this.onReveal});
+      {super.key, required this.pages, required this.count, required this.round, required this.look, required this.book, required this.revealed, required this.onPage, required this.go, required this.onReveal});
   final PageController pages;
-  final FocusNode keys;
   final int count;
   final bool round;
   final _Look look;
@@ -399,39 +397,23 @@ class _Covers extends StatelessWidget {
   final void Function(int page) onPage, go;
   final void Function(LibraryRow) onReveal;
 
-  int get _now => pages.hasClients && pages.position.haveDimensions ? pages.page!.round() : pages.initialPage;
-
-  void _step(int by) {
-    final to = _now + by;
-    if (round || to >= 0 && to < count) go(to);
-  }
-
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _step(-1),
-          const SingleActivator(LogicalKeyboardKey.arrowRight): () => _step(1),
-        },
-        child: Focus(
-          focusNode: keys,
-          child: Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: SizedBox(
-            height: look.height,
-            // The page's bars follow its own list only.
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (_) => true,
-              child: PageView.builder(
-                controller: pages,
-                clipBehavior: Clip.none,
-                physics: count == 1 ? const NeverScrollableScrollPhysics() : null,
-                itemCount: round ? null : count,
-                onPageChanged: onPage,
-                itemBuilder: (context, i) => _BigCover(book(i), page: i, pages: pages, look: look, revealed: revealed, go: go, onReveal: onReveal),
-              ),
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: SizedBox(
+          height: look.height,
+          // The page's bars follow its own list only.
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (_) => true,
+            child: PageView.builder(
+              controller: pages,
+              clipBehavior: Clip.none,
+              physics: count == 1 ? const NeverScrollableScrollPhysics() : null,
+              itemCount: round ? null : count,
+              onPageChanged: onPage,
+              itemBuilder: (context, i) => _BigCover(book(i), page: i, pages: pages, look: look, revealed: revealed, go: go, onReveal: onReveal),
             ),
           ),
-        ),
         ),
       );
 }
@@ -782,7 +764,7 @@ class _Spot extends StatelessWidget {
 
 /// [child] in the accent of [row]'s cover, when the user wants colours from covers.
 class _CoverAccent extends StatefulWidget {
-  const _CoverAccent(this.row, {required this.child});
+  const _CoverAccent(this.row, {super.key, required this.child});
   final LibraryRow row;
   final Widget child;
   @override

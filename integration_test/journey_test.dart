@@ -189,7 +189,7 @@ void main() {
     // The Library goes on from there: chapter 1 is still to be read, chapter 2 was left open.
     await section(t, tr('Library'));
     await until(t, () => 'being read', () => a.readingNow.of(a.libraryRows.rows(a.shelf.all, '')).isNotEmpty);
-    await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Continue'))}\$')));
+    await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Continue'))}(: .*)?\$')));
     await seen(t, find.byType(ReaderScreen));
     await quit(t, a);
   });

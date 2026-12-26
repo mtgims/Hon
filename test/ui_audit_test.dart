@@ -871,13 +871,16 @@ Future<void> tour(Audit a) async {
   await settle(t, 6);
   await a.check('Series page');
   await a.menusHere();
-  await t.ensureVisible(find.text(tr('About')).first);
-  await settle(t);
-  await t.tap(find.text(tr('About')).hitTestable().first);
-  await settle(t, 2);
-  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
-  await settle(t);
-  await a.check('Series page › About');
+  // A wide window has it under the title, with no tab.
+  if (find.text(tr('About')).evaluate().isNotEmpty) {
+    await t.ensureVisible(find.text(tr('About')).first);
+    await settle(t);
+    await t.tap(find.text(tr('About')).hitTestable().first);
+    await settle(t, 2);
+    await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
+    await settle(t);
+    await a.check('Series page › About');
+  }
   await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, -600));
   await settle(t);
   await a.check('Series page, scrolled', targets: false);
@@ -892,6 +895,13 @@ Future<void> tour(Audit a) async {
   app.settings.set('lib.reading', 'line');
   await settle(t);
   await a.check('Library, one line');
+  if (find.byTooltip(tr('Show as a list')).evaluate().isNotEmpty) {
+    await t.tap(find.byTooltip(tr('Show as a list')));
+    await settle(t);
+    await a.check('Library as a list');
+    await t.tap(find.byTooltip(tr('Show as covers')));
+    await settle(t);
+  }
 
   // A card's own menu: long press on touch, right click on desktop.
   final card = find.byType(GalleryCard).hitTestable().first;
