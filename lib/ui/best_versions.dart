@@ -125,7 +125,9 @@ class BestBy extends StatelessWidget {
   const BestBy({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Watch(on: [app.settings.part('versions.rank')], builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     final rank = options.firstWhere((o) => o.key == 'versions.rank'), by = app.settings.s('versions.rank');
     return TextButton(
       style: TextButton.styleFrom(foregroundColor: Palette(context).muted, padding: const EdgeInsets.only(left: 12, right: 4)),

@@ -10,7 +10,7 @@ import '../core/l10n.dart';
 import 'gallery_card.dart' show blurredCover;
 import 'kit/kit.dart';
 import 'tokens.dart';
-import 'widgets.dart' show CoverSettled;
+import 'widgets.dart' show CoverSettled, Watch;
 
 /// The title a wide desktop page shows beside its list. Cards tell it what's clicked and follow it
 /// for their outline, like a [Selection].
@@ -202,7 +202,9 @@ class _BackdropState extends State<_Backdrop> with TickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Watch(on: [app.settings.part('grid.aspect')], builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     final p = Palette(context);
     // The size the title's panel draws it at, so it's the same picture and here as soon; the blur
     // hides what a larger one would add.
