@@ -25,7 +25,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop-library.png" alt="Hon's Library in the desktop layout: a grid of series covers with unread counts, and categories in the sidebar" width="880">
+  <img src="docs/screenshots/desktop-library.webp" alt="Hon's Library in the desktop layout: a grid of covers, the picked series beside it with a button to continue and its chapters, and categories in the sidebar" width="880">
 </p>
 
 ---
@@ -53,16 +53,16 @@ Hon reads the manga, comics and image galleries on your disk, and the sites you 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/desktop-blacklist.png" alt="Filters: rules you wrote, grouped into lists"></td>
-    <td width="50%"><img src="docs/screenshots/desktop-settings.png" alt="Appearance settings in the light theme with a blue accent"></td>
+    <td width="50%"><img src="docs/screenshots/desktop-blacklist.webp" alt="Filters: rules you wrote, grouped into lists"></td>
+    <td width="50%"><img src="docs/screenshots/desktop-settings.webp" alt="Appearance settings in the light theme with a blue accent"></td>
   </tr>
   <tr>
     <td align="center">Filters you write yourself, in as many lists as you like</td>
     <td align="center">Light or dark theme, any accent color</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/desktop-reader.png" alt="Reader showing two pages side by side, right to left"></td>
-    <td width="50%"><img src="docs/screenshots/desktop-gallery.png" alt="A series page with its chapters, and the chapters missing from it marked"></td>
+    <td width="50%"><img src="docs/screenshots/desktop-reader.webp" alt="Reader showing two pages of Pepper&amp;Carrot side by side"></td>
+    <td width="50%"><img src="docs/screenshots/desktop-gallery.webp" alt="A series page, its chapters beside the cover and the chapters missing from it marked"></td>
   </tr>
   <tr>
     <td align="center">Reader with two-page spreads</td>
@@ -71,20 +71,20 @@ Hon reads the manga, comics and image galleries on your disk, and the sites you 
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/phone-library.png" alt="Library in the touch layout" width="27%">&nbsp;
-  <img src="docs/screenshots/phone-gallery.png" alt="A series page in the touch layout" width="27%">&nbsp;
-  <img src="docs/screenshots/phone-reader.png" alt="A long-strip title in continuous scroll, with the reader's controls shown" width="27%">
+  <img src="docs/screenshots/phone-library.webp" alt="Library in the touch layout: a large cover of the series being read, above the grid of all covers" width="27%">&nbsp;
+  <img src="docs/screenshots/phone-gallery.webp" alt="A series page in the touch layout" width="27%">&nbsp;
+  <img src="docs/screenshots/phone-reader.webp" alt="A comic in continuous scroll, with the reader's controls shown" width="27%">
 </p>
 
 <p align="center"><sub>The touch layout, as on a phone, in the Material style…</sub></p>
 
 <p align="center">
-  <img src="docs/screenshots/ios-library.png" alt="Library in the iOS style: the large title beside a glass capsule of buttons, and a floating tab bar" width="27%">&nbsp;
-  <img src="docs/screenshots/ios-gallery.png" alt="A series page in the iOS style: Read as a capsule, its other buttons in one glass capsule over the chapters" width="27%">&nbsp;
-  <img src="docs/screenshots/ios-reader.png" alt="The reader in the iOS style, its controls floating over the page as glass islands" width="27%">
+  <img src="docs/screenshots/ios-library.webp" alt="Library in the iOS style: the categories beside a glass capsule of buttons, and a floating tab bar" width="27%">&nbsp;
+  <img src="docs/screenshots/ios-gallery.webp" alt="A series page in the iOS style: Continue as a capsule beside a glass capsule with its other buttons" width="27%">&nbsp;
+  <img src="docs/screenshots/ios-reader.webp" alt="The reader in the iOS style, its controls floating over the page as glass islands" width="27%">
 </p>
 
-<p align="center"><sub>…and in the iOS style (Settings › Appearance › Style). All screenshots use generated placeholder titles.</sub></p>
+<p align="center"><sub>…and in the iOS style (Settings › Appearance › Style). The reader shows <a href="https://www.peppercarrot.com">Pepper&amp;Carrot</a> by David Revoy, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Covers belong to their owners and are only examples: Hon comes with no titles.</sub></p>
 
 ## Install
 
