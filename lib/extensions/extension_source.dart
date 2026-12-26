@@ -46,6 +46,10 @@ class ExtensionSource extends Source {
   @override
   Duration get waiting => ext.waiting;
   @override
+  DateTime? get asksToWaitUntil => ext.asksToWaitUntil;
+  @override
+  Duration get heldBack => ext.heldBack;
+  @override
   bool get hasFavorites => _caps.contains('favorites');
   @override
   bool get canEditFavorites => _caps.contains('editFavorites');

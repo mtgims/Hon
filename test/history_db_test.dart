@@ -119,6 +119,26 @@ void main() {
         {ch(0).key: (page: 6, within: null), ch(1).key: (page: 3, within: .5)});
   });
 
+  test('a hon.db made before titles kept how far they are read opens with its titles, counted again', () async {
+    final raw = sqlite3.open(path('hon.db'));
+    for (final sql in honSchema.create.where((s) => !s.startsWith('ALTER TABLE summary'))) {
+      raw.execute(sql);
+    }
+    raw
+      ..execute("INSERT INTO history (series, chapter, page, at, pages) VALUES ('site:s', 'c1', 6, 1000000, 10)")
+      ..execute("INSERT INTO summary (series, unread, chapters, inputs, stale) VALUES ('site:s', 3, 4, 'then', 0)")
+      ..execute('PRAGMA user_version = 3')
+      ..close();
+    final h = await history();
+    expect((await h.everything())[ch(0).key]!.page, 6);
+    await closeAll();
+    final after = sqlite3.open(path('hon.db'));
+    addTearDown(after.close);
+    expect(after.select('PRAGMA user_version').single.values.single, 4);
+    final row = after.select('SELECT unread, done, total FROM summary').single;
+    expect(row.values, [3, 0, 0]);
+  });
+
   test('a history.json an older Hon wrote after the move comes in again, and what was read later wins', () async {
     final t0 = DateTime(2026, 1, 1, 10), later = DateTime.now().add(const Duration(hours: 1));
     Map<String, Object?> e(Gallery g, int page, DateTime at) => {'gallery': g.toJson(), 'page': page, 'at': at.toIso8601String()};

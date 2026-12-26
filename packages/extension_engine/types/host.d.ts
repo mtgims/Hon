@@ -72,7 +72,7 @@ declare namespace ExtensionHost {
   type ErrorCode =
     | 'network' | 'timeout' | 'tooLarge' | 'badUrl' | 'badHeader' | 'badSelector' | 'badTarget'
     | 'pageGone' | 'badJson' | 'secretHost' | 'badCookie' | 'storageFull' | 'badKey' | 'browserCheck' | 'badCrypto'
-    | 'browser' | 'hostNotListed' | 'noFile';
+    | 'browser' | 'hostNotListed' | 'noFile' | 'limit';
 
   /** Bytes in: a string (UTF-8), an encoding object, or an array of numbers 0–255. */
   type Bytes = string | { hex: string } | { base64: string } | { latin1: string } | { utf8: string } | number[] | Uint8Array | ArrayBuffer;

@@ -179,7 +179,7 @@ void main() {
     final r = search.results;
     final group = groupVersions({mine.source: [mine], ...r}).firstWhere((gr) => gr.copies.any((c) => c.key == mine.key));
     expect(group.copies.map((g) => g.source).toSet(), {'es', 'md', 'en'});
-    expect(en.searched.length, lessThanOrEqualTo(3), reason: 'versions.names');
+    expect(en.searched.length, lessThanOrEqualTo(3), reason: 'the most names one source is asked');
   });
 
   test('Compare sources asks a site again by a name another copy brought in without waiting for the slowest site', () async {
@@ -187,7 +187,7 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
     app.sources.clear();
-    app.settings.set('search.parallel', 4.0);
+    app.copies.atOnce = 4;
     final mine = series('es', 'Guía de supervivencia del extra de la academia', numbers: upTo(120), lang: 'es');
     app.sources['es'] = SiteLike('es', 'Spanish site', [mine], langs: ['es']);
     app.sources['md'] = SiteLike('md', 'MangaDex', [_onMangaDex()]);

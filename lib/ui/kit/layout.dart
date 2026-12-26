@@ -1,6 +1,8 @@
 part of 'kit.dart';
 
-bool isDesktop(BuildContext c) => switch (app.settings.s('ui.layout')) {
+bool isDesktop(BuildContext c) => onDesktop;
+
+bool get onDesktop => switch (app.settings.s('ui.layout')) {
       'desktop' => true,
       'touch' => false,
       _ => defaultTargetPlatform == TargetPlatform.linux ||
@@ -18,6 +20,9 @@ bool iosStyle(BuildContext c) =>
 
 /// Where a column narrower than its page sits: beside the sidebar on desktop, centered on touch.
 Alignment columnAlign(BuildContext c) => isDesktop(c) ? Alignment.topLeft : Alignment.topCenter;
+
+/// Around a page of settings; on computers its rows start where the page's title does.
+EdgeInsets settingsPadding(BuildContext c) => isDesktop(c) ? const EdgeInsets.fromLTRB(24, 20, 24, 24) : const EdgeInsets.all(16);
 
 bool isTablet(BuildContext c) => !isDesktop(c) && MediaQuery.sizeOf(c).shortestSide >= 600;
 
@@ -88,6 +93,28 @@ class AppWindow {
     }
   }
 
+  /// Gives the window the size it was left with, before it shows, and keeps the one the user gives
+  /// it from then on. macOS does both by itself.
+  static void remember(Settings settings) {
+    if (defaultTargetPlatform != TargetPlatform.linux && defaultTargetPlatform != TargetPlatform.windows) return;
+    _c.setMethodCallHandler((call) async {
+      if (call.method != 'placed') return;
+      final a = call.arguments as Map, last = settings.window;
+      final maximized = a['maximized'] == true;
+      // Maximized, it keeps the size it goes back to.
+      settings.window = (
+        width: maximized ? last?.width ?? 0 : (a['width'] as num).toDouble(),
+        height: maximized ? last?.height ?? 0 : (a['height'] as num).toDouble(),
+        maximized: maximized,
+      );
+    });
+    final at = settings.window;
+    if (at == null) return;
+    unawaited(_c.invokeMethod<void>('place', {'width': at.width.round(), 'height': at.height.round(), 'maximized': at.maximized}).catchError(
+        (Object _) {}, // The window keeps its usual size.
+        test: (e) => e is MissingPluginException));
+  }
+
   static Future<void> toggle() async => setFullscreen(!await isFullscreen());
 }
 
@@ -100,5 +127,8 @@ class Palette {
   Color get raised => s.surfaceContainerHighest;
   Color get border => s.outlineVariant;
   Color get muted => s.onSurfaceVariant;
+
+  /// What's done with, on a [card]: as dim as text there can be and stay readable.
+  Color get done => Color.alphaBlend(muted.withValues(alpha: s.brightness == Brightness.dark ? .65 : .82), card);
   BorderSide get side => app.settings.b('theme.borders') ? BorderSide(color: border) : BorderSide.none;
 }

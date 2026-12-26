@@ -20,6 +20,10 @@ class Navigation extends ChangeNotifier {
 
   final popups = RootPopups();
 
+  /// What Escape does before it goes back, the newest first: true from one that had something to end.
+  final escapes = <bool Function()>[];
+  bool escape() => escapes.reversed.any((f) => f());
+
   /// Bumped when the current section is tapped again; visible lists go to the top.
   final topSignal = ValueNotifier<int>(0);
 
@@ -50,6 +54,12 @@ class Navigation extends ChangeNotifier {
 
   /// What the desktop search field holds, so the list can narrow to matching sources.
   final browseTyped = ValueNotifier('');
+
+  /// Words from the sidebar's box for the search the Search section already shows.
+  final searchWords = ValueNotifier<String?>(null);
+
+  /// What the Search section shows results for, for the sidebar's box.
+  final searched = ValueNotifier('');
 
   /// Set by the sidebar.
   final searchRequest = ValueNotifier<FeedTab?>(null);

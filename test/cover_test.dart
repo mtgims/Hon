@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hon/core/library.dart';
+import 'package:hon/core/local_pages.dart';
 import 'package:hon/platform/binding.dart';
 import 'package:hon/ui/widgets.dart';
 import 'package:material_ui/material_ui.dart';

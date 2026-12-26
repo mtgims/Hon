@@ -1,21 +1,21 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
-import '../core/downloads.dart';
+import '../core/catalogue.dart' show catalogueSource;
 import '../core/query.dart';
 import '../core/settings.dart';
-import '../core/shelf.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
+import 'beside.dart';
 import 'browse.dart';
 import 'catalogue_screen.dart';
 import 'kit/kit.dart';
 import 'feed.dart';
-import 'gallery_card.dart';
-import 'library_screen.dart';
+import 'picked_title.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
@@ -168,46 +168,50 @@ class _TabbedState extends State<_Tabbed> {
                     ? const SizedBox()
                     : i == Navigation.sourcesTab
                         ? const SourcesView()
-                        : TickerMode(enabled: i == shown && TickerMode.valuesOf(context).enabled, child: browseTabBody(i, tabs)),
+                        : TickerMode(enabled: i == shown && TickerMode.valuesOf(context).enabled, child: PickList(view: i, child: browseTabBody(context, i, tabs))),
             ],
           );
-          if (Navigation.catalogueIndex(shown) case final c?) {
-            return Pane(
-              title: catalogueTabName(app.settings.catalogueTabs[c]),
+          final c = Navigation.catalogueIndex(shown), field = browse && app.settings.b('nav.search');
+          // As wide as its hint, and no wider than the other two buttons leave.
+          double fieldWidth(double room) => math.min(room - 104, measureText(context, searchHint(c == null ? allSources : catalogueSource), Theme.of(context).textTheme.bodyMedium).width + 68);
+          final feed = c == null && shown != Navigation.sourcesTab ? tabs[shown] : null;
+          return BrowseBeside(
+            view: shown,
+            on: shown != Navigation.sourcesTab,
+            builder: (context, beside, width) {
+              final room = width * Pane.actionsShare, fieldWide = fieldWidth(room);
+              return Pane(
+              clear: beside,
+              title: feed?.name ?? (c == null ? tr('Sources') : catalogueTabName(app.settings.catalogueTabs[c])),
+              subtitle: feed == null ? null : describe(feed),
               actions: [
-                BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
-                MenuButton(moreIcon(context), tr('More'), () => catalogueTabActions(context, c)),
+                if (field && feed == null) SizedBox(width: fieldWide, child: SearchLauncher(key: ValueKey(c == null), source: c == null ? null : catalogueSource, width: fieldWide)),
+                if (c != null) ...[
+                  const SizedBox(width: Gaps.min),
+                  ...catalogueFilters(context, c, room - (field ? fieldWide + Gaps.min : 0) - 40),
+                  MenuButton(moreIcon(context), tr('More'), () => [
+                        ...catalogueTabActions(context, c),
+                        const MenuAct.divider(),
+                        MenuAct(tr('Refresh'), () => nav.refreshSignal.value++, icon: Icons.refresh),
+                      ]),
+                ],
+                if (feed != null) ...[
+                  BarAction(Icons.edit_outlined, tr('Edit feed'), () async {
+                    final r = await editQuery(context, feed, withName: true);
+                    if (r != null) app.settings.tabs = [...app.settings.tabs]..[shown] = r;
+                  }),
+                  MenuButton(moreIcon(context), tr('More'), () => [
+                        ...feedActions(context, shown, at, list: inSidebar).where((a) => a.label != tr('Edit…')),
+                        const MenuAct.divider(),
+                        MenuAct(tr('Refresh'), () => nav.refreshSignal.value++, icon: Icons.refresh),
+                        ...layoutActions(),
+                      ]),
+                ],
               ],
-              toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                if (app.settings.b('nav.search')) const Padding(padding: EdgeInsets.only(bottom: 10), child: SearchLauncher()),
-                ?chips,
-              ]),
+              toolbar: chips,
               body: body,
             );
-          }
-          if (shown == Navigation.sourcesTab) {
-            return Pane(
-                title: tr('Sources'),
-                toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  if (app.settings.b('nav.search')) const Padding(padding: EdgeInsets.only(bottom: 10), child: SearchLauncher()),
-                  ?chips,
-                ]),
-                body: body);
-          }
-          final t = tabs[shown];
-          return Pane(
-            title: t.name,
-            subtitle: describe(t),
-            actions: [
-              BarAction(Icons.edit_outlined, tr('Edit feed'), () async {
-                final r = await editQuery(context, t, withName: true);
-                if (r != null) app.settings.tabs = [...tabs]..[shown] = r;
-              }),
-              BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
-              const GridTools(),
-            ],
-            toolbar: chips,
-            body: body,
+            },
           );
         },
       );
@@ -225,10 +229,10 @@ String browseTabName(int i) {
 }
 
 /// What a catalogue or feed tab shows.
-Widget browseTabBody(int i, List<FeedTab> tabs) {
+Widget browseTabBody(BuildContext context, int i, List<FeedTab> tabs) {
   if (Navigation.catalogueIndex(i) case final c?) {
     final q = app.settings.catalogueTabs[c].query;
-    return CatalogueGrid(q, header: CatalogueFilterBar(c), key: ValueKey('catalogue $c ${q.toJson()}'));
+    return CatalogueGrid(q, header: isDesktop(context) ? null : CatalogueFilterBar(c), key: ValueKey('catalogue $c ${q.toJson()}'));
   }
   return feedFor(tabs[i], key: ValueKey('${tabs[i].source}${tabs[i].query.toJson()}'));
 }
@@ -236,7 +240,8 @@ Widget browseTabBody(int i, List<FeedTab> tabs) {
 int shownBrowseOrFeed(bool browse) => browse ? shownBrowseTab() : shownFeedTab();
 
 /// [at] is the selection of the screen showing it.
-List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at) {
+/// [list]: its feeds are one under another there.
+List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at, {bool list = false}) {
   final s = app.settings, tabs = s.tabs, t = tabs[i];
   void move(int d) {
     s.tabs = [...tabs]
@@ -247,19 +252,16 @@ List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at) {
 
   return [
     MenuAct.header(t.name),
-    MenuAct(tr('Edit'), () async {
+    MenuAct(tr('Edit…'), () async {
       final r = await editQuery(context, t, withName: true);
-      if (r != null) s.tabs = [...tabs]..[i] = r;
+      if (r != null) s.tabs = [...s.tabs]..[i] = r;
     }, icon: Icons.edit_outlined),
     MenuAct(tr('Open in Search'), () => searchFor(t), icon: Icons.search),
-    MenuAct(tr('Duplicate'), () => s.tabs = [...tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = '${t.name} copy'), icon: Icons.copy),
-    MenuAct(tr('Move left'), i == 0 ? null : () => move(-1), icon: Icons.arrow_back),
-    MenuAct(tr('Move right'), i == tabs.length - 1 ? null : () => move(1), icon: Icons.arrow_forward),
+    MenuAct(tr('Duplicate'), () => s.tabs = [...tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = tr('{name} copy', {'name': t.name})), icon: Icons.control_point_duplicate),
+    MenuAct(list ? tr('Move up') : tr('Move left'), i == 0 ? null : () => move(-1), icon: list ? Icons.arrow_upward : Icons.arrow_back),
+    MenuAct(list ? tr('Move down') : tr('Move right'), i == tabs.length - 1 ? null : () => move(1), icon: list ? Icons.arrow_downward : Icons.arrow_forward),
     const MenuAct.divider(),
-    MenuAct(tr('Remove'), () {
-      s.tabs = [...tabs]..removeAt(i);
-      toast(context, '“${t.name}” removed', undo: () => s.tabs = tabs);
-    }, icon: Icons.delete_outline, danger: true),
+    MenuAct(tr('Remove'), () => removeFeed(context, i), icon: Icons.delete_outline, danger: true),
   ];
 }
 
@@ -358,7 +360,7 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
                 for (final i in order)
                   i == Navigation.sourcesTab
                       ? const SourcesView()
-                      : TickerMode(enabled: i == shownBrowseOrFeed(widget.browse) && TickerMode.valuesOf(context).enabled, child: browseTabBody(i, tabs)),
+                      : TickerMode(enabled: i == shownBrowseOrFeed(widget.browse) && TickerMode.valuesOf(context).enabled, child: browseTabBody(context, i, tabs)),
               ]),
             ),
           ),
@@ -377,7 +379,7 @@ class FavoritesScreen extends StatefulWidget {
 }
 
 class _FavoritesScreenState extends State<FavoritesScreen> {
-  final _header = GlobalKey(), _search = FocusNode();
+  final _header = GlobalKey(), _search = FocusNode(), _text = TextEditingController();
   late String source = widget.source ?? '';
   String query = '', folder = '';
   String? progress;
@@ -396,6 +398,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     nav.refreshSignal.removeListener(_reloadFolders);
     _sync.stop();
     _search.dispose();
+    _text.dispose();
     super.dispose();
   }
 
@@ -438,7 +441,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.secrets, app.extensions]),
-        builder: (context, _) {
+        builder: (context, _) => WidthBuilder(builder: (context, page) {
           final one = widget.source != null;
           final all = [...app.sources.values.where((x) => x.hasFavorites && (!one || x.id == widget.source))];
           void Function()? back = one ? () => Navigator.of(context).maybePop() : null;
@@ -463,37 +466,79 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 for (final f in folders)
                   MenuAct(f.name, () => setState(() => folder = f.id), checked: f.id == folder, hint: f.count > 0 ? '${f.count}' : ''),
               ];
+          final desk = isDesktop(context), segments = [for (final x in all) (x.id, x.name)];
+          Widget searchBox({double? width}) => SearchBox(tr('Search favorites'),
+              controller: _text,
+              focus: _search,
+              width: width ?? 280,
+              onSubmitted: (v) => setState(() => query = v.trim()),
+              suffix: query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: tr('Clear'),
+                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: () {
+                        _text.clear();
+                        setState(() => query = '');
+                      }));
+          final foldersButton = MenuButton(Icons.folder_outlined, tr('Folder'), label: folderName ?? tr('All folders'), pill: true, folderItems);
           final tools = Wrap(spacing: Gaps.wide, runSpacing: Gaps.min, crossAxisAlignment: WrapCrossAlignment.center, children: [
             if (!one) SizedBox(
-              width: isDesktop(context) ? null : double.infinity,
-              child: AppSegments(
-                segments: [for (final x in all) (x.id, x.name)],
-                selected: source,
-                onChanged: pick,
-              ),
+              width: desk ? null : double.infinity,
+              child: AppSegments(segments: segments, selected: source, onChanged: pick),
             ),
-            if (s.signedIn) SearchBox(tr('Search favorites'), focus: _search, onSubmitted: (v) => setState(() => query = v.trim())),
-            if (s.signedIn && folders.isNotEmpty)
-              MenuButton(Icons.folder_outlined, tr('Folder'), label: folderName ?? tr('All folders'), pill: true, folderItems),
+            if (s.signedIn) searchBox(),
+            if (s.signedIn && folders.isNotEmpty) foldersButton,
           ]);
-          final header = isDesktop(context) ? null : PaneHeader(key: _header, child: tools);
-          return Pane(
+          final header = desk ? null : PaneHeader(key: _header, child: tools);
+          final download = query.isEmpty && folder.isEmpty ? tr('Download all') : tr('Download these');
+          return BrowseBeside(
+            view: '$source $folder $query',
+            where: 'favorites',
+            on: s.signedIn,
+            builder: (context, beside, width) {
+              // What the bar holds whichever source is shown, so the switch stays where it is.
+              final style = Theme.of(context).textTheme.labelLarge;
+              double wide(String t) => measureText(context, t, style, maxLines: 1).width;
+              final anyFolders = all.any((x) => x.hasFavoriteFolders);
+              final least = 26 + (one ? 48 : 0) + 160 + Gaps.min + (anyFolders ? 48 : 0) + 48 + 20 + math.max(wide(tr('Download all')), wide(tr('Download these'))) + 70;
+              final own = desk && Beside.fits(page) ? page - Beside.panelOf(page) : page;
+              final switches = !one && all.length > 1;
+              SwitchHeading<String> heading(bool asMenu) => SwitchHeading(tr('Favorites'), segments: segments, selected: source, onChanged: pick, asMenu: asMenu);
+              final plain = Pane.headingInset + measureText(context, tr('Favorites'), Theme.of(context).textTheme.titleLarge).width;
+              final head = !desk || !switches ? null : [for (final m in [false, true]) heading(m)].where((h) => h.widthIn(context) + least <= own).firstOrNull;
+              final inBar = desk && (switches ? head != null : plain + 90 + least <= own);
+              final spare = own - least - (head?.widthIn(context) ?? plain + 90);
+              final named = folders.isNotEmpty && spare >= wide(folderName ?? tr('All folders')) + 40;
+              return Pane(
+            clear: beside,
             title: tr('Favorites'),
-            subtitle: switch ([if (one) s.name, if (!s.signedIn) tr('Not connected')].join(' · ')) { '' => null, final x => x },
+            heading: head,
+            subtitle: switch ([if (one || desk && !switches) s.name, if (!s.signedIn) tr('Not connected')].join(' · ')) { '' => null, final x => x },
             onBack: back,
             actions: [
               if (s.signedIn) ...[
-                // Touch bars have no room; there it's in the library's tab menu and Settings › Library.
-                if (isDesktop(context))
-                  BarAction(Icons.bookmark_add_outlined, tr('Add to library…'), () => importFavoritesDialog(context, from: s, folder: folder), iconOnly: true),
-                BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
-                const GridTools(),
+                if (inBar) ...[
+                  searchBox(width: (160 + spare - (named ? wide(folderName ?? tr('All folders')) + 40 : 0)).clamp(160.0, 260.0)),
+                  const SizedBox(width: Gaps.min),
+                  if (folders.isNotEmpty)
+                    named ? foldersButton : MenuButton(Icons.folder_outlined, folderName ?? tr('All folders'), folderItems),
+                ],
+                if (desk)
+                  MenuButton(moreIcon(context), tr('More'), () => [
+                        MenuAct(tr('Import favorites into the library…'), () => importFavoritesDialog(context, from: s, folder: folder), icon: Icons.bookmark_add_outlined),
+                        MenuAct(tr('Refresh'), () => nav.refreshSignal.value++, icon: Icons.refresh),
+                        ...layoutActions(),
+                      ])
+                else ...[
+                  // Touch bars have no room to add them to the library; there it's in the library's tab menu and Settings › Library.
+                  BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
+                  const GridTools(),
+                ],
               ],
             ],
-            fab: s.signedIn && progress == null
-                ? PaneButton(Icons.download, query.isEmpty && folder.isEmpty ? tr('Download all') : tr('Download these'), _downloadAll)
-                : null,
-            toolbar: tools,
+            fab: s.signedIn && progress == null ? PaneButton(Icons.download, download, _downloadAll) : null,
+            toolbar: inBar ? null : tools,
             header: header == null ? null : _header,
             compact: [
               if (s.signedIn) BarAction(Icons.search, tr('Search favorites'), () => revealHeader(_header, _search), iconOnly: true),
@@ -522,208 +567,8 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
               ),
             ]),
           );
-        },
-      );
-}
-
-/// After asking. Saved galleries stay.
-Future<void> cancelAllDownloads(BuildContext? c) async {
-  c ??= nav.keys[nav.current]?.currentContext;
-  final n = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
-  if (c == null || n == 0) return;
-  final ok = await confirm(c, plural(n, 'Cancel 1 download?', 'Cancel {n} downloads?'),
-      tr('Finished ones stay.'),
-      ok: tr('Cancel all'), cancel: tr('Keep them'), danger: true);
-  if (ok) app.downloads.cancelUnfinished();
-}
-
-/// The queue, and everything saved on disk (in the library or not).
-class DownloadsScreen extends StatefulWidget {
-  const DownloadsScreen({super.key});
-  @override
-  State<DownloadsScreen> createState() => _DownloadsScreenState();
-}
-
-class _DownloadsScreenState extends State<DownloadsScreen> {
-  @override
-  void initState() {
-    super.initState();
-    // Decided once, so the view doesn't jump to Saved when the queue empties under the user.
-    nav.downloadsView.value ??= app.downloads.tasks.any((t) => t.status != DlStatus.done) ? 'queue' : 'saved';
-  }
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: nav.downloadsView,
-        builder: (context, _) {
-          final view = nav.downloadsView.value ?? 'queue';
-          final switcher = ListenableBuilder(
-            listenable: Listenable.merge([app.downloads, app.library]),
-            builder: (context, _) {
-              final queued = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
-              // Full width on a phone; elsewhere a compact switch, not a bar across the page.
-              final wide = MediaQuery.sizeOf(context).width >= 600;
-              return Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox(
-                width: wide ? 360 : double.infinity,
-                child: AppSegments(
-                  segments: [
-                    ('queue', queued == 0 ? tr('Queue') : '${tr('Queue')}  $queued'),
-                    ('saved', '${tr('Saved', const {}, 'downloads')}  ${savedTitles(app.shelf, app.library).length}'),
-                  ],
-                  selected: view,
-                  onChanged: (v) => nav.downloadsView.value = v,
-                ),
-              ));
             },
           );
-          return view == 'saved'
-              ? LibraryScreen(key: const ValueKey('saved'), saved: true, switcher: switcher)
-              : _QueueScreen(key: const ValueKey('queue'), switcher: switcher);
-        },
+        }),
       );
 }
-
-class _QueueScreen extends StatefulWidget {
-  final Widget switcher;
-  const _QueueScreen({super.key, required this.switcher});
-  @override
-  State<_QueueScreen> createState() => _QueueScreenState();
-}
-
-class _QueueScreenState extends State<_QueueScreen> {
-  String show = 'all';
-  final _header = GlobalKey();
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: app.downloads,
-        builder: (context, _) {
-          final d = app.downloads, p = Palette(context), text = Theme.of(context).textTheme;
-          bool open(DlTask t) => t.status == DlStatus.queued || t.status == DlStatus.running || t.status == DlStatus.paused;
-          final filters = <String, (String, bool Function(DlTask))>{
-            'all': (tr('All'), (_) => true),
-            'open': (tr('In progress'), open),
-            'failed': (tr('Failed'), (t) => t.status == DlStatus.failed),
-            'done': (tr('Finished'), (t) => t.status == DlStatus.done),
-          };
-          final l = d.tasks.where(filters[show]!.$2).toList();
-          final failed = d.tasks.any((t) => t.status == DlStatus.failed), finished = d.tasks.any((t) => t.status == DlStatus.done);
-          final unfinished = d.tasks.any((t) => t.status != DlStatus.done);
-          final tools = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            widget.switcher,
-            const SizedBox(height: 10),
-            Align(
-            alignment: Alignment.centerLeft,
-            child: ChipRow([
-              for (final f in filters.entries)
-                ChoiceChip(
-                  label: Text('${f.value.$1}  ${d.tasks.where(f.value.$2).length}'),
-                  selected: show == f.key,
-                  onSelected: (_) => setState(() => show = f.key),
-                ),
-            ]),
-          ),
-          ]);
-          final header = isDesktop(context) ? null : PaneHeader(key: _header, child: tools);
-          final off = header == null ? 0 : 1, edge = isDesktop(context) ? 24.0 : 12.0;
-          return Pane(
-            title: tr('Downloads'),
-            subtitle: d.paused ? tr('Paused') : null,
-            actions: [
-              BarAction(d.paused ? Icons.play_arrow : Icons.pause, d.paused ? tr('Resume all') : tr('Pause all'), () => d.setPaused(!d.paused)),
-              if (isDesktop(context)) ...[
-                BarAction(Icons.replay, tr('Retry failed'), failed ? d.retryFailed : null),
-                BarAction(Icons.cleaning_services_outlined, tr('Clear finished'), finished ? d.clearDone : null),
-                BarAction(Icons.cancel_outlined, tr('Cancel all'), unfinished ? () => cancelAllDownloads(context) : null),
-              ] else
-                // A phone's bar has no room for these beside the title.
-                MenuButton(Icons.more_horiz, tr('More'), () => [
-                      MenuAct(tr('Retry failed'), failed ? d.retryFailed : null, icon: Icons.replay),
-                      MenuAct(tr('Clear finished'), finished ? d.clearDone : null, icon: Icons.cleaning_services_outlined),
-                      MenuAct(tr('Cancel all…'), unfinished ? () => cancelAllDownloads(context) : null, icon: Icons.cancel_outlined, danger: true),
-                    ]),
-            ],
-            toolbar: tools,
-            header: header == null ? null : _header,
-            compact: [
-              MenuButton(Icons.filter_list, tr('Show: {what}', {'what': filters[show]!.$1}), () => [
-                    for (final f in filters.entries) MenuAct(f.value.$1, () => setState(() => show = f.key), checked: show == f.key),
-                  ]),
-            ],
-            // Same list empty or not, so the header (and its switch) keeps its parent.
-            body: ListView.separated(
-                    padding: withBarRoom(context, EdgeInsets.only(top: header == null ? edge : 0, bottom: edge)),
-                    itemCount: (l.isEmpty ? 1 : l.length) + off,
-                    separatorBuilder: (_, i) => SizedBox(height: i < off ? 0 : 8),
-                    itemBuilder: (_, at) {
-                      if (at < off) return header!;
-                      if (l.isEmpty) {
-                        return Padding(padding: EdgeInsets.only(top: 80), child: EmptyState(Icons.download_outlined, tr('No downloads here')));
-                      }
-                      final t = l[at - off];
-                      // Pages done tell only their task: its row is built again, not the list.
-                      return ListenableBuilder(listenable: d.part(t.gallery.key), builder: (_, _) {
-                        final total = t.gallery.pages;
-                        final (icon, color, label) = switch (t.status) {
-                          DlStatus.running => (Icons.downloading, p.s.primary, tr('{done} of {n} pages', {'done': t.done, 'n': total})),
-                          DlStatus.queued => (Icons.schedule, p.muted, tr('Waiting')),
-                          DlStatus.paused => (Icons.pause_circle_outline, p.muted, tr('Paused')),
-                          DlStatus.failed => (Icons.error_outline, p.s.error, t.error.isEmpty ? tr('Failed') : t.error),
-                          DlStatus.done => (Icons.check_circle_outline, p.s.primary, plural(total, '1 page saved', '{n} pages saved')),
-                        };
-                        return Padding(padding: EdgeInsets.symmetric(horizontal: edge), child: Builder(builder: (row) => Material(
-                          color: p.card,
-                          clipBehavior: Clip.antiAlias,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
-                          child: InkWell(
-                            onTap: () => openDetail(context, t.gallery),
-                            onLongPress: isDesktop(context) ? null : () {
-                              haptic();
-                              showGalleryMenu(row, t.gallery);
-                            },
-                            onSecondaryTapUp: (e) => showGalleryMenu(context, t.gallery, at: e.globalPosition),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
-                              child: Row(children: [
-                                Icon(icon, color: color),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text(displayTitle(t.gallery), maxLines: isDesktop(context) ? 1 : 2, overflow: TextOverflow.ellipsis,
-                                        style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-                                    const SizedBox(height: 3),
-                                    Text('${app.sources[t.gallery.source]?.name ?? ''}  ·  $label', maxLines: 2, overflow: TextOverflow.ellipsis,
-                                        style: text.bodySmall?.copyWith(color: t.status == DlStatus.failed ? p.s.error : p.muted)),
-                                    if (t.status == DlStatus.running)
-                                      WaitLine(app.sources[t.gallery.source], textAlign: TextAlign.start, style: text.bodySmall?.copyWith(color: p.muted)),
-                                    if (t.status == DlStatus.running)
-                                      Padding(
-                                          padding: const EdgeInsets.only(top: 7, right: 8),
-                                          child: ProgressBar(value: total > 0 ? t.done / total : null, height: 5, radius: BorderRadius.circular(Radii.xs))),
-                                  ]),
-                                ),
-                                const SizedBox(width: 8),
-                                if (t.status == DlStatus.running || t.status == DlStatus.queued)
-                                  IconButton(tooltip: tr('Pause'), icon: const Icon(Icons.pause, size: 20), onPressed: () => d.pause(t)),
-                                if (t.status == DlStatus.paused || t.status == DlStatus.failed)
-                                  IconButton(tooltip: tr('Resume'), icon: const Icon(Icons.play_arrow, size: 20), onPressed: () => d.resume(t)),
-                                if (t.status == DlStatus.done && app.library.byKey.containsKey(t.gallery.key))
-                                  IconButton(
-                                      tooltip: tr('Read'),
-                                      icon: const Icon(Icons.menu_book, size: 20),
-                                      onPressed: () => openReader(context, t.gallery, item: app.library.byKey[t.gallery.key])),
-                                IconButton(tooltip: tr('Remove from list'), icon: const Icon(Icons.close, size: 20), onPressed: () => d.remove(t)),
-                              ]),
-                            ),
-                          ),
-                        )));
-                      });
-                    },
-                  ),
-          );
-        },
-      );
-}
-

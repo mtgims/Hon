@@ -9,13 +9,16 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
 import '../core/settings.dart' show Settings;
+import '../core/summaries.dart' show TitleSummary;
 import '../sources/source.dart';
-import 'blacklist_screen.dart';
+import 'rule_editor.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
+import 'beside.dart' show Pick;
 import 'detail_screen.dart';
 import 'reader_screen.dart';
 import 'best_versions.dart' show openVersions;
@@ -65,10 +68,14 @@ Future<Widget> readerFor(Gallery g, {LibraryItem? item, Spot? at}) async {
     if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
   }
   await app.history.loadSeries(g.seriesKey);
-  final h = app.history.of(g);
-  final spot = at ?? (app.settings.b('reader.resume') && h != null && !h.marked ? h.spot : chapterStart);
-  final saved = app.chapters.savedSeries(g.key);
+  final spot = at ?? leftAt(g), saved = app.chapters.savedSeries(g.key);
   return ReaderScreen(g, pages: pages, start: spot.page, within: spot.within, chapters: g.chapter.isNotEmpty || saved != null ? neighbourChapter : null);
+}
+
+/// Where [g] opens: where it was left, unless the user wants the start.
+Spot leftAt(Gallery g) {
+  final h = app.history.of(g);
+  return app.settings.b('reader.resume') && h != null && !h.marked ? h.spot : chapterStart;
 }
 
 void queueDownloads(BuildContext context, Iterable<Gallery> gs) {
@@ -143,7 +150,7 @@ Future<String?> pickFavoriteFolder(BuildContext context, Source s) async {
 
 /// [ownPage]: opened from the title's own page, which has no page of details to go to.
 Future<void> showGalleryMenu(BuildContext context, Gallery g,
-    {bool ownPage = false, Offset? at, LibraryItem? item, Selection? selection, List<MenuAct> extra = const []}) {
+    {bool ownPage = false, Offset? at, LibraryItem? item, VoidCallback? select, List<MenuAct> extra = const []}) {
   final src = app.sources[g.source];
   final it = item ?? app.library.byKey[g.key];
   final rule = app.settings.verdict(g, 'browse').rule;
@@ -155,7 +162,7 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
     if (src != null && (it == null || g.isSeries))
       MenuAct(g.isSeries ? (it == null ? tr('Download all chapters') : tr('Download new chapters')) : tr('Download'), () => queueDownloads(context, [g]),
           icon: Icons.download, quick: true, short: g.isSeries ? (it == null ? tr('Download all') : tr('Download new')) : null),
-    if (selection != null) MenuAct(tr('Select'), () => selection.toggle(g.key), icon: Icons.check_circle_outline, quick: true),
+    if (select != null) MenuAct(tr('Select'), select, icon: Icons.check_circle_outline, quick: true),
     ...libraryActions(context, g),
     if (src != null && app.shelf.contains(g) && app.sources.length > 1)
       MenuAct(tr('Compare sources'), () => openVersions(context, g), icon: Icons.compare_arrows),
@@ -224,7 +231,7 @@ class _SheetHead extends StatelessWidget {
       const SizedBox(width: 14),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(displayTitle(g), maxLines: 2, overflow: TextOverflow.ellipsis, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.3)),
+          TitleText(displayTitle(g), maxLines: 2, style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700, height: 1.3)),
           const SizedBox(height: 4),
           Text([
             if (g.tagsIn('artist').isNotEmpty) g.tagsIn('artist').first,
@@ -277,6 +284,9 @@ class _FilteredRowState extends State<FilteredRow> {
 }
 
 /// From disk when the gallery is saved.
+/// [g]'s cover in [CoverColors]: the saved copy's own, or the site's.
+String coverKey(Gallery g, LibraryItem? item) => item != null ? 'local:${item.path}' : g.thumb;
+
 class GalleryCover extends StatelessWidget {
   final Gallery g;
   final LibraryItem? item;
@@ -287,16 +297,16 @@ class GalleryCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), it = item;
-    Widget broken() => Center(child: Icon(Icons.image_outlined, color: p.s.outline));
     Widget img(ImageProvider i) => LayoutBuilder(builder: (context, box) {
           final w = box.maxWidth.isFinite ? box.maxWidth : width;
           final h = box.maxHeight.isFinite ? box.maxHeight : w * 2;
           return CoverImage(
               BoxImage.of(context, i, Size(w, h), fit),
               fit: fit,
+              colorKey: coverKey(g, it),
               gaplessPlayback: true,
               filterQuality: FilterQuality.medium,
-              errorBuilder: (_, _, _) => broken());
+              errorBuilder: (_, _, _) => const NoCover());
         });
     return ColoredBox(
       color: p.raised,
@@ -306,10 +316,18 @@ class GalleryCover extends StatelessWidget {
               initialData: app.library.lastCover(it),
               builder: (_, f) => f.data != null
                   ? img(pageImage(f.data!))
-                  : f.connectionState == ConnectionState.done ? broken() : const SizedBox())
-          : g.thumb.isEmpty ? broken() : img(AppImage.url(g.thumb, source: g.source)),
+                  : f.connectionState == ConnectionState.done ? const NoCover() : const SizedBox())
+          : g.thumb.isEmpty ? const NoCover() : img(AppImage.url(g.thumb, source: g.source)),
     );
   }
+}
+
+/// "36 left", or what there is of one not started.
+String howFar(Gallery g, TitleSummary s) {
+  if (s.total == 0) return '';
+  if (s.done >= s.total) return tr('Finished', const {}, 'title');
+  if (g.isSeries) return s.done == 0 ? plural(s.total, '1 chapter', '{n} chapters') : plural(s.unread ?? s.total - s.done, '1 left', '{n} left');
+  return s.done == 0 ? plural(s.total, '1 page', '{n} pages') : tr('Page {page} of {pages}', {'page': s.done + 1, 'pages': s.total});
 }
 
 class GalleryCard extends StatefulWidget {
@@ -320,13 +338,27 @@ class GalleryCard extends StatefulWidget {
   final Selection? selection;
   final List<MenuAct> extra;
 
-  /// Shown on the cover in the library.
-  final int? unread;
+  /// How far it's read, shown on the cover in the library.
+  final TitleSummary? summary;
 
   /// The "in your library" badge; off by default in the library itself.
   final bool? markKept;
+
+  /// On a wide desktop: a click shows the title beside the list, a double one reads on.
+  final Pick? pick;
+
+  /// What the card is to [pick] and, by its key, to [selection], when that's not its own key and
+  /// gallery.
+  final (String, Object)? pickAs;
+
+  /// In place of reading on (a double click, Enter) and of the title's menu.
+  final VoidCallback? onOpen;
+  final void Function(Offset? at)? onMenu;
+
+  /// Drawn as a row of a list instead, given the cover and the name to show.
+  final Widget Function(BuildContext context, Widget cover, String name)? row;
   const GalleryCard(this.gallery,
-      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.unread, this.markKept});
+      {super.key, this.where = 'browse', this.item, this.note, this.selection, this.extra = const [], this.summary, this.markKept, this.pick, this.pickAs, this.onOpen, this.onMenu, this.row});
   @override
   State<GalleryCard> createState() => _GalleryCardState();
 }
@@ -338,21 +370,46 @@ class _GalleryCardState extends State<GalleryCard> {
 
   // Each card follows the selection itself and redraws only when it flips, so a tap doesn't
   // rebuild the whole grid.
-  bool get _selected => widget.selection?.keys.contains(g.key) ?? false;
+  bool get _selected => widget.selection?.keys.contains(_key) ?? false;
   late bool _wasSelected = _selected;
+
+  /// While others are selected, one that isn't doesn't look it, whether shown or focused.
+  bool get _selecting => widget.selection?.active ?? false;
+  late bool _wasSelecting = _selecting;
+  (String, Object) get _pickAs => widget.pickAs ?? (g.key, g);
+  String get _key => _pickAs.$1;
+  bool get _picked => widget.pick != null && widget.pick!.key == _pickAs.$1;
+  late bool _wasPicked = _picked;
+  final _node = FocusNode();
+  void _pickChanged() {
+    final shown = !revealed && (widget.pick?.revealed.contains(g.key) ?? false);
+    if (_picked != _wasPicked || shown) {
+      setState(() {
+        _wasPicked = _picked;
+        revealed = revealed || shown;
+      });
+    }
+  }
+
   void _selectionChanged() {
-    if (_selected != _wasSelected) setState(() => _wasSelected = _selected);
+    if (_selected != _wasSelected || (_selecting != _wasSelecting && (_picked || focused))) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
     widget.selection?.addListener(_selectionChanged);
+    widget.pick?.addListener(_pickChanged);
+    revealed = widget.pick?.revealed.contains(g.key) ?? false;
   }
 
   @override
   void didUpdateWidget(GalleryCard old) {
     super.didUpdateWidget(old);
+    if (old.pick != widget.pick) {
+      old.pick?.removeListener(_pickChanged);
+      widget.pick?.addListener(_pickChanged);
+    }
     if (old.selection != widget.selection) {
       old.selection?.removeListener(_selectionChanged);
       widget.selection?.addListener(_selectionChanged);
@@ -362,12 +419,14 @@ class _GalleryCardState extends State<GalleryCard> {
   @override
   void dispose() {
     widget.selection?.removeListener(_selectionChanged);
+    widget.pick?.removeListener(_pickChanged);
+    _node.dispose();
     super.dispose();
   }
 
   Widget _cover(BuildContext context) {
     final s = app.settings;
-    return GalleryCover(g, item: widget.item, width: s.d('grid.width'), fit: s.s('grid.fit') == 'contain' ? BoxFit.contain : BoxFit.cover);
+    return GalleryCover(g, item: widget.item, width: coverWidth(context), fit: s.s('grid.fit') == 'contain' ? BoxFit.contain : BoxFit.cover);
   }
 
   Widget _badge(String t, {IconData? icon, Color? color, Color ink = Colors.white}) => Container(
@@ -380,23 +439,33 @@ class _GalleryCardState extends State<GalleryCard> {
       );
 
   void _tap(bool blurred) {
-    final sel = widget.selection, h = HardwareKeyboard.instance;
-    if (sel != null && h.isShiftPressed) return sel.extendTo(g.key);
-    if (sel != null && (h.isControlPressed || h.isMetaPressed || sel.active)) return sel.toggle(g.key);
+    if (widget.selection?.click(_key, shown: widget.pick?.key) ?? false) return;
+    if (widget.pick case final pick?) {
+      _node.requestFocus();
+      if (blurred) pick.reveal(g.key);
+      if (pick.click(_pickAs.$1, _pickAs.$2)) _read();
+      return;
+    }
     if (blurred) return setState(() => revealed = true);
     openDetail(context, g, item: widget.item);
   }
 
-  void _menu([Offset? at]) => showGalleryMenu(context, g, at: at, item: widget.item, selection: widget.selection, extra: widget.extra);
+  void _read() {
+    if (widget.onOpen case final open?) return open();
+    final it = widget.item ?? app.library.byKey[g.key];
+    if (canRead(g, it)) openReader(context, g, item: it);
+  }
+
+  void _menu([Offset? at]) => widget.onMenu != null ? widget.onMenu!(at) : showGalleryMenu(context, g, at: at, item: widget.item, select: widget.selection == null ? null : () => widget.selection!.toggle(_key), extra: widget.extra);
 
   void _longPress() {
     haptic();
     final sel = widget.selection;
-    if (sel != null && sel.active) return sel.extendTo(g.key);
+    if (sel != null && sel.active) return sel.extendTo(_key);
     final it = widget.item ?? app.library.byKey[g.key];
     switch (app.settings.s('grid.longPress')) {
       case 'select' when sel != null:
-        sel.toggle(g.key);
+        sel.toggle(_key);
       case 'read' when canRead(g, it):
         openReader(context, g, item: it);
       case 'download' when app.sources.containsKey(g.source) && (it == null || g.isSeries):
@@ -432,21 +501,27 @@ class _GalleryCardState extends State<GalleryCard> {
     final lines = s.i('grid.titleLines');
     final text = Theme.of(context).textTheme;
     final saved = app.library.byKey.containsKey(g.key);
-    final selected = _wasSelected = _selected;
+    final selected = _wasSelected = _selected, picked = _wasPicked = _picked, selecting = _wasSelecting = _selecting;
     final blurred = v == BlAction.blur;
 
     Widget cover = _cover(context);
     if (blurred) cover = blurredCover(cover);
-    final unread = s.b('grid.badgeUnread') && g.isSeries && (widget.unread ?? 0) > 0;
-    final done = g.isSeries && widget.unread == 0 && !s.b('grid.badgeDone');
+    final left = widget.summary?.unread;
+    // Over the cover there's room to say it under the title.
+    final line = layout == 'overlay' && s.b('grid.badgeUnread') && widget.summary != null && !blurred ? howFar(g, widget.summary!) : '';
+    final counts = line.isNotEmpty;
+    final ribbon = s.b('grid.ribbon') ? widget.summary?.part ?? 0 : 0.0;
+    if (ribbon > 0 && widget.row == null) cover = CustomPaint(foregroundPainter: RibbonPainter(ribbon, p.s.primary), child: cover);
+    final unread = !counts && s.b('grid.badgeUnread') && g.isSeries && (left ?? 0) > 0;
+    final done = g.isSeries && left == 0 && !s.b('grid.badgeDone');
     final badges = <Widget>[
-      if (unread) _badge('${widget.unread}', color: p.s.primary, ink: p.s.onPrimary),
+      if (unread) _badge('$left', color: p.s.primary, ink: p.s.onPrimary),
       if (s.b('grid.badgeLibrary') && (widget.markKept ?? widget.where != 'library'))
         _InLibrary(g, child: _badge('', icon: Icons.bookmark)),
       if (s.b('grid.badgeSaved') && saved) _badge('', icon: Icons.download_done),
       // One chapter count: what's left to read, else the total.
-      if (s.b('grid.badgePages') && g.isSeries && !unread && !done) _badge(_chapterCount(g))
-      else if (s.b('grid.badgePages') && !g.isSeries && g.pages > 0) _badge('${g.pages}p'),
+      if (s.b('grid.badgePages') && g.isSeries && (!counts || left == 0) && !unread && !done) _badge(_chapterCount(g))
+      else if (s.b('grid.badgePages') && !g.isSeries && !counts && g.pages > 0) _badge('${g.pages}p'),
       if (s.b('grid.badgeLang') && g.language.isNotEmpty && !done) _badge(g.language),
       if (s.b('grid.badgeSource')) _badge(app.sources[g.source]?.name ?? tr('Local')),
       if (s.b('grid.badgeRating') && (g.rating > 0 || g.favorites > 0))
@@ -456,8 +531,9 @@ class _GalleryCardState extends State<GalleryCard> {
     Widget title(TextStyle? st) => Tooltip(
         message: desk ? name : '',
         waitDuration: Delays.coverTooltip,
-        child: Text(name, maxLines: lines, overflow: TextOverflow.ellipsis, style: st));
-    final quick = desk && s.b('grid.hover') && hover && !blurred
+        child: TitleText(name, maxLines: lines, style: st));
+    // Its buttons are beside the list when it's shown there.
+    final quick = desk && widget.pick == null && widget.row == null && s.b('grid.hover') && hover && !blurred
         ? Row(mainAxisSize: MainAxisSize.min, children: [
             if (canRead(g, widget.item))
               _quick(Icons.menu_book, tr('Read'), () => openReader(context, g, item: widget.item ?? app.library.byKey[g.key])),
@@ -471,7 +547,9 @@ class _GalleryCardState extends State<GalleryCard> {
         : null;
 
     Widget body;
-    if (layout == 'list') {
+    if (widget.row case final row?) {
+      body = row(context, cover, name);
+    } else if (layout == 'list') {
       body = Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         AspectRatio(aspectRatio: s.d('grid.aspect'), child: cover),
         Expanded(
@@ -506,20 +584,17 @@ class _GalleryCardState extends State<GalleryCard> {
       ]);
     } else {
       body = Stack(fit: StackFit.expand, children: [
-        cover,
         if (layout == 'overlay')
-          Positioned(
-            left: 0, right: 0, bottom: 0,
-            child: Container(
-              padding: const EdgeInsets.fromLTRB(8, 26, 8, 8),
-              decoration: BoxDecoration(
-                  // Dark enough by the first line of a two-line title, on light covers too.
-                  gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: const [0, .5, 1],
-                      colors: [Colors.transparent, Colors.black.withValues(alpha: .7), Colors.black.withValues(alpha: .9)])),
-              child: title(text.bodySmall?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
-            ),
-          ),
-        Positioned(top: 2, right: 6, left: 2, child: Wrap(alignment: WrapAlignment.end, children: badges)),
+          TitledCover(
+            cover: cover,
+            title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              title(text.bodySmall?.copyWith(color: Colors.white, fontWeight: counts ? FontWeight.w700 : FontWeight.w600)),
+              if (counts) Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelSmall?.copyWith(color: Colors.white.withValues(alpha: .85))),
+            ]),
+          )
+        else
+          cover,
+        Positioned(top: 2, right: 6, left: 2, child: Wrap(alignment: widget.summary != null && s.b('grid.ribbon') ? WrapAlignment.start : WrapAlignment.end, children: badges)),
         if (widget.note != null) Positioned(left: 2, bottom: 6, child: _badge(widget.note!)),
         if (quick != null) Positioned(right: 6, bottom: 6, child: quick),
       ]);
@@ -537,25 +612,35 @@ class _GalleryCardState extends State<GalleryCard> {
     }
     if (v == BlAction.dim) body = Opacity(opacity: s.d('bl.dim'), child: body);
 
-    final strong = selected || focused;
+    final strong = selected || (focused || picked) && !selecting, asRow = widget.row != null;
+    final (rowColor, rowSide) = ListColumns.look(context, selected: selected, picked: picked && !selecting, focused: focused, selecting: selecting, hover: hover);
     final card = Material(
-      color: hover ? p.s.surfaceContainerHigh : p.card,
+      color: asRow
+          ? rowColor
+          : hover ? p.s.surfaceContainerHigh : p.card,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(s.d('grid.radius')),
-        side: strong
+        borderRadius: BorderRadius.circular(asRow ? Radii.sm : s.d('grid.radius')),
+        side: asRow
+            ? rowSide
+            : strong
             ? BorderSide(color: p.s.primary, width: 2.5)
-            : hover && desk ? BorderSide(color: p.s.outline, width: 1.5) : p.side,
+            : focused ? BorderSide(color: p.s.outline, width: 2.5)
+            : hover && desk ? BorderSide(color: p.s.outline, width: 1.5) : layout == 'list' ? p.side : BorderSide.none,
       ),
       child: InkWell(
+        focusNode: _node,
         onTap: () => _tap(blurred),
         onLongPress: desk ? null : _longPress,
         onSecondaryTapUp: (d) => _menu(d.globalPosition),
         onHover: (h) => setState(() => hover = h),
-        onFocusChange: (f) => setState(() => focused = f),
+        onFocusChange: (f) {
+          setState(() => focused = f);
+          if (f) widget.pick?.show(_pickAs.$1, _pickAs.$2);
+        },
         child: Stack(fit: StackFit.expand, children: [
           body,
-          if (selected)
+          if (selected && !asRow)
             Positioned(
               left: 8, top: 8,
               child: CircleAvatar(radius: 12, backgroundColor: p.s.primary, child: Icon(Icons.check, size: 16, color: p.s.onPrimary)),
@@ -563,8 +648,41 @@ class _GalleryCardState extends State<GalleryCard> {
         ]),
       ),
     );
-    return card;
+    if (widget.pick == null) return card;
+    return CallbackShortcuts(bindings: {
+      const SingleActivator(LogicalKeyboardKey.enter): _read,
+      const SingleActivator(LogicalKeyboardKey.numpadEnter): _read,
+    }, child: card);
   }
+}
+
+/// A bookmark ribbon hanging down a cover as far as its title is read.
+class RibbonPainter extends CustomPainter {
+  const RibbonPainter(this.part, this.color, {this.width = 12, this.right = 10});
+
+  /// 0 to 1; nothing at 0.
+  final double part;
+  final Color color;
+  final double width, right;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (part <= 0) return;
+    final least = width * 1.5;
+    final h = part >= 1 ? size.height : least + part * (size.height * .7 - least), l = size.width - right - width;
+    canvas.drawPath(
+        Path()
+          ..moveTo(l, 0)
+          ..lineTo(l + width, 0)
+          ..lineTo(l + width, h)
+          ..lineTo(l + width / 2, h - width * .38)
+          ..lineTo(l, h)
+          ..close(),
+        Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(RibbonPainter old) => old.part != part || old.color != color || old.width != width || old.right != right;
 }
 
 /// [child] while [g] is in the library. Rebuilt only when that flips: the shelf changes for
@@ -614,8 +732,18 @@ class GalleryGrid extends StatefulWidget {
   final Widget? footer;
   final ScrollController? controller;
   final Widget? header; // scrolls with the covers (the toolbar on touch)
-  final Clip clip;
-  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller, this.header, this.clip = Clip.hardEdge});
+
+  /// Between the header and the covers.
+  final List<Widget> top;
+
+  /// After everything else, a sliver.
+  final Widget? end;
+
+  final ScrollPhysics? physics;
+
+  /// A list with rows this tall instead of covers side by side.
+  final double? rowHeight;
+  const GalleryGrid(this.count, this.item, {super.key, this.footer, this.controller, this.header, this.top = const [], this.end, this.physics, this.rowHeight});
   @override
   State<GalleryGrid> createState() => _GalleryGridState();
 }
@@ -645,34 +773,34 @@ class _GalleryGridState extends State<GalleryGrid> {
 
   @override
   Widget build(BuildContext context) {
-    final s = app.settings, gap = s.d('grid.gap') + (isDesktop(context) ? 4 : 0), w = s.d('grid.width');
+    final s = app.settings, gap = s.d('grid.gap') + (isDesktop(context) ? 4 : 0), w = coverWidth(context);
     final layout = GridLayout.of(context), list = layout == 'list';
     final edge = isDesktop(context) ? 24.0 : gap.clamp(2.0, 32.0);
     return Listener(
       onPointerSignal: (e) {
         if (e is PointerScrollEvent && HardwareKeyboard.instance.isControlPressed) {
-          GestureBinding.instance.pointerSignalResolver.register(e, (_) => zoomGrid(e.scrollDelta.dy < 0 ? 1 : -1));
+          GestureBinding.instance.pointerSignalResolver.register(e, (_) => zoomGrid(context, e.scrollDelta.dy < 0 ? 1 : -1));
         }
       },
       child: CustomScrollView(
         controller: _scroll,
-        clipBehavior: widget.clip,
         // Ctrl + wheel resizes covers instead of scrolling.
-        physics: const _NoCtrlScroll(),
+        physics: _NoCtrlScroll(parent: widget.physics),
         slivers: [
           if (widget.header != null) SliverToBoxAdapter(child: widget.header),
+          ...widget.top,
           SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: edge, vertical: isDesktop(context) ? 16 : edge),
-            sliver: SliverWidthBuilder(builder: (c, width) {
+            padding: EdgeInsets.symmetric(horizontal: edge, vertical: widget.rowHeight != null ? 8 : isDesktop(context) ? 16 : edge),
+            sliver: widget.rowHeight != null ? SliverFixedExtentList.builder(itemExtent: widget.rowHeight!, itemCount: widget.count, itemBuilder: (_, i) => widget.item(i)) : SliverWidthBuilder(builder: (c, width) {
               final cols = list ? (width / 720).floor().clamp(1, 6) : ((width + gap) / (w + gap)).round().clamp(1, 40);
               final cell = (width - gap * (cols - 1)) / cols;
               return SliverGrid.builder(
-                gridDelegate: _CountedGrid(
+                gridDelegate: CoverGridDelegate.of(
+                  context,
                   count: widget.count,
-                  crossAxisCount: cols,
-                  mainAxisSpacing: gap,
-                  crossAxisSpacing: gap,
-                  mainAxisExtent: list ? w / s.d('grid.aspect') * .72 : GridLayout.heightOf(context, layout, cell),
+                  columns: cols,
+                  gap: gap,
+                  height: list ? w / s.d('grid.aspect') * .72 : GridLayout.heightOf(context, layout, cell),
                 ),
                 itemCount: widget.count,
                 itemBuilder: (_, i) => widget.item(i),
@@ -681,25 +809,11 @@ class _GalleryGridState extends State<GalleryGrid> {
           ),
           if (widget.footer != null) SliverToBoxAdapter(child: widget.footer),
           SliverToBoxAdapter(child: SizedBox(height: BarRoom.of(context))),
+          ?widget.end,
         ],
       ),
     );
   }
-}
-
-/// Flutter keeps a grid's old scroll extent when only off-screen children are added, so feeds
-/// thought they were always near the end.
-class _CountedGrid extends SliverGridDelegateWithFixedCrossAxisCount {
-  final int count;
-  const _CountedGrid({
-    required this.count,
-    required super.crossAxisCount,
-    super.mainAxisSpacing,
-    super.crossAxisSpacing,
-    super.mainAxisExtent,
-  });
-  @override
-  bool shouldRelayout(covariant _CountedGrid old) => old.count != count || super.shouldRelayout(old);
 }
 
 class _NoCtrlScroll extends AlwaysScrollableScrollPhysics {

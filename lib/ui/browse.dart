@@ -13,12 +13,14 @@ import '../extensions/protocol.dart' show siteOf;
 import '../sources/source.dart';
 import 'best_versions.dart';
 import 'blacklist_screen.dart';
+import 'found_titles.dart';
 import 'kit/kit.dart';
 import 'extension_look.dart';
 import 'extensions_screen.dart';
 import 'feed.dart';
 import 'gallery_card.dart';
 import 'lists.dart';
+import 'picked_title.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
@@ -91,7 +93,10 @@ String get _everySource => app.sources.length > 1 ? allSources : searchSource;
 /// saved and recent searches. Desktop: a field; Enter searches.
 class SearchLauncher extends StatefulWidget {
   final String? source;
-  const SearchLauncher({super.key, this.source});
+
+  /// The desktop field's.
+  final double width;
+  const SearchLauncher({super.key, this.source, this.width = 460});
   @override
   State<SearchLauncher> createState() => _SearchLauncherState();
 }
@@ -125,12 +130,12 @@ class _SearchLauncherState extends State<SearchLauncher> {
     if (isDesktop(context)) {
       return Row(children: [
         Flexible(
-          child: SearchBox(hint, controller: text, width: 460, onChanged: widget.source == null ? (v) => nav.browseTyped.value = v : null, onSubmitted: (v) {
+          child: SearchBox(hint, controller: text, width: widget.width, onChanged: widget.source == null ? (v) => nav.browseTyped.value = v : null, onSubmitted: (v) {
             if (v.trim().isNotEmpty) _open(words: v.trim(), go: true);
           }),
         ),
-        const SizedBox(width: 4),
-        IconButton(tooltip: tr('Search with filters'), icon: const Icon(Icons.tune, size: 20), onPressed: _build),
+        if (target != catalogueSource) const SizedBox(width: 4),
+        if (target != catalogueSource) IconButton(tooltip: tr('Filters'), icon: const Icon(Icons.tune, size: 20), onPressed: _build),
       ]);
     }
     return Material(
@@ -421,6 +426,7 @@ class _SourceScreenState extends State<SourceScreen> {
                 MenuAct(s.signedIn ? tr('Account and settings') : tr('Sign in and settings'), () => openExtensionPage(context, s), icon: Icons.tune),
               ];
           final actions = <Widget>[
+            if (desk) SizedBox(width: 260, child: SearchLauncher(source: s.id)),
             if (s.hasFavorites)
               MenuButton(Icons.account_circle_outlined, tr('Account'), account)
             else
@@ -435,33 +441,30 @@ class _SourceScreenState extends State<SourceScreen> {
           ];
           Widget feed(int i) => TickerMode(
                 enabled: i == at && TickerMode.valuesOf(context).enabled,
-                child: visited.contains(i) ? feedFor(tabs[i], key: ValueKey('${s.id} ${tabs[i].query.toJson()}')) : const SizedBox(),
+                child: visited.contains(i) ? PickList(view: i, child: feedFor(tabs[i], key: ValueKey('${s.id} ${tabs[i].query.toJson()}'))) : const SizedBox(),
               );
           final many = tabs.length > 1;
-          return Pane(
+          return BrowseBeside(view: at, builder: (context, beside, _) => Pane(
+            clear: beside,
             title: s.name,
-            subtitle: desk && many ? t.name : null,
             onBack: back,
             actions: actions,
-            toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              SearchLauncher(source: s.id),
-              if (desk && many)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
-                      for (final (i, x) in tabs.indexed) ChoiceChip(label: Text(x.name), selected: i == at, onSelected: (_) => _pick(i)),
-                    ]),
-                  ),
-                ),
-            ]),
+            toolbar: !desk
+                ? SearchLauncher(source: s.id)
+                : !many
+                    ? null
+                    : Align(
+                        alignment: Alignment.centerLeft,
+                        child: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
+                          for (final (i, x) in tabs.indexed) ChoiceChip(label: Text(x.name), selected: i == at, onSelected: (_) => _pick(i)),
+                        ]),
+                      ),
             body: !many
                 ? feed(0)
                 : desk
                     ? IndexedStack(index: at, children: [for (final i in tabs.indexed) feed(i.$1)])
                     : _TouchTabs(key: ValueKey(tabs.length), names: [for (final x in tabs) x.name], at: at, onPick: _pick, child: IndexedStack(index: at, children: [for (final i in tabs.indexed) feed(i.$1)])),
-          );
+          ));
         },
       );
 }
@@ -517,11 +520,13 @@ class AllSourcesResults extends StatefulWidget {
 class _AllSourcesResultsState extends State<AllSourcesResults> {
   late final List<Source> sources;
   late final SearchSession session;
+  late final int leftOut;
 
   @override
   void initState() {
     super.initState();
-    sources = sortedSources();
+    sources = [for (final s in sortedSources()) if (!app.settings.skipsSource(s.id)) s];
+    leftOut = app.sources.length - sources.length;
     session = SearchSession(sources, widget.query, settings: app.settings, library: app.library, copies: app.copies, away: app.persist, batch: app.persist ? const Duration(milliseconds: 100) : Duration.zero)..start();
   }
 
@@ -539,14 +544,17 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
       .push(MaterialPageRoute<void>(builder: (_) => SearchScreen(initial: FeedTab('', catalogueSource, SearchQuery(text: widget.query.text)))));
 
   Widget _build(BuildContext context) {
+    final offer = catalogueOn && widget.query.text.trim().isNotEmpty;
+    if (PickList.of(context) case final pick?) {
+      return FoundTitles(session, pick: pick, leftOut: leftOut, offer: offer ? widget.onCatalogue ?? _openCatalogue : null);
+    }
     final edge = isDesktop(context) ? 24.0 : 16.0;
     // Narrow enough on a phone that the next cover peeks in.
-    final w = math.min(app.settings.d('grid.width'), MediaQuery.sizeOf(context).width / 2.6).clamp(100.0, 180.0);
+    final w = math.min(coverWidth(context), MediaQuery.sizeOf(context).width / 2.6).clamp(100.0, 180.0);
     final layout = GridLayout.covers(context), h = GridLayout.heightOf(context, layout, w);
     final p = Palette(context), text = Theme.of(context).textTheme;
     final versions = app.settings.b('versions.show') && sources.length > 1;
     final nothingOn = [session.part(SearchSession.nothingPart), session.part(SearchSession.bestPart)];
-    final offer = catalogueOn && widget.query.text.trim().isNotEmpty;
     bool nothing() => session.nothing && session.bestRows.isEmpty;
     // Sections one by one, built as they scroll in: a phone can have a hundred sources.
     return GridLayout(
@@ -570,8 +578,16 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
             // Then only the sources that failed or are still searching say so.
             final listed = nothing() ? [for (final s in sources) if (session.unanswered(s.id)) s] : sources;
             return SliverList.builder(
-        itemCount: listed.length,
+        itemCount: listed.length + (leftOut > 0 ? 1 : 0),
         itemBuilder: (context, i) {
+          if (i == listed.length) {
+            return Center(
+              child: TextButton(
+                onPressed: () => openSettings('Filter behavior'),
+                child: Text(plural(leftOut, '1 adult source left out', '{n} adult sources left out')),
+              ),
+            );
+          }
           final s = listed[i];
           return Padding(
             key: ValueKey(s.id),

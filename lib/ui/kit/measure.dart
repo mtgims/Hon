@@ -3,8 +3,8 @@ part of 'kit.dart';
 /// How [text] in [style] is laid out where [context] would draw it: the style resolved as [Text]
 /// resolves it (the inherited style, the system's bold text), with the screen's text scale,
 /// direction and locale, or the [textScaler] the [Text] is given. Text measured any other way can
-/// come out narrower than it's drawn.
-({double width, double height, bool cut}) measureText(BuildContext context, String text, TextStyle? style,
+/// come out narrower than it's drawn. `word` is the widest piece no line can end in.
+({double width, double height, bool cut, double word}) measureText(BuildContext context, String text, TextStyle? style,
     {int? maxLines, double maxWidth = double.infinity, TextScaler? textScaler}) {
   final inherited = DefaultTextStyle.of(context);
   var resolved = style == null || style.inherit ? inherited.style.merge(style) : style;
@@ -18,7 +18,7 @@ part of 'kit.dart';
     textHeightBehavior: inherited.textHeightBehavior ?? DefaultTextHeightBehavior.maybeOf(context),
     maxLines: maxLines,
   )..layout(maxWidth: maxWidth);
-  final size = (width: painter.width, height: painter.height, cut: painter.didExceedMaxLines);
+  final size = (width: painter.width, height: painter.height, cut: painter.didExceedMaxLines, word: painter.minIntrinsicWidth.ceilToDouble());
   painter.dispose();
   return size;
 }
@@ -31,9 +31,43 @@ TextScaler wordsFit(BuildContext context, String text, TextStyle? style, double 
   return widest <= width || width <= 0 ? base : _Shrunk(base, width / widest);
 }
 
-/// The width of [text]'s longest word, the narrowest it can be laid out without breaking one.
+/// The width of [text]'s longest word, the narrowest it can be laid out without breaking one. A
+/// line can also end after a hyphen or a slash, and anywhere in scripts written without spaces.
 double widestWord(BuildContext context, String text, TextStyle? style, {TextScaler? textScaler}) =>
-    text.trim().split(RegExp(r'\s+')).fold(0.0, (w, word) => math.max(w, measureText(context, word, style, textScaler: textScaler).width));
+    // The engine finds the breaks between ideographs, but laid out without a width it leaves out
+    // the ones after a hyphen or a slash.
+    measureText(context, text.replaceAllMapped(_joined, (m) => '${m[0]} '), style, textScaler: textScaler).word;
+
+final _joined = RegExp(r'(?<=\p{L})[-–—/](?=\p{L})', unicode: true);
+
+/// The least a title's text is scaled by for a word to fit: to 0.7 of its size without the screen's
+/// text scale. A word longer than that breaks, at full size.
+double _leastTitle(BuildContext context, TextStyle? style, TextScaler scaler) {
+  final size = style?.fontSize ?? DefaultTextStyle.of(context).style.fontSize ?? 14;
+  return .7 * size / scaler.scale(size);
+}
+
+/// [wordsFit] for a title, whose words can be of any length.
+TextScaler titleFits(BuildContext context, String text, TextStyle? style, double width) {
+  final base = MediaQuery.textScalerOf(context), by = width / widestWord(context, text, style);
+  return by >= 1 || by < _leastTitle(context, style, base) ? base : _Shrunk(base, by);
+}
+
+/// A comic's title on up to [maxLines] lines, drawn a little smaller when a word of it doesn't fit
+/// its width, so it doesn't break.
+class TitleText extends StatelessWidget {
+  const TitleText(this.text, {super.key, this.style, this.maxLines, this.textAlign});
+  final String text;
+  final TextStyle? style;
+  final int? maxLines;
+  final TextAlign? textAlign;
+
+  @override
+  Widget build(BuildContext context) => _Shrink(
+      need: widestWord(context, text, style),
+      least: _leastTitle(context, style, MediaQuery.textScalerOf(context)),
+      child: Text(text, style: style, maxLines: maxLines, textAlign: textAlign, overflow: maxLines == null ? null : TextOverflow.ellipsis));
+}
 
 class _Shrunk extends TextScaler {
   const _Shrunk(this.base, this.by);
@@ -69,20 +103,23 @@ class SlotLabel extends StatelessWidget {
       child: Text(text, style: style, maxLines: maxLines, textAlign: textAlign, overflow: TextOverflow.ellipsis));
 }
 
-/// Lays [child] out at least [need] wide, and draws it scaled down to the width it's given.
+/// Lays [child] out at least [need] wide, and draws it scaled down to the width it's given; as it is
+/// when that's a scale under [least].
 class _Shrink extends SingleChildRenderObjectWidget {
-  const _Shrink({required this.need, required super.child});
-  final double need;
+  const _Shrink({required this.need, this.least = 0, required super.child});
+  final double need, least;
 
   @override
-  _RenderShrink createRenderObject(BuildContext context) => _RenderShrink(need);
+  _RenderShrink createRenderObject(BuildContext context) => _RenderShrink(need, least);
 
   @override
-  void updateRenderObject(BuildContext context, _RenderShrink renderObject) => renderObject.need = need;
+  void updateRenderObject(BuildContext context, _RenderShrink renderObject) => renderObject
+    ..need = need
+    ..least = least;
 }
 
 class _RenderShrink extends RenderProxyBox {
-  _RenderShrink(this._need);
+  _RenderShrink(this._need, this._least);
 
   double _need;
   set need(double n) {
@@ -91,12 +128,19 @@ class _RenderShrink extends RenderProxyBox {
     markNeedsLayout();
   }
 
+  double _least;
+  set least(double l) {
+    if (l == _least) return;
+    _least = l;
+    markNeedsLayout();
+  }
+
   double _scale = 1;
 
-  double _scaleFor(double width) => width.isFinite && width < _need && width > 0 ? width / _need : 1;
+  double _scaleFor(double width) => width.isFinite && width < _need && width > 0 && width / _need >= _least ? width / _need : 1;
 
   BoxConstraints _inner(BoxConstraints c, double s) =>
-      s == 1 ? c : BoxConstraints(minWidth: c.minWidth / s, maxWidth: _need, minHeight: c.minHeight / s, maxHeight: c.maxHeight / s);
+      s == 1 ? c : BoxConstraints(minWidth: math.min(c.minWidth / s, _need), maxWidth: _need, minHeight: c.minHeight / s, maxHeight: c.maxHeight / s);
 
   @override
   void performLayout() {
@@ -115,10 +159,10 @@ class _RenderShrink extends RenderProxyBox {
   double computeMinIntrinsicWidth(double height) => 0;
 
   @override
-  double computeMinIntrinsicHeight(double width) => child!.getMinIntrinsicHeight(math.max(width, _need)) * _scaleFor(width);
+  double computeMinIntrinsicHeight(double width) => child!.getMinIntrinsicHeight(width / _scaleFor(width)) * _scaleFor(width);
 
   @override
-  double computeMaxIntrinsicHeight(double width) => child!.getMaxIntrinsicHeight(math.max(width, _need)) * _scaleFor(width);
+  double computeMaxIntrinsicHeight(double width) => child!.getMaxIntrinsicHeight(width / _scaleFor(width)) * _scaleFor(width);
 
   Matrix4 get _transform => Matrix4.diagonal3Values(_scale, _scale, 1);
 

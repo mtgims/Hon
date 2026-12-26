@@ -23,6 +23,7 @@ import 'library_screen.dart';
 import 'history_screen.dart';
 import 'catalogue_screen.dart';
 import 'library_folder.dart';
+import 'downloads_screen.dart';
 import 'lists.dart';
 import 'new_chapters_screen.dart';
 import 'search_screen.dart';
@@ -32,6 +33,7 @@ import 'shelf_ui.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
+import 'page_keys.dart';
 
 Map<String, (String, IconData, Widget)> get sections => {
   'home': (tr('Browse'), Icons.explore_outlined, HomeScreen()),
@@ -62,17 +64,26 @@ const _filled = <String, IconData>{
   'history': Icons.history, 'blacklist': Icons.filter_alt, 'extensions': Icons.extension, 'settings': Icons.settings,
 };
 
+/// On desktop its way in is the sidebar's box, so it needs no entry in the navigation.
+bool get _searchIsSection => onDesktop || app.settings.nav.contains('search');
+
 /// In Search, or over Browse when Search isn't in the navigation.
 void searchFor(FeedTab t) {
-  if (!app.settings.nav.contains('search')) return openBrowseSearch(t);
+  if (!_searchIsSection) return openBrowseSearch(t);
   if (nav.current == 'search') nav.keys['search']!.currentState?.popUntil((r) => r.isFirst);
   nav.searchRequest.value = t;
   nav.go('search');
 }
 
-/// Search if it's shown, else all sources.
-void searchText(String text) =>
-    searchFor(app.settings.nav.contains('search') ? newSearch(text) : FeedTab('', app.sources.length > 1 ? allSources : searchSource, SearchQuery(text: text)));
+/// In the search already open, with its site and filters; else in Search if it's shown, else all sources.
+void searchText(String text) {
+  if (onDesktop && nav.current == 'search') {
+    nav.keys['search']!.currentState?.popUntil((r) => r.isFirst);
+    nav.searchWords.value = text;
+    return;
+  }
+  searchFor(app.settings.nav.contains('search') ? newSearch(text) : FeedTab('', app.sources.length > 1 ? allSources : searchSource, SearchQuery(text: text)));
+}
 
 /// Search over Browse (or wherever the user is, without Browse): runs [t], or opens empty to
 /// search all sources.
@@ -89,7 +100,7 @@ void openBrowseSearch([FeedTab? t]) {
 
 /// Search key on touch or with the sidebar folded, and iOS's search button.
 void openSearchAnywhere() {
-  if (!app.settings.nav.contains('search')) return openBrowseSearch();
+  if (!_searchIsSection) return openBrowseSearch();
   nav.go('search');
   nav.searchFocusRequest.value++;
 }
@@ -119,8 +130,11 @@ class _ShellState extends State<Shell> {
     super.initState();
     nav.restart();
     HardwareKeyboard.instance.addHandler(_key);
+    nav.searched.addListener(_showSearched);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (app.persist && !app.settings.languageAsked && mounted) await askLanguage(context);
+      // Only a new install: `about.seen` is set at the end of every first start.
+      if (app.persist && app.settings.raw('about.seen') == null && !app.settings.adultAsked && mounted) await askAdult(context);
       if (app.persist && mounted) await checkLibraryFolder(context);
       if (mounted) await checkWhatsNew(context);
     });
@@ -150,6 +164,7 @@ class _ShellState extends State<Shell> {
     app.extensions.removeListener(_tellExtensions);
     _life.dispose();
     _searchFocus.dispose();
+    nav.searched.removeListener(_showSearched);
     _searchText.dispose();
     super.dispose();
   }
@@ -195,6 +210,7 @@ class _ShellState extends State<Shell> {
         return true;
       }
     }
+    if (e.logicalKey == LogicalKeyboardKey.escape && nav.escape()) return true;
     if (on('app.search')) {
       _focusSearch();
     } else if (on('app.back')) {
@@ -208,14 +224,16 @@ class _ShellState extends State<Shell> {
     } else if (on('app.blacklist')) {
       nav.go('blacklist');
     } else if (on('app.zoomIn')) {
-      zoomGrid(1);
+      zoomGrid(context, 1);
     } else if (on('app.zoomOut')) {
-      zoomGrid(-1);
+      zoomGrid(context, -1);
     } else {
       return false;
     }
     return true;
   }
+
+  void _showSearched() => _searchText.text = nav.searched.value;
 
   void _focusSearch() {
     if (_collapsed(context) || !isDesktop(context)) {
@@ -257,6 +275,8 @@ class _ShellState extends State<Shell> {
                       },
                       child: Navigator(
                         key: nav.keys[e.key],
+                        // Tab goes on from a page to the sidebar rather than round in the page.
+                        routeTraversalEdgeBehavior: isDesktop(context) ? TraversalEdgeBehavior.parentScope : kDefaultRouteTraversalEdgeBehavior,
                         observers: [_heroes[e.key]!, _bars[e.key]!, if (Telemetry.on) TelemetryHooks.pagesFor(e.key)],
                         onGenerateRoute: (_) => MaterialPageRoute(builder: (_) => e.value.$3),
                       ),
@@ -274,7 +294,7 @@ class _ShellState extends State<Shell> {
       listenable: Listenable.merge([app.settings, nav]),
       builder: (context, _) {
         final order = app.settings.nav;
-        if (!order.contains(nav.current)) {
+        if (!order.contains(nav.current) && !(onDesktop && nav.current == 'search')) {
           nav.current = order.first;
           nav.visited.add(nav.current);
         }
@@ -314,7 +334,7 @@ class _ShellState extends State<Shell> {
         child: Scaffold(
           body: Row(children: [
             Sidebar(order: order, collapsed: _collapsed(context), focus: _searchFocus, text: _searchText),
-            Expanded(child: _body()),
+            Expanded(child: SidebarSearch(shown: !_collapsed(context), child: _body())),
           ]),
         ),
       );
@@ -492,7 +512,7 @@ List<MenuAct> sectionMenu(String n, List<String> order) {
   return [
     MenuAct.header(sections[n]!.$1),
     if (n == 'home' && feedsInBrowse || n == 'feeds') MenuAct(tr('Customize feeds…'), () => openSettings('Feeds'), icon: Icons.tab),
-    if (n == 'library') MenuAct(tr('Rescan folder'), app.library.scan, icon: Icons.refresh),
+    if (n == 'library') MenuAct(tr('Rescan folder'), app.library.rescan, icon: Icons.refresh),
     if (n == 'downloads')
       MenuAct(app.downloads.paused ? tr('Resume all') : tr('Pause all'), () => app.downloads.setPaused(!app.downloads.paused),
           icon: app.downloads.paused ? Icons.play_arrow : Icons.pause),
@@ -531,12 +551,13 @@ class Sidebar extends StatelessWidget {
     final p = Palette(context), s = app.settings;
     // Groups follow the user's section order.
     final groups = <String, List<String>>{};
-    for (final n in order) {
-      groups.putIfAbsent(_groupOf[n]!, () => []).add(n);
+    for (final n in [...order, if (nav.current == 'search' && !order.contains('search')) 'search']) {
+      // Its box is above.
+      if (n != 'search' || collapsed) groups.putIfAbsent(_groupOf[n]!, () => []).add(n);
     }
     final top = [for (final g in groups.keys) if (g != 'Customize') g];
     final saved = s.b('side.saved') && !collapsed ? s.saved : const <FeedTab>[];
-    return Container(
+    return FocusTraversalGroup(policy: SidebarFocus(), child: Container(
       width: collapsed ? 60 : s.d('side.width'),
       decoration: BoxDecoration(color: p.sidebar, border: Border(right: BorderSide(color: p.border))),
       child: Material(
@@ -555,9 +576,11 @@ class Sidebar extends StatelessWidget {
                 controller: text,
                 focus: focus,
                 width: 400,
-                onSubmitted: (v) {
-                  if (v.trim().isNotEmpty) searchText(v.trim());
-                },
+                onSubmitted: (v) => v.trim().isEmpty ? _openSearch() : searchText(v.trim()),
+                suffix: IconButton(tooltip: tr('Search with filters'), icon: const Icon(Icons.tune, size: 18), onPressed: () {
+                  s.set('search.panel', true);
+                  _openSearch();
+                }),
               ),
             ),
           Expanded(
@@ -576,6 +599,12 @@ class Sidebar extends StatelessWidget {
                         _feed(context, i, s.tabs[i], 'home'),
                   if (n == 'feeds' && !collapsed && s.b('side.feeds'))
                     for (final i in feedTabs()) _feed(context, i, s.tabs[i], 'feeds'),
+                  if (n == (feedsInBrowse ? 'home' : 'feeds') && !collapsed && s.b('side.feeds') && feedTabs().isNotEmpty)
+                    SideItem(icon: Icons.add, label: tr('Add a feed'), indent: true, onTap: () async {
+                      final had = s.tabs.length;
+                      await addFeed(context, feedsInBrowse ? nav.homeTab : nav.feedsTab);
+                      if (s.tabs.length > had) nav.go(n);
+                    }),
                   if (n == 'library' && !collapsed && s.b('side.categories')) _categories(context),
                 ],
               ],
@@ -611,8 +640,10 @@ class Sidebar extends StatelessWidget {
           ],
         ]),
       ),
-    );
+    ));
   }
+
+  void _openSearch() => nav.go('search');
 
   Widget _heading(BuildContext context, String t) => Padding(
         padding: const EdgeInsets.fromLTRB(10, 14, 10, 4),
@@ -626,15 +657,25 @@ class Sidebar extends StatelessWidget {
     final feedsShown = n == 'home' && !collapsed && s.b('side.feeds') && browseTabbed && browseTabs().isNotEmpty ||
         n == 'feeds' && !collapsed && s.b('side.feeds') && feedTabs().isNotEmpty ||
         n == 'library' && !collapsed && s.b('side.categories');
+    final folds = collapsed
+        ? null
+        : switch (n) {
+            'home' when browseTabbed && browseTabs().isNotEmpty => 'side.feeds',
+            'feeds' when feedTabs().isNotEmpty => 'side.feeds',
+            'library' => 'side.categories',
+            _ => null,
+          };
     Widget item({String badge = '', double? progress}) => SideItem(
           icon: sections[n]!.$2,
           label: sections[n]!.$1,
-          hint: order.indexOf(n) < 9 ? 'Ctrl+${order.indexOf(n) + 1}' : '',
+          hint: order.take(9).contains(n) ? 'Ctrl+${order.indexOf(n) + 1}' : '',
           collapsed: collapsed,
           selected: nav.current == n && !feedsShown,
           parent: nav.current == n && feedsShown,
           badge: s.b('side.badges') ? badge : '',
           progress: progress,
+          open: folds == null ? null : s.b(folds),
+          onFold: folds == null ? null : () => s.set(folds, !s.b(folds)),
           onTap: () => nav.go(n),
           onMenu: (at) => showActions(context, at: at, sectionMenu(n, order)),
         );
@@ -727,23 +768,7 @@ class Sidebar extends StatelessWidget {
             sel.value = i;
             nav.go(section);
           },
-          onMenu: (at) => showActions(context, at: at, [
-            MenuAct.header(t.name),
-            MenuAct(tr('Edit…'), () async {
-              final r = await editQuery(context, t, withName: true);
-              if (r != null) app.settings.tabs = [...app.settings.tabs]..[i] = r;
-            }, icon: Icons.edit_outlined),
-            MenuAct(tr('Duplicate'), () => app.settings.tabs = [...app.settings.tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = '${t.name} copy'),
-                icon: Icons.copy),
-            MenuAct(tr('Move up'), i == 0 ? null : () {
-              final l = [...app.settings.tabs];
-              l.insert(i - 1, l.removeAt(i));
-              app.settings.tabs = l;
-              if (sel.value == i) sel.value = i - 1;
-            }, icon: Icons.arrow_upward),
-            const MenuAct.divider(),
-            MenuAct(tr('Remove'), () => removeFeed(context, i), icon: Icons.delete_outline, danger: true),
-          ]),
+          onMenu: (at) => showActions(context, at: at, feedActions(context, i, sel, list: true)),
         ),
       );
   }
@@ -755,20 +780,24 @@ class SideItem extends StatelessWidget {
   final String? tooltip;
   final bool collapsed, selected, parent, indent;
   final double? progress;
+
+  /// Whether what's under it shows; null when there's nothing to fold.
+  final bool? open;
+  final VoidCallback? onFold;
   final VoidCallback onTap;
   final void Function(Offset at)? onMenu;
   const SideItem({
     super.key, this.icon, required this.label, this.hint = '', this.badge = '', this.tooltip,
     this.collapsed = false, this.selected = false, this.parent = false, this.indent = false,
-    this.progress, required this.onTap, this.onMenu,
+    this.progress, this.open, this.onFold, required this.onTap, this.onMenu,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final fg = selected ? p.s.onPrimaryContainer : p.s.onSurface;
-    final tip = collapsed ? [label, if (hint.isNotEmpty) '($hint)'].join(' ') : tooltip ?? hint;
-    return Padding(
+    final tip = collapsed ? [label, if (hint.isNotEmpty) '($hint)'].join(' ') : tooltip == null ? hint : '$label\n$tooltip';
+    return SidebarStop(selected: selected, child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: Tooltip(
         message: tip,
@@ -809,6 +838,15 @@ class SideItem extends StatelessWidget {
                                 decoration: BoxDecoration(color: p.raised, borderRadius: BorderRadius.circular(Radii.pill)),
                                 child: Text(badge, style: text.labelSmall?.copyWith(color: p.s.onSurface)),
                               ),
+                            if (open case final open?)
+                              IconButton(
+                                tooltip: open ? tr('Collapse {section}', {'section': label}) : tr('Expand {section}', {'section': label}),
+                                style: IconButton.styleFrom(
+                                    fixedSize: const Size.square(28), minimumSize: Size.zero, padding: EdgeInsets.zero, foregroundColor: p.muted),
+                                iconSize: 20,
+                                icon: Icon(open ? Icons.expand_more : Icons.chevron_right),
+                                onPressed: onFold,
+                              ),
                           ]),
                   ),
                   if (progress != null)
@@ -819,7 +857,7 @@ class SideItem extends StatelessWidget {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/image_cache.dart';
 import 'package:hon/core/net.dart';
 import 'package:hon/core/settings.dart';
+import 'package:hon/core/work.dart' as work;
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -79,6 +80,29 @@ void main() {
     expect(utf8.decode(shown), 'page one');
     await cache.get('chapter#0', (_) async => at('/ch1/01.webp'), check: () async => at('/ch1/01.webp'));
     expect(hits, 1);
+  });
+
+  test('set to 0 MB, nothing is kept, covers of the library included', () async {
+    final settings = Settings(), u = '${at('/ch1/01.webp')}';
+    final images = ImageCacheDisk(dir, Net(), settings);
+    await images.get(u, (_) async => Uri.parse(u));
+    await images.trim(keep: [u]);
+    expect(dir.listSync(), hasLength(1));
+    settings.set('net.cacheMb', 0.0);
+    await images.trim(keep: [u]);
+    expect(dir.listSync(), isEmpty);
+  });
+
+  test("a cover's last picture stands in for its new address until that one loads", () async {
+    final old = at('/ch1/01.webp'), now = at('/ch1/99.webp');
+    Future<String> cover(Uri u) async => utf8.decode(await cache.get('$u', (_) async => u, tries: const work.Retry(1)));
+    await cover(old);
+    await cache.moved('$old', '$now');
+    expect(await cover(now), 'page one');
+    pages['/ch1/99.webp'] = utf8.encode('new cover');
+    addTearDown(() => pages.remove('/ch1/99.webp'));
+    expect(await cover(now), 'new cover');
+    expect(dir.listSync().where((f) => f.path.endsWith('.before')), isEmpty);
   });
 
   test('an old cached page is still used when it can\'t be fetched again', () async {

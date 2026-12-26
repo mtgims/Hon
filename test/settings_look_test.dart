@@ -104,4 +104,47 @@ void main() {
     final n = shown.length;
     expect(corners(t).take(n), [(24.0, 4.0), for (var i = 1; i < n - 1; i++) (4.0, 4.0), (4.0, 24.0)]);
   });
+
+  testWidgets('a long page shows its main settings, and the rest under More options', (t) async {
+    await host(t, 'material', const SettingsLook(child: OptList('Downloads')));
+    expect(find.text('Save as'), findsOneWidget);
+    expect(find.text('Folder template'), findsNothing);
+    await t.tap(find.text('More options'));
+    await t.pump();
+    expect(find.text('Folder template'), findsOneWidget);
+    await t.tap(find.text('More options'));
+    await t.pump();
+    expect(find.text('Folder template'), findsNothing);
+  });
+
+  testWidgets('the three name templates are together under Files', (t) async {
+    await host(t, 'material', const SettingsLook(child: OptList('Downloads')));
+    await t.ensureVisible(find.text('More options'));
+    await t.tap(find.text('More options'));
+    await t.pump();
+    double y(String text) => t.getTopLeft(find.text(text)).dy;
+    for (final name in ['Folder template', 'Chapter folder template', 'Page file template']) {
+      expect(y(name), allOf(greaterThan(y('Files')), lessThan(y('Transfers'))), reason: name);
+    }
+  });
+
+  testWidgets('a changed setting is among the first ones the next time, and stays put meanwhile', (t) async {
+    await host(t, 'material', const SettingsLook(child: OptList('Downloads')));
+    app.settings.set('dl.galleries', 7);
+    await t.pump();
+    expect(find.text('Downloads at once'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+    Widget page() => const MaterialApp(home: Scaffold(body: SingleChildScrollView(child: OptList('Downloads'))));
+    await t.pumpWidget(page());
+    expect(find.text('Downloads at once'), findsOneWidget);
+    app.settings.set('dl.galleries', null);
+    await t.pump();
+    expect(find.text('Downloads at once'), findsOneWidget, reason: 'no row leaves while the page is open');
+  });
+
+  testWidgets('what decides which titles are hidden is all in view', (t) async {
+    await host(t, 'material', const SettingsLook(child: OptList('Filter behavior')));
+    expect(find.byType(OptTile), findsNWidgets(13));
+    expect(find.text('More options'), findsNothing);
+  });
 }

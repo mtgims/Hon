@@ -122,11 +122,11 @@ void main() {
         for (final (i, line) in f.readAsLinesSync().indexed)
           if (work.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
     ];
-    expect(found, isEmpty, reason: 'SearchSession, CompareSession and BetterSources work them out once per batch; a build does it on every frame');
+    expect(found, isEmpty, reason: 'SearchSession, CompareSession and LibraryMove work them out once per batch; a build does it on every frame');
   });
 
   test('no build method makes or starts a search session', () {
-    final starts = RegExp(r'\b(SearchSession|CompareSession|BetterSources)\(|\b_?session\??\.start\(');
+    final starts = RegExp(r'\b(SearchSession|CompareSession|LibraryMove)\(|\b_?session\??\.start\(');
     final found = <String>[];
     for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
       final text = f.readAsStringSync();
@@ -172,6 +172,15 @@ void main() {
     expect(found, isEmpty, reason: 'lib/core/library_writes.dart: writes there take turns with each other and with a change of the folder');
   });
 
+  test('SQLite files are opened only by Db and the library index', () {
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>())
+        if (f.path.endsWith('.dart') && f.readAsStringSync().contains('sqlite3.open')) f.path.replaceAll(r'\', '/'),
+    ];
+    expect(found.toSet(), {'lib/core/db.dart', 'lib/core/library_index.dart'},
+        reason: 'what the user made goes through Db, which keeps it when a write fails; the index can be made again');
+  });
+
   test('stores say what changed through the change layer, not counters of their own', () {
     final own = RegExp(r'\b(mixin|with) (Generation|PartVersions)\b');
     final found = [
@@ -191,6 +200,26 @@ void main() {
             if (old.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
     ];
     expect(found, isEmpty, reason: 'History.of/loadSeries for a series\' readings, Summaries for unread counts');
+  });
+
+  test("files are picked through pickFile and pickWorks, which read a file to its end", () {
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        if (!f.path.endsWith('pick_files.dart'))
+          for (final (i, line) in f.readAsLinesSync().indexed)
+            if (RegExp(r'\bopenFiles?\(').hasMatch(line)) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'lib/platform/pick_files.dart');
+  });
+
+  test("pictures' pixels are read from decoded pictures, not from ones drawn for it", () {
+    final drawn = RegExp(r'\.toImage(Sync)?\(');
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        for (final (i, line) in f.readAsLinesSync().indexed)
+          if (drawn.hasMatch(line)) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: "a drawn one can come back with an earlier picture's pixels: coverPixels in lib/ui/widgets.dart");
   });
 
   test('where the user is and what screens ask of each other lives in Navigation, not in globals', () {

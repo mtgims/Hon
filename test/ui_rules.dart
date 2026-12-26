@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 /// Capitalised wherever they appear.
 const properNouns = {
-  'Hon', 'iOS', 'iPhone', 'iPad', 'Android', 'Linux', 'Windows', 'macOS', 'Apple', 'Google', 'GitHub', 'Flutter',
+  'Hon', 'iOS', 'iPhone', 'iPad', 'MangaBaka', 'Android', 'Linux', 'Windows', 'macOS', 'Apple', 'Google', 'GitHub', 'Flutter',
   'CBZ', 'ZIP', 'JSON', 'URL', 'HTTP', 'HTTPS', 'DNS', 'SOCKS', 'API', 'AVIF', 'PDF', 'PNG', 'JPEG', 'WebP', 'ID', 'UI', 'OK',
   'Cloudflare', 'Chrome', 'Chrome’s', 'Apple’s', 'Cronet', 'URLSession', 'WebView', 'WebKitGTK', 'WebView2', 'QuickJS', 'JavaScript', 'MIT', 'BSD', 'GPL', 'English', 'Japanese',
   'E-Hentai', 'ExHentai', 'nHentai', 'MangaDex', 'Comix', 'MangaDot', 'Kagane', 'MangaFire', 'Atsumaru', 'WEBTOONS',

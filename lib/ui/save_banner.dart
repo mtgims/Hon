@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
@@ -7,8 +9,10 @@ import 'kit/kit.dart' show Palette;
 import 'tokens.dart';
 import 'widgets.dart';
 
-/// Above every page while one of Hon's files can't be saved or opened, once after a damaged
-/// one was replaced, and when sign-ins can't be kept in the keyring. Always the same shape, so the pages under it keep their state.
+/// Over the top of every page while one of Hon's files can't be saved or opened, once after a
+/// damaged one was replaced, and when sign-ins can't be kept in the keyring. The page fills the room
+/// behind it, so a cover drawn there goes on to the top, and leaves it free as it does the system's
+/// status bar. Always the same shape, so the pages under it keep their state.
 class SaveBanner extends StatelessWidget {
   final Widget child;
   const SaveBanner({super.key, required this.child});
@@ -25,9 +29,17 @@ class SaveBanner extends StatelessWidget {
             _card(context, tr("Sign-ins won't be kept after Hon closes: {reason}.", {'reason': why}),
                 TextButton(onPressed: app.secrets.dismissProblem, child: Text(tr('OK')))),
         ];
-        return Column(children: [
-          if (rows.isNotEmpty)
-            SafeArea(
+        return CustomMultiChildLayout(delegate: _Over(), children: [
+          LayoutId(
+            id: _Part.page,
+            child: LayoutBuilder(builder: (context, box) {
+              final m = MediaQuery.of(context), top = box is _Under ? box.top : 0.0;
+              return MediaQuery(data: m.copyWith(padding: m.padding.copyWith(top: math.max(m.padding.top, top))), child: child);
+            }),
+          ),
+          LayoutId(
+            id: _Part.rows,
+            child: rows.isEmpty ? const SizedBox(width: double.infinity) : SafeArea(
               bottom: false,
               // Several at once on a small screen scroll, so the page keeps most of it. The gap
               // below stays outside, or a list cut short ends right on the page's controls.
@@ -42,7 +54,7 @@ class SaveBanner extends StatelessWidget {
                 ),
               ),
             ),
-          Expanded(child: MediaQuery.removePadding(context: context, removeTop: rows.isNotEmpty, child: child)),
+          ),
         ]);
       },
     );
@@ -71,7 +83,7 @@ class SaveBanner extends StatelessWidget {
   Widget _card(BuildContext context, String text, Widget? action) {
     final p = Palette(context), theme = Theme.of(context);
     return Material(
-      color: p.card,
+      color: p.card.withValues(alpha: .82),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
       child: Padding(
         padding: EdgeInsets.fromLTRB(16, 10, action == null ? 16 : 8, 10),
@@ -84,4 +96,28 @@ class SaveBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+enum _Part { rows, page }
+
+/// The page's whole room, and how much of its top the rows cover.
+class _Under extends BoxConstraints {
+  final double top;
+  _Under(super.size, this.top) : super.tight();
+
+  @override
+  bool operator ==(Object other) => other is _Under && other.top == top && super == other;
+  @override
+  int get hashCode => Object.hash(super.hashCode, top);
+}
+
+class _Over extends MultiChildLayoutDelegate {
+  @override
+  void performLayout(Size size) {
+    final rows = layoutChild(_Part.rows, BoxConstraints(minWidth: size.width, maxWidth: size.width, maxHeight: size.height));
+    layoutChild(_Part.page, _Under(size, rows.height));
+  }
+
+  @override
+  bool shouldRelayout(_Over old) => false;
 }

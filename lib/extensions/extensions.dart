@@ -7,6 +7,7 @@ import 'package:extension_engine/extension_engine.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/models.dart' show Gallery;
 import '../core/secrets.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
@@ -254,6 +255,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
       : platformTransport = platform,
         repoClient = repoClient ?? ((net) => RepoClient(net: net));
 
+  /// Whether [id] says everything its site has is adult.
+  bool isAdult(String id) => installed[id]?.manifest['adult'] == true;
+
   Iterable<ExtensionSource> get running => sources.values.whereType<ExtensionSource>();
 
   /// Extra CAs (PEM) extensions trust, and a proxy that wins over Settings › Network. Tests and
@@ -371,6 +375,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
       for (final r in (j['repos'] as List?) ?? const []) {
         if (r is Map) repos.add(TrustedRepo.fromJson(r));
       }
+      if (j['gone'] case final Map gone) _gone.addAll({for (final e in gone.entries) '${e.key}': '${e.value}'});
       for (final e in (j['installed'] as List?) ?? const []) {
         final i = Installed.fromJson(e);
         if (i != null) installed[i.id] = i;
@@ -547,8 +552,40 @@ class Extensions extends ChangeNotifier implements SiteGate {
         'repos': [for (final r in repos) r.toJson()],
         'installed': [for (final i in installed.values) i.toJson()],
         if (themes.isNotEmpty) 'themes': [for (final t in themes.values) t.toJson()],
+        if (_gone.isNotEmpty) 'gone': _gone,
         'checked': ?lastChecked?.toIso8601String(),
       });
+
+  /// The names of extensions uninstalled, by id: titles in the library may still be theirs.
+  final _gone = <String, String>{};
+
+  /// Keeps [names] (by source id) for titles brought in from another app.
+  void nameMissing(Map<String, String> names) {
+    _gone.addAll(names);
+    _save();
+    notifyListeners();
+  }
+
+  /// The title at [path] on [id]'s site, by its extension's link rules; null when they don't know it.
+  Gallery? pageAt(String id, String path) {
+    final src = sources[id], m = installed[id]?.manifest;
+    if (src == null || m == null) return null;
+    for (final link in path.startsWith('http') ? [path] : [for (final k in const ['hosts', 'fetchHosts']) for (final h in m[k] as List? ?? const []) 'https://$h/${path.replaceFirst('/', '')}']) {
+      if (src.parseLink(link) case final g?) return g;
+    }
+    return null;
+  }
+
+  /// What a manifest says of [id]'s looks (name, icon), as far as it's known when it isn't installed.
+  Map<String, Object?> looksOf(String id) {
+    if (installed[id] case final i?) return i.manifest;
+    for (final r in _fetched.values) {
+      for (final e in r.extensions) {
+        if (e.id == id) return {...e.entry, 'name': e.name};
+      }
+    }
+    return {'name': ?_gone[id]};
+  }
 
   /// Without [package], the code is read when the extension is first called; [files] (names in
   /// the extensions folder and its themes folder) saves looking each one up when loading them all.
@@ -919,6 +956,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
   Future<void> uninstall(String id) async {
     stopDev(id);
     final i = installed.remove(id);
+    if (i?.manifest['name'] case final String name) _gone[id] = name;
     errors.remove(id);
     held.remove(id);
     await _forget(id, i?.manifest ?? const {});
@@ -989,6 +1027,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
     themeUpdates = newThemes.values.toList();
     return best.values.toList();
   }
+
+  /// What the added repos offer, as the last check read them.
+  List<({RepoEntry entry, Repo repo})> get listed => [for (final r in _fetched.values) for (final e in r.extensions) (entry: e, repo: r)];
 
   /// Repos as the last check read them, by link.
   final _fetched = <String, Repo>{};

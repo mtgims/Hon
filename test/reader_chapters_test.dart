@@ -1,0 +1,177 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/core/reading_mode.dart';
+import 'package:hon/core/work.dart';
+import 'package:hon/sources/source.dart';
+import 'package:hon/ui/chapters.dart';
+import 'package:hon/ui/reader_chapters.dart';
+import 'package:hon/ui/reader_screen.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'library_screen_test.dart' as l;
+import 'touch_test.dart' show ChapterSource;
+
+class _Site extends ChapterSource {
+  final asked = <String>[];
+  final waits = <String, Completer<void>>{};
+  Object? fails;
+  @override
+  String get id => 'plain';
+  @override
+  Future<Gallery> chapter(Gallery series, String id, {Stop? stop}) async {
+    asked.add(id);
+    await waits[id]?.future;
+    if (fails case final e?) throw e;
+    return series.chapterOf(series.chapters.firstWhere((c) => c.id == id))..pages = 4;
+  }
+}
+
+void main() {
+  late _Site site;
+  final book = l.series('b', 'Book', chapters: 60);
+  Gallery chapter(int n) => book.chapterOf(book.chapters[n - 1])..pages = 4;
+  final panel = find.byType(ReaderChapters);
+  Finder row(int n) => find.descendant(of: panel, matching: find.text('Chapter $n'));
+
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 12; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  Future<void> open(WidgetTester t, {int at = 30, int page = 0, Size size = const Size(1400, 860), String layout = 'desktop', String mode = 'ltr', bool beside = true}) async {
+    await l.start(t, layout: layout, size: size);
+    app.sources['plain'] = site = _Site();
+    app.shelf.add(book);
+    app.settings
+      ..set('reader.chapters', beside)
+      ..pickMode(chapter(at), mode, tall: false);
+    addTearDown(() => t.pumpWidget(const SizedBox()));
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(chapter(at), start: page, chapters: neighbourChapter)));
+    await settle(t);
+  }
+
+  Gallery reading(WidgetTester t) => t.widget<ReaderChapters>(panel).chapter;
+
+  /// The page area's controls are up while the mouse is at its top.
+  Future<void> bars(WidgetTester t) async {
+    final m = await t.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(m.removePointer);
+    await m.addPointer(location: const Offset(700, 400));
+    await m.moveTo(const Offset(700, 5));
+    await settle(t);
+  }
+
+  testWidgets('the button puts the chapters beside the page, which makes room, and takes them away', (t) async {
+    await open(t, beside: false);
+    expect(panel, findsNothing);
+    await bars(t);
+    await t.tap(find.byTooltip('Chapters'));
+    await settle(t);
+    expect(row(30), findsOneWidget, reason: 'from the one being read');
+    expect(t.getRect(panel).right, t.getRect(find.byType(PageView)).left);
+    expect(t.getRect(find.byType(PageView)).right, 1400);
+    expect(app.settings.b('reader.chapters'), isTrue);
+    await t.tap(find.byTooltip('Chapters'));
+    await settle(t);
+    expect(panel, findsNothing);
+    expect(t.getRect(find.byType(PageView)).left, 0);
+  });
+
+  for (final mode in ['ltr', 'webtoon']) {
+    testWidgets('a click reads another chapter in the same reader, leaving those between unread ($mode)', (t) async {
+      await open(t, mode: mode, page: 3);
+      final reader = t.state(find.byType(ReaderScreen));
+      await t.tap(row(33));
+      await settle(t);
+      expect(reading(t).chapter, '33');
+      expect(t.state(find.byType(ReaderScreen)), same(reader));
+      expect(app.history.of(chapter(33))?.page, 0);
+      expect(app.history.finished(chapter(31)), isFalse);
+      expect(app.history.finished(chapter(32)), isFalse);
+      await t.sendKeyEvent(LogicalKeyboardKey.end);
+      await settle(t);
+      expect(app.history.of(chapter(33))?.page, 3, reason: 'the keys still turn its pages');
+    });
+  }
+
+  testWidgets('a chapter left halfway opens there', (t) async {
+    await open(t);
+    app.history.record(chapter(28), 2);
+    await settle(t);
+    await t.tap(row(28));
+    await settle(t);
+    expect(app.history.of(chapter(28))?.page, 2);
+    expect(find.bySemanticsLabel('Page 3 of 4'), findsOneWidget);
+  });
+
+  testWidgets('the last one clicked is read, whichever comes first', (t) async {
+    await open(t);
+    site.waits['28'] = Completer();
+    await t.tap(row(28));
+    await settle(t);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(reading(t).chapter, '30', reason: 'the page stays until the other is here');
+    await t.tap(row(33));
+    await settle(t);
+    expect(reading(t).chapter, '33');
+    site.waits['28']!.complete();
+    await settle(t);
+    expect(reading(t).chapter, '33');
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
+  testWidgets('one that cannot be read says so beside the page, which stays, and Retry reads it', (t) async {
+    await open(t);
+    site.fails = SourceException('Site is down', source: 'plain');
+    await t.tap(row(28));
+    await settle(t);
+    expect(find.descendant(of: panel, matching: find.textContaining('Site is down')), findsOneWidget);
+    expect(reading(t).chapter, '30');
+    site.fails = null;
+    await t.tap(find.text('Retry'));
+    await settle(t);
+    expect(reading(t).chapter, '28');
+    expect(find.textContaining('Site is down'), findsNothing);
+  });
+
+  testWidgets('reading on moves the mark, and brings its row into view', (t) async {
+    await open(t);
+    final list = t.state<ScrollableState>(find.descendant(of: panel, matching: find.byType(Scrollable)).first).position;
+    list.jumpTo(0);
+    await settle(t);
+    expect(row(31), findsNothing);
+    for (var i = 0; i < 4; i++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await settle(t);
+    }
+    expect(reading(t).chapter, '31');
+    expect(row(31).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a click near the page\'s left edge turns back, beside the chapters too', (t) async {
+    await open(t, page: 2);
+    await t.tapAt(const Offset(ReaderChapters.width + 60, 430));
+    await settle(t);
+    expect(app.history.of(chapter(30))?.page, 1);
+  });
+
+  testWidgets('no chapters beside a page on a phone, in a narrow window, or for a single book', (t) async {
+    await open(t, layout: 'touch', size: const Size(390, 844));
+    expect(panel, findsNothing);
+    await t.pumpWidget(const SizedBox());
+    await open(t, size: const Size(700, 800));
+    expect(panel, findsNothing);
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), home: ReaderScreen(l.single('x', 'One')..pages = 4)));
+    await settle(t);
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    expect(panel, findsNothing);
+    await bars(t);
+    expect(find.byTooltip('Chapters'), findsNothing);
+  });
+}

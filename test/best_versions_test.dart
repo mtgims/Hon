@@ -124,12 +124,15 @@ class PageSource extends SeriesSource {
   final String base;
   PageSource(String id, this.base) : super(id, id, []);
   final asked = <String>[];
+
+  /// Where the pages of some chapters are, by id.
+  Map<String, String> wider = const {};
   @override
   Future<Gallery> chapter(Gallery series, String chapterId) async => series.chapterOf(series.chapters.firstWhere((c) => c.id == chapterId))..pages = 20;
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async {
     asked.add('${g.chapter}#$index');
-    return Uri.parse('$base/$index');
+    return Uri.parse('${wider[g.chapter] ?? base}/$index');
   }
 }
 
@@ -285,7 +288,7 @@ void main() {
     final wrong = series('a', 'T', numbers: [...upTo(639), 6235]), right = series('b', 'T', numbers: upTo(640));
     final s = versionStats(wrong, const ChapterFilter());
     expect((s.chapters, s.last, s.missing), (639, 639.0, 0));
-    expect(sampleChapter(wrong, const ChapterFilter())?.id, 'c639.0');
+    expect([for (final c in sampleChapters(wrong, const ChapterFilter())) c.id], ['c320.0', 'c160.0', 'c480.0']);
     expect(const VersionRanking().rank([(wrong, s), (right, versionStats(right, const ChapterFilter()))]).first.$1.source, 'b');
     expect(strayFrom([...upTo(147), 301]), 301);
     expect(strayFrom([...upTo(640), 5000, 20000]), 5000);
@@ -305,10 +308,11 @@ void main() {
     expect(tied(const VersionRanking(), [copies.first]), '');
   });
 
-  test('the sample page: the latest chapter in your languages, a page from the middle', () {
+  test('the sample pages: from chapters across the title in your languages, a page from the middle', () {
     final g = series('a', 'T', numbers: [1, 2, 3]);
     g.chapters.add(const Chapter(id: 'es9', title: '', number: 9, language: 'es'));
-    expect(sampleChapter(g, const ChapterFilter(languages: {'en'}))?.id, 'c3.0');
+    expect([for (final c in sampleChapters(g, const ChapterFilter(languages: {'en'}))) c.id], ['c2.0', 'c1.0', 'c3.0']);
+    expect(sampleChapters(series('a', 'T', numbers: []), const ChapterFilter()), isEmpty);
     expect(samplePages(20), [10, 5, 15]);
     expect(samplePages(2), [1, 0]);
     expect(samplePages(0), [1, 0]);
@@ -611,7 +615,7 @@ void main() {
     ]));
   });
 
-  test('other sources are searched for copies a few at a time, as many as Settings says', () async {
+  test('other sources are searched for copies a few at a time', () async {
     final dir = await Directory.systemTemp.createTemp('hon-others');
     addTearDown(() => dir.delete(recursive: true));
     app = await App.create(dataDir: dir.path, libraryDir: '${dir.path}/lib', secrets: Secrets(null), persist: false);
@@ -622,7 +626,7 @@ void main() {
     for (var i = 0; i < 9; i++) {
       app.sources['s$i'] = HeldSource('s$i', held);
     }
-    app.settings.set('search.parallel', 2.0);
+    app.copies.atOnce = 2;
     final loader = CopyLoader(app.copies);
     addTearDown(loader.dispose);
     final search = NameSearch.title(app.copies, loader, Gallery(source: 'mine', id: 'x', title: 'Some title'), changed: () {})..askAll(app.sources.values);
@@ -637,6 +641,28 @@ void main() {
     await search.done;
     expect(search.results.length, 9, reason: 'each source searched');
     expect(HeldSource.most, 2);
+  });
+
+  test('a copy is worth moving to for new chapters, filled gaps or larger pages, not for a chapter 0 or a day ahead', () {
+    final g = series('a', 'T'), o = series('b', 'T');
+    bool worth(VersionStats there, VersionStats mine, {VersionRanking by = const VersionRanking()}) => by.worthIt((o, there), (g, mine), now: DateTime.utc(2026, 12, 24));
+    final now = DateTime.utc(2026, 12, 24);
+    VersionStats s(int chapters, double last, {int missing = 0, int days = 1, int px = 800, bool broken = false}) =>
+        VersionStats(chapters: chapters, last: last, missing: missing, updated: now.subtract(Duration(days: days)), px: px, broken: broken);
+    expect(worth(s(200, 199, days: 2), s(199, 199)), isFalse, reason: 'a chapter 0');
+    expect(worth(s(373, 373), s(372, 372, days: 2)), isFalse, reason: 'a day ahead');
+    expect(worth(s(234, 607, missing: 373), s(232, 232)), isFalse, reason: 'a stray number');
+    expect(worth(s(119, 119, px: 900), s(119, 119, px: 800)), isFalse);
+    expect(worth(s(110, 110), s(119, 119, px: 300)), isFalse, reason: 'fewer chapters');
+    expect(worth(s(110, 111, missing: 1, days: 90), s(103, 103)), isFalse, reason: 'its site stopped months ago');
+    expect(worth(s(273, 273, days: 90, px: 1623), s(271, 271, days: 42, px: 1200)), isTrue, reason: 'finished long ago in both');
+    expect(worth(s(135, 135), s(132, 132)), isTrue);
+    expect(worth(s(387, 387, days: 14), s(386, 386, days: 56)), isTrue, reason: 'its site fell behind');
+    expect(worth(s(100, 100), s(98, 100, missing: 2)), isTrue);
+    expect(worth(s(119, 119, px: 1600), s(119, 119, px: 800)), isTrue);
+    expect(worth(s(119, 119), s(119, 119, broken: true)), isTrue);
+    expect(worth(s(119, 119), s(119, 119), by: const VersionRanking(prefer: {'b'})), isTrue);
+    expect(worth(s(300, 300), s(119, 119), by: const VersionRanking(avoid: {'b'})), isFalse);
   });
 
   group('probing pages', () {
@@ -668,9 +694,26 @@ void main() {
       final ok = PageSource('ok', 'http://127.0.0.1:${server.port}/900'), bad = PageSource('bad', 'http://127.0.0.1:${server.port}/x');
       final g = series('ok', 'T', numbers: [1, 2]);
       expect(await app.copies.probePages(ok, g), (px: 900, broken: false, slow: false));
-      expect(ok.asked, ['c2.0#10'], reason: 'the latest chapter, a middle page');
+      expect(ok.asked, ['c2.0#10'], reason: 'the middle chapter, a middle page');
       expect((await app.copies.probePages(bad, series('bad', 'T', numbers: [1]))).broken, isTrue);
       expect(bad.asked, ['c1.0#10', 'c1.0#5', 'c1.0#15']);
+    });
+
+    test('the pages of a title whose latest chapter is another uploader\'s in another size are as wide as the rest', () async {
+      final site = PageSource('ok', 'http://127.0.0.1:${server.port}/1100')..wider = {'c271.0': 'http://127.0.0.1:${server.port}/1600'};
+      expect((await app.copies.probePages(site, series('ok', 'T', numbers: upTo(271)), all: true)).px, 1100);
+      expect(site.asked, ['c136.0#10', 'c68.0#10', 'c204.0#10']);
+    });
+
+    test('ranking for the best alone looks only at pages that could decide it, and past a best copy whose pages are gone', () async {
+      final base = 'http://127.0.0.1:${server.port}';
+      PageSource source(String id, String page, int chapters) => app.sources[id] = PageSource(id, '$base/$page')..full.add(series(id, 'T', numbers: upTo(chapters)));
+      final a = source('a', '700', 9), b = source('b', '900', 9), c = source('c', '2000', 5), d = source('d', 'x', 12), e = source('e', '700', 9);
+      final loader = CopyLoader(app.copies);
+      addTearDown(loader.dispose);
+      final ranked = await loader.rank([for (final s in [a, b, c, d, e]) s.full.single]);
+      expect([for (final (g, _) in ranked) g.source], ['b', 'a', 'e', 'c', 'd']);
+      expect([a.asked.length, b.asked.length, c.asked.length, d.asked.length, e.asked.length], [3, 3, 0, 3, 1]);
     });
 
     test('more pages are asked of the copies tied for best only, and told once; one copy per source', () async {
@@ -682,7 +725,7 @@ void main() {
       addTearDown(loader.dispose);
       final gr = VersionGroup([...a.full, ...b.full, ...c.full]);
       await loader.load(gr);
-      expect([a.asked, b.asked, c.asked], [['c9.0#10'], ['c9.0#10', 'c9.0#10'], ['c5.0#10']]);
+      expect([a.asked, b.asked, c.asked], [['c5.0#10'], ['c5.0#10', 'c5.0#10'], ['c3.0#10']]);
       expect(loader.compare(gr)!.measuring, isTrue);
       var told = 0;
       final done = Completer<void>();
@@ -724,6 +767,33 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Best versions'), findsNothing);
     expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('with adult content hidden, an all-sources search and Compare sources never ask an adult-only source', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.settings.set('versions.quality', false);
+    final a = app.sources['a'] = SeriesSource('a', 'Alpha', [series('a', 'Solo Leveling', numbers: upTo(80))]);
+    final x = app.sources['x'] = SeriesSource('x', 'Xeno', [series('x', 'Solo Leveling', numbers: upTo(90))]);
+    app.settings.adultSource = (id) => id == 'x';
+    Future<void> search(Key key) async {
+      await t.pumpWidget(MaterialApp(home: SearchScreen(key: key, initial: FeedTab('', allSources, SearchQuery(text: 'solo')))));
+      await t.pumpAndSettle();
+    }
+
+    await search(const Key('shown'));
+    expect(x.details, isNotEmpty);
+    expect(find.textContaining('left out'), findsNothing);
+
+    x.details.clear();
+    app.settings.set('bl.adult', 'hide');
+    await search(const Key('hidden'));
+    expect(find.text('Alpha'), findsWidgets);
+    expect(find.text('Xeno'), findsNothing);
+    expect(find.text('1 adult source left out'), findsOneWidget);
+    expect([for (final s in app.copies.searched) s.id], isNot(contains('x')));
+    expect(x.details, isEmpty);
+    expect(a.details, isNotEmpty);
     await t.pumpWidget(const SizedBox());
   });
 

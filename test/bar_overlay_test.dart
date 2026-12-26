@@ -151,6 +151,7 @@ void main() {
     }
     app.settings
       ..set('nav.search', true)
+      ..set('grid.width', 170.0) // large enough that the page scrolls
       ..set('browse.feeds', 'tabs')
       ..tabs = [FeedTab('Latest', 'A', SearchQuery())];
     await t.pumpWidget(const ReaderApp());

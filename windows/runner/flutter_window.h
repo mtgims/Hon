@@ -34,12 +34,17 @@ class FlutterWindow : public Win32Window {
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 
-  // hon/window: setFullscreen(bool), isFullscreen(), keepAwake(bool).
+  // hon/window: setFullscreen(bool), isFullscreen(), keepAwake(bool), and
+  // place({width, height, maximized}), sent before the window shows. "placed"
+  // goes back the same way when the user changes it.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
   void SetFullscreen(bool on);
+  void Place(const flutter::EncodableMap& at);
+  void TellPlaced();
 
   // hon/links (lib/core/links.dart): "open" with a link a second start sent.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> links_channel_;
+  bool start_maximized_ = false;
   bool fullscreen_ = false;
   LONG saved_style_ = 0;
   WINDOWPLACEMENT saved_placement_{sizeof(WINDOWPLACEMENT)};

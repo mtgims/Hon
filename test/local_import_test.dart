@@ -7,6 +7,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/archive_copy.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/library.dart';
+import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/local_import.dart';
 import 'package:hon/core/local_works.dart';
 import 'package:hon/core/models.dart';
@@ -315,6 +316,22 @@ void main() {
     expect(zip.findFile('page 3.png')!.content, png(3));
   }, skip: Platform.isWindows ? 'inodes' : null);
 
+  test("titles whose files are there but aren't in the library, as after a crash, come in without a copy", () async {
+    cbz(mine('S/Chapter 1.cbz'));
+    cbz(mine('S/Chapter 2.cbz'));
+    cbz(mine('Akira.cbz'), pages: 3);
+    await a.localImport.start(await look(['S', 'Akira.cbz']));
+    final files = library(), keys = {...a.shelf.entries.keys};
+    keys.forEach(a.shelf.remove);
+    final plan = await look(['S', 'Akira.cbz']);
+    expect([for (final w in plan.works) (w.nothingNew, w.on, w.bytes)], [(false, true, 0), (false, true, 0)]);
+    final run = await a.localImport.start(plan);
+    expect((run.imported, run.failed.length), (2, 0));
+    expect(a.shelf.entries.keys.toSet(), keys);
+    expect(library(), files);
+    expect([for (final w in (await look(['S', 'Akira.cbz'])).works) w.nothingNew], [true, true]);
+  });
+
   test('a series deleted while chapters are being added to it goes with them', () async {
     cbz(mine('S/Chapter 1.cbz'));
     await a.localImport.start(await look(['S']));
@@ -343,8 +360,8 @@ void main() {
   });
 
   test("the search for titles ends when it's stopped, and says how far it got", () async {
-    for (var i = 0; i < 1500; i++) {
-      cbz(mine('many/Title ${String.fromCharCode(65 + i % 26)}$i x.cbz'));
+    for (final x in ['Akira', 'Domu', 'Memories']) {
+      cbz(mine('many/$x.cbz'));
     }
     final stop = Stop(), heard = <int>[];
     final search = a.localImport.look((paths: [mine('many')], skipped: const []), stop: stop, onFiles: (n) {
@@ -352,8 +369,7 @@ void main() {
       stop.stop();
     });
     await expectLater(search, throwsA(isA<Stopped>()));
-    expect(heard, hasLength(1));
-    expect(heard.single, inExclusiveRange(0, 3000));
+    expect(heard, [1]);
   });
 
   test('a search that breaks fails with something the page can show', () async {

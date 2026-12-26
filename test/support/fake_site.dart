@@ -52,11 +52,22 @@ class FakeSite {
   /// Paths starting with a key answer with its status instead, until removed.
   final failing = <String, int>{};
 
+  /// Paths starting with a key answer 429 and a Retry-After of as many seconds, until removed.
+  final busy = <String, int>{};
+
+  /// Paths starting with one of these get what Cloudflare answers a network its site refuses.
+  final refusing = <String>{};
+  static const refusal = '<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body>'
+      '<div id="cf-error-details"><h1 data-translate="block_headline">Sorry, you have been blocked</h1></div></body></html>';
+
   /// While set, page images wait for it before answering.
   Completer<void>? holdPages;
 
   /// The extension's version, in the repo and in its code.
   String version = '1.0.0';
+
+  /// Whether the extension says its site is for adults only.
+  bool adult = false;
 
   final _images = <String, Uint8List>{};
 
@@ -87,12 +98,14 @@ function toItem(s) {
 async function api(path, query) {
   var r = await host.fetch(BASE + '/api/' + path, { query: query });
   if (r.status === 404) throw host.error('notFound', 'Not on Fake Site');
+  if (r.status === 429) throw host.error('limit', 'Fake Site asks to slow down');
   if (!r.ok) throw host.error('site', 'Fake Site answered ' + r.status);
   return r.json();
 }
 var extension = {
-  manifest: { id: '$extensionId', name: '$extensionName', version: '$version', api: 1, languages: ['en'],
-    fetchHosts: ['127.0.0.1'] },
+  manifest: { id: '$extensionId', name: '$extensionName', version: '$version', api: 1, languages: ['en'],${adult ? ' adult: true,' : ''}
+    fetchHosts: ['127.0.0.1'],
+    links: [{ match: '^https?://127\\\\.0\\\\.0\\\\.1(?::[0-9]+)?/series/([^/?#]+)', id: '\$1' }] },
   async search(query, cursor) {
     var j = await api('search', { q: query.text, page: String(cursor || 1) });
     return { items: j.results.map(toItem), next: j.more ? (cursor || 1) + 1 : null };
@@ -120,6 +133,19 @@ var extension = {
           return;
         }
       }
+      for (final MapEntry(:key, :value) in busy.entries) {
+        if (path.startsWith(key)) {
+          res.statusCode = 429;
+          res.headers.set('retry-after', '$value');
+          return;
+        }
+      }
+      if (refusing.any(path.startsWith)) {
+        res.statusCode = 403;
+        res.headers.contentType = ContentType.html;
+        res.write(refusal);
+        return;
+      }
       switch (path.split('/').where((s) => s.isNotEmpty).toList()) {
         case ['repo', 'index.json']:
           _json(res, {
@@ -128,6 +154,7 @@ var extension = {
                 'id': extensionId,
                 'name': extensionName,
                 'version': version,
+                if (adult) 'adult': true,
                 'description': 'Made-up series for tests',
                 'url': 'fakesite.js',
                 'sha256': sha256.convert(utf8.encode(extensionCode)).toString(),

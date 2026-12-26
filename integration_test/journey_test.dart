@@ -8,17 +8,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
+import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
 import 'package:hon/platform/shared_storage.dart';
-import 'package:hon/platform/pick_files.dart' show testPick;
+import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
+import 'package:hon/ui/beside.dart' show PickedBody;
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
+import 'package:hon/ui/reader_screen.dart' show ReaderScreen;
 import 'package:hon/ui/shell.dart' show Sidebar;
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../test/support/fake_site.dart';
 import '../test/support/local_files.dart';
+import '../test/support/mihon_file.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -48,8 +52,11 @@ void main() {
     await a.history.db.close();
   }
 
-  Future<void> firstStart(WidgetTester t) async {
+  Future<void> firstStart(WidgetTester t, {String adult = 'Show'}) async {
     await seen(t, find.text(tr('Language')));
+    await tapOn(t, find.text(tr('Continue')));
+    await seen(t, find.text(tr('Adult content')));
+    await tapOn(t, find.text(tr(adult)));
     await tapOn(t, find.text(tr('Continue')));
     if (!Platform.isAndroid) return;
     // The other folders open a screen of Android's, out of a test's reach.
@@ -67,6 +74,35 @@ void main() {
     await t.testTextInput.receiveAction(TextInputAction.search);
   }
 
+  testWidgets('a Mihon backup comes in with its progress, is still there after a restart, and Undo takes it back then', (t) async {
+    testPickFile = () async => mihonFile([
+          mihonTitle('Solo', categories: [0], chapters: [mihonCh(1, read: true, at: 1762000000000), mihonCh(2)]),
+          mihonTitle('Tower', chapters: [mihonCh(1)]),
+        ], categories: ['Reading']);
+    addTearDown(() => testPickFile = null);
+    var a = await launch(t);
+    await firstStart(t);
+    await section(t, tr('Library'));
+    await tapOn(t, find.text(tr('Import from Mihon…')));
+    await tapOn(t, find.text(tr('Choose a backup…')));
+    await tapOn(t, find.text(plural(2, 'Import 1 title', 'Import {n} titles')));
+    await seen(t, find.text(plural(2, 'Imported 1 title', 'Imported {n} titles')));
+    await quit(t, a);
+
+    a = await launch(t);
+    expect([for (final e in a.shelf.entries.values) e.gallery.title], ['Solo', 'Tower']);
+    expect((await a.history.everything()).values.single.read, isTrue);
+    await section(t, tr('Settings'));
+    await tapOn(t, find.text(tr('Backup and reset')));
+    await tapOn(t, find.text(tr('Import from Mihon')));
+    await tapOn(t, find.text(tr('Undo the last import…')));
+    await tapOn(t, find.text(plural(2, 'Remove 1 title', 'Remove {n} titles')));
+    await seen(t, find.text(plural(2, '1 title left the library', '{n} titles left the library')));
+    expect(a.shelf.entries, isEmpty);
+    expect(await a.history.everything(), isEmpty);
+    await quit(t, a);
+  });
+
   testWidgets('a first start through to reading a downloaded chapter, and all of it there after a restart', (t) async {
     var a = await launch(t);
 
@@ -83,6 +119,7 @@ void main() {
 
     await search(t, 'garden');
     await tapOn(t, onSource('Moonlit Garden'));
+    if (find.byType(PickedBody).evaluate().isNotEmpty) await tapOn(t, find.text(tr('Details')));
     await seen(t, find.text('Chapter 3'));
 
     await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Download'))} ')));
@@ -111,6 +148,8 @@ void main() {
     await section(t, tr('Browse'));
     await seen(t, find.text(tr('Data: MangaBaka')));
     await tapOn(t, find.text('Iron Harbor'));
+    // Beside the covers on a wide window, else its page.
+    if (find.byType(PickedBody).evaluate().isNotEmpty) await tapOn(t, find.text(tr('Details')));
     await tapOn(t, find.textContaining(tr('Versions')));
     await seen(t, find.textContaining('${FakeSite.extensionName} · '));
     final read = find.ancestor(of: find.text(tr('Read')), matching: find.byType(FilledButton));
@@ -150,6 +189,42 @@ void main() {
     await section(t, tr('History'));
     await seen(t, find.text('My Series'));
     expect(a.library.byKey.keys, contains(key));
+
+    // The Library goes on from there: chapter 1 is still to be read, chapter 2 was left open.
+    await section(t, tr('Library'));
+    await until(t, () => 'being read', () => a.readingNow.of(a.libraryRows.rows(a.shelf.all, '')).isNotEmpty);
+    await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Continue'))}(: .*)?\$')));
+    await seen(t, find.byType(ReaderScreen));
+    await quit(t, a);
+  });
+
+  testWidgets("a library from an extension that's gone moves to its best source with its progress, and is there after a restart", (t) async {
+    var a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+    Gallery old(String id, String title) => Gallery(
+        source: 'old.site', id: id, title: title, kind: 'series', chapters: [for (var n = 1; n <= 2; n++) Chapter(id: 'ch-$n', title: '', number: n.toDouble())]);
+    final garden = old('garden', 'Moonlit Garden');
+    a.shelf.addAll([garden, old('nowhere', 'Nowhere Else')]);
+    a.history.record(garden.chapterOf(garden.chapters.last)..pages = 8, 7);
+
+    await section(t, tr('Library'));
+    await tapOn(t, find.byTooltip(tr('More')));
+    await tapOn(t, find.text(tr('Migrate library')));
+    await tapOn(t, find.text(tr('Scan the whole library')));
+    await tapOn(t, labelled(plural(1, 'Move 1 title', 'Move {n} titles')));
+    const key = '${FakeSite.extensionId}:1';
+    await until(t, () => 'moved', () => a.shelf.entries.containsKey(key));
+    expect(a.shelf.entries.keys.toSet(), {key, 'old.site:nowhere'});
+    await quit(t, a);
+
+    a = await launch(t);
+    await section(t, tr('Library'));
+    await seen(t, find.descendant(of: find.byType(GalleryCard), matching: find.text('Moonlit Garden')));
+    await a.history.loadSeries(key);
+    expect([for (final e in a.history.readingsIn(key)!.values) (e.number, History.isFinished(e, e.pages))], [(2.0, true)]);
     await quit(t, a);
   });
 
@@ -179,6 +254,34 @@ void main() {
     await until(t, () => 'the rule deleted', () => a.settings.rules.isEmpty);
     await search(t, 'r');
     await seen(t, find.text('Paper Lanterns'));
+    await quit(t, a);
+  });
+
+  testWidgets('adult content hidden at the first start leaves adult-only extensions out of the repo until shown', (t) async {
+    site.adult = true;
+    final a = await launch(t);
+    await firstStart(t, adult: 'Hide');
+    expect(a.settings.s('bl.adult'), 'hide');
+    await section(t, tr('Extensions'));
+    await tapOn(t, find.text(tr('Add a repo…')));
+    await t.enterText(await seen(t, find.byType(TextField)), site.repoUrl);
+    await tapOn(t, find.text(tr('Continue')));
+    await tapOn(t, find.text(tr('Add')));
+    final hidden = await seen(t, find.text(plural(1, '1 adult extension hidden · Show', '{n} adult extensions hidden · Show')));
+    expect(find.text(tr('Install')), findsNothing);
+    await t.tap(hidden);
+    await tapOn(t, find.text(tr('Install')));
+    await seen(t, find.textContaining(' · ${tr('Installed', const {}, 'one')} · '));
+
+    await search(t, 'r');
+    await seen(t, find.text(tr('{n} hidden by your settings · Show', {'n': 3})));
+    expect(find.text('Iron Harbor').hitTestable(), findsNothing);
+
+    await section(t, tr('Filters'));
+    await seen(t, find.text(tr('Adult content')));
+    a.settings.set('bl.adult', 'show');
+    await search(t, 'r');
+    await seen(t, find.text('Iron Harbor'));
     await quit(t, a);
   });
 

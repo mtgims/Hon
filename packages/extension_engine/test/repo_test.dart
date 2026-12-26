@@ -195,6 +195,17 @@ void main() {
     expect((await client.download(repo.extensions.single)).manifest['id'], 'one.site');
   });
 
+  test('build says which extensions are for adults only', () async {
+    final dir = await Directory.systemTemp.createTemp('repo');
+    addTearDown(() => dir.delete(recursive: true));
+    File('${dir.path}/adults.js').writeAsStringSync(
+        "var extension = { manifest: { id: 'adults.site', name: 'Adults', version: '1.0.0', api: 1, adult: true }, hi() { return 1; } };");
+    File('${dir.path}/any.js').writeAsStringSync(ext('any.site', '1.0.0'));
+    expect(await tool.build(dir, null, 'Test'), 0);
+    final repo = await client.fetch(dir.uri.toString());
+    expect({for (final e in repo.extensions) e.id: e.entry['adult']}, {'adults.site': true, 'any.site': null});
+  });
+
   test('build lists each extension\'s languages, so apps can offer them by language', () async {
     final dir = await Directory.systemTemp.createTemp('repo');
     addTearDown(() => dir.delete(recursive: true));

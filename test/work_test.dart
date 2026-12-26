@@ -60,6 +60,14 @@ void main() {
     await expectLater(f, throwsA(isA<Stopped>().having((e) => e.reason, 'reason', StopReason.removed)));
     expect(await Stop().within(never.future, const Duration(milliseconds: 100), onTimeout: () => 7), 7);
     expect(await Stop().within(Future.value(3), const Duration(minutes: 1)), 3);
+    // Time Hon held the work back itself doesn't count, up to as long again.
+    var held = Duration.zero;
+    final slow = Future<int>.delayed(const Duration(milliseconds: 500), () => 5);
+    Timer(const Duration(milliseconds: 100), () => held = const Duration(milliseconds: 280));
+    expect(await Stop().within(slow, const Duration(milliseconds: 300), held: () => held, onTimeout: () => 7), 5);
+    final took = Stopwatch()..start();
+    expect(await Stop().within(never.future, const Duration(milliseconds: 200), held: () => took.elapsed * 3, onTimeout: () => 7), 7);
+    expect(took.elapsedMilliseconds, inInclusiveRange(400, 900));
   });
 
   group('Stop', () {

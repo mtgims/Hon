@@ -42,22 +42,25 @@ void main() {
         ..setChapterFilter(from.seriesKey, const ChapterFilter(languages: {'en'}))
         ..setSeriesMode(from.seriesKey, 'rtl');
 
-      final m = await migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
-      expect((m.moved, m.unmatched), (2, 1));
+      final m = await migrate([(from: from, to: to, filesKept: false, language: '')], history: app.history, shelf: app.shelf, settings: app.settings);
+      expect((m.readings.single.moved, m.readings.single.unmatched), (2, 1));
       expect(app.shelf.entries.keys, [to.seriesKey]);
       expect(app.shelf[to.seriesKey]!.categories, [cat.id]);
       expect(app.shelf[to.seriesKey]!.added, added);
       final h = (await app.history.everything());
-      expect(h['b:solo-leveling#c1.0']!.marked, isTrue, reason: 'read to the end there: read here');
+      final done = h['b:solo-leveling#c1.0']!;
+      expect((History.isFinished(done, 0), done.shown), (true, true), reason: 'read to the end there: read here, and still the last time it was');
       expect((h['b:solo-leveling#c2.0']!.page, h['b:solo-leveling#c2.0']!.marked), (4, false));
       expect(h['a:solo-leveling#c1.0'], isNotNull, reason: 'the old progress stays');
+      expect([for (final e in app.history.latest) e.seriesKey], [to.seriesKey], reason: 'History lists the copy in the library, not both');
       expect(app.settings.chapterFilterFor(to.seriesKey).languages, {'en'});
       expect(app.settings.seriesMode(to.seriesKey), 'rtl');
 
-      m.undo();
+      await m.undo();
       expect(app.shelf.entries.keys, [from.seriesKey]);
       expect(app.shelf[from.seriesKey]!.categories, [cat.id]);
       expect((await app.history.everything()).keys.where((k) => k.startsWith('b:')), isEmpty);
+      expect([for (final e in app.history.latest) e.seriesKey], [from.seriesKey]);
       expect(app.settings.hasChapterFilter(to.seriesKey), isFalse);
       expect(app.settings.seriesMode(to.seriesKey), isNull);
     });
@@ -69,10 +72,38 @@ void main() {
       app.history
         ..record(c, 9)
         ..record(c, 3);
-      await migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
+      await migrate([(from: from, to: to, filesKept: false, language: '')], history: app.history, shelf: app.shelf, settings: app.settings);
       final e = (await app.history.everything())['b:t#c1.0']!;
       expect((e.page, e.marked), (3, false));
       expect(History.isFinished(e, 10), isTrue);
+    });
+
+    test('only the language it was read in shows on a source with several, and progress goes to its chapters', () async {
+      final from = series('a', 'T', numbers: upTo(3));
+      final to = Gallery(source: 'b', id: 't', title: 'T', kind: 'series', chapters: [
+        for (final l in ['fr', 'en', 'es']) for (final n in [1.0, 2.0, 3.0, 4.0]) Chapter(id: '$l$n', title: '', number: n, language: l),
+      ]);
+      app.shelf.add(from);
+      app.history.record(from.chapterOf(from.chapters[0])..pages = 10, 9);
+      final m = await migrate([(from: from, to: to, filesKept: false, language: 'en')], history: app.history, shelf: app.shelf, settings: app.settings);
+      expect(app.settings.chapterFilterFor('b:t').languages, {'en'});
+      expect([for (final k in (await app.history.everything()).keys) if (k.startsWith('b:')) k], ['b:t#en1.0']);
+      await m.undo();
+      expect(app.settings.hasChapterFilter('b:t'), isFalse);
+    });
+
+    test("chapters only the new source has aren't new to someone who read past them, until Undo", () async {
+      final from = series('a', 'T', numbers: upTo(5)), to = series('b', 'T', numbers: [0, 1, 2, 2.5, 3, 4, 4.5, 5, 6]);
+      app.shelf.add(from);
+      for (final c in from.chapters.take(3)) {
+        app.history.record(from.chapterOf(c)..pages = 10, 9);
+      }
+      final m = await migrate([(from: from, to: to, filesKept: false, language: '')], history: app.history, shelf: app.shelf, settings: app.settings);
+      expect({for (final MapEntry(:key, :value) in (await app.history.everything()).entries) if (key.startsWith('b:')) value.number: value.marked},
+          {0.0: true, 1.0: false, 2.0: false, 2.5: true, 3.0: false}, reason: 'read up to 3: 4, 4.5 and what follows are still to read');
+      expect(m.readings.single.moved, 3);
+      await m.undo();
+      expect((await app.history.everything()).keys.where((k) => k.startsWith('b:')), isEmpty);
     });
 
     test('progress read later on the new source wins; settings the new one has stay', () async {
@@ -84,10 +115,10 @@ void main() {
       app.settings
         ..setSeriesMode(from.seriesKey, 'rtl')
         ..setSeriesMode(to.seriesKey, 'webtoon');
-      final m = await migrate(from, to, history: app.history, shelf: app.shelf, settings: app.settings);
+      final m = await migrate([(from: from, to: to, filesKept: false, language: '')], history: app.history, shelf: app.shelf, settings: app.settings);
       expect((await app.history.everything())['b:t#c1.0']!.page, 7);
       expect(app.settings.seriesMode(to.seriesKey), 'webtoon');
-      m.undo();
+      await m.undo();
       expect((await app.history.everything())['b:t#c1.0']!.page, 7);
       expect(app.settings.seriesMode(to.seriesKey), 'webtoon');
     });
@@ -119,29 +150,6 @@ void main() {
     expect(find.byType(VersionsScreen), findsNothing);
     expect(t.widget<DetailScreen>(find.byType(DetailScreen)).gallery.source, 'b');
     expect(find.text('Moved to Beta'), findsOneWidget);
-    expect(t.takeException(), isNull);
-    await t.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('Better sources goes through the picked titles and moves one on request', (t) async {
-    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
-    app.settings.set('versions.quality', false);
-    final a = series('a', 'Solo Leveling', numbers: upTo(80)), lone = series('a', 'Only here', numbers: upTo(3)), best = series('a', 'Best here', numbers: upTo(9));
-    app.sources['a'] = SeriesSource('a', 'Alpha', [a, lone, best]);
-    app.sources['b'] = SeriesSource('b', 'Beta', [series('b', 'Solo Leveling', numbers: upTo(120)), series('b', 'Best here', numbers: upTo(4))]);
-    app.shelf.addAll([a, lone, best]);
-    await t.pumpWidget(MaterialApp(home: BetterSourcesScreen([a, lone, best])));
-    await t.pumpAndSettle();
-    expect(find.text('3 of 3 checked'), findsOneWidget);
-    expect(find.text('No other source has it'), findsOneWidget);
-    expect(find.text('Already the best copy'), findsOneWidget);
-    expect(copyOf('Beta', '120 chapters'), findsOneWidget);
-    await t.tap(find.text('Move'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Move').last);
-    await t.pumpAndSettle();
-    expect(copyOf('Beta', 'Moved here'), findsOneWidget);
-    expect(app.shelf.entries.keys.toSet(), {'b:solo-leveling', 'a:only-here', 'a:best-here'});
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });

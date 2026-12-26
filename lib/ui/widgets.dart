@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show max;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -8,13 +9,17 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/change.dart';
+import '../core/cover_colors.dart' show spread;
 import '../core/images.dart';
-import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/work.dart' show Retry, SharedStop, Stop, Stopped;
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
 import 'tokens.dart';
+
+/// "about 12 min left".
+String timeLeft(Duration d) => d.inMinutes >= 90 ? tr('about {n} h left', {'n': (d.inMinutes / 60).round()}) : tr('about {n} min left', {'n': max(1, (d.inSeconds / 60).ceil())});
 
 /// For pages that keep taking in answers while another covers them (the reader over a search):
 /// [whenShown] changes the state at once, but rebuilds only while the page shows, and once when
@@ -107,7 +112,11 @@ class WaitLine extends StatefulWidget {
   final Source? source;
   final TextStyle? style;
   final TextAlign textAlign;
-  const WaitLine(this.source, {super.key, this.style, this.textAlign = TextAlign.center});
+  final int maxLines;
+
+  /// Shown while nothing waits.
+  final Widget or;
+  const WaitLine(this.source, {super.key, this.style, this.textAlign = TextAlign.center, this.maxLines = 2, this.or = const SizedBox.shrink()});
 
   @override
   State<WaitLine> createState() => _WaitLineState();
@@ -141,8 +150,8 @@ class _WaitLineState extends State<WaitLine> {
 
   @override
   Widget build(BuildContext context) => _text.isEmpty
-      ? const SizedBox.shrink()
-      : Text(_text, textAlign: widget.textAlign, maxLines: 2, overflow: TextOverflow.ellipsis, style: widget.style);
+      ? widget.or
+      : Text(_text, textAlign: widget.textAlign, maxLines: widget.maxLines, overflow: TextOverflow.ellipsis, style: widget.style);
 }
 
 String timeAgo(DateTime t) {
@@ -267,8 +276,11 @@ class AppImage extends ImageProvider<AppImage> {
 /// sight. Until its first picture, a hidden one is left out; once drawn, it stays.
 class CoverImage extends StatefulWidget {
   const CoverImage(this.image,
-      {super.key, this.fit, this.filterQuality = FilterQuality.medium, this.gaplessPlayback = false, this.frameBuilder, this.errorBuilder});
+      {super.key, this.fit, this.filterQuality = FilterQuality.medium, this.gaplessPlayback = false, this.frameBuilder, this.errorBuilder, this.colorKey});
   final ImageProvider image;
+
+  /// The cover's name in [CoverColors]: once drawn, its colour is worked out for its title's page.
+  final String? colorKey;
   final BoxFit? fit;
   final FilterQuality filterQuality;
   final bool gaplessPlayback;
@@ -280,7 +292,30 @@ class CoverImage extends StatefulWidget {
 }
 
 class _CoverImageState extends State<CoverImage> {
-  ImageProvider? _drawn;
+  ImageProvider? _drawn, _told;
+  String? _colored;
+  void Function()? _giveUp;
+
+  void _settled() {
+    if (_told == widget.image) return;
+    _told = widget.image;
+    CoverSettled.tell(this);
+  }
+
+  void _color() {
+    final key = widget.colorKey;
+    if (key == null || key.isEmpty || key == _colored || !app.settings.b('detail.coverColors')) return;
+    _giveUp?.call();
+    _colored = key;
+    final image = widget.image;
+    _giveUp = app.coverColors.soon(key, () => coverPixels(image));
+  }
+
+  @override
+  void dispose() {
+    _giveUp?.call();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -299,13 +334,70 @@ class _CoverImageState extends State<CoverImage> {
       frameBuilder: (context, child, frame, sync) {
         if (frame != null || sync) {
           _drawn = image;
+          _color();
+          _settled();
         } else if (image is BoxImage) {
           final other = image.decodedElsewhere();
-          if (other != null) return Image(image: other, fit: widget.fit, filterQuality: widget.filterQuality);
+          if (other != null) {
+            _settled();
+            return Image(image: other, fit: widget.fit, filterQuality: widget.filterQuality);
+          }
         }
         return widget.frameBuilder?.call(context, child, frame, sync) ?? child;
       },
     );
+  }
+}
+
+/// A cover has something to show: its picture, or that there is none.
+class CoverSettled extends Notification {
+  const CoverSettled();
+
+  /// After this frame, since covers find out while building.
+  static void tell(State cover) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => cover.mounted ? const CoverSettled().dispatch(cover.context) : null);
+}
+
+/// In place of a cover that isn't there or can't be read.
+class NoCover extends StatefulWidget {
+  const NoCover({super.key});
+  @override
+  State<NoCover> createState() => _NoCoverState();
+}
+
+class _NoCoverState extends State<NoCover> {
+  @override
+  void initState() {
+    super.initState();
+    CoverSettled.tell(this);
+  }
+
+  @override
+  Widget build(BuildContext context) => Center(child: Icon(Icons.image_outlined, color: Palette(context).s.outline));
+}
+
+/// Some of [image]'s pixels, spread evenly, for [coverSeed]: from a decoded copy of it at any
+/// size, else decoded for this. Null when it can't be had. Read from the decoded picture itself:
+/// one drawn smaller first came back with an earlier picture's pixels on some phones' Vulkan.
+Future<Uint8List?> coverPixels(ImageProvider image) async {
+  final small = image is BoxImage ? image : BoxImage(image, width: 128, height: 128, fit: BoxFit.contain);
+  final stream = (small.decodedElsewhere() ?? small).resolve(ImageConfiguration.empty);
+  final done = Completer<ui.Image?>();
+  final listener = ImageStreamListener((info, _) {
+    if (!done.isCompleted) done.complete(info.image.clone());
+    info.dispose();
+  }, onError: (_, _) {
+    if (!done.isCompleted) done.complete(null);
+  });
+  stream.addListener(listener);
+  final img = await done.future;
+  stream.removeListener(listener);
+  if (img == null) return null;
+  try {
+    final all = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+    return all == null ? null : spread(all, img.width, img.height);
+  } finally {
+    img.dispose();
   }
 }
 
@@ -487,18 +579,31 @@ void showToast(ScaffoldMessengerState to, String m, Duration shown, {(String, Vo
   ));
 }
 
-/// Centered text, two capsule buttons side by side.
+/// Centered text, two capsule buttons side by side, or stacked when a label needs the width.
 class IosAlert extends StatelessWidget {
   final String title, ok;
   final String? cancel;
   final Widget? content;
   final bool danger;
   final VoidCallback onOk;
+  static const _side = 16.0;
   const IosAlert({super.key, required this.title, this.content, required this.ok, this.cancel, this.danger = false, required this.onOk});
 
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
+    final label = Theme.of(context).filledButtonTheme.style?.textStyle?.resolve(const {}) ?? text.labelLarge;
+    Widget button(String words, Color? back, Color? front, VoidCallback press) => FilledButton(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(46),
+            padding: const EdgeInsets.symmetric(horizontal: _side),
+            shape: const StadiumBorder(),
+            backgroundColor: back,
+            foregroundColor: front,
+          ),
+          onPressed: press,
+          child: Text(words, maxLines: 1, overflow: TextOverflow.ellipsis),
+        );
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 36, vertical: 24),
       child: ConstrainedBox(
@@ -512,33 +617,15 @@ class IosAlert extends StatelessWidget {
               DefaultTextStyle.merge(textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: p.muted), child: content!),
             ],
             SizedBox(height: 18),
-            Row(children: [
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    minimumSize: Size.fromHeight(46),
-                    shape: StadiumBorder(),
-                    backgroundColor: p.s.surfaceContainerHighest,
-                    foregroundColor: p.s.onSurface,
-                  ),
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(cancel ?? tr('Cancel'), maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-              ),
-              SizedBox(width: 10),
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    minimumSize: Size.fromHeight(46),
-                    shape: StadiumBorder(),
-                    backgroundColor: danger ? StatusColors.iosRed(context) : null,
-                    foregroundColor: danger ? Colors.white : null,
-                  ),
-                  onPressed: onOk,
-                  child: Text(ok, maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-              ),
-            ]),
+            LayoutBuilder(builder: (context, box) {
+              final no = button(cancel ?? tr('Cancel'), p.s.surfaceContainerHighest, p.s.onSurface, () => Navigator.pop(context));
+              final yes = button(ok, danger ? StatusColors.iosRed(context) : null, danger ? Colors.white : null, onOk);
+              final room = (box.maxWidth - 10) / 2 - 2 * _side;
+              final fits = [ok, cancel ?? tr('Cancel')].every((l) => measureText(context, l, label).width <= room);
+              return fits
+                  ? Row(children: [Expanded(child: no), const SizedBox(width: 10), Expanded(child: yes)])
+                  : Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [yes, const SizedBox(height: 10), no]);
+            }),
           ]),
         ),
       ),

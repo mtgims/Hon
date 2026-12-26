@@ -234,9 +234,13 @@ class Db extends ChangeNotifier implements Saved {
     await backupNow();
   }
 
-  /// `.bak` now, whatever its age.
-  @visibleForTesting
+  /// `.bak` now, whatever its age, with everything done so far: before a change that touches
+  /// much of the file. Throws when it can't be made, and the last one stays.
   Future<void> backupNow() async {
+    if (_link is _Here) return;
+    // What can't be read is no copy to keep over one that can.
+    if (unreadable != null) throw StateError(unreadable!);
+    await flush();
     final r = await Telemetry.span('db.backup', () => _link.call(_Backup('$path.bak')));
     if (r is _Failed) throw StateError(r.message);
   }
@@ -470,9 +474,18 @@ class _Host {
   }
 
   Object? _backup(String to) {
+    final d = db;
+    if (d == null) return const _Failed('not open');
     final tmp = File('$to.tmp');
     if (tmp.existsSync()) tmp.deleteSync();
-    db?.execute('VACUUM INTO ?', [tmp.path]);
+    d.execute('VACUUM INTO ?', [tmp.path]);
+    // Renamed before it's on the disk, a power cut would leave an empty copy in the old one's place.
+    final f = tmp.openSync(mode: FileMode.append);
+    try {
+      f.flushSync();
+    } finally {
+      f.closeSync();
+    }
     tmp.renameSync(to);
     return null;
   }

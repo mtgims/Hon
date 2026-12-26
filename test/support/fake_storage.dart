@@ -17,6 +17,10 @@ class FakeStorage implements SharedStorage {
   /// Dating folders, the end of each step of a move, waits for this.
   Completer<void>? holdDates;
 
+  /// Holds up every batch of a move but the first, as a slow card does.
+  Completer<void>? secondBatch;
+  var _dated = 0;
+
   @override
   Future<String> home() async => _home;
   @override
@@ -32,6 +36,7 @@ class FakeStorage implements SharedStorage {
 
   @override
   Future<void> dateFolders(Map<String, DateTime> dates) async {
+    if (++_dated > 1) await secondBatch?.future;
     await holdDates?.future;
     for (final MapEntry(:key, :value) in dates.entries) {
       final r = await Process.run('touch', ['-m', '-d', '${value.toUtc().toIso8601String().split('.').first}Z', key]);

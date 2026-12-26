@@ -17,8 +17,9 @@ class SeriesPages {
   /// asked while the same page is on its way (the series page and its Read button), both get
   /// the one answer. The site is told to stop only once every caller's [stop] has stopped (a
   /// caller without one always wants it); a load given up that way is never joined again.
-  /// [within]: the page seen last, when it was seen that recently.
-  Future<Gallery> get(Source src, Gallery g, {void Function(Gallery first)? onPart, Stop? stop, Duration? within}) {
+  /// [within]: the page seen last, when it was seen that recently. [keep] false: it isn't kept as
+  /// the last one seen, for work that looks at thousands once.
+  Future<Gallery> get(Source src, Gallery g, {void Function(Gallery first)? onPart, Stop? stop, Duration? within, bool keep = true}) {
     final key = g.key;
     if (within != null && g.isSeries) {
       if (_seen[g.seriesKey] case (final seen, final at) when DateTime.now().difference(at) <= within) return Future.value(seen);
@@ -33,7 +34,7 @@ class SeriesPages {
               f(first);
             }
           }, stop: l.stop);
-          remember(d);
+          l.keep ? remember(d) : shelf.refresh(d);
           return d;
         } finally {
           if (identical(_going[key], l)) _going.remove(key);
@@ -41,6 +42,7 @@ class SeriesPages {
       }();
     }
     final l = load;
+    l.keep |= keep;
     if (onPart != null) l.parts.add(onPart);
     l.asking++;
     stop?.onStop(() {
@@ -64,4 +66,5 @@ class _Load {
   final stop = Stop();
   final parts = <void Function(Gallery)>[];
   int asking = 0;
+  bool keep = false;
 }

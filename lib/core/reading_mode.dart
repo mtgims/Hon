@@ -10,7 +10,7 @@ const tallPage = 1.8;
 /// for manhwa when its kind or format has a word from Read as manhwa or its pages are [tallPage]
 /// tall (sources call strips "OEL" or "Comic" too), else Reading mode.
 extension ReadingModes on Settings {
-  Map<String, dynamic> get _modes => raw('seriesModes') is Map ? Map<String, dynamic>.from(raw('seriesModes') as Map) : {};
+  Map get _modes => raw('seriesModes') is Map ? raw('seriesModes') as Map : const {};
 
   bool readsAsStrip(Gallery g) {
     final words = [for (final w in s('reader.stripKinds').toLowerCase().split(RegExp(r'\s*[,;]\s*'))) if (w.trim().isNotEmpty) w.trim()];
@@ -33,24 +33,19 @@ extension ReadingModes on Settings {
   /// Picking the default forgets the series' own.
   void pickMode(Gallery g, String mode, {bool? tall}) {
     if (!g.isSeries && g.chapter.isEmpty) return set(modeKey(g, tall: tall), mode);
-    final all = _modes;
-    if (mode == s(modeKey(g, tall: tall))) {
-      all.remove(g.seriesKey);
-    } else {
-      all[g.seriesKey] = mode;
-    }
-    set('seriesModes', all.isEmpty ? null : all);
+    setSeriesMode(g.seriesKey, mode == s(modeKey(g, tall: tall)) ? null : mode);
   }
 
   /// What the reader keeps for [seriesKey]'s series, if anything.
   String? seriesMode(String seriesKey) => _modes[seriesKey] is String ? _modes[seriesKey] as String : null;
 
-  void setSeriesMode(String seriesKey, String? mode) {
-    final all = _modes;
-    if (mode == null) {
-      all.remove(seriesKey);
-    } else {
-      all[seriesKey] = mode;
+  void setSeriesMode(String seriesKey, String? mode) => setSeriesModes({seriesKey: mode});
+
+  void setSeriesModes(Map<String, String?> modes) {
+    if (modes.isEmpty) return;
+    final all = Map<String, dynamic>.from(_modes);
+    for (final MapEntry(:key, :value) in modes.entries) {
+      value == null ? all.remove(key) : all[key] = value;
     }
     set('seriesModes', all.isEmpty ? null : all);
   }

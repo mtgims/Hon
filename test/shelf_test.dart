@@ -347,10 +347,42 @@ void main() {
     final s = Shelf();
     s.add(single('1'));
     final other = Shelf()..add(single('2'));
-    s.import(await other.exportJson());
+    await s.import(await other.exportJson());
     expect(s.entries.keys, ['site:2']);
-    expect(() => s.import({'theme.mode': 'dark'}), throwsFormatException);
+    await expectLater(s.import({'theme.mode': 'dark'}), throwsFormatException);
+    await expectLater(s.import({'entries': [{'gallery': 3}, 'x']}), throwsFormatException);
     expect(s.entries.keys, ['site:2']);
+  });
+
+  test('a library an import replaced comes back whole, and the one it takes the place of is kept', () async {
+    final s = Shelf();
+    final cat = s.addCategory('Reading');
+    final series = Gallery(source: 'site', id: 's', title: 'S', kind: 'series', chapters: [for (final n in [1.0, 2.0]) Chapter(id: 'c$n', title: '', number: n)]);
+    s
+      ..add(series, categories: [cat.id])
+      ..remove('site:gone', filesKept: true);
+    final had = jsonEncode(await s.exportJson());
+    await s.import(await (Shelf()..add(single('wrong'))).exportJson());
+    expect(s.categories, isEmpty);
+    final kept = (await s.earlier()).single;
+    expect(kept.titles, 1);
+
+    await s.goBack(kept);
+    expect(jsonEncode(await s.exportJson()), had);
+    await s.goBack((await s.earlier()).single);
+    expect(s.entries.keys, ['site:wrong']);
+  });
+
+  test('a wrong library brought in several times never pushes out the one gone back to', () async {
+    final s = Shelf()..add(single('mine'));
+    for (var i = 0; i < 5; i++) {
+      await s.import(await (Shelf()..add(single('wrong$i'))).exportJson());
+    }
+    final all = await s.earlier();
+    expect(all, hasLength(5));
+    await s.goBack(all.last);
+    expect(s.entries.keys, ['site:mine']);
+    expect(await s.earlier(), hasLength(5));
   });
 
   group('library view', () {

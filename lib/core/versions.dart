@@ -542,8 +542,9 @@ class LanguageRow {
 /// empty when unknown), a copy with chapters in several in each of them. The user's languages
 /// ([mine], in order) come first; then the language of the copies titled as [query]; then the
 /// language most copies are in. Only languages with two copies or more make a row (one copy is
-/// nothing to choose from); copies of unknown language join the first row.
-List<LanguageRow> languageRows(VersionGroup gr, Set<String>? Function(Gallery) languagesOf, {List<String> mine = const [], String query = ''}) {
+/// nothing to choose from) unless [least] is 1; copies of unknown language join the first row.
+List<LanguageRow> languageRows(VersionGroup gr, Set<String>? Function(Gallery) languagesOf,
+    {List<String> mine = const [], String query = '', int least = 2}) {
   final by = <String, List<Gallery>>{};
   final unknown = <Gallery>[];
   final key = titleKey(query);
@@ -568,7 +569,7 @@ List<LanguageRow> languageRows(VersionGroup gr, Set<String>? Function(Gallery) l
       ];
       return steps.firstWhere((s) => s != 0, orElse: () => 0);
     });
-  final rows = [for (final l in order) if (by[l]!.length >= 2) l];
+  final rows = [for (final l in order) if (by[l]!.length >= least) l];
   // Copies of unknown language join the first row of two known copies or, when there's none, the
   // first language's one copy.
   final joins = rows.isNotEmpty ? rows.first : (by[order.first]!.length + unknown.length >= 2 ? order.first : null);
@@ -665,9 +666,15 @@ List<Chapter> _numbered(List<Chapter> chapters) {
   return stray == null ? chapters : [for (final c in chapters) if ((c.number ?? 0) < stray) c];
 }
 
-/// The chapter to take sample pages from: the latest, as the site uploads now.
-Chapter? sampleChapter(Gallery series, ChapterFilter filter) =>
-    _numbered(readable(series, filter)).fold<Chapter?>(null, (best, c) => best == null || (c.number ?? -1) > (best.number ?? -1) ? c : best);
+/// The chapters to take sample pages from, in order: the middle one, then one from each half. A
+/// title's chapters can come from several uploaders, in sizes of their own, the latest above all:
+/// that one is often a day old, or an extra.
+List<Chapter> sampleChapters(Gallery series, ChapterFilter filter) {
+  final shown = _numbered(readable(series, filter));
+  final all = [for (final c in shown) if (c.number != null) c]..sort((a, b) => a.number!.compareTo(b.number!));
+  final from = all.isEmpty ? shown : all;
+  return from.isEmpty ? const [] : [for (final i in {from.length ~/ 2, from.length ~/ 4, from.length * 3 ~/ 4}) from[i]];
+}
 
 /// How copies are ordered, best first. Avoided sources go last, then copies whose pages didn't
 /// load, then those not in the user's languages. A preferred one goes first among copies that are
@@ -731,6 +738,71 @@ class VersionRanking {
         if (_marks(g, s) case (final before, final after)) (i, [...before, -_width(s), ...after, i]),
     ]..sort((a, b) => _compare(a.$2, b.$2));
     return [for (final (i, _) in marks) copies[i]];
+  }
+
+  /// Whether [a] is worth leaving [b] for, which being first of [rank] doesn't say: sites get a
+  /// new chapter hours apart, and one more chapter is often only a chapter 0. [wider]: were its
+  /// pages much wider.
+  bool worthIt((Gallery, VersionStats) a, (Gallery, VersionStats) b, {DateTime? now, bool wider = false}) {
+    final (ga, sa) = a;
+    final (gb, sb) = b;
+    List<num> must(Gallery g, VersionStats s) => [_in(avoid, g) ? 1 : 0, s.broken ? 1 : 0, _language(g, s)];
+    if (_compare(must(ga, sa), must(gb, sb)) case final c when c != 0) return c < 0;
+    final ahead = sa.updated == null || sb.updated == null ? 0 : _day(sa.updated) - _day(sb.updated);
+    // Still coming out where it is, and stopped there, however its chapters are numbered.
+    if (ahead <= -14 && _day(now ?? DateTime.now()) - _day(sb.updated) < 30) return false;
+    final newer = ga.isSeries ? (sa.last ?? 0).floor() - (sb.last ?? 0).floor() : sa.pages - sb.pages;
+    final filled = sb.missing - sa.missing, gain = newer + filled;
+    if (newer < 0 || gain < 0) return false;
+    // As many new gaps as new chapters: a stray number, or a list with holes.
+    if (filled < 0 && -filled >= gain) return false;
+    return filled > 0 ||
+        gain >= 3 ||
+        gain > 0 && ahead >= 14 ||
+        sb.px > 0 && (wider || _wider(sa, sb)) ||
+        _in(prefer, ga) && !_in(prefer, gb);
+  }
+
+  static bool _wider(VersionStats a, VersionStats b) => b.px > 0 && a.px >= b.px * 1.25;
+
+  /// The one of [ranked] (from [rank]) to leave [mine] for, null when none is worth it; [mine]
+  /// null: the title has to go. One more chapter than on other sites is often a day's lead, so
+  /// much wider pages count for more. [held]: what the library's copy holds, which that never
+  /// falls short of.
+  (Gallery, VersionStats)? moveTo(List<(Gallery, VersionStats)> ranked, (Gallery, VersionStats)? mine, VersionStats held) {
+    final worth = [for (final c in ranked) if (_worth(c, mine)) c];
+    if (worth.isEmpty) return null;
+    var best = worth.first;
+    for (final c in worth.skip(1)) {
+      if (_nearly(c, worth.first, held) && _wider(c.$2, worth.first.$2) && _width(c.$2) > _width(best.$2)) best = c;
+    }
+    return best;
+  }
+
+  /// Those of [ranked] whose pages' width could change [moveTo].
+  List<Gallery> undecided(List<(Gallery, VersionStats)> ranked, (Gallery, VersionStats)? mine, VersionStats held) {
+    final best = ranked.where((c) => _worth(c, mine)).firstOrNull;
+    return [
+      for (final c in ranked)
+        if (c.$1.key != mine?.$1.key && (mine == null || worthIt(c, mine, wider: true)) && (best == null || _nearly(c, best, held))) c.$1,
+    ];
+  }
+
+  bool _worth((Gallery, VersionStats) c, (Gallery, VersionStats)? mine) => mine == null || c.$1.key != mine.$1.key && worthIt(c, mine);
+
+  /// Whether [c] is as good as [best] but for its latest chapter and its pages' width.
+  bool _nearly((Gallery, VersionStats) c, (Gallery, VersionStats) best, VersionStats held) {
+    final (gc, sc) = c;
+    final (gb, sb) = best;
+    if (by != 'complete' || sc.chapters == 0) return false;
+    return sb.chapters - sc.chapters <= 1 &&
+        sc.missing <= sb.missing &&
+        (sc.chapters >= held.chapters || sc.chapters >= sb.chapters) &&
+        _day(sb.updated) - _day(sc.updated) < 14 &&
+        !sc.broken &&
+        _in(avoid, gc) == _in(avoid, gb) &&
+        (_in(prefer, gc) || !_in(prefer, gb)) &&
+        _language(gc, sc) <= _language(gb, sb);
   }
 
   /// Those of [ranked] (from [rank]) that only their pages' width tells from the best one.

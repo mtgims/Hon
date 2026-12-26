@@ -7,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/models.dart';
+import '../core/page_glow.dart';
 import '../core/reader_session.dart';
 import '../core/reading.dart';
 import '../core/reading_mode.dart';
@@ -15,11 +17,14 @@ import '../core/settings.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
-import 'gallery_card.dart' show displayTitle;
-import 'settings_screen.dart' show OptTile, readerActions;
+import 'chapters.dart' show chapterPages;
+import 'gallery_card.dart' show coverKey, displayTitle, leftAt;
+import 'settings_screen.dart' show OptList, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
+import 'reader_chapters.dart';
+import 'reader_glow.dart';
 import 'reader_page.dart';
 
 part 'reader_strip.dart';
@@ -151,6 +156,21 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
 
   Color get background => Color(app.settings.i('reader.background'));
 
+  /// A chapter of a series, whose others can be read from here.
+  bool get _ofSeries => widget.chapters != null;
+  bool get _besideOn => app.settings.b('reader.chapters');
+
+  bool get glowing => app.settings.b('reader.glow');
+  late final glows = Glows(this,
+      page: image, tone: (c) => (light: background.computeLuminance() > .5, tint: app.coverColors.known(_coverOf(c.gallery)).$2));
+
+  static String _coverOf(Gallery g) {
+    final LibraryItem? own = app.library.byKey[g.seriesKey] ?? app.library.seriesHolding(g.key);
+    return coverKey(g, own);
+  }
+
+  ImageProvider image(ReadChapter c, int i);
+
   void act(String a);
   void step(int d);
   void goTo(int p);
@@ -236,10 +256,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       ..recordWithin()
       ..dispose();
     reading = _open();
+    _cueLast = chapter;
     _mode = null;
     if (_shapeWanted) WidgetsBinding.instance.addPostFrameCallback((_) => mounted && _shapeWanted ? _measureShape() : null);
   }
 
+  @override
   ImageProvider image(ReadChapter c, int i) {
     if (c.pages != null) return pageImage(c.pages![i]);
     final g = c.gallery;
@@ -270,6 +292,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   void initState() {
     super.initState();
     reading = _open();
+    _cueLast = chapter;
     _live++;
     _system();
     app.settings.addListener(_forgetMode);
@@ -381,6 +404,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     }
     disposeStrip();
     disposePager();
+    glows.dispose();
     // Not under the next chapter's reader, which has its own.
     if (--_live == 0 && _sysBars != true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // After teardown, since listeners rebuild.
@@ -395,6 +419,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   /// The reader moved (to another page, chapter or gap), or a chapter around it came or went.
   void _moved() {
     if (!mounted) return;
+    cueChapter();
     setState(() {});
     _preload();
   }
@@ -402,11 +427,28 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   /// Chapters came in front: the view stays on what it showed.
   void _prepended(int slots) => webtoon ? stripPrepended(slots) : pagerPrepended(slots);
 
-  void _replaced() => WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        webtoon ? stripToReading() : pagerToReading();
-        _measureAhead();
-      });
+  void _replaced() {
+    // The strip still scrolled as for the chapters before isn't being read there.
+    if (webtoon) _placing = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      webtoon ? stripToReading() : pagerToReading();
+      _measureAhead();
+    });
+  }
+
+  ChapterEntry? _wanted;
+
+  /// Another chapter of the series, picked beside the page. The last one picked wins.
+  Future<void> _readChapter(Gallery series, ChapterEntry e, Spot? at) async {
+    _wanted = e;
+    if (e.gallery.key == chapter.gallery.key) return at == chapterStart ? goTo(0) : null;
+    final c = await chapterPages(series, e);
+    if (!mounted || !identical(_wanted, e)) return;
+    final spot = at ?? leftAt(e.gallery);
+    setState(() => zoomed = sharp = false);
+    reading.goTo(c, label: e.chapter.label, start: spot.page, within: spot.within);
+  }
 
   /// Pages decoded ahead, held until the reader moves past them: a page only in the image
   /// cache could be pushed out by covers before it is shown.
@@ -653,9 +695,11 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     });
   }
 
+  final _view = GlobalKey();
+
   /// Where on the reader a tap was: tap zones are the screen's, not a page's, which may be halfway
   /// in while it slides.
-  Offset _onScreen(Offset global) => (context.findRenderObject() as RenderBox?)?.globalToLocal(global) ?? global;
+  Offset _onScreen(Offset global) => (_view.currentContext?.findRenderObject() as RenderBox?)?.globalToLocal(global) ?? global;
 
   void _fingerDown(PointerDownEvent e) {
     settleStripZoom();
@@ -734,7 +778,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         body: Focus(
           autofocus: true,
           onKeyEvent: _key,
-          child: LayoutBuilder(builder: (context, box) {
+          child: Row(children: [
+            if (_ofSeries && _besideOn && ReaderChapters.fits(context)) ReaderChapters(chapter.gallery, onRead: _readChapter),
+            Expanded(key: _view, child: LayoutBuilder(builder: (context, box) {
             viewW = box.maxWidth;
             viewH = box.maxHeight;
             if (!isDesktop(context)) unawaited(_askBarRoom(box.biggest));
@@ -793,7 +839,8 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                   ),
                 ),
             ])));
-          }),
+          })),
+          ]),
         ),
       ),
     );

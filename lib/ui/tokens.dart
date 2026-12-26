@@ -122,6 +122,9 @@ abstract final class Delays {
   static const typing = Duration(milliseconds: 450);
   static const autoSearch = Duration(milliseconds: 700);
   static const tooltip = Duration(milliseconds: 450);
+
+  /// A new chapter's name in the reader, coming in and going included.
+  static const chapterName = Duration(milliseconds: 2800);
   static const coverTooltip = Duration(milliseconds: 600);
 }
 
@@ -132,6 +135,9 @@ abstract final class TextSizes {
 
   /// Code in release notes.
   static const code = 13.0;
+
+  /// The title under the Library's big covers on phones.
+  static const bigCoverTitle = 20.0;
 
   /// iOS large titles.
   static const largeTitle = 34.0;

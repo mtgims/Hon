@@ -165,7 +165,7 @@ class NetSetup {
       {this.agents = const {}, this.reach = const [], this.files = const {}, this.slots, this.blocked = const {}});
 }
 
-/// A Retry-After header's wait, in seconds or as a date, at most five minutes; null without one.
+/// A Retry-After header's wait, in seconds or as a date, at most a day; null without one.
 Duration? retryAfter(String? header, {DateTime? now}) {
   final v = header?.trim() ?? '';
   if (v.isEmpty) return null;
@@ -181,7 +181,7 @@ Duration? retryAfter(String? header, {DateTime? now}) {
   };
   if (wait == null) return null;
   if (wait < const Duration(seconds: 1)) wait = const Duration(seconds: 1);
-  return wait > const Duration(minutes: 5) ? const Duration(minutes: 5) : wait;
+  return wait > const Duration(days: 1) ? const Duration(days: 1) : wait;
 }
 
 /// The cookies a passed check leaves: Cloudflare's and DDoS-Guard's.
@@ -267,7 +267,14 @@ class NetHost extends JsLocalHost {
       }
       final c = _asked.remove(m[0]);
       if (c == null) return;
-      m[1] == null ? c.complete() : c.completeError(JsHostError('stopped', 'The request was given up'));
+      switch (m[1]) {
+        case null:
+          c.complete();
+        case ['wait', final String why]:
+          c.completeError(JsHostError('limit', why));
+        default:
+          c.completeError(JsHostError('stopped', 'The request was given up'));
+      }
     });
     _slots?.send(['hello', _answers.sendPort]);
   }

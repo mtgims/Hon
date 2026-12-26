@@ -113,6 +113,13 @@ abstract class Source {
   /// How long the site's rate limits are holding requests back.
   Duration get waiting => Duration.zero;
 
+  /// Until when one of its sites asked for no requests, when that's too long to wait out.
+  DateTime? get asksToWaitUntil => null;
+
+  /// How long in all its rate limits held requests back since Hon started: Hon's own queue, not
+  /// the site's answers.
+  Duration get heldBack => Duration.zero;
+
   /// Codes like `en`, when the source says.
   List<String> get languages => const [];
 

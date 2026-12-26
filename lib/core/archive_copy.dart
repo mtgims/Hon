@@ -7,7 +7,7 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 
 import 'l10n.dart';
-import 'library.dart';
+import 'local_pages.dart';
 import 'work.dart';
 
 const _chunk = 1 << 20;

@@ -11,12 +11,16 @@ import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'blacklist.dart' show BlAction;
 import 'downloads.dart';
+import 'earlier_settings.dart';
 import 'library.dart';
 import 'library_folder.dart';
 import 'library_writes.dart';
 import 'local_import.dart';
 import 'models.dart';
+import 'mihon_backup.dart' show mihonPrefix, mihonUrl;
+import 'mihon_import.dart';
 import 'net.dart';
+import 'reading_now.dart';
 import 'secrets.dart';
 import 'settings.dart';
 import 'shelf.dart';
@@ -26,6 +30,8 @@ import 'telemetry.dart';
 import 'updates.dart';
 import 'chapter_filter.dart';
 import 'chapter_lists.dart';
+import 'library_index.dart';
+import 'library_move.dart';
 import 'library_rows.dart';
 import 'db.dart';
 import 'hon_db.dart';
@@ -68,6 +74,7 @@ class App {
   late Updater updates;
   late final chapters = ChapterLists(library, history, settings, downloads, sources);
   late final Summaries summaries;
+  late final readingNow = ReadingNow(shelf, library, history, chapters, summaries, settings);
   late final libraryRows = LibraryRows(shelf, library, history, summaries, settings, sources);
 
   /// While library.json and history.json are brought into hon.db, on the first start after it.
@@ -93,8 +100,63 @@ class App {
   late final series = SeriesPages(shelf);
   late final copies = Copies(sources, settings, series, net);
 
+  /// Library titles compared on other sources, until the user is done with them.
+  final libraryMove = ValueNotifier<LibraryMove?>(null);
+
+  /// Finds [titles]' best copies, with those of a move already going on. [leave]: on another
+  /// source than their own.
+  LibraryMove moveLibrary(Iterable<Gallery> titles, {bool leave = false, Home Function(Gallery)? home}) {
+    final m = libraryMove.value ??
+        LibraryMove(
+            copies: copies, shelf: shelf, history: history, settings: settings,
+            filesKept: (key) => chapters.savedSeries(key) != null,
+            onMoved: mihonImport.followed,
+            batch: persist ? const Duration(milliseconds: 100) : Duration.zero);
+    m.add(titles, leave: leave, home: home);
+    unawaited(m.search());
+    return libraryMove.value = m;
+  }
+
+  /// Imported titles not on a source yet.
+  List<Gallery> get imported => [for (final e in shelf.entries.values) if (e.gallery.source.startsWith(mihonPrefix)) e.gallery];
+
+  /// Puts them on the user's sources, the site each was read on first ([MovingTitle.home]).
+  void findImported([Iterable<Gallery>? titles]) {
+    final all = titles ?? imported;
+    if (all.isEmpty || sources.isEmpty) return;
+    moveLibrary(all, leave: true, home: (g) {
+      final name = siteKey('${extensions.looksOf(g.source)['name'] ?? ''}');
+      final id = name.isEmpty ? null : sources.values.where((s) => siteKey(s.name) == name).firstOrNull?.id;
+      final at = id == null ? null : extensions.pageAt(id, mihonUrl(g.id));
+      return (source: id, page: at == null ? null : Gallery(source: at.source, id: at.id, title: g.title, url: at.url, kind: g.kind));
+    });
+  }
+
+  Future<MihonResult> importMihon(MihonLook l) async {
+    final r = await mihonImport.bringIn(l);
+    findImported();
+    return r;
+  }
+
+  Future<int> undoMihon() async {
+    final m = libraryMove.value;
+    if (m != null && m.hasImported) {
+      await m.halt();
+      endMove();
+    }
+    return mihonImport.undo();
+  }
+
+  void endMove() {
+    final m = libraryMove.value;
+    libraryMove.value = null;
+    m?.dispose();
+  }
+
   /// The user's own files into the library.
+  late final EarlierSettings earlierSettings;
   late final LocalImport localImport;
+  late final mihonImport = MihonImport(shelf, history, settings, nameSources: extensions.nameMissing);
 
   /// The app's cache folder; empty when nothing is written.
   String cacheDir = '';
@@ -191,6 +253,8 @@ class App {
 
     final settings = Settings(jf('settings.json'));
     await settings.load();
+    final earlier = EarlierSettings(settings, jf('settings-earlier.json'));
+    await earlier.load();
     settings.ensureBrowser();
     var browser = settings.s('net.browser');
     settings.addListener(() {
@@ -218,7 +282,9 @@ class App {
 
     final sources = <String, Source>{};
     late App a;
-    final library = Library(() => a.root, rest: () => a.folder.rest, writes: LibraryWrites(persist ? File(p.join(cache, 'unfinished-writes')) : null));
+    final library = Library(() => a.root, rest: () => a.folder.rest, 
+        writes: LibraryWrites(persist ? File(p.join(cache, 'unfinished-writes')) : null),
+        index: persist ? LibraryIndex(p.join(cache, 'library-index.db')) : null);
     if (persist) unawaited(Library.dropOldCaches(cache));
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
     final db = persist ? await Db.open(p.join(data, 'hon.db'), honSchema) : Db.memory(honSchema);
@@ -234,6 +300,7 @@ class App {
       await shelf.load();
     }
     final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
+    shelf.onCover = (from, to) => unawaited(images.moved(from, to).then((_) {}, onError: (_) {}));
     final extDir = Directory(p.join(data, 'extensions'));
     final extensions = Extensions(extDir, sec, settings, sources, platform: platformTransport,
         file: JsonFile(p.join(data, 'extensions.json'), persist: persist, away: true),
@@ -243,6 +310,7 @@ class App {
       client = extensions.client;
       applyNet();
     };
+    settings.adultSource = extensions.isAdult;
     await extensions.load();
     net.authHeaders = extensions.headersFor;
     net.gate = extensions;
@@ -255,6 +323,7 @@ class App {
     });
     a = App._(settings, sec, net, sources, library, shelf, downloads, history, images, extensions)
       ..persist = persist
+      ..earlierSettings = earlier
       ..cacheDir = cache;
     a.folder = LibraryFolder(settings, library, own: lib, storage: storage);
     a.localImport = LocalImport(library, shelf, settings, dataDir == null && portable == null ? (await system()).inbox : p.join(cache, 'import'));
@@ -359,9 +428,16 @@ class App {
     if (settings.s('dl.addToLibrary') == 'always' && !shelf.contains(g)) shelf.add(g);
   }
 
+  /// The covers of the library stay: a site can be out of reach when they're needed again.
+  Future<void> _trimImages() async {
+    // A library that couldn't be read looks empty.
+    if (shelf.db.unreadable != null) return;
+    await images.trim(keep: [for (final e in shelf.entries.values) e.gallery.thumb]);
+  }
+
   Future<void> start() async {
     await _load();
-    unawaited(images.trim());
+    unawaited(broughtIn.then((_) => _trimImages()));
     unawaited(shelf.pullImports(sources));
     void checkIfDue({bool starting = false}) {
       if (shelf.checkDue(settings.s('upd.every'), starting: starting)) unawaited(checkUpdates());
@@ -370,7 +446,7 @@ class App {
     checkIfDue(starting: true);
     _updateTimer ??= Timer.periodic(const Duration(minutes: 30), (_) => checkIfDue());
     if (settings.b('dl.syncFavs')) {
-      final pool = Pool(settings.d('upd.parallel').round());
+      final pool = Pool(Copies.sourcesAtOnce);
       for (final s in sources.values.where((s) => s.signedIn && s.hasFavorites)) {
         unawaited(pool.run(() => downloads.syncFavorites(s, onQueued: keepDownload)).then((_) {}, onError: (_) {}));
       }
@@ -380,7 +456,7 @@ class App {
   /// The library or only [only], plus downloaded series when the user wants those.
   Future<int?> checkUpdates({ShelfCategory? only}) =>
       shelf.checkUpdates(sources,
-          downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only, parallel: settings.d('upd.parallel').round());
+          downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only, parallel: Copies.sourcesAtOnce);
 
   /// The files Hon keeps its state in, each with what it holds in the user's words.
   List<(String, Saved)> get stores => [
@@ -388,6 +464,7 @@ class App {
         (tr('your library and history'), history.db),
         if (downloads.file case final f?) (tr('your download list'), f),
         (tr('your extensions'), extensions.file),
+        (tr('your settings'), earlierSettings.file),
         if (extensions.checksFile case final f?) (tr('your extensions'), f),
       ];
 
@@ -408,6 +485,7 @@ class App {
         // In f.error.
       }
     }
+    await library.indexed;
   }
 
   /// Something the user changed that no file holds yet.

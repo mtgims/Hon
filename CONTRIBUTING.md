@@ -11,7 +11,9 @@ repo.
   site's, stays visible, editable and possible to turn off.
 - **Everything is customizable, and easily.** A new behavior that someone might reasonably want
   differently gets an option in `lib/core/settings.dart`; it then becomes searchable,
-  resettable and exportable by itself.
+  resettable and exportable by itself. It goes under
+  “More options” on its page unless most people would want it (`main: true`). One that asks for a
+  number the app could choose well itself needs a stated reason.
 - **Local first.** The library is plain folders and CBZ files. No telemetry, accounts or
   servers of our own, and no analytics or crash-reporting libraries. Each download is
   self-contained: its details go inside it, caches go in the cache folder, and nothing is
@@ -74,10 +76,18 @@ Changes that go against these aren't accepted.
   CHANGELOG's header comment, and comes with a test that the old format still reads.
 - A new dependency needs a reason and a licence compatible with GPL-3.0.
 - A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
-  use the app (the comment at the top of that file explains the sections and versions).
+  use the app: a short headline and a sentence, no technical words (the comment at the top of
+  that file explains how, and the sections and versions).
 - Every text the app shows goes through `tr()` or `plural()`, with its Spanish in
   [`lib/l10n/es.dart`](lib/l10n/es.dart); `test/l10n_test.dart` checks it. Translations
   should read like an app written in that language.
+- Every feature is easy to find, and clear without explaining. It has one home, where someone
+  who doesn't know it exists would look, named for what they want to do. A shortcut elsewhere
+  is fine only where the user already has the thing in hand (a selection, a title's page), with
+  the same name and result. Holding or right-clicking an item for that item's own actions is
+  fine: people expect it. A whole feature, or anything nobody would look for on that item,
+  needs a visible home. Never add a button, a menu or an extra tap to a common action only to
+  make something else easier to find. Before adding an entry, look for the feature's existing ones, and move or merge them.
 - New screens are checked at 1400, 940 and 640 px wide, in the touch layout, on a tablet and
   with Settings › Appearance › Style set to iOS. `test/ui_audit_test.dart` tours every screen
   for overflow, cut-off labels, touch targets and contrast; a new screen gets a step there.
@@ -86,6 +96,8 @@ Changes that go against these aren't accepted.
   control: help text only for live state, a field's format or a real consequence, not to
   explain.
 - No comment that excuses a shortcut ("for now", "for simplicity", TODO, FIXME, hack): make the real fix, or say in the pull request what's left. `test/comments_test.dart` checks it.
+- The logo and icons are generated from one drawing in `tool/icons.py`: run
+  `python3 tool/icons.py` after changing it.
 - Please don't run `dart format` over the project; keep the style of the code around you.
 
 ## Extensions

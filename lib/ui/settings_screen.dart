@@ -1,22 +1,27 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector/file_selector.dart' show getDirectoryPath;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/mihon_undone.dart' show UndoneImport;
 import '../core/app.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
 import '../core/locale.dart';
+import '../platform/pick_files.dart';
 import '../platform/save_file.dart';
 import 'about_screen.dart';
 import 'kit/kit.dart';
 import 'extensions_screen.dart';
+import 'day_table.dart' show dayLabel;
 import 'library_folder.dart';
+import 'mihon_screen.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
 import 'shell.dart';
@@ -69,7 +74,7 @@ final _cats = <String, List<_Cat>>{
     _Cat(trKey('Privacy'), Icons.lock_outline, trKey('What the app remembers')),
     _Cat(trKey('Downloads'), Icons.download_outlined, trKey('Folder, format and naming')),
     _Cat(trKey('Network'), Icons.public, trKey('Proxy, limits and cache')),
-    _Cat(trKey('Backup and reset'), Icons.settings_backup_restore, trKey('Export, import, reset'), BackupPage.new),
+    _Cat(trKey('Backup and reset'), Icons.settings_backup_restore, trKey('Export, import, Mihon, reset'), BackupPage.new),
     _Cat(trKey('Hon updates'), Icons.system_update_alt, trKey('New versions of Hon'), UpdatesPage.new),
     _Cat(trKey('About'), Icons.info_outline, trKey("Version, what's new and licenses"), AboutPage.new),
   ],
@@ -134,6 +139,43 @@ Future<void> askLanguage(BuildContext context) async {
   s.languageAsked = true;
 }
 
+/// A new install asks about adult content. Neither answer is picked beforehand.
+Future<void> askAdult(BuildContext context) async {
+  final s = app.settings;
+  String? picked;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    animationStyle: Motion.popup,
+    builder: (_) => PopScope(
+      canPop: false,
+      child: StatefulBuilder(
+        builder: (c, set) => AlertDialog(
+          title: Text(tr('Adult content')),
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final (value, label, help) in [
+              ('show', tr('Show'), ''),
+              ('hide', tr('Hide'), tr("Titles a site doesn't mark as adult still show")),
+            ])
+              ListTile(
+                title: Text(label),
+                subtitle: help.isEmpty ? null : Text(help),
+                trailing: value == picked ? Icon(Icons.check, color: Palette(c).s.primary) : const SizedBox(width: 24),
+                selected: value == picked,
+                onTap: () => set(() => picked = value),
+              ),
+          ]),
+          actions: [FilledButton(onPressed: picked == null ? null : () => Navigator.pop(c), child: Text(tr('Continue')))],
+        ),
+      ),
+    ),
+  );
+  if (picked == null) return;
+  s.set('bl.adult', picked);
+  s.adultAsked = true;
+}
+
 /// Value, control and reset button.
 class OptTile extends StatelessWidget {
   final Opt o;
@@ -162,7 +204,7 @@ class OptTile extends StatelessWidget {
       case SType.toggle:
         return row(AppSwitch(value: s.b(o.key), onChanged: (v) => s.set(o.key, v)), onTap: () => s.set(o.key, !s.b(o.key)));
       case SType.slider:
-        final v = s.d(o.key).clamp(o.min, o.max);
+        final v = sliderValue(context, o);
         final label = v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
         return row(
           wide: true,
@@ -257,7 +299,7 @@ extension on OptTile {
     final changed = !s.isDefault(k);
     final reset = IconButton(icon: const Icon(Icons.undo, size: 20), tooltip: tr('Reset to default'), onPressed: () => s.set(k, null));
     final help = Padding(padding: const EdgeInsets.only(top: 3), child: Text(o.hint, style: text.bodySmall?.copyWith(color: p.muted)));
-    Widget row({String value = '', Widget? trailing, Widget? below, VoidCallback? onTap, bool onTitleLine = false}) => InkWell(
+    Widget row({String? title, String value = '', Widget? trailing, Widget? below, VoidCallback? onTap, bool onTitleLine = false}) => InkWell(
           onTap: onTap,
           child: Padding(
             padding: EdgeInsets.fromLTRB(16, 12, trailing == null && !changed ? 16 : 8, below == null ? 12 : 4),
@@ -265,7 +307,7 @@ extension on OptTile {
               Row(children: [
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(o.label, style: RowText.title(context)),
+                    Text(title ?? o.label, style: RowText.title(context)),
                     if (value.isNotEmpty)
                       Padding(
                           padding: const EdgeInsets.only(top: 2),
@@ -286,8 +328,10 @@ extension on OptTile {
     switch (o.type) {
       case SType.toggle:
         return row(trailing: AppSwitch(label: o.label, value: s.b(k), onChanged: (v) => s.set(k, v)), onTap: () => s.set(k, !s.b(k)));
+      case SType.slider when k == 'grid.width' && coversPerRow(context):
+        return row(title: tr('Covers per row'), below: const Padding(padding: EdgeInsets.only(top: 8, right: 8, bottom: 8), child: SizedBox(width: double.infinity, child: CoversPerRow())));
       case SType.slider:
-        final v = s.d(k).clamp(o.min, o.max);
+        final v = sliderValue(context, o);
         final label = v == v.roundToDouble() ? '${v.round()}' : v.toStringAsFixed(2);
         return row(
           trailing: TextButton(
@@ -364,6 +408,72 @@ extension on OptTile {
   }
 }
 
+/// The titled card a setting goes in, on a long page.
+String _card(String k) => switch (k) {
+      _ when k.startsWith('side.') => trKey('Sidebar'),
+      _ when k.startsWith('nav.') || k == 'ui.hideBars' => trKey('Navigation'),
+      _ when k.startsWith('theme.') || k.startsWith('ui.') => trKey('Look'),
+      _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' => trKey('Badges and actions'),
+      _ when k.startsWith('grid.title') => trKey('Titles'),
+      _ when k.startsWith('grid.') => trKey('Layout'),
+      _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => trKey('Mouse and touch'),
+      'reader.mode' || 'reader.modeStrip' || 'reader.stripKinds' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => trKey('Pages'),
+      _ when k.startsWith('reader.') => trKey('Behavior'),
+      'dl.dir' || 'dl.format' || 'dl.folder' || 'dl.chapter' || 'dl.file' => trKey('Files'),
+      'dl.autoResume' || 'dl.syncFavs' => trKey('On start'),
+      _ when k.startsWith('dl.') => trKey('Transfers'),
+      _ when k.startsWith('net.') => trKey('Connection'),
+      _ => '',
+    };
+
+/// The settings of one page: the ones most people set and the ones already changed, then the
+/// rest under "More options".
+class OptList extends StatefulWidget {
+  final String group;
+  final String? title;
+  const OptList(this.group, {super.key, this.title});
+  @override
+  State<OptList> createState() => _OptListState();
+}
+
+class _OptListState extends State<OptList> {
+  // Decided as the page opens: a row stays where it is while it's being changed.
+  late final _first = {
+    for (final o in options.where((o) => o.group == widget.group))
+      if (o.main || !app.settings.isDefault(o.key)) o.key,
+  };
+  var _more = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final other = isDesktop(context) ? 'touch' : 'desktop';
+    final all = [for (final o in options) if (o.group == widget.group && o.ui != other && _applies(o)) o];
+    Widget section(String? title, Iterable<Opt> shown) => Section(title: title, children: [for (final o in shown) OptTile(o, key: ValueKey(o.key))]);
+    if (!all.any((o) => o.main)) return section(widget.title, all);
+    final rest = <String, List<Opt>>{};
+    for (final o in all.where((o) => !_first.contains(o.key))) {
+      rest.putIfAbsent(_card(o.key), () => []).add(o);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      section(widget.title, all.where((o) => _first.contains(o.key))),
+      if (rest.isNotEmpty)
+        Section(children: [
+          Semantics(
+            expanded: _more,
+            child: FieldRow(
+              title: tr('More options'),
+              small: true,
+              control: Icon(_more ? Icons.expand_less : Icons.expand_more, color: Palette(context).muted),
+              onTap: () => setState(() => _more = !_more),
+            ),
+          ),
+        ]),
+      if (_more)
+        for (final e in rest.entries) section(e.key.isEmpty ? null : tr(e.key), e.value),
+    ]);
+  }
+}
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
   @override
@@ -427,8 +537,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (c.page != null)
           c.page!()
         else ...[
-          for (final e in _grouped(c.name).entries)
-            Section(title: e.key.isEmpty ? null : tr(e.key), children: [for (final o in e.value) OptTile(o, key: ValueKey(o.key))]),
+          OptList(c.name, key: ValueKey(c.name)),
           if (c.name == 'Search' && app.settings.versionsApart.isNotEmpty)
             Section(children: [
               FieldRow(
@@ -444,32 +553,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ]);
-
-  /// Long categories split into titled cards.
-  Map<String, List<Opt>> _grouped(String cat) {
-    String sub(String k) => switch (k) {
-          _ when k.startsWith('side.') => trKey('Sidebar'),
-          _ when k.startsWith('nav.') || k == 'ui.hideBars' => trKey('Navigation'),
-          _ when k.startsWith('theme.') || k.startsWith('ui.') => trKey('Look'),
-          _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' => trKey('Badges and actions'),
-          _ when k.startsWith('grid.title') => trKey('Titles'),
-          _ when k.startsWith('grid.') => trKey('Layout'),
-          _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => trKey('Mouse and touch'),
-          'reader.mode' || 'reader.modeStrip' || 'reader.stripKinds' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => trKey('Pages'),
-          _ when k.startsWith('reader.') => trKey('Behavior'),
-          'dl.dir' || 'dl.format' || 'dl.inCache' || 'dl.folder' || 'dl.file' => trKey('Files'),
-          'dl.autoResume' || 'dl.syncFavs' => trKey('On start'),
-          _ when k.startsWith('dl.') => trKey('Transfers'),
-          _ when k.startsWith('net.') => trKey('Connection'),
-          _ => '',
-        };
-    final m = <String, List<Opt>>{};
-    final other = isDesktop(context) ? 'touch' : 'desktop';
-    for (final o in options.where((o) => o.group == cat && o.ui != other && _applies(o))) {
-      m.putIfAbsent(sub(o.key), () => []).add(o);
-    }
-    return m;
-  }
 
   Widget _results() {
     final words = filter.trim().toLowerCase().split(RegExp(r'\s+'));
@@ -511,7 +594,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           final p = Palette(context), desk = isDesktop(context), tiled = settingsLook(context);
           final two = desk ? width > 720 : touchColumns(context, width, min: 800);
           final current = _all.where((c) => c.name == nav.settingsCategory.value).firstOrNull;
-          final pad = EdgeInsets.all(desk ? 28 : 16);
+          final pad = settingsPadding(context);
           // The list keeps its place while a page is open. Only it has a storage key: pages start at the top.
           Widget scroll(Widget w, {bool list = false}) => SingleChildScrollView(
                 key: list ? PageStorageKey('settings-list $_visit') : ValueKey('${nav.settingsCategory.value}${filter.isEmpty}'),
@@ -622,8 +705,68 @@ extension on _SettingsScreenState {
       );
 }
 
-class BackupPage extends StatelessWidget {
+class BackupPage extends StatefulWidget {
   const BackupPage({super.key});
+  @override
+  State<BackupPage> createState() => _BackupPageState();
+}
+
+class _BackupPageState extends State<BackupPage> {
+  List<EarlierLibrary> _libraries = const [];
+  List<UndoneImport> _undone = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    app.mihonImport.addListener(_look);
+    unawaited(_look());
+  }
+
+  @override
+  void dispose() {
+    app.mihonImport.removeListener(_look);
+    super.dispose();
+  }
+
+  Future<void> _look() async {
+    try {
+      final l = await app.shelf.earlier(), u = await app.mihonImport.undone();
+      if (!mounted) return;
+      setState(() {
+        _libraries = l;
+        _undone = u;
+      });
+    } on StateError {
+      // hon.db can't be read: the save banner says so.
+    }
+  }
+
+  /// [change], with why it couldn't be made.
+  Future<void> _change(Future<void> Function() change) async {
+    String? why;
+    try {
+      await change();
+    } on Exception catch (e) {
+      why = '$e';
+    } on StateError catch (e) {
+      why = e.message;
+    }
+    if (why != null && mounted) toast(context, why);
+    await _look();
+  }
+
+  String _when(BuildContext context, DateTime at) => '${dayLabel(context, DateUtils.dateOnly(at))}, ${TimeOfDay.fromDateTime(at).format(context)}';
+
+  Widget _earlier(BuildContext context, IconData icon, String title, String when, Future<void> Function() back, {String? ask, String? what, String? ok}) => FieldRow(
+        leading: Icon(icon),
+        title: title,
+        help: when,
+        control: Icon(Icons.chevron_right, color: Palette(context).muted),
+        small: true,
+        onTap: () async {
+          if (await confirm(context, ask ?? tr('Go back to this version?'), what ?? tr("What's there now is kept here too."), ok: ok ?? tr('Go back'))) await _change(back);
+        },
+      );
 
   Future<void> _export(BuildContext context) async {
     try {
@@ -636,15 +779,15 @@ class BackupPage extends StatelessWidget {
 
   Future<void> _import(BuildContext context) async {
     try {
-      final f = await openFile();
+      final f = await pickFile();
       if (f == null) return;
-      final j = jsonDecode(await f.readAsString());
-      if (j is! Map<String, dynamic>) throw FormatException(tr('Not a settings file'));
+      final j = jsonDecode(utf8.decode(f));
+      if (!Settings.isExport(j)) throw FormatException(tr('Not a settings file'));
       if (!context.mounted ||
-          !await confirm(context, tr('Replace all settings?'), tr('Your current settings and filters will be overwritten.'), ok: tr('Replace'), danger: true)) {
+          !await confirm(context, tr('Replace all settings?'), tr('You can go back to the ones you have now.'), ok: tr('Replace'), danger: true)) {
         return;
       }
-      app.settings.import(j);
+      await _change(() => app.earlierSettings.import((j as Map).cast<String, dynamic>()));
     } catch (e) {
       if (context.mounted) toast(context, tr('Import failed: {error}', {'error': e}));
     }
@@ -661,58 +804,93 @@ class BackupPage extends StatelessWidget {
 
   Future<void> _importLibrary(BuildContext context) async {
     try {
-      final f = await openFile();
+      final f = await pickFile();
       if (f == null) return;
-      final j = jsonDecode(await f.readAsString());
-      if (j is! Map || j['entries'] is! List) throw FormatException(tr('Not a library file'));
+      final j = jsonDecode(utf8.decode(f));
+      final n = Shelf.titlesIn(j);
       if (!context.mounted ||
-          !await confirm(context, tr('Replace your library list?'), tr('Titles and categories are replaced by the file\'s. Nothing on disk is deleted.'),
+          !await confirm(context, tr('Replace your library list?'), tr('Titles now: {now}. In the file: {n}. Nothing on disk is deleted, and you can go back.', {'now': app.shelf.entries.length, 'n': n}),
               ok: tr('Replace'), danger: true)) {
         return;
       }
-      app.shelf.import(j);
+      await _change(() => app.shelf.import(j));
     } catch (e) {
       if (context.mounted) toast(context, tr('Import failed: {error}', {'error': e}));
     }
   }
 
+  /// What can be saved to a file and read from one. [names]: what a screen reader calls the buttons.
+  Widget _kept(BuildContext context, IconData icon, String title, String holds, {required (String, String) names, required VoidCallback export, required VoidCallback import}) {
+    Widget button(IconData icon, String text, String name, VoidCallback press) => Expanded(
+        child: OutlinedButton(
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: Gaps.wide)),
+            onPressed: press,
+            child: Semantics(
+                label: name,
+                excludeSemantics: true,
+                child: LayoutBuilder(
+                    builder: (context, box) => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                          // The label needs the room more than its icon.
+                          if (18 + Gaps.min + measureText(context, text, null).width <= box.maxWidth) ...[Icon(icon, size: 18), const SizedBox(width: Gaps.min)],
+                          Flexible(child: SlotLabel(text, maxLines: 1)),
+                        ])))));
+    return FieldRow(
+      leading: Icon(icon),
+      title: title,
+      help: holds,
+      wide: true,
+      control: Row(children: [
+        button(Icons.save_alt, tr('Export…'), names.$1, export),
+        const SizedBox(width: Gaps.min),
+        button(Icons.file_open_outlined, tr('Import…'), names.$2, import),
+      ]),
+    );
+  }
+
+  Widget _action(IconData icon, String title, VoidCallback act, {Widget control = const SizedBox()}) =>
+      FieldRow(leading: Icon(icon), title: title, control: control, small: true, onTap: act);
+
   @override
-  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Section(title: tr('Backup'), children: [
-          FieldRow(
-              title: tr('Export settings and filters'),
-              control: OutlinedButton(onPressed: () => _export(context), child: Text(tr('Export…')))),
-          FieldRow(
-              title: tr('Import settings'),
-              control: OutlinedButton(onPressed: () => _import(context), child: Text(tr('Import…')))),
-          FieldRow(
-              title: tr('Export library'),
-              control: OutlinedButton(onPressed: () => _exportLibrary(context), child: Text(tr('Export…')))),
-          FieldRow(
-              title: tr('Import library'),
-              control: OutlinedButton(onPressed: () => _importLibrary(context), child: Text(tr('Import…')))),
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Listenable.merge([app.earlierSettings, app.settings, app.shelf]), builder: (context, _) => _page(context));
+
+  Widget _page(BuildContext context) {
+    final titles = app.shelf.entries.length, categories = app.shelf.categories.length, rules = app.settings.rules.length;
+    final changed = options.where((o) => !app.settings.isDefault(o.key)).length;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Section(title: tr('Backup'), children: [
+        _kept(context, Icons.collections_bookmark_outlined, tr('Library'),
+            [plural(titles, '1 title', '{n} titles'), if (categories > 0) plural(categories, '1 category', '{n} categories')].join(' · '),
+            names: (tr('Export library'), tr('Import library')), export: () => _exportLibrary(context), import: () => _importLibrary(context)),
+        _kept(context, Icons.tune, tr('Settings and filters'),
+            [plural(changed, '1 setting changed', '{n} settings changed'), if (rules > 0) plural(rules, '1 filter', '{n} filters')].join(' · '),
+            names: (tr('Export settings and filters'), tr('Import settings and filters')), export: () => _export(context), import: () => _import(context)),
+      ]),
+      Section(title: tr('From another app'), children: [
+        _action(Icons.move_to_inbox_outlined, tr('Import from Mihon'), () => openMihonImport(context), control: Icon(Icons.chevron_right, color: Palette(context).muted)),
+      ]),
+      if (_undone.isNotEmpty || _libraries.isNotEmpty || app.earlierSettings.times.isNotEmpty)
+        Section(title: tr('Earlier versions'), children: [
+          for (final u in _undone)
+            _earlier(context, Icons.move_to_inbox_outlined, tr('Mihon import'), [_when(context, u.at), if (u.titles > 0) plural(u.titles, '1 title', '{n} titles')].join(' · '),
+                () => app.mihonImport.bringBack(u),
+                ask: tr('Bring the import back?'), what: tr('Its titles, categories and read chapters return. Nothing you have now goes.'), ok: tr('Bring back')),
+          for (final l in _libraries)
+            _earlier(context, Icons.collections_bookmark_outlined, tr('Library'), '${_when(context, l.at)} · ${plural(l.titles, '1 title', '{n} titles')}', () => app.shelf.goBack(l)),
+          for (final at in app.earlierSettings.times) _earlier(context, Icons.tune, tr('Settings and filters'), _when(context, at), () => app.earlierSettings.goBack(at)),
         ]),
-        Section(title: tr('Reset'), children: [
-          FieldRow(
-              title: tr('Clear image cache'),
-              control: OutlinedButton(
-                  onPressed: () async {
-                    await app.images.clear();
-                    if (context.mounted) toast(context, tr('Cache cleared'));
-                  },
-                  child: Text(tr('Clear')))),
-          FieldRow(
-              title: tr('Reset everything'),
-              control: OutlinedButton(
-                  style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-                  onPressed: () async {
-                    if (await confirm(context, tr('Reset everything?'), tr('All settings, filters, tabs and saved searches go back to defaults.'), ok: tr('Reset'), danger: true)) {
-                      app.settings.resetAll();
-                    }
-                  },
-                  child: Text(tr('Reset…')))),
-        ]),
-      ]);
+      Section(title: tr('Reset'), children: [
+        _action(Icons.cleaning_services_outlined, tr('Clear image cache'), () async {
+          await app.images.clear();
+          if (context.mounted) toast(context, tr('Cache cleared'));
+        }),
+        _action(Icons.restart_alt, tr('Reset everything…'), () async {
+          if (await confirm(context, tr('Reset everything?'), tr('Settings, filters, tabs and saved searches go back to their defaults. You can bring them back here.'), ok: tr('Reset'), danger: true)) {
+            await _change(app.earlierSettings.resetAll);
+          }
+        }),
+      ]),
+    ]);
+  }
 }
 
 class TabsPage extends StatelessWidget {
@@ -820,9 +998,7 @@ class LibraryPage extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 16),
-            Section(title: tr('Adding and showing'), children: [
-              for (final o in options.where((o) => o.group == 'Library')) OptTile(o, key: ValueKey(o.key)),
-            ]),
+            OptList('Library', title: tr('Adding and showing')),
           ]);
         },
       );
@@ -1098,7 +1274,7 @@ class _OptSliderState extends State<OptSlider> {
   Widget build(BuildContext context) {
     final o = widget.o, s = app.settings;
     return AppSlider(
-      value: (_held ?? s.d(o.key)).clamp(o.min, o.max),
+      value: _held ?? sliderValue(context, o),
       min: o.min,
       max: o.max,
       divisions: o.divisions == 0 ? null : o.divisions,

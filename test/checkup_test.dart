@@ -20,6 +20,9 @@ import 'package:material_ui/material_ui.dart';
 late HttpServer server;
 late String base;
 
+/// Requests to /busy.
+var busy = 0;
+
 // Cloudflare's, cut down to what tells it apart.
 const blockPage = '<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body><div id="cf-error-details">'
     '<h1>Sorry, you have been blocked</h1><h2>You are unable to access site.test</h2></div>'
@@ -53,6 +56,11 @@ Future<void> serve(HttpRequest r) async {
         ..headers.set('cf-mitigated', 'challenge');
     case '/refused':
       res.statusCode = 403;
+    case '/busy':
+      busy++;
+      res
+        ..statusCode = 429
+        ..headers.set('retry-after', '3600');
     case '/walled':
       res
         ..statusCode = 403
@@ -74,7 +82,7 @@ Future<void> serve(HttpRequest r) async {
 // so itself ('explained'). [firstLost]: the first title's first chapter is lost, and the extension
 // says so ('one') or every chapter of it is ('all'). [empty]: titles, by id, the site lists
 // without chapters; [gone]: titles whose images are gone.
-String code({String? at, String hosts = "'127.0.0.1'", String firstLost = '', bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false, String lost = '', bool noCover = false, List<String> empty = const [], List<String> gone = const []}) => '''
+String code({String? at, String hosts = "'127.0.0.1'", String firstLost = '', bool reversed = false, bool brokenLink = false, String path = '/list', bool login = false, bool referer = false, String lost = '', bool noCover = false, List<String> empty = const [], List<String> gone = const [], List<String> removed = const []}) => '''
 var extension = {
   manifest: {
     id: 'test.series', name: 'Series', version: '2.1.0', api: 1, fetchHosts: [$hosts],
@@ -86,12 +94,15 @@ var extension = {
   },
   async search(query, cursor) {
     if ($login) throw host.error('login', 'Sign in first');
-    var j = await (await host.fetch('${at ?? base}$path', { query: { page: cursor || 1, q: query.text } })).json();
+    var r = await host.fetch('${at ?? base}$path', { query: { page: cursor || 1, q: query.text } });
+    if (r.status === 429) throw host.error('limit', 'Series asks to slow down.');
+    var j = await r.json();
     return { items: j.items.map(function (i) {
       return { id: i.id, title: i.title, kind: 'series', thumb: '$base/img?c=' + i.id };
     }), next: j.more ? (cursor || 1) + 1 : null };
   },
   async item(id) {
+    if (${jsonEncode(removed)}.indexOf(id) >= 0) throw host.error('notFound', 'Not on Series.');
     var ch = ${jsonEncode(empty)}.indexOf(id) >= 0 ? [] : [1, 2, 3].map(function (n) { return { id: 'c' + n, title: '', number: n, pages: 4 }; });
     if ($reversed) ch.reverse();
     return { id: id, title: 'Moon River ' + id, kind: 'series', tags: ['genre:drama'],
@@ -291,6 +302,45 @@ void main() {
       expect(statuses(c)['Covers'], 'fail');
       expect(c.steps.firstWhere((x) => x.name == 'Covers').detail, contains('HTTP 403 for'));
     });
+  });
+
+  group('a site that asks to slow down', () {
+    test('is asked no more, whatever wait it wants', () async {
+      busy = 0;
+      final c = await checkSource(await source(code(path: '/busy')), fetch: pictures).timeout(const Duration(seconds: 20));
+      expect((statuses(c)['Listing'], c.steps.first.code, busy), ('blocked', 'limit', 1));
+      expect(statuses(c).values.skip(1).toSet(), {'skipped'});
+      expect(c.steps.last.detail, 'the site asks to slow down');
+      expect((c.status, c.asksToSlowDown), (CheckStatus.blocked, true));
+    });
+
+    test('with only its image server: the checkup ends there too', () async {
+      final d = await Directory.systemTemp.createTemp('hon-checkup');
+      addTearDown(() => d.delete(recursive: true));
+      app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+      final s = app.sources[await app.extensions.installCode(code())]! as ExtensionSource;
+      final get = netFetch(app.net);
+      busy = 0;
+      final c = await checkSource(s, fetch: (u) => u.queryParameters.containsKey('p') ? get(s, Uri.parse('$base/busy')) : pictures(u)).timeout(const Duration(seconds: 20));
+      expect((statuses(c)['Covers'], statuses(c)['Pages'], statuses(c)['Chapters'], busy), ('pass', 'blocked', 'skipped', 1));
+    });
+  });
+
+  test('a title the site lists but took out: the next one is opened, with a warning; none left fails', () async {
+    final c = await checkSource(await source(code(removed: ['1'])), fetch: pictures, samples: 0);
+    expect(statuses(c)['Title page'], 'warn');
+    expect(c.steps.firstWhere((x) => x.name == 'Title page').detail, contains('Moon River 1: Not on Series.'));
+    expect(statuses(c)['Pages'], 'pass');
+    final none = await checkSource(await source(code(removed: ['1', '2', '3'])), fetch: pictures, samples: 0);
+    expect(statuses(none)['Title page'], 'fail');
+  });
+
+  test('a report says which checkups were not over', () async {
+    final states = <bool>[];
+    final c = await checkSource(await source(code()), fetch: pictures, samples: 0, onChange: (c) => states.add(c.toJson()['unfinished'] == true));
+    expect((states.first, states.last), (true, false));
+    expect(checkupText([Checkup('a', 'A', '1.0.0', seed: 1)], hon: 'test', platform: 'linux'), contains('A 1.0.0: unfinished'));
+    expect(checkupText([c], hon: 'test', platform: 'linux'), isNot(contains('unfinished')));
   });
 
   test('a browser check the site asks for is blocked, not a broken extension', () async {

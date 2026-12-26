@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../sources/source.dart';
 import 'library.dart';
+import 'local_pages.dart';
 import 'library_writes.dart';
 import 'models.dart';
 import 'naming.dart';
@@ -65,6 +66,37 @@ class Downloads extends ChangeNotifier with Store {
   Directory _work(String key) => Directory(p.join(workRoot!, sha1.convert(utf8.encode(key)).toString()));
   bool paused = false;
 
+  /// Sources a site of which asked for a long wait, until when: their tasks stay queued.
+  final _askedToWait = <String, DateTime>{};
+  Timer? _again;
+
+  /// Until when [t], queued, waits because its site asked for it.
+  DateTime? waitsUntil(DlTask t) => switch (_askedToWait[t.gallery.source]) {
+        final u? when t.status == DlStatus.queued && u.isAfter(DateTime.now()) => u,
+        _ => null,
+      };
+
+  /// Goes on when the first of the waits is over; none while no task waits.
+  void _wake() {
+    _again?.cancel();
+    _again = null;
+    if (_askedToWait.isEmpty) return;
+    DateTime? next;
+    for (final t in tasks) {
+      if (waitsUntil(t) case final u? when next == null || u.isBefore(next)) next = u;
+    }
+    if (next == null) return;
+    _again = Timer(next.difference(DateTime.now()) + const Duration(seconds: 1), () {
+      _changed();
+      _pump();
+    });
+  }
+
+  int pagesAtOnce = 3;
+
+  /// Tries a page gets after its first.
+  int retries = 3;
+
   /// Waits between a page's tries.
   Duration Function(int attempt) retryWait = Retry.doubling;
 
@@ -117,6 +149,7 @@ class Downloads extends ChangeNotifier with Store {
 
   void _changed() {
     _save();
+    _wake();
     notifyListeners();
   }
 
@@ -224,7 +257,7 @@ class Downloads extends ChangeNotifier with Store {
     while (!paused && library.writes.open && _active.length < settings.i('dl.galleries')) {
       // A paused task may still be finishing a page; never start it twice.
       final t = tasks
-          .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key))
+          .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key) && waitsUntil(t) == null)
           .firstOrNull;
       if (t == null) return;
       t.status = DlStatus.running;
@@ -275,7 +308,7 @@ class Downloads extends ChangeNotifier with Store {
       if (await step(_held(dir, g.key, w)) || !w.claim(dir.path)) throw _taken();
       final cbz = settings.s('dl.format') == 'cbz';
       // CBZs fill a folder in the cache; one an older version started in the library finishes there.
-      final work = cbz && workRoot != null && settings.b('dl.inCache') && !await step(_startedIn(dir, g.key)) ? _work(g.key) : dir;
+      final work = cbz && workRoot != null && !await step(_startedIn(dir, g.key)) ? _work(g.key) : dir;
       final info = File(p.join(work.path, 'info.json'));
       await step(w.prepare());
       await step(work.create(recursive: true));
@@ -290,7 +323,7 @@ class Downloads extends ChangeNotifier with Store {
       changed([g.key, _progressPart]);
 
       // The first page that fails ends the others: the chapter fails either way.
-      final pages = stop.child(), pool = Pool(settings.i('dl.pages'));
+      final pages = stop.child(), pool = Pool(pagesAtOnce);
       Object? failure;
       await step(Future.wait([
         for (final i in todo)
@@ -320,7 +353,16 @@ class Downloads extends ChangeNotifier with Store {
       // Paused ones wait their turn again; removed ones are gone.
       if (t.status == DlStatus.running) t.status = DlStatus.queued;
     } catch (e) {
-      if (t.status == DlStatus.running) {
+      final until = switch (e) {
+        AskedToWait() => e.until,
+        SourceException(code: 'limit') => sources[t.gallery.source]?.asksToWaitUntil,
+        _ => null,
+      };
+      if (t.status != DlStatus.running) return;
+      if (until != null) {
+        _askedToWait[t.gallery.source] = until;
+        t.status = DlStatus.queued;
+      } else {
         t
           ..status = DlStatus.failed
           ..error = '$e';
@@ -379,13 +421,14 @@ class Downloads extends ChangeNotifier with Store {
     }
   }
 
-  /// `dl.retries` more tries after the first, each one request, and each asking the source for
+  /// [retries] more tries after the first, each one request, and each asking the source for
   /// the page's address again (some move to a mirror). A page that arrives after its task was
   /// removed is dropped; a paused one keeps it so resuming doesn't fetch it again.
   Future<void> _page(Source src, Gallery g, int i, Directory dir, Stop stop) =>
-      Retry(settings.i('dl.retries') + 1, wait: retryWait).run((attempt) async {
+      Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused).run((attempt) async {
         final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
         final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
+        if (r.noImage case final NetworkRefused e) throw e;
         if (r.status >= 400 || r.bytes.isEmpty) {
           throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
         }
@@ -407,8 +450,8 @@ class Downloads extends ChangeNotifier with Store {
     await dir.delete(recursive: true);
   }
 
-  /// Queues every favorite not saved or queued yet. Returns (seen, queued). With `dl.listFirst`
-  /// the whole list is read first, so downloads don't compete with it for the site's limits and
+  /// Queues every favorite not saved or queued yet. Returns (seen, queued). The
+  /// whole list is read first, so downloads don't compete with it for the site's limits and
   /// stopping while reading queues nothing; a page that comes in after [stop] isn't queued either.
   /// [onProgress] gets null `queued` while reading.
   Future<(int, int)> syncFavorites(Source s,
@@ -417,7 +460,6 @@ class Downloads extends ChangeNotifier with Store {
       void Function(int seen, int? queued)? onProgress,
       Stop? stop,
       void Function(Gallery g)? onQueued}) async {
-    final first = settings.b('dl.listFirst');
     var seen = 0, queued = 0;
     final found = <Gallery>[];
     bool queue(Gallery g) {
@@ -438,19 +480,12 @@ class Downloads extends ChangeNotifier with Store {
       }
       if (stop?.stopped ?? false) break;
       seen += r.items.length;
-      if (first) {
-        found.addAll(r.items);
-        onProgress?.call(seen, null);
-      } else {
-        for (final g in r.items) {
-          if (queue(g)) queued++;
-        }
-        onProgress?.call(seen, queued);
-      }
+      found.addAll(r.items);
+      onProgress?.call(seen, null);
       cursor = r.next;
       whole = cursor == null;
     } while (!whole && !(stop?.stopped ?? false));
-    if (first && whole) {
+    if (whole) {
       for (final g in found) {
         if (queue(g)) queued++;
       }

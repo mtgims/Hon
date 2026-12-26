@@ -1,8 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:extension_engine/extension_engine.dart';
-import 'package:file_selector/file_selector.dart';
+import 'package:file_selector/file_selector.dart' show XTypeGroup;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -16,6 +15,7 @@ import '../extensions/extension_source.dart';
 import '../extensions/extensions.dart';
 import '../extensions/protocol.dart';
 import '../sources/source.dart';
+import '../platform/pick_files.dart';
 import 'browse.dart' show languageName;
 import 'checkup_screen.dart';
 import 'kit/kit.dart';
@@ -81,6 +81,7 @@ class ExtensionsPage extends StatefulWidget {
 
 class _ExtensionsPageState extends State<ExtensionsPage> {
   final updating = <String>{};
+  var _find = '';
 
   Extensions get ext => app.extensions;
 
@@ -120,24 +121,22 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
       if (mounted) toast(context, e.message);
     } on ArgumentError catch (e) {
       if (mounted) toast(context, '${e.message}');
+    } on FormatException catch (e) {
+      if (mounted) toast(context, e.message);
+    } on Exception catch (e) {
+      if (mounted) toast(context, '$e');
     }
   }
 
   Future<void> _addRepo() => _guard(() => addRepo(context));
 
   Future<void> _installFile() => _guard(() async {
-        // Android has no type for .honx and would hide those files, so let anything through and
-        // refuse what isn't an extension when reading it.
-        final f = await openFile(acceptedTypeGroups: [
-          Platform.isAndroid
-              ? XTypeGroup(label: tr('Hon extensions'))
-              : XTypeGroup(
-                  label: tr('Hon extensions'),
-                  extensions: ['js', 'honx'],
-                  uniformTypeIdentifiers: ['com.netscape.javascript-source', 'public.zip-archive', 'public.data']),
-        ]);
-        if (f == null) return;
-        final bytes = await f.readAsBytes();
+        final bytes = await pickFile(
+            type: XTypeGroup(
+                label: tr('Hon extensions'),
+                extensions: ['js', 'honx'],
+                uniformTypeIdentifiers: ['com.netscape.javascript-source', 'public.zip-archive', 'public.data']));
+        if (bytes == null) return;
         String id;
         try {
           id = await ext.installFile(bytes);
@@ -197,7 +196,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: ext,
-        builder: (context, _) {
+        builder: (context, _) => WidthBuilder(builder: (context, width) {
           final pal = Palette(context), text = Theme.of(context).textTheme;
           final list = ext.installed.values.toList()..sort((a, b) => _name(a).toLowerCase().compareTo(_name(b).toLowerCase()));
           final pending = {for (final u in ext.pending) u.installed.id: u};
@@ -244,12 +243,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
               OptTile(options.firstWhere((o) => o.key == 'ext.updates')),
             ],
           );
-          return SectionList(
-              padding: withBarRoom(context, EdgeInsets.all(isDesktop(context) ? 28 : 16)),
-              maxWidth: 820,
-              parts: [
-            ?widget.heading,
-            Section(
+          final repos = Section(
               title: tr('Repos'),
               trailing: TextButton.icon(onPressed: _addRepo, icon: const Icon(Icons.add_link, size: 18), label: Text(tr('Add'))),
               children: [
@@ -260,7 +254,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                       leading: RepoIcons([for (final i in from) i.manifest]),
                       leadingWidth: 40,
                       title: r.name,
-                      help: [repoPlace(r.url), from.isEmpty ? tr('Nothing installed') : '${from.length} installed'].join(' · '),
+                      help: [repoPlace(r.url), from.isEmpty ? tr('Nothing installed') : plural(from.length, '1 installed', '{n} installed')].join(' · '),
                       small: true,
                       onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => RepoPage(r.url))),
                       control: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -270,16 +264,18 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                       ]),
                     ),
               ],
-            ),
-            if (pending.isNotEmpty) updatesSection,
-            // Rows one by one: there can be hundreds.
-            LazySection(
+            );
+          final beside = isDesktop(context) && width >= 1040, search = beside && list.length > 8, find = search ? _find.toLowerCase() : '';
+          final found = find.isEmpty ? list : [for (final i in list) if ('${_name(i)} ${siteOf(i.manifest)?.host ?? ''}'.toLowerCase().contains(find)) i];
+          // Rows one by one: there can be hundreds.
+          final installed = LazySection(
               title: tr('Installed'),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (search) Padding(padding: const EdgeInsets.only(right: Gaps.min), child: SearchBox(tr('Search extensions'), width: 240, onChanged: (v) => setState(() => _find = v.trim()))),
                 MenuButton(Icons.add, tr('Add extensions'), _addMenu, label: tr('Add')),
                 if (list.length > 1) MenuButton(Icons.more_horiz, tr('More'), () => _manyMenu(list)),
               ]),
-              rows: list.isEmpty ? 1 : list.length + 1,
+              rows: list.isEmpty || find.isNotEmpty && found.isEmpty ? 1 : found.length + (find.isEmpty ? 1 : 0),
               row: (context, n) {
                 if (list.isEmpty) {
                   return FieldRow(
@@ -287,7 +283,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                     control: FilledButton(onPressed: _addRepo, child: Text(tr('Add a repo…'))),
                   );
                 }
-                if (n == list.length) {
+                if (found.isEmpty) return FieldRow(title: tr('Nothing found'), control: const SizedBox());
+                if (n == found.length) {
                   return FieldRow(
                     title: tr('Check all'),
                     small: true,
@@ -296,7 +293,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                         child: Text(tr('Check'))),
                   );
                 }
-                final i = list[n];
+                final i = found[n];
                 return FieldRow(
                     leading: ExtensionIcon(i.manifest, size: 40),
                     leadingWidth: 40,
@@ -316,10 +313,35 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                     },
                   );
               },
+            );
+          final padding = withBarRoom(context, settingsPadding(context));
+          if (!beside) {
+            return SectionList(padding: padding, maxWidth: 820, parts: [
+              ?widget.heading,
+              repos,
+              if (pending.isNotEmpty) updatesSection,
+              installed,
+              if (pending.isEmpty) updatesSection,
+            ]);
+          }
+          final columns = Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Flexible(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 820 + 24), child: SectionList(padding: padding.copyWith(right: 0), parts: [installed]))),
+            SizedBox(
+              width: 420 + 48,
+              child: SingleChildScrollView(
+                primary: false,
+                padding: padding,
+                child: Column(children: pending.isEmpty ? [repos, updatesSection] : [updatesSection, repos]),
+              ),
             ),
-            if (pending.isEmpty) updatesSection,
           ]);
-        },
+          final heading = widget.heading;
+          if (heading == null) return columns;
+          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(padding: settingsPadding(context).copyWith(bottom: 0), child: heading),
+            Expanded(child: columns),
+          ]);
+        }),
       );
 }
 
@@ -526,7 +548,7 @@ class _RepoHeader extends StatelessWidget {
                 Text(r.name, style: (narrow ? text.titleLarge : text.headlineSmall)?.copyWith(fontWeight: FontWeight.w700)),
                 const SizedBox(height: 2),
                 Text(
-                  [repoPlace(url), plural(n, '1 extension', '{n} extensions'), if (have > 0) tr('{n} installed', {'n': have})].join(' · '),
+                  [repoPlace(url), plural(n, '1 extension', '{n} extensions'), if (have > 0) plural(have, '1 installed', '{n} installed')].join(' · '),
                   style: text.bodyMedium?.copyWith(color: p.muted),
                 ),
               ]),
@@ -622,6 +644,11 @@ class _RepoPageState extends State<RepoPage> {
   String lang = '';
   String show = 'all';
 
+  /// Whether adult-only extensions are listed though the user hides adult content.
+  bool adult = false;
+
+  bool _hidden(RepoEntry e) => !adult && e.entry['adult'] == true && !app.extensions.installed.containsKey(e.id) && app.settings.hidesAdult;
+
   /// While installing several: how far it got, and whether to stop after the current one.
   ({int done, int of})? bulk;
   bool stop = false;
@@ -688,7 +715,7 @@ class _RepoPageState extends State<RepoPage> {
   Widget _body(BuildContext context) => FutureBuilder<Repo>(
         future: repo,
         builder: (context, snap) {
-          final r = snap.data, desk = isDesktop(context);
+          final r = snap.data;
           return Pane(
             title: r?.name ?? tr('Repo'),
             onBack: () => Navigator.of(context).maybePop(),
@@ -699,18 +726,26 @@ class _RepoPageState extends State<RepoPage> {
                         ? Padding(padding: const EdgeInsets.all(24), child: Text('${snap.error}', textAlign: TextAlign.center))
                         : const Spinner())
                 : ListenableBuilder(
-                    listenable: app.extensions,
+                    listenable: Listenable.merge([app.extensions, app.settings.part('bl.')]),
                     builder: (context, _) {
-                      final shown = r.extensions.where(_shown).toList(), left = _left(r);
+                      final match = r.extensions.where(_shown).toList(), left = _left(r);
+                      final shown = [for (final e in match) if (!_hidden(e)) e], hidden = match.length - shown.length;
                       // Rows one by one: a repo can list hundreds.
-                      return _Readable(desk: desk, children: [
+                      return _Readable(children: [
                         _RepoHeader(r, widget.url),
                         _filters(r),
                         _actions(r, shown, left),
                         if (left.isNotEmpty) LazySection(title: tr('No longer in this repo'), rows: left.length, row: (_, i) => _leftRow(left[i])),
-                        if (shown.isEmpty && left.isEmpty)
+                        if (match.isEmpty && left.isEmpty)
                           Section(children: [FieldRow(title: r.extensions.isEmpty ? tr('This repo is empty') : tr('None match'), control: SizedBox())]),
                         LazySection(rows: shown.length, row: (_, i) => _entry(r, shown[i])),
+                        if (hidden > 0)
+                          Center(
+                            child: TextButton(
+                              onPressed: () => setState(() => adult = true),
+                              child: Text(plural(hidden, '1 adult extension hidden · Show', '{n} adult extensions hidden · Show')),
+                            ),
+                          ),
                       ]);
                     },
                   ),
@@ -879,7 +914,6 @@ class _ExtensionPageState extends State<ExtensionPage> {
         listenable: ext,
         builder: (context, _) {
           final i = ext.installed[widget.id];
-          final desk = isDesktop(context);
           if (i == null) {
             return Pane(title: tr('Extension'), onBack: () => Navigator.of(context).maybePop(), body: EmptyState(Icons.extension_off_outlined, tr('Not installed')));
           }
@@ -889,7 +923,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
           return Pane(
             title: _name(i),
             onBack: () => Navigator.of(context).maybePop(),
-            body: _Readable(desk: desk, children: [
+            body: _Readable(children: [
               _Header(i, running, inLibrary: inLibrary),
               if (running != null && (running.ext.loginCookies.isNotEmpty || running.ext.loginSecrets.isNotEmpty)) _account(i, running),
               if (running != null && (i.manifest['browserCheck'] == true || running.ext.agents.isNotEmpty)) _browserCheck(running),
@@ -1381,7 +1415,7 @@ class _AddSiteScreenState extends State<AddSiteScreen> {
           ? const Center(child: Spinner())
           : list.isEmpty
               ? EmptyState(Icons.web_asset_off_outlined, tr('No themes in your repos'))
-              : _Readable(desk: isDesktop(context), children: [
+              : _Readable(children: [
                   Section(title: tr('Theme'), children: [
                     for (final c in list)
                       FieldRow(
@@ -1505,16 +1539,14 @@ class _TextSettingState extends State<_TextSetting> {
       );
 }
 
-/// Capped at a readable width, centered on wide screens.
+/// Capped at a readable width.
 class _Readable extends StatelessWidget {
-  final bool desk;
-
   /// Widgets and [LazySection]s.
   final List<Object> children;
-  const _Readable({required this.desk, required this.children});
+  const _Readable({required this.children});
   @override
   Widget build(BuildContext context) => SectionList(
-      padding: withBarRoom(context, EdgeInsets.all(desk ? 28 : 16)), maxWidth: 900, align: Alignment.topCenter, parts: children);
+      padding: withBarRoom(context, settingsPadding(context)), maxWidth: 900, parts: children);
 }
 
 /// "passed 2 h ago; the one before lasted about 1 day", so the user knows when to expect the next.

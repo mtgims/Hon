@@ -77,8 +77,8 @@ Future<void> openLicenses(WidgetTester t) async {
   await t.pump();
   openSettings('About');
   await t.pumpAndSettle();
-  await t.ensureVisible(find.text('Licenses…'));
-  await t.tap(find.text('Licenses…'));
+  await t.ensureVisible(find.text('Licenses'));
+  await t.tap(find.text('Licenses'));
   for (var i = 0; i < 200 && find.byType(CircularProgressIndicator).evaluate().isNotEmpty; i++) {
     await t.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
     await t.pump();
@@ -152,7 +152,7 @@ void main() {
       expect(find.text('No package matches'), findsOneWidget);
       await t.tap(find.byTooltip(RegExp('^Back')));
       await t.pumpAndSettle();
-      expect(find.text('Licenses…'), findsOneWidget);
+      expect(find.text('Licenses'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
 
@@ -170,7 +170,7 @@ void main() {
         expect(find.text('zeta_pkg'), findsOneWidget);
         await t.binding.handlePopRoute();
         await t.pumpAndSettle();
-        expect(find.text('Licenses…'), findsOneWidget);
+        expect(find.text('Licenses'), findsOneWidget);
         expect(t.takeException(), isNull);
       });
     }

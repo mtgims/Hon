@@ -138,4 +138,36 @@ void main() {
     expect(a.unsaved, isTrue);
     expect((await start()).shelf.entries.keys, ['site:1']);
   });
+
+  test('settings a reset or an import replaced come back, also after a restart and a second mistake', () async {
+    var a = await start();
+    a.settings
+      ..set('theme.mode', 'dark')
+      ..set('net.proxy', 'user:pass@host:1');
+    final had = a.settings.snapshot();
+    await a.earlierSettings.resetAll();
+    await a.earlierSettings.import({'theme.mode': 'light', 'nav': ['library', 'settings']});
+    expect(a.settings.s('theme.mode'), 'light');
+    await a.flush();
+    await a.history.db.close();
+
+    a = await start();
+    expect(a.earlierSettings.times, hasLength(2));
+    await a.earlierSettings.goBack(a.earlierSettings.times.last);
+    expect(a.settings.snapshot(), had);
+    expect(a.earlierSettings.times, hasLength(2), reason: 'the ones gone back from are kept');
+    await a.flush();
+  });
+
+  test('settings that can\'t be kept first are not replaced', () async {
+    final a = await start();
+    a.settings.set('theme.mode', 'dark');
+    await a.flush();
+    // A folder in the file's place: it can't be written.
+    Directory(data('settings-earlier.json').path).createSync();
+    await expectLater(a.earlierSettings.resetAll(), throwsA(isA<Exception>()));
+    expect(a.settings.s('theme.mode'), 'dark');
+    expect(a.earlierSettings.times, isEmpty);
+    a.earlierSettings.file.dispose();
+  });
 }

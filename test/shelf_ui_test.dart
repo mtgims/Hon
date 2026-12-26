@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/summaries.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
@@ -228,7 +229,8 @@ void main() {
     final g = Gallery(source: 'none', id: 's', title: 'Series', kind: 'series', tags: [Tag('language', 'english')],
         chapters: [for (var i = 1; i <= 3; i++) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 4)]);
     Future<void> card(int unread) => t.pumpWidget(MaterialApp(
-        home: Scaffold(body: Center(child: SizedBox(width: 170, height: 300, child: GalleryCard(g, where: 'library', unread: unread))))));
+        home: Scaffold(body: Center(child: SizedBox(width: 170, height: 300, child: GalleryCard(g, where: 'library', summary: TitleSummary(unread, 3, const {}, done: 3 - unread, total: 3)))))));
+    app.settings.set('grid.layout', 'cover');
     await card(2);
     expect(find.text('2'), findsOneWidget);
     expect(find.text('english'), findsOneWidget);

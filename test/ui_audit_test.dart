@@ -12,44 +12,59 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/library.dart';
+import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/reading_mode.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
+import 'package:hon/ui/beside.dart' show PickedBody;
+import 'package:hon/ui/chapter_filter_sheet.dart' show languageName;
+import 'package:hon/ui/found_titles.dart';
 import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/widgets.dart' show confirm;
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
-import 'package:hon/extensions/extensions.dart' show WiderReach;
+import 'package:hon/extensions/extensions.dart' show Installed, WiderReach;
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
 import 'package:image/image.dart' as img;
-import 'package:hon/ui/browse.dart';
+import 'package:hon/ui/browse.dart' hide languageName;
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
+import 'package:hon/ui/rules_table.dart' show RulePanel;
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
 import 'support/local_files.dart' show cbz;
 import 'support/fake_catalogue.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/catalogue.dart';
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/core/work.dart';
-import 'package:hon/platform/pick_files.dart' show testPick;
+import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
 import 'package:hon/ui/import_screen.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/library_folder.dart';
+import 'package:hon/ui/lists.dart' show FavoritesScreen;
+import 'package:hon/ui/library_top.dart' show LibraryTop;
+import 'package:hon/core/library_move.dart';
+import 'package:hon/ui/mihon_screen.dart';
+import 'package:hon/ui/move_screen.dart';
 import 'support/fake_storage.dart';
+import 'support/mihon_file.dart';
 
 final shots = Platform.environment['AUDIT_SHOTS'];
 final _flutter = File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path;
@@ -83,13 +98,14 @@ class Site extends Source {
       chapters: [
         for (var i = 1; i <= 12; i++) Chapter(id: 'c$i', title: i == 2 ? 'The middle one' : '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2026, i)),
       ]);
-  static Gallery single(int i) => Gallery(source: 'site', id: '$i', title: 'Title number $i', pages: 20 + i, tags: [Tag.parse('tag:comedy')]);
+  static final bare = Gallery(source: 'site', id: 'bare', title: 'Announced', kind: 'series');
+  static Gallery single(int i) => Gallery(source: 'site', id: '$i', title: i == 2 ? "The Swordmaster's Youngest Son" : 'Title number $i', pages: 20 + i, tags: [Tag.parse('tag:comedy')]);
   @override
   Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([series, for (var i = 0; i < 9; i++) single(i)]);
   @override
   Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async => ResultPage([for (var i = 0; i < 4; i++) single(i)]);
   @override
-  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.id == bare.id ? bare : g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async => Uri.parse('http://127.0.0.1:9/$index');
   @override
@@ -128,7 +144,8 @@ class OtherSite extends Site {
 /// [Site.series] on one more source, with [has] chapters whose pages are [px] wide on [server]
 /// (0: they don't load). Its series page comes once [gate] opens.
 class Mirror extends OtherSite {
-  Mirror(this.id, this.name, this.has, this.px, this.server, {this.gate});
+  Mirror(this.id, this.name, this.has, this.px, this.server, {this.gate, this.lang = 'en'});
+  final String lang;
   @override
   final String id, name;
   final List<int> has;
@@ -144,7 +161,7 @@ class Mirror extends OtherSite {
   @override
   Future<Gallery> detail(Gallery g, {Stop? stop}) async {
     await gate?.future;
-    return _found..chapters.addAll([for (final i in has) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2025, 1, 1 + i))]);
+    return _found..chapters.addAll([for (final i in has) Chapter(id: 'c$i', title: '', number: i.toDouble(), pages: 18, language: lang, posted: DateTime.utc(2025, 1, 1 + i))]);
   }
 
   @override
@@ -285,15 +302,17 @@ class Audit {
   /// touch, as one group, or keep [Gaps.min] apart; less reads as a mistake.
   void _gaps() {
     final screen = Offset.zero & t.view.physicalSize / t.view.devicePixelRatio;
-    final boxes = <(Rect, String)>[];
+    final boxes = <(Rect, String, RenderObject)>[];
+    // Boxes are as drawn, sizes and gaps as laid out: App size scales the one from the other.
+    final k = app.settings.d('theme.uiScale');
     // Material's segments are laid out as high as a touch reaches, and painted without that margin.
     void visit(RenderObject r, [double margin = 0]) {
       if ('${r.runtimeType}'.startsWith('_RenderSegmentedButton')) margin = (r as dynamic).tapTargetVerticalPadding as double;
       if (r is RenderBox && r.attached && r.hasSize && _filled(r)) {
-        final all = r.localToGlobal(Offset.zero) & r.size;
-        final box = Rect.fromLTRB(all.left, all.top + margin / 2, all.right, all.bottom - margin / 2);
-        if (box.height >= 32 && box.height <= 72 && screen.intersect(box) == box && box.width < screen.width - 1 && _onTop(r, box.center)) {
-          boxes.add((box, _label(r)));
+        final all = _drawn(r);
+        final box = Rect.fromLTRB(all.left, all.top + margin * k / 2, all.right, all.bottom - margin * k / 2);
+        if (box.height >= 32 * k && box.height <= 72 * k && screen.intersect(box) == box && box.width < screen.width - 1 && _shown(r, box)) {
+          boxes.add((box, _label(r), r));
         }
       }
       r.visitChildren((c) => visit(c, margin));
@@ -305,25 +324,34 @@ class Audit {
     for (final e in find.byWidgetPredicate((w) => w is InputDecorator && w.decoration.filled == true && (w.decoration.fillColor?.a ?? 1) > .05).evaluate()) {
       final r = e.renderObject;
       if (r is! RenderBox || !r.attached || !r.hasSize) continue;
-      final box = r.localToGlobal(Offset.zero) & r.size;
-      if (box.height >= 32 && box.height <= 72 && screen.intersect(box) == box && _onTop(r, box.center)) boxes.add((box, '"field"'));
+      final box = _drawn(r);
+      if (box.height >= 32 * k && box.height <= 72 * k && screen.intersect(box) == box && _shown(r, box)) boxes.add((box, '"field"', r));
     }
     // Rows of one settings group are Expressive's tiles, Gaps.tile apart: one list, not controls.
     final tiles = [
       for (final e in find.byType(SettingsTile).evaluate())
-        if (e.renderObject case final RenderBox r when r.attached && r.hasSize) r.localToGlobal(Offset.zero) & r.size,
+        if (e.renderObject case final RenderBox r when r.attached && r.hasSize) _drawn(r),
     ];
     bool tile(Rect b) => tiles.any((r) => (r.left - b.left).abs() < .5 && (r.right - b.right).abs() < .5 && r.top <= b.top + .5 && b.bottom <= r.bottom + .5);
-    for (final (a, an) in boxes) {
-      for (final (b, bn) in boxes) {
-        if (identical(a, b) || a.overlaps(b)) continue;
-        if (tile(a) && tile(b) && ((b.top - a.bottom - Gaps.tile).abs() < .5 || (a.top - b.bottom - Gaps.tile).abs() < .5)) continue;
+    // What scrolls passes behind a floating button at any distance.
+    final floating = {for (final e in find.byType(FloatingActionButton).evaluate()) e.renderObject};
+    bool floats(RenderObject? r) => r != null && (floating.contains(r) || floats(r.parent));
+    bool passes(RenderObject a, RenderObject b) => floats(a) && !floats(b) && RenderAbstractViewport.maybeOf(b) != null;
+    for (final (a, an, ar) in boxes) {
+      for (final (b, bn, br) in boxes) {
+        if (identical(a, b) || a.overlaps(b) || passes(ar, br) || passes(br, ar)) continue;
+        if (tile(a) && tile(b) && ((b.top - a.bottom - Gaps.tile * k).abs() < .5 || (a.top - b.bottom - Gaps.tile * k).abs() < .5)) continue;
         final across = a.left < b.right && b.left < a.right, along = a.top < b.bottom && b.top < a.bottom;
-        final gap = across && b.top >= a.bottom ? b.top - a.bottom : along && b.left >= a.right ? b.left - a.right : null;
+        final gap = across && b.top >= a.bottom ? (b.top - a.bottom) / k : along && b.left >= a.right ? (b.left - a.right) / k : null;
         if (gap != null && gap > .5 && gap < Gaps.min - .5) add('too close (${gap.toStringAsFixed(1)} apart): $an and $bn');
       }
     }
   }
+
+  static Rect _drawn(RenderBox r) => MatrixUtils.transformRect(r.getTransformTo(null), Offset.zero & r.size);
+
+  /// Neither end of [box] is under a bar floating over the page.
+  bool _shown(RenderObject r, Rect box) => [box.topCenter + const Offset(0, 1), box.center, box.bottomCenter - const Offset(0, 1)].every((at) => _onTop(r, at));
 
   /// Not on a page kept offstage or covered by another.
   bool _onTop(RenderObject r, Offset at) {
@@ -373,10 +401,12 @@ class Audit {
             .length;
         if (lines >= 3 && words <= lines * 1.2) add('squeezed to a word per line: "$s"');
       }
+      if (r.textSize.height > r.size.height + 1 && s.trim().isNotEmpty) add('cut off at its top or bottom: "$s"');
       if (_brokenWord(r) case final w?) add('a word broken across lines: "$w" in "$s"');
       if (!r.didExceedMaxLines || s.length > 32) continue;
-      // Titles of galleries and of pages in the top bar may be cut; labels may not.
-      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
+      // Titles of galleries and of pages in the top bar may be cut; labels may not. The name of a
+      // feed or a saved search is the user's, and its tooltip has all of it.
+      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is TitleText || w is GalleryCard || w is LibraryTop || w is CatalogueTile || w is NavigationToolbar || w is SideItem && w.tooltip != null)).evaluate().isNotEmpty) {
         continue;
       }
       add('cut off: "$s"');
@@ -384,14 +414,13 @@ class Audit {
   }
 
   /// A word of a label split across two lines, as when its box was sized by text measured
-  /// without what the screen draws it with. Gallery titles, which may be long words in a narrow
-  /// card, and scripts written without spaces are left out.
+  /// without what the screen draws it with. Scripts written without spaces are left out.
   String? _brokenWord(RenderParagraph r) {
     final s = r.text.toPlainText();
     if (s.length > 80 || !s.contains(_letter)) return null;
     final e = find.byElementPredicate((x) => x.renderObject == r).evaluate();
     if (e.isEmpty ||
-        find.ancestor(of: find.byElementPredicate((x) => x == e.first), matching: find.byWidgetPredicate((w) => w is GalleryCard || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
+        find.ancestor(of: find.byElementPredicate((x) => x == e.first), matching: find.byType(NavigationToolbar)).evaluate().isNotEmpty) {
       return null;
     }
     final painter = TextPainter(
@@ -551,7 +580,129 @@ Future<Audit> boot(WidgetTester t, Config c) async {
   return Audit(t, c);
 }
 
-/// Best versions, Compare sources, a catalogue title and Better sources, with [Site.series] on
+Future<void> importMihon(Audit a) async {
+  final t = a.t, settings = nav.keys['settings']!;
+  openSettings('Backup and reset');
+  await settle(t, 6);
+  testPickFile = () async => mihonFile([
+        for (final (i, x) in ['Tower of Dawn', 'The Long Road Home', 'Quiet Harbor'].indexed)
+          mihonTitle(x, source: 7 + i, categories: [0], chapters: [mihonCh(1, read: true, at: 1762000000000), mihonCh(2)]),
+        mihonTitle('Only read there', favorite: false),
+      ], categories: ['Reading now'], sources: {7: 'Site', 8: 'Another site with a long name', 9: 'Harbor'});
+  // hon.db and the file are read outside the fake clock.
+  Future<void> wait() async {
+    for (var i = 0; i < 20; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  unawaited(openMihonImport(settings.currentContext!));
+  await settle(t, 6);
+  await a.check('Settings › import from Mihon');
+  await t.tap(find.text(tr('Choose a backup…')));
+  await wait();
+  await a.check('Settings › import from Mihon › what it holds');
+  await t.tap(find.text(plural(3, 'Import 1 title', 'Import {n} titles')));
+  await wait();
+  await a.check('Settings › import from Mihon › imported');
+  await t.tap(find.text(tr('Undo the last import…')));
+  await wait();
+  await a.check('Settings › import from Mihon › undo');
+  await t.tap(find.text(plural(3, 'Remove 1 title', 'Remove {n} titles')));
+  await wait();
+  expect(app.shelf.entries.keys.where((k) => k.startsWith('mihon/')), isEmpty);
+  testPickFile = null;
+  settings.currentState!.pop();
+  await settle(t);
+  final undone = find.text(tr('Mihon import'));
+  await t.ensureVisible(undone);
+  // The message that they left goes first.
+  await t.pump(const Duration(seconds: 10));
+  await settle(t);
+  await a.check('Settings › Backup and reset › an undone import', targets: false);
+  await t.tap(undone);
+  await settle(t);
+  await a.check('Settings › Backup and reset › bring it back');
+  await t.tap(find.text(tr('Cancel')).last);
+  await settle(t);
+  nav.go('library');
+  await settle(t);
+}
+
+/// The library's titles from [Site] moved to another source: picking it, what was found there with
+/// each kind of doubt, choosing by hand, and the library's banner.
+Future<void> moveLibrary(Audit a) async {
+  final t = a.t;
+  Gallery at(String source, int i, String title, int chapters) => Gallery(
+      source: source, id: 'm$i', title: title, kind: 'series',
+      chapters: [for (var n = 1; n <= chapters; n++) Chapter(id: 'c$n', title: '', number: n.toDouble())]);
+  final mine = [
+    at('Old site', 1, 'The lighthouse keeper who never slept', 120),
+    at('Old site', 2, 'Paper boats', 48),
+    at('Old site', 3, 'Second summer', 30),
+    at('Old site', 4, 'Nowhere to be found', 12),
+  ];
+  final before = {...app.shelf.entries};
+  app.sources['moved'] = Pages('moved', 'Moonlight', [
+    at('moved', 1, 'The lighthouse keeper who never slept', 131),
+    at('moved', 2, 'Paper boats', 12),
+    at('moved', 3, 'Second summer', 30),
+  ]);
+  app.shelf.addAll(mine);
+  final library = nav.keys['library']!;
+  final quality = app.settings.b('versions.quality');
+  app.settings.set('versions.quality', false);
+  unawaited(openMigrate(library.currentContext!));
+  await settle(t, 4);
+  await a.check('Library › migrate library');
+  library.currentState!.pop();
+  await settle(t);
+  unawaited(openLibraryMove(library.currentContext!, titles: mine));
+  final m = app.libraryMove.value!;
+  await settle(t, 8);
+  expect([for (final s in const [MoveState.ready, MoveState.check, MoveState.missing]) m.group(s).length], [2, 1, 1]);
+  await a.check('Library › migrate library › found');
+  await a.menusHere();
+  for (final (label, name) in [(tr('To check'), 'to check'), (tr('Not found'), 'not found')]) {
+    await t.ensureVisible(find.textContaining('$label  '));
+    await settle(t);
+    await t.tap(find.textContaining('$label  '));
+    await settle(t);
+    await a.check('Library › migrate library › $name');
+  }
+  await t.tap(find.byTooltip(tr('Choose another…')).last);
+  await settle(t, 6);
+  await a.check('Library › migrate library › choose');
+  library.currentState!.pop();
+  await settle(t);
+  library.currentState!.pop();
+  await settle(t);
+  await a.check('Library › titles to move');
+  app.endMove();
+  app.sources.remove('moved');
+  app.settings.set('versions.quality', quality);
+  for (final g in mine) {
+    app.shelf.remove(g.seriesKey);
+  }
+  expect(app.shelf.entries.keys, before.keys);
+  await settle(t);
+}
+
+/// A site with [pages].
+class Pages extends Site {
+  Pages(this.id, this.name, this.pages);
+  @override
+  final String id, name;
+  final List<Gallery> pages;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async =>
+      ResultPage([for (final g in pages) if (g.title == q.text || q.text == 'Nowhere to be found' && g.id == 'm3') g]);
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => pages.firstWhere((p) => p.id == g.id);
+}
+
+/// Best versions, Compare sources and a catalogue title, with [Site.series] on
 /// nine sources.
 Future<void> versions(Audit a) async {
   final t = a.t;
@@ -567,6 +718,9 @@ Future<void> versions(Audit a) async {
     Mirror('m5', 'Broken images', Mirror.upTo(250), 0, pages),
     Mirror('m6', 'Another reader', Mirror.upTo(120), 800, pages),
     Mirror('m7', 'Slow site', Mirror.upTo(9), 800, pages, gate: late),
+    Mirror('m8', 'Lectura', Mirror.upTo(290), 900, pages, lang: 'es'),
+    Mirror('m9', 'Manga en español', Mirror.upTo(140), 720, pages, lang: 'es'),
+    Mirror('m10', 'Scans FR', Mirror.upTo(80), 720, pages, lang: 'fr'),
   ];
   for (final m in [OtherSite(), ...mirrors]) {
     app.sources[m.id] = m;
@@ -577,7 +731,7 @@ Future<void> versions(Audit a) async {
   await a.check('All sources search');
   late.complete();
   await settle(t, 6);
-  final card = find.byType(BestCard).first;
+  final found = find.byType(FoundTitles).evaluate().isNotEmpty, card = find.byType(BestCard).first;
   Future<void> open(IconData icon, String step) async {
     final at = find.descendant(of: card, matching: find.byIcon(icon));
     await t.ensureVisible(at.last);
@@ -590,12 +744,24 @@ Future<void> versions(Audit a) async {
   }
 
   final kept = <String, Source>{};
-  await t.tap(find.descendant(of: find.byType(BestVersions), matching: find.byType(TextButton)).hitTestable().first);
-  await settle(t);
-  await a.check('All sources search › order');
-  await a.close();
-  await open(Icons.expand_more, 'All sources search › other sources');
-  await open(Icons.expand_more, 'All sources search › all sources');
+  if (found) {
+    await t.tap(find.descendant(of: find.byType(FoundTitles), matching: find.byType(GalleryCard)).first);
+    await settle(t, 6);
+    await a.check('All sources search › title picked');
+    await t.tap(find.text(tr('Use this')).hitTestable().first);
+    await settle(t, 6);
+    await a.check('All sources search › copy chosen');
+    await t.tap(find.text('${languageName('es')}  2').hitTestable());
+    await settle(t, 6);
+    await a.check('All sources search › another language');
+  } else {
+    await t.tap(find.descendant(of: find.byType(BestVersions), matching: find.byType(TextButton)).hitTestable().first);
+    await settle(t);
+    await a.check('All sources search › order');
+    await a.close();
+    await open(Icons.expand_more, 'All sources search › other sources');
+    await open(Icons.expand_more, 'All sources search › all sources');
+  }
   await t.tap(find.text(tr('Catalogue')).hitTestable().last);
   await settle(t, 6);
   await a.check('Search, catalogue');
@@ -641,16 +807,17 @@ Future<void> versions(Audit a) async {
   nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const CatalogueQueryScreen(CatalogueQuery(genres: {'action'}))));
   await settle(t, 6);
   await a.check('Catalogue by genre');
+  if (find.byType(PickedBody).hitTestable().evaluate().isNotEmpty) {
+    await t.tap(find.byType(CatalogueTile).hitTestable().first);
+    await settle(t, 6);
+    await a.check('Catalogue by genre › title picked');
+  }
   nav.keys['home']!.currentState!.pop();
   await settle(t);
   unawaited(editCatalogueTab(nav.keys['home']!.currentContext!, 0));
   await settle(t, 3);
   await a.check('Catalogue › filters');
   await a.close();
-  nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => BetterSourcesScreen([Site.series, Site.single(1)])));
-  await settle(t, 6);
-  await a.check('Better sources');
-  nav.keys['home']!.currentState!.pop();
   app.sources.removeWhere((id, _) => id == 'other' || mirrors.any((m) => m.id == id));
   await t.runAsync(() => pages.close(force: true));
   HttpOverrides.global = overrides;
@@ -665,6 +832,120 @@ Future<void> tour(Audit a) async {
     await settle(t);
     await a.check(sections[s]!.$1);
     await a.menusHere();
+    if (s == 'downloads') {
+      final chapters = Site.series.chapters, was = nav.downloadsView.value;
+      Gallery of(int n) => Site.series.chapterOf(chapters[n]);
+      app.downloads.tasks.addAll([
+        DlTask(of(0), DlStatus.running)..done = 7,
+        DlTask(of(1)),
+        DlTask(of(2), DlStatus.paused)..done = 3,
+        DlTask(of(3), DlStatus.failed)..error = tr('The site took too long to answer. Try again in a few minutes.'),
+        DlTask(of(4), DlStatus.done),
+        DlTask(Gallery(source: Site.series.source, id: 'whole', title: 'A whole series with a long name, asked for its chapters', kind: 'series'), DlStatus.running),
+      ]);
+      nav.downloadsView.value = 'queue';
+      await settle(t);
+      await a.check('Downloads › queue');
+      await a.menusHere();
+      if (!a.touch) {
+        await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await t.tap(find.byType(GalleryCard).hitTestable().at(1));
+        await t.tap(find.byType(GalleryCard).hitTestable().at(2));
+        await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await settle(t);
+        await a.check('Downloads › queue, some selected');
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+      app.downloads.tasks.clear();
+      nav.downloadsView.value = was;
+      await settle(t);
+      final saved = app.shelf.saved;
+      saved.filter['library'] = 'yes';
+      app.shelf.categoryChanged(saved);
+      await settle(t);
+      await a.check('Downloads › saved, filtered');
+      saved.filter.clear();
+      app.shelf.categoryChanged(saved);
+      await settle(t);
+    }
+    if (s == 'feeds') {
+      app.settings.tabs = [FeedTab('Newest', 'site', SearchQuery()), FeedTab('A feed with quite a long name', 'site', SearchQuery(text: 'series'))];
+      await settle(t);
+      await a.check('Feeds › with titles');
+      await a.menusHere();
+      app.settings.tabs = const [];
+      await settle(t);
+    }
+    if (s == 'extensions') {
+      final had = {...app.extensions.installed};
+      for (var i = 0; i < 12; i++) {
+        app.extensions.installed['many$i'] = Installed('many$i', '1.0.$i', '', {'name': i == 3 ? 'A site with quite a long name of its own' : 'Made-up site $i', 'site': 'https://many$i.example/', 'languages': ['en']});
+      }
+      t.element(find.byType(ExtensionsPage).hitTestable()).markNeedsBuild();
+      nav.go('library');
+      await settle(t);
+      nav.go('extensions');
+      await settle(t);
+      await a.check('Extensions › many');
+      app.extensions.installed
+        ..clear()
+        ..addAll(had);
+    }
+    if (s == 'blacklist') {
+      app.settings.rules = [
+        BlRule(pattern: 'spoilers', action: BlAction.blur),
+        BlRule(pattern: 'comedy', action: BlAction.dim, sources: {'site'}),
+        BlRule(field: BlField.title, match: BlMatch.contains, pattern: 'a rather long piece of a title that goes on'),
+        BlRule(field: BlField.pages, pattern: '<5', enabled: false),
+        BlRule(field: BlField.character, match: BlMatch.wildcard, pattern: 'some*', action: BlAction.allow, list: 'Imported'),
+        BlRule(match: BlMatch.regex, pattern: '(', list: 'Imported'),
+      ];
+      await settle(t);
+      await a.check('Filters › with rules');
+      await a.menusHere();
+      if (!a.touch && find.byType(RulePanel).evaluate().isNotEmpty) {
+        await t.tap(find.text('comedy').hitTestable());
+        await settle(t);
+        await a.check('Filters › another rule');
+        await t.tap(find.text(tr('New rule')).hitTestable().first);
+        await settle(t);
+        await a.check('Filters › new rule');
+        await t.tap(find.text(tr('Cancel')).hitTestable());
+        await settle(t);
+      }
+      app.settings.rules = const [];
+      await settle(t);
+    }
+    if (s == 'favorites') {
+      app.sources['other'] = OtherSite();
+      t.element(find.byType(FavoritesScreen)).markNeedsBuild();
+      await settle(t);
+      await a.check('Favorites › two sites');
+      app.sources.remove('other');
+      t.element(find.byType(FavoritesScreen)).markNeedsBuild();
+      await settle(t);
+    }
+    if (s == 'updates') {
+      final series = app.shelf[Site.series.seriesKey]!.gallery, chapters = await app.shelf.chaptersOf(series.seriesKey);
+      app.shelf.refresh(Gallery(source: series.source, id: series.id, title: series.title, kind: 'series', chapters: [
+        ...chapters,
+        for (var n = 901; n <= 903; n++) Chapter(id: 'new$n', title: 'The one with a long name of its own', number: n.toDouble(), pages: 12),
+      ]));
+      app.history.markRead([series.chapterOf(Chapter(id: 'new902', title: '', number: 902, pages: 12))]);
+      await settle(t);
+      await a.check('Updates, with new chapters');
+      await a.menusHere();
+    }
+    if (s == 'search' && !a.touch) {
+      final filters = find.byTooltip(tr('Filters')).hitTestable();
+      if (filters.evaluate().isNotEmpty) {
+        await t.tap(filters.first);
+        await settle(t);
+        await a.check('Search › filters');
+        app.settings.set('search.panel', false);
+        await a.close();
+      }
+    }
     // Bars change as a page scrolls (compact buttons, folded titles).
     final lists = find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).hitTestable();
     if (lists.evaluate().isNotEmpty) {
@@ -676,11 +957,24 @@ Future<void> tour(Audit a) async {
     }
   }
   nav.go('settings');
+  await t.runAsync(() async {
+    await app.earlierSettings.import(app.settings.snapshot());
+    await app.shelf.import(await app.shelf.exportJson());
+  });
   for (final cat in settingsPages.where((p) => p.ui != (a.touch ? 'desktop' : 'touch')).map((p) => p.name)) {
     nav.settingsCategory.value = cat;
     await settle(t);
     await a.check('Settings › $cat');
     await a.menusHere();
+    final more = find.text(tr('More options'));
+    if (more.evaluate().isNotEmpty) {
+      await t.ensureVisible(more);
+      await settle(t);
+      await t.tap(more);
+      await settle(t);
+      await a.check('Settings › $cat › More options', targets: false);
+      await a.menusHere();
+    }
   }
   nav.settingsCategory.value = null;
   nav.go('library');
@@ -691,6 +985,14 @@ Future<void> tour(Audit a) async {
   await a.check('First start › language');
   await t.tap(find.byType(FilledButton).last);
   await settle(t);
+  unawaited(askAdult(nav.keys['library']!.currentContext!));
+  await settle(t);
+  await t.tap(find.text(tr('Hide')).last);
+  await settle(t);
+  await a.check('First start › adult content');
+  await t.tap(find.byType(FilledButton).last);
+  await settle(t);
+  app.settings.set('bl.adult', null);
   if (app.folder.storage != null) {
     final at = nav.keys['library']!.currentContext!;
     unawaited(askLibraryFolder(at, first: true));
@@ -708,22 +1010,76 @@ Future<void> tour(Audit a) async {
   }
   app.settings.set('ui.language', before);
   await settle(t);
+  // Read, started and unread chapters.
+  app.history
+    ..markRead([for (final c in Site.series.chapters.take(9)) Site.series.chapterOf(c)])
+    ..record(Site.series.chapterOf(Site.series.chapters[9]), 4);
+  nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.bare)));
+  await settle(t, 6);
+  expect(find.text(tr('No chapters yet'), skipOffstage: false), findsOneWidget);
+  await a.check('Series page › no chapters');
+  nav.keys['library']!.currentState!.pop();
+  await settle(t);
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
   await settle(t, 6);
   await a.check('Series page');
-  await a.menusHere();
-  await t.ensureVisible(find.text(tr('About')).first);
-  await settle(t);
-  await t.tap(find.text(tr('About')).hitTestable().first);
+  if (!a.touch) {
+    await t.tap(find.text(tr('Select all')).hitTestable().first);
+    await settle(t, 2);
+    await a.check('Series page › every chapter selected');
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(t, 2);
+  }
+  app.settings.setChapterFilter(Site.series.key, app.settings.chapterFilterFor(Site.series.key).copyWith(saved: 'saved'));
   await settle(t, 2);
-  await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
-  await settle(t);
-  await a.check('Series page › About');
+  expect(find.text(tr('No chapters match the filter'), skipOffstage: false), findsWidgets);
+  await a.check('Series page › no chapter matches the filter');
+  app.settings.setChapterFilter(Site.series.key, app.settings.chapterFilterFor(Site.series.key).copyWith(saved: 'all'));
+  await settle(t, 2);
+  app.downloads.file!.show(error: tr('the disk is full'));
+  await settle(t, 2);
+  expect(find.textContaining(tr('the disk is full')), findsOneWidget);
+  await a.check('Series page › a notice over it');
+  app.downloads.file!.show();
+  await settle(t, 2);
+  await a.menusHere();
+  // A wide window has it under the title, with no tab.
+  if (find.text(tr('About')).evaluate().isNotEmpty) {
+    await t.ensureVisible(find.text(tr('About')).first);
+    await settle(t);
+    await t.tap(find.text(tr('About')).hitTestable().first);
+    await settle(t, 2);
+    await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, 2000));
+    await settle(t);
+    await a.check('Series page › About');
+  }
   await t.drag(find.byType(CustomScrollView).hitTestable().first, const Offset(0, -600));
   await settle(t);
   await a.check('Series page, scrolled', targets: false);
   nav.keys['library']!.currentState!.pop();
   await settle(t);
+
+  await t.drag(find.byType(GalleryGrid).hitTestable().first, const Offset(0, -500));
+  await settle(t);
+  await a.check('Library, scrolled', targets: false);
+  app.downloads.file!.show(error: tr('the disk is full'));
+  await settle(t, 2);
+  expect(find.textContaining(tr('the disk is full')), findsOneWidget);
+  await a.check('Library › a notice over it', targets: false);
+  app.downloads.file!.show();
+  await settle(t, 2);
+  await t.drag(find.byType(GalleryGrid).hitTestable().first, const Offset(0, 2000));
+  await settle(t);
+  app.settings.set('lib.reading', 'line');
+  await settle(t);
+  await a.check('Library, one line');
+  if (find.byTooltip(tr('Show as a list')).evaluate().isNotEmpty) {
+    await t.tap(find.byTooltip(tr('Show as a list')));
+    await settle(t);
+    await a.check('Library as a list');
+    await t.tap(find.byTooltip(tr('Show as covers')));
+    await settle(t);
+  }
 
   // A card's own menu: long press on touch, right click on desktop.
   final card = find.byType(GalleryCard).hitTestable().first;
@@ -746,10 +1102,15 @@ Future<void> tour(Audit a) async {
     a._texts();
   }
   await a.close();
+  app.settings.set('lib.reading', null);
+  await settle(t);
 
   await t.tap(find.byTooltip(tr('Filter, sort and display')).hitTestable().first);
   await settle(t, 3);
   await a.check('Library › filter, sort and display');
+  await t.tap(find.text(tr('Display')).hitTestable().first);
+  await settle(t, 2);
+  await a.check('Library › filter, sort and display › Display');
   await a.close();
 
   // The user's own files, found but not imported yet: a series, titles and what can't be read.
@@ -774,6 +1135,10 @@ Future<void> tour(Audit a) async {
   nav.keys['library']!.currentState!.pop();
   await settle(t);
   own.deleteSync(recursive: true);
+
+  await importMihon(a);
+
+  await moveLibrary(a);
 
   nav.go('home');
   await settle(t);
@@ -858,6 +1223,18 @@ Future<void> tour(Audit a) async {
   root.pop();
   await settle(t);
 
+  if (isDesktop(t.element(find.byType(Navigator).first)) && t.view.physicalSize.width / t.view.devicePixelRatio >= 800) {
+    app.settings.set('reader.chapters', true);
+    root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.series.chapterOf(Site.series.chapters[4]), pages: pages, chapters: (_, _) async => null)));
+    await settle(t, 6);
+    await t.tapAt(t.getCenter(find.byType(PageView)));
+    await settle(t, 4);
+    await a.check('Reader › chapters beside the page');
+    root.pop();
+    await settle(t);
+    app.settings.set('reader.chapters', false);
+  }
+
   // Past a chapter's last page, where reading waits at the gap: what ended and what comes next.
   app.settings.set('reader.runOn', false);
   final chapter = Site.series.chapterOf(Site.series.chapters[1]);
@@ -874,6 +1251,32 @@ Future<void> tour(Audit a) async {
   root.pop();
   await settle(t);
   app.settings.set('reader.runOn', true);
+
+  // From a chapter's last page into the next one, turning pages and scrolling.
+  for (final mode in ['ltr', 'webtoon']) {
+    app.settings.pickMode(chapter, mode, tall: false);
+    root.push(MaterialPageRoute<void>(
+        builder: (_) => ReaderScreen(chapter, pages: pages, start: pages.length - 1, chapters: (g, d) async {
+              if (d < 0 || g.key != chapter.key) return null;
+              final c = Site.series.chapters[2];
+              return (label: c.label, load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
+            })));
+    await settle(t, 6);
+    if (mode == 'ltr') {
+      await t.drag(find.byType(PageView), Offset(-t.view.physicalSize.width / t.view.devicePixelRatio * .8, 0));
+    } else {
+      final strip = t.widget<ListView>(find.descendant(of: find.byType(ReaderScreen), matching: find.byType(ListView))).controller!;
+      for (var i = 0; i < 20 && find.text(tr('Finished: {chapter}', {'chapter': chapter.chapterTitle})).hitTestable().evaluate().isEmpty; i++) {
+        strip.jumpTo(strip.offset + 200);
+        await t.pump();
+      }
+    }
+    await settle(t, 6);
+    expect(find.text(Site.series.chapters[2].label), findsWidgets, reason: mode);
+    await a.check('Reader › into the next chapter ($mode)');
+    root.pop();
+    await settle(t);
+  }
 
   // Opened before its chapter came: a spinner, or what went wrong.
   unawaited(root.push(MaterialPageRoute<void>(builder: (_) => ReaderLoading(title: Site.series.title, load: () => Completer<Widget>().future))));

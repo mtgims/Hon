@@ -37,7 +37,18 @@ class TransportResponse {
     }
   }
 
-  Future<void> drain() => body.drain<void>().catchError((_) {});
+  /// Reads a body nobody wants to its end, so its connection can serve the next request. One that
+  /// is long, or still arriving after [within], is let go of instead.
+  Future<void> drain({Duration within = const Duration(seconds: 5)}) async {
+    var left = 64 << 10;
+    try {
+      await for (final chunk in arriving(stall: within, within: within)) {
+        if ((left -= chunk.length) < 0) break;
+      }
+    } catch (_) {
+      // Unwanted, so how it ends doesn't matter.
+    }
+  }
 
   /// Lets go of the body unread: the transport stops downloading it.
   Future<void> cancel() => body.listen(null, onError: (_) {}).cancel();

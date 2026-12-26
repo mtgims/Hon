@@ -263,6 +263,18 @@ Widget rowSeparator(BuildContext context, Widget row) {
   return Divider(height: 1, thickness: .5, indent: start, color: p.border);
 }
 
+/// Rows under it are drawn on the page itself, not on a card.
+class PlainRows extends InheritedWidget {
+  const PlainRows({super.key, this.short = false, required super.child});
+
+  /// In a narrow column: only what matters most beside each row's name.
+  final bool short;
+  static bool of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<PlainRows>() != null;
+  static bool shortOf(BuildContext c) => c.dependOnInheritedWidgetOfExactType<PlainRows>()?.short ?? false;
+  @override
+  bool updateShouldNotify(PlainRows old) => old.short != short;
+}
+
 /// One row of a [Section] card, for sections built row by row in a sliver list.
 class SectionRow extends StatelessWidget {
   final bool first, last;
@@ -271,6 +283,7 @@ class SectionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (PlainRows.of(context)) return Material(type: MaterialType.transparency, child: child);
     if (settingsLook(context)) return SettingsTile(first: first, last: last, child: child);
     final p = Palette(context), round = sectionRadius(context);
     final r = Radius.circular(round);

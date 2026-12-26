@@ -136,7 +136,10 @@ void main() {
       await t.pump(const Duration(milliseconds: 8));
     }
     await g.up();
-    await t.pumpAndSettle();
+    for (var i = 0; i < 40 && app.settings.libraryTab != fmc.id; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await t.pump(const Duration(milliseconds: 16));
     expect(app.settings.libraryTab, fmc.id);
     expect(app.libraryRows.rowsWorkedOut, rows, reason: 'a category was worked out during the swipe');
     expect(app.libraryRows.unreadCounted, unread);

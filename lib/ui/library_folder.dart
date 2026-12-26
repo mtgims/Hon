@@ -203,7 +203,7 @@ class _MoveDialog extends StatefulWidget {
 
 class _MoveDialogState extends State<_MoveDialog> {
   final _stop = Stop();
-  double? _done;
+  MoveProgress? _at;
 
   @override
   void initState() {
@@ -216,7 +216,7 @@ class _MoveDialogState extends State<_MoveDialog> {
     Object? done;
     try {
       done = await app.folder.bringRest(_stop, progress: (d) {
-        if (mounted) setState(() => _done = d);
+        if (mounted) setState(() => _at = d);
       });
     } on Stopped {
       // What's left can be moved later.
@@ -235,20 +235,25 @@ class _MoveDialogState extends State<_MoveDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
+  Widget build(BuildContext context) {
+    final at = _at, left = at?.left;
+    return PopScope(
         canPop: false,
         child: AlertDialog(
           title: Text(tr('Moving your library')),
           content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            ProgressBar(value: _done),
+            ProgressBar(value: at?.done),
             const SizedBox(height: Gaps.min),
-            Text('${((_done ?? 0) * 100).floor()}%'),
+            Text(at == null || at.total == 0 ? '${((at?.done ?? 0) * 100).floor()}%' : plural(at.total, '{done} of 1 title', '{done} of {n} titles', {'done': at.titles})),
+            // Its line is there from the start, so the window keeps its size.
+            Text(left == null ? '' : timeLeft(left), style: RowText.help(context)),
           ]),
           actions: [
             TextButton(onPressed: _stop.stopped ? null : () => setState(_stop.stop), child: Text(tr('Stop'))),
           ],
         ),
       );
+  }
 }
 
 /// Settings › Downloads › Library folder, where Hon asks for it.

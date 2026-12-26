@@ -19,10 +19,13 @@ import 'models.dart';
 ///
 /// `summary` is what the library shows of each title's chapters, worked out from the others:
 /// `stale` is set by every write to that series' history or chapters, `inputs` names what it was
-/// worked out with that isn't in this file (the chapter filter, chapters saved on disk).
+/// worked out with that isn't in this file (the chapter filter, chapters saved on disk). `done` of
+/// `total` is how far the title is read.
 ///
-/// `meta` also notes the history.json and library.json last brought in.
-const honSchema = Schema(3, [
+/// `meta` also notes the history.json and library.json last brought in, what each import from
+/// another app did ([importRecord]), what undoing one took out ([undoneRecord]) and libraries an
+/// import replaced (both gzipped).
+const honSchema = Schema(4, [
   'CREATE TABLE series (key TEXT PRIMARY KEY, details TEXT NOT NULL) WITHOUT ROWID',
   '''CREATE TABLE history (
     series TEXT NOT NULL, chapter TEXT NOT NULL, page INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -31,10 +34,17 @@ const honSchema = Schema(3, [
     spot REAL, PRIMARY KEY (series, chapter)) WITHOUT ROWID''',
   'CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID',
   ..._library,
+  ..._howFar,
 ], upgrade: {
   1: _library,
   2: ['ALTER TABLE history ADD COLUMN spot REAL'],
+  3: _howFar,
 });
+
+const _howFar = [
+  'ALTER TABLE summary ADD COLUMN done INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE summary ADD COLUMN total INTEGER NOT NULL DEFAULT 0',
+];
 
 const _library = [
   '''CREATE TABLE titles (key TEXT NOT NULL UNIQUE, added INTEGER NOT NULL, categories TEXT NOT NULL DEFAULT '',
@@ -51,6 +61,21 @@ const _library = [
 /// For writes that change what a series' summary is worked out from.
 const staleSeries = 'UPDATE summary SET stale = 1 WHERE series = ?';
 const staleAll = 'UPDATE summary SET stale = 1';
+
+/// Where `meta` keeps what an import did, for its undo.
+const importRecord = 'mihon.import/';
+
+/// And where the titles it brought in went since, for the same undo.
+const movedRecord = 'mihon.moved/';
+
+/// What undoing an import took out, to bring it back: `<time>/<titles>/titles` and `…/read`.
+const undoneRecord = 'mihon.undone/';
+
+/// Clearing the history clears what was read in those too.
+const forgetUndone = "DELETE FROM meta WHERE key LIKE '$undoneRecord%/read' OR key LIKE '$undoneRecord%/0/titles'";
+
+/// Clearing the history clears what imports note of it too.
+const forgetImported = "UPDATE meta SET value = json_set(value, '\$.readings', json('{}'), '\$.hid', json('{}')) WHERE key LIKE '$importRecord%' OR key LIKE '$movedRecord%'";
 
 String? readMeta(Database db, String key) {
   final r = db.select('SELECT value FROM meta WHERE key = ?', [key]);

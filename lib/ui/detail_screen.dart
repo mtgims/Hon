@@ -10,13 +10,16 @@ import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/models.dart';
+import '../core/net.dart' show NetworkRefused;
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
+import 'move_screen.dart' show openLibraryMove;
 import 'gallery_card.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
@@ -50,6 +53,9 @@ class _DetailScreenState extends State<DetailScreen> {
 
   /// The series page asked of the site, given up when this page closes (unless Read still wants it).
   final _stop = Stop();
+
+  /// The site turned the cover away; [_coverTry] counts the times it was asked for again.
+  var _refused = false, _coverTry = 0;
 
   Source? get src => app.sources[g.source];
   LibraryItem? get item => app.library.byKey[g.key] ?? _given;
@@ -96,7 +102,7 @@ class _DetailScreenState extends State<DetailScreen> {
     try {
       final bytes = await app.images.get(d.thumb, (_) async => Uri.parse(d.thumb), source: d.source);
       if (!app.library.items.contains(it)) return; // deleted meanwhile
-      if (await app.library.saveArt(it.path, bytes, d.thumb)) await app.library.scan();
+      if (await app.library.saveArt(it.path, bytes, d.thumb)) await app.library.scan(only: [it.path]);
     } on Exception {
       // Page 1 stays the cover.
     }
@@ -107,6 +113,8 @@ class _DetailScreenState extends State<DetailScreen> {
     setState(() {
       loading = true;
       error = errorCode = null;
+      if (_refused) _coverTry++;
+      _refused = false;
     });
     try {
       // Shared with Read pressed meanwhile: the site is asked once.
@@ -136,13 +144,25 @@ class _DetailScreenState extends State<DetailScreen> {
     if (mounted) setState(() {});
   }
 
+  /// Where an imported title went while its page was open.
+  Gallery? get _movedOn => switch (app.shelf.whereNow(g.seriesKey)) { final k when k != g.seriesKey => app.shelf[k]?.gallery, _ => null };
+
+  /// For a title of the library whose source isn't installed.
+  Future<void> _findSource() async {
+    if (_movedOn case final to?) {
+      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => DetailScreen(to)));
+      return;
+    }
+    if (app.imported.any((x) => x.seriesKey == g.seriesKey)) {
+      app.findImported([app.shelf[g.seriesKey]!.gallery]);
+      return openLibraryMove(context);
+    }
+    return openLibraryMove(context, titles: [app.shelf[g.seriesKey]!.gallery], leave: true);
+  }
+
   /// "Continue: Chapter 4" for a series, the page number otherwise.
   String _readLabel(int progress, {bool short = false}) {
-    if (g.isSeries) {
-      final (:at, :started) = app.chapters.progress(g);
-      if (at == null) return tr('Read');
-      return '${started ? tr('Continue') : tr('Read')}: ${at.entry.chapter.label}';
-    }
+    if (g.isSeries) return readLabel(g);
     if (progress == 0) return tr('Read');
     return short ? tr('Continue, page {page}', {'page': progress + 1}) : tr('Continue from page {page}', {'page': progress + 1});
   }
@@ -184,7 +204,11 @@ class _DetailScreenState extends State<DetailScreen> {
 
   /// A saved gallery's cover, from its own files.
   Future<LocalPage?>? _localCover;
-  LocalPage? _local;
+  late LocalPage? _local = item == null ? null : app.library.lastCover(item!);
+
+  /// The cover its colours come from: the one it was opened with, so they don't change when the
+  /// site's page brings another address for it.
+  String _colorKey = '';
 
   void _findLocalCover(LibraryItem it) {
     _localCover = app.library.cover(it)
@@ -205,6 +229,10 @@ class _DetailScreenState extends State<DetailScreen> {
     if (it != null && _localCover == null) _findLocalCover(it);
     final local = it == null ? null : _local;
     final ImageProvider? art = local != null ? pageImage(local) : it == null && g.thumb.isNotEmpty ? AppImage.url(g.thumb, source: g.source) : null;
+    if (_colorKey.isEmpty) {
+      final keys = [coverKey(g, it), g.thumb];
+      _colorKey = keys.firstWhere((k) => k.isNotEmpty && app.coverColors.known(k).$1, orElse: () => keys.first);
+    }
     // The card's smaller cover, already loaded, shows until the full one arrives.
     final small = widget.gallery.thumb;
     Widget cover(BuildContext context, Size box, BoxFit fit) {
@@ -215,10 +243,18 @@ class _DetailScreenState extends State<DetailScreen> {
               : const SizedBox.expand());
       if (art == null) return blank;
       return CoverImage(BoxImage.of(context, art, box, fit),
+          key: ValueKey(_coverTry),
           fit: fit,
           gaplessPlayback: true,
           frameBuilder: (_, child, frame, sync) => frame != null || sync ? child : blank,
-          errorBuilder: (_, _, _) => blank);
+          errorBuilder: (_, e, _) {
+            if (e is NetworkRefused && !_refused) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) setState(() => _refused = true);
+              });
+            }
+            return blank;
+          });
     }
 
     final look = switch (s.s('detail.cover')) { 'side' => CoverLook.side, 'none' => CoverLook.none, _ => CoverLook.poster };
@@ -266,7 +302,7 @@ class _DetailScreenState extends State<DetailScreen> {
     ];
     final notice = loading
         ? const Padding(padding: EdgeInsets.only(bottom: 8), child: ProgressBar())
-        : error == null
+        : error == null && !_refused
             ? null
             : Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -274,7 +310,7 @@ class _DetailScreenState extends State<DetailScreen> {
                   Row(children: [
                     Icon(Icons.error_outline, color: p.s.error, size: 20),
                     const SizedBox(width: 10),
-                    Expanded(child: SelectableText(error!, style: TextStyle(color: p.s.error))),
+                    Expanded(child: SelectableText(error ?? '${NetworkRefused()}', style: TextStyle(color: p.s.error))),
                   ]),
                   if (errorCode == 'notFound')
                     for (final o in elsewhere(g, app.sources))
@@ -302,13 +338,12 @@ class _DetailScreenState extends State<DetailScreen> {
             ]),
           )
         : null;
-    final about = TitleTab(tr('About'), (context) => [SliverToBoxAdapter(child: _about(context, resume))]);
+    final about = TitleTab(tr('About'), aside: true, (context) => [SliverToBoxAdapter(child: _about(context, resume))]);
     final room = max(BarRoom.of(context), MediaQueryData.fromView(View.of(context)).viewPadding.bottom / uiScale);
     final page = TitlePage(
       title: displayTitle(g),
       altTitle: g.titleAlt,
       cover: it == null && g.thumb.isEmpty ? null : cover,
-      colors: art == null ? null : (it != null ? 'local:${it.path}' : g.thumb, art),
       look: look,
       pills: pills,
       people: people.isEmpty ? null : _People(people, g.source),
@@ -329,7 +364,7 @@ class _DetailScreenState extends State<DetailScreen> {
       // every frame.
       bottomRoom: below ? _barHeight + room - BarRoom.of(context) : 0,
     );
-    return Scaffold(
+    return CoverTheme(colors: _colorKey.isEmpty ? null : (_colorKey, art), child: Scaffold(
       body: page,
       // The buttons float over the page; a strip behind them cut the chapter list off.
       extendBody: below,
@@ -353,7 +388,7 @@ class _DetailScreenState extends State<DetailScreen> {
                 ),
               ),
             ),
-    );
+    ));
   }
 
   Widget _buttons(int progress, bool readable, {required bool floating}) => ListenableBuilder(
@@ -365,11 +400,13 @@ class _DetailScreenState extends State<DetailScreen> {
           final kept = app.shelf.contains(g);
           return TitleButtons(
             blur: floating,
-            main: FilledButton.icon(
-              icon: const Icon(Icons.menu_book, size: 20),
-              label: ReadLabel(_readLabel(progress, short: true)),
-              onPressed: readable ? _read : null,
-            ),
+            main: !readable && app.sources.isNotEmpty && (kept || _movedOn != null)
+                ? FilledButton.icon(icon: const Icon(Icons.travel_explore, size: 20), label: ReadLabel(tr('Find a source')), onPressed: _findSource)
+                : FilledButton.icon(
+                    icon: const Icon(Icons.menu_book, size: 20),
+                    label: ReadLabel(_readLabel(progress, short: true)),
+                    onPressed: readable ? _read : null,
+                  ),
             side: [
               if (it != null && g.isSeries && src != null && !busy && !_allThere)
                 TitleButton(const Icon(Icons.download), _downloadLabel, (_) => queueDownloads(context, [g])),
@@ -416,9 +453,9 @@ class _DetailScreenState extends State<DetailScreen> {
     final labels = {'artist': tr('Artist'), 'group': tr('Circle'), 'parody': tr('Parody'), 'character': tr('Characters'), 'language': tr('Language'), 'category': tr('Category'), 'female': tr('Female'), 'male': tr('Male'), 'mixed': tr('Mixed'), 'other': tr('Other'), 'tag': tr('Tags')};
     final above = !desk && app.settings.s('detail.tagLabels') == 'above';
     if (groups.isEmpty) return null;
-    return FoldChips(
+    return LayoutBuilder(builder: (context, box) => FoldChips(
       rows: app.settings.d('detail.tagRows').round(),
-      labelWidth: above ? null : (desk ? 110 : 84),
+      labelWidth: above || desk && box.maxWidth < 480 ? null : (desk ? 110 : 84),
       groups: [
         for (final e in groups.entries)
           ChipGroup(
@@ -428,7 +465,7 @@ class _DetailScreenState extends State<DetailScreen> {
             chip: (i) => TagChip(e.value[i], g.source),
           ),
       ],
-    );
+    ));
   }
 
   Widget _about(BuildContext context, Widget? resume) {

@@ -30,14 +30,20 @@ class TitleFigure {
 /// A tab under the title, its content as slivers, and a count beside its name that follows
 /// [TitlePage.counts].
 class TitleTab {
-  const TitleTab(this.label, this.slivers, {this.badge});
+  const TitleTab(this.label, this.slivers, {this.badge, this.aside = false});
   final String label;
+
+  /// In a wide desktop window it goes under the title, instead of being a tab beside it.
+  final bool aside;
   final String Function()? badge;
   final List<Widget> Function(BuildContext context) slivers;
 }
 
 /// Whether a title's page [width] wide lays the cover beside the title, rather than across the top.
 bool titleWide(BuildContext c, double width) => isDesktop(c) ? width >= 600 : touchColumns(c, width, min: 600);
+
+/// Whether a title's page [width] wide keeps the title at the left while its tabs fill the right.
+bool titleSplit(BuildContext c, double width) => isDesktop(c) && width >= 960;
 
 /// Whether a tab's content [width] wide goes in two columns.
 bool aboutColumns(BuildContext c, double width) => isDesktop(c) ? width >= 860 : touchColumns(c, width, min: 860);
@@ -56,7 +62,6 @@ class TitlePage extends StatefulWidget {
     this.altTitle = '',
     this.cover,
     this.coverAspect = .7,
-    this.colors,
     this.look = CoverLook.poster,
     this.pills = const [],
     this.people,
@@ -83,8 +88,6 @@ class TitlePage extends StatefulWidget {
   /// The cover's width to height, for the box it's drawn beside the title in.
   final double coverAspect;
 
-  /// The cover and the key its colour is kept under, to take the page's accent from.
-  final (String, ImageProvider)? colors;
   final CoverLook look;
   final List<String> pills;
   final Widget? people;
@@ -117,15 +120,13 @@ class TitlePage extends StatefulWidget {
 }
 
 class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixin {
-  late final ScrollController _own = ScrollController();
+  late final ScrollController _own = ScrollController(), _side = ScrollController();
   ScrollController get scroll => widget.controller ?? _own;
   late int tab = widget.tab.clamp(0, math.max(0, widget.tabs.length - 1));
   late final _fade = AnimationController(vsync: this, value: 1, duration: Motion.of(Motion.fast));
 
   /// The scroll offset at which the tabs' content starts under the bar.
   double _tabsPin = double.infinity;
-
-  static const _tabsHeight = 70.0;
 
   @override
   void didUpdateWidget(TitlePage oldWidget) {
@@ -136,6 +137,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
   @override
   void dispose() {
     _own.dispose();
+    _side.dispose();
     _fade.dispose();
     super.dispose();
   }
@@ -155,9 +157,8 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
       ];
 
   @override
-  Widget build(BuildContext context) => _CoverTheme(colors: widget.colors, child: Builder(builder: _build));
-
-  Widget _build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        if (titleSplit(context, box.maxWidth)) return _split(context, box.biggest);
         final wide = titleWide(context, box.maxWidth);
         final look = widget.cover == null
             ? CoverLook.none
@@ -166,7 +167,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                 : widget.look;
         final top = MediaQuery.paddingOf(context).top;
         final ios = iosStyle(context);
-        final barH = top + (ios ? Glass.bar + 4 : kToolbarHeight);
+        final barH = top + (ios ? Glass.bar + 4 : kToolbarHeight), tabsH = _Segments.heightOf(context) + 16;
         final pad = wide ? 32.0 : 20.0;
         final room = math.max(pad, (box.maxWidth - 1180) / 2);
         final heroH = look == CoverLook.poster ? math.min(box.maxWidth * 1.15, math.max(380.0, box.maxHeight * .64)).clamp(340.0, 560.0) : 0.0;
@@ -199,24 +200,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
             ),
           );
         } else {
-          final cover = look == CoverLook.none
-              ? null
-              : Semantics(
-                  button: widget.onCoverTap != null,
-                  label: widget.onCoverTap == null ? null : tr('Read'),
-                  child: GestureDetector(
-                    onTap: widget.onCoverTap,
-                    child: Container(
-                      width: coverW,
-                      height: coverH,
-                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(Radii.md), boxShadow: const [
-                        BoxShadow(color: Color.fromARGB(110, 0, 0, 0), blurRadius: 36, offset: Offset(0, 14)),
-                      ]),
-                      child: ClipRRect(
-                          borderRadius: BorderRadius.circular(Radii.md), child: widget.cover!(context, Size(coverW, coverH), BoxFit.cover)),
-                    ),
-                  ),
-                );
+          final cover = look == CoverLook.none ? null : _coverBox(context, Size(coverW, coverH));
           final info = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
             _titleBlock(context, onImage: false),
             if (wide) ..._afterTitle(context, wide: true),
@@ -264,8 +248,8 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
             ),
           if (multi)
             SliverLayoutBuilder(builder: (context, c) {
-              _tabsPin = math.max(0, c.precedingScrollExtent - barH + (inBar ? _tabsHeight : 0));
-              return SliverPersistentHeader(pinned: !inBar, delegate: _TabsDelegate(this, room: room, height: _tabsHeight));
+              _tabsPin = math.max(0, c.precedingScrollExtent - barH + (inBar ? tabsH : 0));
+              return SliverPersistentHeader(pinned: !inBar, delegate: _TabsDelegate(this, room: room, height: tabsH));
             })
           else
             const SliverToBoxAdapter(child: SizedBox(height: 12)),
@@ -283,7 +267,8 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
               final need = _tabsPin + c.viewportMainAxisExtent - c.precedingScrollExtent - end;
               return SliverToBoxAdapter(child: SizedBox(height: math.max(0, need)));
             }),
-          SliverToBoxAdapter(child: SizedBox(height: end)),
+          // The list can have more room under it than the page: a selection's bar.
+          SliverToBoxAdapter(child: Builder(builder: (context) => SizedBox(height: 24 + widget.bottomRoom + BarRoom.of(context)))),
         ];
         Widget view = CustomScrollView(controller: scroll, physics: const AlwaysScrollableScrollPhysics(), slivers: slivers);
         if (widget.onRefresh != null) view = RefreshIndicator(onRefresh: widget.onRefresh!, edgeOffset: barH, child: view);
@@ -305,6 +290,109 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
         );
       });
 
+  Widget _coverBox(BuildContext context, Size size) => Semantics(
+        button: widget.onCoverTap != null,
+        label: widget.onCoverTap == null ? null : tr('Read'),
+        child: GestureDetector(
+          onTap: widget.onCoverTap,
+          child: Container(
+            width: size.width,
+            height: size.height,
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(Radii.md), boxShadow: const [
+              BoxShadow(color: Color.fromARGB(110, 0, 0, 0), blurRadius: 36, offset: Offset(0, 14)),
+            ]),
+            child: ClipRRect(borderRadius: BorderRadius.circular(Radii.md), child: widget.cover!(context, size, BoxFit.cover)),
+          ),
+        ),
+      );
+
+  /// A wide desktop window: the title stays at the left, its tabs' content scrolls beside it.
+  Widget _split(BuildContext context, Size box) {
+    _tabsPin = 0;
+    final p = Palette(context);
+    final look = widget.cover == null ? CoverLook.none : CoverLook.side;
+    final edge = math.max(24.0, (box.width - 1480) / 2);
+    final leftW = (box.width * .3).clamp(320.0, 400.0);
+    // Short enough to leave the buttons in sight.
+    final coverH = math.min(230 / widget.coverAspect, box.height * .4), coverW = math.min(leftW, coverH * widget.coverAspect);
+    final backH = math.min(box.height, 680.0);
+    final beside = [for (final (i, t) in widget.tabs.indexed) if (!t.aside) i];
+    // With nothing to go beside the title, what would go under it does.
+    final shown = beside.isEmpty ? [for (final (i, _) in widget.tabs.indexed) i] : beside;
+    final now = shown.contains(tab) ? tab : shown.firstOrNull;
+    Widget list = CustomScrollView(controller: scroll, physics: const AlwaysScrollableScrollPhysics(), slivers: [
+      if (widget.notice != null) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(top: 8), child: widget.notice)),
+      SliverPadding(
+        padding: const EdgeInsets.only(top: 14),
+        sliver: SliverFadeTransition(
+          opacity: _fade,
+          sliver: SliverMainAxisGroup(slivers: now == null ? const [SliverToBoxAdapter()] : widget.tabs[now].slivers(context)),
+        ),
+      ),
+      SliverToBoxAdapter(child: Builder(builder: (context) => SizedBox(height: 24 + widget.bottomRoom + BarRoom.of(context)))),
+    ]);
+    if (widget.onRefresh != null) list = RefreshIndicator(onRefresh: widget.onRefresh!, child: list);
+    list = PlainRows(child: TopFade(child: list));
+    if (widget.wrapScroll != null) list = widget.wrapScroll!(list);
+    return ColoredBox(
+      color: p.page,
+      child: Stack(children: [
+        if (look != CoverLook.none)
+          Positioned(left: 0, right: 0, top: 0, height: backH, child: _Backdrop(scroll: null, look: look, height: backH, cover: widget.cover!)),
+        Positioned.fill(
+          top: MediaQuery.paddingOf(context).top,
+          child: Column(children: [
+            SizedBox(
+              height: kToolbarHeight,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Row(children: [if (hasPageBelow(context)) const BackButton(), const Spacer(), if (widget.actions.isNotEmpty) barActions(context, widget.actions)]),
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: edge),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  SizedBox(
+                    width: leftW,
+                    child: CustomScrollView(
+                      controller: _side,
+                      // The cover's shadow goes past the column.
+                      clipBehavior: Clip.none,
+                      slivers: [
+                        SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(top: 4), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        if (look != CoverLook.none) ...[_coverBox(context, Size(coverW, coverW / widget.coverAspect)), const SizedBox(height: 20)],
+                        _titleBlock(context, onImage: false),
+                        ..._afterTitle(context, wide: false),
+                        ]))),
+                        const SliverToBoxAdapter(child: SizedBox(height: 20)),
+                        if (beside.isNotEmpty)
+                          for (final t in widget.tabs)
+                            if (t.aside) ...t.slivers(context),
+                        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 40),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      if (shown.length > 1)
+                        ListenableBuilder(
+                          listenable: widget.counts ?? const _Never(),
+                          builder: (_, _) => _PlainTabs(labels: [for (final i in shown) _labels[i]], current: shown.indexOf(now!), onTap: (i) => show(shown[i])),
+                        ),
+                      Expanded(child: list),
+                    ]),
+                  ),
+                ]),
+              ),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+
   Widget _titleBlock(BuildContext context, {required bool onImage}) {
     final text = Theme.of(context).textTheme, p = Palette(context);
     final shadow = onImage ? [Shadow(color: p.page.withValues(alpha: .7), blurRadius: 18)] : null;
@@ -325,7 +413,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
       if (widget.altTitle.isNotEmpty && widget.altTitle != widget.title)
         Padding(
           padding: const EdgeInsets.only(top: 4),
-          child: Text(widget.altTitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted, shadows: shadow)),
+          child: TitleText(widget.altTitle, maxLines: 2, style: text.bodyMedium?.copyWith(color: p.muted, shadows: shadow)),
         ),
       if (widget.people != null) Padding(padding: const EdgeInsets.only(top: 6), child: widget.people!),
     ]);
@@ -350,7 +438,9 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
 /// than the page), blurred behind the title on wider screens.
 class _Backdrop extends StatelessWidget {
   const _Backdrop({required this.scroll, required this.look, required this.height, required this.cover});
-  final ScrollController scroll;
+
+  /// The page it scrolls away with; null to stay.
+  final ScrollController? scroll;
   final CoverLook look;
   final double height;
   final Widget Function(BuildContext, Size, BoxFit) cover;
@@ -365,7 +455,7 @@ class _Backdrop extends StatelessWidget {
       image = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: 36, sigmaY: 36, tileMode: TileMode.decal), child: image);
     }
     final layers = Stack(fit: StackFit.expand, children: [
-      if (poster) image else Transform.scale(scale: 1.25, child: image),
+      UnderFade(child: poster ? image : Transform.scale(scale: 1.25, child: image)),
       if (poster)
         const DecoratedBox(
             decoration: BoxDecoration(
@@ -375,7 +465,8 @@ class _Backdrop extends StatelessWidget {
                     stops: [0, .1, .3],
                     colors: [Color.fromARGB(170, 0, 0, 0), Color.fromARGB(90, 0, 0, 0), Color.fromARGB(0, 0, 0, 0)])))
       else
-        ColoredBox(color: p.page.withValues(alpha: .5)),
+        // Chapters are read over it when it stays.
+        ColoredBox(color: p.page.withValues(alpha: this.scroll == null ? .66 : .5)),
       DecoratedBox(
           decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -384,6 +475,8 @@ class _Backdrop extends StatelessWidget {
                   stops: poster ? const [.4, .72, 1] : const [.45, .8, 1],
                   colors: [p.page.withValues(alpha: 0), p.page.withValues(alpha: .82), p.page]))),
     ]);
+    final scroll = this.scroll;
+    if (scroll == null) return ClipRect(child: RepaintBoundary(child: ExcludeSemantics(child: layers)));
     return ClipRect(
       child: ListenableBuilder(
         listenable: scroll,
@@ -630,6 +723,42 @@ class _TabsDelegate extends SliverPersistentHeaderDelegate {
   }
 }
 
+/// Tabs as words in a line, the current one underlined.
+class _PlainTabs extends StatelessWidget {
+  const _PlainTabs({required this.labels, required this.current, required this.onTap});
+  final List<String> labels;
+  final int current;
+  final void Function(int) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), style = Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700);
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(children: [
+        for (final (i, l) in labels.indexed)
+          Semantics(
+            button: true,
+            selected: i == current,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(Radii.sm),
+              onTap: () => onTap(i),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Container(
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(border: Border(bottom: BorderSide(width: 2, color: i == current ? p.s.primary : Colors.transparent))),
+                  child: Text(l, style: style?.copyWith(color: i == current ? p.s.onSurface : p.muted)),
+                ),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
 /// Equal tabs on a track, the current one on a thumb that slides to it.
 class _Segments extends StatelessWidget {
   const _Segments({required this.labels, required this.current, required this.onTap});
@@ -637,15 +766,20 @@ class _Segments extends StatelessWidget {
   final int current;
   final void Function(int) onTap;
 
+  static TextStyle? _style(BuildContext context) => Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600);
+
+  /// With room for a label on two lines, whatever the labels, so a count that comes in moves nothing.
+  static double heightOf(BuildContext context) => math.max(48, measureText(context, 'Ag\nAg', _style(context)).height) + 2 * Glass.inset;
+
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context), style = Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600);
+    final p = Palette(context), style = _style(context), height = heightOf(context);
     final n = labels.length;
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.lg));
     Widget track(Widget child) => iosStyle(context)
-        ? glass(context, shape, height: 48 + 2 * Glass.inset, padding: const EdgeInsets.all(Glass.inset), shadow: .12, child: child)
+        ? glass(context, shape, height: height, padding: const EdgeInsets.all(Glass.inset), shadow: .12, child: child)
         : Container(
-            height: 48 + 2 * Glass.inset,
+            height: height,
             padding: const EdgeInsets.all(Glass.inset),
             decoration: ShapeDecoration(color: p.s.surfaceContainerHigh, shape: shape),
             child: child);
@@ -764,19 +898,20 @@ class _Pill extends StatelessWidget {
   }
 }
 
-/// The page under it in the cover's colours, once they're known, when the user wants them.
-class _CoverTheme extends StatefulWidget {
-  const _CoverTheme({required this.colors, required this.child});
-  final (String, ImageProvider)? colors;
+/// A title's whole screen in its cover's colours, buttons that float over the page too, once
+/// they're known and when the user wants them.
+class CoverTheme extends StatefulWidget {
+  const CoverTheme({super.key, required this.colors, required this.child});
+
+  /// The key the cover's colour is kept under, and the cover once it's found.
+  final (String, ImageProvider?)? colors;
   final Widget child;
   @override
-  State<_CoverTheme> createState() => _CoverThemeState();
+  State<CoverTheme> createState() => _CoverThemeState();
 }
 
-class _CoverThemeState extends State<_CoverTheme> {
+class _CoverThemeState extends State<CoverTheme> {
   int? _seed;
-  ImageStream? _stream;
-  ImageStreamListener? _listener;
 
   @override
   void initState() {
@@ -785,20 +920,9 @@ class _CoverThemeState extends State<_CoverTheme> {
   }
 
   @override
-  void didUpdateWidget(_CoverTheme oldWidget) {
+  void didUpdateWidget(CoverTheme oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.colors?.$1 != widget.colors?.$1) _find();
-  }
-
-  @override
-  void dispose() {
-    _stop();
-    super.dispose();
-  }
-
-  void _stop() {
-    if (_listener != null) _stream?.removeListener(_listener!);
-    _stream = _listener = null;
+    if (oldWidget.colors?.$1 != widget.colors?.$1 || oldWidget.colors?.$2 == null && widget.colors?.$2 != null) _find();
   }
 
   void _find() {
@@ -809,30 +933,11 @@ class _CoverThemeState extends State<_CoverTheme> {
       _seed = seed;
       return;
     }
-    app.coverColors.of(c.$1, () => _pixels(c.$2)).then((s) {
-      if (mounted && widget.colors?.$1 == c.$1 && s != null) setState(() => _seed = s);
+    final image = c.$2;
+    if (image == null) return;
+    app.coverColors.of(c.$1, () => coverPixels(image)).then((s) {
+      if (mounted && widget.colors?.$1 == c.$1 && s != _seed) setState(() => _seed = s);
     });
-  }
-
-  /// The cover's pixels, decoded small.
-  Future<Uint8List?> _pixels(ImageProvider image) async {
-    _stop();
-    final done = Completer<ui.Image?>();
-    _stream = BoxImage(image, width: 48, height: 48, fit: BoxFit.contain).resolve(ImageConfiguration.empty);
-    _listener = ImageStreamListener((info, _) {
-      if (!done.isCompleted) done.complete(info.image.clone());
-    }, onError: (_, _) {
-      if (!done.isCompleted) done.complete(null);
-    });
-    _stream!.addListener(_listener!);
-    final img = await done.future;
-    _stop();
-    if (img == null) return null;
-    try {
-      return (await img.toByteData(format: ui.ImageByteFormat.rawRgba))?.buffer.asUint8List();
-    } finally {
-      img.dispose();
-    }
   }
 
   static final _themes = <(ThemeData, int), ThemeData>{};
@@ -873,11 +978,11 @@ Widget Function(BuildContext, Size, BoxFit) urlCover(String Function(int px) at,
       final p = Palette(context);
       final px = (box.width * MediaQuery.devicePixelRatioOf(context)).ceil();
       final url = at(px);
-      if (url.isEmpty) return ColoredBox(color: p.raised, child: Center(child: Icon(Icons.image_outlined, color: p.s.outline)));
+      if (url.isEmpty) return ColoredBox(color: p.raised, child: const NoCover());
       return ColoredBox(
         color: p.raised,
         child: CoverImage(BoxImage.of(context, AppImage.url(url, source: source), box, fit),
-            fit: fit, errorBuilder: (_, _, _) => Center(child: Icon(Icons.image_outlined, color: p.s.outline))),
+            fit: fit, errorBuilder: (_, _, _) => const NoCover()),
       );
     };
 

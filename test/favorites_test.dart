@@ -86,14 +86,15 @@ void main() {
       await t.pumpWidget(const MaterialApp(home: FavoritesScreen()));
       await t.pumpAndSettle();
       expect(s.asked, ['']);
-      expect(find.text('In folder ""'), findsOneWidget);
+      Finder card(String title) => find.descendant(of: find.byType(GalleryCard), matching: find.text(title));
+      expect(card('In folder ""'), findsOneWidget);
       await t.tap(find.byIcon(Icons.folder_outlined));
       await t.pumpAndSettle();
       expect(find.text('Main'), findsOneWidget);
       await t.tap(find.text('Later'));
       await t.pumpAndSettle();
       expect(s.asked.last, '1');
-      expect(find.text('In folder "1"'), findsOneWidget);
+      expect(card('In folder "1"'), findsOneWidget);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });

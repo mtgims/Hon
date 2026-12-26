@@ -6,6 +6,8 @@ import 'package:hon/core/changelog.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/about_screen.dart';
+import 'package:hon/ui/kit/kit.dart';
+import 'package:hon/ui/settings_screen.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hon/ui/navigation.dart';
 
@@ -182,6 +184,22 @@ Some paragraph.
     expect(pub, contains('    - pubspec.yaml'));
   });
 
+  test('changes are short and in everyday words', () {
+    final log = Changelog.parse(File('CHANGELOG.md').readAsStringSync());
+    final jargon = RegExp(r'`|\b(isolates?|cached?|threads?|pars(e|ed|ing)|refactor\w*|API|JSON|\w+\.dart|\d+ ms)\b');
+    for (final r in log.releases) {
+      for (final g in r.forUsers().groups) {
+        for (final i in g.items) {
+          final where = '${r.version}, ${g.kind}: $i';
+          expect(i.length, lessThanOrEqualTo(260), reason: where);
+          expect(jargon.firstMatch(i)?.group(0), isNull, reason: where);
+          final headline = RegExp(r'^\*\*(.{3,60}?)\*\* ?').hasMatch(i);
+          expect(headline, !const ['Fixed', 'Security'].contains(g.kind), reason: 'a headline or not: $where');
+        }
+      }
+    }
+  });
+
   group('in the app', () {
     Future<void> start(WidgetTester t, {Object? seen, bool show = true}) async {
       t.view.physicalSize = const Size(1280, 860);
@@ -204,6 +222,28 @@ Some paragraph.
       await t.pump();
       await t.pump();
     }
+
+    testWidgets('a change shows its headline as a title, and many fixes wait behind their count', (t) async {
+      await start(t);
+      Release release(int fixes) => Release('2.0.0', null, [
+            ChangeGroup('Fixed', [for (var i = 1; i <= fixes; i++) 'Fix number $i.']),
+            ChangeGroup('Added', ['**Bring your own comics.** Import CBZ files.']),
+          ]);
+      Future<void> show(int fixes) => t.pumpWidget(MaterialApp(key: ValueKey(fixes), home: Scaffold(body: SingleChildScrollView(child: ReleaseChanges(release(fixes))))));
+      await show(4);
+      expect(find.text('Bring your own comics'), findsOneWidget);
+      expect(find.text('Import CBZ files.', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Fix number', findRichText: true), findsNothing);
+      expect(t.getRect(find.text('New')).top, lessThan(t.getRect(find.text('4 fixes')).top));
+      await t.tap(find.text('4 fixes'));
+      await t.pump();
+      expect(find.textContaining('Fix number', findRichText: true), findsNWidgets(4));
+      await t.tap(find.text('4 fixes'));
+      await t.pump();
+      expect(find.textContaining('Fix number', findRichText: true), findsNothing);
+      await show(3);
+      expect(find.textContaining('Fix number', findRichText: true), findsNWidgets(3));
+    });
 
     testWidgets('a fresh install records its version and shows nothing', (t) async {
       await start(t);
@@ -232,6 +272,23 @@ Some paragraph.
       expect(app.settings.raw('about.seen'), '1.1.0');
       await t.pumpWidget(const SizedBox());
     });
+
+    for (final width in [360.0, 1280.0]) {
+      testWidgets('a row of About that opens something has its icon beside its name (${width.toInt()})', (t) async {
+        await start(t);
+        t.view.physicalSize = Size(width, 860);
+        app.settings.set('ui.layout', width < 600 ? 'touch' : 'desktop');
+        openSettings('About');
+        await t.pumpAndSettle();
+        for (final (name, icon) in [('Licenses', Icons.chevron_right), ('Catalogue by MangaBaka', Icons.open_in_new)]) {
+          final row = find.ancestor(of: find.text(name), matching: find.byType(FieldRow)), label = t.getRect(find.text(name));
+          final to = t.getRect(find.descendant(of: row, matching: find.byIcon(icon)));
+          expect(to.left, greaterThan(label.right), reason: name);
+          expect(to.center.dy, closeTo(t.getRect(row).center.dy, 1), reason: name);
+        }
+        await t.pumpWidget(const SizedBox());
+      });
+    }
 
     testWidgets('View more opens Settings › About with every release', (t) async {
       await start(t, seen: '1.0.0');

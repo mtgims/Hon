@@ -236,7 +236,10 @@ mixin _ReaderBars on _ReaderBase {
     ];
   }
 
-  List<Widget> desktopBars(BuildContext context) => [
+  List<Widget> desktopBars(BuildContext context) {
+    // Beside the chapters there may be room only for the icons.
+    final named = viewW >= 760;
+    return [
     Positioned(
       top: 0, left: 0, right: 0,
       child: Material(
@@ -245,15 +248,21 @@ mixin _ReaderBars on _ReaderBase {
           bottom: false,
           child: Row(children: [
             const BackButton(),
+            if (_ofSeries && ReaderChapters.fits(context))
+              IconButton(
+                  tooltip: tr('Chapters'),
+                  isSelected: _besideOn,
+                  icon: const Icon(Icons.list),
+                  onPressed: () => app.settings.set('reader.chapters', !_besideOn)),
             Expanded(child: Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
-            MenuButton(Icons.auto_stories_outlined, tr('Reading mode'), label: modeNames[mode], () => [
+            MenuButton(Icons.auto_stories_outlined, tr('Reading mode'), label: !named ? null : modeNames[mode], () => [
                   for (final e in modeNames.entries) MenuAct(e.value, () => _setMode(e.key), checked: mode == e.key),
                 ]),
-            MenuButton(Icons.fit_screen_outlined, tr('Page fit'), label: tr('Fit'), () => [
+            MenuButton(Icons.fit_screen_outlined, tr('Page fit'), label: !named ? null : tr('Fit'), () => [
                   for (final e in opt('reader.fit').choiceLabels.entries)
                     MenuAct(e.value, () => app.settings.set('reader.fit', e.key), checked: app.settings.s('reader.fit') == e.key),
                 ]),
-            MenuButton(Icons.chrome_reader_mode_outlined, tr('Two pages'), label: tr('Pages'), () => [
+            MenuButton(Icons.chrome_reader_mode_outlined, tr('Two pages'), label: !named ? null : tr('Pages'), () => [
                   for (final e in opt('reader.double').choiceLabels.entries)
                     MenuAct(e.value, () => app.settings.set('reader.double', e.key), checked: app.settings.s('reader.double') == e.key),
                 ]),
@@ -300,6 +309,7 @@ mixin _ReaderBars on _ReaderBase {
       ),
     ),
       ];
+  }
 
   /// Applied as they change.
   void _sheet() => showPanel<void>(
@@ -312,10 +322,7 @@ mixin _ReaderBars on _ReaderBase {
           child: ListenableBuilder(
             listenable: app.settings,
             builder: (c, _) => ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-              Section(title: tr('Reader settings'), margin: EdgeInsets.zero, children: [
-                for (final o in options)
-                  if (o.group == 'Reader' && o.ui != 'desktop') OptTile(o, key: ValueKey(o.key)),
-              ]),
+              OptList('Reader', title: tr('Reader settings')),
             ]),
           ),
         ),

@@ -32,6 +32,7 @@ import 'ui/web_login.dart';
 import 'ui/tokens.dart';
 import 'ui/widgets.dart' show Watch;
 import 'ui/navigation.dart';
+import 'ui/page_keys.dart';
 
 final _navigator = GlobalKey<NavigatorState>();
 
@@ -77,6 +78,7 @@ Future<void> startHon(App made, {void Function(String what)? step}) async {
   DesktopWeb.dir = p.join(app.images.dir.parent.path, 'webview');
   // Checks open on top of wherever the user is.
   app.useWeb(DeviceWebPages(() => _navigator.currentContext));
+  AppWindow.remember(app.settings);
   runApp(const ReaderApp());
   if (startup) {
     unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => say('first frame')));
@@ -453,7 +455,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
               child: MediaQuery(
                 data: MediaQuery.of(c).copyWith(
                     textScaler: TextScaler.linear(MediaQuery.textScalerOf(c).scale(1) * app.settings.d('theme.textScale'))),
-                child: UiScale(app.settings.d('theme.uiScale'), child: Actions(actions: _tapOutside, child: child!)),
+                child: UiScale(app.settings.d('theme.uiScale'), child: PageKeys(child: Actions(actions: _tapOutside, child: child!))),
               ),
             ),
             navigatorKey: _navigator,

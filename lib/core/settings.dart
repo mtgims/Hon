@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'blacklist.dart';
 import 'catalogue.dart';
+import 'models.dart';
 import 'query.dart';
 import 'store.dart';
 import 'update_manifest.dart' show defaultUpdateUrl;
@@ -29,8 +30,12 @@ class Opt {
   /// `desktop`, `touch` or both (empty). Category pages only list what applies; search finds
   /// everything.
   final String ui;
+
+  /// Shown first on its page, for what most people set; the page's others wait under "More
+  /// options". A page with none of these shows all it has.
+  final bool main;
   const Opt(this.key, this.group, this.title, this.type, this.def,
-      {this.help = '', this.min = 0, this.max = 1, this.divisions = 0, this.choices = const {}, this.ui = '', this.open = false});
+      {this.help = '', this.min = 0, this.max = 1, this.divisions = 0, this.choices = const {}, this.ui = '', this.open = false, this.main = false});
 }
 
 /// What the screen shows, in the user's language; the fields stay English (search finds both).
@@ -46,17 +51,17 @@ const tapChoices = {
 };
 
 const options = <Opt>[
-  Opt('ui.language', 'Appearance', 'Language', SType.choice, 'system', choices: {'system': 'Follow system', ...languages}),
-  Opt('theme.mode', 'Appearance', 'Theme', SType.choice, 'dark',
+  Opt('ui.language', 'Appearance', 'Language', SType.choice, 'system', main: true, choices: {'system': 'Follow system', ...languages}),
+  Opt('theme.mode', 'Appearance', 'Theme', SType.choice, 'dark', main: true,
       choices: {'system': 'Follow system', 'light': 'Light', 'dark': 'Dark'}),
-  Opt('theme.seed', 'Appearance', 'Accent color', SType.color, 0xFFE0436B),
+  Opt('theme.seed', 'Appearance', 'Accent color', SType.color, 0xFFE0436B, main: true),
   Opt('theme.variant', 'Appearance', 'Color style', SType.choice, 'tonalSpot', choices: {
     'tonalSpot': 'Balanced', 'vibrant': 'Vibrant', 'expressive': 'Expressive',
     'neutral': 'Neutral', 'monochrome': 'Monochrome', 'fidelity': 'Exact accent',
   }),
-  Opt('theme.black', 'Appearance', 'Pure black background', SType.toggle, false),
-  Opt('theme.textScale', 'Appearance', 'Text size', SType.slider, 1.0, min: .7, max: 1.8, divisions: 22),
-  Opt('theme.uiScale', 'Appearance', 'App size', SType.slider, 1.0, min: .7, max: 1.5, divisions: 16),
+  Opt('theme.black', 'Appearance', 'Pure black background', SType.toggle, false, main: true),
+  Opt('theme.textScale', 'Appearance', 'Text size', SType.slider, 1.0, main: true, min: .7, max: 1.8, divisions: 22),
+  Opt('theme.uiScale', 'Appearance', 'App size', SType.slider, 1.0, main: true, min: .7, max: 1.5, divisions: 16),
   Opt('theme.density', 'Appearance', 'Compact controls', SType.toggle, false),
   Opt('theme.surface', 'Appearance', 'Backgrounds', SType.choice, 'neutral',
       choices: {'neutral': 'Neutral gray', 'tinted': 'Tinted with accent'}),
@@ -64,7 +69,7 @@ const options = <Opt>[
   Opt('theme.font', 'Appearance', 'Font', SType.text, '', help: 'Empty: system font'),
   Opt('ui.layout', 'Appearance', 'Interface', SType.choice, 'auto',
       choices: {'auto': 'Automatic', 'desktop': 'Desktop', 'touch': 'Touch'}),
-  Opt('ui.style', 'Appearance', 'Style', SType.choice, 'auto', ui: 'touch',
+  Opt('ui.style', 'Appearance', 'Style', SType.choice, 'auto', main: true, ui: 'touch',
       choices: {'auto': 'Automatic', 'ios': 'iOS', 'material': 'Android'}),
   Opt('ui.renderer', 'Appearance', 'Linux display mode', SType.choice, 'auto',
       choices: {'auto': 'Automatic', 'wayland': 'Wayland', 'x11': 'X11 / XWayland', 'software': 'Software (no GPU)'},
@@ -94,16 +99,17 @@ const options = <Opt>[
   Opt('nav.search', 'Appearance', 'Search bar on Browse', SType.toggle, true),
   Opt('nav.back', 'Appearance', 'Back button in a section', SType.choice, 'first', ui: 'touch',
       choices: {'first': 'Go to the first section', 'previous': 'Go to the previous section', 'exit': 'Leave the app'}),
-  Opt('grid.layout', 'Cover grid', 'Layout', SType.choice, 'overlay', choices: {
+  Opt('grid.layout', 'Cover grid', 'Layout', SType.choice, 'overlay', main: true, choices: {
     'cover': 'Cover + title', 'overlay': 'Title over cover', 'bare': 'Cover only', 'list': 'Detailed list',
   }),
-  Opt('grid.width', 'Cover grid', 'Cover width', SType.slider, 170.0, min: 90, max: 420, divisions: 33),
+  // 0: what fits the screen (coverWidth).
+  Opt('grid.width', 'Cover grid', 'Cover width', SType.slider, 0.0, main: true, min: 90, max: 420, divisions: 33),
   Opt('grid.aspect', 'Cover grid', 'Cover shape (width ÷ height)', SType.slider, .7, min: .5, max: 1.5, divisions: 20),
   Opt('grid.gap', 'Cover grid', 'Spacing', SType.slider, 8.0, min: 0, max: 32, divisions: 32),
   Opt('grid.radius', 'Cover grid', 'Corner radius', SType.slider, 10.0, min: 0, max: 32, divisions: 32),
   Opt('grid.fit', 'Cover grid', 'Cover fit', SType.choice, 'cover',
       choices: {'cover': 'Fill (crop)', 'contain': 'Fit whole cover'}),
-  Opt('grid.titleLines', 'Cover grid', 'Title lines', SType.slider, 2.0, min: 1, max: 5, divisions: 4),
+  Opt('grid.titleLines', 'Cover grid', 'Title lines', SType.slider, 2.0, main: true, min: 1, max: 5, divisions: 4),
   Opt('grid.titleLang', 'Cover grid', 'Title language', SType.choice, 'main',
       choices: {'main': 'English / romanized', 'alt': 'Japanese when available'}),
   Opt('grid.hover', 'Cover grid', 'Quick buttons on mouse hover', SType.toggle, true, ui: 'desktop'),
@@ -113,21 +119,22 @@ const options = <Opt>[
   Opt('grid.badgeLang', 'Cover grid', 'Show language', SType.toggle, true),
   Opt('grid.badgeSource', 'Cover grid', 'Show source', SType.toggle, false),
   Opt('grid.badgeRating', 'Cover grid', 'Show rating / favorites', SType.toggle, false),
-  Opt('grid.badgeUnread', 'Cover grid', 'Show unread chapters in the library', SType.toggle, true),
+  Opt('grid.ribbon', 'Cover grid', 'Ribbon showing how far you’ve read', SType.toggle, true, main: true),
+  Opt('grid.badgeUnread', 'Cover grid', 'Show unread chapters in the library', SType.toggle, true, main: true),
   Opt('grid.badgeDone', 'Cover grid', 'Show chapter count and language on read series', SType.toggle, false),
-  Opt('grid.badgeLibrary', 'Cover grid', 'Mark titles in your library', SType.toggle, true),
+  Opt('grid.badgeLibrary', 'Cover grid', 'Mark titles in your library', SType.toggle, true, main: true),
   Opt('grid.badgeSaved', 'Cover grid', 'Mark downloaded titles', SType.toggle, true),
-  Opt('grid.hideSaved', 'Cover grid', 'Hide already downloaded while browsing', SType.toggle, false),
-  Opt('detail.cover', 'Title page', 'Cover', SType.choice, 'large', ui: 'touch',
+  Opt('grid.hideSaved', 'Cover grid', 'Hide already downloaded while browsing', SType.toggle, false, main: true),
+  Opt('detail.cover', 'Title page', 'Cover', SType.choice, 'large', main: true, ui: 'touch',
       choices: {'large': 'Large, behind the title', 'side': 'Beside the title', 'none': 'Hidden'}),
-  Opt('detail.coverColors', 'Title page', 'Colors from the cover', SType.toggle, true),
+  Opt('detail.coverColors', 'Title page', 'Colors from the cover', SType.toggle, true, main: true),
   Opt('detail.bar', 'Title page', 'Keep the buttons at the bottom', SType.toggle, true, ui: 'touch'),
   Opt('fav.askFolder', 'Title page', 'Ask which favorites folder', SType.toggle, true),
-  Opt('detail.chapterOrder', 'Title page', 'Chapters', SType.choice, 'newest',
+  Opt('detail.chapterOrder', 'Title page', 'Chapters', SType.choice, 'newest', main: true,
       choices: {'newest': 'Newest first', 'oldest': 'Oldest first'}),
-  Opt('chapters.languages', 'Title page', 'Chapter languages', SType.text, '',
+  Opt('chapters.languages', 'Title page', 'Chapter languages', SType.text, '', main: true,
       help: 'Codes like en, es, pt-br. Empty: all'),
-  Opt('chapters.onePerNumber', 'Title page', 'One copy of each chapter', SType.toggle, true),
+  Opt('chapters.onePerNumber', 'Title page', 'One copy of each chapter', SType.toggle, true, main: true),
   Opt('chapters.gaps', 'Title page', 'Show missing chapter numbers', SType.toggle, true),
   Opt('detail.chapterLongPress', 'Title page', 'Long-press on a chapter', SType.choice, 'menu', ui: 'touch',
       choices: {'menu': 'Show actions', 'select': 'Select several'}),
@@ -138,21 +145,21 @@ const options = <Opt>[
   Opt('detail.aboutLength', 'Title page', 'Description length', SType.slider, 300.0, min: 100, max: 1000, divisions: 18),
   Opt('detail.tagLabels', 'Title page', 'Tag group names', SType.choice, 'above', ui: 'touch',
       choices: {'above': 'Above the tags', 'side': 'Beside the tags'}),
-  Opt('reader.mode', 'Reader', 'Reading mode', SType.choice, 'ltr', choices: {
+  Opt('reader.mode', 'Reader', 'Reading mode', SType.choice, 'ltr', main: true, choices: {
     'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous scroll',
   }),
-  Opt('reader.modeStrip', 'Reader', 'Reading mode for manhwa', SType.choice, 'webtoon', choices: {
+  Opt('reader.modeStrip', 'Reader', 'Reading mode for manhwa', SType.choice, 'webtoon', main: true, choices: {
     'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous scroll',
   }),
   Opt('reader.stripKinds', 'Reader', 'Read as manhwa', SType.text, 'manhwa, manhua, webtoon, webcomic, long strip'),
-  Opt('reader.double', 'Reader', 'Two pages side by side', SType.choice, 'tablet',
+  Opt('reader.double', 'Reader', 'Two pages side by side', SType.choice, 'tablet', main: true,
       choices: {'never': 'Never', 'tablet': 'Tablets in landscape', 'landscape': 'In landscape', 'always': 'Always'}),
   Opt('reader.coverAlone', 'Reader', 'First page alone in two-page mode', SType.toggle, true),
   Opt('reader.joinStrips', 'Reader', 'Join thin strips to the page before', SType.toggle, true),
-  Opt('reader.fit', 'Reader', 'Page fit', SType.choice, 'contain', choices: {
+  Opt('reader.fit', 'Reader', 'Page fit', SType.choice, 'contain', main: true, choices: {
     'contain': 'Whole page', 'width': 'Fit width', 'height': 'Fit height', 'none': 'Original size',
   }),
-  Opt('reader.background', 'Reader', 'Background', SType.color, 0xFF000000),
+  Opt('reader.background', 'Reader', 'Background', SType.color, 0xFF000000, main: true),
   Opt('reader.gap', 'Reader', 'Gap between pages (continuous)', SType.slider, 0.0, min: 0, max: 64, divisions: 32),
   Opt('reader.maxWidth', 'Reader', 'Max page width, % (continuous)', SType.slider, 100.0, min: 20, max: 100, divisions: 16),
   Opt('reader.preload', 'Reader', 'Pages to preload', SType.slider, 3.0, min: 0, max: 12, divisions: 12),
@@ -165,19 +172,22 @@ const options = <Opt>[
   Opt('reader.pageNumber', 'Reader', 'Always show page number', SType.toggle, false),
   Opt('reader.resume', 'Reader', 'Resume where you left off', SType.toggle, true),
   Opt('reader.runOn', 'Reader', 'Read on into the next chapter', SType.toggle, true),
+  Opt('reader.glow', 'Reader', 'Colors from the pages between chapters', SType.toggle, true),
+  Opt('reader.chapters', 'Reader', 'Chapters beside the page', SType.toggle, false, ui: 'desktop'),
   Opt('reader.wheel', 'Reader', 'Mouse wheel', SType.choice, 'page', ui: 'desktop',
       choices: {'page': 'Turn pages', 'zoom': 'Zoom'}),
   Opt('reader.hoverMenu', 'Reader', 'Show bars when the mouse nears an edge', SType.toggle, true, ui: 'desktop'),
   Opt('reader.zoomButtons', 'Reader', 'Zoom buttons in the toolbar', SType.toggle, true, ui: 'desktop'),
   Opt('reader.fastTaps', 'Reader', 'Turn pages at once', SType.toggle, true, ui: 'touch'),
-  Opt('reader.volumeKeys', 'Reader', 'Volume buttons', SType.choice, 'off', ui: 'touch',
+  Opt('reader.volumeKeys', 'Reader', 'Volume buttons', SType.choice, 'off', main: true, ui: 'touch',
       choices: {'off': 'Change the volume', 'down': 'Turn pages, down = next', 'up': 'Turn pages, up = next'}),
-  Opt('reader.keepAwake', 'Reader', 'Keep the screen on', SType.toggle, true, ui: 'touch'),
-  Opt('reader.orientation', 'Reader', 'Rotation', SType.choice, 'auto', ui: 'touch',
+  Opt('reader.keepAwake', 'Reader', 'Keep the screen on', SType.toggle, true, main: true, ui: 'touch'),
+  Opt('reader.orientation', 'Reader', 'Rotation', SType.choice, 'auto', main: true, ui: 'touch',
       choices: {'auto': 'Follow system', 'portrait': 'Portrait', 'landscape': 'Landscape'}),
   Opt('reader.autoSeconds', 'Reader', 'Auto-advance speed, seconds', SType.slider, 5.0, min: 1, max: 60, divisions: 59),
   Opt('catalogue.on', 'Browse', 'Catalogue', SType.toggle, true),
   Opt('catalogue.names', 'Browse', 'Titles in the catalogue', SType.choice, 'english', choices: {'english': 'English', 'original': 'Original'}),
+  Opt('browse.panel', 'Browse', 'Show the picked title beside the covers', SType.toggle, true, main: true, ui: 'desktop'),
   Opt('browse.openOn', 'Browse', 'Browse opens on', SType.choice, 'catalogue',
       choices: {'catalogue': 'Catalogue', 'sources': 'Sources'}),
   Opt('browse.sort', 'Browse', 'Sort sources by', SType.choice, 'name',
@@ -187,45 +197,48 @@ const options = <Opt>[
       choices: {'section': 'Their own section', 'tabs': 'Tabs in Browse'}),
   Opt('browse.sources', 'Feeds', 'Sources tab', SType.choice, 'first',
       choices: {'first': 'First', 'last': 'After my feeds', 'off': 'Hidden'}),
-  Opt('dl.addToLibrary', 'Library', 'Downloading also adds to the library', SType.choice, 'never',
+  Opt('dl.addToLibrary', 'Library', 'Downloading also adds to the library', SType.choice, 'never', main: true,
       choices: {'never': 'Never', 'ask': 'Offer it each time', 'always': 'Always'}),
-  Opt('lib.askCategory', 'Library', 'Ask for categories when adding a title', SType.toggle, true),
-  Opt('upd.every', 'Library', 'Check for new chapters', SType.choice, '24', choices: {
+  Opt('lib.askCategory', 'Library', 'Ask for categories when adding a title', SType.toggle, true, main: true),
+  Opt('upd.every', 'Library', 'Check for new chapters', SType.choice, '24', main: true, choices: {
     'off': 'Only when I ask',
     'start': 'Every time Hon starts',
     '6': 'Every 6 hours',
     '24': 'Once a day',
     '168': 'Once a week',
   }),
-  Opt('upd.notify', 'Library', 'Notify about new chapters', SType.toggle, false),
+  Opt('upd.notify', 'Library', 'Notify about new chapters', SType.toggle, false, main: true),
+  Opt('upd.unread', 'Library', 'Updates shows unread chapters only', SType.toggle, false),
   Opt('upd.downloaded', 'Library', 'Check downloaded series too', SType.toggle, false),
-  Opt('upd.parallel', 'Library', 'Sources checked at once', SType.slider, 12.0, min: 1, max: 60, divisions: 59),
   Opt('lib.count', 'Library', 'Show how many titles there are', SType.toggle, false),
   Opt('lib.tabCounts', 'Library', 'Show how many titles each tab holds', SType.toggle, false),
   Opt('lib.swipe', 'Library', 'Swipe between categories', SType.toggle, true, ui: 'touch'),
-  Opt('lib.openOn', 'Library', 'Library opens on', SType.choice, 'last',
+  Opt('lib.reading', 'Library', 'Books you’re reading', SType.choice, 'covers', main: true,
+      choices: {'covers': 'Large covers', 'line': 'One line', 'off': 'Off'}),
+  Opt('lib.settle', 'Library', 'Large covers open or close fully', SType.toggle, true, ui: 'touch'),
+  Opt('lib.panel', 'Library', 'Show the picked title beside the library', SType.toggle, true, main: true, ui: 'desktop'),
+  Opt('days.panel', 'Library', 'Show the picked title beside Updates and History', SType.toggle, true, ui: 'desktop'),
+  Opt('lib.openOn', 'Library', 'Library opens on', SType.choice, 'last', main: true,
       choices: {'last': 'The category I left it on', 'all': 'All'}),
-  Opt('search.source', 'Search', 'Default source', SType.choice, '', open: true,
+  Opt('search.source', 'Search', 'Default source', SType.choice, '', main: true, open: true,
       choices: {'': 'The one I searched last'}),
-  Opt('search.panel', 'Search', 'Show the filter panel', SType.toggle, true, ui: 'desktop'),
+  Opt('search.panel', 'Search', 'Show the filter panel', SType.toggle, false, ui: 'desktop'),
   Opt('search.auto', 'Search', 'Apply filters as you change them', SType.toggle, true),
   Opt('search.panelWidth', 'Search', 'Filter panel width', SType.slider, 320.0, min: 260, max: 520, divisions: 26, ui: 'desktop'),
-  Opt('search.suggest', 'Search', 'Tag suggestions while typing', SType.toggle, true,
+  Opt('search.suggest', 'Search', 'Tag suggestions while typing', SType.toggle, true, main: true,
       help: 'Sends what you type to the site'),
-  Opt('search.parallel', 'Search', 'All sources: how many search at once', SType.slider, 12.0, min: 2, max: 60, divisions: 29),
-  Opt('search.history', 'Search', 'Remember recent searches', SType.toggle, true),
-  Opt('search.historyMax', 'Search', 'Recent searches to keep', SType.slider, 30.0, min: 5, max: 200, divisions: 39),
-  Opt('versions.show', 'Search', 'Best version of titles found on several sources', SType.toggle, true),
-  Opt('versions.count', 'Search', 'Titles to compare', SType.slider, 3.0, min: 1, max: 10, divisions: 9),
-  Opt('versions.depth', 'Search', 'Results per source to open', SType.slider, 2.0, min: 1, max: 5, divisions: 4),
-  Opt('versions.names', 'Search', 'Names to try per source', SType.slider, 3.0, min: 1, max: 6, divisions: 5),
+  Opt('search.history', 'Search', 'Remember recent searches', SType.toggle, true, main: true),
+  Opt('versions.show', 'Search', 'Best version of titles found on several sources', SType.toggle, true, main: true),
   Opt('versions.byLanguage', 'Search', 'A row per language', SType.toggle, true),
   Opt('versions.rank', 'Search', 'Best version', SType.choice, 'complete',
       choices: {'complete': 'Most chapters', 'fresh': 'Newest', 'quality': 'Largest pages'}),
   Opt('versions.quality', 'Search', 'Compare page sizes', SType.toggle, true),
-  Opt('versions.prefer', 'Search', 'Preferred sources', SType.text, ''),
-  Opt('versions.avoid', 'Search', 'Sources to rank last', SType.text, ''),
+  Opt('versions.prefer', 'Search', 'Preferred sources', SType.text, '', main: true),
+  Opt('versions.avoid', 'Search', 'Sources to rank last', SType.text, '', main: true),
   Opt('bl.enabled', 'Filter behavior', 'Use my filters', SType.toggle, true),
+  Opt('bl.adult', 'Filter behavior', 'Adult content', SType.choice, 'show', choices: {'show': 'Show', 'blur': 'Blur', 'hide': 'Hide'}),
+  Opt('bl.adultTags', 'Filter behavior', 'Tags that count as adult', SType.text,
+      'adult, adulto, hentai, smut, erotic, erotica, pornographic, 18+, +18'),
   Opt('bl.browse', 'Filter behavior', 'Apply while browsing', SType.toggle, true),
   Opt('bl.favorites', 'Filter behavior', 'Apply to favorites', SType.toggle, false),
   Opt('bl.library', 'Filter behavior', 'Apply to my library', SType.toggle, false),
@@ -238,10 +251,9 @@ const options = <Opt>[
   Opt('bl.account', 'Filter behavior', 'Blacklists of my site accounts', SType.choice, 'ignore', choices: {
     'ignore': 'Ignore', 'hide': 'Hide', 'blur': 'Blur', 'dim': 'Dim',
   }),
-  Opt('dl.dir', 'Downloads', 'Library folder', SType.text, '', help: 'Empty: default folder'),
-  Opt('dl.format', 'Downloads', 'Save as', SType.choice, 'folder',
-      choices: {'folder': 'Folder of images', 'cbz': 'CBZ archive'}),
-  Opt('dl.inCache', 'Downloads', 'Fill CBZ downloads in the cache', SType.toggle, true),
+  Opt('dl.dir', 'Downloads', 'Library folder', SType.text, '', main: true, help: 'Empty: default folder'),
+  Opt('dl.format', 'Downloads', 'Save as', SType.choice, 'cbz', main: true,
+      choices: {'cbz': 'CBZ archive', 'folder': 'Folder of images'}),
   Opt('dl.folder', 'Downloads', 'Folder template', SType.text, '{source}/{title} [{id}]',
       help: '{source} {id} {title} {title_alt} {artist} {group} {language} {category} {uploader} {parody} {pages} {date}'),
   Opt('dl.chapter', 'Downloads', 'Chapter folder template', SType.text, '{number} {chapter}',
@@ -249,17 +261,14 @@ const options = <Opt>[
   Opt('dl.file', 'Downloads', 'Page file template', SType.text, '{page}',
       help: '{page} (required) {id}'),
   Opt('dl.galleries', 'Downloads', 'Downloads at once', SType.slider, 2.0, min: 1, max: 8, divisions: 7),
-  Opt('dl.pages', 'Downloads', 'Pages at once per download', SType.slider, 3.0, min: 1, max: 10, divisions: 9),
-  Opt('dl.retries', 'Downloads', 'Retries per page', SType.slider, 3.0, min: 0, max: 10, divisions: 10),
-  Opt('dl.original', 'Downloads', 'Original images', SType.toggle, false),
+  Opt('dl.original', 'Downloads', 'Original images', SType.toggle, false, main: true),
   Opt('dl.seriesCover', 'Downloads', "Save a series' cover", SType.toggle, true),
-  Opt('dl.nomedia', 'Downloads', 'Hide downloads from photo apps', SType.toggle, true),
-  Opt('dl.background', 'Downloads', 'Keep downloading in the background', SType.toggle, true),
+  Opt('dl.nomedia', 'Downloads', 'Hide downloads from photo apps', SType.toggle, true, main: true),
+  Opt('dl.background', 'Downloads', 'Keep downloading in the background', SType.toggle, true, main: true),
   Opt('dl.autoResume', 'Downloads', 'Resume unfinished downloads on start', SType.toggle, true),
-  Opt('dl.listFirst', 'Downloads', 'Find every favorite before downloading', SType.toggle, true),
   Opt('dl.syncFavs', 'Downloads', 'Download new favorites on start', SType.toggle, false),
   Opt('net.autoPages', 'Network', 'Pages loaded without scrolling', SType.slider, 5.0, min: 1, max: 20, divisions: 19),
-  Opt('net.proxy', 'Network', 'HTTP proxy', SType.text, '', help: 'host:port'),
+  Opt('net.proxy', 'Network', 'HTTP proxy', SType.text, '', main: true, help: 'host:port'),
   Opt('net.cronet', 'Network', 'Connect through Chrome’s or Apple’s network code (Android, iOS, macOS)', SType.toggle, true),
   Opt('net.browser', 'Network', 'Browser Hon passes as', SType.choice, '',
       choices: {...browserChoices, 'reroll': 'Another, at random'}),
@@ -272,11 +281,11 @@ const options = <Opt>[
   }),
   Opt('ext.ua', 'Network', 'User-Agent for extensions', SType.text, '',
       help: 'Empty: the browser above'),
-  Opt('ext.browserCheck', 'Network', 'Pass browser checks', SType.toggle, true),
-  Opt('ext.checkShow', 'Network', 'When a check needs you', SType.choice, 'inline',
+  Opt('ext.browserCheck', 'Network', 'Pass browser checks', SType.toggle, true, main: true),
+  Opt('ext.checkShow', 'Network', 'When a check needs you', SType.choice, 'inline', main: true,
       choices: {'inline': 'Say so, with a button to open it', 'open': 'Open it right away'}),
   Opt('net.timeout', 'Network', 'Timeout, seconds', SType.slider, 30.0, min: 5, max: 120, divisions: 23),
-  Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, min: 0, max: 4000, divisions: 40,
+  Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, main: true, min: 0, max: 4000, divisions: 40,
       help: '0: off'),
   Opt('priv.history', 'Privacy', 'Keep reading history', SType.toggle, true),
   Opt('update.mode', 'Hon updates', 'New versions', SType.choice, 'ask', choices: {
@@ -323,7 +332,7 @@ const defaultKeys = <String, List<String>>{
   'zoomOut': ['Ctrl+-'],
   'zoomReset': ['Ctrl+0'],
   'app.search': ['Ctrl+K', 'Ctrl+F'],
-  'app.back': ['Alt+Arrow Left'],
+  'app.back': ['Alt+Arrow Left', 'Escape'],
   'app.refresh': ['F5', 'Ctrl+R'],
   'app.sidebar': ['Ctrl+B'],
   'app.fullscreen': ['F11'],
@@ -459,6 +468,13 @@ class Settings extends ChangeNotifier with Store {
       };
   void import(Map<String, dynamic> m) => _replace(_placed(Map.of(m)..remove('lib.rest')..remove('lib.folderAsked')));
 
+  /// Whether [j] is what [export] writes, and not another file of Hon's.
+  static bool isExport(Object? j) => j is Map<String, dynamic> && !j.containsKey('entries') && j.keys.any((k) => _byKey.containsKey(k) || const {'rules', 'nav', 'tabs'}.contains(k));
+
+  /// Every value as it is, for [restore].
+  Map<String, dynamic> snapshot() => {..._v};
+  void restore(Map<String, dynamic> values) => _replace({...values});
+
   List<BlRule>? _cacheRules;
   List<BlRule> get rules {
     read('rules');
@@ -478,13 +494,49 @@ class Settings extends ChangeNotifier with Store {
 
   Verdict verdict(dynamic g, String where) {
     if (where == 'none' || !b('bl.enabled') || !b('bl.$where')) return const Verdict();
-    final v = judge(g, rules, disabledLists);
-    if (v.action == null && v.rule == null && g.accountBlacklisted) {
+    var v = judge(g, rules, disabledLists);
+    if (v.action == null && v.rule != null) return v;
+    if (v.action == null && g.accountBlacklisted) {
       final a = s('bl.account');
-      if (a != 'ignore') return Verdict(BlAction.values.byName(a));
+      if (a != 'ignore') v = Verdict(BlAction.values.byName(a));
     }
-    return v;
+    final adult = s('bl.adult');
+    if (adult == 'show') return v;
+    final a = BlAction.values.byName(adult);
+    return (v.action == null || a.index < v.action!.index) && isAdult(g) ? Verdict(a) : v;
   }
+
+  /// Whether a source says all it has is adult; the app asks its extensions.
+  bool Function(String source) adultSource = (_) => false;
+
+  Set<String> _adultTags = const {};
+  String? _adultTagsText;
+
+  static String _tagWords(String t) => t.trim().toLowerCase().replaceAll('_', ' ');
+
+  /// By its source, or by a tag of `bl.adultTags`.
+  bool isAdult(Gallery g) {
+    final text = s('bl.adultTags');
+    if (text != _adultTagsText) {
+      _adultTagsText = text;
+      _adultTags = {for (final t in text.split(',')) if (t.trim().isNotEmpty) _tagWords(t)};
+    }
+    if (adultSource(g.source)) return true;
+    if (_adultTags.isEmpty) return false;
+    return g.category.isNotEmpty && _adultTags.contains(_tagWords(g.category)) ||
+        g.tags.any((t) => _adultTags.contains(_tagWords(t.name)) || _adultTags.contains(_tagWords(t.key)));
+  }
+
+  /// Whether adult content is hidden while browsing.
+  bool get hidesAdult => b('bl.enabled') && b('bl.browse') && s('bl.adult') == 'hide';
+
+  /// Whether searches of many sources leave [source] out: all it has is hidden as adult, and no
+  /// rule of the user's could let some of it through.
+  bool skipsSource(String source) =>
+      hidesAdult &&
+      adultSource(source) &&
+      !rules.any((r) =>
+          r.enabled && r.action == BlAction.allow && !disabledLists.contains(r.list) && (r.sources.isEmpty || r.sources.contains(source)));
 
   List<String> get nav {
     final saved = (_r('nav') as List?)?.cast<String>();
@@ -546,6 +598,10 @@ class Settings extends ChangeNotifier with Store {
   bool get languageAsked => _r('ui.languageAsked') == true;
   set languageAsked(bool v) => set('ui.languageAsked', v ? true : null);
 
+  /// Whether a new install asked about adult content.
+  bool get adultAsked => _r('bl.adultAsked') == true;
+  set adultAsked(bool v) => set('bl.adultAsked', v ? true : null);
+
   /// Whether the user chose where the library goes, where Hon asks.
   bool get folderAsked => _r('lib.folderAsked') == true;
   set folderAsked(bool v) => set('lib.folderAsked', v ? true : null);
@@ -587,6 +643,21 @@ class Settings extends ChangeNotifier with Store {
       _v.remove('lib.lastTab');
     } else {
       _v['lib.lastTab'] = id;
+    }
+    _file?.schedule(() => _v);
+  }
+
+  /// The desktop window's size and whether it was maximized, as Hon was last left.
+  ({double width, double height, bool maximized})? get window => switch (_r('ui.window')) {
+        {'width': final num w, 'height': final num h, 'maximized': final bool m} => (width: w.toDouble(), height: h.toDouble(), maximized: m),
+        _ => null,
+      };
+  // Shown nowhere, so listeners aren't told.
+  set window(({double width, double height, bool maximized})? v) {
+    if (v == null) {
+      _v.remove('ui.window');
+    } else {
+      _v['ui.window'] = {'width': v.width, 'height': v.height, 'maximized': v.maximized};
     }
     _file?.schedule(() => _v);
   }

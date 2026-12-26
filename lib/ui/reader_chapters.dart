@@ -1,0 +1,172 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app.dart';
+import '../core/l10n.dart';
+import '../core/library.dart' show LibraryItem;
+import '../core/models.dart';
+import 'chapters.dart';
+import 'feed.dart' show checkSourceOf, openCheckButton;
+import 'gallery_card.dart' show GalleryCover, displayTitle;
+import 'kit/kit.dart';
+import 'picked_series.dart' show CoverAccent;
+import 'tokens.dart';
+
+/// Beside the page on a desktop: the series being read, its chapters from [chapter] on, and a
+/// click to read another.
+class ReaderChapters extends StatefulWidget {
+  const ReaderChapters(this.chapter, {super.key, required this.onRead});
+
+  /// The one being read.
+  final Gallery chapter;
+
+  /// Done once the chapter shows; what it throws is said here.
+  final Future<void> Function(Gallery series, ChapterEntry e, Spot? at) onRead;
+
+  static const width = 300.0;
+
+  static bool fits(BuildContext context) => isDesktop(context) && MediaQuery.sizeOf(context).width >= 800;
+
+  @override
+  State<ReaderChapters> createState() => _ReaderChaptersState();
+}
+
+class _ReaderChaptersState extends State<ReaderChapters> {
+  Gallery? _series;
+  ScrollController? _scroll;
+
+  /// The chapter clicked, until it shows or can't.
+  (ChapterEntry, Spot?)? _opening;
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(ReaderChapters old) {
+    super.didUpdateWidget(old);
+    if (old.chapter.seriesKey != widget.chapter.seriesKey) {
+      _series = null;
+      _scroll?.dispose();
+      _scroll = null;
+      unawaited(_load());
+    } else if (old.chapter.key != widget.chapter.key) {
+      if (_error != null) _error = _opening = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _follow() : null);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final of = widget.chapter;
+    final s = await seriesOf(of) ?? of.series;
+    await app.history.loadSeries(of.seriesKey);
+    if (mounted && widget.chapter.seriesKey == of.seriesKey) setState(() => _series = s);
+  }
+
+  double? _rowAt(BuildContext context, Gallery s) {
+    final e = app.chapters.of(s).where((e) => e.gallery.key == widget.chapter.key).firstOrNull;
+    return e == null ? null : chapterOffset(context, s, e);
+  }
+
+  /// Read on into another chapter: its row comes into view, when it isn't.
+  void _follow() {
+    final s = _series, c = _scroll;
+    if (s == null || c == null || !c.hasClients) return;
+    final at = _rowAt(context, s), p = c.position;
+    if (at == null || at >= p.pixels && at + 60 <= p.pixels + p.viewportDimension) return;
+    final to = (at - p.viewportDimension / 3).clamp(0.0, p.maxScrollExtent);
+    unawaited(Motion.scroll(c, to));
+  }
+
+  Future<void> _read(Gallery s, ChapterEntry e, Spot? at) async {
+    final mine = (e, at);
+    setState(() {
+      _opening = mine;
+      _error = null;
+    });
+    Object? error;
+    try {
+      await widget.onRead(s, e, at);
+    } catch (err) {
+      error = err;
+    }
+    if (!mounted || !identical(_opening, mine)) return;
+    setState(() {
+      _error = error;
+      if (error == null) _opening = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = _series, p = Palette(context), text = Theme.of(context).textTheme;
+    final LibraryItem? item = app.library.byKey[widget.chapter.seriesKey] ?? app.library.seriesHolding(widget.chapter.key);
+    return Container(
+      width: ReaderChapters.width,
+      decoration: BoxDecoration(color: p.page, border: BorderDirectional(end: BorderSide(color: p.border))),
+      child: s == null
+          ? const Center(child: Spinner())
+          : CoverAccent(
+              s,
+              item: item,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                  child: Row(children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(Radii.sm),
+                      child: SizedBox(width: 56, height: 80, child: GalleryCover(s, item: item, width: 56)),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(child: TitleText(displayTitle(s), maxLines: 3, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+                  ]),
+                ),
+                if (_error case final e?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('$e', maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.s.error)),
+                      const SizedBox(height: Gaps.min),
+                      if (_opening case (final entry, final at)?)
+                        if (checkSourceOf(e) case final id?)
+                          openCheckButton(id, () => unawaited(_read(s, entry, at)))
+                        else
+                          FilledButton.tonal(onPressed: () => unawaited(_read(s, entry, at)), child: Text(tr('Retry'))),
+                    ]),
+                  ),
+                SizedBox(height: 2, child: _opening != null && _error == null ? const ProgressBar(height: 2) : null),
+                Expanded(
+                  child: PlainRows(
+                    short: true,
+                    child: TopFade(
+                      child: LayoutBuilder(
+                        builder: (context, box) => CustomScrollView(
+                          controller: _scroll ??= ScrollController(initialScrollOffset: math.max(0, (_rowAt(context, s) ?? 0) - box.maxHeight / 3)),
+                          primary: false,
+                          slivers: [
+                            SliverPadding(
+                              padding: const EdgeInsets.fromLTRB(12, 4, 8, 0),
+                              sliver: ChapterList(s, now: widget.chapter.key, onRead: (e, at) => unawaited(_read(s, e, at))),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+    );
+  }
+}

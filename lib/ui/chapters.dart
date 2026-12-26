@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,6 +8,7 @@ import '../core/app.dart';
 import '../core/chapter_filter.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
+import '../core/local_pages.dart';
 import '../core/models.dart';
 import '../core/reading.dart' show ChapterPages, Neighbour;
 import '../core/telemetry.dart';
@@ -129,8 +133,9 @@ Future<Widget> seriesReader(Gallery series) async {
 }
 
 
-/// The chapter after ([direction] 1) or before (-1) [chapter] among those shown, to read on into.
-Future<Neighbour?> neighbourChapter(Gallery chapter, int direction) async {
+/// The series [chapter] is of, with its chapters: as last seen, the library's, or its site's. Null
+/// when none of them has it.
+Future<Gallery?> seriesOf(Gallery chapter) async {
   final saved = app.chapters.savedSeries(chapter.key);
   Gallery? series = app.series.known(chapter.seriesKey) ?? saved?.gallery;
   if (series == null || series.chapters.isEmpty) {
@@ -147,6 +152,12 @@ Future<Neighbour?> neighbourChapter(Gallery chapter, int direction) async {
       // Offline: only saved chapters.
     }
   }
+  return series;
+}
+
+/// The chapter after ([direction] 1) or before (-1) [chapter] among those shown, to read on into.
+Future<Neighbour?> neighbourChapter(Gallery chapter, int direction) async {
+  final series = await seriesOf(chapter);
   if (series == null) return null;
   // Position among all chapters: the current one may be filtered out by now.
   final list = app.chapters.of(series), shown = {for (final e in app.chapters.shown(series)) e.gallery.key};
@@ -155,8 +166,7 @@ Future<Neighbour?> neighbourChapter(Gallery chapter, int direction) async {
   final run = direction > 0 ? list.skip(i + 1) : list.take(i).toList().reversed;
   final next = run.where((e) => app.chapters.readable(e) && shown.contains(e.gallery.key)).firstOrNull;
   if (next == null) return null;
-  final s = series;
-  return (label: next.chapter.label, load: () => chapterPages(s, next));
+  return (label: next.chapter.label, load: () => chapterPages(series, next));
 }
 
 /// A chapter's pages: its saved copy's, or else its source's.
@@ -197,7 +207,13 @@ List<ChapterEntry> _inOrder(Gallery series) {
 class ChapterList extends StatelessWidget {
   final Gallery series;
   final Selection? selection;
-  const ChapterList(this.series, {super.key, this.selection});
+
+  /// The key of the one being read beside the list; null in a list by itself.
+  final String? now;
+
+  /// Reads a chapter, in place of opening the reader.
+  final void Function(ChapterEntry e, Spot? at)? onRead;
+  const ChapterList(this.series, {super.key, this.selection, this.now, this.onRead});
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -226,9 +242,7 @@ class ChapterList extends StatelessWidget {
             }
             return r - skipped;
           }
-          return SliverList.builder(
-            itemCount: rows + 2,
-            itemBuilder: (context, i) {
+          Widget item(BuildContext context, int i) {
               if (i == 0) {
                 final head = Padding(
                   padding: EdgeInsets.fromLTRB(4, 0, 0, gaps.isEmpty ? 8 : 0),
@@ -280,21 +294,64 @@ class ChapterList extends StatelessWidget {
                 last: last,
                 child: list.isEmpty && total > 0
                     ? Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                        padding: PlainRows.of(context) ? const EdgeInsets.only(left: 4) : const EdgeInsets.fromLTRB(16, 8, 8, 8),
                         child: Row(children: [
                           Expanded(child: Text(tr('No chapters match the filter'), style: TextStyle(color: p.muted))),
                           TextButton(onPressed: () => showAllChapters(series), child: Text(tr('Show all'))),
                         ]))
                     : list.isEmpty
-                    ? Padding(padding: const EdgeInsets.all(16), child: Text(tr('No chapters yet'), style: TextStyle(color: p.muted)))
+                    ? Padding(padding: PlainRows.of(context) ? const EdgeInsets.symmetric(horizontal: 4, vertical: 8) : const EdgeInsets.all(16), child: Text(tr('No chapters yet'), style: TextStyle(color: p.muted)))
                     : switch (rowAt(i - 1)) {
-                        final int k => _ChapterRow(series, list[k], sel, list),
+                        final int k => _ChapterRow(series, list[k], sel, list, now: now, onRead: onRead),
                         final g => _GapRow(g as List<(int, int)>),
                       },
               );
-            },
-          );
+          }
+          if (!PlainRows.of(context)) return SliverList.builder(itemCount: rows + 2, itemBuilder: item);
+          return SliverMainAxisGroup(slivers: [
+            SliverToBoxAdapter(child: item(context, 0)),
+            if (list.isEmpty)
+              SliverToBoxAdapter(child: item(context, 1))
+            // All as tall, so opening far down the list builds only what's there.
+            else SliverFixedExtentList.builder(itemExtent: _plainHeight(context), itemCount: rows, itemBuilder: (context, i) => item(context, i + 1)),
+            SliverToBoxAdapter(child: item(context, rows + 1)),
+          ]);
   }
+}
+
+/// How tall a chapter's row is in [PlainRows].
+double _plainHeight(BuildContext context) => math.max(40, measureText(context, 'Ag', Theme.of(context).textTheme.bodyLarge).height + 12);
+
+/// How far down a [ChapterList] in [PlainRows] [e]'s row is.
+double chapterOffset(BuildContext context, Gallery series, ChapterEntry e) {
+  final list = _inOrder(series), at = list.indexWhere((x) => x.gallery.key == e.gallery.key);
+  final gaps = app.settings.b('chapters.gaps') ? app.chapters.gaps(series) : const <(int, int)>[];
+  final before = _gapsBetween(list, gaps).where((g) => g.$1 < at).length;
+  return 40 + (at + before) * _plainHeight(context);
+}
+
+class UnreadDot extends StatelessWidget {
+  const UnreadDot({super.key});
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: tr('Unread'),
+        child: Container(width: 6, height: 6, decoration: BoxDecoration(color: Palette(context).s.primary, shape: BoxShape.circle)),
+      );
+}
+
+/// "Chapter 212, page 12 of 19"; [chapter] is empty for a single book, [pages] 0 when not known.
+String spotLabel(String chapter, int page, int pages) {
+  if (chapter.isEmpty) return pages > 0 ? tr('Page {page} of {pages}', {'page': page + 1, 'pages': pages}) : tr('Page {page}', {'page': page + 1});
+  if (page == 0) return chapter;
+  return pages > 0
+      ? tr('{chapter}, page {page} of {pages}', {'chapter': chapter, 'page': page + 1, 'pages': pages})
+      : tr('{chapter}, page {page}', {'chapter': chapter, 'page': page + 1});
+}
+
+/// "Continue: Chapter 4".
+String readLabel(Gallery series) {
+  final (:at, :started) = app.chapters.progress(series);
+  return at == null ? tr('Read') : '${started ? tr('Continue') : tr('Read')}: ${at.entry.chapter.label}';
 }
 
 /// Listens to downloads itself, so a finished page only rebuilds rows on screen.
@@ -303,13 +360,17 @@ class _ChapterRow extends StatelessWidget {
   final ChapterEntry e;
   final Selection? sel;
   final List<ChapterEntry> shown; // as shown, for "Mark the ones above as read"
-  const _ChapterRow(this.series, this.e, this.sel, this.shown);
+  final String? now;
+  final void Function(ChapterEntry e, Spot? at)? onRead;
+  const _ChapterRow(this.series, this.e, this.sel, this.shown, {this.now, this.onRead});
+
+  void _read(BuildContext context, Spot? at) => onRead != null ? onRead!(e, at) : unawaited(openChapter(context, series, e, at: at));
 
   void _tap(BuildContext context, {required bool done, Spot? spot}) {
     final sel = this.sel, k = HardwareKeyboard.instance;
     if (sel != null && k.isShiftPressed) return sel.extendTo(e.gallery.key);
     if (sel != null && (sel.active || k.isControlPressed || k.isMetaPressed)) return sel.toggle(e.gallery.key);
-    if (app.chapters.readable(e)) openChapter(context, series, e, at: done ? chapterStart : spot);
+    if (app.chapters.readable(e)) _read(context, done ? chapterStart : spot);
   }
 
   void _longPress(BuildContext context, {required bool done}) {
@@ -327,7 +388,7 @@ class _ChapterRow extends StatelessWidget {
         : app.settings.s('detail.chapterOrder') == 'newest' ? shown.sublist(i + 1) : shown.sublist(0, i);
     showActions(context, at: at, [
       MenuAct.header(e.chapter.label),
-      if (app.chapters.readable(e)) MenuAct(tr('Read'), () => openChapter(context, series, e, at: chapterStart), icon: Icons.menu_book, quick: true),
+      if (app.chapters.readable(e)) MenuAct(tr('Read'), () => _read(context, chapterStart), icon: Icons.menu_book, quick: true),
       if (sel != null) MenuAct(tr('Select'), () => sel!.toggle(e.gallery.key), icon: Icons.check_circle_outline, quick: true),
       done
           ? MenuAct(tr('Mark as unread'), () => markChapters(context, [e], read: false), icon: Icons.remove_done)
@@ -348,11 +409,12 @@ class _ChapterRow extends StatelessWidget {
           final pages = e.gallery.pages > 0 ? e.gallery.pages : e.chapter.pages;
           final task = app.downloads.taskFor(e.gallery);
           final busy = task != null && task.status != DlStatus.failed && task.status != DlStatus.done;
-          final facts = [
+          final reached = h != null && !done && pages > 0 ? tr('Page {page} of {pages}', {'page': h.page + 1, 'pages': pages}) : null;
+          final facts = PlainRows.shortOf(context) ? [if (reached == null && pages > 0) plural(pages, '1 page', '{n} pages')] : [
             if (e.chapter.posted != null && e.chapter.posted!.year > 2000) e.chapter.posted!.toIso8601String().substring(0, 10),
             if (e.chapter.groups.isNotEmpty) e.chapter.groups.join(', '),
             if (e.chapter.language.isNotEmpty) e.chapter.language.toUpperCase(),
-            if (h != null && !done && pages > 0) tr('Page {page} of {pages}', {'page': h.page + 1, 'pages': pages}) else if (pages > 0) plural(pages, '1 page', '{n} pages'),
+            if (reached == null && pages > 0) plural(pages, '1 page', '{n} pages'),
             if (e.item != null) tr('Saved'),
           ];
           final picking = sel?.active ?? false, picked = sel?.keys.contains(e.gallery.key) ?? false;
@@ -391,29 +453,62 @@ class _ChapterRow extends StatelessWidget {
           } else {
             trailing = const SizedBox(width: 48);
           }
+          final plain = PlainRows.of(context), here = now == e.gallery.key, started = now == null ? h != null && !done : here;
+          final under = reached != null || facts.isNotEmpty
+              ? Text.rich(
+                  TextSpan(children: [
+                    if (reached != null) TextSpan(text: reached, style: TextStyle(color: p.s.primary)),
+                    if (reached != null && facts.isNotEmpty) const TextSpan(text: '  ·  '),
+                    TextSpan(text: facts.join('  ·  ')),
+                  ]),
+                  maxLines: plain ? 1 : null,
+                  overflow: plain ? TextOverflow.ellipsis : null,
+                  style: text.bodySmall?.copyWith(color: done && !plain ? p.done : p.muted))
+              : null;
+          final radius = plain ? BorderRadius.circular(Radii.sm) : null;
+          final name = Text(e.chapter.label,
+              maxLines: plain ? 1 : 2,
+              overflow: TextOverflow.ellipsis,
+              style: text.bodyLarge?.copyWith(
+                  color: done ? (plain ? p.muted : p.done) : app.chapters.readable(e) ? null : p.muted, fontWeight: started ? FontWeight.w600 : null));
           return InkWell(
+            borderRadius: radius,
             onTap: app.chapters.readable(e) || sel != null ? () => _tap(context, done: done, spot: h?.spot) : null,
             onLongPress: () => _longPress(context, done: done),
             onSecondaryTapUp: (d) => _menu(context, d.globalPosition, done: done),
             child: Ink(
-             color: picked ? p.s.primaryContainer.withValues(alpha: .45) : null,
-             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+             decoration: BoxDecoration(
+                 borderRadius: radius,
+                 color: picked || here
+                     ? p.s.primaryContainer.withValues(alpha: .45)
+                     // The one being read, as rows on the page have no lines to find it by.
+                     : plain && started
+                         ? p.s.onSurface.withValues(alpha: .07)
+                         : null),
+             child: ConstrainedBox(constraints: BoxConstraints(minHeight: plain ? _plainHeight(context) : 0), child: Padding(
+              padding: plain ? const EdgeInsets.fromLTRB(4, 0, 4, 0) : const EdgeInsets.fromLTRB(0, 6, 4, 6),
               child: Row(children: [
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(e.chapter.label,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.bodyLarge?.copyWith(
-                            color: done || !app.chapters.readable(e) ? p.muted : null, fontWeight: h != null && !done ? FontWeight.w600 : null)),
-                    if (facts.isNotEmpty)
-                      Text(facts.join('  ·  '), style: text.bodySmall?.copyWith(color: p.muted)),
-                  ]),
+                SizedBox(
+                  width: 16,
+                  child: done
+                      ? null
+                      : Center(
+                          child: const UnreadDot(),
+                        ),
                 ),
+                if (plain) ...[
+                  Expanded(flex: 3, child: name),
+                  if (under != null) ...[
+                    const SizedBox(width: 16),
+                    // In a narrow column it's a few words, which the name makes room for.
+                    if (PlainRows.shortOf(context)) under else Expanded(flex: 2, child: Align(alignment: AlignmentDirectional.centerEnd, child: under)),
+                  ],
+                  const SizedBox(width: 8),
+                ] else
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [name, ?under])),
                 trailing,
               ]),
-             ),
+             )),
             ),
           );
         },
@@ -427,11 +522,11 @@ class _GapRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        padding: PlainRows.of(context) ? const EdgeInsets.symmetric(horizontal: 16) : const EdgeInsets.fromLTRB(16, 10, 16, 10),
         child: Row(children: [
           Icon(Icons.warning_amber_rounded, size: 18, color: StatusColors.warn(context)),
           const SizedBox(width: 10),
-          Expanded(child: Text(_missingLabel(gaps), style: RowText.help(context))),
+          Expanded(child: Text(_missingLabel(gaps), maxLines: PlainRows.of(context) ? 1 : null, overflow: PlainRows.of(context) ? TextOverflow.ellipsis : null, style: RowText.help(context))),
         ]),
       );
 }

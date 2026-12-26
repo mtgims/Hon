@@ -1,7 +1,7 @@
 part of 'reader_screen.dart';
 
-/// Pages that turn: left to right, right to left or down, a spread at a time, with a gap
-/// between chapters.
+/// Pages that turn: left to right, right to left or down, a spread at a time. A chapter's last page
+/// turns into the next one's first, which says its name for a moment.
 mixin _PagerView on _ReaderBase {
   PageController? pager;
 
@@ -16,8 +16,51 @@ mixin _PagerView on _ReaderBase {
   /// meanwhile carries the slide on to the next page.
   late final _slide = AnimationController(vsync: this, duration: Motion.medium)..addListener(_slid);
 
+  /// The chapter just turned to says so: its name, and its page's colours behind it.
+  late final _cue = AnimationController(vsync: this, duration: Delays.chapterName, animationBehavior: AnimationBehavior.preserve, value: 1);
+  late final _cueShown = _cue.drive(_Held());
+  (ReadChapter, int)? _cueFor;
+  ReadChapter? _cueLast;
+
+  void cueChapter() {
+    final (last, now) = (_cueLast, (chapter, page));
+    _cueLast = chapter;
+    if (webtoon || reading.gap != null || last == null) {
+      _cue.value = 1;
+    } else if (!identical(last, chapter)) {
+      _cueFor = now;
+      _cue.forward(from: 0);
+    } else if (_cueFor != now && _cue.value < _Held.out) {
+      _cue.forward(from: Motion.on ? _Held.out : 1);
+    }
+    // Ready before the chapter's end is reached.
+    final k = reading.chapters.indexOf(chapter) + 1;
+    if (!glowing || page < count - 3 || k >= reading.chapters.length) return;
+    webtoon ? glows.between(chapter, reading.chapters[k]) : glows.behind(reading.chapters[k], 0);
+  }
+
+  /// The empty room at each side of the page shown.
+  double get _beside {
+    final fit = app.settings.s('reader.fit');
+    if (reading.slots[reading.at] case PageSlot(:final chapter, :final pages)) {
+      final groups = chapter.session.groupsOf(pages, joinStrips: app.settings.b('reader.joinStrips'));
+      if (!pages.every(chapter.session.heights.containsKey)) return 0;
+      if (fit != 'contain' && groups.length == 1) return (viewW - chapter.session.fitSize(groups.single, fit, Size(viewW, viewH)).width) / 2;
+      final each = viewW / groups.length;
+      final wide = [for (final g in groups) math.min(each, chapter.session.fitSize(g, 'height', Size(viewW, viewH)).width)].fold(0.0, math.max);
+      return (viewW - wide * groups.length) / 2;
+    }
+    return 0;
+  }
+
+  Widget _cueView() {
+    final (c, _) = _cueFor!;
+    return FadeTransition(opacity: _cueShown, child: ChapterCue(c, beside: _beside, background: background));
+  }
+
   void disposePager() {
     pager?.dispose();
+    _cue.dispose();
     _slide.dispose();
   }
 
@@ -173,7 +216,24 @@ mixin _PagerView on _ReaderBase {
         if (n.dragDetails != null) _slide.stop();
         return false;
       },
-      child: pv,
+      child: Stack(fit: StackFit.expand, children: [
+        if (_cueFor case (final c, final i) when glowing)
+          RepaintBoundary(child: CustomPaint(painter: GlowBehind(() => glows.behind(c, i), _cueShown, glows))),
+        pv,
+        if (_cueFor != null && !bars && !zoomed) IgnorePointer(child: _cueView()),
+      ]),
     );
+  }
+}
+
+/// In quickly, held, and out: how strong a chapter's cue is over its time. Without animations it's
+/// there and then gone.
+class _Held extends Animatable<double> {
+  static const out = .78;
+
+  @override
+  double transform(double t) {
+    if (!Motion.on) return t < out ? 1 : 0;
+    return t < .08 ? Curves.easeOut.transform(t / .08) : t < out ? 1 : 1 - Curves.easeInOut.transform((t - out) / (1 - out));
   }
 }

@@ -4,7 +4,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/main.dart';
-import 'package:hon/ui/blacklist_screen.dart';
+import 'package:hon/ui/rule_editor.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
