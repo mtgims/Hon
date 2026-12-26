@@ -23,6 +23,7 @@ import 'library_screen.dart';
 import 'history_screen.dart';
 import 'catalogue_screen.dart';
 import 'library_folder.dart';
+import 'downloads_screen.dart';
 import 'lists.dart';
 import 'new_chapters_screen.dart';
 import 'search_screen.dart';

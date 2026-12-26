@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/local_pages.dart';
@@ -827,6 +828,42 @@ Future<void> tour(Audit a) async {
     await settle(t);
     await a.check(sections[s]!.$1);
     await a.menusHere();
+    if (s == 'downloads') {
+      final chapters = Site.series.chapters, was = nav.downloadsView.value;
+      Gallery of(int n) => Site.series.chapterOf(chapters[n]);
+      app.downloads.tasks.addAll([
+        DlTask(of(0), DlStatus.running)..done = 7,
+        DlTask(of(1)),
+        DlTask(of(2), DlStatus.paused)..done = 3,
+        DlTask(of(3), DlStatus.failed)..error = tr('The site took too long to answer. Try again in a few minutes.'),
+        DlTask(of(4), DlStatus.done),
+        DlTask(Gallery(source: Site.series.source, id: 'whole', title: 'A whole series with a long name, asked for its chapters', kind: 'series'), DlStatus.running),
+      ]);
+      nav.downloadsView.value = 'queue';
+      await settle(t);
+      await a.check('Downloads › queue');
+      await a.menusHere();
+      if (!a.touch) {
+        await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await t.tap(find.byType(GalleryCard).hitTestable().at(1));
+        await t.tap(find.byType(GalleryCard).hitTestable().at(2));
+        await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await settle(t);
+        await a.check('Downloads › queue, some selected');
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+      app.downloads.tasks.clear();
+      nav.downloadsView.value = was;
+      await settle(t);
+      final saved = app.shelf.saved;
+      saved.filter['library'] = 'yes';
+      app.shelf.categoryChanged(saved);
+      await settle(t);
+      await a.check('Downloads › saved, filtered');
+      saved.filter.clear();
+      app.shelf.categoryChanged(saved);
+      await settle(t);
+    }
     if (s == 'updates') {
       final series = app.shelf[Site.series.seriesKey]!.gallery, chapters = await app.shelf.chaptersOf(series.seriesKey);
       app.shelf.refresh(Gallery(source: series.source, id: series.id, title: series.title, kind: 'series', chapters: [

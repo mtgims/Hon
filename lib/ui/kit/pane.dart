@@ -160,7 +160,8 @@ class Pane extends StatelessWidget {
         _covered(search, clear ? null : p.page, Container(
           constraints: const BoxConstraints(minHeight: 60),
           padding: EdgeInsets.only(left: canPop ? 8 : heading == null ? 24 : 24 - Pane.headingInset, right: 16),
-          decoration: BoxDecoration(border: Border(bottom: toolbar == null && !clear ? BorderSide(color: p.border) : BorderSide.none)),
+          // As high without the line, or the title moves as a page gets one.
+          decoration: BoxDecoration(border: Border(bottom: toolbar == null ? BorderSide(color: clear ? Colors.transparent : p.border) : BorderSide.none)),
           child: Row(children: [
             if (canPop) ...[
               IconButton(

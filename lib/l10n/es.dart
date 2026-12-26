@@ -741,6 +741,8 @@ const es419 = <String, Object>{
   'In progress': 'En curso',
   'Finished': 'Terminadas',
   'Paused': 'En pausa',
+  'Starting…': 'Empezando…',
+  'All chapters': 'Todos los capítulos',
   'Resume all': 'Reanudar todas',
   'Pause all': 'Pausar todas',
   'Retry failed': 'Reintentar las fallidas',

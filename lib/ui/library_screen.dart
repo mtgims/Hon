@@ -14,6 +14,7 @@ import 'beside.dart';
 import 'kit/kit.dart';
 import 'library_top.dart';
 import 'move_screen.dart';
+import 'downloads_screen.dart';
 import 'gallery_card.dart';
 import 'import_screen.dart';
 import 'mihon_screen.dart';
@@ -72,10 +73,9 @@ List<MenuAct> categoryActions(BuildContext context, ShelfCategory c) {
 }
 
 class LibraryScreen extends StatefulWidget {
-  /// Downloads › Saved; [switcher] goes where the category tabs would.
+  /// Downloads › Saved, whose switch goes where the category tabs would.
   final bool saved;
-  final Widget? switcher;
-  const LibraryScreen({super.key, this.saved = false, this.switcher});
+  const LibraryScreen({super.key, this.saved = false});
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
@@ -173,10 +173,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   /// The search field and the order, in the bar of a window with room for them.
-  List<Widget> _tools(BuildContext context, ShelfCategory c, String label, double width) {
+  List<Widget> _tools(BuildContext context, ShelfCategory c, String label, double bar, double others) {
     final sorts = librarySorts, sort = sorts[c.sort] ?? '';
-    // The bar gives its buttons six tenths of itself, and three more stand after these.
-    final room = width * .6 - 3 * 48 - Gaps.min;
+    // [others]: the buttons after these.
+    final room = bar - others - Gaps.min;
     final named = room - measureText(context, sort, Theme.of(context).textTheme.labelLarge).width - 76, least = measureText(context, label, Theme.of(context).textTheme.bodyLarge).width + 72, fits = named >= least;
     return [
       SizedBox(
@@ -265,13 +265,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
           final desk = isDesktop(context), saved = widget.saved;
           final tabs = libraryTabs(), c = saved ? app.shelf.saved : shownCategory();
           final rows = _rows = _rowsFor(c);
-          final beside = roomy && !saved && app.settings.b('lib.panel') && _allRows(c).isNotEmpty;
+          final beside = roomy && app.settings.b('lib.panel') && _allRows(c).isNotEmpty;
           final asList = desk && (c.display.isEmpty ? app.settings.s('grid.layout') : c.display) == 'list';
           selection.order = [for (final r in rows) r.title.gallery.key];
           final total = saved ? savedTitles(app.shelf, app.library).length : libraryCount(app.shelf);
           final filters = c.filter.length;
           final inSidebar = desk && app.settings.b('side.categories') && app.settings.s('side.mode') != 'icons' && MediaQuery.sizeOf(context).width >= 900;
-          final showTabs = !saved && !inSidebar;
+          final showTabs = !saved && !inSidebar, inBar = saved && DownloadsHeading.fits(context, width);
           final moved = saved ? 0 : app.shelf.movedDownloads;
           final banner = moved == 0 ? null : _MovedBanner(moved);
           final importing = app.localImport.active.value ? const ImportBanner() : null;
@@ -300,7 +300,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ?importing,
                     ?moving,
                     ?banner,
-                    if (widget.switcher case final w?) Padding(padding: const EdgeInsets.only(bottom: 8), child: w),
+                    if (saved) const Padding(padding: EdgeInsets.only(bottom: 8), child: DownloadsSwitch()),
                     if (count != null && heading != null) Text(count, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Palette(context).muted)),
                   ]));
           final swipes = showTabs && header != null && app.settings.b('lib.swipe');
@@ -308,7 +308,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ?importing,
             ?moving,
             ?banner,
-            ?widget.switcher,
+            if (saved && !inBar) const DownloadsSwitch(),
             if (count != null && heading != null) Text(count, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Palette(context).muted)),
           ];
           Widget withHeader(Widget w) => header == null ? w : Column(children: [header, Expanded(child: w)]);
@@ -319,8 +319,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
               : query.isNotEmpty || filters > 0
                   ? tr('No matches')
                   : tr('Nothing in {category} yet', {'category': c.name});
-          final options = BarAction(Icons.filter_list, filters == 0 ? tr('Filter, sort and display') : tr('Filters: {n}', {'n': filters}),
-              () => showLibraryOptions(context, c), iconOnly: filters == 0);
+          final own = beside ? width - Beside.panelOf(width) : width;
+          final filtersLabel = tr('Filters: {n}', {'n': filters});
+          final others = 3 * 48 + (filters == 0 || inBar ? 0.0 : 16 + measureText(context, filtersLabel, Theme.of(context).textTheme.labelLarge).width);
+          void openOptions() => showLibraryOptions(context, c);
+          // Beside the switch there's no room for its name.
+          final options = inBar && filters > 0
+              ? IconButton(tooltip: filtersLabel, icon: Badge(label: Text('$filters'), child: const Icon(Icons.filter_list, size: 20)), onPressed: openOptions)
+              : BarAction(Icons.filter_list, filters == 0 ? tr('Filter, sort and display') : filtersLabel, openOptions, iconOnly: filters == 0);
           final label = saved ? tr('Search downloads') : tr('Search the library');
           final search = BarAction(Icons.search, label, _openSearch, iconOnly: true);
           final books = _reading(c);
@@ -342,7 +348,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           final page = Pane(
             clear: beside,
             title: saved ? tr('Downloads') : desk && c.id != Shelf.allId ? c.name : tr('Library'),
-            heading: heading,
+            heading: inBar ? const DownloadsHeading() : heading,
             subtitle: heading == null ? count : null,
             search: roomy || !searching && query.isEmpty
                 ? null
@@ -353,7 +359,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     onChanged: (v) => setState(() => query = v),
                     onClosed: () => setState(() => searching = false)),
             actions: [
-              if (roomy) ..._tools(context, c, label, beside ? width - Beside.panelOf(width) : width) else KeyedSubtree(key: _icon, child: search),
+              if (roomy) ..._tools(context, c, label, inBar ? math.min(own * .6, own - DownloadsHeading.widthOf(context) - 52) : own * .6, others) else KeyedSubtree(key: _icon, child: search),
               if (desk)
                 BarAction(asList ? Icons.grid_view : Icons.view_list, asList ? tr('Show as covers') : tr('Show as a list'), () => _switchView(c, asList), iconOnly: true),
               options,

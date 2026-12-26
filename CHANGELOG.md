@@ -58,6 +58,7 @@ and the files it exports and imports (settings, rules, backups).
 - **Search on computers.** Type in the sidebar's box. A search of all your sources lists each title once, with the languages it's in. Beside it are the best versions in each language: pick another copy with Use this.
 - **Updates and History on computers.** Both are tables by day, with the picked title and its chapters beside them. Double-click a row to read. Ctrl+click several to mark, download or remove them together. Updates can show unread chapters only.
 - **Chapters beside the page.** On computers, the list button in the reader shows the series' chapters next to the page. Click one to read it. Hon remembers whether you left the list open.
+- **Downloads on computers.** The queue is a table with each download's progress. Ctrl+click several to pause, resume or remove them together. Saved shows the picked title beside the covers.
 - **Keyboard on computers.** Page Up, Page Down, Home and End scroll any page, Escape goes back, the menu key opens an item's menu, and Tab moves between the sidebar and the page.
 - **Window size.** On computers Hon opens at the size you left it, maximized or not.
 - **Reading progress on covers.** A ribbon shows how far you've read, and the line under the title how many chapters are left.

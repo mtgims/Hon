@@ -170,10 +170,11 @@ class Spinner extends StatelessWidget {
 class ProgressBar extends StatelessWidget {
   final double? value, height;
   final BorderRadius? radius;
-  const ProgressBar({super.key, this.value, this.height, this.radius});
+  final Color? color;
+  const ProgressBar({super.key, this.value, this.height, this.radius, this.color});
 
   @override
-  Widget build(BuildContext context) => RepaintBoundary(child: LinearProgressIndicator(value: value, minHeight: height, borderRadius: radius));
+  Widget build(BuildContext context) => RepaintBoundary(child: LinearProgressIndicator(value: value, minHeight: height, borderRadius: radius, color: color));
 }
 
 /// Scrolls sideways on touch, wraps on desktop.

@@ -28,7 +28,7 @@ import 'package:hon/ui/chapters.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/feed.dart';
 import 'package:hon/ui/gallery_card.dart';
-import 'package:hon/ui/lists.dart';
+import 'package:hon/ui/downloads_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
@@ -2014,13 +2014,9 @@ void main() {
       nav.downloadsView.value = null; // opens on the queue: something is waiting
       await t.pumpWidget(const MaterialApp(home: DownloadsScreen()));
       await t.pumpAndSettle();
-      if (style.isEmpty) {
-        await t.tap(find.text('Cancel all'));
-      } else {
-        await t.tap(find.byTooltip('More'));
-        await t.pumpAndSettle();
-        await t.tap(find.text('Cancel all…'));
-      }
+      await t.tap(find.byTooltip('More'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Cancel all…'));
       await t.pumpAndSettle();
       expect(find.text('Cancel 30 downloads?'), findsOneWidget);
       await t.tap(find.text('Cancel all').last);

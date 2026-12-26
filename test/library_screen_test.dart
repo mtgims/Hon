@@ -15,7 +15,7 @@ import 'package:hon/main.dart';
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/library_screen.dart';
-import 'package:hon/ui/lists.dart';
+import 'package:hon/ui/downloads_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
@@ -92,6 +92,39 @@ class Grown extends Source {
 }
 
 void main() {
+  for (final clicked in [true, false]) {
+    testWidgets('Ctrl+click on a cover adds to the one ${clicked ? 'clicked before' : 'the Library opened on'}', (t) async {
+      await start(t, layout: 'desktop', size: const Size(1400, 860));
+      fill();
+      await t.pumpWidget(const MaterialApp(home: LibraryScreen()));
+      await t.pumpAndSettle();
+      Finder card(String s) => find.ancestor(of: find.descendant(of: find.byType(GalleryCard), matching: find.text(s)), matching: find.byType(GalleryCard));
+      Set<String> checked() => {
+            for (final s in ['Alpha', 'Beta', 'Gamma'])
+              if (find.descendant(of: card(s), matching: find.byIcon(Icons.check)).evaluate().isNotEmpty) s,
+          };
+      Future<void> ctrl(String s) async {
+        await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await t.tap(card(s));
+        await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await t.pumpAndSettle();
+      }
+
+      if (clicked) {
+        await t.tap(card('Alpha'));
+        await t.pumpAndSettle();
+      }
+      await ctrl('Beta');
+      expect(find.text('2 selected'), findsOneWidget);
+      final first = clicked ? 'Alpha' : 'Gamma';
+      expect(checked(), {first, 'Beta'});
+      await ctrl(first);
+      expect(checked(), {'Beta'});
+      final outline = (t.widgetList<Material>(find.descendant(of: card(first), matching: find.byType(Material))).first.shape! as RoundedRectangleBorder).side;
+      expect(outline.color, isNot(Theme.of(t.element(card(first))).colorScheme.primary), reason: 'taken out, it still looked selected');
+    });
+  }
+
   testWidgets('a category\'s new sort works out only its own rows again, shows at once and keeps the cards', (t) async {
     await start(t);
     fill();
@@ -606,7 +639,7 @@ void main() {
 
       if (layout == 'desktop') {
         await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await t.tap(find.text('Delta'));
+        await t.tap(find.descendant(of: find.byType(GalleryCard), matching: find.text('Delta')));
         await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       } else {
         await t.longPress(find.text('Delta'));

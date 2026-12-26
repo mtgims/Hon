@@ -112,7 +112,11 @@ class WaitLine extends StatefulWidget {
   final Source? source;
   final TextStyle? style;
   final TextAlign textAlign;
-  const WaitLine(this.source, {super.key, this.style, this.textAlign = TextAlign.center});
+  final int maxLines;
+
+  /// Shown while nothing waits.
+  final Widget or;
+  const WaitLine(this.source, {super.key, this.style, this.textAlign = TextAlign.center, this.maxLines = 2, this.or = const SizedBox.shrink()});
 
   @override
   State<WaitLine> createState() => _WaitLineState();
@@ -146,8 +150,8 @@ class _WaitLineState extends State<WaitLine> {
 
   @override
   Widget build(BuildContext context) => _text.isEmpty
-      ? const SizedBox.shrink()
-      : Text(_text, textAlign: widget.textAlign, maxLines: 2, overflow: TextOverflow.ellipsis, style: widget.style);
+      ? widget.or
+      : Text(_text, textAlign: widget.textAlign, maxLines: widget.maxLines, overflow: TextOverflow.ellipsis, style: widget.style);
 }
 
 String timeAgo(DateTime t) {
