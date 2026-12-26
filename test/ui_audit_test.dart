@@ -17,6 +17,7 @@ import 'package:hon/core/l10n.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/reading_mode.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
@@ -870,6 +871,12 @@ Future<void> tour(Audit a) async {
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
   await settle(t, 6);
   await a.check('Series page');
+  app.downloads.file!.show(error: tr('the disk is full'));
+  await settle(t, 2);
+  expect(find.textContaining(tr('the disk is full')), findsOneWidget);
+  await a.check('Series page › a notice over it');
+  app.downloads.file!.show();
+  await settle(t, 2);
   await a.menusHere();
   // A wide window has it under the title, with no tab.
   if (find.text(tr('About')).evaluate().isNotEmpty) {
@@ -890,6 +897,12 @@ Future<void> tour(Audit a) async {
   await t.drag(find.byType(GalleryGrid).hitTestable().first, const Offset(0, -500));
   await settle(t);
   await a.check('Library, scrolled', targets: false);
+  app.downloads.file!.show(error: tr('the disk is full'));
+  await settle(t, 2);
+  expect(find.textContaining(tr('the disk is full')), findsOneWidget);
+  await a.check('Library › a notice over it', targets: false);
+  app.downloads.file!.show();
+  await settle(t, 2);
   await t.drag(find.byType(GalleryGrid).hitTestable().first, const Offset(0, 2000));
   await settle(t);
   app.settings.set('lib.reading', 'line');
@@ -1061,6 +1074,32 @@ Future<void> tour(Audit a) async {
   root.pop();
   await settle(t);
   app.settings.set('reader.runOn', true);
+
+  // From a chapter's last page into the next one, turning pages and scrolling.
+  for (final mode in ['ltr', 'webtoon']) {
+    app.settings.pickMode(chapter, mode, tall: false);
+    root.push(MaterialPageRoute<void>(
+        builder: (_) => ReaderScreen(chapter, pages: pages, start: pages.length - 1, chapters: (g, d) async {
+              if (d < 0 || g.key != chapter.key) return null;
+              final c = Site.series.chapters[2];
+              return (label: c.label, load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
+            })));
+    await settle(t, 6);
+    if (mode == 'ltr') {
+      await t.drag(find.byType(PageView), Offset(-t.view.physicalSize.width / t.view.devicePixelRatio * .8, 0));
+    } else {
+      final strip = t.widget<ListView>(find.descendant(of: find.byType(ReaderScreen), matching: find.byType(ListView))).controller!;
+      for (var i = 0; i < 20 && find.text(tr('Finished: {chapter}', {'chapter': chapter.chapterTitle})).hitTestable().evaluate().isEmpty; i++) {
+        strip.jumpTo(strip.offset + 200);
+        await t.pump();
+      }
+    }
+    await settle(t, 6);
+    expect(find.text(Site.series.chapters[2].label), findsWidgets, reason: mode);
+    await a.check('Reader › into the next chapter ($mode)');
+    root.pop();
+    await settle(t);
+  }
 
   // Opened before its chapter came: a spinner, or what went wrong.
   unawaited(root.push(MaterialPageRoute<void>(builder: (_) => ReaderLoading(title: Site.series.title, load: () => Completer<Widget>().future))));

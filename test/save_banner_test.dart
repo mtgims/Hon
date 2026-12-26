@@ -6,6 +6,8 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
+import 'package:hon/ui/library_top.dart';
+import 'package:hon/ui/navigation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:hon/core/hon_db.dart';
@@ -105,6 +107,31 @@ void main() {
     await t.pump();
     expect(find.textContaining('Sign-ins'), findsNothing);
     await t.pump(const Duration(seconds: 1)); // a save the shell scheduled
+  });
+
+  testWidgets('the Library goes on to the top behind a notice, with its own things below it', (t) async {
+    await start(t, secrets: Secrets(Keyring({}, readFails: true), () async => true));
+    await t.runAsync(() async => app.shelf.add(Gallery(source: 'site', id: '1', title: 'Work 1')));
+    app.settings.set('ui.layout', 'desktop');
+    nav.go('library');
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    final notice = find.ancestor(of: find.textContaining("Sign-ins won't be kept"), matching: find.byType(Material)).first;
+    final bottom = t.getRect(notice).bottom;
+    expect(bottom, greaterThan(40));
+    expect(t.getRect(find.byType(LibraryBeside)).top, 0, reason: 'the blurred cover starts at the top');
+    final titles = find.text('Work 1');
+    expect(titles, findsWidgets);
+    for (var i = 0; i < titles.evaluate().length; i++) {
+      expect(t.getRect(titles.at(i)).top, greaterThan(bottom));
+    }
+    final header = find.descendant(of: find.byType(LibraryBeside), matching: find.byType(IconButton)).first;
+    final before = t.getRect(header).top;
+    expect(before, greaterThanOrEqualTo(bottom));
+    app.secrets.dismissProblem();
+    await t.pump();
+    expect(t.getRect(header).top, lessThan(before), reason: 'the room is given back');
+    await t.pump(const Duration(seconds: 1));
   });
 
   testWidgets('quitting with something unsaved is held once; quitting again quits', (t) async {

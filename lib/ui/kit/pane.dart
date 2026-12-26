@@ -153,7 +153,7 @@ class Pane extends StatelessWidget {
     final canPop = hasPageBelow(context);
     return Scaffold(
       backgroundColor: clear ? Colors.transparent : p.page,
-      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      body: SafeArea(left: false, right: false, bottom: false, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _covered(search, p.page, Container(
           constraints: const BoxConstraints(minHeight: 60),
           padding: EdgeInsets.only(left: canPop ? 8 : heading == null ? 24 : 24 - Pane.headingInset, right: 16),
@@ -199,7 +199,7 @@ class Pane extends StatelessWidget {
             child: toolbar,
           ),
         Expanded(child: clear ? TopFade(child: body) : body),
-      ]),
+      ])),
     );
   }
 }

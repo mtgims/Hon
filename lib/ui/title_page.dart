@@ -341,6 +341,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
         if (look != CoverLook.none)
           Positioned(left: 0, right: 0, top: 0, height: backH, child: _Backdrop(scroll: null, look: look, height: backH, cover: widget.cover!)),
         Positioned.fill(
+          top: MediaQuery.paddingOf(context).top,
           child: Column(children: [
             SizedBox(
               height: kToolbarHeight,

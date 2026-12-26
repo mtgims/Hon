@@ -84,7 +84,8 @@ class LibraryBeside extends StatelessWidget {
                     Container(
                       width: width,
                       decoration: BoxDecoration(color: p.card.withValues(alpha: .45), border: BorderDirectional(start: BorderSide(color: p.border))),
-                      child: _CoverAccent(key: ValueKey(row.title.key), row, child: _PickedTitle(row, pick: pick)),
+                      child: SafeArea(
+                        left: false, right: false, bottom: false, child: _CoverAccent(key: ValueKey(row.title.key), row, child: _PickedTitle(row, pick: pick))),
                     ),
                 ]),
               ]),
