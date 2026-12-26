@@ -21,6 +21,9 @@ bool iosStyle(BuildContext c) =>
 /// Where a column narrower than its page sits: beside the sidebar on desktop, centered on touch.
 Alignment columnAlign(BuildContext c) => isDesktop(c) ? Alignment.topLeft : Alignment.topCenter;
 
+/// Around a page of settings; on computers its rows start where the page's title does.
+EdgeInsets settingsPadding(BuildContext c) => isDesktop(c) ? const EdgeInsets.fromLTRB(24, 20, 24, 24) : const EdgeInsets.all(16);
+
 bool isTablet(BuildContext c) => !isDesktop(c) && MediaQuery.sizeOf(c).shortestSide >= 600;
 
 /// Two columns on touch when there's room, unless turned off.

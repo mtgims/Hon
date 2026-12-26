@@ -216,6 +216,36 @@ void main() {
     expect(find.textContaining(RegExp(r'^Site \d+$'), skipOffstage: false).evaluate().length, lessThan(30));
   });
 
+  testWidgets('a wide window has repos and updates beside the installed ones, which can be searched', (t) async {
+    await start(t, const Size(1400, 860));
+    for (var i = 0; i < 60; i++) {
+      final id = 'site${i.toString().padLeft(3, '0')}';
+      app.extensions.installed[id] = Installed(id, '1.0.0', '', {'name': 'Site ${i.toString().padLeft(3, '0')}', 'site': 'https://$id.example/'});
+    }
+    app.settings.nav = ['library', 'extensions', 'settings'];
+    await t.pumpWidget(const ReaderApp());
+    await t.pump();
+    nav.go('extensions');
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(find.text('Repos')).dx, greaterThan(t.getTopRight(find.text('Site 000')).dx));
+    expect(find.text('Check now').hitTestable(), findsOneWidget);
+    expect(find.text('Repos'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Search extensions'), '042');
+    await t.pumpAndSettle();
+    expect(find.text('Site 042'), findsOneWidget);
+    expect(find.text('Site 000'), findsNothing);
+    await t.enterText(find.widgetWithText(TextField, '042'), 'zzz');
+    await t.pumpAndSettle();
+    expect(find.text('Nothing found'), findsOneWidget);
+    expect(t.takeException(), isNull);
+
+    t.view.physicalSize = const Size(1900, 1000);
+    openSettings('Extensions');
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(find.text('Repos').hitTestable()).dy, closeTo(t.getTopLeft(find.text('Installed').hitTestable()).dy, 12));
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets("a repo page offers another source's copy only as a replacement, which drops the sign-in", (t) async {
     await start(t, const Size(390, 844), layout: 'touch', style: 'material');
     late String url;

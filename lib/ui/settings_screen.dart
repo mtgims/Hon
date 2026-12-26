@@ -594,7 +594,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           final p = Palette(context), desk = isDesktop(context), tiled = settingsLook(context);
           final two = desk ? width > 720 : touchColumns(context, width, min: 800);
           final current = _all.where((c) => c.name == nav.settingsCategory.value).firstOrNull;
-          final pad = EdgeInsets.all(desk ? 28 : 16);
+          final pad = settingsPadding(context);
           // The list keeps its place while a page is open. Only it has a storage key: pages start at the top.
           Widget scroll(Widget w, {bool list = false}) => SingleChildScrollView(
                 key: list ? PageStorageKey('settings-list $_visit') : ValueKey('${nav.settingsCategory.value}${filter.isEmpty}'),

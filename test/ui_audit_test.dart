@@ -34,7 +34,7 @@ import 'package:hon/ui/widgets.dart' show confirm;
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
-import 'package:hon/extensions/extensions.dart' show WiderReach;
+import 'package:hon/extensions/extensions.dart' show Installed, WiderReach;
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
@@ -875,6 +875,21 @@ Future<void> tour(Audit a) async {
       await a.menusHere();
       app.settings.tabs = const [];
       await settle(t);
+    }
+    if (s == 'extensions') {
+      final had = {...app.extensions.installed};
+      for (var i = 0; i < 12; i++) {
+        app.extensions.installed['many$i'] = Installed('many$i', '1.0.$i', '', {'name': i == 3 ? 'A site with quite a long name of its own' : 'Made-up site $i', 'site': 'https://many$i.example/', 'languages': ['en']});
+      }
+      t.element(find.byType(ExtensionsPage).hitTestable()).markNeedsBuild();
+      nav.go('library');
+      await settle(t);
+      nav.go('extensions');
+      await settle(t);
+      await a.check('Extensions › many');
+      app.extensions.installed
+        ..clear()
+        ..addAll(had);
     }
     if (s == 'blacklist') {
       app.settings.rules = [
