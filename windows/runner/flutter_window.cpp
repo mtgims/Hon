@@ -18,7 +18,7 @@ constexpr int kMinHeight = 480;
 int IntIn(const flutter::EncodableMap& map, const char* key) {
   const auto it = map.find(flutter::EncodableValue(key));
   if (it == map.end()) return 0;
-  if (const auto* small = std::get_if<int32_t>(&it->second)) return *small;
+  if (const auto* number = std::get_if<int32_t>(&it->second)) return *number;
   return 0;
 }
 
