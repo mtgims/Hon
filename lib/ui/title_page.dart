@@ -128,8 +128,6 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
   /// The scroll offset at which the tabs' content starts under the bar.
   double _tabsPin = double.infinity;
 
-  static const _tabsHeight = 70.0;
-
   @override
   void didUpdateWidget(TitlePage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -169,7 +167,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                 : widget.look;
         final top = MediaQuery.paddingOf(context).top;
         final ios = iosStyle(context);
-        final barH = top + (ios ? Glass.bar + 4 : kToolbarHeight);
+        final barH = top + (ios ? Glass.bar + 4 : kToolbarHeight), tabsH = _Segments.heightOf(context) + 16;
         final pad = wide ? 32.0 : 20.0;
         final room = math.max(pad, (box.maxWidth - 1180) / 2);
         final heroH = look == CoverLook.poster ? math.min(box.maxWidth * 1.15, math.max(380.0, box.maxHeight * .64)).clamp(340.0, 560.0) : 0.0;
@@ -250,8 +248,8 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
             ),
           if (multi)
             SliverLayoutBuilder(builder: (context, c) {
-              _tabsPin = math.max(0, c.precedingScrollExtent - barH + (inBar ? _tabsHeight : 0));
-              return SliverPersistentHeader(pinned: !inBar, delegate: _TabsDelegate(this, room: room, height: _tabsHeight));
+              _tabsPin = math.max(0, c.precedingScrollExtent - barH + (inBar ? tabsH : 0));
+              return SliverPersistentHeader(pinned: !inBar, delegate: _TabsDelegate(this, room: room, height: tabsH));
             })
           else
             const SliverToBoxAdapter(child: SizedBox(height: 12)),
@@ -456,7 +454,7 @@ class _Backdrop extends StatelessWidget {
       image = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: 36, sigmaY: 36, tileMode: TileMode.decal), child: image);
     }
     final layers = Stack(fit: StackFit.expand, children: [
-      if (poster) image else Transform.scale(scale: 1.25, child: image),
+      UnderFade(child: poster ? image : Transform.scale(scale: 1.25, child: image)),
       if (poster)
         const DecoratedBox(
             decoration: BoxDecoration(
@@ -767,15 +765,20 @@ class _Segments extends StatelessWidget {
   final int current;
   final void Function(int) onTap;
 
+  static TextStyle? _style(BuildContext context) => Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600);
+
+  /// With room for a label on two lines, whatever the labels, so a count that comes in moves nothing.
+  static double heightOf(BuildContext context) => math.max(48, measureText(context, 'Ag\nAg', _style(context)).height) + 2 * Glass.inset;
+
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context), style = Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600);
+    final p = Palette(context), style = _style(context), height = heightOf(context);
     final n = labels.length;
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.lg));
     Widget track(Widget child) => iosStyle(context)
-        ? glass(context, shape, height: 48 + 2 * Glass.inset, padding: const EdgeInsets.all(Glass.inset), shadow: .12, child: child)
+        ? glass(context, shape, height: height, padding: const EdgeInsets.all(Glass.inset), shadow: .12, child: child)
         : Container(
-            height: 48 + 2 * Glass.inset,
+            height: height,
             padding: const EdgeInsets.all(Glass.inset),
             decoration: ShapeDecoration(color: p.s.surfaceContainerHigh, shape: shape),
             child: child);

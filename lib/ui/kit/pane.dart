@@ -157,7 +157,7 @@ class Pane extends StatelessWidget {
     return Scaffold(
       backgroundColor: clear ? Colors.transparent : p.page,
       body: SafeArea(left: false, right: false, bottom: false, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _covered(search, p.page, Container(
+        _covered(search, clear ? null : p.page, Container(
           constraints: const BoxConstraints(minHeight: 60),
           padding: EdgeInsets.only(left: canPop ? 8 : heading == null ? 24 : 24 - Pane.headingInset, right: 16),
           decoration: BoxDecoration(border: Border(bottom: toolbar == null && !clear ? BorderSide(color: p.border) : BorderSide.none)),

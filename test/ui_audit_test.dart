@@ -12,6 +12,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/library.dart';
@@ -93,13 +94,14 @@ class Site extends Source {
       chapters: [
         for (var i = 1; i <= 12; i++) Chapter(id: 'c$i', title: i == 2 ? 'The middle one' : '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2026, i)),
       ]);
+  static final bare = Gallery(source: 'site', id: 'bare', title: 'Announced', kind: 'series');
   static Gallery single(int i) => Gallery(source: 'site', id: '$i', title: i == 2 ? "The Swordmaster's Youngest Son" : 'Title number $i', pages: 20 + i, tags: [Tag.parse('tag:comedy')]);
   @override
   Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async => ResultPage([series, for (var i = 0; i < 9; i++) single(i)]);
   @override
   Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async => ResultPage([for (var i = 0; i < 4; i++) single(i)]);
   @override
-  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.id == bare.id ? bare : g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async => Uri.parse('http://127.0.0.1:9/$index');
   @override
@@ -395,6 +397,7 @@ class Audit {
             .length;
         if (lines >= 3 && words <= lines * 1.2) add('squeezed to a word per line: "$s"');
       }
+      if (r.textSize.height > r.size.height + 1 && s.trim().isNotEmpty) add('cut off at its top or bottom: "$s"');
       if (_brokenWord(r) case final w?) add('a word broken across lines: "$w" in "$s"');
       if (!r.didExceedMaxLines || s.length > 32) continue;
       // Titles of galleries and of pages in the top bar may be cut; labels may not.
@@ -913,9 +916,21 @@ Future<void> tour(Audit a) async {
   app.history
     ..markRead([for (final c in Site.series.chapters.take(9)) Site.series.chapterOf(c)])
     ..record(Site.series.chapterOf(Site.series.chapters[9]), 4);
+  nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.bare)));
+  await settle(t, 6);
+  expect(find.text(tr('No chapters yet'), skipOffstage: false), findsOneWidget);
+  await a.check('Series page › no chapters');
+  nav.keys['library']!.currentState!.pop();
+  await settle(t);
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
   await settle(t, 6);
   await a.check('Series page');
+  app.settings.setChapterFilter(Site.series.key, app.settings.chapterFilterFor(Site.series.key).copyWith(saved: 'saved'));
+  await settle(t, 2);
+  expect(find.text(tr('No chapters match the filter'), skipOffstage: false), findsWidgets);
+  await a.check('Series page › no chapter matches the filter');
+  app.settings.setChapterFilter(Site.series.key, app.settings.chapterFilterFor(Site.series.key).copyWith(saved: 'all'));
+  await settle(t, 2);
   app.downloads.file!.show(error: tr('the disk is full'));
   await settle(t, 2);
   expect(find.textContaining(tr('the disk is full')), findsOneWidget);

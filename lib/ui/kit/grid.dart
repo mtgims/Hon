@@ -28,6 +28,17 @@ class GridLayout extends InheritedWidget {
   bool updateShouldNotify(GridLayout old) => old.layout != layout;
 }
 
+/// [child] under a fade that ends where this does. Each covers its own share of the pixels that end
+/// goes through, so [child] would show past the fade there: it ends a pixel sooner.
+class UnderFade extends StatelessWidget {
+  const UnderFade({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      Padding(padding: EdgeInsets.only(bottom: 1 / MediaQuery.devicePixelRatioOf(context)), child: ClipRect(child: child));
+}
+
 /// [cover] with its title over it, on a fade to black.
 class TitledCover extends StatelessWidget {
   const TitledCover({super.key, required this.cover, required this.title});
@@ -35,10 +46,9 @@ class TitledCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Stack(fit: StackFit.expand, children: [
-        // A card's clip covers each layer's share of the pixels its edge goes through by itself, so
-        // the cover would show past the fade there: under those pixels it's black instead.
-        const Positioned(left: 0, right: 0, bottom: 0, height: 2, child: ColoredBox(color: Colors.black)),
-        Positioned.fill(bottom: 1, child: cover),
+        // What shows in the pixel [UnderFade] leaves.
+        Positioned(left: 0, right: 0, bottom: 0, height: 2 / MediaQuery.devicePixelRatioOf(context), child: const ColoredBox(color: Colors.black)),
+        UnderFade(child: cover),
         Positioned(
           left: 0,
           right: 0,

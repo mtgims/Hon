@@ -214,24 +214,26 @@ class _BackdropState extends State<_Backdrop> with TickerProviderStateMixin {
       child: RepaintBoundary(
         child: ClipRect(
           child: Stack(fit: StackFit.expand, children: [
-            Transform.scale(
-              scale: 1.25,
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(sigmaX: 36, sigmaY: 36, tileMode: TileMode.decal),
-                child: Stack(fit: StackFit.expand, children: [
-                  for (final l in _layers)
-                    NotificationListener<CoverSettled>(
-                      key: l.key,
-                      onNotification: (_) {
-                        _show(l);
-                        return true;
-                      },
-                      child: FadeTransition(
-                        opacity: l.shown,
-                        child: FittedBox(fit: BoxFit.cover, clipBehavior: Clip.hardEdge, child: SizedBox.fromSize(size: small, child: l.at.cover(width))),
+            UnderFade(
+              child: Transform.scale(
+                scale: 1.25,
+                child: ImageFiltered(
+                  imageFilter: ImageFilter.blur(sigmaX: 36, sigmaY: 36, tileMode: TileMode.decal),
+                  child: Stack(fit: StackFit.expand, children: [
+                    for (final l in _layers)
+                      NotificationListener<CoverSettled>(
+                        key: l.key,
+                        onNotification: (_) {
+                          _show(l);
+                          return true;
+                        },
+                        child: FadeTransition(
+                          opacity: l.shown,
+                          child: FittedBox(fit: BoxFit.cover, clipBehavior: Clip.hardEdge, child: SizedBox.fromSize(size: small, child: l.at.cover(width))),
+                        ),
                       ),
-                    ),
-                ]),
+                  ]),
+                ),
               ),
             ),
             ColoredBox(color: p.page.withValues(alpha: .66)),

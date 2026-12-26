@@ -281,13 +281,13 @@ class ChapterList extends StatelessWidget {
                 last: last,
                 child: list.isEmpty && total > 0
                     ? Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+                        padding: PlainRows.of(context) ? const EdgeInsets.only(left: 4) : const EdgeInsets.fromLTRB(16, 8, 8, 8),
                         child: Row(children: [
                           Expanded(child: Text(tr('No chapters match the filter'), style: TextStyle(color: p.muted))),
                           TextButton(onPressed: () => showAllChapters(series), child: Text(tr('Show all'))),
                         ]))
                     : list.isEmpty
-                    ? Padding(padding: const EdgeInsets.all(16), child: Text(tr('No chapters yet'), style: TextStyle(color: p.muted)))
+                    ? Padding(padding: PlainRows.of(context) ? const EdgeInsets.symmetric(horizontal: 4, vertical: 8) : const EdgeInsets.all(16), child: Text(tr('No chapters yet'), style: TextStyle(color: p.muted)))
                     : switch (rowAt(i - 1)) {
                         final int k => _ChapterRow(series, list[k], sel, list),
                         final g => _GapRow(g as List<(int, int)>),
@@ -295,10 +295,12 @@ class ChapterList extends StatelessWidget {
               );
           }
           if (!PlainRows.of(context)) return SliverList.builder(itemCount: rows + 2, itemBuilder: item);
-          // All as tall, so opening far down the list builds only what's there.
           return SliverMainAxisGroup(slivers: [
             SliverToBoxAdapter(child: item(context, 0)),
-            SliverFixedExtentList.builder(itemExtent: _plainHeight(context), itemCount: rows, itemBuilder: (context, i) => item(context, i + 1)),
+            if (list.isEmpty)
+              SliverToBoxAdapter(child: item(context, 1))
+            // All as tall, so opening far down the list builds only what's there.
+            else SliverFixedExtentList.builder(itemExtent: _plainHeight(context), itemCount: rows, itemBuilder: (context, i) => item(context, i + 1)),
             SliverToBoxAdapter(child: item(context, rows + 1)),
           ]);
   }

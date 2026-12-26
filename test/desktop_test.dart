@@ -1,7 +1,9 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/main.dart';
@@ -24,6 +26,13 @@ class _Plain extends ChapterSource {
   String get id => 'plain';
   @override
   Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.isSeries && g.chapter.isEmpty ? l.series(g.id, g.title, chapters: 60) : g;
+}
+
+class _Empty extends ChapterSource {
+  @override
+  String get id => 'plain';
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => l.series(g.id, g.title, chapters: 0);
 }
 
 void main() {
@@ -320,4 +329,28 @@ void main() {
     expect(calls.single.method, 'place');
     expect(calls.single.arguments, {'width': 1200, 'height': 760, 'maximized': true});
   }, variant: const TargetPlatformVariant({TargetPlatform.linux, TargetPlatform.windows}));
+
+  testWidgets("a title's page says in full that it has no chapters, or none past the filter", (t) async {
+    await l.start(t, layout: 'desktop', size: const Size(1400, 880));
+    app.sources['plain'] = _Empty();
+    await t.pumpWidget(MaterialApp(home: DetailScreen(l.series('e', 'Empty', chapters: 0))));
+    await t.pumpAndSettle();
+    void whole(String text) {
+      final line = t.renderObject<RenderParagraph>(find.descendant(of: find.text(text), matching: find.byType(RichText)));
+      expect(line.size.height, greaterThanOrEqualTo(line.textSize.height), reason: text);
+    }
+
+    whole('No chapters yet');
+
+    app.sources['plain'] = _Plain();
+    final full = l.series('f', 'Full', chapters: 60);
+    app.settings.setChapterFilter(full.key, app.settings.chapterFilterFor(full.key).copyWith(saved: 'saved'));
+    await t.pumpWidget(MaterialApp(key: UniqueKey(), home: DetailScreen(full)));
+    await t.pumpAndSettle();
+    whole('No chapters match the filter');
+    final button = t.getSize(find.widgetWithText(TextButton, 'Show all')).height;
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: Center(child: TextButton(onPressed: () {}, child: const Text('Show all'))))));
+    expect(button, t.getSize(find.byType(TextButton)).height, reason: 'as tall as anywhere else');
+    await t.pumpWidget(const SizedBox());
+  });
 }

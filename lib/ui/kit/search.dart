@@ -1,14 +1,56 @@
 part of 'kit.dart';
 
-Widget _covered(Widget? search, Color color, Widget bar) =>
-    search == null ? bar : Stack(children: [bar, Positioned.fill(child: _BarColor(color: color, child: search))]);
+/// [bar] with [search] over it, on [color]; null where the bar has no ground of its own, and what's
+/// under the field is cut away instead.
+Widget _covered(Widget? search, Color? color, Widget bar) => search == null
+    ? bar
+    : color == null
+        ? _CutBar(search: search, bar: bar)
+        : Stack(children: [bar, Positioned.fill(child: _BarColor(color: color, child: search))]);
 
-/// So a [BarSearch] covers what it grows over.
+/// So a [BarSearch] covers what it grows over: with [color], or by telling [cut] where it is.
 class _BarColor extends InheritedWidget {
-  final Color color;
-  const _BarColor({required this.color, required super.child});
+  final Color? color;
+  final ValueNotifier<Rect>? cut;
+  const _BarColor({this.color, this.cut, required super.child});
   @override
-  bool updateShouldNotify(_BarColor old) => old.color != color;
+  bool updateShouldNotify(_BarColor old) => old.color != color || old.cut != cut;
+}
+
+class _CutBar extends StatefulWidget {
+  const _CutBar({required this.search, required this.bar});
+  final Widget search, bar;
+  @override
+  State<_CutBar> createState() => _CutBarState();
+}
+
+class _CutBarState extends State<_CutBar> {
+  final _cut = ValueNotifier(Rect.zero);
+
+  @override
+  void dispose() {
+    _cut.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(children: [
+        ClipPath(clipper: _Around(_cut), child: widget.bar),
+        Positioned.fill(child: _BarColor(cut: _cut, child: widget.search)),
+      ]);
+}
+
+/// All but [cut].
+class _Around extends CustomClipper<Path> {
+  _Around(this.cut) : super(reclip: cut);
+  final ValueNotifier<Rect> cut;
+  @override
+  Path getClip(Size size) => Path()
+    ..fillType = PathFillType.evenOdd
+    ..addRect(Offset.zero & size)
+    ..addRect(cut.value.intersect(Offset.zero & size));
+  @override
+  bool shouldReclip(_Around old) => old.cut != cut;
 }
 
 /// Search field that grows out of [from] over the title bar. Tapping away, Escape or Back
@@ -71,7 +113,8 @@ class BarSearchState extends State<BarSearch> with SingleTickerProviderStateMixi
 
   @override
   Widget build(BuildContext context) {
-    final color = context.dependOnInheritedWidgetOfExactType<_BarColor>()?.color ?? Theme.of(context).scaffoldBackgroundColor;
+    final under = context.dependOnInheritedWidgetOfExactType<_BarColor>(), cut = under?.cut;
+    final color = under?.color ?? Theme.of(context).scaffoldBackgroundColor;
     final field = TapRegion(
       onTapOutside: (_) => _away(),
       child: CallbackShortcuts(
@@ -99,14 +142,16 @@ class BarSearchState extends State<BarSearch> with SingleTickerProviderStateMixi
           animation: _curve,
           builder: (_, child) {
             final t = _curve.value, shown = Opacity(opacity: t.clamp(0, 1), child: child);
+            final left = lerpDouble(icon.left, 0, t)!, right = lerpDouble(w - icon.right, 0, t)!;
+            cut?.value = Rect.fromLTRB(left, 0, w - right, box.maxHeight);
             return Stack(children: [
-              if (ios) Positioned.fill(child: Opacity(opacity: t.clamp(0, 1), child: ColoredBox(color: color))),
+              if (ios && cut == null) Positioned.fill(child: Opacity(opacity: t.clamp(0, 1), child: ColoredBox(color: color))),
               Positioned(
-                left: lerpDouble(icon.left, 0, t),
-                right: lerpDouble(w - icon.right, 0, t),
+                left: left,
+                right: right,
                 top: 0,
                 bottom: 0,
-                child: ios ? shown : ColoredBox(color: color, child: shown),
+                child: ios || cut != null ? shown : ColoredBox(color: color, child: shown),
               ),
             ]);
           },
