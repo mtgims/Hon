@@ -194,6 +194,14 @@ class Selection extends ChangeNotifier {
   String? _anchor;
   bool get active => keys.isNotEmpty;
 
+  /// Selects [k], the row picked before the first Ctrl or Shift click, along with what that click
+  /// is about to.
+  void startFrom(String k) {
+    if (active || !order.contains(k)) return;
+    keys.add(k);
+    _anchor = k;
+  }
+
   void toggle(String k) {
     keys.remove(k) || keys.add(k);
     _anchor = k;

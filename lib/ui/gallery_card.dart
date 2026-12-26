@@ -371,6 +371,10 @@ class _GalleryCardState extends State<GalleryCard> {
   String get _selectKey => widget.selectAs ?? g.key;
   bool get _selected => widget.selection?.keys.contains(_selectKey) ?? false;
   late bool _wasSelected = _selected;
+
+  /// While others are selected, a row that isn't doesn't look it, whether shown or focused.
+  bool get _selecting => widget.row != null && (widget.selection?.active ?? false);
+  late bool _wasSelecting = _selecting;
   (String, Object) get _pickAs => widget.pickAs ?? (g.key, g);
   bool get _picked => widget.pick != null && widget.pick!.key == _pickAs.$1;
   late bool _wasPicked = _picked;
@@ -386,7 +390,7 @@ class _GalleryCardState extends State<GalleryCard> {
   }
 
   void _selectionChanged() {
-    if (_selected != _wasSelected) setState(() => _wasSelected = _selected);
+    if (_selected != _wasSelected || (_selecting != _wasSelecting && (_picked || focused))) setState(() {});
   }
 
   @override
@@ -434,8 +438,12 @@ class _GalleryCardState extends State<GalleryCard> {
 
   void _tap(bool blurred) {
     final sel = widget.selection, h = HardwareKeyboard.instance;
+    final held = h.isShiftPressed || h.isControlPressed || h.isMetaPressed;
+    if (sel != null && held) {
+      if (widget.pick case Pick(asked: true, :final key?) when key != _pickAs.$1) sel.startFrom(key);
+    }
     if (sel != null && h.isShiftPressed) return sel.extendTo(_selectKey);
-    if (sel != null && (h.isControlPressed || h.isMetaPressed || sel.active)) return sel.toggle(_selectKey);
+    if (sel != null && (held || sel.active)) return sel.toggle(_selectKey);
     if (widget.pick case final pick?) {
       _node.requestFocus();
       if (blurred) pick.reveal(g.key);
@@ -497,7 +505,7 @@ class _GalleryCardState extends State<GalleryCard> {
     final lines = s.i('grid.titleLines');
     final text = Theme.of(context).textTheme;
     final saved = app.library.byKey.containsKey(g.key);
-    final selected = _wasSelected = _selected, picked = _wasPicked = _picked;
+    final selected = _wasSelected = _selected, picked = _wasPicked = _picked, selecting = _wasSelecting = _selecting;
     final blurred = v == BlAction.blur;
 
     Widget cover = _cover(context);
@@ -611,13 +619,15 @@ class _GalleryCardState extends State<GalleryCard> {
     final strong = selected || focused || picked, asRow = widget.row != null;
     final card = Material(
       color: asRow
-          ? selected || picked ? p.s.primaryContainer.withValues(alpha: .6) : p.s.onSurface.withValues(alpha: hover ? .06 : 0)
+          ? selected || picked && !selecting ? p.s.primaryContainer.withValues(alpha: .6) : p.s.onSurface.withValues(alpha: hover ? .06 : 0)
           : hover ? p.s.surfaceContainerHigh : p.card,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(asRow ? Radii.sm : s.d('grid.radius')),
         side: asRow
-            ? focused ? BorderSide(color: p.s.primary, width: 1.5) : BorderSide.none
+            ? selected || focused && !selecting
+                ? BorderSide(color: p.s.primary, width: 1.5)
+                : focused ? BorderSide(color: p.s.outline, width: 1.5) : BorderSide.none
             : strong
             ? BorderSide(color: p.s.primary, width: 2.5)
             : hover && desk ? BorderSide(color: p.s.outline, width: 1.5) : layout == 'list' ? p.side : BorderSide.none,

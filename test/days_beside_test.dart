@@ -118,6 +118,59 @@ void main() {
     expect([for (final n in [1, 2, 3, 4]) if (app.history.finished(chapter('1', 'Alpha', n))) n], [3, 4]);
   });
 
+  Set<String> outlined(WidgetTester t) => {
+        for (final e in find.byType(GalleryCard).evaluate())
+          if (t.widgetList<Material>(find.descendant(of: find.byWidget(e.widget), matching: find.byType(Material))).first.shape
+              case RoundedRectangleBorder(:final side) when side.style == BorderStyle.solid && side.color == Theme.of(e).colorScheme.primary)
+            (e.widget as GalleryCard).gallery.title,
+      };
+
+  Future<void> threeRead(WidgetTester t) async {
+    await start(t, layout: 'desktop', size: const Size(1400, 860));
+    for (final (id, title) in [('1', 'Alpha'), ('2', 'Beta'), ('3', 'Gamma')]) {
+      app.history.record(chapter(id, title, 2), 1);
+    }
+    await open(t, const HistoryScreen());
+  }
+
+  Future<void> tapHolding(WidgetTester t, LogicalKeyboardKey key, String title) async {
+    await t.sendKeyDownEvent(key);
+    await t.tap(row(title));
+    await t.sendKeyUpEvent(key);
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('Ctrl+click adds to the row clicked before, and every row selected is outlined', (t) async {
+    await threeRead(t);
+    await t.tap(row('Alpha'));
+    await t.pumpAndSettle();
+    await tapHolding(t, LogicalKeyboardKey.controlLeft, 'Beta');
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(outlined(t), {'Alpha', 'Beta'});
+    await tapHolding(t, LogicalKeyboardKey.controlLeft, 'Gamma');
+    expect(outlined(t), {'Alpha', 'Beta', 'Gamma'});
+
+    await tapHolding(t, LogicalKeyboardKey.controlLeft, 'Alpha');
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(outlined(t), {'Beta', 'Gamma'}, reason: 'Alpha still has the keyboard, but is not selected');
+  });
+
+  testWidgets('Shift+click selects from the row clicked before', (t) async {
+    await threeRead(t);
+    await t.tap(row('Gamma'));
+    await t.pumpAndSettle();
+    await tapHolding(t, LogicalKeyboardKey.shiftLeft, 'Alpha');
+    expect(find.text('3 selected'), findsOneWidget);
+    expect(outlined(t), {'Alpha', 'Beta', 'Gamma'});
+  });
+
+  testWidgets('Ctrl+click with no row clicked before selects only its own', (t) async {
+    await threeRead(t);
+    await tapHolding(t, LogicalKeyboardKey.controlLeft, 'Beta');
+    expect(find.text('1 selected'), findsOneWidget);
+    expect(outlined(t), {'Beta'});
+  });
+
   testWidgets('History shows where each title stopped, goes on there from the panel, and Remove can be undone', (t) async {
     await start(t, layout: 'desktop', size: const Size(1400, 860));
     app.history.record(chapter('1', 'Alpha', 2), 1);
