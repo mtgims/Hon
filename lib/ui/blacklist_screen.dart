@@ -261,7 +261,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
     void menu(Offset? at) => showActions(context, at: at, [
           MenuAct.header(r.pattern),
           MenuAct(tr('Edit…'), () => editRule(context, r, existing: r), icon: Icons.edit_outlined),
-          MenuAct(tr('Duplicate'), () => s.rules = [...s.rules, r.copy()], icon: Icons.copy),
+          MenuAct(tr('Duplicate'), () => s.rules = [...s.rules, r.copy()], icon: Icons.control_point_duplicate),
           const MenuAct.divider(),
           for (final a in BlAction.values)
             MenuAct(_actionLabels[a]!, () {

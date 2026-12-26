@@ -59,6 +59,7 @@ and the files it exports and imports (settings, rules, backups).
 - **Updates and History on computers.** Both are tables by day, with the picked title and its chapters beside them. Double-click a row to read. Ctrl+click several to mark, download or remove them together. Updates can show unread chapters only.
 - **Chapters beside the page.** On computers, the list button in the reader shows the series' chapters next to the page. Click one to read it. Hon remembers whether you left the list open.
 - **Downloads on computers.** The queue is a table with each download's progress. Ctrl+click several to pause, resume or remove them together. Saved shows the picked title beside the covers.
+- **Favorites and Feeds on computers.** Favorites shows the picked title beside the covers, with the sites, search and folders in one bar. Feeds has Add a feed in the sidebar, and a menu to duplicate, move or remove the open one.
 - **Keyboard on computers.** Page Up, Page Down, Home and End scroll any page, Escape goes back, the menu key opens an item's menu, and Tab moves between the sidebar and the page.
 - **Window size.** On computers Hon opens at the size you left it, maximized or not.
 - **Reading progress on covers.** A ribbon shows how far you've read, and the line under the title how many chapters are left.

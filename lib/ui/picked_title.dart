@@ -34,8 +34,11 @@ import 'widgets.dart';
 /// for both. A page with several lists says which one is [view]ed; each is in a [PickList] and
 /// keeps its own title.
 class BrowseBeside extends StatefulWidget {
-  const BrowseBeside({super.key, this.view = 0, this.on = true, this.instead, this.onPicked, required this.builder});
+  const BrowseBeside({super.key, this.view = 0, this.on = true, this.where = 'browse', this.instead, this.onPicked, required this.builder});
   final Object view;
+
+  /// Which filter setting applies, as for [Settings.verdict].
+  final String where;
 
   /// Whether there are titles to pick.
   final bool on;
@@ -73,7 +76,7 @@ class _BrowseBesideState extends State<BrowseBeside> {
   }
 
   Picked? _shown(BuildContext context, Pick pick) => switch (pick.item) {
-        final Gallery g => _gallery(g, pick, panel: _PickedGallery(g, pick: pick, key: ValueKey(g.key))),
+        final Gallery g => _gallery(g, pick, panel: _PickedGallery(g, where: widget.where, pick: pick, key: ValueKey(g.key))),
         final CatalogueTitle t => Picked(
             key: t.key,
             cover: (width) => _catalogueCover(t, width),
@@ -288,8 +291,9 @@ mixin AskingRest<T extends StatefulWidget> on State<T> {
 
 /// One source's title: what its list says at once, then what its page adds.
 class _PickedGallery extends StatefulWidget {
-  const _PickedGallery(this.g, {super.key, required this.pick});
+  const _PickedGallery(this.g, {super.key, required this.where, required this.pick});
   final Gallery g;
+  final String where;
   final Pick pick;
   @override
   State<_PickedGallery> createState() => _PickedGalleryState();
@@ -318,7 +322,7 @@ class _PickedGalleryState extends State<_PickedGallery> with AskingRest {
         listenable: Listenable.merge([app.shelf, app.library, app.settings]),
         builder: (context, _) {
           final g = widget.g, full = _full ?? g, item = app.library.byKey[g.key];
-          final blurred = app.settings.verdict(g, 'browse').action == BlAction.blur && !widget.pick.revealed.contains(g.key);
+          final blurred = app.settings.verdict(g, widget.where).action == BlAction.blur && !widget.pick.revealed.contains(g.key);
           return PickedBody(
             head: PickedHead(
               cover: GalleryCover(g, item: item, width: PickedHead.coverWidth),

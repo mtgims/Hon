@@ -599,6 +599,12 @@ class Sidebar extends StatelessWidget {
                         _feed(context, i, s.tabs[i], 'home'),
                   if (n == 'feeds' && !collapsed && s.b('side.feeds'))
                     for (final i in feedTabs()) _feed(context, i, s.tabs[i], 'feeds'),
+                  if (n == (feedsInBrowse ? 'home' : 'feeds') && !collapsed && s.b('side.feeds') && feedTabs().isNotEmpty)
+                    SideItem(icon: Icons.add, label: tr('Add a feed'), indent: true, onTap: () async {
+                      final had = s.tabs.length;
+                      await addFeed(context, feedsInBrowse ? nav.homeTab : nav.feedsTab);
+                      if (s.tabs.length > had) nav.go(n);
+                    }),
                   if (n == 'library' && !collapsed && s.b('side.categories')) _categories(context),
                 ],
               ],
@@ -762,23 +768,7 @@ class Sidebar extends StatelessWidget {
             sel.value = i;
             nav.go(section);
           },
-          onMenu: (at) => showActions(context, at: at, [
-            MenuAct.header(t.name),
-            MenuAct(tr('Edit…'), () async {
-              final r = await editQuery(context, t, withName: true);
-              if (r != null) app.settings.tabs = [...app.settings.tabs]..[i] = r;
-            }, icon: Icons.edit_outlined),
-            MenuAct(tr('Duplicate'), () => app.settings.tabs = [...app.settings.tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = '${t.name} copy'),
-                icon: Icons.copy),
-            MenuAct(tr('Move up'), i == 0 ? null : () {
-              final l = [...app.settings.tabs];
-              l.insert(i - 1, l.removeAt(i));
-              app.settings.tabs = l;
-              if (sel.value == i) sel.value = i - 1;
-            }, icon: Icons.arrow_upward),
-            const MenuAct.divider(),
-            MenuAct(tr('Remove'), () => removeFeed(context, i), icon: Icons.delete_outline, danger: true),
-          ]),
+          onMenu: (at) => showActions(context, at: at, feedActions(context, i, sel, list: true)),
         ),
       );
   }
@@ -806,7 +796,7 @@ class SideItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final fg = selected ? p.s.onPrimaryContainer : p.s.onSurface;
-    final tip = collapsed ? [label, if (hint.isNotEmpty) '($hint)'].join(' ') : tooltip ?? hint;
+    final tip = collapsed ? [label, if (hint.isNotEmpty) '($hint)'].join(' ') : tooltip == null ? hint : '$label\n$tooltip';
     return SidebarStop(selected: selected, child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: Tooltip(

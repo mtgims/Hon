@@ -56,6 +56,7 @@ import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
 import 'package:hon/ui/import_screen.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/library_folder.dart';
+import 'package:hon/ui/lists.dart' show FavoritesScreen;
 import 'package:hon/ui/library_top.dart' show LibraryTop;
 import 'package:hon/core/library_move.dart';
 import 'package:hon/ui/mihon_screen.dart';
@@ -401,8 +402,9 @@ class Audit {
       if (r.textSize.height > r.size.height + 1 && s.trim().isNotEmpty) add('cut off at its top or bottom: "$s"');
       if (_brokenWord(r) case final w?) add('a word broken across lines: "$w" in "$s"');
       if (!r.didExceedMaxLines || s.length > 32) continue;
-      // Titles of galleries and of pages in the top bar may be cut; labels may not.
-      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is TitleText || w is GalleryCard || w is LibraryTop || w is CatalogueTile || w is NavigationToolbar)).evaluate().isNotEmpty) {
+      // Titles of galleries and of pages in the top bar may be cut; labels may not. The name of a
+      // feed or a saved search is the user's, and its tooltip has all of it.
+      if (find.ancestor(of: find.byElementPredicate((x) => x == e), matching: find.byWidgetPredicate((w) => w is TitleText || w is GalleryCard || w is LibraryTop || w is CatalogueTile || w is NavigationToolbar || w is SideItem && w.tooltip != null)).evaluate().isNotEmpty) {
         continue;
       }
       add('cut off: "$s"');
@@ -862,6 +864,23 @@ Future<void> tour(Audit a) async {
       await a.check('Downloads › saved, filtered');
       saved.filter.clear();
       app.shelf.categoryChanged(saved);
+      await settle(t);
+    }
+    if (s == 'feeds') {
+      app.settings.tabs = [FeedTab('Newest', 'site', SearchQuery()), FeedTab('A feed with quite a long name', 'site', SearchQuery(text: 'series'))];
+      await settle(t);
+      await a.check('Feeds › with titles');
+      await a.menusHere();
+      app.settings.tabs = const [];
+      await settle(t);
+    }
+    if (s == 'favorites') {
+      app.sources['other'] = OtherSite();
+      t.element(find.byType(FavoritesScreen)).markNeedsBuild();
+      await settle(t);
+      await a.check('Favorites › two sites');
+      app.sources.remove('other');
+      t.element(find.byType(FavoritesScreen)).markNeedsBuild();
       await settle(t);
     }
     if (s == 'updates') {

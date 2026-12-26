@@ -87,33 +87,22 @@ class DownloadsSwitch extends StatelessWidget {
 class DownloadsHeading extends StatelessWidget {
   const DownloadsHeading({super.key});
 
-  static const _gap = 20.0, _buttons = 400.0;
-  static TextStyle? _title(BuildContext context) => Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700);
-  static double _switch(BuildContext context) {
-    final style = Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700);
-    // With room for the queue's count, which comes and goes.
-    final widest = [for (final s in ['${tr('Queue')}  000', DownloadsSwitch._segments().last.$2]) measureText(context, s, style, maxLines: 1).width].reduce(math.max);
-    return ((widest + 40) * 2).ceilToDouble();
-  }
+  static SwitchHeading<String> _heading() => SwitchHeading(tr('Downloads'),
+      segments: DownloadsSwitch._segments(),
+      // The queue's count comes and goes.
+      room: ['${tr('Queue')}  000'],
+      selected: nav.downloadsView.value ?? 'queue',
+      onChanged: (v) => nav.downloadsView.value = v);
 
-  static double widthOf(BuildContext context) =>
-      Pane.headingInset + measureText(context, tr('Downloads'), _title(context), maxLines: 1).width.ceilToDouble() + _gap + _switch(context);
+  static double widthOf(BuildContext context) => _heading().widthIn(context);
 
   /// The same for the queue and for Saved, whose panel takes some of it, so the switch stays put.
-  static bool fits(BuildContext context, double page) => isDesktop(context) && page - Beside.panelOf(page) >= widthOf(context) + _buttons;
+  static bool fits(BuildContext context, double page) => isDesktop(context) && page - Beside.panelOf(page) >= widthOf(context) + 400;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.downloads, app.library, app.shelf]),
-        builder: (context, _) => Row(children: [
-          const SizedBox(width: Pane.headingInset),
-          Text(tr('Downloads'), maxLines: 1, style: _title(context)),
-          const SizedBox(width: _gap),
-          SizedBox(
-            width: _switch(context),
-            child: AppSegments(segments: DownloadsSwitch._segments(), selected: nav.downloadsView.value ?? 'queue', onChanged: (v) => nav.downloadsView.value = v),
-          ),
-        ]),
+        builder: (context, _) => _heading(),
       );
 }
 

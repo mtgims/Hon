@@ -59,6 +59,48 @@ class AppSegments<T> extends StatelessWidget {
         );
 }
 
+/// A desktop page's title with what it switches between beside it: segments, or a menu
+/// ([asMenu]) where those don't fit.
+class SwitchHeading<T> extends StatelessWidget {
+  const SwitchHeading(this.title, {super.key, required this.segments, required this.selected, required this.onChanged, this.room = const [], this.asMenu = false});
+  final String title;
+  final List<(T, String)> segments;
+  final T selected;
+  final ValueChanged<T> onChanged;
+
+  /// Labels a segment has to have room for besides its own, as when a count comes and goes.
+  final List<String> room;
+  final bool asMenu;
+
+  static const _gap = 20.0;
+  static TextStyle? _title(BuildContext context) => Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700);
+
+  double _switch(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700);
+    double of(String s) => measureText(context, s, style, maxLines: 1).width;
+    if (asMenu) return (of(segments.firstWhere((s) => s.$1 == selected).$2) + 84).ceilToDouble();
+    final widest = [for (final s in segments) s.$2, ...room].fold(0.0, (w, s) => math.max(w, of(s)));
+    return ((widest + 40) * segments.length).ceilToDouble();
+  }
+
+  double widthIn(BuildContext context) => Pane.headingInset + measureText(context, title, _title(context), maxLines: 1).width.ceilToDouble() + _gap + _switch(context);
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        const SizedBox(width: Pane.headingInset),
+        Text(title, maxLines: 1, style: _title(context)),
+        const SizedBox(width: _gap),
+        SizedBox(
+          width: _switch(context),
+          child: asMenu
+              ? MenuButton(Icons.swap_horiz, segments.firstWhere((s) => s.$1 == selected).$2, label: segments.firstWhere((s) => s.$1 == selected).$2, () => [
+                    for (final (v, l) in segments) MenuAct(l, () => onChanged(v), checked: v == selected),
+                  ])
+              : AppSegments(segments: segments, selected: selected, onChanged: onChanged),
+        ),
+      ]);
+}
+
 class _IosSegments<T> extends StatelessWidget {
   final List<(T, String)> segments;
   final T selected;

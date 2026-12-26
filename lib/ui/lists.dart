@@ -10,6 +10,7 @@ import '../core/settings.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
+import 'beside.dart';
 import 'browse.dart';
 import 'catalogue_screen.dart';
 import 'kit/kit.dart';
@@ -197,10 +198,14 @@ class _TabbedState extends State<_Tabbed> {
                 if (feed != null) ...[
                   BarAction(Icons.edit_outlined, tr('Edit feed'), () async {
                     final r = await editQuery(context, feed, withName: true);
-                    if (r != null) app.settings.tabs = [...tabs]..[shown] = r;
+                    if (r != null) app.settings.tabs = [...app.settings.tabs]..[shown] = r;
                   }),
-                  BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
-                  const GridTools(),
+                  MenuButton(moreIcon(context), tr('More'), () => [
+                        ...feedActions(context, shown, at, list: inSidebar).where((a) => a.label != tr('Edit…')),
+                        const MenuAct.divider(),
+                        MenuAct(tr('Refresh'), () => nav.refreshSignal.value++, icon: Icons.refresh),
+                        ...layoutActions(),
+                      ]),
                 ],
               ],
               toolbar: chips,
@@ -235,7 +240,8 @@ Widget browseTabBody(BuildContext context, int i, List<FeedTab> tabs) {
 int shownBrowseOrFeed(bool browse) => browse ? shownBrowseTab() : shownFeedTab();
 
 /// [at] is the selection of the screen showing it.
-List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at) {
+/// [list]: its feeds are one under another there.
+List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at, {bool list = false}) {
   final s = app.settings, tabs = s.tabs, t = tabs[i];
   void move(int d) {
     s.tabs = [...tabs]
@@ -246,19 +252,16 @@ List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at) {
 
   return [
     MenuAct.header(t.name),
-    MenuAct(tr('Edit'), () async {
+    MenuAct(tr('Edit…'), () async {
       final r = await editQuery(context, t, withName: true);
-      if (r != null) s.tabs = [...tabs]..[i] = r;
+      if (r != null) s.tabs = [...s.tabs]..[i] = r;
     }, icon: Icons.edit_outlined),
     MenuAct(tr('Open in Search'), () => searchFor(t), icon: Icons.search),
-    MenuAct(tr('Duplicate'), () => s.tabs = [...tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = '${t.name} copy'), icon: Icons.copy),
-    MenuAct(tr('Move left'), i == 0 ? null : () => move(-1), icon: Icons.arrow_back),
-    MenuAct(tr('Move right'), i == tabs.length - 1 ? null : () => move(1), icon: Icons.arrow_forward),
+    MenuAct(tr('Duplicate'), () => s.tabs = [...tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = tr('{name} copy', {'name': t.name})), icon: Icons.control_point_duplicate),
+    MenuAct(list ? tr('Move up') : tr('Move left'), i == 0 ? null : () => move(-1), icon: list ? Icons.arrow_upward : Icons.arrow_back),
+    MenuAct(list ? tr('Move down') : tr('Move right'), i == tabs.length - 1 ? null : () => move(1), icon: list ? Icons.arrow_downward : Icons.arrow_forward),
     const MenuAct.divider(),
-    MenuAct(tr('Remove'), () {
-      s.tabs = [...tabs]..removeAt(i);
-      toast(context, '“${t.name}” removed', undo: () => s.tabs = tabs);
-    }, icon: Icons.delete_outline, danger: true),
+    MenuAct(tr('Remove'), () => removeFeed(context, i), icon: Icons.delete_outline, danger: true),
   ];
 }
 
@@ -376,7 +379,7 @@ class FavoritesScreen extends StatefulWidget {
 }
 
 class _FavoritesScreenState extends State<FavoritesScreen> {
-  final _header = GlobalKey(), _search = FocusNode();
+  final _header = GlobalKey(), _search = FocusNode(), _text = TextEditingController();
   late String source = widget.source ?? '';
   String query = '', folder = '';
   String? progress;
@@ -395,6 +398,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     nav.refreshSignal.removeListener(_reloadFolders);
     _sync.stop();
     _search.dispose();
+    _text.dispose();
     super.dispose();
   }
 
@@ -437,7 +441,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.secrets, app.extensions]),
-        builder: (context, _) {
+        builder: (context, _) => WidthBuilder(builder: (context, page) {
           final one = widget.source != null;
           final all = [...app.sources.values.where((x) => x.hasFavorites && (!one || x.id == widget.source))];
           void Function()? back = one ? () => Navigator.of(context).maybePop() : null;
@@ -462,37 +466,79 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                 for (final f in folders)
                   MenuAct(f.name, () => setState(() => folder = f.id), checked: f.id == folder, hint: f.count > 0 ? '${f.count}' : ''),
               ];
+          final desk = isDesktop(context), segments = [for (final x in all) (x.id, x.name)];
+          Widget searchBox({double? width}) => SearchBox(tr('Search favorites'),
+              controller: _text,
+              focus: _search,
+              width: width ?? 280,
+              onSubmitted: (v) => setState(() => query = v.trim()),
+              suffix: query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: tr('Clear'),
+                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: () {
+                        _text.clear();
+                        setState(() => query = '');
+                      }));
+          final foldersButton = MenuButton(Icons.folder_outlined, tr('Folder'), label: folderName ?? tr('All folders'), pill: true, folderItems);
           final tools = Wrap(spacing: Gaps.wide, runSpacing: Gaps.min, crossAxisAlignment: WrapCrossAlignment.center, children: [
             if (!one) SizedBox(
-              width: isDesktop(context) ? null : double.infinity,
-              child: AppSegments(
-                segments: [for (final x in all) (x.id, x.name)],
-                selected: source,
-                onChanged: pick,
-              ),
+              width: desk ? null : double.infinity,
+              child: AppSegments(segments: segments, selected: source, onChanged: pick),
             ),
-            if (s.signedIn) SearchBox(tr('Search favorites'), focus: _search, onSubmitted: (v) => setState(() => query = v.trim())),
-            if (s.signedIn && folders.isNotEmpty)
-              MenuButton(Icons.folder_outlined, tr('Folder'), label: folderName ?? tr('All folders'), pill: true, folderItems),
+            if (s.signedIn) searchBox(),
+            if (s.signedIn && folders.isNotEmpty) foldersButton,
           ]);
-          final header = isDesktop(context) ? null : PaneHeader(key: _header, child: tools);
-          return Pane(
+          final header = desk ? null : PaneHeader(key: _header, child: tools);
+          final download = query.isEmpty && folder.isEmpty ? tr('Download all') : tr('Download these');
+          return BrowseBeside(
+            view: '$source $folder $query',
+            where: 'favorites',
+            on: s.signedIn,
+            builder: (context, beside, width) {
+              // What the bar holds whichever source is shown, so the switch stays where it is.
+              final style = Theme.of(context).textTheme.labelLarge;
+              double wide(String t) => measureText(context, t, style, maxLines: 1).width;
+              final anyFolders = all.any((x) => x.hasFavoriteFolders);
+              final least = 26 + (one ? 48 : 0) + 160 + Gaps.min + (anyFolders ? 48 : 0) + 48 + 20 + math.max(wide(tr('Download all')), wide(tr('Download these'))) + 70;
+              final own = desk && Beside.fits(page) ? page - Beside.panelOf(page) : page;
+              final switches = !one && all.length > 1;
+              SwitchHeading<String> heading(bool asMenu) => SwitchHeading(tr('Favorites'), segments: segments, selected: source, onChanged: pick, asMenu: asMenu);
+              final plain = Pane.headingInset + measureText(context, tr('Favorites'), Theme.of(context).textTheme.titleLarge).width;
+              final head = !desk || !switches ? null : [for (final m in [false, true]) heading(m)].where((h) => h.widthIn(context) + least <= own).firstOrNull;
+              final inBar = desk && (switches ? head != null : plain + 90 + least <= own);
+              final spare = own - least - (head?.widthIn(context) ?? plain + 90);
+              final named = folders.isNotEmpty && spare >= wide(folderName ?? tr('All folders')) + 40;
+              return Pane(
+            clear: beside,
             title: tr('Favorites'),
-            subtitle: switch ([if (one) s.name, if (!s.signedIn) tr('Not connected')].join(' · ')) { '' => null, final x => x },
+            heading: head,
+            subtitle: switch ([if (one || desk && !switches) s.name, if (!s.signedIn) tr('Not connected')].join(' · ')) { '' => null, final x => x },
             onBack: back,
             actions: [
               if (s.signedIn) ...[
-                // Touch bars have no room; there it's in the library's tab menu and Settings › Library.
-                if (isDesktop(context))
-                  BarAction(Icons.bookmark_add_outlined, tr('Add to library…'), () => importFavoritesDialog(context, from: s, folder: folder), iconOnly: true),
-                BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
-                const GridTools(),
+                if (inBar) ...[
+                  searchBox(width: (160 + spare - (named ? wide(folderName ?? tr('All folders')) + 40 : 0)).clamp(160.0, 260.0)),
+                  const SizedBox(width: Gaps.min),
+                  if (folders.isNotEmpty)
+                    named ? foldersButton : MenuButton(Icons.folder_outlined, folderName ?? tr('All folders'), folderItems),
+                ],
+                if (desk)
+                  MenuButton(moreIcon(context), tr('More'), () => [
+                        MenuAct(tr('Import favorites into the library…'), () => importFavoritesDialog(context, from: s, folder: folder), icon: Icons.bookmark_add_outlined),
+                        MenuAct(tr('Refresh'), () => nav.refreshSignal.value++, icon: Icons.refresh),
+                        ...layoutActions(),
+                      ])
+                else ...[
+                  // Touch bars have no room to add them to the library; there it's in the library's tab menu and Settings › Library.
+                  BarAction(Icons.refresh, tr('Refresh (F5)'), () => nav.refreshSignal.value++, iconOnly: true),
+                  const GridTools(),
+                ],
               ],
             ],
-            fab: s.signedIn && progress == null
-                ? PaneButton(Icons.download, query.isEmpty && folder.isEmpty ? tr('Download all') : tr('Download these'), _downloadAll)
-                : null,
-            toolbar: tools,
+            fab: s.signedIn && progress == null ? PaneButton(Icons.download, download, _downloadAll) : null,
+            toolbar: inBar ? null : tools,
             header: header == null ? null : _header,
             compact: [
               if (s.signedIn) BarAction(Icons.search, tr('Search favorites'), () => revealHeader(_header, _search), iconOnly: true),
@@ -521,6 +567,8 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
               ),
             ]),
           );
-        },
+            },
+          );
+        }),
       );
 }
