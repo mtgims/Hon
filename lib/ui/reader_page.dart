@@ -10,8 +10,8 @@ import 'kit/kit.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
-/// Between two chapters in the reader, or past the first or last one: what was finished, what
-/// comes next, and how that one is coming along.
+/// Between two chapters in the reader: the next one's name. Past the first or last one: what was
+/// finished, what comes next, and how that one is coming along.
 class ChapterGap extends StatelessWidget {
   final Reading reading;
   final GapSlot gap;
@@ -27,10 +27,10 @@ class ChapterGap extends StatelessWidget {
     // Past an end: the edge says what lies there.
     final d = after == null ? 1 : before == null ? -1 : 0;
     final edge = d == 0 ? null : reading.edge(d);
-    final other = d == 0 ? null : edge?.link?.label;
+    final other = edge?.link?.label;
     Widget muted(String t) => Text(t, textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: dim));
+    if (d == 0) return _Name(after!.label, tr('Finished: {chapter}', {'chapter': before!.label}), fg);
     final title = switch (d) {
-      0 => tr('Next: {chapter}', {'chapter': after!.label}),
       < 0 => after!.label,
       _ => other != null && reading.runsOn ? tr('Next: {chapter}', {'chapter': other}) : null,
     };
@@ -79,6 +79,94 @@ class ChapterGap extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
           child: Column(mainAxisSize: MainAxisSize.min, children: [...lines, below]),
+        ),
+      ),
+    );
+  }
+}
+
+List<Shadow> _around(Color text) => [Shadow(color: (text == Colors.white ? Colors.black : Colors.white).withValues(alpha: .6), blurRadius: 16)];
+
+class _Name extends StatelessWidget {
+  final String name, under;
+  final Color color;
+  const _Name(this.name, this.under, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme, wide = MediaQuery.sizeOf(context).width >= 700, shadows = _around(color);
+    return Semantics(
+      container: true,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TitleText(name,
+                maxLines: 3,
+                textAlign: TextAlign.center,
+                style: (wide ? text.headlineLarge : text.headlineMedium)?.copyWith(color: color, fontWeight: FontWeight.w700, shadows: shadows)),
+            const SizedBox(height: 6),
+            Text(under,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: text.bodyLarge?.copyWith(color: color.withValues(alpha: .85), shadows: shadows)),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// The name of the chapter just turned to: in the empty room [beside] its page, or small over the
+/// bottom where there is none.
+class ChapterCue extends StatelessWidget {
+  final ReadChapter chapter;
+  final double beside;
+  final Color background;
+  const ChapterCue(this.chapter, {super.key, required this.beside, required this.background});
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme, foot = MediaQuery.viewPaddingOf(context).bottom + 32;
+    final big = text.headlineLarge?.copyWith(fontWeight: FontWeight.w700);
+    final pages = plural(chapter.count, '1 page', '{n} pages'), room = beside - 72;
+    if (room >= 140 && widestWord(context, chapter.label, big) <= room) {
+      final color = background.computeLuminance() > .5 ? Colors.black87 : Colors.white, shadows = _around(color);
+      return Semantics(
+        liveRegion: true,
+        container: true,
+        child: Align(
+          alignment: Alignment.bottomLeft,
+          child: Padding(
+            padding: EdgeInsets.only(left: 40, bottom: foot),
+            child: SizedBox(
+              width: room,
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(chapter.label, maxLines: 4, overflow: TextOverflow.ellipsis, style: big?.copyWith(color: color, shadows: shadows)),
+                const SizedBox(height: 4),
+                Text(pages, style: text.bodyLarge?.copyWith(color: color.withValues(alpha: .85), shadows: shadows)),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(32, 0, 32, foot),
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: Colors.black.withValues(alpha: .72), borderRadius: BorderRadius.circular(Radii.md)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              child: TitleText(chapter.label,
+                  maxLines: 2, textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
+            ),
+          ),
         ),
       ),
     );
@@ -183,19 +271,24 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
         // picture stays: only the first load shows the spinner.
         frameBuilder: (_, child, frame, sync) => (_drawn |= frame != null || sync) && widget.ready
             ? child
-            : Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(40),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    const Spinner(),
-                    const SizedBox(height: 10),
-                    Text(widget.label, style: const TextStyle(color: Colors.white60)),
-                    if (widget.source != null) ...[
-                      const SizedBox(height: 6),
-                      WaitLine(widget.source, style: const TextStyle(color: Colors.white60)),
-                    ],
-                  ]),
-                ),
+            : LayoutBuilder(
+                // A thin strip has room for the spinner alone.
+                builder: (_, box) => box.maxHeight < 160
+                    ? const Center(child: FittedBox(fit: BoxFit.scaleDown, child: Spinner()))
+                    : Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(40),
+                          child: Column(mainAxisSize: MainAxisSize.min, children: [
+                            const Spinner(),
+                            const SizedBox(height: 10),
+                            Text(widget.label, style: const TextStyle(color: Colors.white60)),
+                            if (widget.source != null) ...[
+                              const SizedBox(height: 6),
+                              WaitLine(widget.source, style: const TextStyle(color: Colors.white60)),
+                            ],
+                          ]),
+                        ),
+                      ),
               ),
         errorBuilder: (_, e, _) => Center(
           child: Padding(

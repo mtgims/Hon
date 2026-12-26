@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/library.dart';
 import '../core/local_pages.dart';
 import '../core/models.dart';
+import '../core/page_glow.dart';
 import '../core/reader_session.dart';
 import '../core/reading.dart';
 import '../core/reading_mode.dart';
@@ -15,11 +17,12 @@ import '../core/settings.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
-import 'gallery_card.dart' show displayTitle;
+import 'gallery_card.dart' show coverKey, displayTitle;
 import 'settings_screen.dart' show OptList, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
+import 'reader_glow.dart';
 import 'reader_page.dart';
 
 part 'reader_strip.dart';
@@ -151,6 +154,17 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
 
   Color get background => Color(app.settings.i('reader.background'));
 
+  bool get glowing => app.settings.b('reader.glow');
+  late final glows = Glows(this,
+      page: image, tone: (c) => (light: background.computeLuminance() > .5, tint: app.coverColors.known(_coverOf(c.gallery)).$2));
+
+  static String _coverOf(Gallery g) {
+    final LibraryItem? own = app.library.byKey[g.seriesKey] ?? app.library.seriesHolding(g.key);
+    return coverKey(g, own);
+  }
+
+  ImageProvider image(ReadChapter c, int i);
+
   void act(String a);
   void step(int d);
   void goTo(int p);
@@ -236,10 +250,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       ..recordWithin()
       ..dispose();
     reading = _open();
+    _cueLast = chapter;
     _mode = null;
     if (_shapeWanted) WidgetsBinding.instance.addPostFrameCallback((_) => mounted && _shapeWanted ? _measureShape() : null);
   }
 
+  @override
   ImageProvider image(ReadChapter c, int i) {
     if (c.pages != null) return pageImage(c.pages![i]);
     final g = c.gallery;
@@ -270,6 +286,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   void initState() {
     super.initState();
     reading = _open();
+    _cueLast = chapter;
     _live++;
     _system();
     app.settings.addListener(_forgetMode);
@@ -381,6 +398,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     }
     disposeStrip();
     disposePager();
+    glows.dispose();
     // Not under the next chapter's reader, which has its own.
     if (--_live == 0 && _sysBars != true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // After teardown, since listeners rebuild.
@@ -395,6 +413,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   /// The reader moved (to another page, chapter or gap), or a chapter around it came or went.
   void _moved() {
     if (!mounted) return;
+    cueChapter();
     setState(() {});
     _preload();
   }

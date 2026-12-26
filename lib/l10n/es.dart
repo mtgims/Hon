@@ -1202,6 +1202,7 @@ const es419 = <String, Object>{
   'Always show page number': 'Mostrar siempre el número de página',
   'Resume where you left off': 'Seguir donde te quedaste',
   'Read on into the next chapter': 'Seguir leyendo en el capítulo siguiente',
+  'Colors from the pages between chapters': 'Colores de las páginas entre capítulos',
   'Finished: {chapter}': 'Terminado: {chapter}',
   'Previous: {chapter}': 'Anterior: {chapter}',
   'No next chapter': 'No hay capítulo siguiente',

@@ -69,7 +69,7 @@ void main() {
     expect(r.edge(1).state, EdgeState.none);
   });
 
-  test('chapters follow one another with a gap between, as pages and as spreads', () async {
+  test('chapters follow one another, with a gap between on the strip', () async {
     final s = _Series(3, pages: 3), r = s.open(1, start: 0);
     r.arrange(paged: false);
     expect(describe(r), '|-1| 1:0 1:1 1:2 |1-|');
@@ -79,7 +79,7 @@ void main() {
     expect(r.edge(-1).state, EdgeState.none);
     expect(describe(r), '|-1| 1:0 1:1 1:2 |1-2| 2:0 2:1 2:2 |2-|');
     r.arrange(paged: true, two: true, coverAlone: true);
-    expect(describe(r), '|-1| 1:0 1:1+2 |1-2| 2:0 2:1+2 |2-|');
+    expect(describe(r), '|-1| 1:0 1:1+2 2:0 2:1+2 |2-|', reason: 'where pages turn, straight into the next chapter');
   });
 
   test('reading on into the next chapter records the one left as read to its end', () async {
@@ -112,7 +112,31 @@ void main() {
     expect(r.gap, isNotNull);
     await idle();
     expect(r.chapters, hasLength(2), reason: 'the gap after the last chapter loads the next');
-    expect(r.at, r.slots.indexOf(GapSlot(r.chapters[0], r.chapters[1])), reason: 'still on the same gap');
+    expect((r.gap, r.chapter.label, r.page), (null, 'Chapter 2', 0), reason: 'its first page takes the place of the wait');
+    expect(describe(r), '|-1| 1:0 1:1 1:2 1:3 2:0 2:1 2:2 2:3 |2-|');
+    expect(r.at, 5, reason: 'the slot it waited in');
+    expect(s.recorded, contains((1, 3)));
+  });
+
+  test('where pages turn, waiting for the chapter before ends on its last page', () async {
+    final s = _Series(2, pages: 3), r = s.open(2);
+    r.arrange(paged: true);
+    var moved = 0;
+    r.onPrepended = (n) => moved += n;
+    await idle();
+    r.show(0);
+    await idle();
+    expect((r.gap, r.chapter.label, r.page), (null, 'Chapter 1', 2));
+    expect((r.at, moved), (3, 3));
+  });
+
+  test('from the gap between two chapters on the strip, turning pages starts at the end of the first', () async {
+    final s = _Series(2, pages: 3), r = s.open(1)..arrange(paged: false);
+    await idle();
+    r.show(r.slots.indexOf(GapSlot(r.chapters[0], r.chapters[1])));
+    expect(r.gap, isNotNull);
+    r.arrange(paged: true);
+    expect((r.gap, r.chapter.label, r.page, r.at), (null, 'Chapter 1', 2, 3));
   });
 
   test('the chapter before loads at the top, in front, and the reader stays where it was', () async {

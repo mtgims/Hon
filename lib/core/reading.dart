@@ -58,7 +58,8 @@ final class PageSlot extends Slot {
   const PageSlot(this.chapter, this.pages);
 }
 
-/// Between two chapters, or past the first or the last one loaded ([before] or [after] null).
+/// Between two chapters on the strip, or past the first or the last one loaded ([before] or [after]
+/// null). Where pages turn, a chapter's last page is followed by the next one's first.
 final class GapSlot extends Slot {
   final ReadChapter? before, after;
   const GapSlot(this.before, this.after);
@@ -70,8 +71,7 @@ final class GapSlot extends Slot {
   int get hashCode => Object.hash(identityHashCode(before), identityHashCode(after));
 }
 
-/// What the reader reads, apart from drawing it: a run of chapters, one after the other, with a
-/// gap between each two; where the reader is in it; and the chapters before and after, found and
+/// What the reader reads, apart from drawing it: a run of chapters, one after the other; where the reader is in it; and the chapters before and after, found and
 /// loaded as the reader nears them. Without [find] it holds one chapter and no gaps.
 class Reading extends ChangeNotifier {
   Reading(ChapterPages first, {int start = 0, this._within, String label = '', this.find, required this.record, this.sizeOf, bool Function()? runOn})
@@ -172,7 +172,8 @@ class Reading extends ChangeNotifier {
     _first.clear();
     if (chained) out.add(GapSlot(null, chapters.first));
     for (final (k, c) in chapters.indexed) {
-      if (k > 0) out.add(GapSlot(chapters[k - 1], c));
+      // An empty chapter has only its gaps to show for it.
+      if (k > 0 && (!_paged || chapters[k - 1].count == 0 || c.count == 0)) out.add(GapSlot(chapters[k - 1], c));
       _first[c] = out.length;
       if (_paged) {
         for (final s in c.session.spreads) {
@@ -186,6 +187,17 @@ class Reading extends ChangeNotifier {
     }
     if (chained) out.add(GapSlot(chapters.last, null));
     slots = out;
+    if (_gap != null && !out.contains(_gap)) _gap = null;
+  }
+
+  /// The gap where [_gap] was filled: [c] came in past an end. Where no gap is left between, its
+  /// nearest page takes the gap's place.
+  void _filled(ReadChapter c, GapSlot between) {
+    if (slots.contains(between)) {
+      _gap = between;
+    } else {
+      _moveTo(c, identical(c, between.after) ? 0 : c.count - 1, null);
+    }
   }
 
   /// The slot being read.
@@ -311,15 +323,15 @@ class Reading extends ChangeNotifier {
     if (c == null) return;
     if (_paged) _layOut(c);
     if (d > 0) {
-      final last = chapters.last;
+      final last = chapters.last, waited = _gap == GapSlot(last, null);
       chapters.add(c);
       _build();
-      if (_gap == GapSlot(last, null)) _gap = GapSlot(last, c);
+      if (waited) _filled(c, GapSlot(last, c));
     } else {
-      final had = slots.length, next = chapters.first;
+      final had = slots.length, next = chapters.first, waited = _gap == GapSlot(null, next);
       chapters.insert(0, c);
       _build();
-      if (_gap == GapSlot(null, next)) _gap = GapSlot(c, next);
+      if (waited) _filled(c, GapSlot(c, next));
       onPrepended?.call(slots.length - had);
     }
     _find(d);

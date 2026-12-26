@@ -122,6 +122,9 @@ abstract final class Delays {
   static const typing = Duration(milliseconds: 450);
   static const autoSearch = Duration(milliseconds: 700);
   static const tooltip = Duration(milliseconds: 450);
+
+  /// A new chapter's name in the reader, coming in and going included.
+  static const chapterName = Duration(milliseconds: 2800);
   static const coverTooltip = Duration(milliseconds: 600);
 }
 

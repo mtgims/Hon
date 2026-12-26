@@ -63,7 +63,7 @@ and the files it exports and imports (settings, rules, backups).
 - **Catalogue in Browse.** Find manga, manhwa and manhua by what's trending, top rated, recently updated or new. Tap a title and Hon finds its best copy on your sources.
 - **Catalogue tabs.** Filter by genre, tag, author or year and keep the result as a tab. The data comes from [MangaBaka](https://mangabaka.org) and [MangaUpdates](https://www.mangaupdates.com).
 - **Import your own comics.** Library › More › Import files… or Import a folder… reads CBZ, ZIP and folders of images, and groups chapters into series. Your files aren't changed.
-- **The next chapter follows the last page.** Keep scrolling or turning pages to go on reading. Settings › Reader turns it off.
+- **The next chapter follows the last page.** Keep scrolling or turning pages to go on reading. The colors of one page flow into the next, and the chapter's name shows for a moment. Settings › Reader turns either off.
 - **Chapters reopen where you left off.** In continuous scroll that's the exact spot, even halfway down a long page.
 - **Library folder on Android.** Keep it in a Hon folder that file apps can open, in a folder you pick (also on an SD card), or inside the app. Moving it shows the titles done and the time left.
 - **Adult content: Show, Blur or Hide.** New installs ask. Change it in Filters › Adult content.
@@ -92,6 +92,7 @@ and the files it exports and imports (settings, rules, backups).
 
 ### Fixed
 - One slow site no longer holds up a whole search: the others go on, and its results join when they come.
+- Loading a very thin page no longer squeezes text over the pages around it.
 - Searching all sources no longer stutters as results come in.
 - Hon opens much sooner with many extensions installed.
 - Covers no longer go blank after reading, and the ones on screen load first, even after a fast scroll.

@@ -43,6 +43,37 @@ mixin _StripView on _ReaderBase {
     scroll.dispose();
   }
 
+  /// The light between chapters, behind the pages.
+  void _paintGlows(Canvas canvas, Size size) {
+    if (!scroll.hasClients) return;
+    final page = viewW * app.settings.d('reader.maxWidth') / 100 * wz, h = _gapHeight;
+    for (final (k, c) in reading.chapters.indexed.skip(1)) {
+      final top = reading.offsetOf(reading.slotOf(c, 0) - 1, _strip, h) - scroll.offset;
+      if (top + 1.5 * h < 0 || top - h / 2 > size.height) continue;
+      final g = glows.between(reading.chapters[k - 1], c);
+      if (g == null) continue;
+      drawGlow(canvas, g.images[0], Rect.fromLTWH(0, top - h / 2, size.width, h * 2), g.fade.value);
+      // Each page's edge, running out over most of the way to the other.
+      final tall = h * .8, wide = page * (1 + 2 * edgeSides), left = (size.width - wide) / 2;
+      final above = top - app.settings.d('reader.gap') * wz;
+      drawGlow(canvas, g.images[1], Rect.fromLTWH(left, above - tall * edgeBehind, wide, tall), g.fade.value);
+      drawGlow(canvas, g.images[2], Rect.fromLTWH(left, top + h - tall * (1 - edgeBehind), wide, tall), g.fade.value);
+    }
+  }
+
+  /// The gap in [slot], its text coming in as it nears the middle of the screen and going as it
+  /// leaves.
+  Widget _passing(int slot, Widget child) => AnimatedBuilder(
+        animation: scroll,
+        child: child,
+        builder: (_, child) {
+          if (!scroll.hasClients || !Motion.on) return child!;
+          final h = _gapHeight, middle = reading.offsetOf(slot, _strip, h) + h / 2 - scroll.offset;
+          final off = ((middle - viewH / 2) / (viewH * .6)).clamp(-1.0, 1.0);
+          return Opacity(opacity: 1 - off * off, child: Transform.translate(offset: Offset(0, off * -24), child: child));
+        },
+      );
+
   void resetStripZoom() {
     _glide.stop();
     _to = null;
@@ -178,7 +209,7 @@ mixin _StripView on _ReaderBase {
             alignment: Alignment.topCenter,
             child: SizedBox(width: w, height: stripExtent(i) - s.d('reader.gap') * wz, child: _img(chapter, pages.first, BoxFit.fill, full: sharp)),
           ),
-        final GapSlot g => SizedBox(width: viewW, child: _gapView(g)),
+        final GapSlot g => SizedBox(width: viewW, child: g.before != null && g.after != null ? _passing(i, _gapView(g)) : _gapView(g)),
       },
     );
     return GestureDetector(
@@ -190,9 +221,27 @@ mixin _StripView on _ReaderBase {
           alignment: Alignment.topLeft,
           minWidth: viewW * math.max(wz, 1),
           maxWidth: viewW * math.max(wz, 1),
-          child: Transform.translate(offset: Offset(wx, 0), child: strip),
+          child: Transform.translate(
+            offset: Offset(wx, 0),
+            child: Stack(fit: StackFit.expand, children: [
+              if (glowing && reading.chapters.length > 1)
+                RepaintBoundary(child: CustomPaint(painter: _StripGlow(_paintGlows, Listenable.merge([scroll, glows])))),
+              strip,
+            ]),
+          ),
         ),
       ),
     );
   }
+}
+
+class _StripGlow extends CustomPainter {
+  final void Function(Canvas, Size) draw;
+  _StripGlow(this.draw, Listenable repaint) : super(repaint: repaint);
+
+  @override
+  void paint(Canvas canvas, Size size) => draw(canvas, size);
+
+  @override
+  bool shouldRepaint(_StripGlow old) => true;
 }
