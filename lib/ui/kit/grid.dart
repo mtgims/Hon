@@ -244,6 +244,16 @@ class Selection extends ChangeNotifier {
     _anchor = k;
   }
 
+  /// A click on [k] with the mouse, [shown] being the row highlighted: whether it was for the
+  /// selection, by the keys held or by there being one already.
+  bool click(String k, {String? shown}) {
+    final h = HardwareKeyboard.instance, held = h.isShiftPressed || h.isControlPressed || h.isMetaPressed;
+    if (!held && !active) return false;
+    if (held && shown != null && shown != k) startFrom(shown);
+    h.isShiftPressed ? extendTo(k) : toggle(k);
+    return true;
+  }
+
   void toggle(String k) {
     keys.remove(k) || keys.add(k);
     _anchor = k;

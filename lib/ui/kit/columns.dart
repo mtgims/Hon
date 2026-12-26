@@ -60,6 +60,15 @@ class ListColumns {
     );
   }
 
+  /// A row's ground and outline.
+  static (Color, BorderSide) look(BuildContext context, {bool selected = false, bool picked = false, bool focused = false, bool selecting = false, bool hover = false}) {
+    final p = Palette(context);
+    return (
+      selected || picked ? p.s.primaryContainer.withValues(alpha: .6) : p.s.onSurface.withValues(alpha: hover ? .06 : 0),
+      selected || focused ? BorderSide(color: selecting && !selected ? p.s.outline : p.s.primary, width: 1.5) : BorderSide.none,
+    );
+  }
+
   /// A row's cover, in a column [width] wide.
   static Widget cover(Widget cover, {double width = thumb, required double height}) => Center(
         child: SizedBox(width: width, height: height, child: ClipRRect(borderRadius: BorderRadius.circular(Radii.xs), child: cover)),

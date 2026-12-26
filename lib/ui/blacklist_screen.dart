@@ -1,149 +1,23 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/blacklist.dart';
-import '../core/catalogue.dart' show catalogueSource;
 import '../core/l10n.dart';
 import '../core/settings.dart' show options;
 import '../platform/pick_files.dart';
 import '../platform/save_file.dart';
 import '../sources/source.dart';
+import 'beside.dart';
 import 'kit/kit.dart';
+import 'rule_editor.dart';
+import 'rules_table.dart';
 import 'settings_screen.dart' show OptTile;
 import 'tokens.dart';
 import 'widgets.dart';
-
-Map<BlAction, String> get _actionLabels => {
-  BlAction.hide: tr('Hide'), BlAction.blur: tr('Blur'), BlAction.dim: tr('Dim'), BlAction.allow: tr('Always allow'),
-};
-const _actionIcons = {
-  BlAction.hide: Icons.visibility_off, BlAction.blur: Icons.blur_on, BlAction.dim: Icons.opacity, BlAction.allow: Icons.verified,
-};
-
-/// Replaces [existing] when given.
-Future<void> editRule(BuildContext context, BlRule rule, {BlRule? existing}) async {
-  final r = await showDialog<BlRule>(context: context, animationStyle: Motion.popup, builder: (_) => RuleEditor(rule.copy()));
-  if (r == null) return;
-  final l = [...app.settings.rules];
-  final i = existing == null ? -1 : l.indexOf(existing);
-  i < 0 ? l.add(r) : l[i] = r;
-  app.settings.rules = l;
-}
-
-String _cap(String s) => '${s[0].toUpperCase()}${s.substring(1)}';
-
-class RuleEditor extends StatefulWidget {
-  final BlRule rule;
-  const RuleEditor(this.rule, {super.key});
-  @override
-  State<RuleEditor> createState() => _RuleEditorState();
-}
-
-class _RuleEditorState extends State<RuleEditor> {
-  BlRule get r => widget.rule;
-
-  @override
-  Widget build(BuildContext context) {
-    final numeric = numericFields.contains(r.field);
-    final problem = r.problem;
-    return AlertDialog(
-      title: Text(tr('Filter rule')),
-      content: SizedBox(
-        width: 520,
-        // Top padding for the first row's labels, which sit above their fields and got cut off once
-        // the editor scrolled (with the keyboard open).
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.only(top: 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            LayoutBuilder(builder: (context, box) {
-              // Side by side when both fit, else as wide as the fields below.
-              final w = box.maxWidth < 412 ? box.maxWidth : 200.0;
-              // Not DropdownMenu: this one's list is a route, so Back closes the list rather than the editor.
-              return Wrap(spacing: Gaps.wide, runSpacing: Gaps.wide, children: [
-                SizedBox(
-                  width: w,
-                  child: DropdownButtonFormField<BlField>(
-                    initialValue: r.field,
-                    isExpanded: true,
-                    decoration: InputDecoration(labelText: tr('What to check')),
-                    onChanged: (v) => setState(() => r.field = v ?? r.field),
-                    items: [for (final f in BlField.values) DropdownMenuItem(value: f, child: Text(_cap(f.name)))],
-                  ),
-                ),
-                if (!numeric)
-                  SizedBox(
-                    width: w,
-                    child: DropdownButtonFormField<BlMatch>(
-                      initialValue: r.match,
-                      isExpanded: true,
-                      decoration: InputDecoration(labelText: tr('How')),
-                      onChanged: (v) => setState(() => r.match = v ?? r.match),
-                      items: [for (final m in BlMatch.values) DropdownMenuItem(value: m, child: Text(_cap(m.name)))],
-                    ),
-                  ),
-              ]);
-            }),
-            const SizedBox(height: 12),
-            TextFormField(
-              initialValue: r.pattern,
-              autofocus: r.pattern.isEmpty,
-              decoration: InputDecoration(
-                labelText: tr('Pattern'),
-                errorText: r.pattern.isEmpty ? null : problem,
-                helperMaxLines: 6,
-                helperText: numeric
-                    ? 'e.g. <5 or >=200'
-                    : r.field == BlField.tag
-                        ? tr('“name” matches any namespace, “namespace:name” only that one')
-                        : r.match == BlMatch.wildcard ? tr('* = anything, ? = one character') : null,
-              ),
-              onChanged: (v) => setState(() => r.pattern = v),
-            ),
-            const SizedBox(height: 12),
-            Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [
-              for (final a in BlAction.values)
-                ChoiceChip(
-                  avatar: Icon(_actionIcons[a], size: 16),
-                  label: Text(_actionLabels[a]!),
-                  selected: r.action == a,
-                  onSelected: (_) => setState(() => r.action = a),
-                ),
-            ]),
-            if (app.sources.isNotEmpty || r.sources.isNotEmpty || app.settings.b('catalogue.on')) ...[
-              const SizedBox(height: 12),
-              Text(tr('Only on (none selected = everywhere)')),
-              const SizedBox(height: 6),
-              Wrap(spacing: Gaps.min, children: [
-                for (final id in {if (app.settings.b('catalogue.on')) catalogueSource, ...app.sources.keys, ...r.sources})
-                  FilterChip(
-                    label: Text(ruleSourceName(id)),
-                    selected: r.sources.contains(id),
-                    onSelected: (on) => setState(() => on ? r.sources.add(id) : r.sources.remove(id)),
-                  ),
-              ]),
-            ],
-            const SizedBox(height: 12),
-            TextFormField(initialValue: r.list, decoration: InputDecoration(labelText: tr('List')), onChanged: (v) => r.list = v.trim().isEmpty ? tr('Default') : v.trim()),
-            if (!numeric)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(tr('Case sensitive')),
-                value: r.caseSensitive,
-                onChanged: (v) => setState(() => r.caseSensitive = v),
-              ),
-          ]),
-        ),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Cancel'))),
-        FilledButton(onPressed: problem != null ? null : () => Navigator.pop(context, r), child: Text(tr('Save'))),
-      ],
-    );
-  }
-}
 
 class BlacklistScreen extends StatefulWidget {
   const BlacklistScreen({super.key});
@@ -153,18 +27,21 @@ class BlacklistScreen extends StatefulWidget {
 
 class _BlacklistScreenState extends State<BlacklistScreen> {
   String filter = '';
-  final quick = TextEditingController();
+  final quick = TextEditingController(), _search = TextEditingController();
+  late final _table = RuleTableState(remove: _remove);
   BlAction quickAction = BlAction.hide;
 
   @override
   void dispose() {
     quick.dispose();
+    _search.dispose();
+    _table.dispose();
     super.dispose();
   }
 
   void _add(List<BlRule> r) {
     app.settings.rules = [...app.settings.rules, ...r];
-    toast(context, '${r.length} ${r.length == 1 ? 'rule' : 'rules'} added');
+    toast(context, plural(r.length, '1 rule added', '{n} rules added'));
   }
 
   /// One line of the text format: `tag`, `artist=name`, `*wild*`, `/regex/`.
@@ -241,88 +118,165 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
     app.settings.rules = [...app.settings.rules];
   }
 
+  void _menu(BuildContext context, BlRule r, Offset? at, {VoidCallback? edit}) {
+    final s = app.settings;
+    showActions(context, at: at, [
+      MenuAct.header(r.pattern),
+      if (edit != null) MenuAct(tr('Edit…'), edit, icon: Icons.edit_outlined),
+      MenuAct(tr('Duplicate'), () => s.rules = [...s.rules, r.copy()], icon: Icons.control_point_duplicate),
+      const MenuAct.divider(),
+      for (final a in BlAction.values)
+        MenuAct(actionLabels[a]!, () {
+          r.action = a;
+          s.rules = [...s.rules];
+        }, icon: actionIcons[a], checked: r.action == a),
+      const MenuAct.divider(),
+      MenuAct(tr('Delete'), () => _remove([r]), icon: Icons.delete_outline, danger: true),
+    ]);
+  }
+
   void _remove(List<BlRule> gone) {
     final before = app.settings.rules;
     app.settings.rules = [for (final r in before) if (!gone.contains(r)) r];
     toast(context, plural(gone.length, 'Rule deleted', '{n} rules deleted'), undo: () => app.settings.rules = before);
   }
 
+  Widget _listControls(BuildContext context, String n) {
+    final s = app.settings, off = s.disabledLists;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Text(off.contains(n) ? tr('List off') : tr('List on'), style: TextStyle(color: Palette(context).muted)),
+      AppSwitch(label: tr('Use list {name}', {'name': n}), value: !off.contains(n), onChanged: (v) => s.disabledLists = v ? ({...off}..remove(n)) : {...off, n}),
+      MenuButton(Icons.more_horiz, tr('List options'), () => [
+            MenuAct(tr('Rename list…'), () => _renameList(n), icon: Icons.edit_outlined),
+            MenuAct(tr('Delete list'), () => _remove([for (final r in s.rules) if (r.list == n) r]), icon: Icons.delete_outline, danger: true),
+          ]),
+    ]);
+  }
+
   Widget _rule(BuildContext context, BlRule r) {
     final p = Palette(context), s = app.settings;
     final bad = r.problem != null;
-    final sub = bad
-        ? r.problem!
-        : [
-            r.field.name,
-            numericFields.contains(r.field) ? 'number' : r.match.name,
-            if (r.caseSensitive) tr('case sensitive'),
-            r.sources.isEmpty ? tr('all sites') : r.sources.map(ruleSourceName).join(', '),
-          ].join('  ·  ');
-    void menu(Offset? at) => showActions(context, at: at, [
-          MenuAct.header(r.pattern),
-          MenuAct(tr('Edit…'), () => editRule(context, r, existing: r), icon: Icons.edit_outlined),
-          MenuAct(tr('Duplicate'), () => s.rules = [...s.rules, r.copy()], icon: Icons.control_point_duplicate),
-          const MenuAct.divider(),
-          for (final a in BlAction.values)
-            MenuAct(_actionLabels[a]!, () {
-              r.action = a;
-              s.rules = [...s.rules];
-            }, icon: _actionIcons[a], checked: r.action == a),
-          const MenuAct.divider(),
-          MenuAct(tr('Delete'), () => _remove([r]), icon: Icons.delete_outline, danger: true),
-        ]);
+    final parts = [
+      ruleChecks(r),
+      if (r.caseSensitive) tr('case sensitive'),
+      r.sources.isEmpty ? tr('all sites') : r.sources.map(ruleSourceName).join(', '),
+    ];
+    final small = Theme.of(context).textTheme.bodySmall;
+    void menu(Offset? at) => _menu(context, r, at, edit: () => editRule(context, r, existing: r));
     return InkWell(
       onTap: () => editRule(context, r, existing: r),
-      onLongPress: isDesktop(context) ? null : () => menu(null),
+      onLongPress: () => menu(null),
       onSecondaryTapUp: (d) => menu(d.globalPosition),
       child: Opacity(
         opacity: r.enabled ? 1 : .5,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-          child: Row(children: [
-            Icon(bad ? Icons.error_outline : _actionIcons[r.action], size: 20, color: bad ? p.s.error : p.s.primary),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(r.pattern, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
-                Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: bad ? p.s.error : p.muted)),
-              ]),
-            ),
-            if (MediaQuery.sizeOf(context).width > 560) SizedBox(width: 100, child: Text(_actionLabels[r.action]!, style: TextStyle(color: p.muted))),
-            AppSwitch(
-              label: tr('Use rule {rule}', {'rule': r.pattern}),
-              value: r.enabled,
-              onChanged: (v) {
-                r.enabled = v;
-                s.rules = [...s.rules];
-              },
-            ),
-            IconButton(icon: const Icon(Icons.delete_outline, size: 20), tooltip: tr('Delete'), onPressed: () => _remove([r])),
-          ]),
+          child: KeepWords(
+            // What it checks and where, on a line each; a problem or a list of sites is as long as it is.
+            need: [for (final t in r.sources.length > 1 ? parts.take(parts.length - 1) : parts) measureText(context, '$t  ·', small, maxLines: 1).width].reduce(math.max),
+            lead: Padding(
+                padding: const EdgeInsetsDirectional.only(end: 14),
+                child: Icon(bad ? Icons.error_outline : actionIcons[r.action], size: 20, color: bad ? p.s.error : p.s.primary)),
+            main: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(r.pattern, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(bad ? r.problem! : parts.join('  ·  '), maxLines: 2, overflow: TextOverflow.ellipsis,
+                  style: small?.copyWith(color: bad ? p.s.error : p.muted)),
+            ]),
+            side: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (MediaQuery.sizeOf(context).width > 560) SizedBox(width: 100, child: Text(actionLabels[r.action]!, style: TextStyle(color: p.muted))),
+              AppSwitch(
+                label: tr('Use rule {rule}', {'rule': r.pattern}),
+                value: r.enabled,
+                onChanged: (v) {
+                  r.enabled = v;
+                  s.rules = [...s.rules];
+                },
+              ),
+              IconButton(icon: const Icon(Icons.delete_outline, size: 20), tooltip: tr('Delete'), onPressed: () => _remove([r])),
+            ]),
+          ),
         ),
       ),
     );
   }
 
+  /// The page on a computer: the rules as a table, with the picked one's editor beside it.
+  Widget _desktop(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([app.settings, app.shelf, _table]),
+        builder: (context, _) => LayoutBuilder(builder: (context, page) {
+          final s = app.settings, rules = s.rules, wide = Beside.fits(page.maxWidth);
+          final beside = wide && (_table.adding || _table.list(filter));
+          final own = beside ? page.maxWidth - Beside.panelOf(page.maxWidth) : page.maxWidth;
+          final text = Theme.of(context).textTheme, count = rules.isEmpty ? '' : plural(rules.length, '1 rule', '{n} rules');
+          double wideOf(String t, TextStyle? style) => measureText(context, t, style, maxLines: 1).width;
+          final hint = tr('Quick add: {example}', {'example': 'artist=name'});
+          final quickWidth = wideOf(hint, text.bodyLarge) + 110, searchable = rules.length > 8;
+          final rest = 24 + wideOf(tr('Filters'), text.titleLarge) + wideOf(count, text.bodyMedium) + 24 + 48 + wideOf(tr('New rule'), text.labelLarge) + 100;
+          final inBar = own >= rest + quickWidth + (searchable ? 160 + Gaps.min : 0);
+          Widget action() => MenuButton(actionIcons[quickAction]!, tr('What the quick rule does: {action}', {'action': actionLabels[quickAction]}), () => [
+                MenuAct.header(tr('What the quick rule does')),
+                for (final a in BlAction.values)
+                  MenuAct(actionLabels[a]!, () => setState(() => quickAction = a), icon: actionIcons[a], checked: a == quickAction),
+              ]);
+          final add = SizedBox(
+            width: quickWidth,
+            child: TextField(
+              controller: quick,
+              onSubmitted: (_) => _quickAdd(),
+              decoration: InputDecoration(
+                hintText: hint,
+                prefixIcon: action(),
+                suffixIcon: IconButton(tooltip: tr('Add'), icon: const Icon(Icons.add, size: 18), onPressed: _quickAdd),
+              ),
+            ),
+          );
+          final search = SearchBox(tr('Filter rules'), controller: _search, width: inBar ? 160 : 220, onChanged: (v) => setState(() => filter = v));
+          return Beside(
+            follow: _table.pick,
+            shown: (_) => null,
+            on: beside,
+            instead: beside ? RulePanel(_table) : null,
+            child: Pane(
+              title: tr('Filters'),
+              subtitle: count.isEmpty ? null : count,
+              actions: [
+                if (inBar) ...[if (searchable) ...[SizedBox(width: 160, child: search), const SizedBox(width: Gaps.min)], add, const SizedBox(width: Gaps.min)],
+                MenuButton(Icons.import_export, tr('Import and export'), _more),
+              ],
+              fab: PaneButton(Icons.add, tr('New rule'), wide ? _table.startNew : () => editRule(context, BlRule())),
+              toolbar: inBar ? null : Wrap(spacing: Gaps.min, runSpacing: Gaps.min, children: [add, if (searchable) search]),
+              body: RulesTable(
+                _table,
+                filter: filter,
+                above: Section(children: [for (final o in options) if (o.key == 'bl.enabled' || o.key.startsWith('bl.adult')) OptTile(o, key: ValueKey(o.key))]),
+                beside: beside,
+                listControls: (n) => _listControls(context, n),
+                onMenu: (r, at) => _menu(context, r, at, edit: wide ? null : () => editRule(context, r, existing: r)),
+                onRemove: _remove,
+              ),
+            ),
+          );
+        }),
+      );
+
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => isDesktop(context) ? _desktop(context) : _touch(context);
+
+  Widget _touch(BuildContext context) => ListenableBuilder(
         listenable: app.settings,
         builder: (context, _) {
-          final s = app.settings, rules = s.rules, off = s.disabledLists;
+          final s = app.settings, rules = s.rules;
           final f = filter.toLowerCase();
           final names = {for (final r in rules) r.list}.toList()..sort();
           return Pane(
             title: tr('Filters'),
-            subtitle: rules.isEmpty ? null : s.b('bl.enabled') ? '${rules.length} ${rules.length == 1 ? 'rule' : 'rules'}' : 'Filtering is off',
+            subtitle: rules.isEmpty ? null : s.b('bl.enabled') ? plural(rules.length, '1 rule', '{n} rules') : tr('Filtering is off'),
             actions: [
-              if (isDesktop(context)) Text(tr('Filtering'), style: TextStyle(color: Palette(context).muted)),
               Tooltip(message: tr('Use my filters'), child: AppSwitch(label: tr('Use my filters'), value: s.b('bl.enabled'), onChanged: (v) => s.set('bl.enabled', v))),
               MenuButton(Icons.import_export, tr('Import and export'), _more, label: tr('Import / export')),
             ],
             fab: PaneButton(Icons.add, tr('New rule'), () => editRule(context, BlRule())),
-            toolbar: !isDesktop(context)
-                ? Column(children: [
+            toolbar: Column(children: [
                     TextField(
                       controller: quick,
                       textInputAction: TextInputAction.done,
@@ -330,35 +284,19 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                       decoration: InputDecoration(
                         hintText: 'tag, artist=name, *wildcard*',
                         hintMaxLines: 2,
-                        prefixIcon: MenuButton(_actionIcons[quickAction]!, tr('What the quick rule does: {action}', {'action': _actionLabels[quickAction]}), () => [
+                        prefixIcon: MenuButton(actionIcons[quickAction]!, tr('What the quick rule does: {action}', {'action': actionLabels[quickAction]}), () => [
                               MenuAct.header(tr('What the quick rule does')),
                               for (final a in BlAction.values)
-                                MenuAct(_actionLabels[a]!, () => setState(() => quickAction = a), icon: _actionIcons[a], checked: a == quickAction),
+                                MenuAct(actionLabels[a]!, () => setState(() => quickAction = a), icon: actionIcons[a], checked: a == quickAction),
                             ]),
                         suffixIcon: IconButton(tooltip: tr('Add'), icon: const Icon(Icons.add), onPressed: _quickAdd),
                       ),
                     ),
                     if (rules.length > 8)
                       Padding(padding: const EdgeInsets.only(top: 8), child: SearchBox(tr('Filter rules'), onChanged: (v) => setState(() => filter = v))),
-                  ])
-                : Wrap(spacing: Gaps.min, runSpacing: Gaps.min, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
-                child: TextField(
-                  controller: quick,
-                  decoration: InputDecoration(hintText: tr('Quick add: tag, artist=name, *wildcard*'), prefixIcon: Icon(Icons.add, size: 18)),
-                  onSubmitted: (_) => _quickAdd(),
-                ),
-              ),
-              MenuButton(_actionIcons[quickAction]!, tr('What the quick rule does'), label: _actionLabels[quickAction], () => [
-                    for (final a in BlAction.values)
-                      MenuAct(_actionLabels[a]!, () => setState(() => quickAction = a), icon: _actionIcons[a], checked: a == quickAction),
                   ]),
-              OutlinedButton(onPressed: _quickAdd, child: Text(tr('Add'))),
-              if (rules.length > 8) SearchBox(tr('Filter rules'), width: 220, onChanged: (v) => setState(() => filter = v)),
-            ]),
             body: SingleChildScrollView(
-                padding: withBarRoom(context, EdgeInsets.fromLTRB(isDesktop(context) ? 24 : 12, 20, isDesktop(context) ? 24 : 12, 90)),
+                padding: withBarRoom(context, const EdgeInsets.fromLTRB(12, 20, 12, 90)),
                 child: Align(
                   alignment: columnAlign(context),
                   child: ConstrainedBox(
@@ -369,14 +307,7 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                       for (final n in names)
                         Section(
                           title: '$n (${rules.where((r) => r.list == n).length})',
-                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                            Text(off.contains(n) ? tr('List off') : tr('List on'), style: TextStyle(color: Palette(context).muted)),
-                            AppSwitch(label: tr('Use list {name}', {'name': n}), value: !off.contains(n), onChanged: (v) => s.disabledLists = v ? ({...off}..remove(n)) : {...off, n}),
-                            MenuButton(Icons.more_horiz, tr('List options'), () => [
-                                  MenuAct(tr('Rename list…'), () => _renameList(n), icon: Icons.edit_outlined),
-                                  MenuAct(tr('Delete list'), () => _remove([for (final r in rules) if (r.list == n) r]), icon: Icons.delete_outline, danger: true),
-                                ]),
-                          ]),
+                          trailing: _listControls(context, n),
                           children: [for (final r in rules.where((r) => r.list == n && r.pattern.toLowerCase().contains(f))) _rule(context, r)],
                         ),
                     ]),
@@ -401,6 +332,3 @@ Future<void> importAccountBlacklist(BuildContext context, Source s) async {
     if (context.mounted) toast(context, '$e');
   }
 }
-
-/// A rule's place: a source's name, or the catalogue.
-String ruleSourceName(String id) => id == catalogueSource ? tr('Catalogue') : app.sources[id]?.name ?? id;

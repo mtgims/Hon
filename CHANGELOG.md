@@ -60,6 +60,7 @@ and the files it exports and imports (settings, rules, backups).
 - **Chapters beside the page.** On computers, the list button in the reader shows the series' chapters next to the page. Click one to read it. Hon remembers whether you left the list open.
 - **Downloads on computers.** The queue is a table with each download's progress. Ctrl+click several to pause, resume or remove them together. Saved shows the picked title beside the covers.
 - **Favorites and Feeds on computers.** Favorites shows the picked title beside the covers, with the sites, search and folders in one bar. Feeds has Add a feed in the sidebar, and a menu to duplicate, move or remove the open one.
+- **Filters on computers.** Your rules are a table that says how many library titles each one matches. Click a rule to change it beside the table, or Ctrl+click several to turn them on or off or delete them.
 - **Keyboard on computers.** Page Up, Page Down, Home and End scroll any page, Escape goes back, the menu key opens an item's menu, and Tab moves between the sidebar and the page.
 - **Window size.** On computers Hon opens at the size you left it, maximized or not.
 - **Reading progress on covers.** A ribbon shows how far you've read, and the line under the title how many chapters are left.

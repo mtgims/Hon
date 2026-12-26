@@ -15,7 +15,7 @@ import '../core/l10n.dart';
 import '../core/settings.dart' show Settings;
 import '../core/summaries.dart' show TitleSummary;
 import '../sources/source.dart';
-import 'blacklist_screen.dart';
+import 'rule_editor.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
 import 'beside.dart' show Pick;
@@ -439,13 +439,7 @@ class _GalleryCardState extends State<GalleryCard> {
       );
 
   void _tap(bool blurred) {
-    final sel = widget.selection, h = HardwareKeyboard.instance;
-    final held = h.isShiftPressed || h.isControlPressed || h.isMetaPressed;
-    if (sel != null && held) {
-      if (widget.pick?.key case final shown? when shown != _key) sel.startFrom(shown);
-    }
-    if (sel != null && h.isShiftPressed) return sel.extendTo(_key);
-    if (sel != null && (held || sel.active)) return sel.toggle(_key);
+    if (widget.selection?.click(_key, shown: widget.pick?.key) ?? false) return;
     if (widget.pick case final pick?) {
       _node.requestFocus();
       if (blurred) pick.reveal(g.key);
@@ -619,17 +613,16 @@ class _GalleryCardState extends State<GalleryCard> {
     if (v == BlAction.dim) body = Opacity(opacity: s.d('bl.dim'), child: body);
 
     final strong = selected || (focused || picked) && !selecting, asRow = widget.row != null;
+    final (rowColor, rowSide) = ListColumns.look(context, selected: selected, picked: picked && !selecting, focused: focused, selecting: selecting, hover: hover);
     final card = Material(
       color: asRow
-          ? selected || picked && !selecting ? p.s.primaryContainer.withValues(alpha: .6) : p.s.onSurface.withValues(alpha: hover ? .06 : 0)
+          ? rowColor
           : hover ? p.s.surfaceContainerHigh : p.card,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(asRow ? Radii.sm : s.d('grid.radius')),
         side: asRow
-            ? selected || focused && !selecting
-                ? BorderSide(color: p.s.primary, width: 1.5)
-                : focused ? BorderSide(color: p.s.outline, width: 1.5) : BorderSide.none
+            ? rowSide
             : strong
             ? BorderSide(color: p.s.primary, width: 2.5)
             : focused ? BorderSide(color: p.s.outline, width: 2.5)

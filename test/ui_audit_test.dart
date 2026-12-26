@@ -42,12 +42,14 @@ import 'package:image/image.dart' as img;
 import 'package:hon/ui/browse.dart' hide languageName;
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
+import 'package:hon/ui/rules_table.dart' show RulePanel;
 import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
 import 'support/local_files.dart' show cbz;
 import 'support/fake_catalogue.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/catalogue.dart';
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
@@ -872,6 +874,31 @@ Future<void> tour(Audit a) async {
       await a.check('Feeds › with titles');
       await a.menusHere();
       app.settings.tabs = const [];
+      await settle(t);
+    }
+    if (s == 'blacklist') {
+      app.settings.rules = [
+        BlRule(pattern: 'spoilers', action: BlAction.blur),
+        BlRule(pattern: 'comedy', action: BlAction.dim, sources: {'site'}),
+        BlRule(field: BlField.title, match: BlMatch.contains, pattern: 'a rather long piece of a title that goes on'),
+        BlRule(field: BlField.pages, pattern: '<5', enabled: false),
+        BlRule(field: BlField.character, match: BlMatch.wildcard, pattern: 'some*', action: BlAction.allow, list: 'Imported'),
+        BlRule(match: BlMatch.regex, pattern: '(', list: 'Imported'),
+      ];
+      await settle(t);
+      await a.check('Filters › with rules');
+      await a.menusHere();
+      if (!a.touch && find.byType(RulePanel).evaluate().isNotEmpty) {
+        await t.tap(find.text('comedy').hitTestable());
+        await settle(t);
+        await a.check('Filters › another rule');
+        await t.tap(find.text(tr('New rule')).hitTestable().first);
+        await settle(t);
+        await a.check('Filters › new rule');
+        await t.tap(find.text(tr('Cancel')).hitTestable());
+        await settle(t);
+      }
+      app.settings.rules = const [];
       await settle(t);
     }
     if (s == 'favorites') {
