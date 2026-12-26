@@ -11,7 +11,6 @@ How to write an entry (the app and the tests read this file, so keep the shape):
     ### Added       something new
     ### Changed     something works or looks different
     ### Fixed       a bug is gone
-- **Stopping an import's search.** It no longer keeps a file open, which on Windows couldn't be deleted for a while.
     ### Removed     something is gone
     ### Deprecated  something will go away in a later version
     ### Security    a security fix
