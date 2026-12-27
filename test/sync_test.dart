@@ -266,6 +266,21 @@ void main() {
     expect(await group.state(), await tablet.state());
   });
 
+  test('old changes sent again change nothing', () async {
+    final a = await Device.make(), b = await Device.make();
+    a.shelf.addAll([x, y]);
+    a.history.record(ch(x, 1), 3);
+    final old = (await a.sync.changes()).bytes;
+    await b.sync.take(old);
+    a.shelf.remove('site:x');
+    a.history.record(ch(x, 1), 8);
+    await b.from(a);
+    final now = await b.state();
+    final t = await b.sync.take(old);
+    expect((t.added, t.removed, t.readings), (0, 0, 0));
+    expect(await b.state(), now);
+  });
+
   test('an empty device takes nothing away', () async {
     final a = await Device.make(), empty = await Device.make();
     a.shelf.addAll([x, y]);
