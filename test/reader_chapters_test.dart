@@ -96,7 +96,7 @@ void main() {
       expect(app.history.finished(chapter(32)), isFalse);
       await t.sendKeyEvent(LogicalKeyboardKey.end);
       await settle(t);
-      expect(app.history.of(chapter(33))?.page, 3, reason: 'the keys still turn its pages');
+      expect(find.bySemanticsLabel('Page 4 of 4'), findsOneWidget, reason: 'the keys still turn its pages');
     });
   }
 

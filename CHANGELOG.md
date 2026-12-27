@@ -83,6 +83,8 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Filters in Updates and History.** Your filters can hide, blur or dim titles there too. Turn it on in Filters.
 - **Search by other names.** Best versions also looks for a title under its English, romanized and local names.
 - **Go back after an extension update.** Hon keeps the version you had before. If an update breaks something, go back on the extension's page. Hon asks before a big update, even when updates install by themselves.
+- **Turn the page while zoomed in.** At the edge of a zoomed page, one more swipe turns it, and the next page keeps the zoom. Settings › Reader › Keep the zoom on the next page turns that off.
+- **Back to where you were.** After you drag the page slider, a button beside it returns to the page you left. A look at the last page no longer marks the chapter as read.
 
 ### Changed
 - **Cover size.** Three covers across on a phone, four to seven on a tablet or PC. On a phone you can pick 2, 3 or 4 in Settings › Cover grid.
@@ -107,6 +109,8 @@ and the files it exports and imports (settings, rules, the library, and full bac
 
 ### Fixed
 - On Android, volume buttons set to turn pages do so right away, and still do after leaving Hon and coming back: before, they changed the volume until something was typed. Keyboards had the same problem.
+- Holding a key or a volume button to turn pages stops at the chapter's end instead of running through the next chapter and marking it read.
+- On a computer, turning the page while zoomed in no longer leaves the mouse wheel and swipes without effect.
 - Turning back quickly in the reader no longer flashes black: the pages before are kept ready too, not only the ones ahead.
 - One slow site no longer holds up a whole search: the others go on, and its results join when they come.
 - Downloads fetch a page again when it arrives cut off, instead of saving half a picture. If the site itself only has half, the download says which page.

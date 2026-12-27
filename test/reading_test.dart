@@ -103,6 +103,59 @@ void main() {
     expect(r.page, 3);
   });
 
+  test("a jump to the chapter's end is a look: not the place, nor read, until the reader goes on", () async {
+    final s = _Series(2), r = s.open(1, start: 1);
+    r.arrange(paged: true);
+    await idle();
+    s.recorded.clear();
+    r.jumpTo(4);
+    r.recordWithin();
+    expect(r.page, 4);
+    expect(s.recorded, isEmpty);
+    r.jumpBack();
+    expect((r.page, r.jumpedFrom), (1, null));
+    expect(s.recorded, [(1, 1)]);
+
+    r.jumpTo(4);
+    await idle();
+    await idle();
+    s.recorded.clear();
+    r.show(r.at + 1);
+    expect(s.recorded, [(1, 4), (2, 0)], reason: 'read on into the next chapter from there');
+    expect(r.jumpedFrom, isNull);
+  });
+
+  test('a jump elsewhere is the place, and goes back to where the first one left from', () async {
+    final s = _Series(1, pages: 20), r = s.open(1, start: 3);
+    r.arrange(paged: true);
+    s.recorded.clear();
+    r.jumpTo(9);
+    r.show(r.at + 1);
+    expect(s.recorded, [(1, 9), (1, 10)]);
+    r.jumpTo(15);
+    expect(r.jumpedFrom?.page, 3, reason: 'pages turned and a second jump keep it');
+    r.jumpBack();
+    expect(r.page, 3);
+    r.show(r.at + 1);
+    expect(r.jumpedFrom, isNull, reason: 'turning pages never brings it up');
+  });
+
+  test('on the strip, a look at a short last page stays one when it scrolls a little', () async {
+    final s = _Series(1), r = s.open(1, start: 1);
+    r.arrange(paged: false);
+    await idle();
+    s.recorded.clear();
+    r.jumpTo(4);
+    r.show(r.at, within: .6);
+    r.show(r.slots.length - 1, within: .2);
+    r.recordWithin();
+    expect(s.recorded, isEmpty);
+    r.show(r.slotOf(r.chapter, 3), within: .5);
+    expect(s.recorded, [(1, 3)]);
+    r.show(r.slotOf(r.chapter, 4), within: .5);
+    expect(s.recorded.last, (1, 4), reason: 'scrolled to, it is read');
+  });
+
   test('a gap counts as the end of the chapter before it', () async {
     final s = _Series(2, pages: 4), r = s.open(1);
     r.arrange(paged: true);

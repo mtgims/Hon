@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show SynchronousFuture;
+import 'package:flutter/gestures.dart' show Drag;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/l10n.dart';
@@ -358,10 +359,20 @@ class Glide {
 /// The scale [v] of the way from [a] to [b], growing by the same factor all along.
 double zoomBetween(double a, double b, double v) => v == 1 ? b : a * math.pow(b / a, v);
 
-/// Which page's zoom view the zoom keys move: the one on screen.
+/// The page on screen, for the zoom keys, Next and the wheel, and its zoom, which the next page can keep.
 class ZoomTarget {
   PageZoomState? page;
+  double scale = 1;
+
+  void forget() {
+    page = null;
+    scale = 1;
+  }
 }
+
+/// Starts turning the page with the finger, which moves [by] along the way pages turn. Null where
+/// there's no page that way.
+typedef PullPage = Drag? Function(double by, DragStartDetails start, VoidCallback onCancel);
 
 class PageZoom extends StatefulWidget {
   final ZoomTarget? active;
@@ -369,24 +380,34 @@ class PageZoom extends StatefulWidget {
   final double level;
   final bool wheel;
 
-  /// Zoomed in or not, and whether it's still moving.
+  /// The page on screen is zoomed in or not, and whether it's still moving.
   final void Function(bool zoomed, bool moving) onZoom;
 
   /// A tap, and what a double-tap there does.
   final void Function(TapUpDetails, VoidCallback zoom) onTap;
   final Size? content; // a page bigger than the screen, moved by the zoom view; null: the screen
+  final Rect? picture; // where the page's picture is in it; null: all of it
   final Size view;
-  final bool rtl;
+  final bool rtl, vertical;
 
   /// Opens at the page's end: it was turned back to.
   final bool fromEnd;
-  const PageZoom({super.key, this.active, this.content, required this.view, this.rtl = false, this.fromEnd = false, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
+
+  /// The zoom it opens at.
+  final double opensAt;
+
+  /// Turns the page by a swipe that starts at its edge; null where the page view's own swipe does.
+  final PullPage? pull;
+  const PageZoom({super.key, this.active, this.content, this.picture, required this.view, this.rtl = false, this.vertical = false, this.fromEnd = false, this.opensAt = 1, this.pull, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
   @override
   State<PageZoom> createState() => PageZoomState();
 }
 
 /// Where a page is drawn: its scale and its corner.
 typedef _Place = ({double scale, Offset at});
+
+/// Where a page's corner goes along one side: with the picture's start on screen, and with its end.
+typedef _Along = ({double start, double end});
 
 class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin {
   final t = TransformationController();
@@ -399,54 +420,79 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
     super.initState();
     _glide = Glide(this, onEnd: () {
       _to = null;
-      if (mounted) widget.onZoom(z, false);
+      if (mounted && widget.active != null) widget.onZoom(z, false);
     });
+    _open(widget.opensAt);
     t.addListener(() {
-      final n = t.value.getMaxScaleOnAxis() > 1.01;
+      final scale = t.value.getMaxScaleOnAxis(), n = scale > 1.01;
+      widget.active?.scale = scale;
       if (n != z) {
         setState(() => z = n);
-        widget.onZoom(n, _glide.moving);
+        if (widget.active != null) widget.onZoom(n, _glide.moving);
       }
     });
-    _open();
+    if (widget.active != null) _shown();
   }
 
   @override
   void didUpdateWidget(PageZoom oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final untouched = _to == null && _now == _opened;
     // Measured, or the window changed, before anyone moved it: from its start again.
-    if ((oldWidget.content != widget.content || oldWidget.view != widget.view || oldWidget.rtl != widget.rtl) && !z && _to == null && _now.at == _opened) _open();
+    if (untouched && (oldWidget.content != widget.content || oldWidget.picture != widget.picture || oldWidget.view != widget.view || oldWidget.rtl != widget.rtl)) _open(_opened.scale);
+    if (widget.active != null && oldWidget.active == null) _shown();
   }
 
-  Offset _opened = Offset.zero;
-
-  void _open() {
-    _opened = _corner(end: widget.fromEnd);
-    if (_now.at != _opened) t.value = Matrix4.translationValues(_opened.dx, _opened.dy, 0);
+  /// Now the page on screen: whether the reader is zoomed in is up to this one.
+  void _shown() {
+    widget.active!.scale = _now.scale;
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted && widget.active != null ? widget.onZoom(z, _glide.moving) : null);
   }
 
-  /// How much of the page is off the screen, across and down.
-  Offset get _room {
-    final c = widget.content ?? widget.view;
-    return Offset(math.max(0, c.width - widget.view.width), math.max(0, c.height - widget.view.height));
+  _Place _opened = (scale: 1, at: Offset.zero);
+
+  void _open(double scale) {
+    final at = _corner(scale, end: widget.fromEnd);
+    z = scale > 1.01;
+    t.value = _matrix(scale, at);
+    _opened = _now;
   }
+
+  Size get _content => widget.content ?? widget.view;
+
+  static _Along _along(double content, double from, double to, double view, double scale) {
+    if ((to - from) * scale > view + 1) return (start: -from * scale, end: view - to * scale);
+    final double middle = (view / 2 - (from + to) / 2 * scale).clamp(math.min(0.0, view - content * scale), 0.0);
+    return (start: middle, end: middle);
+  }
+
+  Rect get _picture => widget.picture ?? Offset.zero & _content;
+  _Along _across(double scale) => _along(_content.width, _picture.left, _picture.right, widget.view.width, scale);
+  _Along _down(double scale) => _along(_content.height, _picture.top, _picture.bottom, widget.view.height, scale);
 
   /// Where the page is with the start of what's read on screen, or its [end].
-  Offset _corner({required bool end}) => Offset(widget.rtl == end ? 0 : -_room.dx, end ? -_room.dy : 0);
+  Offset _corner(double scale, {required bool end}) {
+    final x = _across(scale), y = _down(scale);
+    return Offset(widget.rtl == end ? x.start : x.end, end ? y.end : y.start);
+  }
 
-  /// More of the page than fits the screen, at its normal size.
-  bool get big => !z && _room.distance > 1;
+  /// More of the page than fits the screen.
+  bool get big {
+    final scale = (_to ?? _now).scale, x = _across(scale), y = _down(scale);
+    return x.start - x.end > 1 || y.start - y.end > 1;
+  }
 
   /// Moves on to what of the page wasn't on screen yet: down, then across from the top again.
   /// False with nothing left that way.
   bool advance(int d) {
     if (!big) return false;
-    final at = (_to ?? _now).at, room = _room, view = widget.view, end = _corner(end: d > 0);
-    if ((end.dy - at.dy).abs() > 1) {
-      _go((scale: 1, at: Offset(at.dx, (at.dy - d * view.height * .85).clamp(-room.dy, 0))));
-    } else if ((end.dx - at.dx).abs() > 1) {
-      final by = view.width * .85 * (end.dx < at.dx ? -1 : 1);
-      _go((scale: 1, at: Offset((at.dx + by).clamp(-room.dx, 0), _corner(end: d < 0).dy)));
+    final (:scale, :at) = _to ?? _now;
+    final x = _across(scale), y = _down(scale), view = widget.view;
+    final right = (d > 0) != widget.rtl;
+    if ((d > 0 ? at.dy - y.end : y.start - at.dy) > 1) {
+      _go((scale: scale, at: Offset(at.dx, (at.dy - d * view.height * .85).clamp(y.end, y.start))));
+    } else if ((right ? at.dx - x.end : x.start - at.dx) > 1) {
+      _go((scale: scale, at: Offset((at.dx + view.width * .85 * (right ? -1 : 1)).clamp(x.end, x.start), d > 0 ? y.start : y.end)));
     } else {
       return false;
     }
@@ -455,13 +501,54 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
 
   /// Moves by the wheel's [d], down the page or across one that only runs over sideways. False at its end.
   bool wheelBy(double d) {
-    final at = (_to ?? _now).at, room = _room;
-    final to = room.dy > 1
-        ? Offset(at.dx, (at.dy - d).clamp(-room.dy, 0))
-        : Offset((at.dx + (widget.rtl ? d : -d)).clamp(-room.dx, 0), at.dy);
+    final (:scale, :at) = _to ?? _now;
+    final x = _across(scale), y = _down(scale);
+    final to = y.start - y.end > 1
+        ? Offset(at.dx, (at.dy - d).clamp(y.end, y.start))
+        : Offset((at.dx + (widget.rtl ? d : -d)).clamp(x.end, x.start), at.dy);
     if ((to - at).distance < 1) return false;
-    _go((scale: 1, at: to));
+    _go((scale: scale, at: to));
     return true;
+  }
+
+  // --- Turning the page by a swipe that starts at its edge
+
+  Offset? _from; // where the finger started, until it's known where it goes
+  _Place? _startedAt;
+  Drag? _pull;
+
+  void _dragStart(ScaleStartDetails d) {
+    _from = widget.pull != null && d.pointerCount == 1 ? d.localFocalPoint : null;
+    _startedAt = _now;
+  }
+
+  void _dragMove(ScaleUpdateDetails d) {
+    if (_pull case final pull?) {
+      final by = widget.vertical ? Offset(0, d.focalPointDelta.dy) : Offset(d.focalPointDelta.dx, 0);
+      return pull.update(DragUpdateDetails(globalPosition: d.focalPoint, delta: by, primaryDelta: by.dx + by.dy));
+    }
+    final from = _from;
+    if (from == null) return;
+    final moved = d.localFocalPoint - from;
+    if (moved.distance < 4) return;
+    _from = null;
+    final (by, aside) = widget.vertical ? (moved.dy, moved.dx) : (moved.dx, moved.dy);
+    if (d.pointerCount != 1 || by.abs() <= aside.abs() || !_edge(by)) return;
+    final pull = widget.pull?.call(by, DragStartDetails(globalPosition: d.focalPoint), () => mounted ? setState(() => _pull = null) : null);
+    if (pull != null) setState(() => _pull = pull);
+  }
+
+  /// The swipe started with nothing more of the picture the way it goes.
+  bool _edge(double by) {
+    final (:scale, :at) = _startedAt!;
+    final along = widget.vertical ? _down(scale) : _across(scale), p = widget.vertical ? at.dy : at.dx;
+    return along.start - along.end <= 1 || (by < 0 ? p <= along.end + 1 : p >= along.start - 1);
+  }
+
+  void _dragEnd(ScaleEndDetails d) {
+    _from = null;
+    final v = d.velocity.pixelsPerSecond, along = widget.vertical ? Offset(0, v.dy) : Offset(v.dx, 0);
+    _pull?.end(DragEndDetails(velocity: Velocity(pixelsPerSecond: along), primaryVelocity: along.dx + along.dy));
   }
 
   @override
@@ -473,11 +560,16 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
   }
 
   void settle() => _glide.settle();
+  bool get moving => _glide.moving;
 
   _Place get _now {
     final m = t.value.getTranslation();
     return (scale: t.value.getMaxScaleOnAxis(), at: Offset(m.x, m.y));
   }
+
+  static Matrix4 _matrix(double scale, Offset at) => Matrix4.identity()
+    ..translateByDouble(at.dx, at.dy, 0, 1)
+    ..scaleByDouble(scale, scale, scale, 1);
 
   /// Zooms to [scale] with what is at [focal] kept there, inside the page's edges.
   void _zoomTo(double scale, Offset focal) {
@@ -497,9 +589,7 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
       final s = zoomBetween(from.scale, to.scale, v);
       // Moving in step with the scale keeps the focal point still all the way.
       final at = Offset.lerp(from.at, to.at, from.scale == to.scale ? v : (s - from.scale) / (to.scale - from.scale))!;
-      t.value = Matrix4.identity()
-        ..translateByDouble(at.dx, at.dy, 0, 1)
-        ..scaleByDouble(s, s, s, 1);
+      t.value = _matrix(s, at);
     });
   }
 
@@ -525,7 +615,10 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
           maxScale: 8,
           // A huge factor turns the wheel off while pinch still works.
           scaleFactor: widget.wheel ? 300 : 1e12,
-          panEnabled: z || widget.content != null,
+          panEnabled: _pull == null && (z || widget.content != null),
+          onInteractionStart: _dragStart,
+          onInteractionUpdate: _dragMove,
+          onInteractionEnd: _dragEnd,
           child: widget.child,
         ),
       );

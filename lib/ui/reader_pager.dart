@@ -5,7 +5,7 @@ part of 'reader_screen.dart';
 mixin _PagerView on _ReaderBase {
   PageController? pager;
 
-  /// The zoom view of the page on screen, for the zoom keys.
+  /// The zoom view of the page on screen.
   final pageZoom = ZoomTarget();
 
   int? _turnTo;
@@ -58,7 +58,7 @@ mixin _PagerView on _ReaderBase {
 
   Widget _cueView() {
     final (c, _) = _cueFor!;
-    return FadeTransition(opacity: _cueShown, child: ChapterCue(c, beside: _beside, background: background));
+    return FadeTransition(opacity: _cueShown, child: ChapterCue(c, beside: zoomed ? 0 : _beside, background: background));
   }
 
   void disposePager() {
@@ -70,6 +70,7 @@ mixin _PagerView on _ReaderBase {
   void forgetPager() {
     pager?.dispose();
     pager = null;
+    pageZoom.forget();
   }
 
   /// The pages on screen.
@@ -93,10 +94,12 @@ mixin _PagerView on _ReaderBase {
     if (p != null && p.hasClients) p.jumpToPage((p.page ?? 0).round() + slots);
   }
 
-  void pagerStep(int d) {
+  void pagerStep(int d, {bool held = false}) {
     // A tap while the last turn still slides counts from where it was going.
     final sliding = _slide.isAnimating && _turnTo != null;
+    if (held && (sliding || (pageZoom.page?.moving ?? false))) return;
     if (!sliding && app.settings.b('reader.wholePage') && (pageZoom.page?.advance(d) ?? false)) return;
+    if (held && reading.leaves(reading.at, d)) return;
     final i = (sliding ? _turnTo! : reading.at) + d;
     if (i < 0 || i >= reading.slots.length) {
       if (d > 0) {
@@ -108,6 +111,26 @@ mixin _PagerView on _ReaderBase {
     }
     _backTo = d < 0 ? i : null;
     _slideTo(i);
+  }
+
+  /// A finger at the edge of a page bigger than the screen takes over the page view's own swipe,
+  /// which is off there.
+  Drag? _pullPage(double by, DragStartDetails start, VoidCallback onCancel) {
+    final p = pager, d = (by < 0) == (mode == 'rtl') ? -1 : 1, to = reading.at + d;
+    if (p == null || !p.hasClients || fingers.length != 1 || to < 0 || to >= reading.slots.length) return null;
+    setState(() => _backTo = d < 0 ? to : null);
+    return p.position.drag(start, onCancel);
+  }
+
+  /// Where the pages of [groups] are drawn on the screen, side by side; null until measured.
+  Rect? _pictureOf(ReadChapter c, List<List<int>> groups) {
+    if (!groups.every((g) => g.every(c.session.heights.containsKey))) return null;
+    final each = Size(viewW / groups.length, viewH);
+    final sizes = [for (final g in groups) applyBoxFit(BoxFit.contain, c.session.fitSize(g, 'width', each), each).destination];
+    final high = sizes.fold(0.0, (h, s) => math.max(h, s.height)), top = (viewH - high) / 2;
+    return groups.length == 1
+        ? Rect.fromLTWH((viewW - sizes[0].width) / 2, top, sizes[0].width, high)
+        : Rect.fromLTRB(viewW / 2 - sizes[0].width, top, viewW / 2 + sizes[1].width, top + high);
   }
 
   void _slideTo(int i) {
@@ -146,10 +169,12 @@ mixin _PagerView on _ReaderBase {
     final groups = c.session.groupsOf(s, joinStrips: app.settings.b('reader.joinStrips'));
     final order = mode == 'rtl' ? groups.reversed.toList() : groups;
     Size? content;
+    Rect? picture;
     final Widget page;
     if (fit != 'contain' && groups.length == 1) {
       final g = groups.single;
       final size = content = c.session.fitSize(g, fit, Size(viewW, viewH));
+      picture = Alignment.center.inscribe(size, Offset.zero & Size(math.max(size.width, viewW), math.max(size.height, viewH)));
       // One gesture system: the zoom view itself moves along a tall or wide page.
       page = SizedBox(
         width: math.max(size.width, viewW),
@@ -157,6 +182,7 @@ mixin _PagerView on _ReaderBase {
         child: Center(child: SizedBox.fromSize(size: size, child: g.length > 1 ? _stacked(c, g, full: full) : _img(c, g[0], BoxFit.contain, full: full))),
       );
     } else {
+      picture = _pictureOf(c, order);
       page = Row(children: [
         for (final g in order)
           Expanded(
@@ -177,7 +203,11 @@ mixin _PagerView on _ReaderBase {
       onTap: (d, zoom) => _tap(d, zoom: zoom),
       view: Size(viewW, viewH),
       rtl: mode == 'rtl',
+      vertical: mode == 'vertical',
       fromEnd: fromEnd,
+      opensAt: app.settings.b('reader.keepZoom') ? pageZoom.scale : 1,
+      pull: zoomed || _overflows ? _pullPage : null,
+      picture: picture,
       content: content == null ? null : Size(math.max(content.width, viewW), math.max(content.height, viewH)),
       child: page,
     );
@@ -229,7 +259,7 @@ mixin _PagerView on _ReaderBase {
         if (_cueFor case (final c, final i) when glowing)
           RepaintBoundary(child: CustomPaint(painter: GlowBehind(() => glows.behind(c, i), _cueShown, glows))),
         pv,
-        if (_cueFor != null && !bars && !zoomed) IgnorePointer(child: _cueView()),
+        if (_cueFor != null && !bars) IgnorePointer(child: _cueView()),
       ]),
     );
   }

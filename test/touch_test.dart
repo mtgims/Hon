@@ -979,7 +979,8 @@ void main() {
     expect((await app.history.everything()).values.single.page, 1); // not yet
     await drag.up();
     await settle(t);
-    expect((await app.history.everything()).values.single.page, 5);
+    expect(find.bySemanticsLabel('Page 6 of 6'), findsOneWidget);
+    expect((await app.history.everything()).values.single.page, 1, reason: 'a look at the end is not the place');
 
     app.settings.set('reader.orientation', 'landscape');
     await t.pump();

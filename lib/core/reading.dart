@@ -132,6 +132,14 @@ class Reading extends ChangeNotifier {
   double? _within;
   bool _unrecorded = false;
 
+  /// Where a jump left from, to go back to, until the chapter changes.
+  ({int page, double? within})? get jumpedFrom => _jumpedFrom;
+  ({int page, double? within})? _jumpedFrom;
+
+  /// A jump landed on the chapter's end: a look, which is neither saved as the place nor counts as
+  /// reading it until the reader goes on from there.
+  bool _looking = false;
+
   /// The last turn went to the page before.
   bool _back = false;
 
@@ -229,13 +237,31 @@ class Reading extends ChangeNotifier {
     }
   }
 
-  /// To [page] of the chapter being read (the slider, the first and last page keys), at its top
-  /// or [within] it.
+  /// To [page] of the chapter being read, at its top or [within] it.
   void turnTo(int page, {double? within}) => _moveTo(_chapter, page.clamp(0, _chapter.count > 0 ? _chapter.count - 1 : 0), null, within);
 
-  void _moveTo(ReadChapter c, int p, GapSlot? gap, [double? within]) {
+  /// Skips to [page] of the chapter being read: the slider, the first and last page keys.
+  void jumpTo(int page) {
+    final to = page.clamp(0, _chapter.count > 0 ? _chapter.count - 1 : 0);
+    if (to == this.page && _gap == null) return;
+    final from = _jumpedFrom ?? (page: this.page, within: _within);
+    _moveTo(_chapter, to, null, null, true);
+    _jumpedFrom = from.page == to ? null : from;
+    notifyListeners();
+  }
+
+  /// Back to where the reader was before jumping.
+  void jumpBack() {
+    final to = _jumpedFrom;
+    if (to == null) return;
+    _jumpedFrom = null;
+    turnTo(to.page, within: to.within);
+    notifyListeners();
+  }
+
+  void _moveTo(ReadChapter c, int p, GapSlot? gap, [double? within, bool jump = false]) {
     if (identical(c, _chapter) && p == page && gap == _gap) {
-      _unrecorded = _unrecorded || within != _within;
+      _unrecorded = !_looking && (_unrecorded || within != _within);
       _within = within;
       return;
     }
@@ -244,12 +270,17 @@ class Reading extends ChangeNotifier {
     // Read on past a chapter: the ones passed were read to their end.
     for (var k = from; k < to; k++) {
       final passed = chapters[k];
-      if (passed.count > 0 && !(k == from && _readTo == passed.count - 1)) record(passed.gallery, passed.count - 1, quiet: true);
+      if (passed.count > 0 && !(k == from && _readTo == passed.count - 1 && !_looking)) record(passed.gallery, passed.count - 1, quiet: true);
     }
+    // Back there by turning pages, there's nowhere to go back to.
+    if (!identical(c, _chapter) || !jump && p == _jumpedFrom?.page) _jumpedFrom = null;
+    // Scrolled a little, the strip shows the gap after a short last page: still the look.
+    final stays = _looking && !_paged && gap != null && identical(c, _chapter) && p == page;
     _chapter = c;
     _gap = gap;
     _within = within;
     c.session.turnTo(p);
+    _looking = stays || jump && c.count > 1 && _readTo == c.count - 1;
     _back = was - at == 1;
     _record(quiet: true);
     _reach();
@@ -265,11 +296,24 @@ class Reading extends ChangeNotifier {
   /// Records where the reader is, heard at once.
   void recordNow() => _record();
 
+  /// Whether a turn by [d] from slot [i] leaves its chapter, or has nowhere to go: where a held key
+  /// stops.
+  bool leaves(int i, int d) {
+    final to = i + d;
+    if (to < 0 || to >= slots.length) return true;
+    return switch ((slots[i], slots[to])) {
+      (PageSlot a, PageSlot b) => !identical(a.chapter, b.chapter),
+      (GapSlot _, PageSlot _) => false,
+      _ => true,
+    };
+  }
+
   /// Records how far down the page the reader is, if that moved since the page was recorded.
   void recordWithin() => _unrecorded ? _record(quiet: true) : null;
 
   void _record({bool quiet = false}) {
     _unrecorded = false;
+    if (_looking) return;
     record(_chapter.gallery, _readTo, within: _within, quiet: quiet);
   }
 
@@ -367,6 +411,8 @@ class Reading extends ChangeNotifier {
     _chapter = c;
     _gap = null;
     _within = within;
+    _jumpedFrom = null;
+    _looking = false;
     _build();
     recordNow();
     _find(-1);

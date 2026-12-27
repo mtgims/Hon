@@ -134,11 +134,19 @@ mixin _StripView on _ReaderBase {
     scroll.position.correctBy(by);
   }
 
-  void stripStep(int d) {
-    if (!scroll.hasClients) return;
+  void stripStep(int d, {bool held = false}) {
+    if (!scroll.hasClients || held && scroll.position.isScrollingNotifier.value) return;
     // Scrolling past the end shows the bars.
     if (d > 0 && scroll.offset >= scroll.position.maxScrollExtent - 1) return _setMenu(true);
-    final to = (scroll.offset + d * viewH * .85).clamp(0.0, scroll.position.maxScrollExtent);
+    var to = (scroll.offset + d * viewH * .85).clamp(0.0, scroll.position.maxScrollExtent);
+    if (held) {
+      final c = d > 0 ? reading.gap?.after ?? chapter : chapter;
+      if (c.count == 0) return;
+      final start = reading.offsetOf(reading.slotOf(c, 0), _strip, _gapHeight);
+      final end = reading.offsetOf(reading.slotOf(c, c.count - 1) + 1, _strip, _gapHeight) - viewH;
+      to = d > 0 ? math.min(to, math.max(end, scroll.offset)) : math.max(to, math.min(start, scroll.offset));
+      if ((to - scroll.offset).abs() < 1) return;
+    }
     Motion.scroll(scroll, to, d: Motion.medium);
   }
 

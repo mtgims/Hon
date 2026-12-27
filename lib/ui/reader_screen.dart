@@ -172,8 +172,9 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   ImageProvider image(ReadChapter c, int i);
 
   void act(String a);
-  void step(int d);
-  void goTo(int p);
+  void step(int d, {bool held = false});
+  void jumpTo(int p);
+  void jumpBack();
   void _setMenu(bool on);
   void _setMode(String m);
   void _toggleAuto();
@@ -442,10 +443,11 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   /// Another chapter of the series, picked beside the page. The last one picked wins.
   Future<void> _readChapter(Gallery series, ChapterEntry e, Spot? at) async {
     _wanted = e;
-    if (e.gallery.key == chapter.gallery.key) return at == chapterStart ? goTo(0) : null;
+    if (e.gallery.key == chapter.gallery.key) return at == chapterStart ? jumpTo(0) : null;
     final c = await chapterPages(series, e);
     if (!mounted || !identical(_wanted, e)) return;
     final spot = at ?? leftAt(e.gallery);
+    pageZoom.forget();
     setState(() => zoomed = sharp = false);
     reading.goTo(c, label: e.chapter.label, start: spot.page, within: spot.within);
   }
@@ -506,13 +508,29 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   @override
-  void goTo(int p) {
-    reading.turnTo(p);
+  void jumpTo(int p) {
+    reading.jumpTo(p);
     webtoon ? stripToReading() : pagerToReading();
   }
 
   @override
-  void step(int d) => webtoon ? stripStep(d) : pagerStep(d);
+  void jumpBack() {
+    reading.jumpBack();
+    webtoon ? stripToReading() : pagerToReading();
+  }
+
+  DateTime _heldStep = DateTime(0);
+
+  /// [held]: a key kept down, which turns one page after the other and stops where the chapter does.
+  @override
+  void step(int d, {bool held = false}) {
+    if (held) {
+      final now = DateTime.now();
+      if (now.difference(_heldStep) < Motion.medium) return;
+      _heldStep = now;
+    }
+    webtoon ? stripStep(d, held: held) : pagerStep(d, held: held);
+  }
 
   @override
   void act(String a) {
@@ -522,9 +540,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       case 'prev':
         step(-1);
       case 'first':
-        goTo(0);
+        jumpTo(0);
       case 'last':
-        goTo(count - 1);
+        jumpTo(count - 1);
       case 'menu':
         _setMenu(!menu);
       case 'auto':
@@ -559,7 +577,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       if (e.scrollDelta.dy != 0) stripZoomTo(wz * math.pow(1.1, -e.scrollDelta.dy.sign), e.localPosition);
       return;
     }
-    if (e is! PointerScrollEvent || ctrl || zoomed || webtoon) return;
+    if (e is! PointerScrollEvent || ctrl || webtoon) return;
     if (app.settings.s('reader.wheel') != 'page') return;
     final d = e.scrollDelta.dy.abs() >= e.scrollDelta.dx.abs() ? e.scrollDelta.dy : e.scrollDelta.dx;
     if (d == 0) return;
@@ -615,7 +633,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     final vol = app.settings.s('reader.volumeKeys');
     final up = e.logicalKey == LogicalKeyboardKey.audioVolumeUp, down = e.logicalKey == LogicalKeyboardKey.audioVolumeDown;
     if (vol != 'off' && (up || down)) {
-      if (e is! KeyUpEvent) step((vol == 'up') == up ? 1 : -1);
+      if (e is! KeyUpEvent) step((vol == 'up') == up ? 1 : -1, held: e is KeyRepeatEvent);
       return KeyEventResult.handled;
     }
     if (e is KeyUpEvent) return KeyEventResult.ignored;
@@ -628,7 +646,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         if (mode == 'rtl' && name.startsWith('Arrow ')) {
           run = switch (a) { 'next' when name == 'Arrow Right' => 'prev', 'prev' when name == 'Arrow Left' => 'next', _ => a };
         }
-        act(run);
+        final held = e is KeyRepeatEvent;
+        if (run == 'next' || run == 'prev') {
+          step(run == 'next' ? 1 : -1, held: held);
+        } else if (!held || run == 'zoomIn' || run == 'zoomOut') {
+          act(run);
+        }
         return KeyEventResult.handled;
       }
     }
