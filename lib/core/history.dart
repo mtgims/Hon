@@ -306,6 +306,7 @@ class History extends ChangeNotifier with Store {
   Future<void> _readWanted() async {
     final keys = [..._wanted];
     _wanted.clear();
+    final clears = _clears;
     Map<String, Map<String, Progress>> got;
     try {
       got = await db.read(_seriesOf, keys);
@@ -313,6 +314,8 @@ class History extends ChangeNotifier with Store {
       // Nothing to read from (hon.db unreadable): what's done here stays in memory.
       got = {for (final k in keys) k: <String, Progress>{}};
     }
+    // Read from before it was cleared.
+    if (_cleared || clears != _clears) got = {};
     final told = <String>[];
     var edited = false;
     for (final s in keys) {
@@ -513,7 +516,11 @@ class History extends ChangeNotifier with Store {
   final _fresh = <(String, String), HistoryEntry>{};
   // Readings changed and not written yet, by series and chapter; null for one that went.
   final _dirty = <(String, String), Progress?>{};
+  // Readings that went since the last write, also ones made again since: whoever goes by hon.db's
+  // deletes (`sync.dart`) hears that they went.
+  final _went = <(String, String)>{};
   bool _cleared = false;
+  int _clears = 0;
   // The details last written per series in this run, so page turns don't write them again.
   final _detailsWritten = <String, String>{};
   // Changes to series whose readings are on their way, made once they're in.
@@ -527,15 +534,16 @@ class History extends ChangeNotifier with Store {
         ..add(('DELETE FROM series', const []))
         ..add((forgetImported, const []))
         ..add((forgetUndone, const []))
+        ..add(('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [clearedMark, DateTime.now().toIso8601String()]))
         ..add((staleAll, const []));
       _detailsWritten.clear();
       _cleared = false;
     }
     for (final MapEntry(key: k, value: p) in _dirty.entries) {
       final (series, chapter) = k;
-      if (p == null) {
-        ops.add((_deleteRow, [series, chapter]));
-      } else if (_fresh[k] case final e?) {
+      if (_went.contains(k)) ops.add((_deleteRow, [series, chapter]));
+      if (p == null) continue;
+      if (_fresh[k] case final e?) {
         final g = e.gallery;
         if (g.chapter.isNotEmpty) {
           final d = _details(g);
@@ -561,6 +569,7 @@ class History extends ChangeNotifier with Store {
     }
     _dirty.clear();
     _fresh.clear();
+    _went.clear();
     return ops;
   }
 
@@ -640,6 +649,7 @@ class History extends ChangeNotifier with Store {
     _fresh.remove((series, chapter));
     _touched.add(series);
     _dirty[(series, chapter)] = null;
+    _went.add((series, chapter));
   }
 
   void settle() {
@@ -748,6 +758,8 @@ class History extends ChangeNotifier with Store {
     _touched.clear();
     _fresh.clear();
     _dirty.clear();
+    _went.clear();
+    _clears++;
     _cleared = true;
     db.schedule();
     changedAll();
@@ -1004,7 +1016,8 @@ class ReadingWriter {
   /// Undoes a [join], unless the chapter was touched since.
   void takeBack(ReadingBefore b) {
     if (!untouched(b)) return;
-    b.row == null ? _gone.execute([b.series, b.chapter]) : _put.execute(b.row!);
+    _gone.execute([b.series, b.chapter]);
+    if (b.row case final row?) _put.execute(row);
     _stale.execute([b.series]);
   }
 

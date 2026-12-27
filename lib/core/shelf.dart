@@ -315,6 +315,38 @@ class Shelf extends ChangeNotifier with Store {
     }
   }
 
+  /// [change] writes some titles or the header where the database is, and says which titles
+  /// ([titlesOf]); only those are read again. What changes here meanwhile goes over them.
+  Future<R> followThere<R>(Future<R> Function() change, Set<String> Function(R) titlesOf) async {
+    await db.flush();
+    _base = _head();
+    _held = true;
+    try {
+      final r = await change(), keys = titlesOf(r);
+      final (head, titles) = await db.read(_headAndTitles, [...keys]);
+      final next = mergeHead(_base, _head(), head);
+      _read(next, null, null);
+      _base = _head();
+      final now = {for (final e in titles) e.key: e}, known = {for (final c in categories) c.id};
+      for (final k in keys.difference(_dirty)) {
+        if (now[k] case final e?) {
+          // A running check holds the titles it asks for.
+          (entries[k] ??= e).categories = e.categories;
+        } else {
+          entries.remove(k);
+        }
+      }
+      for (final e in entries.values) {
+        if (!e.categories.every(known.contains)) e.categories = [...e.categories.where(known.contains)];
+      }
+      return r;
+    } finally {
+      _held = false;
+      if (_dirty.isNotEmpty || _headDirty) db.schedule();
+      notifyListeners();
+    }
+  }
+
   Future<(Map?, List<ShelfEntry>, List<ShelfUpdate>)> _readAll() async {
     try {
       return await Telemetry.span('library.load', () => db.read(_loadLibrary, maxUpdates));
@@ -393,6 +425,9 @@ class Shelf extends ChangeNotifier with Store {
 
   // What's still to be written.
   final _dirty = <String>{};
+  // Titles that went since the last write, also ones added again since: whoever goes by hon.db's
+  // deletes (`sync.dart`) hears that they went.
+  final _went = <String>{};
   final _chapters = <String, List<Chapter>>{};
   final _newUpdates = <ShelfUpdate>[];
   var _headDirty = false, _wipe = false;
@@ -420,11 +455,11 @@ class Shelf extends ChangeNotifier with Store {
     }
     for (final k in _dirty) {
       final e = entries[k];
-      ops.add(e == null
-          ? ('DELETE FROM titles WHERE key = ?', [k])
-          : (_upsertTitle, [k, e.added.microsecondsSinceEpoch, e.categories.isEmpty ? '' : jsonEncode(e.categories), e.checked, encodedGallery(e.gallery)]));
+      if (e == null || _went.contains(k)) ops.add(('DELETE FROM titles WHERE key = ?', [k]));
+      if (e != null) ops.add((_upsertTitle, [k, e.added.microsecondsSinceEpoch, e.categories.isEmpty ? '' : jsonEncode(e.categories), e.checked, encodedGallery(e.gallery)]));
     }
     _dirty.clear();
+    _went.clear();
     for (final MapEntry(:key, :value) in _chapters.entries) {
       ops.addAll(chapterOps(key, value));
     }
@@ -527,6 +562,7 @@ class Shelf extends ChangeNotifier with Store {
   /// [filesKept]: stays on disk, and update checks leave it out.
   ShelfEntry? remove(String seriesKey, {bool filesKept = false}) {
     final e = entries.remove(seriesKey);
+    if (e != null) _went.add(seriesKey);
     if (filesKept) leftOut.add(seriesKey);
     if (e != null || filesKept) _save([seriesKey]);
     return e;
@@ -1229,6 +1265,11 @@ ShelfEntry _entryFrom(Row r) => ShelfEntry(
           ShelfUpdate(r['series'] as String, c, DateTime.fromMicrosecondsSinceEpoch(r['at'] as int)),
     ],
   );
+}
+
+(Map?, List<ShelfEntry>) _headAndTitles(Database db, List<String> keys) {
+  final head = readMeta(db, 'library');
+  return (head == null ? null : jsonDecode(head) as Map, readTitles(db, keys));
 }
 
 List<Chapter> _chapterList(Database db, String series) => readChapters(db, series);

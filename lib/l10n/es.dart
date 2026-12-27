@@ -1692,6 +1692,7 @@ const es419 = <String, Object>{
   'A backup is already being restored': 'Ya se está importando una copia',
   "It isn't a Hon backup": 'No es una copia de seguridad de Hon',
   'It was made by a newer version of Hon': 'La creó una versión más nueva de Hon',
+  'The clock of one of the devices is wrong': 'El reloj de uno de los dispositivos está mal',
   "It isn't a Mihon backup": 'No es una copia de seguridad de Mihon',
   'It was made by a very old version of the app. Make a new backup there': 'La creó una versión muy antigua de la app. Crea una copia nueva ahí',
   'The backup is damaged or incomplete': 'La copia de seguridad está dañada o incompleta',

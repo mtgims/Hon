@@ -71,6 +71,9 @@ const movedRecord = 'mihon.moved/';
 /// What undoing an import took out, to bring it back: `<time>/<titles>/titles` and `…/read`.
 const undoneRecord = 'mihon.undone/';
 
+/// Written when the history is cleared: `sync.dart` hears of it by this.
+const clearedMark = 'history.cleared';
+
 /// Clearing the history clears what was read in those too.
 const forgetUndone = "DELETE FROM meta WHERE key LIKE '$undoneRecord%/read' OR key LIKE '$undoneRecord%/0/titles'";
 
