@@ -20,7 +20,11 @@ if [ $android = 1 ]; then
   [ ${#devices[@]} = 1 ] || { echo "Need exactly one running emulator (found ${#devices[@]}); phones are never used" >&2; exit 1; }
   [ "$(adb -s "${devices[0]}" shell getprop ro.kernel.qemu | tr -d '\r')" = 1 ] || { echo "${devices[0]} is not an emulator" >&2; exit 1; }
   for t in "${tests[@]}"; do
-    HON_E2E=true flutter test "$t" -d "${devices[0]}"
+    # A test presses the device's own buttons by printing the command.
+    HON_E2E=true flutter test "$t" -d "${devices[0]}" | while IFS= read -r line; do
+      printf '%s\n' "$line"
+      case "$line" in "adb shell: "*) adb -s "${devices[0]}" shell "${line#adb shell: }" </dev/null >/dev/null 2>&1 || true ;; esac
+    done
   done
   exit 0
 fi

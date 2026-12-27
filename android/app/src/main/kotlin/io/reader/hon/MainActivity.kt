@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.view.WindowManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -187,6 +188,13 @@ class MainActivity : FlutterActivity() {
     override fun onPause() {
         inFront = false
         super.onPause()
+    }
+
+    // Keys go to the view with the focus, and Flutter's takes it only for typing and drops it when
+    // the app is left: until then volume buttons and keyboards wouldn't reach Hon.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && currentFocus == null) findViewById<View>(FLUTTER_VIEW_ID)?.requestFocus()
     }
 
     private fun honLink(intent: Intent?): String? =

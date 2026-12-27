@@ -106,6 +106,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- On Android, volume buttons set to turn pages do so right away, and still do after leaving Hon and coming back: before, they changed the volume until something was typed. Keyboards had the same problem.
 - Turning back quickly in the reader no longer flashes black: the pages before are kept ready too, not only the ones ahead.
 - One slow site no longer holds up a whole search: the others go on, and its results join when they come.
 - Downloads fetch a page again when it arrives cut off, instead of saving half a picture. If the site itself only has half, the download says which page.
