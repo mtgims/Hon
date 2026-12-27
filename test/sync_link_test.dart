@@ -1,0 +1,250 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/models.dart';
+import 'package:hon/core/relays.dart';
+import 'package:hon/core/store.dart';
+import 'package:hon/core/sync_keys.dart';
+import 'package:hon/core/sync_link.dart';
+
+import 'support/device.dart';
+import 'support/fake_relay.dart';
+
+const quick = (quiet: Duration(milliseconds: 100), most: Duration(seconds: 1), echo: Duration(milliseconds: 300), again: Duration(milliseconds: 200));
+
+Future<void> until(FutureOr<bool> Function() test, {String? reason, Duration within = const Duration(seconds: 15)}) async {
+  final end = DateTime.now().add(within);
+  while (!await test()) {
+    if (DateTime.now().isAfter(end)) fail(reason ?? 'it never happened');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+  }
+}
+
+void main() {
+  late FakeRelay relay;
+  late Directory dir;
+  setUp(() async {
+    relay = await FakeRelay.start();
+    dir = await Directory.systemTemp.createTemp('hon-link');
+  });
+  tearDown(() async {
+    await relay.close();
+    await dir.delete(recursive: true);
+  });
+
+  Room rooms(SyncKey key, void Function(Left) onNotice, {void Function()? onReady}) =>
+      Room(key, relays: [relay.url], connect: (u) => WebSocket.connect('$u'), onNotice: onNotice, onReady: onReady, again: const Duration(milliseconds: 200));
+
+  final shared = SyncKey.random();
+  final x = title('x'), y = title('y');
+
+  /// [d], linked. Its keys as [onKeys] last gave them are in the list.
+  Future<(SyncLink, List<SyncKeys?>)> link(Device d, String name, {SyncKeys? keys, bool joining = false, Future<void> Function()? beforeJoin}) async {
+    final given = <SyncKeys?>[keys ?? SyncKeys(shared, DeviceKey.random())];
+    final l = SyncLink(sync: d.sync, file: JsonFile('${dir.path}/$name.json'), keys: given.first!, name: name, rooms: rooms, times: quick, beforeJoin: beforeJoin,
+        onKeys: (k) async => given.add(k));
+    addTearDown(() async {
+      l.close();
+      await l.file.flush();
+    });
+    await l.open(joining: joining);
+    return (l, given);
+  }
+
+  Future<void> same(List<Device> all) => until(() async => {for (final d in all) await d.state()}.length == 1, reason: 'they never got the same');
+
+  test('what changes on one device is on the other shortly after, both ways', () async {
+    final a = await Device.make(), b = await Device.make();
+    a.shelf.add(x);
+    await link(a, 'A');
+    await link(b, 'B');
+    await until(() => b.shelf.entries.containsKey('site:x'));
+    b.history.record(ch(x, 1), 7);
+    await until(() => a.at(ch(x, 1))?.page == 7);
+    b.shelf.add(y);
+    a.shelf.remove('site:x');
+    await same([a, b]);
+    expect(a.shelf.entries.keys, ['site:y']);
+  });
+
+  test('a device that was off gets what it missed, from one that closed since', () async {
+    final a = await Device.make(), b = await Device.make();
+    final keysB = SyncKeys(shared, DeviceKey.random());
+    a.shelf.add(x);
+    final (la, _) = await link(a, 'A');
+    final (lb, _) = await link(b, 'B', keys: keysB);
+    await until(() => b.shelf.entries.isNotEmpty);
+    await lb.now();
+    lb.close();
+    await lb.file.flush();
+    a.shelf.add(y);
+    a.history.record(ch(y, 2), 4);
+    await until(() async => la.leftAt != null && relay.sent.isNotEmpty);
+    await la.now();
+    la.close();
+    final sent = relay.sent.length;
+    await link(b, 'B', keys: keysB);
+    await until(() => b.at(ch(y, 2))?.page == 4);
+    expect(relay.sent.length - sent, lessThan(4), reason: 'it leaves what changed, not everything again');
+  });
+
+  test('a new device keeps its own, removes nothing, and is asked for a copy first', () async {
+    final a = await Device.make(), b = await Device.make(on: false);
+    a.shelf.add(x);
+    a.shelf.remove('site:x');
+    a.shelf.add(y);
+    b.shelf.add(x);
+    await link(a, 'A');
+    var copies = 0;
+    await link(b, 'B', joining: true, beforeJoin: () async {
+      copies++;
+      expect(b.shelf.entries.keys, ['site:x']);
+    });
+    await until(() => a.shelf.entries.length == 2);
+    await same([a, b]);
+    expect(copies, 1);
+  });
+
+  test('a new device leaves nothing before it has what the others have', () async {
+    final b = await Device.make(on: false);
+    b.shelf.add(x);
+    final (lb, _) = await link(b, 'B', joining: true);
+    await until(() => relay.connections > 0);
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(relay.sent, isEmpty);
+    expect(lb.leftAt, isNull);
+  });
+
+  test('a big library goes in pieces and arrives whole', () async {
+    final a = await Device.make(), b = await Device.make();
+    a.shelf.addAll([for (var i = 0; i < 3000; i++) Gallery(source: 'site', id: '$i', title: SyncKey.random().relay.public, kind: 'series')]);
+    await link(a, 'A');
+    await link(b, 'B');
+    await until(() => b.shelf.entries.length == 3000, within: const Duration(seconds: 40));
+    expect(relay.sent.length, greaterThan(3));
+  }, timeout: const Timeout(Duration(minutes: 1)));
+
+  test('a piece every relay lost holds back all it belongs to', () async {
+    final a = await Device.make(), b = await Device.make();
+    a.shelf.add(x);
+    final (la, _) = await link(a, 'A');
+    await until(() => la.leftAt != null);
+    relay.events.removeWhere((_, e) => !(e['tags'] as List).any((t) => t[0] == 't' && t[1] == 'n'));
+    final (lb, _) = await link(b, 'B');
+    await until(() => lb.devices.isNotEmpty);
+    expect(b.shelf.entries, isEmpty);
+    expect(lb.failure, isNull);
+  });
+
+  test('changes that would take away much of the library wait for the user', () async {
+    final a = await Device.make(), b = await Device.make();
+    a.shelf.addAll([for (var i = 0; i < 40; i++) title('$i')]);
+    await link(a, 'A');
+    final (lb, _) = await link(b, 'B');
+    await until(() => b.shelf.entries.length == 40);
+    for (var i = 0; i < 30; i++) {
+      a.shelf.remove('site:$i');
+    }
+    await until(() => lb.devices.single.removes != null);
+    expect(lb.devices.single.removes, 30);
+    expect(b.shelf.entries, hasLength(40));
+    lb.allow(lb.devices.single.public);
+    await until(() => b.shelf.entries.length == 10);
+    expect(lb.devices.single.removes, isNull);
+  });
+
+  test('two devices with nothing new leave nothing', () async {
+    final a = await Device.make(), b = await Device.make();
+    a.shelf.add(x);
+    await link(a, 'A');
+    await link(b, 'B');
+    await same([a, b]);
+    await Future<void>.delayed(const Duration(seconds: 1));
+    final sent = relay.sent.length;
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+    expect(relay.sent.length, sent);
+  });
+
+  test('an older copy of the database is read from the start again', () async {
+    final a = await Device.make(), b = await Device.make(), older = await Device.make();
+    final keysA = SyncKeys(shared, DeviceKey.random());
+    a.shelf.addAll([x, y]);
+    a.history.record(ch(x, 1), 3);
+    final (la, _) = await link(a, 'A', keys: keysA);
+    await link(b, 'B');
+    await until(() => b.shelf.entries.length == 2);
+    await la.now();
+    la.close();
+    await la.file.flush();
+    older.shelf.add(title('z'));
+    await link(older, 'A', keys: keysA);
+    await until(() => b.shelf.entries.containsKey('site:z'));
+    await same([older, b]);
+  });
+
+  test('a removed device gets nothing new, and the others go on', () async {
+    final a = await Device.make(), b = await Device.make(), c = await Device.make();
+    a.shelf.add(x);
+    final (la, ka) = await link(a, 'A');
+    final (_, kb) = await link(b, 'B');
+    final (_, kc) = await link(c, 'C');
+    await same([a, b, c]);
+    await until(() => la.devices.length == 2);
+    await la.remove(kc.first!.device.public);
+    await until(() => kb.length > 1 && kc.length > 1);
+    expect(kc.last, isNull);
+    expect(kb.last!.shared.bytes, ka.last!.shared.bytes);
+    expect(kb.last!.shared.bytes, isNot(shared.bytes));
+    a.shelf.add(y);
+    await until(() => b.shelf.entries.containsKey('site:y'));
+    b.shelf.add(title('z'));
+    await until(() => a.shelf.entries.containsKey('site:z'));
+    expect(c.shelf.entries.keys, ['site:x']);
+    expect([for (final d in la.devices) d.name], ['B']);
+  });
+
+  test('two devices that each say where to go on: it follows neither', () async {
+    final a = await Device.make(), b = await Device.make(), c = await Device.make();
+    final keysC = SyncKeys(shared, DeviceKey.random());
+    a.shelf.add(x);
+    final (lc, _) = await link(c, 'C', keys: keysC);
+    final (la, ka) = await link(a, 'A');
+    final (lb, kb) = await link(b, 'B');
+    await until(() => la.devices.length == 2 && lb.devices.length == 2);
+    lc.close();
+    await lc.file.flush();
+    final lateB = rooms(shared, (_) {})..open();
+    addTearDown(lateB.close);
+    await la.remove(kb.first!.device.public);
+    await until(() => ka.length == 2);
+    await lateB.leave('moved/${kb.first!.device.public}', Uint8List.fromList('{"v":1,"keys":{}}'.codeUnits), notice: true);
+    final (again, given) = await link(c, 'C', keys: keysC);
+    await until(() => again.failure is LinkLost);
+    expect(given, hasLength(1));
+  });
+
+  test('with every relay down it says so, and goes on by itself once one is back', () async {
+    final a = await Device.make(), b = await Device.make();
+    final (la, _) = await link(a, 'A');
+    await link(b, 'B');
+    await until(() => la.devices.isNotEmpty);
+    relay.refuses = 'blocked: closed for today';
+    a.shelf.add(x);
+    await until(() => la.failure is RelaysFailed);
+    relay.refuses = null;
+    await until(() => b.shelf.entries.containsKey('site:x'));
+    await until(() => la.failure == null);
+  });
+
+  test('closed while it waits for a relay, nothing more is taken', () async {
+    final a = await Device.make(), b = await Device.make();
+    a.shelf.add(x);
+    await link(a, 'A').then((l) => until(() => l.$1.leftAt != null));
+    final (lb, _) = await link(b, 'B');
+    lb.close();
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(b.shelf.entries, isEmpty);
+  });
+}

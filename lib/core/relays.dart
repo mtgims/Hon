@@ -60,6 +60,7 @@ class Room {
   final _opening = <String>{};
   final _heard = <String, (int, String)>{};
   final _lastAt = <String, int>{};
+  var _after = 0;
   Completer<void>? _change;
   var _closed = false;
   String _why = '';
@@ -69,6 +70,10 @@ class Room {
   String get lastFailure => _why;
 
   void open() => _fill();
+
+  /// Whatever is left from now on is newer than [at] ([Left.at]), also when the clock was put back:
+  /// relays keep the newest, and wouldn't take it.
+  void after(int at) => _after = max(_after, at);
 
   void _fill() {
     if (_closed) return;
@@ -141,7 +146,7 @@ class Room {
   Future<void> leave(String name, Uint8List data, {bool notice = false, Duration? keep}) async {
     if (data.length > mostBytes) throw ArgumentError('${data.length} bytes under one name');
     // Of two with the same second a relay keeps either.
-    final at = max(DateTime.now().millisecondsSinceEpoch ~/ 1000, (_lastAt[name] ?? 0) + 1);
+    final at = [DateTime.now().millisecondsSinceEpoch ~/ 1000, (_lastAt[name] ?? 0) + 1, _after + 1].reduce(max);
     _lastAt[name] = at;
     final (:id, :json) = await _run(_event, (key: key.bytes, name: name, data: data, at: at, notice: notice, until: keep == null ? null : at + keep.inSeconds));
     final tried = <_Relay>{}, refusedBy = <String>{}, kept = Completer<void>();

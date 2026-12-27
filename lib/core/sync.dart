@@ -48,6 +48,12 @@ class Sync {
   /// Forgets every note, with what was removed.
   Future<void> stop() => shelf.db.change(_stop, null);
 
+  /// This file's own name, and what [changes] would give as where to go on from.
+  Future<({String device, int last})> place() async {
+    await _written();
+    return shelf.db.read(_place, null);
+  }
+
   /// What changed after [since] (0: everything), for another device's [take], and where to go on
   /// from.
   Future<({Uint8List bytes, int upTo})> changes({int since = 0}) async {
@@ -199,6 +205,11 @@ String _noteOrder(String head, {required String at}) => '''INSERT INTO sync_cate
           SELECT '', (SELECT json_group_array(json_extract(c.value, '\$.id')) FROM json_each($head, '\$.categories') c), $at, device, last FROM sync_state WHERE true
           ON CONFLICT (id) DO UPDATE SET value = excluded.value, at = max(excluded.at, sync_categories.at + 1), by = excluded.by, seq = excluded.seq
             WHERE sync_categories.value IS NOT excluded.value''';
+
+({String device, int last}) _place(Database db, Object? _) {
+  final r = db.select('SELECT device, last FROM sync_state').first;
+  return (device: r['device'] as String, last: r['last'] as int);
+}
 
 String? _device(Database db, Object? _) => db.select("SELECT 1 FROM sqlite_master WHERE name = 'sync_state'").isEmpty
     ? null

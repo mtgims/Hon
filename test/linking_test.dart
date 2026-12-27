@@ -14,7 +14,7 @@ void main() {
   setUp(() async => relay = await FakeRelay.start());
   tearDown(() => relay.close());
 
-  Room rooms(SyncKey key, void Function(Left) onNotice) => Room(key, relays: [relay.url], connect: (u) => WebSocket.connect('$u'), onNotice: onNotice);
+  Room rooms(SyncKey key, void Function(Left) onNotice, {void Function()? onReady}) => Room(key, onReady: onReady, relays: [relay.url], connect: (u) => WebSocket.connect('$u'), onNotice: onNotice);
   LinkOffer offer() {
     final o = LinkOffer(rooms, name: 'PC', keys: SyncKeys(SyncKey.random(), DeviceKey.random()));
     addTearDown(o.close);

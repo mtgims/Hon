@@ -58,6 +58,24 @@ void main() {
     expect(await a.fetch(['state', 'nothing']), {'state': bytes(5, 3)});
   });
 
+  test('with the clock put back, what is left still takes the place of the last', () async {
+    final r = await relay();
+    final (a, heard) = room([r]);
+    r.events.clear();
+    await a.leave('said', bytes(3), notice: true);
+    await a.leave('piece', bytes(3));
+    for (final e in r.events.values) {
+      e['created_at'] = (e['created_at'] as int) + 3600;
+    }
+    a.close();
+    final (b, again) = room([r]);
+    await until(() => again.isNotEmpty);
+    b.after(again.single.at);
+    await b.leave('piece', bytes(4));
+    expect(await b.fetch(['piece']), {'piece': bytes(4)});
+    expect(heard, hasLength(1));
+  });
+
   test('the most one thing can hold fits a relay that takes 64 KB', () async {
     final r = await relay();
     final (a, _) = room([r]);

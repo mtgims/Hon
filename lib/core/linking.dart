@@ -31,7 +31,7 @@ class LinkFailed implements Exception {
 typedef OtherDevice = ({String name, String public});
 
 /// The place on the relays devices with a key meet at.
-typedef Rooms = Room Function(SyncKey key, void Function(Left) onNotice);
+typedef Rooms = Room Function(SyncKey key, void Function(Left) onNotice, {void Function()? onReady});
 
 const linkTime = Duration(minutes: 10);
 
@@ -129,11 +129,15 @@ Future<({SyncKeys keys, OtherDevice host})> joinWith(LinkCode code, Rooms rooms,
 
 const _asks = 'link/asks', _answers = 'link/answers', _what = 'link/key';
 
+/// A name another device gave itself, as it's shown.
+String deviceName(String name) =>
+    String.fromCharCodes(name.replaceAll(RegExp(r'[\x00-\x1f\u200e\u200f\u202a-\u202e\u2066-\u2069]'), ' ').trim().runes.take(40));
+
 OtherDevice? _device(Uint8List data) => switch (_json(data)) { final m? => _deviceOf(m), _ => null };
 
 OtherDevice? _deviceOf(Map m) => switch (m) {
       {'name': final String name, 'public': final String public} when name.trim().isNotEmpty && RegExp(r'^0[23][0-9a-f]{64}$').hasMatch(public) =>
-        (name: String.fromCharCodes(name.replaceAll(RegExp(r'[\x00-\x1f\u200e\u200f\u202a-\u202e\u2066-\u2069]'), ' ').trim().runes.take(40)), public: public),
+        (name: deviceName(name), public: public),
       _ => null,
     };
 
