@@ -51,6 +51,9 @@ bool aboutColumns(BuildContext c, double width) => isDesktop(c) ? width >= 860 :
 /// How the cover is shown: across the top with the title over it, beside the title, or not.
 enum CoverLook { poster, side, none }
 
+/// Draws the cover for a box; [blurred] when its detail won't be seen.
+typedef CoverDrawer = Widget Function(BuildContext context, Size box, BoxFit fit, {bool blurred});
+
 /// A title's page, for a catalogue title and a series or gallery alike: the cover (across the top
 /// on a phone, beside the title with the cover blurred behind on wider screens), the title, what
 /// it's like in a row of [figures], the page's [buttons], then [tabs] that stay under the bar as
@@ -83,7 +86,7 @@ class TitlePage extends StatefulWidget {
   final String title, altTitle;
 
   /// The cover drawn in a box of the size given, as [fit] fits it; null for none.
-  final Widget Function(BuildContext context, Size box, BoxFit fit)? cover;
+  final CoverDrawer? cover;
 
   /// The cover's width to height, for the box it's drawn beside the title in.
   final double coverAspect;
@@ -443,13 +446,13 @@ class _Backdrop extends StatelessWidget {
   final ScrollController? scroll;
   final CoverLook look;
   final double height;
-  final Widget Function(BuildContext, Size, BoxFit) cover;
+  final CoverDrawer cover;
 
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), width = MediaQuery.sizeOf(context).width;
     final poster = look == CoverLook.poster;
-    Widget image = cover(context, Size(width, height), BoxFit.cover);
+    Widget image = cover(context, Size(width, height), BoxFit.cover, blurred: !poster);
     if (!poster) {
       // Blurred from a small picture: the blur hides the detail a large one would cost.
       image = ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: 36, sigmaY: 36, tileMode: TileMode.decal), child: image);
@@ -974,7 +977,7 @@ class _CoverThemeState extends State<CoverTheme> {
 }
 
 /// A cover from an address [at] gives for a width in pixels, drawn as [TitlePage.cover] asks.
-Widget Function(BuildContext, Size, BoxFit) urlCover(String Function(int px) at, {String? source}) => (context, box, fit) {
+CoverDrawer urlCover(String Function(int px) at, {String? source}) => (context, box, fit, {blurred = false}) {
       final p = Palette(context);
       final px = (box.width * MediaQuery.devicePixelRatioOf(context)).ceil();
       final url = at(px);

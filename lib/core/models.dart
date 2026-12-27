@@ -104,6 +104,10 @@ class Gallery {
   final String id;
   String title, titleAlt, category, uploader, thumb;
 
+  /// The same picture as [thumb] but larger, for where it's drawn large; empty when the source
+  /// gives none.
+  String cover;
+
   /// Every other name the source lists, for finding the title elsewhere; [titleAlt] is the one
   /// shown.
   List<AltName> names;
@@ -144,6 +148,7 @@ class Gallery {
     this.category = '',
     this.uploader = '',
     this.thumb = '',
+    this.cover = '',
     this.url = '',
     this.description = '',
     this.pages = 0,
@@ -179,6 +184,7 @@ class Gallery {
         category: category,
         uploader: uploader,
         thumb: thumb,
+        cover: cover,
         url: url,
         description: description,
         pages: c.pages,
@@ -219,6 +225,7 @@ class Gallery {
         'category': category,
         'uploader': uploader,
         'thumb': thumb,
+        if (cover.isNotEmpty) 'cover': cover,
         if (url.isNotEmpty) 'url': url,
         if (description.isNotEmpty) 'description': description,
         'pages': pages,
@@ -269,6 +276,7 @@ class Gallery {
         category: j['category'] as String? ?? '',
         uploader: j['uploader'] as String? ?? '',
         thumb: j['thumb'] as String? ?? '',
+        cover: j['cover'] is String ? j['cover'] as String : '',
         url: j['url'] as String? ?? '',
         description: j['description'] is String ? j['description'] as String : '',
         pages: (j['pages'] as num?)?.toInt() ?? 0,

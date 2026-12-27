@@ -345,7 +345,7 @@ void main() {
     });
   }
 
-  testWidgets('a card says how much is left, with a ribbon as long as what is read', (t) async {
+  testWidgets('a card says how much is left', (t) async {
     await open(t, 1);
     app.shelf.categoryChanged(app.shelf.all..sort = 'title');
     await t.pumpAndSettle();
@@ -354,15 +354,7 @@ void main() {
     app.history.markRead([for (final c in s.chapters.take(2)) s.chapterOf(c)]);
     await t.pumpAndSettle();
     final card = find.ancestor(of: find.text('3 left'), matching: find.byType(GalleryCard));
-    RibbonPainter? ribbon() => t
-        .widgetList<CustomPaint>(find.descendant(of: card, matching: find.byType(CustomPaint)))
-        .map((c) => c.foregroundPainter)
-        .whereType<RibbonPainter>()
-        .firstOrNull;
-    expect(ribbon()?.part, .4);
-    app.settings.set('grid.ribbon', false);
-    await t.pumpAndSettle();
-    expect(ribbon(), isNull);
+    expect(card, findsOneWidget);
   });
 
   testWidgets('scrolling shrinks the middle cover into the line, without building or laying out the page', (t) async {

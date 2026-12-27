@@ -12,6 +12,7 @@ import '../sources/source.dart';
 import 'blacklist.dart' show BlAction;
 import 'downloads.dart';
 import 'earlier_settings.dart';
+import 'large_covers.dart';
 import 'library.dart';
 import 'library_folder.dart';
 import 'library_writes.dart';
@@ -69,6 +70,7 @@ class App {
   final Downloads downloads;
   final History history;
   final ImageCacheDisk images;
+  late final largeCovers = LargeCovers(images);
   final Extensions extensions;
 
   /// Longest rate-limit or Retry-After wait right now, for any source.

@@ -14,6 +14,7 @@ import '../core/models.dart';
 import '../core/l10n.dart';
 import '../core/settings.dart' show Settings;
 import '../core/summaries.dart' show TitleSummary;
+import '../core/work.dart' show Stop;
 import '../sources/source.dart';
 import 'rule_editor.dart';
 import 'chapters.dart';
@@ -292,7 +293,10 @@ class GalleryCover extends StatelessWidget {
   final LibraryItem? item;
   final double width; // when the box doesn't give one
   final BoxFit fit;
-  const GalleryCover(this.g, {super.key, this.item, required this.width, this.fit = BoxFit.cover});
+
+  /// Drawn large: with the source's larger picture once it's in.
+  final bool large;
+  const GalleryCover(this.g, {super.key, this.item, required this.width, this.fit = BoxFit.cover, this.large = false});
 
   @override
   Widget build(BuildContext context) {
@@ -308,7 +312,7 @@ class GalleryCover extends StatelessWidget {
               filterQuality: FilterQuality.medium,
               errorBuilder: (_, _, _) => const NoCover());
         });
-    return ColoredBox(
+    final cover = ColoredBox(
       color: p.raised,
       child: it != null
           ? FutureBuilder<LocalPage?>(
@@ -319,6 +323,74 @@ class GalleryCover extends StatelessWidget {
                   : f.connectionState == ConnectionState.done ? const NoCover() : const SizedBox())
           : g.thumb.isEmpty ? const NoCover() : img(AppImage.url(g.thumb, source: g.source)),
     );
+    return large ? LargeCover(g, item: it, fit: fit, child: cover) : cover;
+  }
+}
+
+/// [child], the cover [g] has, until its source's larger picture is in and may be shown.
+class LargeCover extends StatefulWidget {
+  const LargeCover(this.g, {super.key, this.item, required this.fit, required this.child});
+  final Gallery g;
+  final LibraryItem? item;
+  final BoxFit fit;
+  final Widget child;
+
+  @override
+  State<LargeCover> createState() => _LargeCoverState();
+}
+
+class _LargeCoverState extends State<LargeCover> {
+  var _may = false;
+  var _stop = Stop();
+
+  @override
+  void initState() {
+    super.initState();
+    _ask();
+  }
+
+  @override
+  void didUpdateWidget(LargeCover old) {
+    super.didUpdateWidget(old);
+    final a = old.g, b = widget.g;
+    if (a.cover == b.cover && a.thumb == b.thumb && old.item?.art?.path == widget.item?.art?.path && (old.item == null) == (widget.item == null)) return;
+    _stop.stop();
+    _stop = Stop();
+    _ask();
+  }
+
+  void _ask() {
+    final stop = _stop;
+    switch (app.largeCovers.mayShow(widget.g, widget.item, stop: stop)) {
+      case final bool may:
+        _may = may;
+      case final Future<bool> later:
+        _may = false;
+        later.then((may) {
+          if (mounted && !stop.stopped && may) setState(() => _may = true);
+        });
+    }
+  }
+
+  @override
+  void dispose() {
+    _stop.stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = widget.g;
+    if (!_may) return widget.child;
+    return LayoutBuilder(
+        builder: (context, box) => CoverImage(
+              BoxImage.of(context, AppImage.url(g.cover, source: g.source), box.biggest, widget.fit),
+              fit: widget.fit,
+              colorKey: coverKey(g, widget.item),
+              gaplessPlayback: true,
+              frameBuilder: (_, child, frame, sync) => frame != null || sync ? child : widget.child,
+              errorBuilder: (_, _, _) => widget.child,
+            ));
   }
 }
 
@@ -510,8 +582,6 @@ class _GalleryCardState extends State<GalleryCard> {
     // Over the cover there's room to say it under the title.
     final line = layout == 'overlay' && s.b('grid.badgeUnread') && widget.summary != null && !blurred ? howFar(g, widget.summary!) : '';
     final counts = line.isNotEmpty;
-    final ribbon = s.b('grid.ribbon') ? widget.summary?.part ?? 0 : 0.0;
-    if (ribbon > 0 && widget.row == null) cover = CustomPaint(foregroundPainter: RibbonPainter(ribbon, p.s.primary), child: cover);
     final unread = !counts && s.b('grid.badgeUnread') && g.isSeries && (left ?? 0) > 0;
     final done = g.isSeries && left == 0 && !s.b('grid.badgeDone');
     final badges = <Widget>[
@@ -594,7 +664,7 @@ class _GalleryCardState extends State<GalleryCard> {
           )
         else
           cover,
-        Positioned(top: 2, right: 6, left: 2, child: Wrap(alignment: widget.summary != null && s.b('grid.ribbon') ? WrapAlignment.start : WrapAlignment.end, children: badges)),
+        Positioned(top: 2, right: 6, left: 2, child: Wrap(alignment: WrapAlignment.end, children: badges)),
         if (widget.note != null) Positioned(left: 2, bottom: 6, child: _badge(widget.note!)),
         if (quick != null) Positioned(right: 6, bottom: 6, child: quick),
       ]);
@@ -654,35 +724,6 @@ class _GalleryCardState extends State<GalleryCard> {
       const SingleActivator(LogicalKeyboardKey.numpadEnter): _read,
     }, child: card);
   }
-}
-
-/// A bookmark ribbon hanging down a cover as far as its title is read.
-class RibbonPainter extends CustomPainter {
-  const RibbonPainter(this.part, this.color, {this.width = 12, this.right = 10});
-
-  /// 0 to 1; nothing at 0.
-  final double part;
-  final Color color;
-  final double width, right;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (part <= 0) return;
-    final least = width * 1.5;
-    final h = part >= 1 ? size.height : least + part * (size.height * .7 - least), l = size.width - right - width;
-    canvas.drawPath(
-        Path()
-          ..moveTo(l, 0)
-          ..lineTo(l + width, 0)
-          ..lineTo(l + width, h)
-          ..lineTo(l + width / 2, h - width * .38)
-          ..lineTo(l, h)
-          ..close(),
-        Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(RibbonPainter old) => old.part != part || old.color != color || old.width != width || old.right != right;
 }
 
 /// [child] while [g] is in the library. Rebuilt only when that flips: the shelf changes for

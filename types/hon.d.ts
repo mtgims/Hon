@@ -50,7 +50,10 @@ declare namespace Hon {
     altTitle?: string;
     /** Every other name the site lists, for finding the title on other sources (Hon 1.5). */
     altTitles?: Array<string | { title: string; lang?: string }>;
+    /** Shown in lists: a small one keeps them quick. */
     thumb?: Image;
+    /** The same picture larger, where the site has one, for where Hon shows it large (Hon 1.5). */
+    cover?: Image;
     url?: string;
     kind?: 'gallery' | 'series' | 'image';
     pages?: number;

@@ -235,14 +235,14 @@ class _DetailScreenState extends State<DetailScreen> {
     }
     // The card's smaller cover, already loaded, shows until the full one arrives.
     final small = widget.gallery.thumb;
-    Widget cover(BuildContext context, Size box, BoxFit fit) {
+    Widget cover(BuildContext context, Size box, BoxFit fit, {bool blurred = false}) {
       final blank = ColoredBox(
           color: p.raised,
           child: it == null && small.isNotEmpty && small != g.thumb
               ? CoverImage(AppImage.url(small, source: g.source), fit: fit, gaplessPlayback: true)
               : const SizedBox.expand());
       if (art == null) return blank;
-      return CoverImage(BoxImage.of(context, art, box, fit),
+      final usual = CoverImage(BoxImage.of(context, art, box, fit),
           key: ValueKey(_coverTry),
           fit: fit,
           gaplessPlayback: true,
@@ -255,6 +255,7 @@ class _DetailScreenState extends State<DetailScreen> {
             }
             return blank;
           });
+      return blurred ? usual : LargeCover(g, key: ValueKey(_coverTry), item: it, fit: fit, child: usual);
     }
 
     final look = switch (s.s('detail.cover')) { 'side' => CoverLook.side, 'none' => CoverLook.none, _ => CoverLook.poster };

@@ -909,6 +909,8 @@ class Shelf extends ChangeNotifier with Store {
     final s = g.chapter.isEmpty ? Gallery.fromJson({...g.toJson(), 'chapters': null}) : g.series;
     s.chapters = [];
     if (s.thumb.isEmpty && keep != null) s.thumb = keep.thumb;
+    // A list may give only the small one.
+    if (s.cover.isEmpty && keep != null && s.thumb == keep.thumb) s.cover = keep.cover;
     if (s.catalogue.isEmpty && keep != null) s.catalogue = keep.catalogue;
     return s;
   }
