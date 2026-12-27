@@ -341,8 +341,8 @@ class Audit {
         if (e.renderObject case final RenderBox r when r.attached && r.hasSize) _drawn(r),
     ];
     bool tile(Rect b) => tiles.any((r) => (r.left - b.left).abs() < .5 && (r.right - b.right).abs() < .5 && r.top <= b.top + .5 && b.bottom <= r.bottom + .5);
-    // What scrolls passes behind a floating button at any distance.
-    final floating = {for (final e in find.byType(FloatingActionButton).evaluate()) e.renderObject};
+    // What scrolls passes behind a floating button and the shell's bottom bar at any distance.
+    final floating = {for (final e in find.byWidgetPredicate((w) => w is FloatingActionButton || w is HidingBar).evaluate()) e.renderObject};
     bool floats(RenderObject? r) => r != null && (floating.contains(r) || floats(r.parent));
     bool passes(RenderObject a, RenderObject b) => floats(a) && !floats(b) && RenderAbstractViewport.maybeOf(b) != null;
     for (final (a, an, ar) in boxes) {
@@ -812,6 +812,7 @@ Future<void> syncDevices(Audit a) async {
   await settle(t);
   await a.check('Settings › Sync › linked');
   await a.menusHere();
+  app.secrets.problem = tr('no keyring is running');
   app.sync.show((devices: [d('Phone', removes: 214)], leftAt: now, failure: const RelaysFailed('nos.lol: no answer')));
   await settle(t);
   await a.check('Settings › Sync › failing, and titles removed elsewhere');
@@ -823,6 +824,7 @@ Future<void> syncDevices(Audit a) async {
   await t.tap(find.text(tr('Cancel')).last);
   await settle(t);
   app.sync.show(null);
+  app.secrets.dismissProblem();
   nav.settingsCategory.value = null;
   nav.go('library');
   await settle(t);

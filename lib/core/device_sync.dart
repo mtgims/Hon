@@ -52,9 +52,11 @@ class DeviceSync extends ChangeNotifier {
   List<LinkedDevice> get devices => _shown?.devices ?? _link?.devices ?? const [];
   DateTime? get leftAt => _shown?.leftAt ?? _link?.leftAt;
 
+  /// Why the keys can't be kept: the link goes when Hon closes. Null when they are.
+  String? get unkept => linked ? secrets.problem : null;
+
   /// Why nothing goes through, in words for the user; null when it does.
   String? get problem {
-    if (secrets.problem case final p? when linked) return tr('Your devices stay linked only until Hon closes: {why}', {'why': p});
     return switch (_shown != null ? _shown!.failure : _link?.failure) {
       null => null,
       LinkLost() => tr('Stop syncing here and link this device again'),

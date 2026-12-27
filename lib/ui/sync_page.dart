@@ -75,8 +75,8 @@ class SyncPage extends StatelessWidget {
   List<Widget> _linked(BuildContext context, DeviceSync s) {
     final left = s.leftAt;
     return [
-      if (s.problem case final p?)
-        Section(children: [FieldRow(leading: Icon(Icons.error_outline, color: StatusColors.bad(context)), title: tr('Not syncing'), help: p, helpLines: 4, small: true, control: const SizedBox.shrink())]),
+      if (s.problem case final p?) _notice(Icon(Icons.error_outline, color: StatusColors.bad(context)), tr('Not syncing'), p),
+      if (s.unkept case final p?) _notice(Icon(Icons.warning_amber, color: StatusColors.warn(context)), tr('Linked only until Hon closes'), p[0].toUpperCase() + p.substring(1)),
       for (final d in s.devices)
         if (d.removes case final n?) _asks(context, d, n),
       Section(title: tr('Devices'), children: [
@@ -94,6 +94,9 @@ class SyncPage extends StatelessWidget {
       ]),
     ];
   }
+
+  static Widget _notice(Icon icon, String title, String help) =>
+      Section(children: [FieldRow(leading: icon, title: title, help: help, helpLines: 4, small: true, control: const SizedBox.shrink())]);
 
   Widget _asks(BuildContext context, LinkedDevice d, int n) => Section(children: [
         FieldRow(

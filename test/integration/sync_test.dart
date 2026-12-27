@@ -73,6 +73,17 @@ void main() {
     expect(phone.shelf.entries.keys, ['site:x']);
   });
 
+  test('without a keyring it syncs all the same, and says the link goes when Hon closes', () async {
+    final (_, pc) = await device('PC');
+    final (_, phone) = await device('Phone');
+    pc.secrets.problem = 'no keyring is running';
+    expect(pc.sync.unkept, isNull);
+    await link(pc, phone);
+    phone.shelf.add(title('x'));
+    await has(pc, 'site:x');
+    expect((pc.sync.problem, pc.sync.unkept), (null, 'no keyring is running'));
+  });
+
   test('refused, neither device is linked', () async {
     final (_, pc) = await device('PC');
     final (_, phone) = await device('Phone');

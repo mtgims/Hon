@@ -851,7 +851,7 @@ const es419 = <String, Object>{
   "This device's name": 'Nombre de este dispositivo',
   'Nostr relays': 'Relés de Nostr',
   'your linked devices': 'tus dispositivos vinculados',
-  'Your devices stay linked only until Hon closes: {why}': 'Tus dispositivos seguirán vinculados solo hasta que cierres Hon: {why}',
+  'Linked only until Hon closes': 'Vinculado solo hasta que cierres Hon',
   'Stop syncing here and link this device again': 'Deja de sincronizar aquí y vuelve a vincular este dispositivo',
   'No relay could be used: {why}': 'No se pudo usar ningún relé: {why}',
   'This device is already linked': 'Este dispositivo ya está vinculado',
