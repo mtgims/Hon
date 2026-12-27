@@ -27,9 +27,12 @@ import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:hon/ui/navigation.dart';
+
+final _page = img.encodePng(img.Image(width: 2, height: 3));
 
 class FakeSource extends Source {
   final int port;
@@ -316,7 +319,7 @@ void main() {
         }
         if (pageGate case final g? when hits > 1) await g.future;
         await Future.delayed(const Duration(milliseconds: 40));
-        r.response.add([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]);
+        r.response.add(_page);
         await r.response.close();
       });
     });

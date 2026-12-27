@@ -64,6 +64,8 @@ void main() {
 
     test('what is not one, or is broken', () {
       expect(ComicInfo.parse('<html></html>'), isNull);
+      expect(ComicInfo.parse('<ComicInfo><Manga>YesAndRightToLeft</Manga></ComicInfo>')!.rightToLeft, isTrue);
+      expect(ComicInfo.parse('<ComicInfo><Manga>Yes</Manga></ComicInfo>')!.rightToLeft, isFalse);
       final c = ComicInfo.parse('<ComicInfo><Series>Cut</Series><Number>x</Number><Web>javascript:x</Web><Title>Unclosed')!;
       expect((c.series, c.number, c.web, c.title), ('Cut', null, '', ''));
     });

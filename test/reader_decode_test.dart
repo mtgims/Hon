@@ -58,6 +58,35 @@ void main() {
     expect(imageCache.liveImageCount, 1, reason: 'let go when the reader closes, but for the page it closed on');
   });
 
+  testWidgets('going back, each page is there as it comes in, with its strip', (t) async {
+    t.view
+      ..physicalSize = const Size(400, 800)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final files = await pages(t, [for (var i = 0; i < 12; i++) (400, i.isOdd ? 40 : 600)]);
+    app.settings
+      ..set('reader.preload', 3)
+      ..set('theme.animations', false);
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'x', title: 'X', pages: 12), pages: files)));
+    await load(t);
+    for (var i = 0; i < 4; i++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await load(t);
+    }
+    for (final shown in ['7 / 12', '5 / 12', '3 / 12', '1 / 12', '3 / 12']) {
+      // Only what the reader holds is left.
+      imageCache.clear();
+      await t.sendKeyEvent(shown == '3 / 12' && find.text('1 / 12').evaluate().isNotEmpty ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowLeft);
+      await t.pump();
+      await t.pump();
+      expect(find.text(shown), findsOneWidget);
+      expect(find.byType(Spinner), findsNothing, reason: 'at $shown');
+      expect([for (final p in t.widgetList<RawImage>(find.byType(RawImage))) p.image], everyElement(isNotNull), reason: 'at $shown');
+      await load(t);
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a page bigger than the screen decodes to it; zoomed in or at Original size, in full', (t) async {
     t.view
       ..physicalSize = const Size(400, 800)

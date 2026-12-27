@@ -375,7 +375,12 @@ class PageZoom extends StatefulWidget {
   /// A tap, and what a double-tap there does.
   final void Function(TapUpDetails, VoidCallback zoom) onTap;
   final Size? content; // a page bigger than the screen, moved by the zoom view; null: the screen
-  const PageZoom({super.key, this.active, this.content, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
+  final Size view;
+  final bool rtl;
+
+  /// Opens at the page's end: it was turned back to.
+  final bool fromEnd;
+  const PageZoom({super.key, this.active, this.content, required this.view, this.rtl = false, this.fromEnd = false, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
   @override
   State<PageZoom> createState() => PageZoomState();
 }
@@ -403,6 +408,60 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
         widget.onZoom(n, _glide.moving);
       }
     });
+    _open();
+  }
+
+  @override
+  void didUpdateWidget(PageZoom oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Measured, or the window changed, before anyone moved it: from its start again.
+    if ((oldWidget.content != widget.content || oldWidget.view != widget.view || oldWidget.rtl != widget.rtl) && !z && _to == null && _now.at == _opened) _open();
+  }
+
+  Offset _opened = Offset.zero;
+
+  void _open() {
+    _opened = _corner(end: widget.fromEnd);
+    if (_now.at != _opened) t.value = Matrix4.translationValues(_opened.dx, _opened.dy, 0);
+  }
+
+  /// How much of the page is off the screen, across and down.
+  Offset get _room {
+    final c = widget.content ?? widget.view;
+    return Offset(math.max(0, c.width - widget.view.width), math.max(0, c.height - widget.view.height));
+  }
+
+  /// Where the page is with the start of what's read on screen, or its [end].
+  Offset _corner({required bool end}) => Offset(widget.rtl == end ? 0 : -_room.dx, end ? -_room.dy : 0);
+
+  /// More of the page than fits the screen, at its normal size.
+  bool get big => !z && _room.distance > 1;
+
+  /// Moves on to what of the page wasn't on screen yet: down, then across from the top again.
+  /// False with nothing left that way.
+  bool advance(int d) {
+    if (!big) return false;
+    final at = (_to ?? _now).at, room = _room, view = widget.view, end = _corner(end: d > 0);
+    if ((end.dy - at.dy).abs() > 1) {
+      _go((scale: 1, at: Offset(at.dx, (at.dy - d * view.height * .85).clamp(-room.dy, 0))));
+    } else if ((end.dx - at.dx).abs() > 1) {
+      final by = view.width * .85 * (end.dx < at.dx ? -1 : 1);
+      _go((scale: 1, at: Offset((at.dx + by).clamp(-room.dx, 0), _corner(end: d < 0).dy)));
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  /// Moves by the wheel's [d], down the page or across one that only runs over sideways. False at its end.
+  bool wheelBy(double d) {
+    final at = (_to ?? _now).at, room = _room;
+    final to = room.dy > 1
+        ? Offset(at.dx, (at.dy - d).clamp(-room.dy, 0))
+        : Offset((at.dx + (widget.rtl ? d : -d)).clamp(-room.dx, 0), at.dy);
+    if ((to - at).distance < 1) return false;
+    _go((scale: 1, at: to));
+    return true;
   }
 
   @override
@@ -423,12 +482,17 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
   /// Zooms to [scale] with what is at [focal] kept there, inside the page's edges.
   void _zoomTo(double scale, Offset focal) {
     final view = context.size ?? Size.zero, c = widget.content ?? view;
-    final from = _now, end = _to ?? from;
+    final end = _to ?? _now;
     final p = focal - (focal - end.at) * (scale / end.scale);
-    final to = _to = (
+    _go((
       scale: scale,
       at: Offset(p.dx.clamp(math.min(0.0, view.width - c.width * scale), 0.0), p.dy.clamp(math.min(0.0, view.height - c.height * scale), 0.0)),
-    );
+    ));
+  }
+
+  void _go(_Place to) {
+    final from = _now;
+    _to = to;
     _glide.run((v) {
       final s = zoomBetween(from.scale, to.scale, v);
       // Moving in step with the scale keeps the focal point still all the way.

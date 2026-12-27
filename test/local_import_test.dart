@@ -11,6 +11,7 @@ import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/local_import.dart';
 import 'package:hon/core/local_works.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/reading_mode.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/work.dart';
 import 'package:path/path.dart' as p;
@@ -123,6 +124,22 @@ void main() {
     expect([for (final f in zip.files) f.name], ['page 1.png', 'page 2.png', 'ComicInfo.xml', 'info.json']);
     expect(zip.findFile('page 2.png')!.content, png(2));
     expect((jsonDecode(utf8.decode(zip.findFile('info.json')!.content)) as Map)['chapter'], 'Chapter 1');
+  });
+
+  test('comics marked right to left open that way, and the reader can still change it', () async {
+    const marked = '<ComicInfo><Manga>YesAndRightToLeft</Manga></ComicInfo>';
+    cbz(mine('Marked/Chapter 1.cbz'), pages: 2, comicInfo: marked);
+    cbz(mine('Marked/Chapter 2.cbz'), pages: 2, comicInfo: marked);
+    cbz(mine('Single.cbz'), pages: 2, comicInfo: marked);
+    cbz(mine('Plain.cbz'), pages: 2, comicInfo: '<ComicInfo><Manga>No</Manga></ComicInfo>');
+    await a.localImport.start(await look(['Marked', 'Single.cbz', 'Plain.cbz']));
+    expect(a.settings.modeFor(item('Marked').chapters.first.gallery), 'rtl');
+    expect(a.settings.modeFor(item('Plain').gallery), 'ltr');
+    final single = item('Single').gallery;
+    expect(a.settings.modeFor(single), 'rtl');
+    a.settings.pickMode(single, 'vertical');
+    expect(a.settings.modeFor(single), 'vertical');
+    expect(a.settings.s('reader.mode'), 'ltr', reason: 'the default stays');
   });
 
   test('reading stays with a title that is moved and renamed in the library folder', () async {

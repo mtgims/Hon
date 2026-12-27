@@ -21,6 +21,12 @@ Future<Picked?> Function(bool folder)? testPick;
 @visibleForTesting
 Future<Uint8List?> Function()? testPickFile;
 
+@visibleForTesting
+Future<String?> Function()? testPickFolder;
+
+/// A folder on a computer, or null when the user backs out.
+Future<String?> pickFolder() async => testPickFolder == null ? getDirectoryPath() : testPickFolder!();
+
 /// One file the user picks, whole. Null when they back out. Android offers every file, as it knows
 /// no type for many (`.tachibk`, `.honx`), and has its own reader: file_selector's reads as many
 /// bytes as the file's provider says it has, and Downloads can say 0 of a file another app wrote.

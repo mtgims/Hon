@@ -246,4 +246,26 @@ void main() {
     await idle();
     expect([for (final (c, p) in r.ahead(3)) '${c.label}:$p'], ['Chapter 1:2', 'Chapter 2:0', 'Chapter 2:1']);
   });
+
+  test('where pages turn, whole turns load the way the reader goes, and the one turned from stays', () async {
+    final s = _Series(1, pages: 12), r = s.open(1, start: 4);
+    // Each odd one is the strip of the page before it.
+    for (var i = 0; i < 12; i++) {
+      r.measured(r.chapter, i, Size(100, i.isOdd ? 10 : 150));
+    }
+    r.arrange(paged: true, joinStrips: true);
+    await idle();
+    List<int> near(int n) => [for (final (_, p) in r.near(n)) p];
+    expect(near(3), [4, 5, 6, 7, 8, 9, 2, 3]);
+    r.show(r.at - 1);
+    expect(r.page, 2);
+    expect(near(3), [2, 3, 0, 1, 4, 5], reason: 'there is one turn before it');
+    r.show(r.at + 1);
+    expect(near(1), [4, 5, 6, 7, 2, 3]);
+    r
+      ..turnTo(10)
+      ..turnTo(0);
+    expect(near(3), [0, 1, 2, 3, 4, 5], reason: 'a jump to the start is read on from');
+    expect(near(0), isEmpty);
+  });
 }

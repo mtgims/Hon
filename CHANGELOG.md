@@ -39,7 +39,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 Versions (semver.org): MAJOR.MINOR.PATCH. What Hon promises to keep working, its public API:
 the library on disk (folders, CBZ, info.json), the extension protocol (`api` in docs/EXTENSIONS.md),
-and the files it exports and imports (settings, rules, backups).
+and the files it exports and imports (settings, rules, the library, and full backups:
+`.honbackup`, whose format is in lib/core/backup.dart with a version of its own).
 - MAJOR: one of those stops working as before: an old library, extension or export needs
   converting or is refused. Also bump `api` if it's the extension protocol.
 - MINOR: something new that leaves those working (new features, settings, protocol additions an
@@ -65,6 +66,8 @@ and the files it exports and imports (settings, rules, backups).
 - **Keyboard on computers.** Page Up, Page Down, Home and End scroll any page, Escape goes back, the menu key opens an item's menu, and Tab moves between the sidebar and the page.
 - **Window size.** On computers Hon opens at the size you left it, maximized or not.
 - **Reading progress on covers.** A ribbon shows how far you've read, and the line under the title how many chapters are left.
+- **Full backup.** Settings › Backup and reset saves your library, history, settings, filters and extensions in one file, without sign-ins. Import it on another device: add it to what's there, or replace it and go back if you change your mind.
+- **Automatic backups.** Hon can save a full backup every day or week to a folder you pick, and keeps the last five. It's off until you turn it on in Settings › Backup and reset.
 - **Import your library from Mihon.** Settings › Backup and reset › Import from Mihon reads a backup made there: titles, categories and read chapters. Hon then finds each title on your sources. For 7 days, Undo takes it all back.
 - **Earlier versions.** Importing a library or settings, undoing an import, or resetting everything keeps what you had. Go back to it in Settings › Backup and reset.
 - **Migrate library.** Library › More › Migrate library finds a better copy of each title, or another source when the old one is gone. You compare both copies before anything moves, and Undo puts everything back.
@@ -77,6 +80,7 @@ and the files it exports and imports (settings, rules, backups).
 - **Adult content: Show, Blur or Hide.** New installs ask. Change it in Filters › Adult content.
 - **Filters in Updates and History.** Your filters can hide, blur or dim titles there too. Turn it on in Filters.
 - **Search by other names.** Best versions also looks for a title under its English, romanized and local names.
+- **Go back after an extension update.** Hon keeps the version you had before. If an update breaks something, go back on the extension's page. Hon asks before a big update, even when updates install by themselves.
 
 ### Changed
 - **Cover size.** Three covers across on a phone, four to seven on a tablet or PC. On a phone you can pick 2, 3 or 4 in Settings › Cover grid.
@@ -100,7 +104,16 @@ and the files it exports and imports (settings, rules, backups).
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- Turning back quickly in the reader no longer flashes black: the pages before are kept ready too, not only the ones ahead.
 - One slow site no longer holds up a whole search: the others go on, and its results join when they come.
+- Downloads fetch a page again when it arrives cut off, instead of saving half a picture. If the site itself only has half, the download says which page.
+- When the disk is full, downloads pause once and say so, instead of failing one after another. The pages already saved stay.
+- Reading right to left, a tap on the left side goes on and one on the right goes back. Sides you had swapped yourself stay as they are, and Settings › Reader turns this off.
+- When a page is bigger than the screen, Next and the mouse wheel show the rest of it before turning it. Settings › Reader turns this off.
+- With two pages side by side, a drawing across two pages is shown alone and whole, and the pages after it pair up correctly.
+- A look back at a chapter you had already read no longer changes where Continue goes.
+- Comics you import that are marked right to left in their file open that way.
+- Chapters you read stay read when a site lists them again under new addresses, and they no longer count as new.
 - Loading a very thin page no longer squeezes text over the pages around it.
 - Searching all sources no longer stutters as results come in.
 - Hon opens much sooner with many extensions installed.

@@ -65,3 +65,60 @@ bool _tag(ByteData b, int at, String tag) {
   }
   return best;
 }
+
+/// Whether [file], as downloaded, ends before its picture does. False for a format not known here.
+bool cutOff(Uint8List file) {
+  final b = ByteData.sublistView(file);
+  return switch (file) {
+    [0xff, 0xd8, ...] => !_jpegEnds(file),
+    [0x89, 0x50, 0x4e, 0x47, ...] => !_pngEnds(b),
+    [0x47, 0x49, 0x46, 0x38, ...] => !_gifEnds(file),
+    _ when _tag(b, 0, 'RIFF') && _tag(b, 8, 'WEBP') => b.getUint32(4, Endian.little) + 8 > file.length,
+    _ when _tag(b, 4, 'ftyp') => !_boxesEnd(b),
+    _ => false,
+  };
+}
+
+/// An end marker after the picture's own data starts: a camera's preview, before it, has one too.
+bool _jpegEnds(Uint8List f) {
+  var i = 2;
+  while (i + 4 <= f.length && f[i] == 0xff && f[i + 1] != 0xda) {
+    i += f[i + 1] == 0xff ? 1 : 2 + (f[i + 2] << 8 | f[i + 3]);
+  }
+  for (var at = f.length - 2; at >= i; at--) {
+    if (f[at] == 0xff && f[at + 1] == 0xd9) return true;
+  }
+  return false;
+}
+
+bool _pngEnds(ByteData b) {
+  for (var i = 8; i + 12 <= b.lengthInBytes; i += 12 + b.getUint32(i)) {
+    if (_tag(b, i + 4, 'IEND')) return true;
+  }
+  return false;
+}
+
+/// Some encoders pad the file with zeros.
+bool _gifEnds(Uint8List f) {
+  var i = f.length - 1;
+  while (i > 0 && f[i] == 0) {
+    i--;
+  }
+  return f[i] == 0x3b;
+}
+
+/// Every top-level box is there whole.
+bool _boxesEnd(ByteData b) {
+  var i = 0;
+  while (i + 8 <= b.lengthInBytes) {
+    var size = b.getUint32(i);
+    if (size == 0) return true; // the last one, up to the end of the file
+    if (size == 1) {
+      if (i + 16 > b.lengthInBytes) return false;
+      size = b.getUint32(i + 8) * 0x100000000 + b.getUint32(i + 12);
+    }
+    if (size < 8) return false;
+    i += size;
+  }
+  return i == b.lengthInBytes;
+}

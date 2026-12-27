@@ -9,6 +9,9 @@ mixin _PagerView on _ReaderBase {
   final pageZoom = ZoomTarget();
 
   int? _turnTo;
+
+  /// The slot a step back goes to, which opens at its page's end.
+  int? _backTo;
   double _slideFrom = 0, _slideBy = 0;
 
   /// Page turns slide by jumps, frame by frame: the page view's own slide ignores taps until it
@@ -92,7 +95,9 @@ mixin _PagerView on _ReaderBase {
 
   void pagerStep(int d) {
     // A tap while the last turn still slides counts from where it was going.
-    final i = (_slide.isAnimating && _turnTo != null ? _turnTo! : reading.at) + d;
+    final sliding = _slide.isAnimating && _turnTo != null;
+    if (!sliding && app.settings.b('reader.wholePage') && (pageZoom.page?.advance(d) ?? false)) return;
+    final i = (sliding ? _turnTo! : reading.at) + d;
     if (i < 0 || i >= reading.slots.length) {
       if (d > 0) {
         auto?.cancel();
@@ -101,6 +106,7 @@ mixin _PagerView on _ReaderBase {
       }
       return;
     }
+    _backTo = d < 0 ? i : null;
     _slideTo(i);
   }
 
@@ -135,7 +141,7 @@ mixin _PagerView on _ReaderBase {
     );
   }
 
-  Widget _spread(ReadChapter c, List<int> s, {bool active = false}) {
+  Widget _spread(ReadChapter c, List<int> s, {bool active = false, bool fromEnd = false}) {
     final fit = app.settings.s('reader.fit'), full = active && sharp;
     final groups = c.session.groupsOf(s, joinStrips: app.settings.b('reader.joinStrips'));
     final order = mode == 'rtl' ? groups.reversed.toList() : groups;
@@ -169,6 +175,9 @@ mixin _PagerView on _ReaderBase {
       wheel: ctrl || app.settings.s('reader.wheel') == 'zoom',
       onZoom: (z, moving) => _zoomedTo(z, moving: moving),
       onTap: (d, zoom) => _tap(d, zoom: zoom),
+      view: Size(viewW, viewH),
+      rtl: mode == 'rtl',
+      fromEnd: fromEnd,
       content: content == null ? null : Size(math.max(content.width, viewW), math.max(content.height, viewH)),
       child: page,
     );
@@ -206,7 +215,7 @@ mixin _PagerView on _ReaderBase {
       itemCount: slots.length,
       onPageChanged: reading.show,
       itemBuilder: (_, i) => switch (slots[i]) {
-        PageSlot(:final chapter, :final pages) => _spread(chapter, pages, active: i == at),
+        PageSlot(:final chapter, :final pages) => _spread(chapter, pages, active: i == at, fromEnd: i == _backTo && app.settings.b('reader.wholePage')),
         final GapSlot g => GestureDetector(behavior: HitTestBehavior.opaque, excludeFromSemantics: true, onTapUp: _tap, child: _gapView(g)),
       },
     );

@@ -122,7 +122,7 @@ class _ShellState extends State<Shell> {
   final _searchText = TextEditingController();
   final _inner = <String>{}; // sections with something to go back to
   late final _notices = UpdateNotices(app.updates);
-  late final _extNotices = ExtensionUpdateNotices(app.extensions, ask: askReach(context));
+  late final _extNotices = ExtensionUpdateNotices(app.extensions, ask: askOk(context));
   late final AppLifecycleListener _life;
 
   @override
@@ -150,8 +150,9 @@ class _ShellState extends State<Shell> {
         unawaited(Future<void>.delayed(
             const Duration(seconds: 5), () => mounted ? app.extensions.checkIfDue(every: const Duration(minutes: 10)) : null));
       }
-      if (!app.updates.supported) return;
       final info = await AppInfo.get();
+      app.updates.current = info.version;
+      if (!app.updates.supported) return;
       await Future<void>.delayed(const Duration(seconds: 3));
       if (mounted) await app.updates.start(info.version);
     });

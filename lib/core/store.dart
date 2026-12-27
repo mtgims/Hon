@@ -284,19 +284,22 @@ String _stamp(DateTime t) {
   return '${t.year}${two(t.month)}${two(t.day)}-${two(t.hour)}${two(t.minute)}${two(t.second)}';
 }
 
+/// ERROR_HANDLE_DISK_FULL and ERROR_DISK_FULL; ENOSPC (the same number on Linux, Android, macOS and iOS).
+bool isDiskFull(Object e) =>
+    e is FileSystemException && (Platform.isWindows ? const {39, 112} : const {28}).contains(e.osError?.errorCode);
+
 /// Why a file couldn't be read or written, as a user would say it.
 String describeFileError(FileSystemException e, {bool reading = false}) {
   final code = e.osError?.errorCode;
+  if (isDiskFull(e)) return tr('the disk is full');
   final denied = reading ? tr("Hon isn't allowed to read it") : tr("Hon isn't allowed to write there");
   if (Platform.isWindows) {
-    // ERROR_ACCESS_DENIED, ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL, ERROR_WRITE_PROTECT
+    // ERROR_ACCESS_DENIED, ERROR_WRITE_PROTECT
     if (code == 5) return denied;
-    if (code == 39 || code == 112) return tr('the disk is full');
     if (code == 19) return tr('the folder is read-only');
   } else {
-    // EPERM, EACCES, ENOSPC, EROFS (the same numbers on Linux, Android, macOS and iOS)
+    // EPERM, EACCES, EROFS (the same numbers on Linux, Android, macOS and iOS)
     if (code == 1 || code == 13) return denied;
-    if (code == 28) return tr('the disk is full');
     if (code == 30) return tr('the folder is read-only');
   }
   final os = e.osError?.message.trim() ?? '';

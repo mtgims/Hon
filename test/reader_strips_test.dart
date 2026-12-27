@@ -32,6 +32,18 @@ void main() {
     expect(buildSpreads(3, two: false, coverAlone: false), [[0], [1], [2]]);
   });
 
+  test('a drawing across two pages stands alone, and the pairs start again after it', () {
+    expect(buildSpreads(8, two: true, coverAlone: true, wide: {4}), [[0], [1, 2], [3], [4], [5, 6], [7]]);
+    expect(buildSpreads(5, two: true, coverAlone: true, wide: {1, 2}), [[0], [1], [2], [3, 4]]);
+    expect(buildSpreads(4, two: true, coverAlone: false, wide: {0}), [[0], [1, 2], [3]]);
+    final s = ReaderSession(seriesKey: 'w', count: 6)..layOut(two: true, coverAlone: true, joinStrips: true);
+    s.measured(2, const Size(2200, 1500));
+    expect(s.layOut(two: true, coverAlone: true, joinStrips: true), isTrue);
+    expect(s.spreads, [[0], [1], [2], [3, 4], [5]]);
+    s.layOut(two: false, coverAlone: true, joinStrips: true);
+    expect(s.spreads, [[0], [1], [2], [3], [4], [5]]);
+  });
+
   testWidgets("One page reads a cut-up chapter as whole pages; turned off, each image is a page", (t) async {
     late List<LocalPage> files;
     await t.runAsync(() async {

@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
+import 'gunzip.dart';
 import 'l10n.dart';
 import 'models.dart';
 
@@ -53,7 +53,7 @@ class MihonBackup {
     final gzipped = file[0] == 0x1f && file[1] == 0x8b;
     if (!gzipped && file[0] == 0x7b) throw FormatException(tr('It was made by a very old version of the app. Make a new backup there'));
     try {
-      return _backup(gzipped ? _unpack(file, maxUnpacked) : file);
+      return _backup(gzipped ? gunzip(file, maxUnpacked) ?? (throw const _Broken()) : file);
     } on _Broken {
       throw FormatException(gzipped ? tr('The backup is damaged or incomplete') : tr("It isn't a Mihon backup"));
     }
@@ -62,37 +62,6 @@ class MihonBackup {
 
 class _Broken implements Exception {
   const _Broken();
-}
-
-Uint8List _unpack(Uint8List file, int max) {
-  final out = BytesBuilder(copy: false);
-  final into = gzip.decoder.startChunkedConversion(_Capped(out, max));
-  try {
-    const step = 1 << 16;
-    for (var i = 0; i < file.length; i += step) {
-      into.add(Uint8List.sublistView(file, i, i + step > file.length ? file.length : i + step));
-    }
-    into.close();
-  } on FormatException {
-    throw const _Broken();
-  }
-  // The decoder says nothing of a file that ends early; gzip's last four bytes are its length.
-  if (file.length < 18 || ByteData.sublistView(file).getUint32(file.length - 4, Endian.little) != out.length & 0xffffffff) throw const _Broken();
-  return out.takeBytes();
-}
-
-class _Capped implements Sink<List<int>> {
-  final BytesBuilder out;
-  final int max;
-  _Capped(this.out, this.max);
-  @override
-  void add(List<int> data) {
-    if (out.length + data.length > max) throw const _Broken();
-    out.add(data);
-  }
-
-  @override
-  void close() {}
 }
 
 /// Protocol Buffers' wire format: fields as (number, wire type, value), those not asked for skipped.

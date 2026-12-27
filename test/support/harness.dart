@@ -21,9 +21,9 @@ class Harness {
   final _open = <App>[];
   Harness._(this.site, this.dir);
 
-  /// A site and a folder for the test, both gone after it.
-  static Future<Harness> start() async {
-    final h = Harness._(await FakeSite.start(), await Directory.systemTemp.createTemp('hon_it'));
+  /// A site ([on] another device's, or one of its own) and a folder for the test, gone after it.
+  static Future<Harness> start({FakeSite? on}) async {
+    final h = Harness._(on ?? await FakeSite.start(), await Directory.systemTemp.createTemp('hon_it'));
     addTearDown(h._end);
     return h;
   }

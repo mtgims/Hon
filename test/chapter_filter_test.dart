@@ -24,6 +24,20 @@ class _Mixed extends ChapterSource {
 }
 
 void main() {
+  test('a chapter is the same under a new id when its number, language and groups say so, and only when just one could be', () {
+    Chapter c(String id, double? n, {String lang = 'en', List<String> by = const [], String title = ''}) =>
+        Chapter(id: id, title: title, number: n, language: lang, groups: by);
+    Map<String, String> found(List<Chapter> old, List<Chapter> now) => relisted(old, now).map((k, v) => MapEntry(k, v.id));
+
+    expect(found([c('a', 1), c('b', 2)], [c('x', 1), c('b', 2), c('y', 3)]), {'a': 'x'});
+    expect(found([c('a', 1)], [c('a', 1), c('x', 1)]), isEmpty, reason: 'another upload beside it');
+    expect(found([c('a', 1, lang: 'en')], [c('x', 1, lang: 'es')]), isEmpty);
+    expect(found([c('a', 1, by: ['A']), c('b', 1, by: ['B'])], [c('y', 1, by: ['B']), c('x', 1, by: ['A'])]), {'a': 'x', 'b': 'y'});
+    expect(found([c('a', 1, by: ['A'])], [c('x', 1, by: ['A, Inc'])]), {'a': 'x'}, reason: 'the group renamed');
+    expect(found([c('a', 1, by: ['A'])], [c('x', 1, by: ['B']), c('y', 1, by: ['C'])]), isEmpty, reason: 'either could be it');
+    expect(found([c('a', null, title: 'Extra'), c('b', null)], [c('x', null, title: 'Extra'), c('y', null)]), {'a': 'x'});
+  });
+
   test('one copy of each chapter finds a repeat wherever it is in the list', () {
     List<double?> shown(List<double?> numbers) => [
           for (final c in pickChapters([for (final (i, n) in numbers.indexed) Chapter(id: '$i', title: '', number: n)],

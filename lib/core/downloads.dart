@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -9,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../sources/source.dart';
+import 'image_size.dart';
 import 'library.dart';
 import 'local_pages.dart';
 import 'library_writes.dart';
@@ -28,6 +30,9 @@ class DlTask {
   DlStatus status;
   int done = 0;
   String error = '';
+
+  /// Pages (from 1) the site itself has only in part, saved as they are.
+  final cutPages = SplayTreeSet<int>();
   Stop? _run; // the last run's: a stale run can't touch the task once this one is stopped
   DlTask(this.gallery, [this.status = DlStatus.queued]);
 }
@@ -65,6 +70,10 @@ class Downloads extends ChangeNotifier with Store {
   String? workRoot;
   Directory _work(String key) => Directory(p.join(workRoot!, sha1.convert(utf8.encode(key)).toString()));
   bool paused = false;
+
+  /// Whether the queue is [paused] because nothing more fits on the disk.
+  bool get diskFull => paused && _diskFull;
+  bool _diskFull = false;
 
   /// Sources a site of which asked for a long wait, until when: their tasks stay queued.
   final _askedToWait = <String, DateTime>{};
@@ -208,8 +217,11 @@ class Downloads extends ChangeNotifier with Store {
     _pump();
   }
 
-  void setPaused(bool v) {
+  void setPaused(bool v) => _setPaused(v);
+
+  void _setPaused(bool v, {bool diskFull = false}) {
     paused = v;
+    _diskFull = diskFull;
     if (v) {
       for (final t in tasks.where((t) => t.status == DlStatus.running)) {
         t._run?.stop(StopReason.paused);
@@ -328,7 +340,7 @@ class Downloads extends ChangeNotifier with Store {
       await step(Future.wait([
         for (final i in todo)
           pool.run(() async {
-            await _page(src, g, i, work, pages);
+            await _page(src, t, i, work, pages);
             t.done++;
             progressed(t);
           }, stop: pages).catchError((Object e) {
@@ -359,6 +371,11 @@ class Downloads extends ChangeNotifier with Store {
         _ => null,
       };
       if (t.status != DlStatus.running) return;
+      if (isDiskFull(e)) {
+        // The next one wouldn't fit either. Pages already here stay for when there is room.
+        t.status = DlStatus.queued;
+        return _setPaused(true, diskFull: true);
+      }
       if (until != null) {
         _askedToWait[t.gallery.source] = until;
         t.status = DlStatus.queued;
@@ -423,24 +440,44 @@ class Downloads extends ChangeNotifier with Store {
 
   /// [retries] more tries after the first, each one request, and each asking the source for
   /// the page's address again (some move to a mirror). A page that arrives after its task was
-  /// removed is dropped; a paused one keeps it so resuming doesn't fetch it again.
-  Future<void> _page(Source src, Gallery g, int i, Directory dir, Stop stop) =>
-      Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused).run((attempt) async {
-        final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
-        final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
-        if (r.noImage case final NetworkRefused e) throw e;
-        if (r.status >= 400 || r.bytes.isEmpty) {
-          throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
-        }
-        final bytes = await src.fixPage(u, r.bytes);
-        final ext = imageExt(bytes, u.path);
-        if (ext.isEmpty) throw NetException(tr('Page {page}: server sent no image', {'page': i + 1}));
-        if (stop.reason == StopReason.removed) throw const Stopped(StopReason.removed);
-        final name = expandFile(settings.s('dl.file'), g, i);
-        final tmp = File(p.join(dir.path, '$name.part'));
+  /// removed is dropped; a paused one keeps it so resuming doesn't fetch it again. One that
+  /// arrives cut off is kept only when every try got the same: the site has no better one.
+  Future<void> _page(Source src, DlTask t, int i, Directory dir, Stop stop) {
+    final g = t.gallery;
+    Uint8List? cut;
+    return Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused && !isDiskFull(e)).run((attempt) async {
+      final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
+      final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
+      if (r.noImage case final NetworkRefused e) throw e;
+      if (r.status >= 400 || r.bytes.isEmpty) {
+        throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
+      }
+      final bytes = await src.fixPage(u, r.bytes);
+      final ext = imageExt(bytes, u.path);
+      if (ext.isEmpty) throw NetException(tr('Page {page}: server sent no image', {'page': i + 1}));
+      final part = cutOff(bytes);
+      if (part) {
+        final same = attempt > 0 && cut != null && listEquals(cut, bytes);
+        cut = attempt == 0 || same ? bytes : null;
+        if (!same || attempt < retries) throw NetException(tr('Page {page}: the image arrived cut off', {'page': i + 1}));
+      }
+      if (stop.reason == StopReason.removed) throw const Stopped(StopReason.removed);
+      final name = expandFile(settings.s('dl.file'), g, i);
+      final tmp = File(p.join(dir.path, '$name.part'));
+      try {
         await tmp.writeAsBytes(bytes, flush: true);
         await tmp.rename(p.join(dir.path, '$name.$ext'));
-      }, stop: stop);
+      } on FileSystemException {
+        try {
+          await tmp.delete();
+        } on FileSystemException {
+          // Never made, or its disk is gone.
+        }
+        rethrow;
+      }
+      if (part) t.cutPages.add(i + 1);
+    }, stop: stop);
+  }
 
   Future<void> _toCbz(Directory dir, String to, Stop stop, TitleWrite w) async {
     stop.check();

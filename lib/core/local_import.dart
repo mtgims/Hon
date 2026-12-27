@@ -14,6 +14,7 @@ import 'library_writes.dart';
 import 'local_works.dart';
 import 'models.dart';
 import 'naming.dart';
+import 'reading_mode.dart';
 import 'settings.dart';
 import 'shelf.dart';
 import 'work.dart';
@@ -152,6 +153,8 @@ class LocalImport extends ChangeNotifier {
       final it = _library.byKey[key];
       if (it == null) continue;
       add.add(it.gallery);
+      final series = it.gallery.seriesKey;
+      if (work.into == null && (work.work.comic?.rightToLeft ?? false) && _settings.seriesMode(series) == null) _settings.setSeriesMode(series, 'rtl');
       if (work.into != null && _shelf.contains(it.gallery)) await _shelf.refresh(it.gallery, news: false);
     }
     if (add.isNotEmpty) _shelf.addAll(add, categories: categories);

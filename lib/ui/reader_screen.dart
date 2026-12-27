@@ -450,12 +450,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     reading.goTo(c, label: e.chapter.label, start: spot.page, within: spot.within);
   }
 
-  /// Pages decoded ahead, held until the reader moves past them: a page only in the image
-  /// cache could be pushed out by covers before it is shown.
+  /// Pages decoded before they show, held until the reader moves away from them: the image cache
+  /// alone has room for only a few.
   final _ahead = <ImageProvider, (ImageStream, ImageStreamListener)>{};
 
   void _preload() {
-    final want = {for (final (c, i) in reading.ahead(app.settings.i('reader.preload'))) _decoded(c, i): (c, i)};
+    final want = {for (final (c, i) in reading.near(app.settings.i('reader.preload'))) _decoded(c, i): (c, i)};
     _ahead.removeWhere((provider, held) {
       if (want.containsKey(provider)) return false;
       held.$1.removeListener(held.$2);
@@ -476,9 +476,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   /// Sizes of the pages around this one before they are shown, so a strip is joined to its
-  /// page before it could show alone.
+  /// page before it could show alone, and a wide drawing never shows as half of a pair.
   void _measureAhead() {
-    if (!app.settings.b('reader.joinStrips') || webtoon) return;
+    if (webtoon || !(app.settings.b('reader.joinStrips') || _two(Size(viewW, viewH)))) return;
     final c = chapter;
     for (final i in c.session.toMeasure(app.settings.i('reader.preload'))) {
       final stream = _decoded(c, i).resolve(createLocalImageConfiguration(context));
@@ -560,10 +560,17 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       return;
     }
     if (e is! PointerScrollEvent || ctrl || zoomed || webtoon) return;
-    if (app.settings.s('reader.wheel') != 'page' || app.settings.s('reader.fit') != 'contain') return;
+    if (app.settings.s('reader.wheel') != 'page') return;
     final d = e.scrollDelta.dy.abs() >= e.scrollDelta.dx.abs() ? e.scrollDelta.dy : e.scrollDelta.dx;
-    final now = DateTime.now();
-    if (d == 0 || now.difference(lastWheel).inMilliseconds < 160) return;
+    if (d == 0) return;
+    final now = DateTime.now(), since = now.difference(lastWheel).inMilliseconds, zoom = pageZoom.page;
+    if (zoom != null && zoom.big) {
+      // The wheel has to rest at the page's end before it turns it, or a fast one skips pages.
+      lastWheel = now;
+      if (zoom.wheelBy(d) || since < 250) return;
+    } else if (since < 160) {
+      return;
+    }
     lastWheel = now;
     step(d > 0 ? 1 : -1);
   }
@@ -630,7 +637,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   String _actionAt(Offset p) {
     final s = app.settings, f = p.dx / viewW, z = s.d('reader.tapZone') / 100;
-    return s.s(f < z ? 'reader.tapLeft' : f > 1 - z ? 'reader.tapRight' : 'reader.tapCenter');
+    final left = s.s('reader.tapLeft'), right = s.s('reader.tapRight');
+    // Sides already swapped by hand are right for this direction as they are.
+    final turned = mode == 'rtl' && s.b('reader.tapFlow') && left == 'prev' && right == 'next';
+    return f < z ? (turned ? right : left) : f > 1 - z ? (turned ? left : right) : s.s('reader.tapCenter');
   }
 
   Timer? _tapWait;

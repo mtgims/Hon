@@ -3,12 +3,12 @@ import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart' show getDirectoryPath;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/mihon_undone.dart' show UndoneImport;
 import '../core/app.dart';
+import '../core/backup.dart' show BeforeRestore;
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/shelf.dart';
@@ -17,6 +17,7 @@ import '../core/locale.dart';
 import '../platform/pick_files.dart';
 import '../platform/save_file.dart';
 import 'about_screen.dart';
+import 'backup_screen.dart';
 import 'kit/kit.dart';
 import 'extensions_screen.dart';
 import 'day_table.dart' show dayLabel;
@@ -282,7 +283,7 @@ class OptTile extends StatelessWidget {
                   tooltip: tr('Choose folder'),
                   icon: const Icon(Icons.folder_open, size: 18),
                   onPressed: () async {
-                    final d = await getDirectoryPath();
+                    final d = await pickFolder();
                     if (d != null) store(d);
                   }),
             IconButton(tooltip: tr('Edit'), icon: const Icon(Icons.edit_outlined, size: 18), onPressed: edit),
@@ -416,7 +417,7 @@ String _card(String k) => switch (k) {
       _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' => trKey('Badges and actions'),
       _ when k.startsWith('grid.title') => trKey('Titles'),
       _ when k.startsWith('grid.') => trKey('Layout'),
-      _ when k.startsWith('reader.tap') || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => trKey('Mouse and touch'),
+      _ when k.startsWith('reader.tap') || k == 'reader.wholePage' || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => trKey('Mouse and touch'),
       'reader.mode' || 'reader.modeStrip' || 'reader.stripKinds' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => trKey('Pages'),
       _ when k.startsWith('reader.') => trKey('Behavior'),
       'dl.dir' || 'dl.format' || 'dl.folder' || 'dl.chapter' || 'dl.file' => trKey('Files'),
@@ -714,6 +715,7 @@ class BackupPage extends StatefulWidget {
 class _BackupPageState extends State<BackupPage> {
   List<EarlierLibrary> _libraries = const [];
   List<UndoneImport> _undone = const [];
+  List<BeforeRestore> _restored = const [];
 
   @override
   void initState() {
@@ -730,11 +732,12 @@ class _BackupPageState extends State<BackupPage> {
 
   Future<void> _look() async {
     try {
-      final l = await app.shelf.earlier(), u = await app.mihonImport.undone();
+      final l = await app.shelf.earlier(), u = await app.mihonImport.undone(), b = await app.backups.earlier();
       if (!mounted) return;
       setState(() {
         _libraries = l;
         _undone = u;
+        _restored = b;
       });
     } on StateError {
       // hon.db can't be read: the save banner says so.
@@ -858,6 +861,11 @@ class _BackupPageState extends State<BackupPage> {
     final changed = options.where((o) => !app.settings.isDefault(o.key)).length;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Section(title: tr('Backup'), children: [
+        _kept(context, Icons.inventory_2_outlined, tr('Full backup'), tr('Library, history, settings, filters and extensions'),
+            names: (tr('Export a full backup'), tr('Import a full backup')), export: () => exportBackup(context), import: () async {
+              await importBackup(context);
+              await _look();
+            }),
         _kept(context, Icons.collections_bookmark_outlined, tr('Library'),
             [plural(titles, '1 title', '{n} titles'), if (categories > 0) plural(categories, '1 category', '{n} categories')].join(' · '),
             names: (tr('Export library'), tr('Import library')), export: () => _exportLibrary(context), import: () => _importLibrary(context)),
@@ -865,11 +873,14 @@ class _BackupPageState extends State<BackupPage> {
             [plural(changed, '1 setting changed', '{n} settings changed'), if (rules > 0) plural(rules, '1 filter', '{n} filters')].join(' · '),
             names: (tr('Export settings and filters'), tr('Import settings and filters')), export: () => _export(context), import: () => _import(context)),
       ]),
+      const AutoBackupRows(),
       Section(title: tr('From another app'), children: [
         _action(Icons.move_to_inbox_outlined, tr('Import from Mihon'), () => openMihonImport(context), control: Icon(Icons.chevron_right, color: Palette(context).muted)),
       ]),
-      if (_undone.isNotEmpty || _libraries.isNotEmpty || app.earlierSettings.times.isNotEmpty)
+      if (_restored.isNotEmpty || _undone.isNotEmpty || _libraries.isNotEmpty || app.earlierSettings.times.isNotEmpty)
         Section(title: tr('Earlier versions'), children: [
+          for (final b in _restored)
+            _earlier(context, Icons.inventory_2_outlined, tr('Before importing a backup'), '${_when(context, b.at)} · ${plural(b.titles, '1 title', '{n} titles')}', () => app.undoRestore(b)),
           for (final u in _undone)
             _earlier(context, Icons.move_to_inbox_outlined, tr('Mihon import'), [_when(context, u.at), if (u.titles > 0) plural(u.titles, '1 title', '{n} titles')].join(' · '),
                 () => app.mihonImport.bringBack(u),

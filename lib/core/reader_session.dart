@@ -4,8 +4,9 @@ import 'dart:ui' show Size;
 import 'reading_mode.dart' show tallPage;
 
 /// [coverAlone] keeps page 1 on its own. Each of [strips] goes with the page before it (see
-/// [stripsOf]); two pages side by side take a page with its strips as one.
-List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone, Set<int> strips = const {}}) {
+/// [stripsOf]); two pages side by side take a page with its strips as one. Each of [wide], a
+/// drawing across two pages, stands alone, and the pairs start again after it.
+List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone, Set<int> strips = const {}, Set<int> wide = const {}}) {
   final units = <List<int>>[];
   for (var i = 0; i < n; i++) {
     if (strips.contains(i) && units.isNotEmpty) {
@@ -21,8 +22,11 @@ List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone
     out.add(units[0]);
     u = 1;
   }
-  for (; u < units.length; u += 2) {
-    out.add([...units[u], if (u + 1 < units.length) ...units[u + 1]]);
+  bool alone(int u) => wide.contains(units[u].first);
+  while (u < units.length) {
+    final pair = !alone(u) && u + 1 < units.length && !alone(u + 1);
+    out.add([...units[u], if (pair) ...units[u + 1]]);
+    u += pair ? 2 : 1;
   }
   return out;
 }
@@ -115,11 +119,14 @@ class ReaderSession {
 
   Set<int> joined(bool joinStrips) => joinStrips ? strips : const {};
 
+  /// Drawings across two pages, of the pages measured so far.
+  Set<int> get _wide => {for (final MapEntry(:key, :value) in sizes.entries) if (value.width > value.height && !strips.contains(key)) key};
+
   List<List<int>> spreads = [];
 
   /// Pairs the pages into spreads. True when they changed, so the page's spread may have moved.
   bool layOut({required bool two, required bool coverAlone, required bool joinStrips}) {
-    final next = buildSpreads(count, two: two, coverAlone: coverAlone, strips: joined(joinStrips));
+    final next = buildSpreads(count, two: two, coverAlone: coverAlone, strips: joined(joinStrips), wide: two ? _wide : const {});
     if (_same(next, spreads)) return false;
     spreads = next;
     return true;

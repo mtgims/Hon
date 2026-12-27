@@ -166,19 +166,33 @@ class ChapterLists {
   }
 
   /// The chapter read last, or once that's finished the next unfinished one, else the first
-  /// unfinished one. Null when nothing can be opened.
+  /// unfinished one. A look back at a chapter read before, with later ones read since, doesn't
+  /// count, unless reading ran on into it from the one before. Null when nothing can be opened.
   ({ChapterEntry entry, Spot spot})? continueAt(List<ChapterEntry> list) {
     final readable = [for (final e in list) if (this.readable(e)) e];
     if (readable.isEmpty) return null;
-    ChapterEntry? last;
-    Progress? lastAt;
-    for (final e in readable) {
-      final h = history.of(e.gallery);
-      if (h != null && !h.marked && (lastAt == null || h.at.isAfter(lastAt.at))) (last, lastAt) = (e, h);
+    final read = [
+      for (final (i, e) in readable.indexed)
+        if (history.of(e.gallery) case final h? when !h.marked) (i, h),
+    ]..sort((a, b) => b.$2.at.compareTo(a.$2.at));
+    final furthest = read.fold(-1, (n, r) => r.$1 > n ? r.$1 : n);
+    bool lookBack(int k) {
+      final (i, h) = read[k];
+      if (!h.read || i == furthest) return false;
+      final ranOn = k + 1 < read.length && read[k + 1].$1 == i - 1 && history.atEnd(readable[i - 1].gallery);
+      return !ranOn;
     }
-    if (last != null && !history.atEnd(last.gallery)) return (entry: last, spot: lastAt!.spot);
-    final from = last == null ? 0 : readable.indexOf(last) + 1;
-    final next = readable.skip(from).where((e) => !finished(e)).firstOrNull ?? readable.where((e) => !finished(e)).firstOrNull;
-    return (entry: next ?? last ?? readable.first, spot: chapterStart);
+
+    final left = [for (final e in readable) if (!finished(e)) e];
+    var k = 0;
+    // With every chapter read, opening one again is reading it again.
+    while (left.isNotEmpty && k < read.length && lookBack(k)) {
+      k++;
+    }
+    final (at, last) = read.isEmpty ? (-1, null) : read[k];
+    if (last != null && !history.atEnd(readable[at].gallery)) return (entry: readable[at], spot: last.spot);
+    final next = readable.skip(at + 1).where((e) => !finished(e)).firstOrNull ?? left.firstOrNull;
+    if (next == null) return (entry: at < 0 ? readable.first : readable[at], spot: chapterStart);
+    return (entry: next, spot: switch (history.of(next.gallery)) { final h? when !h.marked => h.spot, _ => chapterStart });
   }
 }

@@ -178,6 +178,7 @@ class History extends ChangeNotifier with Store {
     _heads = heads;
     _loaded.clear();
     _latest = null;
+    _detailsWritten.clear();
     // Written after the heads were read: those series come in again with them on top.
     for (final s in {for (final (s, _) in _dirty.keys) s}) {
       _ask(s);
@@ -732,7 +733,14 @@ class History extends ChangeNotifier with Store {
     return r;
   }
 
+  /// The readings of [series] changed where the database is: what's kept of them here follows.
+  Future<void> reread(String series) => changeThere(_nothing, null, {series});
+
+  /// Told when all of it was cleared, for copies kept elsewhere.
+  void Function()? onCleared;
+
   void clear() {
+    onCleared?.call();
     _heads = {};
     _loaded.clear();
     _latest = null;
@@ -924,6 +932,8 @@ Map<String, _Head> _headsIn(Database db, List<String> series) => {
             ..solo = value[''],
     };
 
+void _nothing(Database db, Object? _) {}
+
 (R, Map<String, _Head>) _withHeads<A, R>(Database db, ((R Function(Database, A), A), List<String>) a) {
   final ((f, arg), series) = a;
   final r = f(db, arg);
@@ -948,7 +958,7 @@ class ReadingWriter {
   ReadingBefore? join(HistoryEntry e) => _join(History._row(e).$2, Progress.of(e));
 
   ReadingBefore? _join(List<Object?> args, Progress e) {
-    final series = e.seriesKey, chapter = e.chapter;
+    final series = e.seriesKey, chapter = args[1] as String;
     final row = _had.select([series, chapter]).firstOrNull;
     if (row != null) {
       final old = _progressFrom(row, series);
@@ -966,6 +976,21 @@ class ReadingWriter {
 
   // Where [History._row] has it.
   static const _readAt = 11;
+
+  /// The site lists chapter [from] of [series] as [to] now: its reading goes along. With [keep] (a
+  /// saved copy still has the old id) the old one stays too, off History's list.
+  void relisted(String series, String from, Chapter to, {required bool keep}) {
+    final row = _had.select([series, from]).firstOrNull;
+    if (row == null) return;
+    final args = [...row.values]
+      ..[1] = to.id
+      ..[5] = to.title
+      ..[6] = to.number
+      ..[7] = to.posted?.toIso8601String();
+    _join(args, _progressFrom(row, series));
+    keep ? db.execute('UPDATE history SET hidden = 1 WHERE series = ? AND chapter = ?', [series, from]) : _gone.execute([series, from]);
+    _stale.execute([series]);
+  }
 
   /// The details History shows [g]'s chapters with. [keep]: those it has already stay.
   void describe(Gallery g, {bool keep = false}) => db.execute(keep ? _keepSeries : _upsertSeries, [g.seriesKey, History._details(g)]);
@@ -986,20 +1011,91 @@ class ReadingWriter {
   /// Puts back a row as it [was], when the chapter is still as it was [left] (null: with none);
   /// one read since is joined.
   void bringBack(List<Object?> was, List<Object?>? left) {
-    final [series as String, chapter as String, page as int, at as int, pages as int, _, number as num?, _, _, marked, hidden, read, spot as num?] = was;
-    if (listEquals(_had.select([series, chapter]).firstOrNull?.values, left)) {
+    if (listEquals(_had.select([was[0], was[1]]).firstOrNull?.values, left)) {
       _put.execute(was);
-      _stale.execute([series]);
+      _stale.execute([was[0]]);
     } else {
-      _join([...was], Progress(series, chapter, page, DateTime.fromMicrosecondsSinceEpoch(at),
-          within: spot?.toDouble(), pages: pages, number: number?.toDouble(), marked: marked != 0, hidden: hidden != 0, read: read != 0));
+      joinRow(was);
     }
+  }
+
+  /// [join], for a whole row.
+  void joinRow(List<Object?> row) {
+    final [series as String, chapter as String, page as int, at as int, pages as int, _, number as num?, _, _, marked, hidden, read, spot as num?] = row;
+    _join([...row], Progress(series, chapter, page, DateTime.fromMicrosecondsSinceEpoch(at),
+        within: spot?.toDouble(), pages: pages, number: number?.toDouble(), marked: marked != 0, hidden: hidden != 0, read: read != 0));
   }
 
   void close() {
     for (final st in [_had, _put, _gone, _stale]) {
       st.close();
     }
+  }
+}
+
+/// Everything read, by series, as a backup has it: `at` in microseconds since the epoch, and what a
+/// reading doesn't have left out.
+List<Map<String, Object?>> historyJson(Database db) {
+  final out = <Map<String, Object?>>[];
+  final details = {for (final r in db.select('SELECT key, details FROM series')) r['key'] as String: r['details'] as String};
+  String? series;
+  for (final r in db.select('SELECT * FROM history ORDER BY series, at')) {
+    if (r['series'] != series) {
+      series = r['series'] as String;
+      out.add({'key': series, if (details[series] case final d?) 'details': jsonDecode(d), 'readings': <Object?>[]});
+    }
+    (out.last['readings'] as List).add({
+      'chapter': r['chapter'], 'page': r['page'], 'at': r['at'],
+      if (r['pages'] != 0) 'pages': r['pages'],
+      if (r['title'] != '') 'title': r['title'],
+      'number': ?r['number'], 'posted': ?r['posted'], 'within': ?r['spot'],
+      if (r['gallery'] case final String g) 'gallery': jsonDecode(g),
+      if (r['marked'] != 0) 'marked': true,
+      if (r['hidden'] != 0) 'hidden': true,
+      if (r['read'] != 0) 'read': true,
+    });
+  }
+  return out;
+}
+
+/// A series of [historyJson] as its details and rows of the table, or a [FormatException].
+({String key, String? details, List<List<Object?>> rows}) _seriesFromJson(Object? j) {
+  String? json(Object? m) => m == null ? null : jsonEncode(Gallery.fromJson((m as Map).cast<String, dynamic>()).toJson());
+  try {
+    final key = (j as Map)['key'] as String;
+    return (
+      key: key,
+      details: json(j['details']) == null ? null : jsonEncode(j['details']),
+      rows: [
+        for (final x in (j['readings'] as List).cast<Map>())
+          [
+            key, x['chapter'] as String, x['page'] as int, x['at'] as int, x['pages'] as int? ?? 0, x['title'] as String? ?? '',
+            (x['number'] as num?)?.toDouble(), x['posted'] as String?, json(x['gallery']),
+            x['marked'] == true ? 1 : 0, x['hidden'] == true ? 1 : 0, x['read'] == true ? 1 : 0, (x['within'] as num?)?.toDouble(),
+          ],
+      ],
+    );
+  } on TypeError {
+    throw const FormatException('Not a history');
+  }
+}
+
+/// How many readings [j] ([historyJson]) has; a [FormatException] when it isn't one.
+int readingsIn(List j) => j.fold(0, (n, s) => n + _seriesFromJson(s).rows.length);
+
+/// [j] ([historyJson]) goes in the place of what was read, or with [add] joins it
+/// ([ReadingWriter.join]).
+void putHistory(Database db, List j, {required bool add}) {
+  if (!add) db.execute('DELETE FROM history');
+  if (!add) db.execute('DELETE FROM series');
+  final w = ReadingWriter(db);
+  try {
+    for (final (:key, :details, :rows) in j.map(_seriesFromJson)) {
+      if (details != null) db.execute(add ? _keepSeries : _upsertSeries, [key, details]);
+      rows.forEach(w.joinRow);
+    }
+  } finally {
+    w.close();
   }
 }
 

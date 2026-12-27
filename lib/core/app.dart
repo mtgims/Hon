@@ -29,6 +29,8 @@ import 'store.dart';
 import 'telemetry.dart';
 import 'updates.dart';
 import 'chapter_filter.dart';
+import 'auto_backup.dart';
+import 'backup.dart';
 import 'chapter_lists.dart';
 import 'library_index.dart';
 import 'library_move.dart';
@@ -157,6 +159,28 @@ class App {
   late final EarlierSettings earlierSettings;
   late final LocalImport localImport;
   late final mihonImport = MihonImport(shelf, history, settings, nameSources: extensions.nameMissing);
+
+  late final Backups backups;
+  late final AutoBackup autoBackup = AutoBackup(backups, settings, library: () => root, home: Platform.isIOS ? p.join(p.dirname(folder.own), 'Backups') : '');
+
+  /// Puts [l] back, in the place of what's here or with [add] joined to it.
+  Future<List<NotInstalled>> restoreBackup(BackupLook l, {required bool add}) async {
+    await _haltMove();
+    return backups.restore(l, add: add);
+  }
+
+  Future<void> undoRestore(BeforeRestore to) async {
+    await _haltMove();
+    await backups.goBack(to);
+  }
+
+  // It would go on moving titles that aren't there any more.
+  Future<void> _haltMove() async {
+    final m = libraryMove.value;
+    if (m == null) return;
+    await m.halt();
+    endMove();
+  }
 
   /// The app's cache folder; empty when nothing is written.
   String cacheDir = '';
@@ -290,6 +314,8 @@ class App {
     final db = persist ? await Db.open(p.join(data, 'hon.db'), honSchema) : Db.memory(honSchema);
     final history = History(db, settings, json: p.join(data, 'history.json'));
     final shelf = Shelf(db: db, json: p.join(data, 'library.json'));
+    shelf.savedIn = (key) => {for (final c in library.byKey[key]?.chapters ?? const <LibraryItem>[]) c.gallery.chapter};
+    shelf.onRelisted = history.reread;
     shelf.hides = (g) => settings.verdict(g, 'updates').action == BlAction.hide;
     Listenable.merge([for (final k in Settings.filterParts) settings.part(k)]).addListener(shelf.refilter);
     // The first start after hon.db came in (or after an older Hon wrote the JSON files): the app
@@ -329,6 +355,9 @@ class App {
     a.localImport = LocalImport(library, shelf, settings, dataDir == null && portable == null ? (await system()).inbox : p.join(cache, 'import'));
     settings.keepsFolder = storage != null;
     a.summaries = Summaries(db, shelf, history, settings, library);
+    a.backups = Backups(shelf, history, a.summaries, settings, extensions,
+        dir: persist ? Directory(p.join(data, 'before-restore')) : null, version: () => a.updates.current);
+    history.onCleared = () => unawaited(a.backups.forgetHistory().then((_) {}, onError: (Object _) {}));
     if (bringIn) {
       a.bringingIn.value = true;
       a.broughtIn = a._bringIn();
@@ -444,7 +473,12 @@ class App {
     }
 
     checkIfDue(starting: true);
-    _updateTimer ??= Timer.periodic(const Duration(minutes: 30), (_) => checkIfDue());
+    _updateTimer ??= Timer.periodic(const Duration(minutes: 30), (_) {
+      checkIfDue();
+      unawaited(autoBackup.saveIfDue());
+    });
+    // What changed since the last start is there from the last one, so it can wait for the first pages.
+    Timer(const Duration(minutes: 1), () => unawaited(autoBackup.saveIfDue()));
     if (settings.b('dl.syncFavs')) {
       final pool = Pool(Copies.sourcesAtOnce);
       for (final s in sources.values.where((s) => s.signedIn && s.hasFavorites)) {
@@ -466,6 +500,7 @@ class App {
         (tr('your extensions'), extensions.file),
         (tr('your settings'), earlierSettings.file),
         if (extensions.checksFile case final f?) (tr('your extensions'), f),
+        (tr('your backup'), autoBackup),
       ];
 
   /// Each file on its own, so one that fails doesn't keep the rest from being saved. What failed

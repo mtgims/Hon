@@ -69,6 +69,15 @@ class FakeSite {
   /// Whether the extension says its site is for adults only.
   bool adult = false;
 
+  /// How many more times each page is sent only by half, as from a server whose own copy broke off.
+  final cut = <String, int>{};
+
+  /// Ends each chapter's id: a new one lists the same chapters under new addresses.
+  String idEnd = '';
+
+  /// Chapters listed after the series' own.
+  int more = 0;
+
   final _images = <String, Uint8List>{};
 
   FakeSite._(this._server) : base = Uri.parse('http://127.0.0.1:${_server.port}');
@@ -179,7 +188,7 @@ var extension = {
           _json(res, {
             ..._series(s),
             'chapters': [
-              for (var c = 1; c <= s.chapters; c++) {'id': 'c$c', 'title': 'Chapter $c', 'number': c, 'pages': s.pages}
+              for (var c = 1; c <= s.chapters + more; c++) {'id': 'c$c$idEnd', 'title': 'Chapter $c', 'number': c, 'pages': s.pages}
             ],
           });
         case ['mb', 'v1', 'series', 'search']:
@@ -229,7 +238,15 @@ var extension = {
             return;
           }
           if (holdPages case final hold?) await hold.future;
-          _png(res, '$id/$chapter/$page', () => _draw(id.hashCode + c * 7, page));
+          final key = '$id/$chapter/$page', left = cut[path] ?? 0;
+          if (left > 0) {
+            cut[path] = left - 1;
+            final whole = _images[key] ??= img.encodePng(_draw(id.hashCode + c * 7, page));
+            res.headers.contentType = ContentType('image', 'png');
+            res.add(whole.sublist(0, whole.length ~/ 2));
+            return;
+          }
+          _png(res, key, () => _draw(id.hashCode + c * 7, page));
         default:
           res.statusCode = 404;
       }

@@ -1,6 +1,7 @@
 // Hon itself, built and running, driven only through its screens against a site on this machine:
 //   tool/e2e.sh            (Linux, under a virtual display)
 //   tool/e2e.sh --android  (an emulator; never a phone)
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart' show Axis, FilledButton, NavigationBar, NavigationDestination, ScrollPosition, Scrollable, ScrollableState, SizedBox, StatefulElement, Text, TextField, Tooltip;
@@ -9,6 +10,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/query.dart' show SearchQuery;
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
 import 'package:hon/platform/shared_storage.dart';
@@ -100,6 +102,43 @@ void main() {
     await seen(t, find.text(plural(2, '1 title left the library', '{n} titles left the library')));
     expect(a.shelf.entries, isEmpty);
     expect(await a.history.everything(), isEmpty);
+    await quit(t, a);
+  });
+
+  testWidgets('a full backup of one device brings another its library, its place in each title and its extension', (t) async {
+    var a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+    final src = a.sources[FakeSite.extensionId]!;
+    final g = await src.detail((await src.search(SearchQuery(text: 'Moonlit'))).items.single);
+    a.shelf.add(g);
+    a.history.record(g.chapterOf(g.chapters[1]), 1);
+    final file = await a.backups.make();
+    expect((jsonDecode(utf8.decode(gzip.decode(file))) as Map)['hon'], matches(r'^\d+\.\d+\.\d+'));
+    await quit(t, a);
+
+    final first = dir;
+    addTearDown(() => first.delete(recursive: true));
+    dir = await Directory.systemTemp.createTemp('hon_e2e');
+    testPickFile = () async => file;
+    addTearDown(() => testPickFile = null);
+    a = await launch(t);
+    await firstStart(t);
+    await section(t, tr('Library'));
+    await tapOn(t, find.text(tr('Import a full backup…')));
+    await seen(t, find.text(tr("Add to what's here")));
+    await tapOn(t, find.text(tr('Add')));
+    await seen(t, find.text(tr('Your backup is in')));
+    expect(find.text(tr('Not installed')), findsNothing);
+    await quit(t, a);
+
+    a = await launch(t);
+    await section(t, tr('History'));
+    await seen(t, find.text('Moonlit Garden'));
+    expect(a.shelf.entries.keys, ['${FakeSite.extensionId}:1']);
+    expect(a.sources.keys, contains(FakeSite.extensionId));
     await quit(t, a);
   });
 

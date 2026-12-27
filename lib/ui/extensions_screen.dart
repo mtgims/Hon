@@ -96,7 +96,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
         void busy(bool on) => mounted ? setState(() => on ? updating.add(u.installed.id) : updating.remove(u.installed.id)) : null;
         busy(true);
         try {
-          await ext.update(u, ask: askReach(context, busy));
+          await ext.update(u, ask: askOk(context, busy));
         } finally {
           busy(false);
         }
@@ -106,7 +106,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
     void busy(bool on) => mounted ? setState(() => on ? updating.addAll(ext.pending.map((u) => u.installed.id)) : updating.clear()) : null;
     busy(true);
     try {
-      await ext.updateAll(ask: askReach(context, busy));
+      await ext.updateAll(ask: askOk(context, busy));
     } finally {
       busy(false);
     }
@@ -232,7 +232,7 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                   title: tr('{name} theme {version}', {'name': t.installed.name, 'version': t.theme.version}),
                   help: [plural(ext.sitesOn(t.installed.id), 'For 1 site', 'For {n} sites'), if (ext.held.containsKey(t.installed.id)) tr('Needs your OK')].join(' · '),
                   control: FilledButton.tonal(
-                      onPressed: updating.isEmpty ? () => _guard(() => ext.updateTheme(t, ask: askReach(context))) : null,
+                      onPressed: updating.isEmpty ? () => _guard(() => ext.updateTheme(t, ask: askOk(context))) : null,
                       child: Text(tr('Update'))),
                 ),
               if (problems.isNotEmpty)
@@ -345,12 +345,13 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
       );
 }
 
-/// Asks before an update that lets an extension or theme connect to more sites, or read its
-/// sign-in cookies.
-Future<bool> confirmReach(BuildContext context, WiderReach w) => confirm(
+/// Asks before an update to a new major version, or one that lets an extension or theme connect to
+/// more sites or read its sign-in cookies.
+Future<bool> confirmUpdate(BuildContext context, NeedsOk w) => confirm(
       context,
       tr('Update {name}?', {'name': w.name}),
       [
+        if (w.major != null) tr('Version {version} is a big change: what you have from it may stop working.', {'version': w.major}),
         if (w.hosts.isNotEmpty) tr('It would also connect to {hosts}.', {'hosts': w.hosts.join(', ')}),
         if (w.cookies.isNotEmpty) tr('It could read its sign-in cookies.'),
       ].join(' '),
@@ -358,11 +359,11 @@ Future<bool> confirmReach(BuildContext context, WiderReach w) => confirm(
       cancel: tr('Keep current'),
     );
 
-/// Asks with [confirmReach] for an update that would reach further. [busy], when given, is
+/// Asks with [confirmUpdate] for an update that needs an OK. [busy], when given, is
 /// turned off while the question is open: a spinner shows while it installs, not while it asks.
-AskReach askReach(BuildContext context, [void Function(bool on)? busy]) => (w) async {
+AskOk askOk(BuildContext context, [void Function(bool on)? busy]) => (w) async {
       busy?.call(false);
-      final yes = context.mounted && await confirmReach(context, w);
+      final yes = context.mounted && await confirmUpdate(context, w);
       if (yes) busy?.call(true);
       return yes;
     };
@@ -448,7 +449,7 @@ class _Header extends StatelessWidget {
                 FilledButton.icon(
                   onPressed: () async {
                     try {
-                      await app.extensions.update(u, ask: askReach(context));
+                      await app.extensions.update(u, ask: askOk(context));
                     } on Exception catch (e) {
                       if (context.mounted) toast(context, '$e');
                     }
@@ -659,7 +660,7 @@ class _RepoPageState extends State<RepoPage> {
     try {
       spin(true);
       try {
-        done = await app.extensions.install(e, r, replace: replace, ask: askReach(context, spin));
+        done = await app.extensions.install(e, r, replace: replace, ask: askOk(context, spin));
       } finally {
         spin(false);
       }
@@ -950,6 +951,18 @@ class _ExtensionPageState extends State<ExtensionPage> {
                     title: tr('Reloads from {path}', {'path': i.dev}),
                     control: OutlinedButton(onPressed: () => ext.stopDev(i.id), child: Text(tr('Stop'))),
                   ),
+                if (i.previous case final was? when i.dev == null)
+                  _version(was, i.version, name: _name(i), help: '', go: () => ext.goBack(i.id)),
+                if (ext.themes[i.theme] case final t?)
+                  if (t.previous case final was?)
+                    _version(was, t.version, name: tr('{name} theme', {'name': t.name}), help: plural(ext.sitesOn(t.id), 'For 1 site', 'For {n} sites'), go: () async {
+                      final n = ext.sitesOn(t.id);
+                      if (n > 1 &&
+                          !await confirm(context, tr('Change {n} sites?', {'n': n}), tr('All of them use the theme {name}.', {'name': t.name}), ok: tr('Change all'))) {
+                        return;
+                      }
+                      await ext.goBackTheme(t.id);
+                    }),
                 FieldRow(
                   title: tr('Uninstall'),
                   control: OutlinedButton(
@@ -970,6 +983,26 @@ class _ExtensionPageState extends State<ExtensionPage> {
           );
         },
       );
+
+  /// The other version kept of [name], and the way to it.
+  Widget _version(PreviousVersion other, String now, {required String name, required String help, required Future<void> Function() go}) {
+    final back = compareVersions(other.version, now) < 0;
+    return FieldRow(
+      title: tr('{name} {version}', {'name': name, 'version': other.version}),
+      help: help,
+      small: MediaQuery.sizeOf(context).width >= 360,
+      control: OutlinedButton(
+        onPressed: () async {
+          try {
+            await go();
+          } on Exception catch (e) {
+            if (mounted) toast(context, '$e');
+          }
+        },
+        child: Text(back ? tr('Go back') : tr('Update')),
+      ),
+    );
+  }
 
   /// A site on a theme: its address and the theme's fields, which the user may change.
   Widget _site(Installed i) {

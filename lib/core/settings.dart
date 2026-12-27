@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import 'blacklist.dart';
@@ -168,6 +169,8 @@ const options = <Opt>[
   Opt('reader.tapCenter', 'Reader', 'Tap center', SType.choice, 'menu', choices: tapChoices),
   Opt('reader.tapRight', 'Reader', 'Tap right side', SType.choice, 'next', choices: tapChoices),
   Opt('reader.tapZone', 'Reader', 'Side tap zone size, %', SType.slider, 30.0, min: 5, max: 50, divisions: 9),
+  Opt('reader.tapFlow', 'Reader', 'Side taps follow the reading direction', SType.toggle, true),
+  Opt('reader.wholePage', 'Reader', 'See the whole page before turning it', SType.toggle, true),
   Opt('reader.fullscreen', 'Reader', 'Hide system bars while reading', SType.toggle, true),
   Opt('reader.pageNumber', 'Reader', 'Always show page number', SType.toggle, false),
   Opt('reader.resume', 'Reader', 'Resume where you left off', SType.toggle, true),
@@ -287,6 +290,7 @@ const options = <Opt>[
   Opt('net.timeout', 'Network', 'Timeout, seconds', SType.slider, 30.0, min: 5, max: 120, divisions: 23),
   Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, main: true, min: 0, max: 4000, divisions: 40,
       help: '0: off'),
+  Opt('backup.every', 'Backup and reset', 'Automatic backups', SType.choice, 'off', choices: {'off': 'Off', '24': 'Every day', '168': 'Every week'}),
   Opt('priv.history', 'Privacy', 'Keep reading history', SType.toggle, true),
   Opt('update.mode', 'Hon updates', 'New versions', SType.choice, 'ask', choices: {
     'ask': 'Ask before downloading and installing',
@@ -464,12 +468,56 @@ class Settings extends ChangeNotifier with Store {
   Map<String, dynamic> export() => {
         for (final e in _v.entries)
           if (e.key != 'lib.rest' && e.key != 'lib.folderAsked')
-          e.key: e.key == 'net.proxy' ? '${e.value}'.replaceFirst(RegExp(r'^.*@'), '') : e.value
+          e.key: e.key == 'net.proxy' ? _noLogin(e.value) : e.value
       };
+
+  static String _noLogin(Object? proxy) => '$proxy'.replaceFirst(RegExp(r'^.*@'), '');
+
   void import(Map<String, dynamic> m) => _replace(_placed(Map.of(m)..remove('lib.rest')..remove('lib.folderAsked')));
 
   /// Whether [j] is what [export] writes, and not another file of Hon's.
   static bool isExport(Object? j) => j is Map<String, dynamic> && !j.containsKey('entries') && j.keys.any((k) => _byKey.containsKey(k) || const {'rules', 'nav', 'tabs'}.contains(k));
+
+  // Of this device, or of what was already asked on it: a backup's don't replace them.
+  static const _ofDevice = {
+    ..._place, 'ui.window', 'ui.renderer', 'net.browser', 'net.drawn', 'backup.every', 'backup.dir', 'backup.last', 'backup.mark', 'update.skip', 'update.checked', 'about.seen',
+  };
+  static const _asked = {'ui.languageAsked', 'bl.adultAsked', 'lib.downloadsMoved'};
+
+  /// Those of a backup, [m], in the place of these; or with [add], only what isn't set here, and
+  /// lists and per-title settings joined. [folder]: the library folder of [m] can be used here.
+  void fromBackup(Map<String, dynamic> m, {required bool add, bool folder = false}) {
+    Object? join(String k, Object? ours, Object? theirs) {
+      if (ours is Map && theirs is Map) return {...theirs, ...ours};
+      if (ours is! List || theirs is! List || !const {'rules', 'tabs', 'savedSearches', 'catalogue.tabs'}.contains(k)) return ours ?? theirs;
+      final had = {for (final x in ours) jsonEncode(x)};
+      return [...ours, for (final x in theirs) if (had.add(jsonEncode(x))) x];
+    }
+
+    bool ofDevice(String k) => _ofDevice.contains(k) && !(k == 'dl.dir' && folder && !keepsFolder && _v[k] == null);
+    _replace({
+      for (final e in _v.entries)
+        if (add || ofDevice(e.key) || _asked.contains(e.key)) e.key: e.value,
+      for (final e in m.entries)
+        if (!ofDevice(e.key)) e.key: add ? join(e.key, _v[e.key], e.value) : e.key == 'net.proxy' && e.value == _noLogin(_v[e.key]) ? _v[e.key] : e.value,
+    });
+  }
+
+  /// Where backups are saved by themselves; empty until the user picks a folder.
+  String get backupDir => _r('backup.dir') as String? ?? '';
+  set backupDir(String v) => set('backup.dir', v.isEmpty ? null : v);
+
+  /// When one last was.
+  DateTime? get backupLast => DateTime.tryParse('${_r('backup.last')}');
+  set backupLast(DateTime? v) => set('backup.last', v?.toIso8601String());
+
+  /// Tells this device's backups from another's in the same folder.
+  String get backupMark {
+    if (_r('backup.mark') case final String m) return m;
+    final m = math.Random().nextInt(1 << 20).toRadixString(36).padLeft(4, '0');
+    set('backup.mark', m);
+    return m;
+  }
 
   /// Every value as it is, for [restore].
   Map<String, dynamic> snapshot() => {..._v};

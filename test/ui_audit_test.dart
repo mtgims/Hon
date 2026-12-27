@@ -5,6 +5,7 @@
 //
 // AUDIT_SHOTS=dir also saves a screenshot of every page and menu, to look over by eye.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -34,7 +35,7 @@ import 'package:hon/ui/widgets.dart' show confirm;
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
-import 'package:hon/extensions/extensions.dart' show Installed, WiderReach;
+import 'package:hon/extensions/extensions.dart' show Installed, NeedsOk, PreviousVersion;
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
@@ -54,13 +55,14 @@ import 'package:hon/core/catalogue.dart';
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/core/work.dart';
-import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
+import 'package:hon/platform/pick_files.dart' show testPick, testPickFile, testPickFolder;
 import 'package:hon/ui/import_screen.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/library_folder.dart';
 import 'package:hon/ui/lists.dart' show FavoritesScreen;
 import 'package:hon/ui/library_top.dart' show LibraryTop;
 import 'package:hon/core/library_move.dart';
+import 'package:hon/ui/backup_screen.dart';
 import 'package:hon/ui/mihon_screen.dart';
 import 'package:hon/ui/move_screen.dart';
 import 'support/fake_storage.dart';
@@ -630,6 +632,78 @@ Future<void> importMihon(Audit a) async {
   await settle(t);
 }
 
+/// A backup with extensions no repo here has: what it holds, both ways in, how it went and going
+/// back; then automatic backups with their folder, and with it gone.
+Future<void> fullBackup(Audit a) async {
+  final t = a.t, settings = nav.keys['settings']!;
+  // hon.db, the file and the repo are outside the fake clock.
+  Future<void> wait() async {
+    for (var i = 0; i < 20; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  // Nothing listens there.
+  const repo = 'http://127.0.0.1:9/index.json';
+  final j = jsonDecode(utf8.decode(gzip.decode((await t.runAsync(app.backups.make))!))) as Map;
+  j['extensions'] = {
+    'repos': [{'url': repo, 'name': 'Extensions', 'keys': <String>[]}],
+    'installed': [for (final n in ['Moonlight', 'Paper lantern', 'Quiet harbor scans']) {'id': n.toLowerCase(), 'name': n, 'repo': repo}],
+  };
+  final file = gzip.encode(utf8.encode(jsonEncode(j))) as Uint8List;
+  openSettings('Backup and reset');
+  await settle(t, 6);
+  testPickFile = () async => file;
+  unawaited(importBackup(settings.currentContext!));
+  await wait();
+  await a.check('Settings › import a full backup');
+  await t.tap(find.text(tr("Replace what's here")));
+  await settle(t);
+  await t.tap(find.text(tr("Add to what's here")));
+  await settle(t);
+  await t.tap(find.text(tr('Add')).last);
+  await wait();
+  expect(find.text('Paper lantern'), findsOneWidget);
+  await a.check('Settings › import a full backup › imported');
+  testPickFile = null;
+  settings.currentState!.pop();
+  await settle(t);
+  app.extensions.removeRepo(repo);
+  nav.go('library');
+  await settle(t);
+
+  final to = Directory.systemTemp.createTempSync('b');
+  // Turning them on asks for the folder at once: backed out of first.
+  testPickFolder = () async => null;
+  final phone = app.folder.storage as FakeStorage?, allowed = phone?.isAllowed ?? false;
+  openSettings('Backup and reset');
+  await settle(t, 6);
+  app.settings.set('backup.every', '24');
+  await settle(t, 6);
+  await t.ensureVisible(find.text(tr('Choose a folder…')));
+  await settle(t);
+  await a.check('Settings › Backup and reset › automatic, no folder', targets: false);
+  testPickFolder = () async => to.path;
+  phone?.picks = to.path;
+  await t.tap(find.text(tr('Choose a folder…')));
+  await wait();
+  expect(to.listSync(), hasLength(1));
+  await a.check('Settings › Backup and reset › automatic', targets: false);
+  to.deleteSync(recursive: true);
+  app.autoBackup.show(error: '${FolderGone(to.path)}');
+  await settle(t);
+  await a.check('Settings › Backup and reset › automatic, folder gone', targets: false);
+  testPickFolder = null;
+  phone
+    ?..picks = null
+    ..isAllowed = allowed;
+  app.settings.set('backup.every', null);
+  await settle(t);
+  nav.go('library');
+  await settle(t);
+}
+
 /// The library's titles from [Site] moved to another source: picking it, what was found there with
 /// each kind of doubt, choosing by hand, and the library's banner.
 Future<void> moveLibrary(Audit a) async {
@@ -1148,6 +1222,8 @@ Future<void> tourPages(Audit a) async {
 
   await importMihon(a);
 
+  await fullBackup(a);
+
   await moveLibrary(a);
 
   nav.go('home');
@@ -1188,14 +1264,33 @@ Future<void> tourPages(Audit a) async {
   nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ExtensionPage('com.mine')));
   await settle(t, 2);
   await a.check('Extensions › a site on a theme');
+  // With a version before to go back to, its own and its theme's.
+  final mine = app.extensions.installed['com.mine']!, wp = app.extensions.themes['wp']!;
+  mine.previous = PreviousVersion('0.9.0', '', mine.manifest);
+  wp.previous = PreviousVersion('0.9.0', '', wp.manifest);
+  app.extensions.setAppend('com.mine', '');
+  await settle(t);
+  for (var i = 0; i < 3; i++) {
+    final lists = t.stateList<ScrollableState>(find.descendant(of: find.byType(ExtensionPage), matching: find.byType(Scrollable)));
+    final page = lists.reduce((a, b) => b.position.viewportDimension > a.position.viewportDimension && b.position.axis == Axis.vertical ? b : a).position;
+    page.jumpTo(page.maxScrollExtent);
+    await t.pump();
+  }
+  expect(find.text(tr('Go back')), findsNWidgets(2));
+  await settle(t);
+  await a.check('Extensions › going back');
   nav.keys['home']!.currentState!.pop();
   await settle(t);
 
   // The questions before an update reaches further, and before another copy replaces one.
   final extContext = nav.keys['home']!.currentContext!;
-  unawaited(confirmReach(extContext, WiderReach('com.mine', 'Mine', ['collect.example.com', 'images.collect.example.com'], ['session'])));
+  unawaited(confirmUpdate(extContext, NeedsOk('com.mine', 'Mine', ['collect.example.com', 'images.collect.example.com'], ['session'])));
   await settle(t, 2);
   await a.check('Extensions › an update that reaches further');
+  await a.close();
+  unawaited(confirmUpdate(extContext, NeedsOk('com.mine', 'Mine', [], [], major: '2.0.0')));
+  await settle(t, 2);
+  await a.check('Extensions › a big update');
   await a.close();
   unawaited(confirmReplace(extContext, 'Mine'));
   await settle(t, 2);

@@ -61,6 +61,39 @@ class ChapterFilter {
   static String _json(ChapterFilter f) => f.toJson().toString();
 }
 
+/// Chapters of the list [old] that [now] has under another id, by the old id: the same number and
+/// language from the same groups, or with only one of each left, whichever groups they name. One
+/// without a number goes by its title. Where several could be the same one, none is.
+Map<String, Chapter> relisted(List<Chapter> old, List<Chapter> now) {
+  final before = {for (final c in old) c.id}, after = {for (final c in now) c.id};
+  final gone = [for (final c in old) if (!after.contains(c.id)) c], come = [for (final c in now) if (!before.contains(c.id)) c];
+  final out = <String, Chapter>{};
+  void pair(Object? Function(Chapter) by) {
+    if (gone.isEmpty || come.isEmpty) return;
+    Map<Object, List<Chapter>> sorted(List<Chapter> l) {
+      final m = <Object, List<Chapter>>{};
+      for (final c in l) {
+        if (by(c) case final k?) (m[k] ??= []).add(c);
+      }
+      return m;
+    }
+
+    final there = sorted(come);
+    for (final MapEntry(:key, :value) in sorted(gone).entries) {
+      if ((value, there[key]) case ([final from], [final to])) {
+        out[from.id] = to;
+        gone.remove(from);
+        come.remove(to);
+      }
+    }
+  }
+
+  Object? named(Chapter c) => c.number ?? (c.title.isEmpty ? null : c.title);
+  pair((c) => switch (named(c)) { null => null, final n => (n, c.language, groupKey(c)) });
+  pair((c) => switch (named(c)) { null => null, final n => (n, c.language) });
+  return out;
+}
+
 /// As shown in lists and stored in [ChapterFilter.hiddenGroups].
 String groupKey(Chapter c) => c.groups.join(', ');
 

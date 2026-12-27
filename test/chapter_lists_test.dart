@@ -83,6 +83,35 @@ void main() {
     expect(chapters.finished(chapters.of(s)[1]), isFalse, reason: 'never finished since');
   });
 
+  test('a look back at a chapter read before leaves Continue where it was; reading on from it moves along', () {
+    final s = series('a', [for (var i = 1; i <= 5; i++) ch('c$i', i.toDouble())]);
+    Gallery c(int n) => s.chapterOf(s.chapters[n - 1]);
+    ({String chapter, int page}) at() => (chapter: chapters.progress(s).at!.entry.chapter.id, page: chapters.progress(s).at!.spot.page);
+    // Two readings in the same instant have no order.
+    void read(int n, int page) {
+      final before = DateTime.now();
+      while (!DateTime.now().isAfter(before)) {}
+      history.record(c(n), page);
+    }
+
+    read(1, 9);
+    read(2, 9);
+    read(3, 4);
+    read(1, 0);
+    expect(at(), (chapter: 'c3', page: 4), reason: 'a look at chapter 1');
+    read(1, 9);
+    expect(at(), (chapter: 'c3', page: 4), reason: 'read to its end again');
+    read(2, 1);
+    expect(at(), (chapter: 'c2', page: 1), reason: 'reading ran on into chapter 2');
+    read(3, 9);
+    read(1, 2);
+    expect(at(), (chapter: 'c4', page: 0), reason: 'chapter 3 finished, then a look back');
+    read(4, 9);
+    read(5, 9);
+    read(1, 3);
+    expect(at(), (chapter: 'c1', page: 3), reason: 'all read: reading it again');
+  });
+
   test('a series whose source is gone and that has nothing saved has nowhere to continue', () {
     final s = Gallery(source: 'gone', id: 'a', title: 'a', kind: 'series', chapters: [ch('c1', 1)]);
     expect(chapters.readable(chapters.of(s).single), isFalse);

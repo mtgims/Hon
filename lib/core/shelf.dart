@@ -10,6 +10,7 @@ import '../sources/source.dart';
 import 'chapter_filter.dart';
 import 'change.dart';
 import 'db.dart';
+import 'history.dart' show ReadingWriter;
 import 'hon_db.dart';
 import 'library.dart';
 import 'mihon_backup.dart' show mihonPrefix;
@@ -154,6 +155,12 @@ class Shelf extends ChangeNotifier with Store {
   /// Told when a title's cover has another address.
   void Function(String from, String to)? onCover;
 
+  /// The chapters of a title saved on disk, by id.
+  Set<String> Function(String key) savedIn = (_) => const {};
+
+  /// Told when the readings of a title went along to its chapters' new ids.
+  Future<void> Function(String key)? onRelisted;
+
   /// library.json from before hon.db: brought in the first time, and again when an older Hon
   /// has written it since. Never written.
   final String? json;
@@ -287,6 +294,27 @@ class Shelf extends ChangeNotifier with Store {
     notifyListeners();
   }
 
+  /// [f] writes the library where the database is, given its header as it is now, and what's here
+  /// follows. [f] is a top-level function.
+  Future<R> changeThere<A, R>(R Function(Database db, (Map<String, dynamic> head, A) arg) f, A arg) async {
+    stopCheck();
+    await db.flush();
+    final head = _base = _head(), before = [...entries.keys];
+    _held = true;
+    try {
+      final r = await db.change(f, (head, arg));
+      await reload();
+      for (final k in {...before, ...entries.keys}) {
+        _chaptersChanged(k);
+      }
+      return r;
+    } finally {
+      _held = false;
+      if (_dirty.isNotEmpty || _headDirty) db.schedule();
+      notifyListeners();
+    }
+  }
+
   Future<(Map?, List<ShelfEntry>, List<ShelfUpdate>)> _readAll() async {
     try {
       return await Telemetry.span('library.load', () => db.read(_loadLibrary, maxUpdates));
@@ -375,8 +403,12 @@ class Shelf extends ChangeNotifier with Store {
   // An import replaced the library: this run's header is all of it.
   var _replaced = false;
 
+  // While [changeThere] writes the library: what's here is of the one before it.
+  var _held = false;
+
   List<Op> _delta() {
     final ops = <Op>[];
+    if (_held) return ops;
     if (_wipe) {
       ops.addAll([('DELETE FROM titles', const []), ('DELETE FROM chapters', const []), ('DELETE FROM updates', const []), (staleAll, const [])]);
       _dirty.addAll(entries.keys);
@@ -410,6 +442,9 @@ class Shelf extends ChangeNotifier with Store {
     }
     return ops;
   }
+
+  /// What the library keeps of itself, beside its titles.
+  Map<String, dynamic> get header => _head();
 
   Map<String, dynamic> _head() => {
         'version': version,
@@ -625,7 +660,9 @@ class Shelf extends ChangeNotifier with Store {
     List<Chapter>? fresh;
     try {
       // Where the list is: what it didn't have before is told there, with the new one written.
-      fresh = await db.change(_putChapters, (e.key, [...g.chapters]));
+      final put = await db.change(_putChapters, (e.key, [...g.chapters], savedIn(e.key)));
+      if (put != null && put.moved) await onRelisted?.call(e.key);
+      fresh = put?.fresh;
     } on Object {
       _chapters[e.key] = [...g.chapters];
       fresh = const [];
@@ -1026,10 +1063,18 @@ const _mostEarlier = 5;
 /// titles. Of those there, the oldest goes past [_mostEarlier], but not the one gone back to.
 Object? _keepEarlier(Database db, (int, Map<String, dynamic>, String?) a) {
   final (now, head, to) = a;
-  final titles = db.select('SELECT added, categories, checked, details FROM titles ORDER BY rowid');
-  if (titles.isEmpty) return null;
+  final titles = db.select('SELECT count(*) FROM titles').first.columnAt(0) as int;
+  if (titles == 0) return null;
+  final json = jsonEncode(libraryJson(db, head));
+  db.execute('INSERT INTO meta (key, value) VALUES (?, ?)', ['$_earlierKey${'$now'.padLeft(20, '0')}/$titles', gzip.encode(utf8.encode(json))]);
+  db.execute("DELETE FROM meta WHERE key IN (SELECT key FROM meta WHERE key LIKE '$_earlierKey%' AND key IS NOT ? ORDER BY key DESC LIMIT -1 OFFSET $_mostEarlier)", [to]);
+  return null;
+}
+
+/// The library as [Shelf.exportJson] gives it, read where the database is; [head] is its header.
+Map<String, dynamic> libraryJson(Database db, Map<String, dynamic> head) {
   final lists = _allChapters(db, null);
-  final json = jsonEncode({
+  return {
     ...head,
     'updates': [
       for (final r in db.select('SELECT series, chapter, at FROM updates ORDER BY rowid DESC'))
@@ -1037,13 +1082,67 @@ Object? _keepEarlier(Database db, (int, Map<String, dynamic>, String?) a) {
           ShelfUpdate(r['series'] as String, c, DateTime.fromMicrosecondsSinceEpoch(r['at'] as int)).toJson(),
     ],
     'entries': [
-      for (final e in titles.map(_entryFrom))
+      for (final e in db.select('SELECT added, categories, checked, details FROM titles ORDER BY rowid').map(_entryFrom))
         {...e.toJson(), 'gallery': {...e.gallery.toJson(), if (lists[e.key] case final l?) 'chapters': [for (final c in l) c.toJson()]}},
     ],
-  });
-  db.execute('INSERT INTO meta (key, value) VALUES (?, ?)', ['$_earlierKey${'$now'.padLeft(20, '0')}/${titles.length}', gzip.encode(utf8.encode(json))]);
-  db.execute("DELETE FROM meta WHERE key IN (SELECT key FROM meta WHERE key LIKE '$_earlierKey%' AND key IS NOT ? ORDER BY key DESC LIMIT -1 OFFSET $_mostEarlier)", [to]);
-  return null;
+  };
+}
+
+/// The export [j] goes in the place of hon.db's library, whose header is [head]; or with [add] into
+/// it: every title of either, with the categories it has in both, and what both say of the library
+/// itself as it is here. [now]: where titles of [j] are that went to another source here since.
+void putLibrary(Database db, Map j, {required Map<String, dynamic> head, required bool add, Map<String, String> now = const {}}) {
+  final titles = Shelf._entriesOf(j);
+  List<T> list<T>(Object? l, T? Function(Object?) read) => [for (final x in l is List ? l : const []) ?read(x)];
+  final theirs = list(j['categories'], ShelfCategory.fromJson)..removeWhere((c) => c.id == Shelf.allId || c.id == Shelf.savedId);
+  final categories = add ? list(head['categories'], ShelfCategory.fromJson) : <ShelfCategory>[], ids = <String, String>{};
+  for (final c in theirs) {
+    final same = categories.where((x) => x.id == c.id).firstOrNull ?? (add ? categories.where((x) => x.name.toLowerCase() == c.name.toLowerCase()).firstOrNull : null);
+    if (same == null) categories.add(c);
+    ids[c.id] = (same ?? c).id;
+  }
+  final here = {if (add) for (final r in db.select('SELECT key, categories FROM titles')) r['key'] as String: r['categories'] as String};
+  final updates = list(j['updates'], ShelfUpdate.fromJson);
+  if (add) {
+    final told = {for (final u in updates) (u.key, u.chapter.id)};
+    for (final r in db.select('SELECT series, chapter, at FROM updates')) {
+      final c = Chapter.fromJson(jsonDecode(r['chapter'] as String)), series = r['series'] as String;
+      if (c != null && told.add((series, c.id))) updates.add(ShelfUpdate(series, c, DateTime.fromMicrosecondsSinceEpoch(r['at'] as int)));
+    }
+  } else {
+    for (final t in const ['titles', 'chapters', 'summary']) {
+      db.execute('DELETE FROM $t');
+    }
+  }
+  final keys = {...here.keys};
+  for (final e in titles) {
+    e.categories = {for (final c in e.categories) ?ids[c]}.toList();
+    final key = now[e.key] ?? e.key, chapters = e.gallery.chapters;
+    if (here[key] case final mine?) {
+      final both = {if (mine.isNotEmpty) ...(jsonDecode(mine) as List).cast<String>(), ...e.categories};
+      db.execute('UPDATE titles SET categories = ? WHERE key = ?', [both.isEmpty ? '' : jsonEncode(both.toList()), key]);
+      if (key == e.key && chapters.isNotEmpty && readChapters(db, key).isEmpty) runOps(db, chapterOps(key, chapters));
+    } else if (keys.add(key)) {
+      e.gallery.chapters = [];
+      runOps(db, [insertTitle(e), ...chapterOps(key, chapters)]);
+    }
+  }
+  updates.sort((a, b) => a.at.compareTo(b.at));
+  runOps(db, [
+    ('DELETE FROM updates', const []),
+    for (final u in updates.skip(max(0, updates.length - Shelf.maxUpdates)))
+      ('INSERT INTO updates (series, chapter, at) VALUES (?, ?, ?)', [u.key, jsonEncode(u.chapter.toJson()), u.at.microsecondsSinceEpoch]),
+  ]);
+  Map<String, dynamic> map(Object? m) => m is Map ? m.cast<String, dynamic>() : const {};
+  final next = {
+    ...{...map(j)}..remove('entries')..remove('updates'),
+    if (add) ...head,
+    'version': Shelf.version,
+    'categories': [for (final c in categories) c.toJson()],
+    'leftOut': {...list(j['leftOut'], (k) => k is String ? k : null), if (add) ...list(head['leftOut'], (k) => k is String ? k : null)}.difference(keys).toList(),
+    'movedTo': {...{...map(j['movedTo'])}..removeWhere((k, _) => keys.contains(k)), if (add) ...map(head['movedTo'])},
+  };
+  db.execute('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['library', jsonEncode(next)]);
 }
 
 List<EarlierLibrary> _earlier(Database db, Object? _) => [
@@ -1143,16 +1242,26 @@ Map<String, List<Chapter>> _allChapters(Database db, Object? _) {
 }
 
 /// The chapters of the new list [a] the old one didn't have (none when there was no old one), or
-/// null when the list is the same.
-List<Chapter>? _putChapters(Database db, (String, List<Chapter>) a) {
-  final (series, list) = a;
+/// null when the list is the same. One the site only lists under a new id isn't new, and keeps its
+/// reading: `moved` says whether there were any.
+({List<Chapter> fresh, bool moved})? _putChapters(Database db, (String, List<Chapter>, Set<String>) a) {
+  final (series, list, saved) = a;
   final old = readChapters(db, series);
   String flat(Chapter c) => jsonEncode(c.toJson());
   if (old.length == list.length && Iterable.generate(old.length).every((i) => flat(old[i]) == flat(list[i]))) return null;
   runOps(db, chapterOps(series, list));
-  if (old.isEmpty) return const [];
-  final known = {for (final c in old) c.id};
-  return [for (final c in list) if (!known.contains(c.id)) c];
+  if (old.isEmpty) return (fresh: const [], moved: false);
+  final again = relisted(old, list);
+  if (again.isNotEmpty) {
+    final w = ReadingWriter(db);
+    try {
+      again.forEach((from, to) => w.relisted(series, from, to, keep: saved.contains(from)));
+    } finally {
+      w.close();
+    }
+  }
+  final known = {for (final c in old) c.id, for (final c in again.values) c.id};
+  return (fresh: [for (final c in list) if (!known.contains(c.id)) c], moved: again.isNotEmpty);
 }
 
 /// Chapter lists and summaries of titles no longer in the library: kept until now for an undo.

@@ -29,10 +29,11 @@ extension ReadingModes on Settings {
 
   String modeFor(Gallery g, {bool? tall}) => ownMode(g) ?? s(modeKey(g, tall: tall));
 
-  /// Picked in the reader: a series keeps it, a single gallery changes the default for its kind.
+  /// Picked in the reader: a series keeps it, a single gallery changes the default for its kind,
+  /// unless it has a mode of its own (from its file).
   /// Picking the default forgets the series' own.
   void pickMode(Gallery g, String mode, {bool? tall}) {
-    if (!g.isSeries && g.chapter.isEmpty) return set(modeKey(g, tall: tall), mode);
+    if (!g.isSeries && g.chapter.isEmpty && ownMode(g) == null) return set(modeKey(g, tall: tall), mode);
     setSeriesMode(g.seriesKey, mode == s(modeKey(g, tall: tall)) ? null : mode);
   }
 

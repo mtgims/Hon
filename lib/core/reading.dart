@@ -132,6 +132,9 @@ class Reading extends ChangeNotifier {
   double? _within;
   bool _unrecorded = false;
 
+  /// The last turn went to the page before.
+  bool _back = false;
+
   /// The gap being read, when the reader is between chapters.
   GapSlot? get gap => _gap;
 
@@ -236,6 +239,7 @@ class Reading extends ChangeNotifier {
       _within = within;
       return;
     }
+    final was = at;
     final from = chapters.indexOf(_chapter), to = chapters.indexOf(c);
     // Read on past a chapter: the ones passed were read to their end.
     for (var k = from; k < to; k++) {
@@ -246,6 +250,7 @@ class Reading extends ChangeNotifier {
     _gap = gap;
     _within = within;
     c.session.turnTo(p);
+    _back = was - at == 1;
     _record(quiet: true);
     _reach();
     notifyListeners();
@@ -379,6 +384,31 @@ class Reading extends ChangeNotifier {
     } else {
       e.state = EdgeState.found;
       _runOn() ? _load(direction) : open(direction);
+    }
+  }
+
+  /// The pages to hold ready, nearest first. Where pages turn: those shown, whole turns with [n]
+  /// pages or more the way the reader goes, and the one turn the other way. In continuous mode
+  /// the [n] after.
+  Iterable<(ReadChapter, int)> near(int n) sync* {
+    if (!_paged) {
+      yield* ahead(n);
+    } else if (n > 0) {
+      if (slots[at] case PageSlot(:final chapter, :final pages)) yield* [for (final p in pages) (chapter, p)];
+      yield* _turns(_back ? -1 : 1, n);
+      yield* _turns(_back ? 1 : -1, 1);
+    }
+  }
+
+  Iterable<(ReadChapter, int)> _turns(int d, int n) sync* {
+    var left = n;
+    for (var i = at + d; left > 0 && i >= 0 && i < slots.length; i += d) {
+      if (slots[i] case PageSlot(:final chapter, :final pages)) {
+        for (final p in pages) {
+          yield (chapter, p);
+        }
+        left -= pages.length;
+      }
     }
   }
 
