@@ -101,7 +101,7 @@ void main() {
       addTearDown(scroll.dispose);
       await t.pumpWidget(dark(TitlePage(
         title: '',
-        cover: (_, _, _) => const ColoredBox(color: Colors.white),
+        cover: (_, _, _, {blurred = false}) => const ColoredBox(color: Colors.white),
         controller: scroll,
         tabs: [TitleTab('About', (_) => const [SliverToBoxAdapter(child: SizedBox(height: 3000))])],
       )));

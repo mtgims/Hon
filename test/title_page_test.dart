@@ -39,7 +39,7 @@ Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, Li
       home: CoverTheme(colors: ('red', MemoryImage(cover)), child: Scaffold(
         body: TitlePage(
           title: 'Moonlit Garden',
-          cover: (context, box, fit) => Image.memory(cover, fit: fit),
+          cover: (context, box, fit, {blurred = false}) => Image.memory(cover, fit: fit),
           figures: figures,
           buttons: Builder(builder: (context) => FilledButton(onPressed: () {}, child: const Text('Read'))),
           controller: scroll,
@@ -280,7 +280,7 @@ void main() {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     const long = 'The Lamplighter of the Seventh Harbour Who Was Sent Away in Winter and Came Back With a Borrowed Name and Three Hundred Candles';
     var read = 0;
-    await t.pumpWidget(MaterialApp(home: Scaffold(body: TitlePage(title: long, cover: (_, _, _) => const ColoredBox(color: Colors.red), onCoverTap: () => read++, tabs: const []))));
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: TitlePage(title: long, cover: (_, _, _, {blurred = false}) => const ColoredBox(color: Colors.red), onCoverTap: () => read++, tabs: const []))));
     await t.pump();
     await t.tap(find.text(long).hitTestable().last);
     await t.pump();

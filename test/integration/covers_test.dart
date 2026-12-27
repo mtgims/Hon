@@ -9,6 +9,7 @@ import 'package:hon/core/net.dart';
 import 'package:hon/core/query.dart';
 import 'package:path/path.dart' as p;
 
+import '../support/fake_site.dart';
 import '../support/harness.dart';
 
 void main() {
@@ -55,5 +56,22 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(file(kept.thumb).existsSync(), isFalse);
+  });
+
+  test('a title keeps the address of its large cover, also after a list that gives only the small one', () async {
+    final h = await Harness.start();
+    var app = await h.open();
+    final src = await h.install(app);
+    final found = (await src.search(SearchQuery(text: ''))).items.firstWhere((g) => g.id == '1');
+    final large = '${h.site.base}/img/1/large.png';
+    expect(found.cover, large);
+    app.shelf.add(found);
+    await app.shelf.refresh(await src.detail(found)..cover = '');
+    await h.close(app);
+    app = await h.open();
+    expect(app.shelf[found.seriesKey]!.gallery.cover, large);
+    // A new picture: the large one of the old doesn't go with it.
+    await app.shelf.refresh(await app.sources[FakeSite.extensionId]!.detail(found)..thumb = '${h.site.base}/img/2/cover.png'..cover = '');
+    expect(app.shelf[found.seriesKey]!.gallery.cover, '');
   });
 }

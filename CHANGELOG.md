@@ -65,7 +65,8 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Extensions on computers.** In a wide window, repos and updates are beside your installed extensions, which can be searched.
 - **Keyboard on computers.** Page Up, Page Down, Home and End scroll any page, Escape goes back, the menu key opens an item's menu, and Tab moves between the sidebar and the page.
 - **Window size.** On computers Hon opens at the size you left it, maximized or not.
-- **Reading progress on covers.** A ribbon shows how far you've read, and the line under the title how many chapters are left.
+- **Sharper large covers.** The Library's big covers and the title page use a larger picture when the source has one.
+- **Reading progress on covers.** The line under a title says how many chapters are left.
 - **Sync between devices.** Link your phone, tablet and computer in Settings › Sync with a QR code or 12 characters, no account needed. Your library, categories and reading progress stay the same on all of them, encrypted on the way.
 - **Full backup.** Settings › Backup and reset saves your library, history, settings, filters and extensions in one file, without sign-ins. Import it on another device: add it to what's there, or replace it and go back if you change your mind.
 - **Automatic backups.** Hon can save a full backup every day or week to a folder you pick, and keeps the last five. It's off until you turn it on in Settings › Backup and reset.

@@ -120,7 +120,6 @@ const options = <Opt>[
   Opt('grid.badgeLang', 'Cover grid', 'Show language', SType.toggle, true),
   Opt('grid.badgeSource', 'Cover grid', 'Show source', SType.toggle, false),
   Opt('grid.badgeRating', 'Cover grid', 'Show rating / favorites', SType.toggle, false),
-  Opt('grid.ribbon', 'Cover grid', 'Ribbon showing how far you’ve read', SType.toggle, true, main: true),
   Opt('grid.badgeUnread', 'Cover grid', 'Show unread chapters in the library', SType.toggle, true, main: true),
   Opt('grid.badgeDone', 'Cover grid', 'Show chapter count and language on read series', SType.toggle, false),
   Opt('grid.badgeLibrary', 'Cover grid', 'Mark titles in your library', SType.toggle, true, main: true),

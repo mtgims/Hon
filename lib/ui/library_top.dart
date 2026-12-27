@@ -458,7 +458,7 @@ class _BigCover extends StatelessWidget {
     final t = row.title, g = t.gallery, s = app.settings;
     final action = revealed.contains(t.key) ? null : s.verdict(g, 'library').action;
     final blurred = action == BlAction.blur;
-    Widget cover = GalleryCover(g, item: t.item, width: look.width);
+    Widget cover = GalleryCover(g, item: t.item, width: look.width, large: !blurred);
     if (blurred) cover = blurredCover(cover);
     if (action == BlAction.dim) cover = Opacity(opacity: s.d('bl.dim'), child: cover);
     void menu([Offset? at]) => showGalleryMenu(context, g, at: at, item: t.item);
@@ -466,13 +466,7 @@ class _BigCover extends StatelessWidget {
     final card = RepaintBoundary(
       child: DecoratedBox(
         decoration: BoxDecoration(borderRadius: radius, boxShadow: const [BoxShadow(color: Color.fromARGB(120, 0, 0, 0), blurRadius: 28, offset: Offset(0, 10))]),
-        child: ClipRRect(
-          borderRadius: radius,
-          child: CustomPaint(
-            foregroundPainter: s.b('grid.ribbon') ? RibbonPainter(row.summary?.part ?? 0, Theme.of(context).colorScheme.primary, width: look.wide ? 24 : 20, right: look.wide ? 28 : 20) : null,
-            child: cover,
-          ),
-        ),
+        child: ClipRRect(borderRadius: radius, child: cover),
       ),
     );
     return OverflowBox(

@@ -479,6 +479,7 @@ class History extends ChangeNotifier with Store {
         category: s.category,
         uploader: s.uploader,
         thumb: s.thumb,
+        cover: s.cover,
         url: s.url,
         description: s.description,
         pages: (m['pages'] as num?)?.toInt() ?? 0,

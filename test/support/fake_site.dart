@@ -102,7 +102,7 @@ class FakeSite {
 var BASE = '$base';
 function toItem(s) {
   return { id: s.id, title: s.title, kind: 'series', tags: s.tags, url: BASE + '/series/' + s.id,
-    thumb: BASE + '/img/' + s.id + '/cover.png', description: s.description };
+    thumb: BASE + '/img/' + s.id + '/cover.png', cover: BASE + '/img/' + s.id + '/large.png', description: s.description };
 }
 async function api(path, query) {
   var r = await host.fetch(BASE + '/api/' + path, { query: query });
@@ -227,6 +227,9 @@ var extension = {
           }
           res.headers.contentType = ContentType('image', 'jpeg');
           res.add(_images['mb-$width-$id'] ??= img.encodeJpg(_draw(id, 0, cover: true)));
+        case ['img', final id, 'large.png'] when catalogue.any((s) => s.id == id):
+          res.headers.contentType = ContentType('image', 'png');
+          res.add(_images['large-$id'] ??= img.encodePng(img.copyResize(_draw(int.parse(id), 0, cover: true), width: 900)));
         case ['img', final id, 'cover.png']:
           _png(res, 'cover-$id', () => _draw(id.hashCode, 0, cover: true));
         case ['img', final id, final chapter, final file] when file.endsWith('.png'):

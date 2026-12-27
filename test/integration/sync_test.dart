@@ -50,6 +50,15 @@ void main() {
     expect([pc.sync.problem, phone.sync.problem], [null, null]);
   });
 
+  test('a title brings its larger cover along', () async {
+    final (_, pc) = await device('PC');
+    final (_, phone) = await device('Phone');
+    pc.shelf.add(title('x')..cover = 'https://site/x-large.jpg');
+    await link(pc, phone);
+    await has(phone, 'site:x');
+    expect(phone.shelf.entries['site:x']!.gallery.cover, 'https://site/x-large.jpg');
+  });
+
   test('the keys are in the keyring only, and Stop syncing takes them out and keeps the library', () async {
     final (h, pc) = await device('PC');
     final (_, phone) = await device('Phone');
