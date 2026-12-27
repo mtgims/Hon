@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app.dart';
 import '../core/links.dart';
+import '../core/sync_keys.dart' show LinkCode;
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/l10n.dart';
@@ -22,6 +23,7 @@ import 'kit/kit.dart';
 import 'extension_look.dart';
 import 'settings_screen.dart';
 import 'shell.dart';
+import 'sync_page.dart' show linkFrom;
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
@@ -50,6 +52,7 @@ Future<void> addRepo(BuildContext context, [String? url]) async {
 
 /// A `hon://` link opened from outside (lib/core/links.dart).
 Future<void> openLink(BuildContext context, String link) async {
+  if (LinkCode.fromLink(link) case final code?) return linkFrom(context, code);
   final repo = repoFromLink(link);
   if (repo == null) return toast(context, tr("Hon can't open this link"));
   try {

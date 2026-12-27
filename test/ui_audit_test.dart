@@ -48,6 +48,7 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
+import 'support/fake_camera.dart';
 import 'support/local_files.dart' show cbz;
 import 'support/fake_catalogue.dart';
 import 'package:hon/core/blacklist.dart';
@@ -62,6 +63,11 @@ import 'package:hon/ui/library_folder.dart';
 import 'package:hon/ui/lists.dart' show FavoritesScreen;
 import 'package:hon/ui/library_top.dart' show LibraryTop;
 import 'package:hon/core/library_move.dart';
+import 'package:hon/core/relays.dart';
+import 'package:hon/core/sync_keys.dart' show LinkCode;
+import 'package:hon/core/sync_link.dart' show LinkedDevice;
+import 'package:hon/ui/sync_page.dart';
+import 'package:camera_platform_interface/camera_platform_interface.dart' show CameraPlatform;
 import 'package:hon/ui/backup_screen.dart';
 import 'package:hon/ui/mihon_screen.dart';
 import 'package:hon/ui/move_screen.dart';
@@ -763,6 +769,65 @@ Future<void> moveLibrary(Audit a) async {
   await settle(t);
 }
 
+/// Linking, and the devices once linked: fine, failing, and asking about titles removed there.
+Future<void> syncDevices(Audit a) async {
+  final t = a.t;
+  app.settings.set('sync.name', 'Desk');
+  app.sync.connect = (_) => Completer<WebSocket>().future;
+  openSettings('Sync');
+  await settle(t);
+  final settings = nav.keys['settings']!;
+  await t.tap(find.text(tr('Show a code')));
+  await settle(t, 6);
+  await a.check('Settings › Sync › show a code');
+  settings.currentState!.pop();
+  await settle(t, 6);
+  final cameras = CameraPlatform.instance, camera = FakeCamera();
+  CameraPlatform.instance = camera;
+  await t.tap(find.text(tr('Scan a code')));
+  await settle(t, 6);
+  await a.check('Settings › Sync › scan a code');
+  settings.currentState!.pop();
+  await settle(t, 6);
+  camera.refuses = 'CameraAccessDenied';
+  await t.tap(find.text(tr('Scan a code')));
+  await settle(t, 6);
+  await a.check('Settings › Sync › scan without permission');
+  settings.currentState!.pop();
+  await settle(t, 6);
+  CameraPlatform.instance = cameras;
+  await t.tap(find.text(tr('Enter a code…')));
+  await settle(t);
+  await a.check('Settings › Sync › enter a code');
+  await t.tap(find.text(tr('Cancel')).last);
+  await settle(t);
+  unawaited(settings.currentState!.push(MaterialPageRoute<void>(builder: (_) => EnterCodeScreen(LinkCode.random()))));
+  await settle(t, 6);
+  await a.check('Settings › Sync › waiting for the other device');
+  settings.currentState!.pop();
+  await settle(t, 6);
+  final now = DateTime.now();
+  LinkedDevice d(String name, {int? removes, bool getting = false}) => (public: name, name: name, at: getting ? null : now.subtract(const Duration(minutes: 3)), removes: removes, getting: getting);
+  app.sync.show((devices: [d('Phone'), d('The old tablet in the living room', getting: true)], leftAt: now, failure: null));
+  await settle(t);
+  await a.check('Settings › Sync › linked');
+  await a.menusHere();
+  app.sync.show((devices: [d('Phone', removes: 214)], leftAt: now, failure: const RelaysFailed('nos.lol: no answer')));
+  await settle(t);
+  await a.check('Settings › Sync › failing, and titles removed elsewhere');
+  await t.ensureVisible(find.text(tr('Stop syncing…')));
+  await settle(t);
+  await t.tap(find.text(tr('Stop syncing…')));
+  await settle(t);
+  await a.check('Settings › Sync › stop');
+  await t.tap(find.text(tr('Cancel')).last);
+  await settle(t);
+  app.sync.show(null);
+  nav.settingsCategory.value = null;
+  nav.go('library');
+  await settle(t);
+}
+
 /// A site with [pages].
 class Pages extends Site {
   Pages(this.id, this.name, this.pages);
@@ -1223,6 +1288,7 @@ Future<void> tourPages(Audit a) async {
   await importMihon(a);
 
   await fullBackup(a);
+  await syncDevices(a);
 
   await moveLibrary(a);
 

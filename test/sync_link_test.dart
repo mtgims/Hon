@@ -12,7 +12,7 @@ import 'package:hon/core/sync_link.dart';
 import 'support/device.dart';
 import 'support/fake_relay.dart';
 
-const quick = (quiet: Duration(milliseconds: 100), most: Duration(seconds: 1), echo: Duration(milliseconds: 300), again: Duration(milliseconds: 200));
+const quick = (quiet: Duration(milliseconds: 100), most: Duration(seconds: 1), echo: Duration(milliseconds: 300), again: Duration(milliseconds: 200), first: Duration(seconds: 2));
 
 Future<void> until(FutureOr<bool> Function() test, {String? reason, Duration within = const Duration(seconds: 15)}) async {
   final end = DateTime.now().add(within);
@@ -67,6 +67,28 @@ void main() {
     a.shelf.remove('site:x');
     await same([a, b]);
     expect(a.shelf.entries.keys, ['site:y']);
+  });
+
+  test('a device just linked is getting its library until it’s here, and silent if it sends nothing', () async {
+    final a = await Device.make(), b = await Device.make();
+    a.shelf.add(x);
+    final keysA = SyncKeys(shared, DeviceKey.random());
+    final (l, _) = await link(b, 'B');
+    l.meet((public: keysA.device.public, name: 'A'));
+    LinkedDevice seen() => l.devices.single;
+    expect((seen().getting, seen().at), (true, null));
+    await until(() => !seen().getting);
+    expect(seen().at, isNull);
+
+    l.meet((public: keysA.device.public, name: 'A'));
+    final early = <bool>[];
+    l.addListener(() {
+      if (!b.shelf.entries.containsKey('site:x')) early.add(seen().getting);
+    });
+    await link(a, 'A', keys: keysA);
+    await until(() => b.shelf.entries.containsKey('site:x') && !seen().getting);
+    expect(seen().at, isNotNull);
+    expect(early, everyElement(isTrue));
   });
 
   test('a device that was off gets what it missed, from one that closed since', () async {
@@ -150,8 +172,25 @@ void main() {
     await until(() => lb.devices.single.removes != null);
     expect(lb.devices.single.removes, 30);
     expect(b.shelf.entries, hasLength(40));
-    lb.allow(lb.devices.single.public);
+    lb.answer(lb.devices.single.public, remove: true);
     await until(() => b.shelf.entries.length == 10);
+    expect(lb.devices.single.removes, isNull);
+  });
+
+  test('the user can keep the titles, and they come back on the other', () async {
+    final a = await Device.make(), b = await Device.make();
+    a.shelf.addAll([for (var i = 0; i < 40; i++) title('$i')]);
+    await link(a, 'A');
+    final (lb, _) = await link(b, 'B');
+    await until(() => b.shelf.entries.length == 40);
+    for (var i = 0; i < 30; i++) {
+      a.shelf.remove('site:$i');
+    }
+    a.shelf.add(x);
+    await until(() => lb.devices.single.removes != null);
+    lb.answer(lb.devices.single.public, remove: false);
+    await until(() => a.shelf.entries.length == 41);
+    await same([a, b]);
     expect(lb.devices.single.removes, isNull);
   });
 

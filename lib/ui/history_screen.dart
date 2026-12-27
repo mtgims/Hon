@@ -122,7 +122,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               if (all.isNotEmpty) KeyedSubtree(key: _icon, child: BarAction(Icons.search, tr('Search history'), () => setState(() => searching = true), iconOnly: true)),
               if (all.isNotEmpty)
                 BarAction(Icons.delete_sweep_outlined, tr('Clear history…'), () async {
-                  if (await confirm(context, tr('Clear history?'), tr('Reading positions and chapters marked read go too.'), ok: tr('Clear'), danger: true)) {
+                  if (await confirm(context, tr('Clear history?'), app.sync.linked ? tr('Reading positions and chapters marked read go too, on every linked device.') : tr('Reading positions and chapters marked read go too.'), ok: tr('Clear'), danger: true)) {
                     app.history.clear();
                   }
                 }, iconOnly: true),

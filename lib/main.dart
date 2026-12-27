@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:ui' show AppExitResponse, FramePhase, PointerDeviceKind;
 
+import 'package:extension_engine/extension_engine.dart' show Awake;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/scheduler.dart';
@@ -79,6 +80,7 @@ Future<void> startHon(App made, {void Function(String what)? step}) async {
   // Checks open on top of wherever the user is.
   app.useWeb(DeviceWebPages(() => _navigator.currentContext));
   AppWindow.remember(app.settings);
+  unawaited(systemDeviceName().then((n) => n == null || n.isEmpty ? null : app.sync.systemName = n));
   runApp(const ReaderApp());
   if (startup) {
     unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => say('first frame')));
@@ -384,9 +386,14 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
     _launchLinks.forEach(_openLink);
     unawaited(listenForLinks(_openLink));
     _life = AppLifecycleListener(
-      onHide: () => app.flush(),
+      onHide: () {
+        unawaited(app.flush());
+        app.sync.away();
+      },
+      onResume: () => app.sync.back(),
       onExitRequested: () async {
         await app.flush();
+        await Awake.within(app.sync.now(), const Duration(seconds: 3), onTimeout: () {});
         // Once: the banner says what couldn't be saved, and quitting again quits.
         if (app.unsaved && !_quitHeld) {
           _quitHeld = true;

@@ -15,13 +15,15 @@ import 'sync_keys.dart';
 import 'work.dart';
 
 /// Another linked device: when it last left something, and with [removes] how many titles its
-/// changes would take away here, which wait for the user ([SyncLink.allow]).
-typedef LinkedDevice = ({String public, String name, DateTime? at, int? removes});
+/// changes would take away here, which wait for the user ([SyncLink.answer]). [getting]: its first
+/// changes are on their way.
+typedef LinkedDevice = ({String public, String name, DateTime? at, int? removes, bool getting});
 
 /// How long things wait: [quiet] after the last change here before it's left for the others,
 /// [most] when changes keep coming, [echo] after changes that came from another device, [again]
-/// when something couldn't be fetched or left (doubled each time, up to 32 times that).
-typedef SyncTimes = ({Duration quiet, Duration most, Duration echo, Duration again});
+/// when something couldn't be fetched or left (doubled each time, up to 32 times that), [first] for
+/// a device just linked to leave something before it counts as silent.
+typedef SyncTimes = ({Duration quiet, Duration most, Duration echo, Duration again, Duration first});
 
 /// Carries [Sync]'s changes between linked devices, over what they leave in a [Room].
 ///
@@ -31,7 +33,7 @@ typedef SyncTimes = ({Duration quiet, Duration most, Duration echo, Duration aga
 /// have: the tail, or both when they last read before the full one was made.
 class SyncLink extends ChangeNotifier {
   SyncLink({required this.sync, required this.file, required this._keys, required this.name, required this.rooms, required this.onKeys, this.beforeJoin,
-      this.times = (quiet: const Duration(seconds: 5), most: const Duration(minutes: 1), echo: const Duration(seconds: 30), again: const Duration(seconds: 10))});
+      this.times = (quiet: const Duration(seconds: 5), most: const Duration(minutes: 1), echo: const Duration(seconds: 30), again: const Duration(seconds: 10), first: const Duration(minutes: 5))});
 
   final Sync sync;
   final JsonFile file;
@@ -47,6 +49,7 @@ class SyncLink extends ChangeNotifier {
   /// What the others call this device.
   String name;
   SyncKeys _keys;
+  SyncKeys get keys => _keys;
 
   /// Why nothing goes through right now: [RelaysFailed], [WrongClock], [LinkLost]… Null when fine.
   Object? failure;
@@ -56,7 +59,7 @@ class SyncLink extends ChangeNotifier {
 
   List<LinkedDevice> get devices => [
         for (final MapEntry(key: public, value: o) in _others.entries)
-          (public: public, name: o.name, at: o.at == 0 ? null : DateTime.fromMillisecondsSinceEpoch(o.at), removes: _refused[public]?.removes),
+          (public: public, name: o.name, at: o.at == 0 ? null : DateTime.fromMillisecondsSinceEpoch(o.at), removes: _refused[public]?.removes, getting: o.run.isEmpty && !_refused.containsKey(public) && (o.at != 0 || (_met[public]?.isActive ?? false))),
       ];
 
   static const _keepFor = Duration(days: 3), _mostPieces = 1000, _smallTail = 64 << 10;
@@ -66,10 +69,11 @@ class SyncLink extends ChangeNotifier {
   var _ready = false, _joined = true, _taking = false;
   _Mine? _mine;
   final _others = <String, _Other>{};
+  final _met = <String, AwakeTimer>{};
   final _notices = <String, _Notice>{};
   final _moves = <String, Map>{};
   final _refused = <String, ({int upTo, int removes})>{};
-  final _allowed = <String>{};
+  final _answers = <String, bool>{};
 
   late final String _me;
 
@@ -89,6 +93,13 @@ class SyncLink extends ChangeNotifier {
 
   AwakeTimer? _refresh;
 
+  /// Meets the others again over new connections: the old ones may be dead, or the relays others.
+  void enter() {
+    if (_stop.stopped || _room == null) return;
+    _room!.close();
+    _enter();
+  }
+
   void _enter() {
     _ready = false;
     _notices.clear();
@@ -104,7 +115,10 @@ class SyncLink extends ChangeNotifier {
   /// A device that was just linked, before it left anything.
   void meet(OtherDevice d) {
     _others.putIfAbsent(d.public, () => _Other(d.name));
+    _met[d.public]?.cancel();
+    _met[d.public] = Awake.timer(times.first, notifyListeners);
     _save();
+    notifyListeners();
   }
 
   void _heard(Left l) {
@@ -218,9 +232,10 @@ class SyncLink extends ChangeNotifier {
         ..name = n.name
         ..at = n.at;
       _save();
+      notifyListeners();
     }
     if (o.run == n.run && o.upTo >= n.upTo) return true;
-    if (_refused[public]?.upTo == n.upTo && !_allowed.contains(public)) return true;
+    if (_refused[public]?.upTo == n.upTo && !_answers.containsKey(public)) return true;
     for (final (part, upTo) in [
       if (o.run != n.run || o.upTo < n.full.upTo) (n.full, n.full.upTo),
       if (n.tail case final t?) (t, n.upTo),
@@ -231,7 +246,7 @@ class SyncLink extends ChangeNotifier {
       final Taken t;
       _taking = true;
       try {
-        t = await sync.take(bytes, joining: !_joined, removals: _allowed.contains(public));
+        t = await sync.take(bytes, joining: !_joined, removals: _answers[public] == true, keep: _answers[public] == false);
       } finally {
         _taking = false;
       }
@@ -254,7 +269,7 @@ class SyncLink extends ChangeNotifier {
       _save();
     }
     _refused.remove(public);
-    _allowed.remove(public);
+    _answers.remove(public);
     notifyListeners();
     return true;
   }
@@ -266,9 +281,10 @@ class SyncLink extends ChangeNotifier {
     return _stop.step(_run(_joinPieces, ([for (final n in names) found[n]!], part.hash)));
   }
 
-  /// The user agreed to what a device's changes take away here ([LinkedDevice.removes]).
-  void allow(String public) {
-    _allowed.add(public);
+  /// Whether what a device's changes take away here ([LinkedDevice.removes]) goes, or stays and
+  /// comes back there.
+  void answer(String public, {required bool remove}) {
+    _answers[public] = remove;
     _soon();
   }
 
@@ -398,7 +414,7 @@ class SyncLink extends ChangeNotifier {
     if (_stop.stopped) return;
     _stop.stop();
     sync.shelf.db.onChange.remove(_changed);
-    for (final t in [_next, _due, _latest, _refresh]) {
+    for (final t in [_next, _due, _latest, _refresh, ..._met.values]) {
       t?.cancel();
     }
     _room?.close();

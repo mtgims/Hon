@@ -63,12 +63,13 @@ class Sync {
 
   /// Another device's [changes]. [joining]: this device is new to the others, so theirs are added to
   /// what's here and nothing goes. A [FormatException] when it isn't whole, or [WrongClock]; nothing
-  /// changes then. [removals]: the user agreed to what it removes.
-  Future<Taken> take(Uint8List theirs, {bool joining = false, bool removals = false}) async {
+  /// changes then. [removals]: the user agreed to what it removes. [keep]: they didn't, so those
+  /// titles stay, and come back on the others.
+  Future<Taken> take(Uint8List theirs, {bool joining = false, bool removals = false, bool keep = false}) async {
     final now = DateTime.now(), series = await _seriesIn(theirs, now);
     final readings = history.settings.b('priv.history');
     final taken = await Telemetry.span('sync.take', () => shelf.followThere(
-          () => history.changeThere(_take, (theirs: theirs, at: now, joining: joining, removals: removals, readings: readings), series),
+          () => history.changeThere(_take, (theirs: theirs, at: now, joining: joining, removals: removals, keep: keep, readings: readings), series),
           (r) => r.titles,
         ));
     if (taken.cleared) {
@@ -413,7 +414,7 @@ class _Pack {
 // More than this many titles at once, and more than a quarter of the library, is asked about first.
 const _manyTitles = 10;
 
-typedef _Job = ({Uint8List theirs, DateTime at, bool joining, bool removals, bool readings});
+typedef _Job = ({Uint8List theirs, DateTime at, bool joining, bool removals, bool keep, bool readings});
 
 Taken _take(Database db, _Job job) {
   final pack = _Pack.read(job.theirs, job.at);
@@ -473,6 +474,10 @@ class _Taking {
         continue;
       }
       final gone = newer ? entry == null : !here;
+      if (gone && here && job.keep) {
+        _writes.add(() => _note(t.key, gone: false, when: now(t.when), cats: catsAt));
+        continue;
+      }
       if (gone && here) removed++;
       if (!gone && !here) added++;
       if (gone != !here || (!gone && newerCats)) changed.add(t.key);

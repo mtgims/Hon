@@ -1,0 +1,184 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import 'backup.dart';
+import 'history.dart';
+import 'l10n.dart';
+import 'linking.dart';
+import 'net.dart';
+import 'relays.dart';
+import 'secrets.dart';
+import 'settings.dart';
+import 'shelf.dart';
+import 'store.dart';
+import 'sync.dart';
+import 'sync_keys.dart';
+import 'sync_link.dart';
+import 'work.dart';
+
+/// This device and the ones the user linked to it: linking, what each is up to, and stopping.
+class DeviceSync extends ChangeNotifier {
+  DeviceSync({required Shelf shelf, required History history, required this.settings, required this.secrets, required this.net, required this.backups, required this.file})
+      : _sync = Sync(shelf, history);
+
+  final Settings settings;
+  final Secrets secrets;
+  final Net net;
+  final Backups backups;
+  final JsonFile file;
+  final Sync _sync;
+
+  /// What the system calls this device, for one the user gave no name.
+  String systemName = switch (Platform.operatingSystem) {
+    'android' => 'Android',
+    'ios' => 'iOS',
+    _ => Platform.localHostname,
+  };
+
+  /// How a relay is reached.
+  @visibleForTesting
+  late Future<WebSocket> Function(Uri) connect = net.socket;
+
+  SyncLink? _link;
+  var _paused = DateTime(0);
+  var _said = ('', '');
+
+  String get _name => switch (settings.s('sync.name').trim()) { '' => systemName, final n => n };
+  String get name => deviceName(_name);
+
+  bool get linked => _shown != null || _link != null;
+  List<LinkedDevice> get devices => _shown?.devices ?? _link?.devices ?? const [];
+  DateTime? get leftAt => _shown?.leftAt ?? _link?.leftAt;
+
+  /// Why nothing goes through, in words for the user; null when it does.
+  String? get problem {
+    if (secrets.problem case final p? when linked) return tr('Your devices stay linked only until Hon closes: {why}', {'why': p});
+    return switch (_shown != null ? _shown!.failure : _link?.failure) {
+      null => null,
+      LinkLost() => tr('Stop syncing here and link this device again'),
+      final RelaysFailed e => tr('No relay could be used: {why}', {'why': e.why}),
+      final e => '$e',
+    };
+  }
+
+  /// The addresses in the user's list; a bare name is a secure one.
+  static List<String> relaysIn(String text) => [
+        for (final r in text.split(RegExp(r'[\s,]+')))
+          if (Uri.tryParse(r.contains('://') ? r : 'wss://$r') case final u? when r.isNotEmpty && (u.isScheme('wss') || u.isScheme('ws')) && u.host.isNotEmpty) '$u',
+      ];
+
+  Room _rooms(SyncKey key, void Function(Left) onNotice, {void Function()? onReady}) =>
+      Room(key, relays: relaysIn(settings.s('sync.relays')), connect: (u) => connect(u), onNotice: onNotice, onReady: onReady);
+
+  /// Goes on with the devices linked before, if there are any.
+  Future<void> start() async {
+    _said = (_name, settings.s('sync.relays'));
+    settings.part('sync.').addListener(_settings);
+    if (SyncKeys.of(secrets) case final keys?) await _begin(keys);
+  }
+
+  void _settings() {
+    final now = (_name, settings.s('sync.relays'));
+    if (now == _said) return;
+    if (now.$2 != _said.$2) _link?.enter();
+    if (now.$1 != _said.$1) _link?.rename(name);
+    _said = now;
+    notifyListeners();
+  }
+
+  Future<void> _begin(SyncKeys keys, {OtherDevice? other, bool joining = false}) async {
+    final l = SyncLink(
+      sync: _sync, file: file, keys: keys, name: name, rooms: _rooms, beforeJoin: backups.keepNow,
+      onKeys: (k) async => k == null ? await stop() : await k.save(secrets),
+    )..addListener(notifyListeners);
+    _link = l;
+    notifyListeners();
+    try {
+      await l.open(joining: joining, host: other);
+    } on Stopped {
+      // Unlinked meanwhile.
+    } on Object catch (e) {
+      l.failure = e;
+      notifyListeners();
+    }
+  }
+
+  /// Shows a code for another device. Once its [LinkOffer.guest] came, [accept] or
+  /// [LinkOffer.refuse]; close it when it's not wanted any more.
+  LinkOffer offer() => LinkOffer(_rooms, name: name, keys: _link?.keys ?? SyncKeys(SyncKey.random(), DeviceKey.random()));
+
+  Future<void> accept(LinkOffer o) async {
+    // Kept first: once the other has the key, this one must too.
+    final first = _link == null;
+    if (first) await o.keys.save(secrets);
+    final OtherDevice other;
+    try {
+      other = await o.accept();
+    } on Object {
+      if (first) await SyncKeys.forget(secrets);
+      rethrow;
+    }
+    if (_link case final l?) {
+      l.meet(other);
+    } else {
+      await _begin(o.keys, other: other);
+    }
+    notifyListeners();
+  }
+
+  /// Links this device to the one that shows [code], and gives that one's name. Throws
+  /// [LinkFailed], [RelaysFailed] or [Stopped].
+  Future<String> join(LinkCode code, Stop stop) async {
+    if (linked) throw StateError(tr('This device is already linked'));
+    final (:keys, :host) = await joinWith(code, _rooms, name: name, stop: stop);
+    await keys.save(secrets);
+    await _begin(keys, other: host, joining: true);
+    return host.name;
+  }
+
+  /// The user's answer to changes of a device that take titles away here ([LinkedDevice.removes]).
+  void answer(String public, {required bool remove}) => _link?.answer(public, remove: remove);
+
+  Future<void> remove(String public) async => _link?.remove(public);
+
+  /// This device goes on by itself, with everything it has.
+  Future<void> stop() async {
+    _link?.dispose();
+    _link = null;
+    await SyncKeys.forget(secrets);
+    file.schedule(() => const <String, Object>{});
+    notifyListeners();
+    await _sync.stop();
+  }
+
+  /// Takes and leaves what there is now.
+  Future<void> now() async => _link?.now();
+
+  void away() {
+    _paused = DateTime.now();
+    unawaited(now());
+  }
+
+  /// Connections don't outlive a while in the background, and say so only when used.
+  void back() {
+    if (DateTime.now().difference(_paused) > const Duration(seconds: 20)) _link?.enter();
+  }
+
+  @override
+  void dispose() {
+    settings.part('sync.').removeListener(_settings);
+    _link?.dispose();
+    super.dispose();
+  }
+
+  ({List<LinkedDevice> devices, DateTime? leftAt, Object? failure})? _shown;
+
+  /// For screenshots of what the user sees.
+  @visibleForTesting
+  void show(({List<LinkedDevice> devices, DateTime? leftAt, Object? failure})? state) {
+    _shown = state;
+    notifyListeners();
+  }
+}

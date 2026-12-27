@@ -118,6 +118,9 @@ class Backups extends ChangeNotifier {
         return _restore(l, add: add);
       });
 
+  /// Keeps what's here now, to go back to like what was there before a restore.
+  Future<void> keepNow() => _alone(() async => _keep(await _make(settings.snapshot()), shelf.entries.length));
+
   Future<List<NotInstalled>> install(BackupLook l, {required bool add}) => _alone(() => _install(l, add: add));
 
   Future<List<NotInstalled>> _restore(BackupLook l, {required bool add}) async {

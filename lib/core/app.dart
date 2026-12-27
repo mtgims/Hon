@@ -10,6 +10,7 @@ import '../extensions/extensions.dart';
 import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'blacklist.dart' show BlAction;
+import 'device_sync.dart';
 import 'downloads.dart';
 import 'earlier_settings.dart';
 import 'library.dart';
@@ -161,6 +162,7 @@ class App {
   late final mihonImport = MihonImport(shelf, history, settings, nameSources: extensions.nameMissing);
 
   late final Backups backups;
+  late final DeviceSync sync;
   late final AutoBackup autoBackup = AutoBackup(backups, settings, library: () => root, home: Platform.isIOS ? p.join(p.dirname(folder.own), 'Backups') : '');
 
   /// Puts [l] back, in the place of what's here or with [add] joined to it.
@@ -357,6 +359,7 @@ class App {
     a.summaries = Summaries(db, shelf, history, settings, library);
     a.backups = Backups(shelf, history, a.summaries, settings, extensions,
         dir: persist ? Directory(p.join(data, 'before-restore')) : null, version: () => a.updates.current);
+    a.sync = DeviceSync(shelf: shelf, history: history, settings: settings, secrets: sec, net: net, backups: a.backups, file: jf('sync.json'));
     history.onCleared = () => unawaited(a.backups.forgetHistory().then((_) {}, onError: (Object _) {}));
     if (bringIn) {
       a.bringingIn.value = true;
@@ -472,6 +475,7 @@ class App {
       if (shelf.checkDue(settings.s('upd.every'), starting: starting)) unawaited(checkUpdates());
     }
 
+    unawaited(broughtIn.then((_) => sync.start()));
     checkIfDue(starting: true);
     _updateTimer ??= Timer.periodic(const Duration(minutes: 30), (_) {
       checkIfDue();
@@ -500,6 +504,7 @@ class App {
         (tr('your extensions'), extensions.file),
         (tr('your settings'), earlierSettings.file),
         if (extensions.checksFile case final f?) (tr('your extensions'), f),
+        (tr('your linked devices'), sync.file),
         (tr('your backup'), autoBackup),
       ];
 

@@ -44,6 +44,7 @@ Hon reads the manga, comics and image galleries on your disk, and the sites you 
 - **Your own files.** Import CBZ and ZIP archives or folders of images, `ComicInfo.xml` included.
 - **Reader.** Single pages, two-page spreads or continuous scroll, running from one chapter into the next. Webtoons open the right way by themselves.
 - **Library.** Categories, unread counts, new chapters as they come out, and missing chapters marked.
+- **Sync.** Link your phone, tablet and computer by scanning a code. Your library and reading progress stay the same on all of them.
 - **Downloads.** A whole series, only the new chapters, or just the ones you pick.
 - **Filters.** Hide, blur or dim by tag, title, artist, language and more.
 - **Extensions.** Add sites from the repos you choose. Each one runs in a sandbox and never sees your sign-in.
@@ -207,9 +208,12 @@ Nothing about you or your library is collected. Hon only contacts:
 
 - **the update address**, GitHub by default, for new versions (Settings › Hon updates);
 - **[MangaBaka](https://mangabaka.org) and [MangaUpdates](https://www.mangaupdates.com)**, for the catalogue (Settings › Browse › Catalogue turns it off);
-- **the sites and repos of the extensions you add.**
+- **the sites and repos of the extensions you add;**
+- **public [Nostr](https://nostr.com) relays, only if you link devices** (Settings › Sync, where you can change them). Your library and reading progress go through them encrypted. A relay sees your internet address, when something is sent and roughly how much.
 
 Sign-ins stay in your system's keyring, never in settings, exports or logs, and are only sent over HTTPS to their own site. Extensions never see them.
+
+The camera is only used to scan the code that links two devices. Pictures are read on the device and never saved or sent.
 
 ## Contributing
 

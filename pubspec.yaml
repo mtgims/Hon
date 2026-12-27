@@ -56,6 +56,9 @@ dependencies:
   http: ^1.6.0
   cupertino_http: ^3.2.0
   sqlite3: ^3.9.3
+  qr: ^4.0.1
+  camera: ^0.12.2
+  zxing2: ^0.2.4
 
 dev_dependencies:
   flutter_test:
@@ -70,6 +73,7 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  camera_platform_interface: ^2.15.1
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

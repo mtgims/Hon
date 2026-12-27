@@ -26,6 +26,7 @@ import 'mihon_screen.dart';
 import 'search_screen.dart';
 import 'shelf_ui.dart';
 import 'shell.dart';
+import 'sync_page.dart';
 import 'tokens.dart';
 import 'updates_screen.dart';
 import 'widgets.dart';
@@ -75,6 +76,7 @@ final _cats = <String, List<_Cat>>{
     _Cat(trKey('Privacy'), Icons.lock_outline, trKey('What the app remembers')),
     _Cat(trKey('Downloads'), Icons.download_outlined, trKey('Folder, format and naming')),
     _Cat(trKey('Network'), Icons.public, trKey('Proxy, limits and cache')),
+    _Cat(trKey('Sync'), Icons.sync, trKey('Link your phone, tablet and computer'), SyncPage.new),
     _Cat(trKey('Backup and reset'), Icons.settings_backup_restore, trKey('Export, import, Mihon, reset'), BackupPage.new),
     _Cat(trKey('Hon updates'), Icons.system_update_alt, trKey('New versions of Hon'), UpdatesPage.new),
     _Cat(trKey('About'), Icons.info_outline, trKey("Version, what's new and licenses"), AboutPage.new),
@@ -106,8 +108,8 @@ Map<String, String> choicesOf(Opt o) {
 }
 
 /// The first start asks for a language; a pick shows at once. Picking the system's own keeps
-/// following the system.
-Future<void> askLanguage(BuildContext context) async {
+/// following the system. True when the user has Hon on another device to link with.
+Future<bool> askLanguage(BuildContext context) async {
   final s = app.settings, system = systemLanguage();
   var picked = languages.containsKey(s.s('ui.language')) ? s.s('ui.language') : system;
   void pick(String l) {
@@ -116,7 +118,7 @@ Future<void> askLanguage(BuildContext context) async {
   }
 
   pick(picked);
-  await showDialog<void>(
+  final link = await showDialog<bool>(
     context: context,
     barrierDismissible: false,
     animationStyle: Motion.popup,
@@ -133,11 +135,15 @@ Future<void> askLanguage(BuildContext context) async {
               onTap: () => set(() => pick(e.key)),
             ),
         ]),
-        actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text(tr('Continue')))],
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('I use Hon on another device'))),
+          FilledButton(onPressed: () => Navigator.pop(c), child: Text(tr('Continue'))),
+        ],
       ),
     ),
   );
   s.languageAsked = true;
+  return link ?? false;
 }
 
 /// A new install asks about adult content. Neither answer is picked beforehand.
@@ -432,7 +438,10 @@ String _card(String k) => switch (k) {
 class OptList extends StatefulWidget {
   final String group;
   final String? title;
-  const OptList(this.group, {super.key, this.title});
+
+  /// Shown elsewhere on the page.
+  final Set<String> except;
+  const OptList(this.group, {super.key, this.title, this.except = const {}});
   @override
   State<OptList> createState() => _OptListState();
 }
@@ -452,11 +461,13 @@ class _OptListState extends State<OptList> {
     Widget section(String? title, Iterable<Opt> shown) => Section(title: title, children: [for (final o in shown) OptTile(o, key: ValueKey(o.key))]);
     if (!all.any((o) => o.main)) return section(widget.title, all);
     final rest = <String, List<Opt>>{};
+    all.removeWhere((o) => widget.except.contains(o.key));
+    final first = all.where((o) => _first.contains(o.key));
     for (final o in all.where((o) => !_first.contains(o.key))) {
       rest.putIfAbsent(_card(o.key), () => []).add(o);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      section(widget.title, all.where((o) => _first.contains(o.key))),
+      if (first.isNotEmpty) section(widget.title, first),
       if (rest.isNotEmpty)
         Section(children: [
           Semantics(

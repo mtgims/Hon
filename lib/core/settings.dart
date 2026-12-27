@@ -287,6 +287,8 @@ const options = <Opt>[
   Opt('ext.browserCheck', 'Network', 'Pass browser checks', SType.toggle, true, main: true),
   Opt('ext.checkShow', 'Network', 'When a check needs you', SType.choice, 'inline', main: true,
       choices: {'inline': 'Say so, with a button to open it', 'open': 'Open it right away'}),
+  Opt('sync.name', 'Sync', "This device's name", SType.text, '', main: true),
+  Opt('sync.relays', 'Sync', 'Nostr relays', SType.text, 'nos.lol relay.primal.net nostr.mom relay.snort.social offchain.pub relay.nostr.net'),
   Opt('net.timeout', 'Network', 'Timeout, seconds', SType.slider, 30.0, min: 5, max: 120, divisions: 23),
   Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, main: true, min: 0, max: 4000, divisions: 40,
       help: '0: off'),
@@ -480,7 +482,7 @@ class Settings extends ChangeNotifier with Store {
 
   // Of this device, or of what was already asked on it: a backup's don't replace them.
   static const _ofDevice = {
-    ..._place, 'ui.window', 'ui.renderer', 'net.browser', 'net.drawn', 'backup.every', 'backup.dir', 'backup.last', 'backup.mark', 'update.skip', 'update.checked', 'about.seen',
+    ..._place, 'ui.window', 'ui.renderer', 'net.browser', 'net.drawn', 'backup.every', 'backup.dir', 'backup.last', 'backup.mark', 'sync.name', 'update.skip', 'update.checked', 'about.seen',
   };
   static const _asked = {'ui.languageAsked', 'bl.adultAsked', 'lib.downloadsMoved'};
 

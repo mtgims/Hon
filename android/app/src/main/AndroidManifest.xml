@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Self-update (lib/core/updates.dart): install new versions of this app,
          from Android 12 without a prompt, and wait for Wi-Fi to download them. -->
@@ -17,7 +18,13 @@
          screen of their own, older ones for these two. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" tools:replace="android:maxSdkVersion"/>
+    <!-- Scanning the code that links two devices. The camera package also asks for the microphone,
+         which only recording video needs. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" tools:replace="android:required"/>
     <application
         android:label="${appLabel}"
         android:allowBackup="false"
@@ -48,12 +55,14 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- "Add to Hon" buttons: hon://add-repo?url=… (lib/core/links.dart). -->
+            <!-- "Add to Hon" buttons: hon://add-repo?url=… (lib/core/links.dart);
+                 another device's code to link with: hon://link?code=… -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="hon" android:host="add-repo"/>
+                <data android:scheme="hon" android:host="link"/>
             </intent-filter>
             <!-- Links go to Dart on hon/links, not to the navigator as routes. -->
             <meta-data android:name="flutter_deeplinking_enabled" android:value="false"/>
