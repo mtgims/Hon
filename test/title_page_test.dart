@@ -347,6 +347,44 @@ void main() {
     expect(await edge(), rest);
   });
 
+  for (final (name, alt) in [('Moonlit Garden', ''), ('Moonlit Garden', 'Garden of the Moon'), ('The Long Tale of the Moonlit Garden and Those Who Keep It', '')]) {
+    testWidgets('the bar shows the name only once the large one is gone: $name, ${alt.isEmpty ? 'alone' : 'with another name'}', (t) async {
+      await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await t.pumpWidget(MaterialApp(
+        theme: ThemeData(brightness: Brightness.dark, platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: TitlePage(
+            title: name,
+            altTitle: alt,
+            look: CoverLook.poster,
+            cover: (context, box, fit, {blurred = false}) => const ColoredBox(color: Colors.white),
+            controller: scroll,
+            tabs: [
+              TitleTab('About', (_) => const [SliverToBoxAdapter(child: SizedBox(height: 3000))]),
+              TitleTab('Similar', (_) => const []),
+            ],
+          ),
+        ),
+      ));
+      await t.pumpAndSettle();
+      final large = find.descendant(of: find.byType(FoldTitle), matching: find.text(name));
+      final small = find.byWidgetPredicate((w) => w is Text && w.data == name && w.maxLines == 1);
+      final startsAt = t.getBottomLeft(large).dy;
+      var shown = 0.0;
+      for (var at = 0.0; at < startsAt + 80; at += 4) {
+        scroll.jumpTo(at);
+        await t.pump();
+        if (small.evaluate().isEmpty) continue;
+        shown = t.widget<Opacity>(find.ancestor(of: small, matching: find.byType(Opacity)).first).opacity;
+        // The buttons end 48 px down.
+        if (shown > 0) expect(startsAt - at, lessThan(48), reason: 'both names at once, $at px down');
+      }
+      expect(shown, 1, reason: 'the name is in the bar by then');
+    });
+  }
+
   testWidgets('in the iOS style the page fades out under its buttons and tabs, with no edge and no jump', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
     final scroll = ScrollController(), shot = GlobalKey();

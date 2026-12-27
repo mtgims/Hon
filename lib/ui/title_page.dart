@@ -131,6 +131,16 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
   /// The scroll offset at which the tabs' content starts under the bar.
   double _tabsPin = double.infinity;
 
+  final _headKey = GlobalKey(), _nameKey = GlobalKey();
+  final _nameEnd = ValueNotifier(double.infinity);
+
+  /// How far into the page its large title ends, as last laid out.
+  double _findNameEnd() {
+    final head = _headKey.currentContext?.findRenderObject(), name = _nameKey.currentContext?.findRenderObject();
+    if (head is! RenderBox || name is! RenderBox || !head.hasSize || !name.hasSize) return _nameEnd.value;
+    return name.localToGlobal(Offset(0, name.size.height), ancestor: head).dy;
+  }
+
   @override
   void didUpdateWidget(TitlePage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -142,6 +152,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
     _own.dispose();
     _side.dispose();
     _fade.dispose();
+    _nameEnd.dispose();
     super.dispose();
   }
 
@@ -181,12 +192,15 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
           CoverLook.side => barH + coverH + 160,
           CoverLook.none => 0.0,
         };
-        // Where the bar has filled in, and where its title shows: as the hero's title passes under it.
-        final (fill, titleAt) = switch (look) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _nameEnd.value = _findNameEnd();
+        });
+        // Where the bar has filled in.
+        final fill = switch (look) {
           // Filled in before the title over the cover reaches the bar, so the two never cross.
-          CoverLook.poster => (math.max(0.0, heroH - barH - 300), heroH - barH - 120),
-          CoverLook.side => (math.max(0.0, backH - barH - 200), coverH * .6),
-          CoverLook.none => (0.0, 40.0),
+          CoverLook.poster => math.max(0.0, heroH - barH - 300),
+          CoverLook.side => math.max(0.0, backH - barH - 200),
+          CoverLook.none => 0.0,
         };
 
         Widget head;
@@ -233,7 +247,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
               top: top,
               scroll: scroll,
               fill: fill,
-              titleAt: titleAt,
+              owner: this,
               onImage: look == CoverLook.poster,
               title: widget.title,
               actions: widget.actions,
@@ -242,7 +256,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
               tab: tab,
             ),
           ),
-          SliverToBoxAdapter(child: head),
+          SliverToBoxAdapter(child: KeyedSubtree(key: _headKey, child: head)),
           if (below)
             SliverToBoxAdapter(
               child: Padding(
@@ -408,6 +422,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
         const SizedBox(height: 10),
       ],
       Semantics(
+        key: _nameKey,
         header: true,
         child: FoldTitle(widget.title,
             lines: app.settings.d('detail.titleLines').round(),
@@ -521,7 +536,7 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
     required this.top,
     required this.scroll,
     required this.fill,
-    required this.titleAt,
+    required this.owner,
     required this.onImage,
     required this.title,
     required this.actions,
@@ -529,7 +544,8 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
     required this.page,
     required this.tab,
   });
-  final double height, top, fill, titleAt;
+  final double height, top, fill;
+  final TitlePageState owner;
   final ScrollController scroll;
   final bool onImage;
 
@@ -550,16 +566,17 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(_BarDelegate old) =>
-      old.height != height || old.top != top || old.fill != fill || old.titleAt != titleAt || old.onImage != onImage || old.title != title || old.actions != actions || old.edge != edge || old.scroll != scroll || old.page != page || old.tab != tab;
+      old.height != height || old.top != top || old.fill != fill || old.owner != owner || old.onImage != onImage || old.title != title || old.actions != actions || old.edge != edge || old.scroll != scroll || old.page != page || old.tab != tab;
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) => ListenableBuilder(
-        listenable: Listenable.merge([scroll, page?.widget.counts ?? const _Never()]),
+        listenable: Listenable.merge([scroll, owner._nameEnd, page?.widget.counts ?? const _Never()]),
         builder: (context, _) {
           final p = Palette(context), theme = Theme.of(context);
           final at = scroll.hasClients && scroll.positions.length == 1 ? scroll.offset : 0.0;
           final f = edge?.strength ?? ((at - fill) / 80).clamp(0.0, 1.0);
-          final t = ((at - titleAt) / 40).clamp(0.0, 1.0);
+          // Once the large title has gone under the bar, so the two never show at once.
+          final t = ((at - owner._findNameEnd() - Glass.edgeFade) / 24).clamp(0.0, 1.0);
           // The tabs taking the title's place, as they pass under the bar.
           final k = page == null ? 0.0 : ((at - page!._tabsPin + 40) / 40).clamp(0.0, 1.0);
           // The bar itself comes in sooner, from clear to solid as the buttons above the tabs pass under it.
