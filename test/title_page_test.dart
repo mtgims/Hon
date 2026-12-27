@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -294,4 +297,116 @@ void main() {
     expect(read, 1);
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('pulled down past its top, the cover grows with the page and still fades out at its end', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+    final scroll = ScrollController(), shot = GlobalKey();
+    addTearDown(scroll.dispose);
+    await t.pumpWidget(RepaintBoundary(
+      key: shot,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(brightness: Brightness.dark, platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: TitlePage(
+            title: 'Moonlit Garden',
+            look: CoverLook.poster,
+            cover: (context, box, fit, {blurred = false}) => const ColoredBox(color: Colors.white),
+            controller: scroll,
+            tabs: [TitleTab('About', (_) => const [SliverToBoxAdapter(child: SizedBox(height: 3000))])],
+          ),
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+
+    /// How light each row at the page's right edge is.
+    Future<List<double>> edge() async => (await t.runAsync(() async {
+          final image = await (shot.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+          final bytes = (await image.toByteData())!, width = image.width, height = image.height;
+          image.dispose();
+          return [for (var y = 0; y < height; y++) bytes.getUint8((y * width + width - 3) * 4) / 255];
+        }))!;
+    double step(List<double> rows) => [for (var y = 1; y < rows.length; y++) (rows[y] - rows[y - 1]).abs()].reduce(math.max);
+    int end(List<double> rows) => rows.lastIndexWhere((v) => v > .3);
+
+    final rest = await edge();
+    expect(step(rest), lessThan(.05));
+    final finger = await t.startGesture(const Offset(195, 300));
+    for (var i = 0; i < 20; i++) {
+      await finger.moveBy(const Offset(0, 20));
+      await t.pump();
+    }
+    final by = -scroll.offset;
+    expect(by, greaterThan(80), reason: 'the page is pulled past its top');
+    final pulled = await edge();
+    expect(step(pulled), lessThan(.05), reason: 'the cover is cut off');
+    expect(end(pulled) - end(rest), greaterThan(by * .6), reason: 'the cover grows with the page');
+    await finger.up();
+    await t.pumpAndSettle();
+    expect(await edge(), rest);
+  });
+
+  testWidgets('in the iOS style the page fades out under its buttons and tabs, with no edge and no jump', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+    final scroll = ScrollController(), shot = GlobalKey();
+    addTearDown(scroll.dispose);
+    // White from side to side, also behind the tabs: whatever darkens it is the page's own.
+    Widget white(double height, {double above = 0}) => SizedBox(height: height, child: CustomPaint(size: Size.infinite, painter: _White(above)));
+    await t.pumpWidget(RepaintBoundary(
+      key: shot,
+      child: MaterialApp(
+        theme: ThemeData(brightness: Brightness.dark, platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: TitlePage(title: 'Moonlit Garden', controller: scroll, buttons: white(900), tabs: [
+            TitleTab('About', (_) => [SliverToBoxAdapter(child: white(3000, above: 120))]),
+            TitleTab('Similar', (_) => const []),
+          ]),
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+    scroll.jumpTo(700);
+    await t.pump();
+    final tabs = find.text('Similar');
+    for (var at = 700.0; t.getCenter(tabs).dy > 260; at += 40) {
+      scroll.jumpTo(at);
+      await t.pump();
+    }
+
+    /// How light each row at the page's left edge is, from the top to under the tabs.
+    Future<List<double>> edge() async => (await t.runAsync(() async {
+          final image = await (shot.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+          final bytes = (await image.toByteData())!, width = image.width;
+          image.dispose();
+          return [for (var y = 0; y < 200; y++) bytes.getUint8((y * width + 2) * 4) / 255];
+        }))!;
+
+    var before = await edge();
+    expect(before.first, lessThan(.15));
+    expect(before.last, 1);
+    var rows = 0.0, steps = 0.0;
+    for (var i = 0; i < 110; i++) {
+      scroll.jumpTo(scroll.offset + 2);
+      await t.pump();
+      final now = await edge();
+      for (var y = 1; y < now.length; y++) {
+        rows = math.max(rows, (now[y] - now[y - 1]).abs());
+        steps = math.max(steps, (now[y] - before[y]).abs());
+      }
+      before = now;
+    }
+    expect(t.getCenter(tabs).dy, lessThan(110), reason: 'the tabs came to rest under the buttons');
+    expect(rows, lessThan(.08), reason: 'an edge');
+    expect(steps, lessThan(.15), reason: 'a jump');
+  });
+}
+
+class _White extends CustomPainter {
+  const _White(this.above);
+  final double above;
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawRect(Rect.fromLTRB(-20, -above, size.width + 20, size.height), Paint()..color = Colors.white);
+  @override
+  bool shouldRepaint(_White old) => false;
 }

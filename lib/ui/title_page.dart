@@ -224,6 +224,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
         // Outside the iOS style the tabs scroll under the bar and show in it from there.
         final inBar = multi && !ios;
         final end = 24 + widget.bottomRoom + BarRoom.of(context);
+        final edge = ios ? _PageEdge(scroll, bar: barH, tabs: multi ? tabsH : 0, from: fill, tabsPin: () => _tabsPin) : null;
         final slivers = <Widget>[
           SliverPersistentHeader(
             pinned: true,
@@ -236,7 +237,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
               onImage: look == CoverLook.poster,
               title: widget.title,
               actions: widget.actions,
-              ios: ios,
+              edge: edge,
               page: inBar ? this : null,
               tab: tab,
             ),
@@ -252,7 +253,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
           if (multi)
             SliverLayoutBuilder(builder: (context, c) {
               _tabsPin = math.max(0, c.precedingScrollExtent - barH + (inBar ? tabsH : 0));
-              return SliverPersistentHeader(pinned: !inBar, delegate: _TabsDelegate(this, room: room, height: tabsH));
+              return SliverPersistentHeader(pinned: !inBar, delegate: _TabsDelegate(this, room: room, height: tabsH, edge: edge));
             })
           else
             const SliverToBoxAdapter(child: SizedBox(height: 12)),
@@ -481,6 +482,7 @@ class _Backdrop extends StatelessWidget {
     final scroll = this.scroll;
     if (scroll == null) return ClipRect(child: RepaintBoundary(child: ExcludeSemantics(child: layers)));
     return ClipRect(
+      clipper: _GrownClip(scroll),
       child: ListenableBuilder(
         listenable: scroll,
         child: RepaintBoundary(child: ExcludeSemantics(child: layers)),
@@ -496,6 +498,21 @@ class _Backdrop extends StatelessWidget {
   }
 }
 
+/// A box's own bounds, and as much under them as [scroll] is pulled past its top.
+class _GrownClip extends CustomClipper<Rect> {
+  const _GrownClip(this.scroll) : super(reclip: scroll);
+  final ScrollController scroll;
+
+  @override
+  Rect getClip(Size size) {
+    final at = scroll.hasClients && scroll.positions.length == 1 ? scroll.offset : 0.0;
+    return Rect.fromLTRB(0, 0, size.width, size.height + math.max(0, -at));
+  }
+
+  @override
+  bool shouldReclip(_GrownClip old) => old.scroll != scroll;
+}
+
 /// The page's bar: clear over the cover, filling in as the title scrolls under it, which then
 /// shows in it.
 class _BarDelegate extends SliverPersistentHeaderDelegate {
@@ -508,13 +525,17 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
     required this.onImage,
     required this.title,
     required this.actions,
-    required this.ios,
+    required this.edge,
     required this.page,
     required this.tab,
   });
   final double height, top, fill, titleAt;
   final ScrollController scroll;
-  final bool onImage, ios;
+  final bool onImage;
+
+  /// What the page fades into in the iOS style; null outside it.
+  final _PageEdge? edge;
+  bool get ios => edge != null;
   final String title;
   final List<Widget> actions;
 
@@ -529,7 +550,7 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(_BarDelegate old) =>
-      old.height != height || old.top != top || old.fill != fill || old.titleAt != titleAt || old.onImage != onImage || old.title != title || old.actions != actions || old.ios != ios || old.scroll != scroll || old.page != page || old.tab != tab;
+      old.height != height || old.top != top || old.fill != fill || old.titleAt != titleAt || old.onImage != onImage || old.title != title || old.actions != actions || old.edge != edge || old.scroll != scroll || old.page != page || old.tab != tab;
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) => ListenableBuilder(
@@ -537,7 +558,7 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
         builder: (context, _) {
           final p = Palette(context), theme = Theme.of(context);
           final at = scroll.hasClients && scroll.positions.length == 1 ? scroll.offset : 0.0;
-          final f = ((at - fill) / 80).clamp(0.0, 1.0);
+          final f = edge?.strength ?? ((at - fill) / 80).clamp(0.0, 1.0);
           final t = ((at - titleAt) / 40).clamp(0.0, 1.0);
           // The tabs taking the title's place, as they pass under the bar.
           final k = page == null ? 0.0 : ((at - page!._tabsPin + 40) / 40).clamp(0.0, 1.0);
@@ -575,21 +596,7 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
           }
           final Widget ground;
           if (ios) {
-            // No bar: the content fades out under the status bar and the buttons.
-            ground = Opacity(
-              opacity: f,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: [0, top / height, 1],
-                    // Carried on under the tabs, to nothing at their bottom.
-                    colors: [p.page.withValues(alpha: .97), p.page.withValues(alpha: .92), p.page.withValues(alpha: .85)],
-                  ),
-                ),
-              ),
-            );
+            ground = CustomPaint(painter: _FadePainter(edge!, p.page, behindTabs: false));
           } else {
             ground = Stack(fit: StackFit.expand, children: [
               // Until the tabs reach it, the page scrolls under clear buttons: one bar, not one before it.
@@ -623,6 +630,80 @@ class _BarDelegate extends SliverPersistentHeaderDelegate {
           );
         },
       );
+}
+
+/// Where a page in the iOS style fades out under its floating buttons, and under its tabs once
+/// they rest there: one fade from the screen's top, which grows down behind the tabs as they come.
+/// The bar and the tabs each paint their part of it, being the only things over the content.
+class _PageEdge {
+  const _PageEdge(this.scroll, {required this.bar, required this.tabs, required this.from, required this.tabsPin});
+  final ScrollController scroll;
+
+  /// Their heights; no [tabs]: 0.
+  final double bar, tabs;
+
+  /// The offset at which it starts to show.
+  final double from;
+  final double Function() tabsPin;
+
+  static const _most = .97;
+
+  double get _at => scroll.hasClients && scroll.positions.length == 1 ? scroll.offset : 0.0;
+
+  double get strength => ((_at - from) / 140).clamp(0.0, 1.0);
+
+  /// The tabs' top on the screen.
+  double get tabsTop => tabs == 0 ? double.infinity : bar + math.max(0, tabsPin() - _at);
+
+  /// Its last solid row, and the first clear one.
+  (double, double) get _span {
+    final there = tabs == 0 ? 0.0 : (1 - (tabsTop - bar) / (tabs + Glass.edgeFade)).clamp(0.0, 1.0);
+    return (
+      ui.lerpDouble(bar - Glass.edgeFade, bar + tabs * .5, there)!,
+      ui.lerpDouble(bar + Glass.edgeFade, bar + tabs + Glass.edgeFade / 2, there)!,
+    );
+  }
+
+  double get end => _span.$2;
+
+  Gradient gradient(Color page) {
+    final (solid, end) = _span;
+    const steps = 8;
+    return LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: [
+      for (var i = 0; i <= steps; i++) (solid + (end - solid) * i / steps) / end,
+    ], colors: [
+      for (var i = 0; i <= steps; i++) page.withValues(alpha: _most * strength * (1 - Curves.easeInOut.transform(i / steps))),
+    ]);
+  }
+
+  @override
+  bool operator ==(Object other) => other is _PageEdge && other.scroll == scroll && other.bar == bar && other.tabs == tabs && other.from == from;
+  @override
+  int get hashCode => Object.hash(scroll, bar, tabs, from);
+}
+
+class _FadePainter extends CustomPainter {
+  _FadePainter(this.edge, this.page, {required this.behindTabs}) : super(repaint: edge.scroll);
+  final _PageEdge edge;
+  final Color page;
+  final bool behindTabs;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (edge.strength == 0) return;
+    final tabs = edge.tabsTop, end = edge.end;
+    // Over the tabs it would dim them: from their top on, theirs is behind them.
+    final from = behindTabs ? tabs : 0.0, to = behindTabs ? end : math.min(end, tabs);
+    if (to <= from) return;
+    canvas
+      ..save()
+      ..translate(0, -from)
+      ..drawRect(Rect.fromLTRB(0, from, size.width, to), Paint()..shader = edge.gradient(page).createShader(Rect.fromLTRB(0, 0, size.width, end)))
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_FadePainter old) => old.edge != edge || old.page != page || old.behindTabs != behindTabs;
 }
 
 /// The tabs in the bar: the current one underlined, as Android's.
@@ -679,8 +760,9 @@ class _BarTabs extends StatelessWidget {
 
 /// The tabs, kept under the bar once they reach it.
 class _TabsDelegate extends SliverPersistentHeaderDelegate {
-  _TabsDelegate(this.page, {required this.room, required this.height});
+  _TabsDelegate(this.page, {required this.room, required this.height, required this.edge});
   final TitlePageState page;
+  final _PageEdge? edge;
   final double room, height;
 
   @override
@@ -693,18 +775,9 @@ class _TabsDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    final p = Palette(context);
-    final pinned = overlapsContent || shrinkOffset > 0;
-    return DecoratedBox(
-      // Outside the iOS style the tabs scroll under the bar; in it the bar's fade carries on behind them.
-      decoration: BoxDecoration(
-        gradient: pinned
-            ? LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [p.page.withValues(alpha: .85), p.page.withValues(alpha: .6), p.page.withValues(alpha: 0)])
-            : null,
-      ),
+    final edge = this.edge;
+    return CustomPaint(
+      painter: edge == null ? null : _FadePainter(edge, Palette(context).page, behindTabs: true),
       child: Padding(
         padding: EdgeInsets.fromLTRB(room, 8, room, 8),
         child: Align(
