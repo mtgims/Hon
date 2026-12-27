@@ -206,6 +206,12 @@ List<(int, int)> chapterGaps(Iterable<double?> numbers) {
   ];
 }
 
+/// "Missing chapters 3, 7–9".
+String missingLabel(List<(int, int)> gaps) {
+  final n = gaps.fold(0, (sum, g) => sum + g.$2 - g.$1 + 1);
+  return '${n == 1 ? tr('Missing chapter') : tr('Missing chapters')} ${gapsLabel(gaps)}';
+}
+
 /// "3, 7–9 and 4 more".
 String gapsLabel(List<(int, int)> gaps, {int shown = 6}) {
   String one((int, int) g) => g.$1 == g.$2 ? '${g.$1}' : '${g.$1}–${g.$2}';

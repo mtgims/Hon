@@ -4,7 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart' show Axis, FilledButton, NavigationBar, NavigationDestination, ScrollPosition, Scrollable, ScrollableState, SizedBox, StatefulElement, Text, TextField, Tooltip;
+import 'package:material_ui/material_ui.dart' show Axis, FilledButton, NavigationBar, NavigationDestination, PageView, ScrollPosition, Scrollable, ScrollableState, SizedBox, Slider, StatefulElement, Text, TextField, Tooltip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
@@ -112,6 +112,45 @@ void main() {
     await section(t, tr('Library'));
     await seen(t, find.text('There first'));
     a.sync.dispose();
+    await quit(t, a);
+  });
+
+  testWidgets('a look at a chapter\'s end goes back with it unread; reading past the last chapter runs on into the one that came out since, to the end', (t) async {
+    var a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+    final src = a.sources[FakeSite.extensionId]!;
+    final harbor = await src.detail((await src.search(SearchQuery(text: 'Iron'))).items.single);
+    a.shelf.add(harbor);
+    a.history.record(harbor.chapterOf(harbor.chapters[0]), 2);
+    await quit(t, a);
+
+    // Chapter 3 comes out while Hon is closed.
+    site.more = 1;
+    a = await launch(t);
+    Gallery chapter(int n) => Gallery(source: harbor.source, id: harbor.id, title: harbor.title, kind: 'series', chapter: 'c$n', pages: 3);
+    await section(t, tr('Library'));
+    await until(t, () => 'being read', () => a.readingNow.of(a.libraryRows.rows(a.shelf.all, '')).isNotEmpty);
+    await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Continue'))}(: .*)?\$')));
+    await until(t, () => 'chapter 2 opened', () => a.history.of(chapter(2)) != null);
+
+    if (find.byType(Slider).hitTestable().evaluate().isEmpty) await tapOn(t, find.byType(PageView));
+    final slider = t.getRect(await seen(t, find.byType(Slider)));
+    await t.dragFrom(slider.centerLeft + const Offset(24, 0), Offset(slider.width, 0));
+    await tapOn(t, find.byTooltip(tr('Back to page {page}', {'page': 1})));
+    expect(a.history.finished(chapter(2)), isFalse);
+    expect(a.history.of(chapter(2))?.page, 0);
+
+    final end = find.text(tr("You're up to date"));
+    for (var i = 0; i < 20 && end.hitTestable().evaluate().isEmpty; i++) {
+      await t.fling(find.byType(PageView), const Offset(-250, 0), 1500);
+      await t.pump(const Duration(seconds: 1));
+    }
+    await seen(t, end);
+    expect(a.history.finished(chapter(2)), isTrue);
+    expect(a.history.finished(chapter(3)), isTrue);
     await quit(t, a);
   });
 

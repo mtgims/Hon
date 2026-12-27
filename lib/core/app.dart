@@ -45,6 +45,7 @@ import 'copies.dart';
 import 'cover_colors.dart';
 import 'catalogue.dart';
 import 'catalogue_covers.dart';
+import 'reading_on.dart';
 import 'series.dart';
 import 'summaries.dart';
 import 'work.dart';
@@ -105,6 +106,7 @@ class App {
     bringingIn.value = false;
   }
   late final series = SeriesPages(shelf);
+  late final readingOn = ReadingOn(chapters, series, shelf, library, settings, sources);
   late final copies = Copies(sources, settings, series, net);
 
   /// Library titles compared on other sources, until the user is done with them.

@@ -120,6 +120,13 @@ class ChapterLists {
     return gaps;
   }
 
+  /// Of [gaps], those reading on from [a] into [b] passes over.
+  List<(int, int)> gapsBetween(Gallery series, Chapter a, Chapter b) {
+    final from = a.number, to = b.number;
+    if (from == null || to == null || to <= from) return const [];
+    return [for (final g in gaps(series)) if (g.$1 > from && g.$2 < to) g];
+  }
+
   final _missing = Expando<({int generation, int n})>();
 
   /// Neither saved nor queued: what downloading the series again would fetch.

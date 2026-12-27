@@ -12,6 +12,7 @@ import '../core/blacklist.dart';
 import '../core/library.dart';
 import '../core/local_pages.dart';
 import '../core/models.dart';
+import '../core/reading_on.dart' show ReaderProblem;
 import '../core/l10n.dart';
 import '../core/settings.dart' show Settings;
 import '../core/summaries.dart' show TitleSummary;
@@ -71,7 +72,7 @@ Future<Widget> readerFor(Gallery g, {LibraryItem? item, Spot? at}) async {
   }
   await app.history.loadSeries(g.seriesKey);
   final spot = at ?? leftAt(g), saved = app.chapters.savedSeries(g.key);
-  return ReaderScreen(g, pages: pages, start: spot.page, within: spot.within, chapters: g.chapter.isNotEmpty || saved != null ? neighbourChapter : null);
+  return ReaderScreen(g, pages: pages, start: spot.page, within: spot.within, chapters: g.chapter.isNotEmpty || saved != null ? app.readingOn.find : null, ending: app.readingOn.ending);
 }
 
 /// Where [g] opens: where it was left, unless the user wants the start.

@@ -236,7 +236,7 @@ var extension = {
           final page = int.tryParse(file.substring(0, file.length - 4));
           final s = catalogue.where((s) => s.id == id).firstOrNull;
           final c = chapter.startsWith('c') ? int.tryParse(chapter.substring(1)) : null;
-          if (s == null || page == null || c == null || c < 1 || c > s.chapters || page < 1 || page > s.pages) {
+          if (s == null || page == null || c == null || c < 1 || c > s.chapters + more || page < 1 || page > s.pages) {
             res.statusCode = 404;
             return;
           }

@@ -1972,7 +1972,7 @@ void main() {
       var loads = 0;
       Future<Neighbour?> neighbours(Gallery g, int d) async => d < 0 || g.id == '2'
           ? null
-          : (
+          : Neighbour(
               label: 'Chapter 2',
               load: () async {
                 loads++;

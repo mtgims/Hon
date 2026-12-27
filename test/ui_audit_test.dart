@@ -37,6 +37,8 @@ import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/extensions/extensions.dart' show Installed, NeedsOk, PreviousVersion;
 import 'package:hon/ui/extensions_screen.dart';
+import 'package:hon/core/reading.dart';
+import 'package:hon/core/reading_on.dart' show ReaderProblem;
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
 import 'package:image/image.dart' as img;
@@ -1415,7 +1417,7 @@ Future<void> tourPages(Audit a) async {
   root.push(MaterialPageRoute<void>(
       builder: (_) => ReaderScreen(chapter, pages: pages, start: pages.length - 1, chapters: (g, d) async {
             final c = Site.series.chapters[d > 0 ? 2 : 0];
-            return (label: c.label, load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
+            return Neighbour(label: c.label, load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
           })));
   await settle(t, 6);
   await t.drag(find.byType(PageView), Offset(-t.getSize(find.byType(PageView)).width * .8, 0));
@@ -1433,7 +1435,7 @@ Future<void> tourPages(Audit a) async {
         builder: (_) => ReaderScreen(chapter, pages: pages, start: pages.length - 1, chapters: (g, d) async {
               if (d < 0 || g.key != chapter.key) return null;
               final c = Site.series.chapters[2];
-              return (label: c.label, load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
+              return Neighbour(label: c.label, missing: const [(3, 3), (5, 12)], load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
             })));
     await settle(t, 6);
     if (mode == 'ltr') {
@@ -1451,6 +1453,34 @@ Future<void> tourPages(Audit a) async {
     root.pop();
     await settle(t);
   }
+
+  // Past the last chapter, and back from a jump to its end.
+  app.settings.pickMode(chapter, 'ltr', tall: false);
+  for (final (name, ending) in [
+    ('up to date', Ending(upToDate: true, posted: DateTime.now().subtract(const Duration(days: 3)))),
+    ('later chapters hidden', const Ending(hidden: 12)),
+    ("the site didn't answer", const Ending(silent: 'A Site With a Long Name')),
+  ]) {
+    root.push(MaterialPageRoute<void>(
+        builder: (_) => ReaderScreen(chapter, pages: pages, start: pages.length - 1, chapters: (_, _) async => null, ending: (_, _) async => ending)));
+    await settle(t, 6);
+    await t.drag(find.byType(PageView), Offset(-t.view.physicalSize.width / t.view.devicePixelRatio * .8, 0));
+    await settle(t, 6);
+    expect(find.text(tr('No next chapter')), findsNothing);
+    await a.check('Reader › after the last chapter ($name)');
+    root.pop();
+    await settle(t);
+  }
+  root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(chapter, pages: pages)));
+  await settle(t, 6);
+  await t.sendKeyEvent(LogicalKeyboardKey.end);
+  await settle(t, 4);
+  if (find.byType(Slider).evaluate().isEmpty) await t.tapAt(t.getCenter(find.byType(PageView)));
+  await settle(t, 6);
+  expect(find.byTooltip(tr('Back to page {page}', {'page': 1})), findsOneWidget);
+  await a.check('Reader › back after a jump');
+  root.pop();
+  await settle(t);
 
   // Opened before its chapter came: a spinner, or what went wrong.
   unawaited(root.push(MaterialPageRoute<void>(builder: (_) => ReaderLoading(title: Site.series.title, load: () => Completer<Widget>().future))));

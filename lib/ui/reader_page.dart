@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/gestures.dart' show Drag;
 import 'package:material_ui/material_ui.dart';
 
+import '../core/chapter_filter.dart' show missingLabel;
 import '../core/l10n.dart';
 import '../core/reading.dart';
 import '../sources/source.dart';
@@ -30,7 +31,8 @@ class ChapterGap extends StatelessWidget {
     final edge = d == 0 ? null : reading.edge(d);
     final other = edge?.link?.label;
     Widget muted(String t) => Text(t, textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: dim));
-    if (d == 0) return _Name(after!.label, tr('Finished: {chapter}', {'chapter': before!.label}), fg);
+    if (d == 0) return _Name(after!.label, tr('Finished: {chapter}', {'chapter': before!.label}), after.missing, fg);
+    final missing = d > 0 ? edge?.link?.missing ?? const <(int, int)>[] : const <(int, int)>[];
     final title = switch (d) {
       < 0 => after!.label,
       _ => other != null && reading.runsOn ? tr('Next: {chapter}', {'chapter': other}) : null,
@@ -42,6 +44,7 @@ class ChapterGap extends StatelessWidget {
         if (before != null || d < 0 && other != null && reading.runsOn) const SizedBox(height: 6),
         TitleText(title, textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: fg, fontWeight: FontWeight.w600)),
       ],
+      if (missing.isNotEmpty) ...[const SizedBox(height: 4), muted(missingLabel(missing))],
     ];
     final state = edge?.state;
     final Widget below;
@@ -50,7 +53,17 @@ class ChapterGap extends StatelessWidget {
     } else if (state == EdgeState.none) {
       below = Padding(
         padding: const EdgeInsets.only(top: 10),
-        child: Text(d > 0 ? tr('No next chapter') : tr('No previous chapter'), textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: fg)),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(d < 0 ? tr('No previous chapter') : _ended(edge!.ending), textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: fg)),
+          if (edge?.ending case Ending(upToDate: true, :final posted?)) ...[
+            const SizedBox(height: 4),
+            muted(tr('Last chapter: {when}', {'when': timeAgo(posted)})),
+          ],
+          if (edge?.ending?.silent != null) ...[
+            const SizedBox(height: 10),
+            FilledButton.tonal(onPressed: () => reading.retry(d), child: Text(tr('Retry'))),
+          ],
+        ]),
       );
     } else if (state == EdgeState.failed) {
       below = Padding(
@@ -86,12 +99,22 @@ class ChapterGap extends StatelessWidget {
   }
 }
 
+/// Why there's no chapter to read on into.
+String _ended(Ending? e) => switch (e) {
+      Ending(:final silent?) => tr("Couldn't check {site} for a new chapter", {'site': silent}),
+      Ending(:final hidden) when hidden > 0 =>
+        plural(hidden, '1 later chapter is hidden by the chapter filter', '{n} later chapters are hidden by the chapter filter'),
+      Ending(upToDate: true) => tr("You're up to date"),
+      _ => tr('No next chapter'),
+    };
+
 List<Shadow> _around(Color text) => [Shadow(color: (text == Colors.white ? Colors.black : Colors.white).withValues(alpha: .6), blurRadius: 16)];
 
 class _Name extends StatelessWidget {
   final String name, under;
+  final List<(int, int)> missing;
   final Color color;
-  const _Name(this.name, this.under, this.color);
+  const _Name(this.name, this.under, this.missing, this.color);
 
   @override
   Widget build(BuildContext context) {
@@ -112,6 +135,10 @@ class _Name extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: text.bodyLarge?.copyWith(color: color.withValues(alpha: .85), shadows: shadows)),
+            if (missing.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(missingLabel(missing), textAlign: TextAlign.center, style: text.bodyLarge?.copyWith(color: color.withValues(alpha: .85), shadows: shadows)),
+            ],
           ]),
         ),
       ),
@@ -124,8 +151,9 @@ class _Name extends StatelessWidget {
 class ChapterCue extends StatelessWidget {
   final ReadChapter chapter;
   final double beside;
+  final List<(int, int)> missing; // between the chapter turned from and this one
   final Color background;
-  const ChapterCue(this.chapter, {super.key, required this.beside, required this.background});
+  const ChapterCue(this.chapter, {super.key, required this.beside, this.missing = const [], required this.background});
 
   @override
   Widget build(BuildContext context) {
@@ -147,6 +175,7 @@ class ChapterCue extends StatelessWidget {
                 Text(chapter.label, maxLines: 4, overflow: TextOverflow.ellipsis, style: big?.copyWith(color: color, shadows: shadows)),
                 const SizedBox(height: 4),
                 Text(pages, style: text.bodyLarge?.copyWith(color: color.withValues(alpha: .85), shadows: shadows)),
+                if (missing.isNotEmpty) Text(missingLabel(missing), style: text.bodyLarge?.copyWith(color: color.withValues(alpha: .85), shadows: shadows)),
               ]),
             ),
           ),
@@ -164,8 +193,11 @@ class ChapterCue extends StatelessWidget {
             decoration: BoxDecoration(color: Colors.black.withValues(alpha: .72), borderRadius: BorderRadius.circular(Radii.md)),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-              child: TitleText(chapter.label,
-                  maxLines: 2, textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TitleText(chapter.label,
+                    maxLines: 2, textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
+                if (missing.isNotEmpty) Text(missingLabel(missing), textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: Colors.white)),
+              ]),
             ),
           ),
         ),

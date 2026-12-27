@@ -23,6 +23,7 @@ mixin _PagerView on _ReaderBase {
   late final _cue = AnimationController(vsync: this, duration: Delays.chapterName, animationBehavior: AnimationBehavior.preserve, value: 1);
   late final _cueShown = _cue.drive(_Held());
   (ReadChapter, int)? _cueFor;
+  List<(int, int)> _cueMissing = const [];
   ReadChapter? _cueLast;
 
   void cueChapter() {
@@ -32,6 +33,7 @@ mixin _PagerView on _ReaderBase {
       _cue.value = 1;
     } else if (!identical(last, chapter)) {
       _cueFor = now;
+      _cueMissing = reading.chapters.indexOf(last) < reading.chapters.indexOf(chapter) ? chapter.missing : last.missing;
       _cue.forward(from: 0);
     } else if (_cueFor != now && _cue.value < _Held.out) {
       _cue.forward(from: Motion.on ? _Held.out : 1);
@@ -58,7 +60,7 @@ mixin _PagerView on _ReaderBase {
 
   Widget _cueView() {
     final (c, _) = _cueFor!;
-    return FadeTransition(opacity: _cueShown, child: ChapterCue(c, beside: zoomed ? 0 : _beside, background: background));
+    return FadeTransition(opacity: _cueShown, child: ChapterCue(c, beside: zoomed ? 0 : _beside, missing: _cueMissing, background: background));
   }
 
   void disposePager() {

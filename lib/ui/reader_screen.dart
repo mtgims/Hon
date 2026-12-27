@@ -17,7 +17,6 @@ import '../core/settings.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
-import 'chapters.dart' show chapterPages;
 import 'gallery_card.dart' show coverKey, displayTitle, leftAt;
 import 'settings_screen.dart' show OptList, readerActions;
 import 'tokens.dart';
@@ -37,15 +36,6 @@ Map<String, String> get modeNames => {'ltr': tr('Left to right'), 'rtl': tr('Rig
 Map<String, String> get modeShortNames => {...modeNames, 'ltr': tr('Left to right', const {}, 'short'), 'rtl': tr('Right to left', const {}, 'short')};
 
 Opt opt(String key) => options.firstWhere((o) => o.key == key);
-
-/// A reader that couldn't open, in words for the reader's loading screen.
-class ReaderProblem implements Exception {
-  final String message;
-  const ReaderProblem(this.message);
-  @override
-  String toString() => message;
-}
-
 
 /// The reader's screen while what it shows is fetched (a series, a chapter, an archive's pages):
 /// up at once with a spinner, then the reader; what went wrong shows here, with Retry.
@@ -125,7 +115,10 @@ class ReaderScreen extends StatefulWidget {
 
   /// Finds the chapters before and after, so reading runs on from one into the next.
   final FindNeighbour? chapters;
-  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.within, this.chapters});
+
+  /// Looks past the last chapter.
+  final FindEnding? ending;
+  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.within, this.chapters, this.ending});
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
@@ -216,6 +209,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       start: widget.start,
       within: widget.within,
       find: widget.chapters,
+      ending: widget.ending,
       record: app.history.record,
       sizeOf: (c, i) => fileSizes[image(c, i)],
       runOn: () => app.settings.b('reader.runOn'))
@@ -444,7 +438,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   Future<void> _readChapter(Gallery series, ChapterEntry e, Spot? at) async {
     _wanted = e;
     if (e.gallery.key == chapter.gallery.key) return at == chapterStart ? jumpTo(0) : null;
-    final c = await chapterPages(series, e);
+    final c = await app.readingOn.pages(series, e);
     if (!mounted || !identical(_wanted, e)) return;
     final spot = at ?? leftAt(e.gallery);
     pageZoom.forget();
@@ -773,7 +767,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       onRetry: () => setState(() => retryTick[key] = (retryTick[key] ?? 0) + 1),
       elsewhere: c.pages == null ? elsewhere(c.gallery, app.sources) : const [],
       onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-          builder: (_) => ReaderScreen(galleryOn(c.gallery, s), start: i, chapters: widget.chapters))),
+          builder: (_) => ReaderScreen(galleryOn(c.gallery, s), start: i, chapters: widget.chapters, ending: widget.ending))),
     );
   }
 

@@ -260,7 +260,7 @@ void main() {
     await start(t);
     final files = await end.pages(t);
     Future<Neighbour?> neighbours(Gallery g, int d) async =>
-        d < 0 || g.key == end.second.key ? null : (label: 'Chapter 0', load: () async => (gallery: end.second, pages: files));
+        d < 0 || g.key == end.second.key ? null : Neighbour(label: 'Chapter 0', load: () async => (gallery: end.second, pages: files));
     app.settings.pickMode(end.first, 'webtoon', tall: true);
     await t.pumpWidget(MaterialApp(home: ReaderScreen(end.first, pages: files, chapters: neighbours)));
     await end.load(t);

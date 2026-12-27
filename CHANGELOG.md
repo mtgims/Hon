@@ -85,6 +85,8 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Go back after an extension update.** Hon keeps the version you had before. If an update breaks something, go back on the extension's page. Hon asks before a big update, even when updates install by themselves.
 - **Turn the page while zoomed in.** At the edge of a zoomed page, one more swipe turns it, and the next page keeps the zoom. Settings › Reader › Keep the zoom on the next page turns that off.
 - **Back to where you were.** After you drag the page slider, a button beside it returns to the page you left. A look at the last page no longer marks the chapter as read.
+- **New chapters at the end.** Near the end of the last chapter, Hon asks its site for a new one and reads on into it. If there is none, it says you're up to date. Settings › Reader › Look for new chapters at the end turns this off.
+- **Missing chapters while reading.** When you read on from chapter 12 into 15, the reader says that 13 and 14 are missing.
 
 ### Changed
 - **Cover size.** Three covers across on a phone, four to seven on a tablet or PC. On a phone you can pick 2, 3 or 4 in Settings › Cover grid.

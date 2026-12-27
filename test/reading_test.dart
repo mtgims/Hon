@@ -28,7 +28,7 @@ class _Series {
     final i = numberOf(from) + d;
     finds.add((numberOf(from), d));
     if (i < 1 || i > n) return null;
-    return (
+    return Neighbour(
       label: 'Chapter $i',
       load: () async {
         loads.add(i);
@@ -45,8 +45,8 @@ class _Series {
     spots.add((page, within));
   }
 
-  Reading open(int i, {int start = 0, bool Function()? runOn}) =>
-      Reading((gallery: chapter(i), pages: null), start: start, label: 'Chapter $i', find: find, record: record, runOn: runOn);
+  Reading open(int i, {int start = 0, bool Function()? runOn, FindEnding? ending}) =>
+      Reading((gallery: chapter(i), pages: null), start: start, label: 'Chapter $i', find: find, record: record, runOn: runOn, ending: ending);
 }
 
 Future<void> idle() => Future<void>.delayed(Duration.zero);
@@ -138,6 +138,9 @@ void main() {
     expect(r.page, 3);
     r.show(r.at + 1);
     expect(r.jumpedFrom, isNull, reason: 'turning pages never brings it up');
+    r.jumpTo(5);
+    r.show(r.at - 1);
+    expect(r.jumpedFrom, isNull, reason: 'back on page 4 by itself');
   });
 
   test('on the strip, a look at a short last page stays one when it scrolls a little', () async {
@@ -154,6 +157,50 @@ void main() {
     expect(s.recorded, [(1, 3)]);
     r.show(r.slotOf(r.chapter, 4), within: .5);
     expect(s.recorded.last, (1, 4), reason: 'scrolled to, it is read');
+  });
+
+  test('near the end of the last chapter its site is asked once, and a new chapter is read on into', () async {
+    final s = _Series(2), asked = <int>[];
+    final answer = Completer<Ending>();
+    final r = s.open(1, start: 4, ending: (g, _) {
+      asked.add(s.numberOf(g));
+      return answer.future;
+    });
+    r.arrange(paged: true);
+    await idle();
+    await idle();
+    expect(asked, isEmpty, reason: 'chapter 2 comes after');
+    r.show(r.slotOf(r.chapters.last, 0));
+    await idle();
+    expect(asked, isEmpty, reason: 'four more pages');
+    r.show(r.slotOf(r.chapters.last, 2));
+    r.show(r.slots.length - 1);
+    expect(asked, [2]);
+    expect(r.edge(1).state, EdgeState.finding, reason: 'at the end, it waits for the answer');
+    final third = Gallery(source: 'none', id: 's', title: 'S', kind: 'series', chapter: 'c3', pages: 5);
+    answer.complete(Ending(next: Neighbour(label: 'Chapter 3', load: () async => (gallery: third, pages: null))));
+    await idle();
+    await idle();
+    await idle();
+    expect((r.chapter.label, r.page), ('Chapter 3', 0));
+  });
+
+  test("with nothing newer the end says so, and Retry asks again a site that didn't answer", () async {
+    final s = _Series(1);
+    var answers = [const Ending(silent: 'Site'), const Ending(upToDate: true)];
+    final r = s.open(1, start: 3, ending: (_, _) async => answers.removeAt(0));
+    r.arrange(paged: true);
+    await idle();
+    await idle();
+    expect((r.edge(1).state, r.edge(1).ending?.silent), (EdgeState.none, 'Site'));
+    r.retry(1);
+    await idle();
+    expect(r.edge(1).ending?.upToDate, isTrue);
+    r.show(r.slots.length - 1);
+    r.show(r.slotOf(r.chapter, 0));
+    r.show(r.slots.length - 1);
+    await idle();
+    expect(answers, isEmpty, reason: 'asked no more');
   });
 
   test('a gap counts as the end of the chapter before it', () async {
@@ -243,7 +290,7 @@ void main() {
         start: 1,
         find: (g, d) async => d < 0
             ? null
-            : (label: 'B', load: () async => fail ? throw Exception('offline') : (gallery: Gallery(source: 'none', id: 'b', title: 'B', pages: 2), pages: null)),
+            : Neighbour(label: 'B', load: () async => fail ? throw Exception('offline') : (gallery: Gallery(source: 'none', id: 'b', title: 'B', pages: 2), pages: null)),
         record: (_, _, {within, quiet = false}) {});
     r.arrange(paged: false);
     await idle();

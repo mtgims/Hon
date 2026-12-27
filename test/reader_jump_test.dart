@@ -19,7 +19,7 @@ Future<void> open(WidgetTester t, {String mode = 'ltr', String layout = 'desktop
     ..set('reader.pageNumber', true);
   final files = await pages(t);
   app.settings.pickMode(first, mode, tall: true);
-  Future<Neighbour?> next(Gallery g, int d) async => d < 0 || g.key == second.key ? null : (label: 'Chapter 0', load: () async => (gallery: second, pages: files));
+  Future<Neighbour?> next(Gallery g, int d) async => d < 0 || g.key == second.key ? null : Neighbour(label: 'Chapter 0', load: () async => (gallery: second, pages: files));
   await t.pumpWidget(MaterialApp(home: ReaderScreen(first, pages: files, start: 1, chapters: next)));
   await load(t);
 }
@@ -76,6 +76,26 @@ void main() {
       expect(app.history.of(second)?.page, 0);
       await hold(t, LogicalKeyboardKey.arrowRight, 20);
       expect(app.history.of(second)!.page, greaterThan(0), reason: 'and holding it goes on there');
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final mode in ['ltr', 'webtoon']) {
+    testWidgets('reading on past missing chapters says which ($mode)', (t) async {
+      await start(t);
+      final files = await pages(t);
+      app.settings.pickMode(first, mode, tall: true);
+      await t.pumpWidget(MaterialApp(home: ReaderScreen(first, pages: files, start: 4, chapters: (g, d) async => d < 0 || g.key == second.key
+          ? null
+          : Neighbour(label: 'Chapter 0', missing: const [(13, 14)], load: () async => (gallery: second, pages: files)))));
+      await load(t);
+      // On the strip the gap already shows under the short last page.
+      if (mode == 'ltr') expect(find.text('Missing chapters 13–14'), findsNothing);
+      for (var i = 0; i < 6 && find.text('Missing chapters 13–14').evaluate().isEmpty; i++) {
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await load(t);
+      }
+      expect(find.text('Missing chapters 13–14'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     });
   }

@@ -69,7 +69,7 @@ void main() {
       var loaded = 0;
       Future<Neighbour?> neighbours(Gallery g, int d) async => d < 0 || g.key == second.key
           ? null
-          : (
+          : Neighbour(
               label: 'Chapter 0',
               load: () async {
                 loaded++;
@@ -109,7 +109,7 @@ void main() {
       await start(t);
       final files = await pages(t);
       Future<Neighbour?> neighbours(Gallery g, int d) async =>
-          d > 0 || g.key == first.key ? null : (label: 'Chapter -1', load: () async => (gallery: first, pages: files));
+          d > 0 || g.key == first.key ? null : Neighbour(label: 'Chapter -1', load: () async => (gallery: first, pages: files));
       app.settings.pickMode(second, mode, tall: true);
       await t.pumpWidget(MaterialApp(home: ReaderScreen(second, pages: files, chapters: neighbours)));
       await load(t);
@@ -134,7 +134,7 @@ void main() {
     final files = await pages(t);
     app.settings.pickMode(first, 'ltr', tall: true);
     await t.pumpWidget(MaterialApp(
-        home: ReaderScreen(first, pages: files, start: 4, chapters: (g, d) async => d < 0 || g.key == second.key ? null : (label: 'Chapter 0', load: () async => (gallery: second, pages: files)))));
+        home: ReaderScreen(first, pages: files, start: 4, chapters: (g, d) async => d < 0 || g.key == second.key ? null : Neighbour(label: 'Chapter 0', load: () async => (gallery: second, pages: files)))));
     await load(t);
     final glow = find.byWidgetPredicate((w) => w is CustomPaint && w.painter is GlowBehind);
     expect(glow, findsNothing);
@@ -164,7 +164,7 @@ void main() {
       }
       app.settings.pickMode(first, mode, tall: true);
       await t.pumpWidget(MaterialApp(
-          home: ReaderScreen(first, pages: files, start: 2, chapters: (g, d) async => d < 0 || g.key == second.key ? null : (label: 'Chapter 0', load: () async => (gallery: second, pages: files)))));
+          home: ReaderScreen(first, pages: files, start: 2, chapters: (g, d) async => d < 0 || g.key == second.key ? null : Neighbour(label: 'Chapter 0', load: () async => (gallery: second, pages: files)))));
       await load(t);
       // A light's small copies of the pages are the only pictures decoded this narrow.
       final narrow = BoxImage(FileImage(files.first.file), width: 48, height: 1 << 20, fit: BoxFit.contain, page: true);

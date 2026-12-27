@@ -51,6 +51,14 @@ class SeriesPages {
     return l.future;
   }
 
+  /// [g] with the chapters that came out since, unless its page was seen [within] that time.
+  Future<Gallery> newest(Source src, Gallery g, {required Duration within, Stop? stop}) async {
+    if (_seen[g.seriesKey] case (final seen, final at) when DateTime.now().difference(at) <= within) return seen;
+    final now = await src.latest(g, stop: stop);
+    remember(now);
+    return now;
+  }
+
   /// The last page seen of the series [seriesKey] this run, with its chapters.
   Gallery? known(String seriesKey) => _seen[seriesKey]?.$1;
 

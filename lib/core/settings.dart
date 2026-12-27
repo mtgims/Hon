@@ -177,6 +177,7 @@ const options = <Opt>[
   Opt('reader.pageNumber', 'Reader', 'Always show page number', SType.toggle, false),
   Opt('reader.resume', 'Reader', 'Resume where you left off', SType.toggle, true),
   Opt('reader.runOn', 'Reader', 'Read on into the next chapter', SType.toggle, true),
+  Opt('reader.askNext', 'Reader', 'Look for new chapters at the end', SType.toggle, true),
   Opt('reader.glow', 'Reader', 'Colors from the pages between chapters', SType.toggle, true),
   Opt('reader.chapters', 'Reader', 'Chapters beside the page', SType.toggle, false, ui: 'desktop'),
   Opt('reader.wheel', 'Reader', 'Mouse wheel', SType.choice, 'page', ui: 'desktop',
