@@ -156,6 +156,15 @@ class ImageCacheDisk {
     }
   }
 
+  /// So [key] is fetched anew the next time.
+  Future<void> forget(String key) async {
+    try {
+      await _f(key).delete();
+    } on FileSystemException {
+      // It wasn't kept.
+    }
+  }
+
   Future<void> clear() async {
     if (await dir.exists()) await dir.delete(recursive: true);
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -323,16 +324,22 @@ class GalleryCover extends StatelessWidget {
                   : f.connectionState == ConnectionState.done ? const NoCover() : const SizedBox())
           : g.thumb.isEmpty ? const NoCover() : img(AppImage.url(g.thumb, source: g.source)),
     );
-    return large ? LargeCover(g, item: it, fit: fit, child: cover) : cover;
+    return large ? LargeCover(g, item: it, fit: fit, find: true, child: cover) : cover;
   }
 }
 
 /// [child], the cover [g] has, until its source's larger picture is in and may be shown.
 class LargeCover extends StatefulWidget {
-  const LargeCover(this.g, {super.key, this.item, required this.fit, required this.child});
+  const LargeCover(this.g, {super.key, this.item, required this.fit, this.find = false, this.ready = true, required this.child});
   final Gallery g;
   final LibraryItem? item;
   final BoxFit fit;
+
+  /// Asks the source for the larger picture's address when the library doesn't have it.
+  final bool find;
+
+  /// Whether [g] is all there is to know of the title, enough to look for it elsewhere.
+  final bool ready;
   final Widget child;
 
   @override
@@ -342,6 +349,7 @@ class LargeCover extends StatefulWidget {
 class _LargeCoverState extends State<LargeCover> {
   var _may = false;
   var _stop = Stop();
+  Timer? _finding;
 
   @override
   void initState() {
@@ -350,18 +358,39 @@ class _LargeCoverState extends State<LargeCover> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _find();
+  }
+
+  /// Once it has been on screen a moment: not for covers only swiped past.
+  void _find() {
+    _finding?.cancel();
+    if (!widget.ready || !TickerMode.valuesOf(context).enabled) return;
+    _finding = Timer(const Duration(milliseconds: 600), () async {
+      final stop = _stop;
+      if (widget.find && widget.g.cover.isEmpty) await app.largeCovers.find(widget.g, stop: stop);
+      if (!mounted || stop.stopped || context.size == null) return;
+      final px = context.size!.width * MediaQuery.devicePixelRatioOf(context);
+      await app.catalogueCovers.find(app.shelf[widget.g.seriesKey]?.gallery ?? widget.g, widget.item, px, stop: stop);
+    });
+  }
+
+  @override
   void didUpdateWidget(LargeCover old) {
     super.didUpdateWidget(old);
     final a = old.g, b = widget.g;
-    if (a.cover == b.cover && a.thumb == b.thumb && old.item?.art?.path == widget.item?.art?.path && (old.item == null) == (widget.item == null)) return;
+    if (old.ready != widget.ready) _find();
+    if (a.key == b.key && a.cover == b.cover && a.thumb == b.thumb && old.item?.art?.path == widget.item?.art?.path && (old.item == null) == (widget.item == null)) return;
     _stop.stop();
     _stop = Stop();
     _ask();
+    _find();
   }
 
   void _ask() {
     final stop = _stop;
-    switch (app.largeCovers.mayShow(widget.g, widget.item, stop: stop)) {
+    switch (app.largeCovers.mayReplace(widget.g, widget.item, stop: stop)) {
       case final bool may:
         _may = may;
       case final Future<bool> later:
@@ -374,6 +403,7 @@ class _LargeCoverState extends State<LargeCover> {
 
   @override
   void dispose() {
+    _finding?.cancel();
     _stop.stop();
     super.dispose();
   }
@@ -382,16 +412,28 @@ class _LargeCoverState extends State<LargeCover> {
   Widget build(BuildContext context) {
     final g = widget.g;
     if (!_may) return widget.child;
-    return LayoutBuilder(
-        builder: (context, box) => CoverImage(
-              BoxImage.of(context, AppImage.url(g.cover, source: g.source), box.biggest, widget.fit),
-              fit: widget.fit,
-              colorKey: coverKey(g, widget.item),
-              gaplessPlayback: true,
-              frameBuilder: (_, child, frame, sync) => frame != null || sync ? child : widget.child,
-              errorBuilder: (_, _, _) => widget.child,
-            ));
+    final sources = g.cover.isEmpty || g.cover == g.thumb
+        ? widget.child
+        : _over(widget.child, AppImage.url(g.cover, source: g.source), colorKey: coverKey(g, widget.item));
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.catalogueCovers, app.settings.part('detail.largePicture'), app.settings.part('catalogue.on')]),
+      builder: (_, _) => switch (app.catalogueCovers.of(g)) {
+        final url? => _over(sources, AppImage.url(url)),
+        null => sources,
+      },
+    );
   }
+
+  /// [image] once it's in; [below] until then, and when it can't be had.
+  Widget _over(Widget below, AppImage image, {String? colorKey}) => LayoutBuilder(
+      builder: (context, box) => CoverImage(
+            BoxImage.of(context, image, box.biggest, widget.fit),
+            fit: widget.fit,
+            colorKey: colorKey,
+            gaplessPlayback: true,
+            frameBuilder: (_, child, frame, sync) => frame != null || sync ? child : below,
+            errorBuilder: (_, _, _) => below,
+          ));
 }
 
 /// "36 left", or what there is of one not started.

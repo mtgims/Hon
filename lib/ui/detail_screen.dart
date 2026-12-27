@@ -255,7 +255,7 @@ class _DetailScreenState extends State<DetailScreen> {
             }
             return blank;
           });
-      return blurred ? usual : LargeCover(g, key: ValueKey(_coverTry), item: it, fit: fit, child: usual);
+      return blurred ? usual : LargeCover(g, key: ValueKey(_coverTry), item: it, fit: fit, ready: !loading, child: usual);
     }
 
     final look = switch (s.s('detail.cover')) { 'side' => CoverLook.side, 'none' => CoverLook.none, _ => CoverLook.poster };

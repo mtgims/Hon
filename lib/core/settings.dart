@@ -127,6 +127,8 @@ const options = <Opt>[
   Opt('grid.hideSaved', 'Cover grid', 'Hide already downloaded while browsing', SType.toggle, false, main: true),
   Opt('detail.cover', 'Title page', 'Cover', SType.choice, 'large', main: true, ui: 'touch',
       choices: {'large': 'Large, behind the title', 'side': 'Beside the title', 'none': 'Hidden'}),
+  Opt('detail.largePicture', 'Title page', 'Large cover pictures', SType.choice, 'sharpest',
+      choices: {'sharpest': 'Source or MangaBaka', 'source': 'Only the source'}),
   Opt('detail.coverColors', 'Title page', 'Colors from the cover', SType.toggle, true, main: true),
   Opt('detail.bar', 'Title page', 'Keep the buttons at the bottom', SType.toggle, true, ui: 'touch'),
   Opt('fav.askFolder', 'Title page', 'Ask which favorites folder', SType.toggle, true),

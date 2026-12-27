@@ -19,11 +19,15 @@ class FakeTitle {
       this.mu = 0,
       this.state = 'active',
       this.english = '',
-      this.fanEnglish = ''});
+      this.fanEnglish = '',
+      this.chapters = '40',
+      this.coverWidth = 490});
   final int id;
   final String title, type, status, rating, state;
   final List<String> genres, tags, authors, artists;
   final int year;
+  final String chapters;
+  final int coverWidth;
 
   /// With [english], [title] is the romanized original and this the official English name;
   /// [fanEnglish] another English one that isn't marked so.
@@ -52,7 +56,7 @@ Map<String, Object?> mbSeries(FakeTitle t, {String base = 'https://cdn.example.t
       },
       'cover': {
         'url_template': base.isEmpty ? null : '$base/cover/w{width}/${t.id}.{format}',
-        'raw': {'url': '$base/raw/${t.id}', 'size': 1000, 'height': 700, 'width': 490, 'format': 'jpeg'},
+        'raw': {'url': '$base/raw/${t.id}', 'size': 1000, 'height': t.coverWidth * 10 ~/ 7, 'width': t.coverWidth, 'format': 'jpeg'},
         'x150': {'x1': '$base/x150/${t.id}'},
       },
       'authors': t.authors,
@@ -72,7 +76,7 @@ Map<String, Object?> mbSeries(FakeTitle t, {String base = 'https://cdn.example.t
         'global': {'current': t.id, 'history': {'1d': t.id, '1w': t.id}},
       },
       'final_volume': null,
-      'total_chapters': '40',
+      'total_chapters': t.chapters,
       'links': const <String>[],
       'titles': [
         if (t.english.isEmpty)

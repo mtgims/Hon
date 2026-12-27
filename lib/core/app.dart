@@ -44,6 +44,7 @@ import 'image_cache.dart';
 import 'copies.dart';
 import 'cover_colors.dart';
 import 'catalogue.dart';
+import 'catalogue_covers.dart';
 import 'series.dart';
 import 'summaries.dart';
 import 'work.dart';
@@ -71,7 +72,8 @@ class App {
   final Downloads downloads;
   final History history;
   final ImageCacheDisk images;
-  late final largeCovers = LargeCovers(images);
+  late final largeCovers = LargeCovers(images, shelf, sources);
+  late final CatalogueCovers catalogueCovers;
   final Extensions extensions;
 
   /// Longest rate-limit or Retry-After wait right now, for any source.
@@ -361,6 +363,8 @@ class App {
     a.summaries = Summaries(db, shelf, history, settings, library);
     a.backups = Backups(shelf, history, a.summaries, settings, extensions,
         dir: persist ? Directory(p.join(data, 'before-restore')) : null, version: () => a.updates.current);
+    a.catalogueCovers = CatalogueCovers(() => a.catalogue, images, shelf, settings, a.largeCovers, jf('covers.json'));
+    await a.catalogueCovers.load();
     a.sync = DeviceSync(shelf: shelf, history: history, settings: settings, secrets: sec, net: net, backups: a.backups, file: jf('sync.json'));
     history.onCleared = () => unawaited(a.backups.forgetHistory().then((_) {}, onError: (Object _) {}));
     if (bringIn) {
@@ -466,7 +470,8 @@ class App {
   Future<void> _trimImages() async {
     // A library that couldn't be read looks empty.
     if (shelf.db.unreadable != null) return;
-    await images.trim(keep: [for (final e in shelf.entries.values) e.gallery.thumb]);
+    catalogueCovers.tidy();
+    await images.trim(keep: [for (final e in shelf.entries.values) ...[e.gallery.thumb, if (e.gallery.cover.isNotEmpty) e.gallery.cover], ...catalogueCovers.inLibrary]);
   }
 
   Future<void> start() async {
@@ -507,6 +512,7 @@ class App {
         (tr('your settings'), earlierSettings.file),
         if (extensions.checksFile case final f?) (tr('your extensions'), f),
         (tr('your linked devices'), sync.file),
+        (tr('your covers'), catalogueCovers.file),
         (tr('your backup'), autoBackup),
       ];
 

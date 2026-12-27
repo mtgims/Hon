@@ -207,7 +207,7 @@ artist=someone
 Nothing about you or your library is collected. Hon only contacts:
 
 - **the update address**, GitHub by default, for new versions (Settings › Hon updates);
-- **[MangaBaka](https://mangabaka.org) and [MangaUpdates](https://www.mangaupdates.com)**, for the catalogue (Settings › Browse › Catalogue turns it off);
+- **[MangaBaka](https://mangabaka.org) and [MangaUpdates](https://www.mangaupdates.com)**, for the catalogue (Settings › Browse › Catalogue turns it off). Hon also looks titles up on MangaBaka by name for a sharper large cover when their source only has a small one (Settings › Title page › Large cover pictures);
 - **the sites and repos of the extensions you add;**
 - **public [Nostr](https://nostr.com) relays, only if you link devices** (Settings › Sync, where you can change them). Your library and reading progress go through them encrypted. A relay sees your internet address, when something is sent and roughly how much.
 
