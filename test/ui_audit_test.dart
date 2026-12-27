@@ -1248,6 +1248,7 @@ Future<void> tourPages(Audit a) async {
       app.extensions.addRepo(repo);
       await app.extensions.installTheme(repo.themes.single, repo);
       await app.extensions.addSite('wp', {'id': 'com.mine', 'name': 'Mine', 'site': 'https://mine.com', 'languages': ['en']});
+      await d.delete(recursive: true);
     });
   }
   nav.go('home');
