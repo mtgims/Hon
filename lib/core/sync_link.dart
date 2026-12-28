@@ -8,6 +8,7 @@ import 'package:extension_engine/extension_engine.dart' show Awake, AwakeTimer;
 import 'package:flutter/foundation.dart';
 
 import 'linking.dart';
+import 'nearby.dart';
 import 'relays.dart';
 import 'store.dart';
 import 'sync.dart';
@@ -16,8 +17,8 @@ import 'work.dart';
 
 /// Another linked device: when it last left something, and with [removes] how many titles its
 /// changes would take away here, which wait for the user ([SyncLink.answer]). [getting]: its first
-/// changes are on their way.
-typedef LinkedDevice = ({String public, String name, DateTime? at, int? removes, bool getting});
+/// changes are on their way. [near]: talked to directly right now.
+typedef LinkedDevice = ({String public, String name, DateTime? at, int? removes, bool getting, bool near});
 
 /// How long things wait: [quiet] after the last change here before it's left for the others,
 /// [most] when changes keep coming, [echo] after changes that came from another device, [again]
@@ -31,8 +32,12 @@ typedef SyncTimes = ({Duration quiet, Duration most, Duration echo, Duration aga
 /// each in pieces and in two places by turns, then a notice that says which to read. So what the
 /// last notice names stays whole while the next is on its way. Others read only what they don't
 /// have: the tail, or both when they last read before the full one was made.
+///
+/// Devices that are [Nearby] each other also talk directly: each says how far its changes go
+/// ("has"), the other asks for what comes after what it read ("want"), and says when it has it
+/// ("got"). Both ways count alike, so nothing is read twice, and either is enough.
 class SyncLink extends ChangeNotifier {
-  SyncLink({required this.sync, required this.file, required this._keys, required this.name, required this.rooms, required this.onKeys, this.beforeJoin,
+  SyncLink({required this.sync, required this.file, required this._keys, required this.name, required this.rooms, required this.onKeys, this.beforeJoin, this.nearby,
       this.times = (quiet: const Duration(seconds: 5), most: const Duration(minutes: 1), echo: const Duration(seconds: 30), again: const Duration(seconds: 10), first: const Duration(minutes: 5))});
 
   final Sync sync;
@@ -46,20 +51,31 @@ class SyncLink extends ChangeNotifier {
   /// Before the first changes of the others come in.
   final Future<void> Function()? beforeJoin;
 
+  /// How devices on the same network are reached; null when the user wants only relays.
+  final Nearby? Function()? nearby;
+
   /// What the others call this device.
   String name;
   SyncKeys _keys;
   SyncKeys get keys => _keys;
 
   /// Why nothing goes through right now: [RelaysFailed], [WrongClock], [LinkLost]… Null when fine.
-  Object? failure;
+  Object? get failure {
+    if (_nearFailure case final e?) return e;
+    // With everyone here, relays that don't work are no trouble.
+    if (_failure is RelaysFailed && _nears.isNotEmpty && _others.keys.every(_nears.containsKey)) return null;
+    return _failure;
+  }
+
+  set failure(Object? e) => _failure = e;
+  Object? _failure, _nearFailure;
 
   /// When this device last left what it has.
   DateTime? get leftAt => _mine == null ? null : DateTime.fromMillisecondsSinceEpoch(_mine!.at);
 
   List<LinkedDevice> get devices => [
         for (final MapEntry(key: public, value: o) in _others.entries)
-          (public: public, name: o.name, at: o.at == 0 ? null : DateTime.fromMillisecondsSinceEpoch(o.at), removes: _refused[public]?.removes, getting: o.run.isEmpty && !_refused.containsKey(public) && (o.at != 0 || (_met[public]?.isActive ?? false))),
+          (public: public, name: o.name, at: o.at == 0 ? null : DateTime.fromMillisecondsSinceEpoch(o.at), removes: _refused[public]?.removes, getting: o.run.isEmpty && !_refused.containsKey(public) && (o.at != 0 || (_met[public]?.isActive ?? false)), near: _nears.containsKey(public)),
       ];
 
   static const _keepFor = Duration(days: 3), _mostPieces = 1000, _smallTail = 64 << 10;
@@ -68,6 +84,7 @@ class SyncLink extends ChangeNotifier {
   Room? _room;
   var _ready = false, _joined = true, _taking = false;
   _Mine? _mine;
+  _Count? _count;
   final _others = <String, _Other>{};
   final _met = <String, AwakeTimer>{};
   final _notices = <String, _Notice>{};
@@ -90,20 +107,22 @@ class SyncLink extends ChangeNotifier {
     if (!await _stop.step(sync.on)) await _stop.step(sync.start());
     sync.shelf.db.onChange.add(_changed);
     _enter();
+    _seeking = Awake.periodic(times.again * 3, () => unawaited(_seek()));
     // Relays promise nothing: what's there is left again now and then, also if Hon stays open.
     _refresh = Awake.periodic(const Duration(hours: 1), () => _leaveIn(Duration.zero, onlyOld: true));
   }
 
-  AwakeTimer? _refresh;
+  AwakeTimer? _refresh, _seeking;
 
   /// Meets the others again over new connections: the old ones may be dead, or the relays others.
   void enter() {
     if (_stop.stopped || _room == null) return;
     _room!.close();
-    _enter();
+    _part();
+    _enter(again: true);
   }
 
-  void _enter() {
+  void _enter({bool again = false}) {
     _ready = false;
     _notices.clear();
     _moves.clear();
@@ -113,6 +132,15 @@ class SyncLink extends ChangeNotifier {
       _soon();
     })
       ..open();
+    if (nearby?.call() case final n?) {
+      final d = Door(
+        keys: () => [_keys.shared, ..._keys.old],
+        hello: () async => {'me': _me, 'name': name, 'port': (await n.addresses()).firstOrNull?.port},
+        onPeer: _came,
+      );
+      _door = (n, d);
+      unawaited(n.open(d).then((_) => again ? n.refresh() : null).then((_) => _seek()));
+    }
   }
 
   /// A device that was just linked, before it left anything.
@@ -134,6 +162,7 @@ class SyncLink extends ChangeNotifier {
       if (public == _me) return _room!.after(l.at);
       if (n == null) return;
       _notices[public] = n;
+      if (_others[public] case final o?) o.said = n.addresses;
     }
     if (_ready) _soon();
   }
@@ -161,15 +190,16 @@ class SyncLink extends ChangeNotifier {
     _latest?.cancel();
     _leave = true;
     _soon();
+    unawaited(_talk(tell: true));
   }
 
   void _soon() => unawaited(_work());
 
   /// Takes and leaves everything there is now: when the user asks, or on leaving Hon.
   Future<void> now() async {
-    if (_stop.stopped || !_ready) return;
+    if (_stop.stopped || (!_ready && _nears.isEmpty)) return;
     _leaveIn(Duration.zero);
-    await _idle?.future;
+    await Future.wait([?_idle?.future, _handed()]);
   }
 
   Future<void> _work() async {
@@ -182,6 +212,7 @@ class SyncLink extends ChangeNotifier {
     final idle = _idle = Completer<void>();
     _next?.cancel();
     final before = failure;
+    Object? seen() => failure;
     try {
       do {
         _again = false;
@@ -199,23 +230,24 @@ class SyncLink extends ChangeNotifier {
             rethrow;
           }
         }
-        failure = null;
+        _failure = null;
+        if (_nears.isEmpty) _nearFailure = null;
         whole ? _failures = 0 : _tryAgain();
       } while (_again && !_stop.stopped);
     } on Stopped {
       // Nothing to say: it was closed.
     } on Object catch (e) {
       if (!_stop.stopped) {
-        failure = e;
+        _failure = e;
         if (e is! LinkLost) _tryAgain();
       }
     } finally {
       _working = false;
       idle.complete();
       if (!_stop.stopped) {
-        if (!identical(before, failure)) notifyListeners();
+        if (!identical(before, seen())) notifyListeners();
         // Heard while it failed.
-        if (_again && failure == null) _soon();
+        if (_again && _failure == null) _soon();
       }
     }
   }
@@ -245,36 +277,52 @@ class SyncLink extends ChangeNotifier {
     ]) {
       final bytes = await _fetch(public, part);
       if (bytes == null) return false;
-      if (!_joined) await _stop.step(beforeJoin?.call() ?? Future<void>.value());
-      final Taken t;
-      _taking = true;
-      try {
-        t = await sync.take(bytes, joining: !_joined, removals: _answers[public] == true, keep: _answers[public] == false);
-      } finally {
-        _taking = false;
-      }
-      _stop.check();
-      if (t.refused) {
-        _refused[public] = (upTo: n.upTo, removes: t.removed);
-        notifyListeners();
-        return true;
-      }
-      o
-        ..run = n.run
-        ..upTo = upTo;
-      _save();
-      // The others hear of it from the device it came from; this is for one that can't reach it.
-      _leaveIn(times.echo);
+      if (!await _apply(public, bytes, run: n.run, upTo: upTo, of: n.upTo)) return true;
     }
+    _tookAll(public);
+    return true;
+  }
+
+  /// Takes [bytes] of a device's changes, all up to [upTo] of the [of] it has. False when they wait
+  /// for the user.
+  Future<bool> _apply(String public, Uint8List bytes, {required String run, required int upTo, required int of}) => _oneTaking.run(() async {
+        if (!_joined) await _stop.step(beforeJoin?.call() ?? Future<void>.value());
+        final Taken t;
+        _taking = true;
+        try {
+          t = await sync.take(bytes, joining: !_joined, removals: _answers[public] == true, keep: _answers[public] == false);
+        } finally {
+          _taking = false;
+        }
+        _stop.check();
+        if (t.refused) {
+          _refused[public] = (upTo: of, removes: t.removed);
+          notifyListeners();
+          return false;
+        }
+        final o = _others[public];
+        if (o != null && (o.run != run || o.upTo < upTo)) {
+          o
+            ..run = run
+            ..upTo = upTo;
+        }
+        _save();
+        // The others hear of it from the device it came from; this is for one that can't reach it.
+        _leaveIn(times.echo);
+        return true;
+      }, stop: _stop);
+  final _oneTaking = Pool(1);
+
+  void _tookAll(String public) {
     if (!_joined) {
       _joined = true;
       _leave = true;
       _save();
+      _leaveIn(Duration.zero);
     }
     _refused.remove(public);
     _answers.remove(public);
     notifyListeners();
-    return true;
   }
 
   static List<String> _names(String public, _Part part) => [for (var i = 0; i < part.pieces; i++) '$public/${part.place}/$i'];
@@ -291,9 +339,243 @@ class SyncLink extends ChangeNotifier {
   void answer(String public, {required bool remove}) {
     _answers[public] = remove;
     _soon();
+    unawaited(_talk());
+  }
+
+  // ---------------------------------------------------------------- directly
+
+  (Nearby, Door)? _door;
+  final _nears = <String, _Near>{};
+  var _talking = false, _talkAgain = false, _tell = false, _seekingNow = false;
+  DateTime? _searched;
+  static const _mostWait = Duration(minutes: 5), _handing = Duration(seconds: 3), _searchEvery = Duration(hours: 1);
+
+  void _came(NearPeer p, int which) {
+    final me = p.hello['me'];
+    if (_stop.stopped || me is! String || me == _me || !RegExp(r'^0[23][0-9a-f]{64}$').hasMatch(me)) return p.close();
+    if (which > 0) {
+      // It was off when the others went on with another key.
+      final id = _keyId(_keys.old[which - 1]);
+      if (_moved[id] case final m?) unawaited(p.send({'moved': m}));
+      return p.closeSoon();
+    }
+    if (_nears[me] case final had?) {
+      // Both called at once: both keep the same one, that of the device whose name comes first.
+      if (had.peer.called != p.called && p.called != (_me.compareTo(me) < 0)) return p.close();
+      _nears.remove(me);
+      had.peer
+        ..onClose = null
+        ..close();
+      had.asked?.complete(null);
+    }
+    final o = _others.putIfAbsent(me, () => _Other('?')), near = _nears[me] = _Near(p);
+    _named(o, p.hello['name']);
+    if (p.address case final a?) {
+      o.near = addressText(a);
+    } else if (p.hello['port'] case final int port when addressIn('${p.host}:$port') != null) {
+      o.near = '${p.host}:$port';
+    }
+    _save();
+    p
+      ..onMessage = ((m, body) => _told(me, near, m, body))
+      ..onClose = () {
+        near.asked?.complete(null);
+        near.asked = null;
+        if (!identical(_nears[me], near)) return;
+        _nears.remove(me);
+        if (!_stop.stopped) notifyListeners();
+      };
+    notifyListeners();
+    unawaited(_talk(tell: true));
+  }
+
+  void _named(_Other o, Object? name) {
+    if (name is String && name.trim().isNotEmpty) o.name = deviceName(name);
+  }
+
+  void _told(String public, _Near near, Map m, Uint8List? body) {
+    switch (m) {
+      case {'has': final int upTo, 'run': final String run}:
+        near
+          ..upTo = upTo
+          ..run = run;
+        if (_others[public] case final o? when m['name'] != o.name) {
+          _named(o, m['name']);
+          notifyListeners();
+        }
+        unawaited(_talk());
+      case {'want': final int since, 'run': final String run}:
+        unawaited(_give(near, since, run));
+      case {'changes': final int upTo, 'run': final String run} when body != null:
+        near.asked?.complete((run: run, upTo: upTo, bytes: body));
+        near.asked = null;
+      case {'got': final int upTo}:
+        near.got = max(near.got, upTo);
+        near.gone?.complete();
+        near.gone = null;
+      case {'moved': {'by': final String by, 'is': final Map j}}:
+        _moves[by] = j;
+        unawaited(_talk());
+    }
+  }
+
+  Future<void> _give(_Near near, int since, String run) async {
+    if (!_joined) return;
+    try {
+      final c = await _stop.step(_counted());
+      final some = await _stop.step(sync.changes(since: run == c.run ? since : 0));
+      await near.peer.send({'changes': some.upTo, 'run': c.run}, some.bytes);
+    } on Stopped {
+      // Closed.
+    } on Object {
+      near.peer.close();
+    }
+  }
+
+  /// Takes what the devices here have, and with [tell] says what this one has.
+  Future<void> _talk({bool tell = false}) async {
+    _tell |= tell;
+    if (_talking) {
+      _talkAgain = true;
+      return;
+    }
+    if (_stop.stopped || (_nears.isEmpty && _moves.isEmpty)) return;
+    _talking = true;
+    final before = failure;
+    try {
+      do {
+        _talkAgain = false;
+        await _follow();
+        for (final MapEntry(key: public, value: near) in {..._nears}.entries) {
+          await _takeNear(public, near);
+        }
+        if (_tell && _joined) {
+          _tell = false;
+          final c = await _stop.step(_counted());
+          for (final n in _nears.values) {
+            unawaited(n.peer.send({'has': c.last, 'run': c.run, 'name': name}));
+          }
+        }
+      } while (_talkAgain && !_stop.stopped);
+    } on Stopped {
+      // Closed, or gone on with another key.
+    } on Object catch (e) {
+      if (e is LinkLost) _failure = e;
+    } finally {
+      _talking = false;
+      if (!_stop.stopped && !identical(before, failure)) notifyListeners();
+    }
+  }
+
+  Future<void> _takeNear(String public, _Near near) async {
+    final o = _others[public];
+    if (o == null || near.run.isEmpty || !near.peer.open) return;
+    if (o.run != near.run || o.upTo < near.upTo) {
+      if (_refused[public]?.upTo == near.upTo && !_answers.containsKey(public)) return;
+      final asked = near.asked = Completer();
+      unawaited(near.peer.send({'want': o.run == near.run ? o.upTo : 0, 'run': near.run}));
+      final got = await _stop.within(asked.future, _mostWait, onTimeout: () => null);
+      if (got == null) return near.peer.close();
+      try {
+        if (!await _apply(public, got.bytes, run: got.run, upTo: got.upTo, of: near.upTo)) return;
+        _nearFailure = null;
+      } on Stopped {
+        rethrow;
+      } on Object catch (e) {
+        _nearFailure = e;
+        near.peer.close();
+        return;
+      }
+      o.at = DateTime.now().millisecondsSinceEpoch;
+      _tookAll(public);
+    }
+    unawaited(near.peer.send({'got': o.upTo}));
+  }
+
+  /// Once the devices here have what this one has, or don't answer soon.
+  Future<void> _handed() async {
+    if (_nears.isEmpty || !_joined) return;
+    final c = await _counted();
+    await Future.wait([
+      for (final n in _nears.values)
+        if (n.got < c.last) Awake.within((n.gone ??= Completer()).future, _handing, onTimeout: () {}),
+    ]);
+  }
+
+  bool get _allNear => _others.keys.every(_nears.containsKey);
+
+  /// Calls the devices that aren't here where they may be.
+  Future<void> _seek() async {
+    final door = _door;
+    if (door == null || _seekingNow || _stop.stopped || _allNear) return;
+    _seekingNow = true;
+    try {
+      for (final MapEntry(key: public, value: o) in {..._others}.entries) {
+        for (final a in {o.near, ...o.said}) {
+          if (_nears.containsKey(public) || !identical(door, _door)) break;
+          if (addressIn(a) case final to?) await _stop.step(door.$1.call(door.$2, to));
+        }
+      }
+      final last = _searched;
+      if (_room!.inUse.isEmpty && _room!.settled && (last == null || DateTime.now().difference(last).abs() > _searchEvery)) await _search(door);
+    } on Stopped {
+      // Closed.
+    } finally {
+      _seekingNow = false;
+    }
+  }
+
+  Future<void> _search((Nearby, Door) door) async {
+    _searched = DateTime.now();
+    await door.$1.search(door.$2, _stop, enough: () => _allNear || !identical(door, _door));
+  }
+
+  /// Looks for the others on this network now: the user is waiting to see them.
+  Future<void> look() async {
+    final door = _door;
+    if (door == null || _stop.stopped || _seekingNow) return;
+    await _seek();
+    if (_allNear || _seekingNow || _stop.stopped || !identical(door, _door)) return;
+    if (DateTime.now().difference(_searched ?? DateTime(0)).abs() < const Duration(minutes: 1)) return;
+    try {
+      await _search(door);
+    } on Stopped {
+      // Closed.
+    }
+  }
+
+  /// Whether a linked device answers at [a].
+  Future<bool> reach(Address a) async => switch (_door) { (final n, final d) => await n.call(d, a), null => false };
+
+  /// Leaves the devices here.
+  void _part({bool soon = false}) {
+    if (_door case (final n, final d)) n.leave(d);
+    _door = null;
+    for (final n in [..._nears.values]) {
+      n.peer.onMessage = null;
+      soon ? n.peer.closeSoon() : n.peer.close();
+    }
+    _nears.clear();
   }
 
   // ---------------------------------------------------------------- this one's
+
+  /// How far this device's changes go, and the [_Count.run] they're counted in: another one when
+  /// it's another file than before, or an older copy of it, so who reads it starts over too.
+  /// One after another: an answer from before the last would look like an older copy.
+  Future<_Count> _counted() => _oneCount.run(_countOnce);
+  final _oneCount = Pool(1);
+
+  Future<_Count> _countOnce() async {
+    final (:device, :last) = await sync.place();
+    final c = _count;
+    final next = c == null || c.sync != device || last < c.last ? (sync: device, run: _newRun(), last: last) : (sync: device, run: c.run, last: last);
+    if (next != c) {
+      _count = next;
+      _save();
+    }
+    return next;
+  }
 
   /// Whether some of [names] is on none of the relays in use: they aren't those it was left on.
   bool _gone(Iterable<String> names) {
@@ -305,11 +587,10 @@ class SyncLink extends ChangeNotifier {
       _room!.leave(name, data, notice: notice, onKept: (_keptBy[name] = {}).add);
 
   Future<void> _leaveMine() async {
-    final (:device, :last) = await _stop.step(sync.place());
+    final (sync: _, :run, :last) = await _stop.step(_counted());
     var m = _mine;
-    // Another file than the one it left things from, or an older copy of it: what it counts by
-    // starts over, and so must who reads it.
-    if (m != null && (m.sync != device || last < m.upTo)) m = null;
+    if (m != null && (m.run != run || last < m.upTo)) m = null;
+    final here = [for (final a in await _stop.step(_door?.$1.addresses() ?? Future.value(const <Address>[]))) addressText(a)].take(4).toList();
     var gone = false, fullGone = false;
     if (m != null) {
       fullGone = _gone(_names(_me, m.full));
@@ -319,7 +600,7 @@ class SyncLink extends ChangeNotifier {
         _leaveIn(times.again);
       }
     }
-    if (m != null && !m.old && !gone && m.upTo == last && m.name == name) return;
+    if (m != null && !m.old && !gone && m.upTo == last && m.name == name && listEquals(m.addresses, here)) return;
     final at = DateTime.now().millisecondsSinceEpoch;
     var full = m?.full, tail = m?.tail;
     var upTo = m?.upTo ?? 0;
@@ -339,7 +620,7 @@ class SyncLink extends ChangeNotifier {
         upTo = since.upTo;
       }
     }
-    final next = _Mine(sync: device, run: m?.run ?? _newRun(), name: name, at: at, upTo: upTo, full: full!, tail: tail, lastTail: tail?.place ?? m?.lastTail ?? '');
+    final next = _Mine(run: run, addresses: here, name: name, at: at, upTo: upTo, full: full!, tail: tail, lastTail: tail?.place ?? m?.lastTail ?? '');
     await _stop.step(_leaveOne('is/$_me', _bytes(next.notice), notice: true));
     _mine = next;
     final names = {'is/$_me', ..._names(_me, full), if (tail != null) ..._names(_me, tail)};
@@ -367,18 +648,33 @@ class SyncLink extends ChangeNotifier {
   // ---------------------------------------------------------------- a device removed
 
   /// The others, and this one, go on with a new key that [public] doesn't get. It keeps what it
-  /// has. Throws [RelaysFailed] when no relay could be told: nothing changed then.
+  /// has. Throws [RelaysFailed] when neither a relay nor each of the others could be told: nothing
+  /// changed then. Without relays they're told once they're near.
   Future<void> remove(String public) async {
     final to = [_me, ..._others.keys.where((k) => k != public)];
-    final j = await _stop.step(_run(_moved, (_keys.device.secret, SyncKey.random().bytes, to)));
-    await _stop.step(_room!.leave('moved/$_me', _bytes(j), notice: true));
+    final j = await _stop.step(_run(_movedFor, (_keys.device.secret, SyncKey.random().bytes, to)));
+    try {
+      await _stop.step(_room!.leave('moved/$_me', _bytes(j), notice: true));
+    } on RelaysFailed {
+      if (_room!.relays.isNotEmpty && !to.skip(1).every(_nears.containsKey)) rethrow;
+    }
+    await Future.wait([for (final n in _nears.values) n.peer.send({'moved': {'by': _me, 'is': j}})]);
     _moves[_me] = j;
-    _soon();
-    await _idle?.future;
+    try {
+      await _follow();
+    } on Stopped {
+      // On with the new key.
+    }
   }
 
   /// Goes where the others went, if one of them removed a device.
-  Future<void> _follow() async {
+  Future<void> _follow() => _following ??= _followOnce().whenComplete(() => _following = null);
+  Future<void>? _following;
+
+  /// What told of each key after [SyncKeys.old]'s, by the old one's [_keyId].
+  final _moved = <String, Map>{};
+
+  Future<void> _followOnce() async {
     if (_moves.isEmpty) return;
     // One of two may be by the device that was removed, and there's no telling which.
     if (_moves.length > 1) throw const LinkLost();
@@ -393,10 +689,13 @@ class SyncLink extends ChangeNotifier {
     }
     final shared = mine is String ? await _stop.step(_run(_movedTo, (_keys.device.secret, by, mine))) : null;
     if (shared == null) throw const LinkLost();
-    final next = SyncKeys(SyncKey(shared), _keys.device);
+    final next = SyncKeys(SyncKey(shared), _keys.device, [_keys.shared, ..._keys.old].take(SyncKeys.mostOld).toList());
     await onKeys(next);
+    _moved[_keyId(_keys.shared)] = {'by': by, 'is': j};
+    _moved.removeWhere((id, _) => !next.old.map(_keyId).contains(id));
     _stop.check();
     _room!.close();
+    _part(soon: true);
     _keys = next;
     _others.removeWhere((k, _) => !keys.containsKey(k));
     _refused.removeWhere((k, _) => !keys.containsKey(k));
@@ -414,6 +713,16 @@ class SyncLink extends ChangeNotifier {
     if (j is! Map || j['me'] != _me) return;
     _joined = j['joined'] != false;
     _mine = _Mine.of(j['mine']);
+    if (j['count'] case {'sync': final String sync, 'run': final String run, 'last': final int last}) {
+      _count = (sync: sync, run: run, last: last);
+    } else if (j['mine'] case {'sync': final String sync} when _mine != null) {
+      _count = (sync: sync, run: _mine!.run, last: _mine!.upTo);
+    }
+    if (j['moved'] case final Map m) {
+      for (final MapEntry(:key, :value) in m.entries) {
+        if (value is Map) _moved['$key'] = value;
+      }
+    }
     if (j['keptBy'] case final Map m) {
       for (final MapEntry(:key, :value) in m.entries) {
         if (value is List) _keptBy['$key'] = {...value.whereType<String>()};
@@ -425,7 +734,9 @@ class SyncLink extends ChangeNotifier {
           _others['$key'] = _Other(name)
             ..at = at
             ..run = run
-            ..upTo = upTo;
+            ..upTo = upTo
+            ..near = value['near'] is String ? value['near'] as String : ''
+            ..said = _texts(value['said']);
         }
       }
     }
@@ -437,8 +748,10 @@ class SyncLink extends ChangeNotifier {
         'mine': ?_mine?.json,
         'keptBy': {for (final MapEntry(:key, :value) in _keptBy.entries) key: [...value]},
         'others': {
-          for (final MapEntry(:key, :value) in _others.entries) key: {'name': value.name, 'at': value.at, 'run': value.run, 'upTo': value.upTo},
+          for (final MapEntry(:key, :value) in _others.entries) key: {'name': value.name, 'at': value.at, 'run': value.run, 'upTo': value.upTo, 'near': value.near, 'said': value.said},
         },
+        if (_count case final c?) 'count': {'sync': c.sync, 'run': c.run, 'last': c.last},
+        if (_moved.isNotEmpty) 'moved': {..._moved},
       });
 
   /// Stops; the devices stay linked.
@@ -446,10 +759,11 @@ class SyncLink extends ChangeNotifier {
     if (_stop.stopped) return;
     _stop.stop();
     sync.shelf.db.onChange.remove(_changed);
-    for (final t in [_next, _due, _latest, _refresh, ..._met.values]) {
+    for (final t in [_next, _due, _latest, _refresh, _seeking, ..._met.values]) {
       t?.cancel();
     }
     _room?.close();
+    _part();
   }
 
   @override
@@ -468,7 +782,25 @@ class _Other {
   _Other(this.name);
   String name, run = '';
   int at = 0, upTo = 0;
+
+  /// Where it was last met, and where it says it is.
+  String near = '';
+  List<String> said = const [];
 }
+
+/// A linked device that's here: how far its changes go, and how far it [got] this one's.
+class _Near {
+  _Near(this.peer);
+  final NearPeer peer;
+  String run = '';
+  int upTo = 0, got = -1;
+  Completer<({String run, int upTo, Uint8List bytes})?>? asked;
+  Completer<void>? gone;
+}
+
+typedef _Count = ({String sync, String run, int last});
+
+List<String> _texts(Object? j) => [if (j is List) ...j.whereType<String>().take(4)];
 
 /// Something in [pieces] at [place], [size] bytes in all, with everything up to [upTo].
 class _Part {
@@ -487,8 +819,9 @@ class _Part {
 
 /// What a device says it left. [run] is another when what it counts [upTo] by started over.
 class _Notice {
-  const _Notice({required this.name, required this.at, required this.run, required this.upTo, required this.full, this.tail});
+  const _Notice({required this.name, required this.at, required this.run, required this.upTo, required this.full, this.tail, this.addresses = const []});
   final String name, run;
+  final List<String> addresses;
   final int at, upTo;
   final _Part full;
   final _Part? tail;
@@ -498,7 +831,7 @@ class _Notice {
     if (full == null || (tail == null && j['tail'] != null)) return null;
     return switch (j) {
       {'name': final String name, 'at': final int at, 'run': final String run, 'upTo': final int upTo} =>
-        _Notice(name: deviceName(name), at: at, run: run, upTo: upTo, full: full, tail: tail),
+        _Notice(name: deviceName(name), at: at, run: run, upTo: upTo, full: full, tail: tail, addresses: _texts(j['addresses'])),
       _ => null,
     };
   }
@@ -506,8 +839,9 @@ class _Notice {
 
 /// What this device left last.
 class _Mine {
-  const _Mine({required this.sync, required this.run, required this.name, required this.at, required this.upTo, required this.full, required this.tail, required this.lastTail});
-  final String sync, run, name, lastTail;
+  const _Mine({required this.addresses, required this.run, required this.name, required this.at, required this.upTo, required this.full, required this.tail, required this.lastTail});
+  final String run, name, lastTail;
+  final List<String> addresses;
   final int at, upTo;
   final _Part full;
   final _Part? tail;
@@ -515,18 +849,19 @@ class _Mine {
   // A clock put back counts too.
   bool get old => DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(at)).abs() > SyncLink._keepFor;
 
-  Map<String, Object> get notice => {'v': 1, 'name': name, 'at': at, 'run': run, 'upTo': upTo, 'full': full.json, 'tail': ?tail?.json};
-  Map<String, Object> get json => {...notice, 'sync': sync, 'lastTail': lastTail};
+  Map<String, Object> get notice => {'v': 1, 'name': name, 'at': at, 'run': run, 'upTo': upTo, 'full': full.json, 'tail': ?tail?.json, if (addresses.isNotEmpty) 'addresses': addresses};
+  Map<String, Object> get json => {...notice, 'lastTail': lastTail};
 
   static _Mine? of(Object? j) {
-    if (j case {'sync': final String sync, 'lastTail': final String lastTail}) {
+    if (j case {'lastTail': final String lastTail}) {
       final n = _Notice.of(j);
-      if (n != null) return _Mine(sync: sync, run: n.run, name: n.name, at: n.at, upTo: n.upTo, full: n.full, tail: n.tail, lastTail: lastTail);
+      if (n != null) return _Mine(addresses: n.addresses, run: n.run, name: n.name, at: n.at, upTo: n.upTo, full: n.full, tail: n.tail, lastTail: lastTail);
     }
     return null;
   }
 }
 
+String _keyId(SyncKey k) => '${sha256.convert(k.bytes)}'.substring(0, 16);
 String _newRun() => base64Url.encode(randomBytes(9));
 Uint8List _bytes(Map j) => utf8.encode(jsonEncode(j));
 
@@ -558,7 +893,7 @@ Uint8List? _joinPieces((List<Uint8List>, String) a) {
 
 const _moves = 'moved';
 
-Map<String, Object> _moved((Uint8List, Uint8List, List<String>) a) {
+Map<String, Object> _movedFor((Uint8List, Uint8List, List<String>) a) {
   final device = DeviceKey(a.$1);
   return {'v': 1, 'keys': {for (final to in a.$3) to: base64.encode(device.shared(to).seal(a.$2, _moves))}};
 }

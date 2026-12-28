@@ -52,7 +52,7 @@ Future<void> addRepo(BuildContext context, [String? url]) async {
 
 /// A `hon://` link opened from outside (lib/core/links.dart).
 Future<void> openLink(BuildContext context, String link) async {
-  if (LinkCode.fromLink(link) case final code?) return linkFrom(context, code);
+  if (LinkCode.fromLink(link) case final code?) return linkFrom(context, code, LinkCode.addressesOf(link));
   final repo = repoFromLink(link);
   if (repo == null) return toast(context, tr("Hon can't open this link"));
   try {

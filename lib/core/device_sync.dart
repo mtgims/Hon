@@ -7,6 +7,7 @@ import 'backup.dart';
 import 'history.dart';
 import 'l10n.dart';
 import 'linking.dart';
+import 'nearby.dart';
 import 'net.dart';
 import 'relays.dart';
 import 'secrets.dart';
@@ -41,9 +42,15 @@ class DeviceSync extends ChangeNotifier {
   @visibleForTesting
   late Future<WebSocket> Function(Uri) connect = net.socket;
 
+  @visibleForTesting
+  late Nearby nearby = Nearby();
+
+  String get _through => settings.s('sync.through');
+  Nearby? get _nearby => _through == 'relays' ? null : nearby;
+
   SyncLink? _link;
   var _paused = DateTime(0);
-  var _said = ('', '');
+  var _said = ('', '', '');
 
   String get _name => switch (settings.s('sync.name').trim()) { '' => systemName, final n => n };
   String get name => deviceName(_name);
@@ -72,19 +79,19 @@ class DeviceSync extends ChangeNotifier {
       ];
 
   Room _rooms(SyncKey key, void Function(Left) onNotice, {void Function()? onReady}) =>
-      Room(key, relays: relaysIn(settings.s('sync.relays')), connect: (u) => connect(u), onNotice: onNotice, onReady: onReady);
+      Room(key, relays: _through == 'wifi' ? const [] : relaysIn(settings.s('sync.relays')), connect: (u) => connect(u), onNotice: onNotice, onReady: onReady);
 
   /// Goes on with the devices linked before, if there are any.
   Future<void> start() async {
-    _said = (_name, settings.s('sync.relays'));
+    _said = (_name, settings.s('sync.relays'), _through);
     settings.part('sync.').addListener(_settings);
     if (SyncKeys.of(secrets) case final keys?) await _begin(keys);
   }
 
   void _settings() {
-    final now = (_name, settings.s('sync.relays'));
+    final now = (_name, settings.s('sync.relays'), _through);
     if (now == _said) return;
-    if (now.$2 != _said.$2) _link?.enter();
+    if (now.$2 != _said.$2 || now.$3 != _said.$3) _link?.enter();
     if (now.$1 != _said.$1) _link?.rename(name);
     _said = now;
     notifyListeners();
@@ -92,7 +99,7 @@ class DeviceSync extends ChangeNotifier {
 
   Future<void> _begin(SyncKeys keys, {OtherDevice? other, bool joining = false}) async {
     final l = SyncLink(
-      sync: _sync, file: file, keys: keys, name: name, rooms: _rooms, beforeJoin: backups.keepNow,
+      sync: _sync, file: file, keys: keys, name: name, rooms: _rooms, nearby: () => _nearby, beforeJoin: backups.keepNow,
       onKeys: (k) async => k == null ? await stop() : await k.save(secrets),
     )..addListener(notifyListeners);
     _link = l;
@@ -109,7 +116,7 @@ class DeviceSync extends ChangeNotifier {
 
   /// Shows a code for another device. Once its [LinkOffer.guest] came, [accept] or
   /// [LinkOffer.refuse]; close it when it's not wanted any more.
-  LinkOffer offer() => LinkOffer(_rooms, name: name, keys: _link?.keys ?? SyncKeys(SyncKey.random(), DeviceKey.random()));
+  LinkOffer offer() => LinkOffer(_rooms, name: name, keys: _link?.keys ?? SyncKeys(SyncKey.random(), DeviceKey.random()), nearby: _nearby);
 
   Future<void> accept(LinkOffer o) async {
     // Kept first: once the other has the key, this one must too.
@@ -130,11 +137,11 @@ class DeviceSync extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Links this device to the one that shows [code], and gives that one's name. Throws
-  /// [LinkFailed], [RelaysFailed] or [Stopped].
-  Future<String> join(LinkCode code, Stop stop) async {
+  /// Links this device to the one that shows [code], and gives that one's name. [at] and [onReach]
+  /// as [joinWith] has them. Throws [LinkFailed], [RelaysFailed] or [Stopped].
+  Future<String> join(LinkCode code, Stop stop, {List<String> at = const [], void Function(Future<bool> Function(Address))? onReach}) async {
     if (linked) throw StateError(tr('This device is already linked'));
-    final (:keys, :host) = await joinWith(code, _rooms, name: name, stop: stop);
+    final (:keys, :host) = await joinWith(code, _rooms, name: name, stop: stop, nearby: _nearby, at: [for (final a in at) ?addressIn(a)], onReach: onReach);
     await keys.save(secrets);
     await _begin(keys, other: host, joining: true);
     return host.name;
@@ -142,6 +149,18 @@ class DeviceSync extends ChangeNotifier {
 
   /// The user's answer to changes of a device that take titles away here ([LinkedDevice.removes]).
   void answer(String public, {required bool remove}) => _link?.answer(public, remove: remove);
+
+  /// Whether devices on this network are talked to directly.
+  bool get direct => _nearby != null;
+
+  /// Looks for the linked devices on this network now.
+  Future<void> look() async => _link?.look();
+
+  /// Whether a linked device answers at [a].
+  Future<bool> reach(Address a) async => await _link?.reach(a) ?? false;
+
+  /// Where the others can reach this device.
+  Future<List<String>> addresses() async => _shown != null ? const ['192.168.1.20'] : [for (final a in await _nearby?.addresses() ?? const <Address>[]) addressText(a)];
 
   Future<void> remove(String public) async => _link?.remove(public);
 

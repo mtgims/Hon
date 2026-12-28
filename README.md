@@ -209,7 +209,8 @@ Nothing about you or your library is collected. Hon only contacts:
 - **the update address**, GitHub by default, for new versions (Settings › Hon updates);
 - **[MangaBaka](https://mangabaka.org) and [MangaUpdates](https://www.mangaupdates.com)**, for the catalogue (Settings › Browse › Catalogue turns it off). Hon also looks titles up on MangaBaka by name for a sharper large cover when their source only has a small one (Settings › Title page › Large cover pictures);
 - **the sites and repos of the extensions you add;**
-- **public [Nostr](https://nostr.com) relays, only if you link devices** (Settings › Sync, where you can change them). Your library and reading progress go through them encrypted. A relay sees your internet address, when something is sent and roughly how much.
+- **public [Nostr](https://nostr.com) relays, only if you link devices** (Settings › Sync, where you can change them). Your library and reading progress go through them encrypted. A relay sees your internet address, when something is sent and roughly how much;
+- **your own devices on the same network, only if you link them.** They talk directly and encrypted. To find each other, Hon tries the addresses of your home network while you link a device or open Settings › Sync, and at most once an hour while no relay works. Settings › Sync › Sync through picks Wi-Fi, relays or both.
 
 Sign-ins stay in your system's keyring, never in settings, exports or logs, and are only sent over HTTPS to their own site. Extensions never see them.
 

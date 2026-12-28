@@ -291,6 +291,7 @@ const options = <Opt>[
   Opt('ext.checkShow', 'Network', 'When a check needs you', SType.choice, 'inline', main: true,
       choices: {'inline': 'Say so, with a button to open it', 'open': 'Open it right away'}),
   Opt('sync.name', 'Sync', "This device's name", SType.text, '', main: true),
+  Opt('sync.through', 'Sync', 'Sync through', SType.choice, 'both', main: true, choices: {'both': 'Wi-Fi and relays', 'wifi': 'Only Wi-Fi', 'relays': 'Only relays'}),
   Opt('sync.relays', 'Sync', 'Nostr relays', SType.text, 'nos.lol relay.primal.net nostr.mom relay.snort.social offchain.pub relay.nostr.net'),
   Opt('net.timeout', 'Network', 'Timeout, seconds', SType.slider, 30.0, min: 5, max: 120, divisions: 23),
   Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, main: true, min: 0, max: 4000, divisions: 40,

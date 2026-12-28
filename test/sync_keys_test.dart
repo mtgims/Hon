@@ -133,9 +133,10 @@ void main() {
   test('keys are kept in the keyring, and are never in words', () async {
     final secrets = Secrets(null);
     expect(SyncKeys.of(secrets), isNull);
-    final keys = SyncKeys(SyncKey.random(), DeviceKey.random());
+    final keys = SyncKeys(SyncKey.random(), DeviceKey.random(), [SyncKey.random(), SyncKey.random()]);
     await keys.save(secrets);
     final back = SyncKeys.of(secrets)!;
+    expect([for (final k in back.old) hex(k.bytes)], [for (final k in keys.old) hex(k.bytes)]);
     expect((back.shared.bytes, back.device.public).toString(), (keys.shared.bytes, keys.device.public).toString());
     for (final o in [keys, keys.shared, keys.device, keys.shared.relay]) {
       expect('$o', isNot(anyOf(contains(hex(keys.shared.bytes)), contains(hex(keys.device.secret)))));

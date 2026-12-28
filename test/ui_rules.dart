@@ -11,7 +11,7 @@ const properNouns = {
   'Cloudflare', 'Chrome', 'Chrome’s', 'Apple’s', 'Cronet', 'URLSession', 'WebView', 'WebKitGTK', 'WebView2', 'QuickJS', 'JavaScript', 'MIT', 'BSD', 'GPL', 'English', 'Japanese',
   'E-Hentai', 'ExHentai', 'nHentai', 'MangaDex', 'Comix', 'MangaDot', 'Kagane', 'MangaFire', 'Atsumaru', 'WEBTOONS', 'Madara',
   'Example', 'Reading', 'Plan', 'Someone', 'Shift', 'Ctrl', 'Alt', 'Esc', 'Enter', 'Space', 'Tab', 'Home', 'End',
-  'PgUp', 'PgDn', 'Page', 'Up', 'Down', 'Left', 'Right', 'Backspace', 'Delete', 'F11', 'Mihon', 'Tachiyomi', 'Settings',
+  'PgUp', 'PgDn', 'Page', 'Up', 'Down', 'Left', 'Right', 'Backspace', 'Delete', 'F11', 'Mihon', 'Tachiyomi', 'Settings', 'Wi-Fi',
   'Library', 'Browse', 'Extensions', 'Downloads', 'Updates', 'History', 'Filters', 'Feeds', 'Favorites', 'Search', 'Collection',
   'Appearance', 'Reader', 'Navigation', 'Privacy', 'Network', 'About', 'Interface', 'Content', 'System', 'Shortcuts', 'Saved', 'Queue',
 };

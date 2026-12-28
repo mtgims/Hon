@@ -10,6 +10,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/nearby.dart';
 import 'package:hon/core/query.dart' show SearchQuery;
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/sync_keys.dart' show LinkCode;
@@ -35,6 +36,7 @@ void main() {
   late FakeSite site;
   late Directory dir;
   setUp(() async {
+    Nearby.home = () async => const [];
     site = await FakeSite.start();
     dir = await Directory.systemTemp.createTemp('hon_e2e');
   });
@@ -79,41 +81,50 @@ void main() {
     await t.testTextInput.receiveAction(TextInputAction.search);
   }
 
-  testWidgets('another device links with the code on the screen once Link is tapped, and each gets the other’s library', (t) async {
-    final relay = await FakeRelay.start();
-    addTearDown(relay.close);
-    final a = await launch(t);
-    await firstStart(t);
-    a.settings.set('sync.relays', relay.url);
-    a.shelf.add(Gallery(source: 'site', id: 'here', title: 'Here first', kind: 'series'));
-    final other = await App.create(dataDir: p.join(dir.path, 'other'), libraryDir: p.join(dir.path, 'other', 'Library'), secrets: Secrets(null));
-    addTearDown(() async {
-      await other.flush();
-      other.sync.dispose();
-      await other.history.db.close();
-    });
-    other.settings
-      ..set('sync.relays', relay.url)
-      ..set('sync.name', 'Tablet');
-    other.shelf.add(Gallery(source: 'site', id: 'there', title: 'There first', kind: 'series'));
+  for (final direct in [false, true]) {
+    testWidgets('another device links with the code on the screen once Link is tapped, and each gets the other’s library${direct ? ', with no relay' : ''}', (t) async {
+      final relay = await FakeRelay.start();
+      addTearDown(relay.close);
+      if (direct) Nearby.home = () async => const ['127.0.0.1'];
+      final through = direct ? 'wifi' : 'relays';
+      final a = await launch(t);
+      await firstStart(t);
+      a.settings
+        ..set('sync.relays', relay.url)
+        ..set('sync.through', through);
+      a.shelf.add(Gallery(source: 'site', id: 'here', title: 'Here first', kind: 'series'));
+      final other = await App.create(dataDir: p.join(dir.path, 'other'), libraryDir: p.join(dir.path, 'other', 'Library'), secrets: Secrets(null));
+      addTearDown(() async {
+        await other.flush();
+        other.sync.dispose();
+        await other.history.db.close();
+      });
+      other.settings
+        ..set('sync.relays', relay.url)
+        ..set('sync.through', through)
+        ..set('sync.name', 'Tablet');
+      other.shelf.add(Gallery(source: 'site', id: 'there', title: 'There first', kind: 'series'));
 
-    await section(t, tr('Settings'));
-    await tapOn(t, find.text(tr('Sync')));
-    await tapOn(t, find.text(tr('Show a code')));
-    final code = find.byWidgetPredicate((w) => w is Text && LinkCode.parse(w.data ?? '') != null);
-    await seen(t, code);
-    final joined = other.sync.join(LinkCode.parse(t.widget<Text>(code).data!)!, Stop());
-    await seen(t, find.text(tr('Link “{name}”?', {'name': 'Tablet'})));
-    expect(other.sync.linked, isFalse);
-    await tapOn(t, find.widgetWithText(FilledButton, tr('Link')));
-    await joined;
-    await seen(t, find.text('Tablet'));
-    await until(t, () => 'both libraries', () => a.shelf.entries.length == 2 && other.shelf.entries.length == 2);
-    await section(t, tr('Library'));
-    await seen(t, find.text('There first'));
-    a.sync.dispose();
-    await quit(t, a);
-  });
+      await section(t, tr('Settings'));
+      await tapOn(t, find.text(tr('Sync')));
+      await tapOn(t, find.text(tr('Show a code')));
+      final code = find.byWidgetPredicate((w) => w is Text && LinkCode.parse(w.data ?? '') != null);
+      await seen(t, code);
+      final joined = other.sync.join(LinkCode.parse(t.widget<Text>(code).data!)!, Stop());
+      await seen(t, find.text(tr('Link “{name}”?', {'name': 'Tablet'})));
+      expect(other.sync.linked, isFalse);
+      await tapOn(t, find.widgetWithText(FilledButton, tr('Link')));
+      await joined;
+      await seen(t, find.text('Tablet'));
+      if (direct) await seen(t, find.textContaining('127.0.0.1'));
+      await until(t, () => 'both libraries', () => a.shelf.entries.length == 2 && other.shelf.entries.length == 2);
+      await section(t, tr('Library'));
+      await seen(t, find.text('There first'));
+      expect(relay.connections, direct ? 0 : greaterThan(0));
+      a.sync.dispose();
+      await quit(t, a);
+    });
+  }
 
   testWidgets('a look at a chapter\'s end goes back with it unread; reading past the last chapter runs on into the one that came out since, to the end', (t) async {
     var a = await launch(t);

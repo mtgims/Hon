@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
@@ -9,6 +10,7 @@ import '../core/app.dart';
 import '../core/device_sync.dart';
 import '../core/l10n.dart';
 import '../core/linking.dart';
+import '../core/nearby.dart';
 import '../core/relays.dart';
 import '../core/sync_keys.dart';
 import '../core/sync_link.dart';
@@ -20,8 +22,33 @@ import 'tokens.dart';
 import 'widgets.dart';
 
 /// Settings › Sync: linking devices, and those that are.
-class SyncPage extends StatelessWidget {
+class SyncPage extends StatefulWidget {
   const SyncPage({super.key});
+  @override
+  State<SyncPage> createState() => _SyncPageState();
+}
+
+class _SyncPageState extends State<SyncPage> {
+  var _here = const <String>[];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(app.sync.look());
+    app.sync.addListener(_find);
+    _find();
+  }
+
+  /// This device listens only once it's linked, and moves from one network to another.
+  void _find() => unawaited(app.sync.addresses().then((a) {
+        if (mounted && !listEquals(a, _here)) setState(() => _here = a);
+      }));
+
+  @override
+  void dispose() {
+    app.sync.removeListener(_find);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -47,7 +74,7 @@ class SyncPage extends StatelessWidget {
       );
 
   List<Widget> _apart(BuildContext context) => [
-        Section(title: tr('Link your devices'), help: tr('Your library, categories and what you read, encrypted, through public relays.'), children: [
+        Section(title: tr('Link your devices'), help: tr('Your library, categories and what you read, encrypted, over your Wi-Fi and public relays.'), children: [
           _row(context, Icons.qr_code_2, tr('Show a code'), () => showCode(context), help: tr('Then scan it or type it on the other device')),
           if (CodeCamera.supported) _row(context, Icons.qr_code_scanner, tr('Scan a code'), () => scanCode(context), help: tr("From the device that's showing it")),
           _row(context, Icons.keyboard_alt_outlined, tr('Enter a code…'), () => enterCode(context), help: CodeCamera.supported ? '' : tr("From the device that's showing it")),
@@ -80,15 +107,18 @@ class SyncPage extends StatelessWidget {
       for (final d in s.devices)
         if (d.removes case final n?) _asks(context, d, n),
       Section(title: tr('Devices'), children: [
-        _name(context, Icons.check_circle_outline, s.name, [tr('This device'), if (left != null) tr('sent {when}', {'when': timeAgo(left)})].join(' · ')),
+        _name(context, Icons.check_circle_outline, s.name, [tr('This device'), ..._here.take(1), if (left != null) tr('sent {when}', {'when': timeAgo(left)})].join(' · ')),
         for (final d in s.devices)
           FieldRow(
             key: ValueKey(d.public),
             leading: const Icon(Icons.devices_other),
             title: d.name,
-            help: d.getting ? tr('Getting its library…') : d.at == null ? tr('Nothing from it yet') : tr('Last changes {when}', {'when': timeAgo(d.at!)}),
+            help: [if (d.near) tr('On this network'), d.getting ? tr('Getting its library…') : d.at == null ? tr('Nothing from it yet') : tr('Last changes {when}', {'when': timeAgo(d.at!)})].join(' · '),
             small: true,
-            control: MenuButton(Icons.more_vert, tr('More'), () => [MenuAct(tr('Remove…'), () => _remove(context, d), icon: Icons.link_off, danger: true)]),
+            control: MenuButton(Icons.more_vert, tr('More'), () => [
+              if (!d.near && s.direct) MenuAct(tr('Enter an address…'), () => enterAddress(context, app.sync.reach), icon: Icons.lan_outlined),
+              MenuAct(tr('Remove…'), () => _remove(context, d), icon: Icons.link_off, danger: true),
+            ]),
           ),
         _row(context, Icons.add, tr('Link another device'), () => showCode(context)),
       ]),
@@ -126,6 +156,7 @@ String linkProblem(Object e) => switch (e) {
       LinkFailed(problem: LinkProblem.refused) => tr('The other device said no'),
       LinkFailed(problem: LinkProblem.used) => tr('Another device already used this code'),
       LinkFailed(problem: LinkProblem.expired) => tr('The other device didn’t answer. Get a new code there.'),
+      LinkFailed(problem: LinkProblem.notFound) => tr('Not found. Both devices need to be on the same Wi-Fi, and a VPN can keep them apart.'),
       RelaysFailed(:final why) => tr('No relay could be used: {why}', {'why': why}),
       FormatException() => tr('The other device sent something Hon can’t read'),
       _ => '$e',
@@ -133,23 +164,32 @@ String linkProblem(Object e) => switch (e) {
 
 Future<void> showCode(BuildContext context) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ShowCodeScreen()));
 
+/// Calls a device where the user says it is, for one this network doesn't show.
+Future<void> enterAddress(BuildContext context, Future<bool> Function(Address) reach) async {
+  final text = await promptText(context, tr('Enter an address'), help: tr('As the other device shows it, like 192.168.1.5'), ok: tr('Connect'));
+  if (text == null || !context.mounted) return;
+  final a = addressIn(text);
+  if (a == null) return toast(context, tr('That isn’t an address on a home network'));
+  if (!await reach(a) && context.mounted) toast(context, tr('No answer from {address}', {'address': addressText(a)}));
+}
+
 Future<void> enterCode(BuildContext context) async {
   final text = await promptText(context, tr('Enter a code'), help: tr('12 letters and numbers, from Settings › Sync on the other device'), ok: tr('Link'));
   if (text == null || !context.mounted) return;
   final code = LinkCode.fromLink(text) ?? LinkCode.parse(text);
   if (code == null) return toast(context, tr('That code has a mistake in it'));
-  await _join(context, code);
+  await _join(context, code, LinkCode.addressesOf(text));
 }
 
 /// A code opened as a link. A web page can hold one too, so the user is asked first.
-Future<void> linkFrom(BuildContext context, LinkCode code) async {
+Future<void> linkFrom(BuildContext context, LinkCode code, [List<String> at = const []]) async {
   if (app.sync.linked) return toast(context, tr('This device is already linked'));
   if (!await confirm(context, tr('Link this device?'), tr('Only if you’re looking at this code on another device of yours: it gets your library and what you read.'), ok: tr('Link'))) return;
-  if (context.mounted) await _join(context, code);
+  if (context.mounted) await _join(context, code, at);
 }
 
-Future<void> _join(BuildContext context, LinkCode code) =>
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => EnterCodeScreen(code)));
+Future<void> _join(BuildContext context, LinkCode code, List<String> at) =>
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => EnterCodeScreen(code, at: at)));
 
 Future<void> scanCode(BuildContext context) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ScanCodeScreen()));
 
@@ -177,7 +217,7 @@ class _ScanCodeScreenState extends State<ScanCodeScreen> {
     final code = LinkCode.fromLink(text);
     if (code == null) return setState(() => _other = true);
     unawaited(_camera.close());
-    unawaited(Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => EnterCodeScreen(code))));
+    unawaited(Navigator.of(context).pushReplacement(MaterialPageRoute<void>(builder: (_) => EnterCodeScreen(code, at: LinkCode.addressesOf(text)))));
   }
 
   Future<void> _type() async {
@@ -259,6 +299,8 @@ class ShowCodeScreen extends StatefulWidget {
 
 class _ShowCodeScreenState extends State<ShowCodeScreen> {
   late LinkOffer _offer;
+  final _direct = app.sync.direct;
+  var _here = const <String>[];
   var _linking = false;
   String? _failed;
 
@@ -270,8 +312,11 @@ class _ShowCodeScreenState extends State<ShowCodeScreen> {
 
   void _start() {
     _failed = null;
-    _offer = app.sync.offer();
-    unawaited(_wait(_offer));
+    final o = _offer = app.sync.offer();
+    unawaited(_wait(o));
+    unawaited(o.addresses.then((a) {
+      if (mounted && identical(o, _offer)) setState(() => _here = a);
+    }));
   }
 
   Future<void> _wait(LinkOffer o) async {
@@ -326,7 +371,7 @@ class _ShowCodeScreenState extends State<ShowCodeScreen> {
                   child: Column(children: [
                     Text(tr('Scan this in Settings › Sync on the other device'), textAlign: TextAlign.center, style: text.titleMedium),
                     const SizedBox(height: 20),
-                    Semantics(label: tr('QR code'), image: true, child: QrPicture('${code.link}')),
+                    Semantics(label: tr('QR code'), image: true, child: QrPicture('${code.linkAt(_here)}')),
                     const SizedBox(height: 24),
                     Text(tr('or type it there'), textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: p.muted)),
                     const SizedBox(height: 8),
@@ -343,6 +388,7 @@ class _ShowCodeScreenState extends State<ShowCodeScreen> {
                     ]),
                     const SizedBox(height: 24),
                     _Waiting(_linking ? tr('Linking…') : tr('Waiting for the other device…')),
+                    if (_direct && !_linking) ..._byAddress(context, _here, _offer.reach),
                   ]),
                 ),
               ),
@@ -354,13 +400,17 @@ class _ShowCodeScreenState extends State<ShowCodeScreen> {
 /// This device asking to be let in by the one that shows [code].
 class EnterCodeScreen extends StatefulWidget {
   final LinkCode code;
-  const EnterCodeScreen(this.code, {super.key});
+
+  /// Where the other device says it is.
+  final List<String> at;
+  const EnterCodeScreen(this.code, {super.key, this.at = const []});
   @override
   State<EnterCodeScreen> createState() => _EnterCodeScreenState();
 }
 
 class _EnterCodeScreenState extends State<EnterCodeScreen> {
   final _stop = Stop();
+  final _reach = Completer<Future<bool> Function(Address)>(), _direct = app.sync.direct;
   String? _failed;
 
   @override
@@ -371,7 +421,7 @@ class _EnterCodeScreenState extends State<EnterCodeScreen> {
 
   Future<void> _join() async {
     try {
-      final host = await app.sync.join(widget.code, _stop);
+      final host = await app.sync.join(widget.code, _stop, at: widget.at, onReach: _reach.complete);
       if (!mounted) return;
       toast(context, tr('Linked with {name}', {'name': host}));
       Navigator.of(context).pop();
@@ -396,11 +446,26 @@ class _EnterCodeScreenState extends State<EnterCodeScreen> {
             onBack: () => Navigator.of(context).maybePop(),
             body: _failed != null
                 ? EmptyState(Icons.link_off, _failed!, action: FilledButton(onPressed: () => Navigator.of(context).pop(), child: Text(tr('Close'))))
-                : Center(child: Padding(padding: const EdgeInsets.all(24), child: _Waiting(tr('Tap Link on the other device'), big: true))),
+                : Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        _Waiting(tr('Tap Link on the other device'), big: true),
+                        if (_direct) ..._byAddress(context, const [], (a) async => (await _reach.future)(a)),
+                      ]),
+                    ),
+                  ),
           ),
         ),
       );
 }
+
+/// For two devices that don't find each other: [here] is this one's address, to type on the other.
+List<Widget> _byAddress(BuildContext context, List<String> here, Future<bool> Function(Address) reach) => [
+      const SizedBox(height: 24),
+      if (here.isNotEmpty) Text(tr('This device’s address: {address}', {'address': here.first}), textAlign: TextAlign.center, style: TextStyle(color: Palette(context).muted)),
+      TextButton(onPressed: () => enterAddress(context, reach), child: Text(tr('Enter an address…'))),
+    ];
 
 class _Waiting extends StatelessWidget {
   final String text;

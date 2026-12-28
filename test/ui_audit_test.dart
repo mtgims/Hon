@@ -807,11 +807,16 @@ Future<void> syncDevices(Audit a) async {
   unawaited(settings.currentState!.push(MaterialPageRoute<void>(builder: (_) => EnterCodeScreen(LinkCode.random()))));
   await settle(t, 6);
   await a.check('Settings › Sync › waiting for the other device');
+  await t.tap(find.text(tr('Enter an address…')));
+  await settle(t);
+  await a.check('Settings › Sync › enter an address');
+  await t.tap(find.text(tr('Cancel')).last);
+  await settle(t);
   settings.currentState!.pop();
   await settle(t, 6);
   final now = DateTime.now();
-  LinkedDevice d(String name, {int? removes, bool getting = false}) => (public: name, name: name, at: getting ? null : now.subtract(const Duration(minutes: 3)), removes: removes, getting: getting);
-  app.sync.show((devices: [d('Phone'), d('The old tablet in the living room', getting: true)], leftAt: now, failure: null));
+  LinkedDevice d(String name, {int? removes, bool getting = false, bool near = false}) => (public: name, name: name, at: getting ? null : now.subtract(const Duration(minutes: 3)), removes: removes, getting: getting, near: near);
+  app.sync.show((devices: [d('Phone', near: true), d('The old tablet in the living room', getting: true)], leftAt: now, failure: null));
   await settle(t);
   await a.check('Settings › Sync › linked');
   await a.menusHere();

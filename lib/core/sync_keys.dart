@@ -48,7 +48,13 @@ class LinkCode {
   }
 
   String get shown => '${_chars.substring(0, 4)}-${_chars.substring(4, 8)}-${_chars.substring(8)}';
-  Uri get link => Uri(scheme: 'hon', host: 'link', queryParameters: {'code': shown});
+  Uri get link => linkAt(const []);
+
+  /// With the [addresses] of the device that shows it, for one on the same network.
+  Uri linkAt(List<String> addresses) => Uri(scheme: 'hon', host: 'link', queryParameters: {'code': shown, if (addresses.isNotEmpty) 'at': addresses.join(' ')});
+
+  /// The addresses a [link] came with, as they're written in it.
+  static List<String> addressesOf(String link) => [...?Uri.tryParse(link.trim())?.queryParameters['at']?.split(' ').take(4)];
 
   /// The key both devices work out from it. Slow on purpose: whoever sees the meeting on a relay
   /// would have to do this for every code there is.
@@ -187,17 +193,22 @@ class DeviceKey {
 /// This device's keys, kept in the system's keyring and nowhere else; without one they last until
 /// Hon closes.
 class SyncKeys {
-  const SyncKeys(this.shared, this.device);
+  const SyncKeys(this.shared, this.device, [this.old = const []]);
   final SyncKey shared;
   final DeviceKey device;
+
+  /// The keys before [shared], the last first: a linked device that was off still comes with one,
+  /// and is told of the new one.
+  final List<SyncKey> old;
+  static const mostOld = 5;
 
   static const _name = 'sync.keys';
 
   /// Null when this device isn't linked.
   static SyncKeys? of(Secrets secrets) {
-    if (secrets[_name].split('.') case [final a, final b]) {
+    if (secrets[_name].split('.') case [final a, final b, ...final old]) {
       try {
-        return SyncKeys(SyncKey(_unhex(a)), DeviceKey(_unhex(b)));
+        return SyncKeys(SyncKey(_unhex(a)), DeviceKey(_unhex(b)), [for (final k in old) SyncKey(_unhex(k))]);
       } on ArgumentError {
         return null;
       } on FormatException {
@@ -207,7 +218,7 @@ class SyncKeys {
     return null;
   }
 
-  Future<void> save(Secrets secrets) => secrets.set(_name, '${_hex(shared.bytes)}.${_hex(device.secret)}');
+  Future<void> save(Secrets secrets) => secrets.set(_name, [shared.bytes, device.secret, for (final k in old) k.bytes].map(_hex).join('.'));
   static Future<void> forget(Secrets secrets) => secrets.set(_name, '');
 
   @override
