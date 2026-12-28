@@ -113,6 +113,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- With thousands of filter rules, Browse, searches and the Library no longer freeze while titles are checked against them, and on phones the Filters page no longer freezes either.
 - On Android, volume buttons set to turn pages do so right away, and still do after leaving Hon and coming back: before, they changed the volume until something was typed. Keyboards had the same problem.
 - Holding a key or a volume button to turn pages stops at the chapter's end instead of running through the next chapter and marking it read.
 - On a computer, turning the page while zoomed in no longer leaves the mouse wheel and swipes without effect.

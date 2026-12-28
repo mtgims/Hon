@@ -42,6 +42,20 @@ void main() {
     expect(typed(t), 'zwei', reason: 'it stays the one shown');
   });
 
+  testWidgets('on a phone, thousands of rules build only what is on screen, and can be searched', (t) async {
+    await start(t, layout: 'touch', size: const Size(400, 850));
+    await show(t, [for (var i = 0; i < 1000; i++) BlRule(pattern: 'rule $i', list: i.isEven ? 'Even' : 'Odd')]);
+    expect(find.byIcon(Icons.delete_outline, skipOffstage: false).evaluate().length, inInclusiveRange(1, 40));
+    expect(find.text('Even (500)'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Filter rules'), 'rule 999');
+    await t.pumpAndSettle();
+    expect(find.text('rule 999'), findsWidgets);
+    expect(find.text('Even (500)'), findsNothing);
+    await t.enterText(find.widgetWithText(TextField, 'Filter rules'), 'nowhere');
+    await t.pumpAndSettle();
+    expect(find.text('Nothing found'), findsOneWidget);
+  });
+
   // A linked device's changes come in whole: every rule a new one, some gone, some before it.
   for (final size in const [Size(1700, 1000), Size(1000, 900)]) {
     testWidgets('rules from another device while one is edited stay, and the edit lands on its own (${size.width.toInt()} px)', (t) async {

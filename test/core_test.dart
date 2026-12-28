@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:archive/archive_io.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -140,9 +141,56 @@ void main() {
         BlRule(pattern: 'a', list: 'L'),
         BlRule(pattern: 'b', action: BlAction.allow),
       ];
-      expect(judge(g(tags: ['tag:a']), rules).action, BlAction.hide);
-      expect(judge(g(tags: ['tag:a', 'tag:b']), rules).action, isNull);
-      expect(judge(g(tags: ['tag:a']), rules, {'L'}).action, BlAction.blur);
+      expect(RuleSet(rules).judge(g(tags: ['tag:a'])).action, BlAction.hide);
+      expect(RuleSet(rules).judge(g(tags: ['tag:a', 'tag:b'])).action, isNull);
+      expect(RuleSet(rules, {'L'}).judge(g(tags: ['tag:a'])).action, BlAction.blur);
+    });
+    test('thousands of rules judge as each rule alone would, in the list’s order', () {
+      final r = Random(5), words = ['Ab', 'ab', 'a b', 'bc', 'c', 'ABC', 'x:c', 'tag:ab', 'artist:bc', '12', 'aΣ', 'ας', 'İb', ''];
+      T one<T>(List<T> l) => l[r.nextInt(l.length)];
+      for (var round = 0; round < 300; round++) {
+        final rules = [
+          for (var i = r.nextInt(40); i >= 0; i--)
+            () {
+              final f = one(BlField.values), m = one(BlMatch.values), w = one(words);
+              return BlRule(
+                list: one(['A', 'B']),
+                field: f,
+                match: m,
+                pattern: numericFields.contains(f) ? one(['<5', '>=5', '5', 'x']) : m == BlMatch.wildcard ? one(['$w*', '*$w', '*$w*', '$w?', 'a*$w']) : m == BlMatch.regex ? one(['^$w', '$w\$', '(']) : one([w, ' $w ']),
+                action: one(BlAction.values),
+                sources: one([{}, {}, {'one'}, {'two', 'three'}]),
+                enabled: r.nextInt(5) > 0,
+                caseSensitive: r.nextInt(3) == 0,
+              );
+            }(),
+        ];
+        final off = one([<String>{}, {'B'}]), set = RuleSet(rules, off);
+        for (var i = 0; i < 20; i++) {
+          final x = Gallery(source: one(['one', 'two']), id: one(['12/ab', 'c']), title: one(words), titleAlt: one(words), uploader: one(words), category: one(words),
+              pages: r.nextInt(10), favorites: r.nextInt(10), tags: [for (var k = r.nextInt(5); k > 0; k--) Tag(one(['tag', 'artist', 'language', 'category', 'x']), one(words))]);
+          final own = [for (final b in rules) if (!off.contains(b.list) && b.matches(x)) b];
+          BlRule? of(BlAction a) => own.where((b) => b.action == a).firstOrNull;
+          final want = of(BlAction.allow) ?? of(BlAction.hide) ?? of(BlAction.blur) ?? of(BlAction.dim);
+          final got = set.judge(x);
+          expect(got.rule, same(want));
+          expect(got.action, want == null || want.action == BlAction.allow ? isNull : want.action);
+        }
+      }
+    });
+    test('judging follows a rule turned off, a list turned off and a new rule', () {
+      final s = Settings()..rules = [BlRule(pattern: 'a', list: 'L')];
+      BlAction? now() => s.verdict(g(tags: ['tag:a']), 'browse').action;
+      expect(now(), BlAction.hide);
+      s.disabledLists = {'L'};
+      expect(now(), isNull);
+      s.disabledLists = {};
+      expect(now(), BlAction.hide);
+      s.rules.first.enabled = false;
+      s.rules = [...s.rules];
+      expect(now(), isNull);
+      s.rules = [...s.rules, BlRule(pattern: 'A', action: BlAction.dim)];
+      expect(now(), BlAction.dim);
     });
     test('text import', () {
       final r = parseBlacklistText('# c\nglasses\n!artist=foo\n~/^x+\$/\ntitle=preview\n*wip*\n');

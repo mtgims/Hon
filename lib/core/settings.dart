@@ -486,7 +486,7 @@ class Settings extends ChangeNotifier with Store {
     };
     if (moved.isEmpty) return;
     _v = next;
-    _cacheRules = null;
+    if (moved.contains('rules')) _cacheRules = null;
     _file?.schedule(() => _written);
     changed({for (final k in moved) ...partsOf(k)});
   }
@@ -564,6 +564,19 @@ class Settings extends ChangeNotifier with Store {
   }
   set rules(List<BlRule> r) => set('rules', [for (final x in r) x.toJson()]);
 
+  RuleSet? _ruleSet;
+  (List<BlRule>, Object?)? _ruleSetOf;
+
+  /// The rules of the lists that are on.
+  RuleSet get ruleSet {
+    final now = (rules, _r('disabledLists') as Object?);
+    if (_ruleSet == null || !identical(_ruleSetOf?.$1, now.$1) || !identical(_ruleSetOf?.$2, now.$2)) {
+      _ruleSet = RuleSet(now.$1, disabledLists);
+      _ruleSetOf = now;
+    }
+    return _ruleSet!;
+  }
+
   /// What the user did to a list as it was [before], done to it as it is now: a dialog or an Undo
   /// may have been open while another device's changes came in.
   void _edit(String k, List<Object?> before, List<Object?> after, List<Object?> now) {
@@ -586,7 +599,7 @@ class Settings extends ChangeNotifier with Store {
 
   Verdict verdict(dynamic g, String where) {
     if (where == 'none' || !b('bl.enabled') || !b('bl.$where')) return const Verdict();
-    var v = judge(g, rules, disabledLists);
+    var v = ruleSet.judge(g);
     if (v.action == null && v.rule != null) return v;
     if (v.action == null && g.accountBlacklisted) {
       final a = s('bl.account');

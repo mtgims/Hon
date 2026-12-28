@@ -595,10 +595,8 @@ class TagChip extends StatelessWidget {
   final String source;
   const TagChip(this.tag, this.source, {super.key});
 
-  static Verdict _verdict(Tag tag, String source) => app.settings.b('bl.enabled')
-      ? judge(Gallery(source: source, id: '', title: '', tags: [tag]), [for (final r in app.settings.rules) if (r.field == BlField.tag) r],
-          app.settings.disabledLists)
-      : const Verdict();
+  static Verdict _verdict(Tag tag, String source) =>
+      app.settings.b('bl.enabled') ? app.settings.ruleSet.judgeTag(tag, source) : const Verdict();
 
   /// Whether one of the user's rules matches [tag], which marks it.
   static bool listed(Tag tag, String source) => _verdict(tag, source).action != null;

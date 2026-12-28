@@ -265,7 +265,12 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
         builder: (context, _) {
           final s = app.settings, rules = s.rules;
           final f = filter.toLowerCase();
-          final names = {for (final r in rules) r.list}.toList()..sort();
+          final count = <String, int>{}, shown = <String, List<BlRule>>{};
+          for (final r in rules) {
+            count[r.list] = (count[r.list] ?? 0) + 1;
+            if (r.pattern.toLowerCase().contains(f)) (shown[r.list] ??= []).add(r);
+          }
+          final names = count.keys.toList()..sort();
           return Pane(
             title: tr('Filters'),
             subtitle: rules.isEmpty ? null : s.b('bl.enabled') ? plural(rules.length, '1 rule', '{n} rules') : tr('Filtering is off'),
@@ -293,25 +298,17 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                     if (rules.length > 8)
                       Padding(padding: const EdgeInsets.only(top: 8), child: SearchBox(tr('Filter rules'), onChanged: (v) => setState(() => filter = v))),
                   ]),
-            body: SingleChildScrollView(
-                padding: withBarRoom(context, const EdgeInsets.fromLTRB(12, 20, 12, 90)),
-                child: Align(
-                  alignment: columnAlign(context),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 980),
-                    child: Column(children: [
-                      Section(children: [for (final o in options) if (o.key.startsWith('bl.adult')) OptTile(o, key: ValueKey(o.key))]),
-                      if (rules.isEmpty) EmptyState(Icons.filter_alt_off_outlined, tr('No rules')),
-                      for (final n in names)
-                        Section(
-                          title: '$n (${rules.where((r) => r.list == n).length})',
-                          trailing: _listControls(context, n),
-                          children: [for (final r in rules.where((r) => r.list == n && r.pattern.toLowerCase().contains(f))) _rule(context, r)],
-                        ),
-                    ]),
-                  ),
-                ),
-              ),
+            body: SectionList(
+              padding: withBarRoom(context, const EdgeInsets.fromLTRB(12, 20, 12, 90)),
+              maxWidth: 980,
+              parts: [
+                Section(children: [for (final o in options) if (o.key.startsWith('bl.adult')) OptTile(o, key: ValueKey(o.key))]),
+                if (rules.isEmpty) EmptyState(Icons.filter_alt_off_outlined, tr('No rules')) else if (shown.isEmpty) EmptyState(Icons.search_off, tr('Nothing found')),
+                for (final n in names)
+                  if (shown[n] case final own?)
+                    LazySection(title: '$n (${count[n]})', trailing: _listControls(context, n), rows: own.length, row: (context, i) => _rule(context, own[i])),
+              ],
+            ),
           );
         },
       );

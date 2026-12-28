@@ -116,23 +116,20 @@ class BlRule {
       };
       return compareNum(v, pattern) ?? false;
     }
-    final t = _matcher();
-    return switch (field) {
-      BlField.tag => g.tags.any((x) => t(x.name) || t(x.key)),
-      BlField.title => t(g.title) || (g.titleAlt.isNotEmpty && t(g.titleAlt)),
-      BlField.uploader => g.uploader.isNotEmpty && t(g.uploader),
-      BlField.category => (g.category.isNotEmpty && t(g.category)) ||
-          g.tagsIn('category').any(t),
-      BlField.language => g.tagsIn('language').any(t),
-      BlField.artist => g.tagsIn('artist').any(t),
-      BlField.group => g.tagsIn('group').any(t),
-      BlField.parody => g.tagsIn('parody').any(t),
-      BlField.character => g.tagsIn('character').any(t),
-      BlField.id => t(g.id) || t(g.shortId),
-      _ => false,
-    };
+    return _texts(field, g).any(_matcher());
   }
 }
+
+/// What a rule on [field] is checked against.
+List<String> _texts(BlField field, Gallery g) => switch (field) {
+      BlField.tag => [for (final x in g.tags) ...[x.name, x.key]],
+      BlField.title => [g.title, if (g.titleAlt.isNotEmpty) g.titleAlt],
+      BlField.uploader => [if (g.uploader.isNotEmpty) g.uploader],
+      BlField.category => [if (g.category.isNotEmpty) g.category, ...g.tagsIn('category')],
+      BlField.language || BlField.artist || BlField.group || BlField.parody || BlField.character => g.tagsIn(field.name),
+      BlField.id => [g.id, g.shortId],
+      BlField.pages || BlField.rating || BlField.favorites => const [],
+    };
 
 class Verdict {
   final BlAction? action; // null = show normally
@@ -140,17 +137,94 @@ class Verdict {
   const Verdict([this.action, this.rule]);
 }
 
-/// Precedence: allow > hide > blur > dim.
-Verdict judge(Gallery g, List<BlRule> rules, [Set<String> disabledLists = const {}]) {
-  BlRule? worst;
-  for (final r in rules) {
-    if (disabledLists.contains(r.list) || !r.matches(g)) continue;
-    if (r.action == BlAction.allow) return Verdict(null, r);
-    if (worst == null || r.action.index < worst.action.index) worst = r;
+/// Rules made ready once to judge many titles: thousands of rules cost about as much as a few.
+/// Precedence: allow > hide > blur > dim, then the first in the list.
+class RuleSet {
+  final List<BlRule> _rules;
+  final _numbers = <int>[];
+  final _fields = <BlField, _FieldRules>{};
+
+  RuleSet(Iterable<BlRule> rules, [Set<String> disabledLists = const {}])
+      : _rules = [for (final r in rules) if (r.enabled && !disabledLists.contains(r.list) && r.problem == null) r] {
+    for (final (i, r) in _rules.indexed) {
+      numericFields.contains(r.field) ? _numbers.add(i) : (_fields[r.field] ??= _FieldRules()).add(i, r);
+    }
   }
-  return Verdict(worst?.action, worst);
+
+  Verdict judge(Gallery g) => _judge(g, _fields.keys, _numbers);
+
+  /// By the rules on tags alone.
+  Verdict judgeTag(Tag tag, String source) =>
+      _judge(Gallery(source: source, id: '', title: '', tags: [tag]), [if (_fields.containsKey(BlField.tag)) BlField.tag], const []);
+
+  Verdict _judge(Gallery g, Iterable<BlField> fields, List<int> numbers) {
+    final first = <BlAction, int>{};
+    void hit(int i) {
+      final r = _rules[i];
+      if (r.sources.isNotEmpty && !r.sources.contains(g.source)) return;
+      if (i < (first[r.action] ?? _rules.length)) first[r.action] = i;
+    }
+
+    for (final f in fields) {
+      for (final text in _texts(f, g)) {
+        _fields[f]!.matching(text).forEach(hit);
+      }
+    }
+    for (final i in numbers) {
+      if (_rules[i].matches(g)) hit(i);
+    }
+    for (final a in const [BlAction.allow, BlAction.hide, BlAction.blur, BlAction.dim]) {
+      if (first[a] case final i?) return Verdict(a == BlAction.allow ? null : a, _rules[i]);
+    }
+    return const Verdict();
+  }
 }
 
+/// The rules on one field, by their place in the list.
+class _FieldRules {
+  final _exact = <String, List<int>>{}, _exactCase = <String, List<int>>{};
+  final _contains = <(int, String)>[], _containsCase = <(int, String)>[];
+  final _patterns = <(int, String, bool Function(String))>[];
+
+  /// Titles share their tags, and are judged again each time they're drawn.
+  final _known = <String, List<int>>{};
+  static const _keep = 20000;
+
+  void add(int i, BlRule r) {
+    final text = r.pattern.trim(), p = r.caseSensitive ? text : text.toLowerCase();
+    switch (r.match) {
+      case BlMatch.exact:
+        ((r.caseSensitive ? _exactCase : _exact)[p] ??= []).add(i);
+      case BlMatch.contains:
+        (r.caseSensitive ? _containsCase : _contains).add((i, p));
+      case BlMatch.wildcard:
+        _patterns.add((i, _within(text), r._matcher()));
+      case BlMatch.regex:
+        _patterns.add((i, '', r._matcher()));
+    }
+  }
+
+  /// The longest text a match of the wildcard has in it, lowercase, to rule most out before its
+  /// slower RegExp. Only ASCII: beyond it, toLowerCase and RegExp disagree on what's the same letter.
+  static String _within(String wildcard) => wildcard
+      .split(RegExp(r'[*?]'))
+      .where((x) => x.codeUnits.every((c) => c < 128))
+      .fold('', (a, b) => b.length > a.length ? b : a)
+      .toLowerCase();
+
+  List<int> matching(String text) {
+    if (_known[text] case final l?) return l;
+    if (_known.length >= _keep) _known.clear();
+    final lower = text.toLowerCase();
+    return _known[text] = [
+      ...?_exact[lower],
+      ...?_exactCase[text],
+      for (final (i, p) in _contains) if (lower.contains(p)) i,
+      for (final (i, p) in _containsCase) if (text.contains(p)) i,
+      for (final (i, part, test) in _patterns) if (lower.contains(part) && test(text)) i,
+    ];
+  }
+}
 /// One pattern per line, `#` comments. Prefixes: `!` allow, `~` blur, `?` dim; `field=pattern`;
 /// `/regex/`; `*` wildcard.
 List<BlRule> parseBlacklistText(String text, {String list = 'Imported'}) {
