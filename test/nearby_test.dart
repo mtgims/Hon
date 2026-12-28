@@ -177,6 +177,32 @@ void main() {
     expect((await n.addresses()).single.port, isNot(taken.port));
   });
 
+  test('left and opened again at once, also with somebody connected, it keeps its port', () async {
+    final free = await ServerSocket.bind(InternetAddress.anyIPv4, 0), port = free.port;
+    await free.close();
+    final n = Nearby(listens: true, listenOn: [port, 0], networks: () async => ['127.0.0.1']);
+    final peers = <NearPeer>[], d = Door(keys: () => [key], hello: () async => {}, onPeer: (p, _) => peers.add(p));
+    addTearDown(() => n.leave(d));
+    final (b, db, pb, _) = device('B', listens: false);
+    await b.open(db);
+    // Closing a port takes a moment of its own, most of all on a busy device.
+    for (var i = 0; i < 300; i++) {
+      await n.open(d);
+      expect((await n.addresses()).single.port, port, reason: 'round $i');
+      n.leave(d);
+    }
+    for (var i = 0; i < 5; i++) {
+      await n.open(d);
+      expect((await n.addresses()).single.port, port);
+      expect(await b.call(db, (host: '127.0.0.1', port: port)), isTrue);
+      n.leave(d);
+    }
+    for (final p in peers) {
+      p.close();
+    }
+    expect(pb, hasLength(5));
+  });
+
   test('a search tries each address of the home network, and ends once stopped', () async {
     final (a, da, pa, _) = device('A');
     final other = Nearby(listens: true, networks: () async => ['127.0.0.77']);

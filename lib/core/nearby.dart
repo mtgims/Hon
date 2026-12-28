@@ -48,6 +48,9 @@ class Nearby {
   final _doors = <Door>[];
   ServerSocket? _server;
   Future<void>? _starting;
+
+  /// The last one that listened, until its port is free again.
+  Future<void> _closing = Future.value();
   var _strangers = 0;
   final _alive = <String>{};
 
@@ -60,8 +63,7 @@ class Nearby {
   void leave(Door door) {
     _doors.remove(door);
     if (_doors.isNotEmpty) return;
-    unawaited(_server?.close());
-    _server = null;
+    _hush();
     _starting = null;
   }
 
@@ -69,17 +71,22 @@ class Nearby {
   Future<void> refresh() async {
     if (!listens || _doors.isEmpty) return;
     await _starting;
-    await _server?.close();
-    _server = null;
+    _hush();
     await (_starting = _listen());
   }
 
+  void _hush() {
+    if (_server case final s?) _closing = s.close().then((_) {}, onError: (_) {});
+    _server = null;
+  }
+
   Future<void> _listen() async {
+    await _closing;
     for (final p in listenOn) {
       try {
         final s = await ServerSocket.bind(InternetAddress.anyIPv4, p);
         if (_doors.isEmpty) {
-          unawaited(s.close());
+          _closing = s.close().then((_) {}, onError: (_) {});
           return;
         }
         _server = s..listen((c) => unawaited(_came(c)), onError: (Object _) {});
