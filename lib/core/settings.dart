@@ -53,7 +53,7 @@ const tapChoices = {
 
 const options = <Opt>[
   Opt('ui.language', 'Appearance', 'Language', SType.choice, 'system', main: true, choices: {'system': 'Follow system', ...languages}),
-  Opt('theme.mode', 'Appearance', 'Theme', SType.choice, 'dark', main: true,
+  Opt('theme.mode', 'Appearance', 'Theme', SType.choice, 'system', main: true,
       choices: {'system': 'Follow system', 'light': 'Light', 'dark': 'Dark'}),
   Opt('theme.seed', 'Appearance', 'Accent color', SType.color, 0xFFE0436B, main: true),
   Opt('theme.variant', 'Appearance', 'Color style', SType.choice, 'tonalSpot', choices: {
@@ -364,11 +364,23 @@ class Settings extends ChangeNotifier with Store {
 
   Future<void> load() async {
     final j = await _file?.readAs(_object);
-    if (j != null) _v = j;
+    if (j != null) _v = _read(j);
     // Older versions stored values even when they were the default.
     _v.removeWhere((k, v) => _byKey[k] != null && v == _byKey[k]!.def);
     _cacheRules = null;
   }
+
+  /// Which defaults a file was written with. Before 2 the theme's was Dark, and one left there
+  /// isn't in the file.
+  static const _version = 'settings.version';
+
+  static Map<String, dynamic> _read(Map<String, dynamic> m) => {
+        if (m[_version] == null) 'theme.mode': 'dark',
+        for (final e in m.entries)
+          if (e.key != _version) e.key: e.value,
+      };
+
+  Map<String, dynamic> get _written => {..._v, _version: 2};
 
   Future<void> flush() async => _file?.flush();
 
@@ -462,7 +474,7 @@ class Settings extends ChangeNotifier with Store {
     if (moved.isEmpty) return;
     _v = next;
     _cacheRules = null;
-    _file?.schedule(() => _v);
+    _file?.schedule(() => _written);
     changed({for (final k in moved) ...partsOf(k)});
   }
 
@@ -471,14 +483,14 @@ class Settings extends ChangeNotifier with Store {
 
   /// Never includes a proxy login (user:pass@host).
   Map<String, dynamic> export() => {
-        for (final e in _v.entries)
+        for (final e in _written.entries)
           if (e.key != 'lib.rest' && e.key != 'lib.folderAsked')
           e.key: e.key == 'net.proxy' ? _noLogin(e.value) : e.value
       };
 
   static String _noLogin(Object? proxy) => '$proxy'.replaceFirst(RegExp(r'^.*@'), '');
 
-  void import(Map<String, dynamic> m) => _replace(_placed(Map.of(m)..remove('lib.rest')..remove('lib.folderAsked')));
+  void import(Map<String, dynamic> m) => _replace(_placed(_read(m)..remove('lib.rest')..remove('lib.folderAsked')));
 
   /// Whether [j] is what [export] writes, and not another file of Hon's.
   static bool isExport(Object? j) => j is Map<String, dynamic> && !j.containsKey('entries') && j.keys.any((k) => _byKey.containsKey(k) || const {'rules', 'nav', 'tabs'}.contains(k));
@@ -492,6 +504,8 @@ class Settings extends ChangeNotifier with Store {
   /// Those of a backup, [m], in the place of these; or with [add], only what isn't set here, and
   /// lists and per-title settings joined. [folder]: the library folder of [m] can be used here.
   void fromBackup(Map<String, dynamic> m, {required bool add, bool folder = false}) {
+    // What another device left at its default isn't something to add here.
+    m = add ? (Map.of(m)..remove(_version)) : _read(m);
     Object? join(String k, Object? ours, Object? theirs) {
       if (ours is Map && theirs is Map) return {...theirs, ...ours};
       if (ours is! List || theirs is! List || !const {'rules', 'tabs', 'savedSearches', 'catalogue.tabs'}.contains(k)) return ours ?? theirs;
@@ -621,7 +635,7 @@ class Settings extends ChangeNotifier with Store {
     final newer = _v['navVersion'] != _navVersion;
     _v['navVersion'] = _navVersion;
     set('nav', l);
-    if (newer) _file?.schedule(() => _v);
+    if (newer) _file?.schedule(() => _written);
   }
 
   List<FeedTab> get tabs {
@@ -697,7 +711,7 @@ class Settings extends ChangeNotifier with Store {
     } else {
       _v['lib.lastTab'] = id;
     }
-    _file?.schedule(() => _v);
+    _file?.schedule(() => _written);
   }
 
   /// The desktop window's size and whether it was maximized, as Hon was last left.
@@ -712,7 +726,7 @@ class Settings extends ChangeNotifier with Store {
     } else {
       _v['ui.window'] = {'width': v.width, 'height': v.height, 'maximized': v.maximized};
     }
-    _file?.schedule(() => _v);
+    _file?.schedule(() => _written);
   }
 
   /// What Hon tells sites it is, unless the user typed one.

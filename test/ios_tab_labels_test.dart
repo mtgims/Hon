@@ -1,4 +1,4 @@
-// A page opened from More takes More's slot in the iOS tab bar, which was sized for "More".
+// More keeps its name in the iOS tab bar while a page opened from it shows.
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -26,7 +26,7 @@ void main() {
     (['home', 'feeds', 'favorites', 'downloads', 'settings'], 375.0),
     (['home', 'library', 'updates', 'downloads', 'history', 'settings'], 340.0),
   ]) {
-    testWidgets('iOS tab bar at $width dp, text 1.25×: no label cut, Downloads open (${order.join(', ')})', (t) async {
+    testWidgets('iOS tab bar at $width dp, text 1.25×: no label cut, a page of More open (${order.join(', ')})', (t) async {
       await start(t, layout: 'touch', size: Size(width, 812), style: 'ios');
       t.platformDispatcher.textScaleFactorTestValue = 1.25;
       addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
@@ -36,7 +36,7 @@ void main() {
       expect(cut(t), isEmpty);
       nav.go('downloads');
       await t.pumpAndSettle();
-      expect(find.descendant(of: find.byWidgetPredicate((w) => w.runtimeType.toString() == '_IosTabBar'), matching: find.text('Downloads')), findsOneWidget);
+      expect(find.descendant(of: find.byWidgetPredicate((w) => w.runtimeType.toString() == '_IosTabBar'), matching: find.text('More')), findsOneWidget);
       expect(cut(t), isEmpty);
       expect(t.takeException(), isNull);
     });

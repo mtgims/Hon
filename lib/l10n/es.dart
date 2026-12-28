@@ -1177,6 +1177,9 @@ const es419 = <String, Object>{
   "{host}'s page gave an answer over {mb} MB": 'La página de {host} dio una respuesta de más de {mb} MB',
   'Follow system': 'Según el sistema',
   'Theme': 'Tema',
+  'Author': 'Autor',
+  'Format': 'Formato',
+  'Demographic': 'Demografía',
   'Light': 'Claro',
   'Dark': 'Oscuro',
   'Accent color': 'Color de acento',
@@ -1832,6 +1835,7 @@ final _spainWord = RegExp('(?<!\\p{L})(${_spainWords.keys.join('|')})(?!\\p{L})'
 String _spain(String s) => s.replaceAllMapped(_spainWord, (m) => _spainWords[m[1]]!);
 
 const _esES = <String, Object>{
+  'Search settings': 'Buscar en ajustes',
   'Suspense': 'Suspense',
   'Done': 'Hecho',
   'Pass the check, then press Done if this page stays open': 'Pasa la verificación y luego pulsa Hecho si esta página sigue abierta',

@@ -22,6 +22,7 @@ void main() {
   /// [n] series being read (Book n the last one), and enough others to scroll.
   Future<void> open(WidgetTester t, int n, {String layout = 'touch', Size size = const Size(412, 915), String style = 'material', int others = 30}) async {
     await l.start(t, layout: layout, size: size, style: style);
+    app.settings.set('theme.mode', 'dark');
     for (var i = 1; i <= n; i++) {
       final s = l.series('b$i', 'Book $i', chapters: 5);
       app.shelf.add(s);

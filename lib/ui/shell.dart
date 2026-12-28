@@ -476,12 +476,7 @@ class _ShellState extends State<Shell> {
                           selectedIcon: icon(_filled[n]!, [n]),
                           label: sections[n]!.$1)),
                 if (rest.isNotEmpty)
-                  slot(
-                      idx < 0 ? sections[nav.current]!.$1 : tr('More'),
-                      NavigationDestination(
-                          icon: icon(Icons.more_horiz, rest),
-                          selectedIcon: icon(_filled[nav.current] ?? Icons.more_horiz, rest),
-                          label: idx < 0 ? sections[nav.current]!.$1 : tr('More'))),
+                  slot(tr('More'), NavigationDestination(icon: icon(Icons.more_horiz, rest), label: tr('More'))),
               ],
             );
           },
@@ -1147,14 +1142,13 @@ class _IosTabBar extends StatelessWidget {
         final height = _height(context, flat);
         final room = box.maxWidth - 28 - 8 - (search ? height + 10 : 0);
         double sum(Iterable<String> l) => l.fold(0, (a, n) => a + width(sections[n]!.$1));
-        // More shows the name of the page opened from it, so it keeps room for the longest.
-        double moreFor(Iterable<String> rest) => rest.fold(width(tr('More')), (a, n) => math.max(a, width(sections[n]!.$1)));
+        final more = width(tr('More'));
         var bar = tabs;
         if (sum(tabs) > room || (!flat && tabs.length > 5)) {
           bar = [];
           for (final n in tabs) {
             if (bar.length >= 4 && !flat) break;
-            if (sum([...bar, n]) + moreFor(tabs.skip(bar.length + 1)) > room) break;
+            if (sum([...bar, n]) + more > room) break;
             bar.add(n);
           }
           if (bar.isEmpty) bar = [tabs.first];
@@ -1206,8 +1200,8 @@ class _IosTabBar extends StatelessWidget {
 
         final moreTab = Builder(
           builder: (c) => item(
-            inRest ? sections[current]!.$1 : tr('More'),
-            inRest ? _filled[current]! : Icons.more_horiz,
+            tr('More'),
+            Icons.more_horiz,
             inRest,
             () => showActions(c, [
               for (final n in rest)
@@ -1237,7 +1231,7 @@ class _IosTabBar extends StatelessWidget {
                     padding: const EdgeInsets.all(4),
                     child: Row(mainAxisSize: flat ? MainAxisSize.min : MainAxisSize.max, children: [
                       for (final n in bar) flat ? tab(n) : Expanded(flex: share(width(sections[n]!.$1)), child: tab(n)),
-                      if (rest.isNotEmpty) flat ? moreTab : Expanded(flex: share(moreFor(rest)), child: moreTab),
+                      if (rest.isNotEmpty) flat ? moreTab : Expanded(flex: share(more), child: moreTab),
                     ]),
                   ),
                 ),

@@ -105,6 +105,9 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Font on Linux.** Hon uses your desktop's font.
 - **Menus on computers open at once.** Right-click menus and the ones on buttons no longer unfold.
 - **Selecting on computers.** What you can do with the titles or chapters selected is in a small bar over the bottom of the list, so the list no longer moves down.
+- **New installs follow your device's theme.** Light or dark, as the rest of your phone or computer. If you already use Hon, it stays as it is; Settings › Appearance › Theme changes it.
+- **The More tab keeps its name.** It no longer turns into Settings or Downloads while you're there.
+- **Browse from an empty Library.** With nothing in it yet, a button leads to Browse, above the ones for importing.
 
 ### Removed
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
@@ -161,6 +164,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 
 ### Security
 - On Android, the page an extension uses while you're signed in to its site keeps its cookies to itself, so no other extension can read them.
+- In Spanish, the headings over a title's genres, authors and themes are translated.
 
 ### Internal
 - The library and the reading history are in `hon.db` instead of `library.json` and `history.json`. Both are brought in once and left as they were, so an older Hon still opens them; changes it makes come in again at the next start. New categories get ids that can't clash with an older Hon's.

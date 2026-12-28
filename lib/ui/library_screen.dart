@@ -414,10 +414,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           : app.library.scanning
                           ? withHeader(const Center(child: Spinner()))
                           : withHeader(EmptyState(Icons.collections_bookmark_outlined, empty,
+                              page: true,
                               action: filters > 0
                                   ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters')))
                                   : total == 0
                                       ? Wrap(alignment: WrapAlignment.center, spacing: Gaps.min, runSpacing: Gaps.min, children: [
+                                          if (!saved) FilledButton.icon(onPressed: () => nav.go('home'), icon: const Icon(Icons.explore_outlined, size: 18), label: Text(tr('Browse'))),
                                           for (final a in [...importActions(context), MenuAct(tr('Import from Mihon…'), () => openMihonImport(context), icon: Icons.move_to_inbox_outlined), MenuAct(tr('Import a full backup…'), () => importBackup(context), icon: Icons.settings_backup_restore)])
                                             OutlinedButton.icon(onPressed: a.run, icon: Icon(a.icon, size: 18), label: Text(a.label)),
                                         ])

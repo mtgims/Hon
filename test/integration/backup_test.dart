@@ -101,7 +101,7 @@ void main() {
       ..record(mine.chapterOf(mine.chapters[0]), 4);
     b.settings
       ..rules = [BlRule(pattern: 'snow')]
-      ..set('theme.mode', 'system');
+      ..set('theme.mode', 'dark');
     b.extensions.setAppend(FakeSite.extensionId, 'mine');
     await b.secrets.set('ext.${FakeSite.extensionId}.secret.x', 'kept');
 
@@ -114,7 +114,7 @@ void main() {
     expect(b.history.finished(g.chapterOf(g.chapters[0])), isTrue);
     expect(b.history.of(mine.chapterOf(mine.chapters[0]))?.page, 4);
     expect([for (final r in b.settings.rules) r.pattern], ['snow', 'rain']);
-    expect(b.settings.s('theme.mode'), 'system');
+    expect(b.settings.s('theme.mode'), 'dark');
     expect(b.extensions.installed[FakeSite.extensionId]!.append, 'mine');
     expect(b.secrets['ext.${FakeSite.extensionId}.secret.x'], 'kept');
 

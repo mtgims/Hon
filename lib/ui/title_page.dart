@@ -131,6 +131,18 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
   /// The scroll offset at which the tabs' content starts under the bar.
   double _tabsPin = double.infinity;
 
+  /// What's above the tabs changed its height (the text size, a rotation, tags that came): a page
+  /// scrolled to its tabs or past them stays there, instead of resting with them half under the bar.
+  void _pinTabs(double pin) {
+    final moved = pin - _tabsPin;
+    if (moved != 0 && _tabsPin.isFinite && scroll.hasClients && scroll.positions.length == 1 && scroll.offset >= _tabsPin - .5) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && scroll.hasClients && scroll.positions.length == 1 && !scroll.position.isScrollingNotifier.value) scroll.jumpTo(math.max(0, scroll.offset + moved));
+      });
+    }
+    _tabsPin = pin;
+  }
+
   final _headKey = GlobalKey(), _nameKey = GlobalKey();
   final _nameEnd = ValueNotifier(double.infinity);
 
@@ -266,7 +278,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
             ),
           if (multi)
             SliverLayoutBuilder(builder: (context, c) {
-              _tabsPin = math.max(0, c.precedingScrollExtent - barH + (inBar ? tabsH : 0));
+              _pinTabs(math.max(0, c.precedingScrollExtent - barH + (inBar ? tabsH : 0)));
               return SliverPersistentHeader(pinned: !inBar, delegate: _TabsDelegate(this, room: room, height: tabsH, edge: edge));
             })
           else
@@ -1146,17 +1158,34 @@ class TitleButton {
 /// there's room and only its icon when not. In the iOS style, the main one is a capsule and the
 /// rest share a glass one, as Apple's toolbars.
 class TitleButtons extends StatelessWidget {
-  const TitleButtons({super.key, required this.main, this.side = const [], this.blur = false});
+  const TitleButtons({super.key, required this.main, this.side = const [], this.floating = false});
   final Widget main;
   final List<TitleButton> side;
 
-  /// Whether the glass blurs what passes under it (when the buttons float over the page).
-  final bool blur;
+  /// Whether they float over the page: their glass blurs what passes under it, and they keep to one
+  /// row, those with no room in a menu.
+  final bool floating;
+
+  /// Those of [side] that fit beside a main button at least [least] wide, each taking [each];
+  /// the others in a menu.
+  List<TitleButton> _fitting(BuildContext context, double room, {required double each, required double least}) {
+    final n = math.max(1, (room - least) ~/ each);
+    if (!floating || side.length <= n) return side;
+    final more = side.sublist(n - 1);
+    return [
+      ...side.take(n - 1),
+      TitleButton(Icon(moreIcon(context)), tr('More'), (at) => showActions(at, [
+            for (final b in more)
+              MenuAct(b.label, b.onTap == null ? null : () => b.onTap!(at), icon: switch (b.icon) { Icon(:final icon) => icon, _ => null }),
+          ])),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final ios = iosStyle(context), p = Palette(context);
         if (ios) {
+          final side = _fitting(context, box.maxWidth, each: Glass.toolbar, least: 150);
           final group = side.isEmpty
               ? null
               : GlassGroup([
@@ -1178,12 +1207,12 @@ class TitleButtons extends StatelessWidget {
                       ),
                     ),
                     ),
-                ], size: Glass.toolbar, blur: blur);
+                ], size: Glass.toolbar, blur: floating);
           final mainCapsule = FilledButtonTheme(
               data: FilledButtonThemeData(
                   style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(Glass.toolbar), shape: const StadiumBorder())),
               child: main);
-          if (group != null && box.maxWidth - side.length * Glass.toolbar < 160) {
+          if (!floating && group != null && box.maxWidth - side.length * Glass.toolbar < 160) {
             return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               mainCapsule,
               const SizedBox(height: Gaps.min),
@@ -1195,7 +1224,8 @@ class TitleButtons extends StatelessWidget {
         final style = Theme.of(context).textTheme.labelLarge;
         // A button with an icon: 16 before it, the icon, 8, the label, then 24.
         double width(String s) => 16 + 20 + 8 + measureText(context, s, style).width + 24;
-        final labelled = side.fold(220.0, (w, b) => w + Gaps.min + width(b.label)) <= box.maxWidth;
+        final labelled = this.side.fold(220.0, (w, b) => w + Gaps.min + width(b.label)) <= box.maxWidth;
+        final side = labelled ? this.side : _fitting(context, box.maxWidth, each: 60, least: 140);
         final mainButton = FilledButtonTheme(
             data: FilledButtonThemeData(
                 style: FilledButton.styleFrom(
@@ -1203,7 +1233,7 @@ class TitleButtons extends StatelessWidget {
             child: main);
         // Too narrow for the main button beside the others' icons (a small phone, a large app
         // size): it gets the row to itself.
-        if (!labelled && box.maxWidth - side.length * 60 < 160) {
+        if (!floating && !labelled && box.maxWidth - side.length * 60 < 160) {
           return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             mainButton,
             const SizedBox(height: Gaps.min),

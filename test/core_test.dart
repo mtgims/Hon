@@ -196,7 +196,7 @@ void main() {
     s.set('grid.width', width + 20);
     expect(s.isDefault('theme.mode'), isFalse);
     expect(s.isDefault('grid.width'), isFalse);
-    s.set('theme.mode', 'dark');
+    s.set('theme.mode', 'system');
     s.set('grid.width', width.toInt()); // an int equal to the double default
     expect(s.isDefault('theme.mode'), isTrue);
     expect(s.isDefault('grid.width'), isTrue);
@@ -204,12 +204,44 @@ void main() {
     s.setKeys('next', [...defaultKeys['next']!]);
     expect(s.raw('keys'), isNull);
     // Files from older versions stored defaults: they load as default.
-    await File('${d.path}/old.json').writeAsString('{"theme.mode": "dark", "grid.width": $width, "reader.mode": "rtl"}');
+    await File('${d.path}/old.json').writeAsString('{"nav.badges": true, "grid.width": $width, "reader.mode": "rtl"}');
     final old = Settings(JsonFile('${d.path}/old.json'));
     await old.load();
-    expect(old.isDefault('theme.mode'), isTrue);
+    expect(old.isDefault('nav.badges'), isTrue);
     expect(old.isDefault('grid.width'), isTrue);
     expect(old.s('reader.mode'), 'rtl'); // a real choice is kept
+  });
+
+  test("a new install follows the system's theme; one from before that was the default stays dark until changed", () async {
+    final d = await Directory.systemTemp.createTemp();
+    addTearDown(() => d.delete(recursive: true));
+    Future<Settings> open(String name) async {
+      final s = Settings(JsonFile('${d.path}/$name.json'));
+      await s.load();
+      return s;
+    }
+
+    expect((await open('none')).s('theme.mode'), 'system');
+
+    // As Hon 1.4.1 saves them: what's at its default isn't there.
+    const before = {'about.seen': '1.4.1', 'reader.mode': 'rtl'};
+    await File('${d.path}/before.json').writeAsString(jsonEncode(before));
+    var s = await open('before');
+    expect(s.s('theme.mode'), 'dark');
+    s.set('theme.mode', 'system');
+    await s.flush();
+    s = await open('before');
+    expect(s.s('theme.mode'), 'system', reason: 'their own pick now');
+    expect(s.s('reader.mode'), 'rtl');
+
+    final to = Settings()..import({...before});
+    expect(to.s('theme.mode'), 'dark', reason: 'an export from then');
+    to.import(s.export());
+    expect(to.s('theme.mode'), 'system', reason: 'an export from now');
+    to.fromBackup({...before}, add: false);
+    expect(to.s('theme.mode'), 'dark');
+    final added = Settings()..fromBackup({...before}, add: true);
+    expect(added.s('theme.mode'), 'system', reason: 'a default isn\'t added over what this device has');
   });
 
   test('settings survive restart, corrupt values fall back', () async {
@@ -222,7 +254,7 @@ void main() {
     final t = Settings(JsonFile('${d.path}/s.json'));
     await t.load();
     expect(t.d('grid.width'), 200.0);
-    expect(t.s('theme.mode'), 'dark');
+    expect(t.s('theme.mode'), 'system');
     expect(t.rules.single.pattern, 'p');
     await d.delete(recursive: true);
   });

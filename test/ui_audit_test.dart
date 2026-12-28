@@ -30,6 +30,7 @@ import 'package:hon/sources/source.dart';
 import 'package:hon/ui/beside.dart' show PickedBody;
 import 'package:hon/ui/chapter_filter_sheet.dart' show languageName;
 import 'package:hon/ui/found_titles.dart';
+import 'package:hon/ui/title_page.dart';
 import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/widgets.dart' show confirm;
 import 'package:hon/ui/kit/kit.dart';
@@ -344,7 +345,7 @@ class Audit {
     ];
     bool tile(Rect b) => tiles.any((r) => (r.left - b.left).abs() < .5 && (r.right - b.right).abs() < .5 && r.top <= b.top + .5 && b.bottom <= r.bottom + .5);
     // What scrolls passes behind a floating button and the shell's bottom bar at any distance.
-    final floating = {for (final e in find.byWidgetPredicate((w) => w is FloatingActionButton || w is HidingBar).evaluate()) e.renderObject};
+    final floating = {for (final e in find.byWidgetPredicate((w) => w is FloatingActionButton || w is HidingBar || w is TitleButtons && w.floating).evaluate()) e.renderObject};
     bool floats(RenderObject? r) => r != null && (floating.contains(r) || floats(r.parent));
     bool passes(RenderObject a, RenderObject b) => floats(a) && !floats(b) && RenderAbstractViewport.maybeOf(b) != null;
     for (final (a, an, ar) in boxes) {

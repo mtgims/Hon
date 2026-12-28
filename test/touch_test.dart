@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math show pow;
 import 'dart:math' show max;
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:extension_engine/extension_engine.dart' show SiteWait;
 import 'package:flutter/rendering.dart' show RenderParagraph;
@@ -1510,7 +1510,8 @@ void main() {
       await t.tap(find.text('Filters'));
       await t.pumpAndSettle();
       expect(nav.current, 'blacklist');
-      expect(find.text('More'), findsNothing); // the tab names where you are
+      expect(find.text('More'), findsOneWidget, reason: 'the tab keeps its name on a page opened from it');
+      expect(t.getSemantics(find.text('More')).flagsCollection.isSelected, Tristate.isTrue);
       // Search isn't in the default bar: the button searches from Browse.
       await t.tap(find.byTooltip('Search'));
       await t.pumpAndSettle();
@@ -1526,6 +1527,11 @@ void main() {
       t.view.physicalSize = const Size(393, 852);
       await t.pumpAndSettle();
       expect(find.byType(NavigationBar), findsOneWidget);
+      nav.go('settings');
+      await t.pumpAndSettle();
+      expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('More')), findsOneWidget);
+      expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('Settings')), findsNothing);
+      expect(t.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 4);
       await t.pumpWidget(const SizedBox());
     });
 

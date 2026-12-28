@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/l10n.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/main.dart';
@@ -27,7 +28,25 @@ class _Series extends ChapterSource {
   Future<Gallery> detail(Gallery g, {Stop? stop}) async => series;
 }
 
+class _Genres extends ChapterSource {
+  static final series = Gallery(source: 'ch', id: 's', title: 'Moon', kind: 'series', tags: [Tag('genre', 'fantasy')], chapters: [Chapter(id: 'c1', title: 'One', number: 1, pages: 4)]);
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => series;
+}
+
 void main() {
+  testWidgets('kinds of tag have their name in the user\'s language', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    setLanguage('es-419');
+    addTearDown(() => setLanguage('en'));
+    app.sources['ch'] = _Genres();
+    await t.pumpWidget(MaterialApp(home: DetailScreen(_Genres.series)));
+    await t.pumpAndSettle();
+    expect(find.text('Género', skipOffstage: false), findsOneWidget);
+    expect(find.text('genre', skipOffstage: false), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
   for (final (name, size, layout) in [('phone', const Size(390, 844), 'touch'), ('desktop', const Size(1400, 900), 'desktop')]) {
     testWidgets("a series' tags come before its chapters or beside them, cut to the tag rows, and a name longer than the row stays on screen ($name)", (t) async {
       await start(t, layout: layout, size: size, style: 'material');

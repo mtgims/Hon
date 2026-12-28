@@ -785,4 +785,34 @@ void main() {
     expect(find.text('3 ch'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('an empty Library leads to Browse, before the imports', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    nav.go('library');
+    await t.pumpAndSettle();
+    final browse = find.widgetWithText(FilledButton, 'Browse');
+    expect(t.getRect(browse).top, lessThan(t.getRect(find.text('Import files…')).top));
+    await t.tap(browse);
+    await t.pumpAndSettle();
+    expect(nav.current, 'home');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('on a small phone with large text, every button of an empty Library can be reached', (t) async {
+    await start(t, layout: 'touch', size: const Size(360, 560), style: 'material');
+    t.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    nav.go('library');
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    final last = find.widgetWithText(OutlinedButton, 'Import a full backup…');
+    await t.drag(find.text('Nothing here yet'), const Offset(0, -900));
+    await t.pumpAndSettle();
+    expect(t.getRect(last).bottom, lessThanOrEqualTo(t.getRect(find.byType(NavigationBar)).top));
+    await t.pumpWidget(const SizedBox());
+  });
 }

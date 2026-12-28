@@ -101,9 +101,9 @@ void main() {
         runs++;
         return s.s('theme.mode');
       }, on: [s.part('theme.')]);
-      expect(d.value, 'dark');
+      expect(d.value, 'system');
       s.set('dl.galleries', 5.0);
-      expect((d.value, runs), ('dark', 1));
+      expect((d.value, runs), ('system', 1));
       s.set('theme.mode', 'light');
       expect((d.value, runs), ('light', 2));
     });

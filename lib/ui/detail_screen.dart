@@ -400,7 +400,7 @@ class _DetailScreenState extends State<DetailScreen> {
           final total = t?.gallery.pages ?? 0;
           final kept = app.shelf.contains(g);
           return TitleButtons(
-            blur: floating,
+            floating: floating,
             main: !readable && app.sources.isNotEmpty && (kept || _movedOn != null)
                 ? FilledButton.icon(icon: const Icon(Icons.travel_explore, size: 20), label: ReadLabel(tr('Find a source')), onPressed: _findSource)
                 : FilledButton.icon(
@@ -428,7 +428,7 @@ class _DetailScreenState extends State<DetailScreen> {
                     : TitleButton(Icon(t?.status == DlStatus.failed ? Icons.replay : Icons.download),
                         t?.status == DlStatus.failed ? tr('Retry download') : _downloadLabel, (_) => queueDownloads(context, [g])),
               TitleButton(Icon(kept ? Icons.bookmark : Icons.bookmark_border), kept ? tr('In library') : tr('Add to library'),
-                  (at) => kept ? _libraryMenu(at) : addToLibrary(context, [g]),
+                  (at) => kept ? _libraryMenu(at) : addToLibrary(context, [g], tell: false),
                   on: kept),
               if (src?.canEditFavorites ?? false)
                 TitleButton(Icon(favorite == true ? Icons.favorite : Icons.favorite_border),
@@ -451,7 +451,7 @@ class _DetailScreenState extends State<DetailScreen> {
     for (final t in sorted) {
       groups.putIfAbsent(t.ns, () => []).add(t);
     }
-    final labels = {'artist': tr('Artist'), 'group': tr('Circle'), 'parody': tr('Parody'), 'character': tr('Characters'), 'language': tr('Language'), 'category': tr('Category'), 'female': tr('Female'), 'male': tr('Male'), 'mixed': tr('Mixed'), 'other': tr('Other'), 'tag': tr('Tags')};
+    final labels = {'artist': tr('Artist'), 'author': tr('Author'), 'genre': tr('Genre'), 'theme': tr('Theme'), 'format': tr('Format'), 'demographic': tr('Demographic'), 'group': tr('Circle'), 'parody': tr('Parody'), 'character': tr('Characters'), 'language': tr('Language'), 'category': tr('Category'), 'female': tr('Female'), 'male': tr('Male'), 'mixed': tr('Mixed'), 'other': tr('Other'), 'tag': tr('Tags')};
     final above = !desk && app.settings.s('detail.tagLabels') == 'above';
     if (groups.isEmpty) return null;
     return LayoutBuilder(builder: (context, box) => FoldChips(

@@ -37,7 +37,7 @@ bool isRed(Color c) => HSLColor.fromColor(c).hue < 30 || HSLColor.fromColor(c).h
 /// A cover all one deep red.
 Uint8List redCover() => img.encodePng(img.Image(width: 40, height: 56)..clear(img.ColorRgb8(200, 30, 40)));
 
-Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, List<TitleFigure> figures = const [TitleFigure('40 chapters', bold: '40')]}) => MaterialApp(
+Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, Widget? tags, List<TitleFigure> figures = const [TitleFigure('40 chapters', bold: '40')]}) => MaterialApp(
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2050E0), brightness: Brightness.dark)),
       home: CoverTheme(colors: ('red', MemoryImage(cover)), child: Scaffold(
         body: TitlePage(
@@ -46,6 +46,7 @@ Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, Li
           figures: figures,
           buttons: Builder(builder: (context) => FilledButton(onPressed: () {}, child: const Text('Read'))),
           controller: scroll,
+          tags: tags,
           tabs: tabs ??
               [
                 TitleTab('About', (_) => [SliverToBoxAdapter(child: Column(children: [for (var i = 0; i < 60; i++) Text('line $i')]))]),
@@ -205,6 +206,52 @@ void main() {
     expect(find.descendant(of: find.byType(AnnotatedRegion<SystemUiOverlayStyle>), matching: covering), findsNothing, reason: 'no bar yet');
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('scrolled to its tabs, a short page keeps them in the bar when the text above them grows', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final tabs = [
+      TitleTab('Chapters', (_) => const [SliverToBoxAdapter(child: Text('Chapter 1'))]),
+      TitleTab('About', (_) => const [SliverToBoxAdapter(child: Text('about it'))]),
+    ];
+    await t.pumpWidget(page(redCover(), scroll: scroll, tabs: tabs, tags: const Text('fantasy\ncomedy\nwitches\ncats\npotions')));
+    await t.pump();
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await t.pump();
+    Rect ownTabs() => t.getRect(find.text('About', skipOffstage: false).last);
+    expect(ownTabs().bottom, lessThanOrEqualTo(kToolbarHeight), reason: "the page's own are under the bar");
+    t.platformDispatcher.textScaleFactorTestValue = 1.35;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpAndSettle();
+    expect(ownTabs().bottom, lessThanOrEqualTo(kToolbarHeight), reason: 'still, not half under it');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final (style, width) in [('material', 328.0), ('ios', 328.0), ('material', 218.0), ('ios', 218.0)]) {
+    testWidgets("a title page's floating buttons keep to one row, the rest in a menu ($style, ${width.toInt()})", (t) async {
+      await start(t, layout: 'touch', size: const Size(360, 640), style: style);
+      final pressed = <String>[];
+      await t.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: Center(
+                  child: SizedBox(
+                      width: width,
+                      child: TitleButtons(floating: true, main: FilledButton(onPressed: () {}, child: const Text('Go')), side: [
+                        for (final (i, s) in ['Download', 'Saved', 'In library', 'Favorite'].indexed)
+                          TitleButton(Icon([Icons.download, Icons.download_done, Icons.bookmark, Icons.favorite][i]), s, (_) => pressed.add(s)),
+                      ]))))));
+      expect(t.getSize(find.byType(TitleButtons)).height, lessThanOrEqualTo(60), reason: 'one row');
+      expect(t.getSize(find.widgetWithText(FilledButton, 'Go')).width, greaterThanOrEqualTo(140));
+      expect(t.takeException(), isNull);
+      await t.tap(find.byTooltip('More'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Favorite'));
+      await t.pumpAndSettle();
+      expect(pressed, ['Favorite']);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('in the iOS style the tabs stay under the bar, which fades the content out and shows the title in a capsule', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
