@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:extension_engine/ed25519.dart';
 import 'package:hon/core/catalogue.dart';
 import 'package:hon/core/net.dart';
 import 'package:image/image.dart' as img;
@@ -69,6 +70,12 @@ class FakeSite {
   /// Whether the extension says its site is for adults only.
   bool adult = false;
 
+  /// Whether the extension has a password setting, and a plain one beside it.
+  bool signsIn = false;
+
+  /// The key the repo is signed with; null: unsigned.
+  List<int>? signer;
+
   /// How many more times each page is sent only by half, as from a server whose own copy broke off.
   final cut = <String, int>{};
 
@@ -112,7 +119,7 @@ async function api(path, query) {
   return r.json();
 }
 var extension = {
-  manifest: { id: '$extensionId', name: '$extensionName', version: '$version', api: 1, languages: ['en'],${adult ? ' adult: true,' : ''}
+  manifest: { id: '$extensionId', name: '$extensionName', version: '$version', api: 1, languages: ['en'],${adult ? ' adult: true,' : ''}${signsIn ? " hosts: ['127.0.0.1'], settings: [{ key: 'pass', type: 'password', label: 'Password' }, { key: 'size', type: 'text', label: 'Size', default: '' }]," : ''}
     fetchHosts: ['127.0.0.1'],
     links: [{ match: '^https?://127\\\\.0\\\\.0\\\\.1(?::[0-9]+)?/series/([^/?#]+)', id: '\$1' }] },
   async search(query, cursor) {
@@ -130,6 +137,21 @@ var extension = {
   },
 };
 ''';
+
+  Map<String, Object?> get _index => {
+        if (signer case final key?) 'keys': [base64.encode(ed25519PublicKey(key))],
+        'extensions': [
+          {
+            'id': extensionId,
+            'name': extensionName,
+            'version': version,
+            if (adult) 'adult': true,
+            'description': 'Made-up series for tests',
+            'url': 'fakesite.js',
+            'sha256': sha256.convert(utf8.encode(extensionCode)).toString(),
+          }
+        ],
+      };
 
   Future<void> _answer(HttpRequest r) async {
     final path = r.uri.path;
@@ -157,19 +179,9 @@ var extension = {
       }
       switch (path.split('/').where((s) => s.isNotEmpty).toList()) {
         case ['repo', 'index.json']:
-          _json(res, {
-            'extensions': [
-              {
-                'id': extensionId,
-                'name': extensionName,
-                'version': version,
-                if (adult) 'adult': true,
-                'description': 'Made-up series for tests',
-                'url': 'fakesite.js',
-                'sha256': sha256.convert(utf8.encode(extensionCode)).toString(),
-              }
-            ]
-          });
+          _json(res, _index);
+        case ['repo', 'index.json.sig'] when signer != null:
+          res.write(base64.encode(ed25519Sign(signer!, utf8.encode(jsonEncode(_index)))));
         case ['repo', 'fakesite.js']:
           res.headers.contentType = ContentType('application', 'javascript', charset: 'utf-8');
           res.write(extensionCode);

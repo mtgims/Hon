@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/relays.dart';
 import 'package:hon/core/store.dart';
@@ -113,6 +115,28 @@ void main() {
     expect(relay.sent.length - sent, lessThan(4), reason: 'it leaves what changed, not everything again');
   });
 
+  test('updated from a Hon that carried less, a device gets what it was sent back then', () async {
+    final a = await Device.make(), b = await Device.make(), keysB = SyncKeys(shared, DeviceKey.random());
+    a.shelf.add(x);
+    a.settings.rules = [BlRule(pattern: 'rain')];
+    final (la, _) = await link(a, 'A');
+    final (lb, _) = await link(b, 'B', keys: keysB);
+    await until(() => b.settings.rules.isNotEmpty);
+    await lb.now();
+    lb.close();
+    // As the old one left it: told, and nothing kept of it.
+    await lb.file.flush();
+    final old = File('${dir.path}/B.json'), j = jsonDecode(old.readAsStringSync()) as Map;
+    expect(j.remove('carries'), isNotNull);
+    old.writeAsStringSync(jsonEncode(j));
+    final updated = await Device.make();
+    updated.shelf.add(x);
+    await la.now();
+    await link(updated, 'B', keys: keysB);
+    await until(() => updated.settings.rules.isNotEmpty);
+    expect([for (final d in [a, updated]) [for (final r in d.settings.rules) r.pattern]], [['rain'], ['rain']]);
+  });
+
   test('a new device keeps its own, removes nothing, and is asked for a copy first', () async {
     final a = await Device.make(), b = await Device.make(on: false);
     a.shelf.add(x);
@@ -211,7 +235,7 @@ void main() {
       a.shelf.remove('site:$i');
     }
     await until(() => lb.devices.single.removes != null);
-    expect(lb.devices.single.removes, 30);
+    expect(lb.devices.single.removes, (titles: 30, rules: 0, extensions: 0));
     expect(b.shelf.entries, hasLength(40));
     lb.answer(lb.devices.single.public, remove: true);
     await until(() => b.shelf.entries.length == 10);

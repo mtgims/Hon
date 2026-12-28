@@ -492,7 +492,8 @@ class CatalogueFilterBar extends StatelessWidget {
 /// what doesn't fit is only in the last.
 List<Widget> catalogueFilters(BuildContext context, int index, double room) {
   final t = app.settings.catalogueTabs[index], q = t.query, n = q.narrowing;
-  void set(CatalogueQuery to) => app.settings.catalogueTabs = [...app.settings.catalogueTabs]..[index] = CatalogueTab(t.name, to);
+  final tabs = app.settings.catalogueTabs;
+  void set(CatalogueQuery to) => app.settings.editCatalogueTabs(tabs, [...tabs]..[index] = CatalogueTab(t.name, to));
   String label(String name, Iterable<String> on) => on.isEmpty ? name : on.length == 1 ? on.single : '$name  ${on.length}';
   final genre = label(tr('Genre'), [...q.genres.map(genreName), ...q.genresNot.map((g) => '−${genreName(g)}')]), type = label(tr('Type'), q.types.map(typeName));
   final style = Theme.of(context).textTheme.labelLarge;
@@ -525,7 +526,7 @@ Future<void> editCatalogueTab(BuildContext context, int index) async {
   final tabs = app.settings.catalogueTabs;
   final r = await editCatalogueQuery(context, tabs[index]);
   if (r == null) return;
-  app.settings.catalogueTabs = [...app.settings.catalogueTabs]..[index] = r;
+  app.settings.editCatalogueTabs(tabs, [...tabs]..[index] = r);
 }
 
 /// A new catalogue tab, shown once it's made.
@@ -542,27 +543,28 @@ List<MenuAct> catalogueTabActions(BuildContext context, int i) {
   if (i >= tabs.length) return const [];
   final t = tabs[i];
   void move(int d) {
-    s.catalogueTabs = [...tabs]
+    s.editCatalogueTabs(tabs, [...tabs]
       ..removeAt(i)
-      ..insert(i + d, t);
+      ..insert(i + d, t));
     if (nav.homeTab.value == Navigation.catalogueTab(i)) nav.homeTab.value = Navigation.catalogueTab(i + d);
   }
 
   return [
     MenuAct.header(catalogueTabName(t)),
     MenuAct(tr('Filters…'), () => editCatalogueTab(context, i), icon: Icons.filter_list),
-    MenuAct(tr('Duplicate'), () => s.catalogueTabs = [...tabs]..insert(i + 1, CatalogueTab.fromJson(t.toJson())), icon: Icons.control_point_duplicate),
+    MenuAct(tr('Duplicate'), () => s.editCatalogueTabs(tabs, [...tabs]..insert(i + 1, CatalogueTab.fromJson(t.toJson()))), icon: Icons.control_point_duplicate),
     MenuAct(tr('Move left'), i == 0 ? null : () => move(-1), icon: Icons.arrow_back),
     MenuAct(tr('Move right'), i == tabs.length - 1 ? null : () => move(1), icon: Icons.arrow_forward),
     MenuAct(tr('New catalogue tab…'), () => addCatalogueTab(context), icon: Icons.add),
     const MenuAct.divider(),
     MenuAct(tr('Reset catalogue tabs'), () {
       s.catalogueTabs = defaultCatalogueTabs;
-      toast(context, tr('Catalogue tabs reset'), undo: () => s.catalogueTabs = tabs);
+      toast(context, tr('Catalogue tabs reset'), undo: () => s.editCatalogueTabs(defaultCatalogueTabs, tabs));
     }, icon: Icons.restart_alt, danger: true),
     MenuAct(tr('Remove'), tabs.length < 2 ? null : () {
-      s.catalogueTabs = [...tabs]..removeAt(i);
-      toast(context, tr('“{name}” removed', {'name': catalogueTabName(t)}), undo: () => s.catalogueTabs = tabs);
+      final after = [...tabs]..removeAt(i);
+      s.editCatalogueTabs(tabs, after);
+      toast(context, tr('“{name}” removed', {'name': catalogueTabName(t)}), undo: () => s.editCatalogueTabs(after, tabs));
     }, icon: Icons.delete_outline, danger: true),
   ];
 }

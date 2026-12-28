@@ -217,7 +217,7 @@ void main() {
     for (var i = 0; i < 30; i++) {
       a.shelf.remove('site:$i');
     }
-    await until(() => lb.link.devices.single.removes == 30);
+    await until(() => lb.link.devices.single.removes?.titles == 30);
     expect(b.shelf.entries, hasLength(40));
     lb.link.answer(lb.link.devices.single.public, remove: true);
     await until(() => b.shelf.entries.length == 10);

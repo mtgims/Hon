@@ -12,6 +12,7 @@ import '../core/l10n.dart';
 import '../core/linking.dart';
 import '../core/nearby.dart';
 import '../core/relays.dart';
+import '../core/sync.dart' show Removes;
 import '../core/sync_keys.dart';
 import '../core/sync_link.dart';
 import '../core/work.dart';
@@ -57,6 +58,7 @@ class _SyncPageState extends State<SyncPage> {
           final s = app.sync;
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (s.linked) ..._linked(context, s) else ..._apart(context),
+            OptList('What to sync', title: tr('What to sync')),
             const OptList('Sync', except: {'sync.name'}),
             if (s.linked)
               Align(
@@ -74,7 +76,7 @@ class _SyncPageState extends State<SyncPage> {
       );
 
   List<Widget> _apart(BuildContext context) => [
-        Section(title: tr('Link your devices'), help: tr('Your library, categories and what you read, encrypted, over your Wi-Fi and public relays.'), children: [
+        Section(title: tr('Link your devices'), help: tr('Your library, what you read, filters, searches and extensions, encrypted, over your Wi-Fi and public relays.'), children: [
           _row(context, Icons.qr_code_2, tr('Show a code'), () => showCode(context), help: tr('Then scan it or type it on the other device')),
           if (CodeCamera.supported) _row(context, Icons.qr_code_scanner, tr('Scan a code'), () => scanCode(context), help: tr("From the device that's showing it")),
           _row(context, Icons.keyboard_alt_outlined, tr('Enter a code…'), () => enterCode(context), help: CodeCamera.supported ? '' : tr("From the device that's showing it")),
@@ -105,7 +107,16 @@ class _SyncPageState extends State<SyncPage> {
       if (s.problem case final p?) _notice(Icon(Icons.error_outline, color: StatusColors.bad(context)), tr('Not syncing'), p),
       if (s.unkept case final p?) _notice(Icon(Icons.warning_amber, color: StatusColors.warn(context)), tr('Linked only until Hon closes'), p[0].toUpperCase() + p.substring(1)),
       for (final d in s.devices)
-        if (d.removes case final n?) _asks(context, d, n),
+        if (d.removes case final r?) _asks(context, d, r),
+      for (final x in s.extensions.asks) _uninstalled(x),
+      if (s.extensions.installing case (final done, final all))
+        Section(children: [
+          FieldRow(leading: const SizedBox.square(dimension: 24, child: Spinner()), title: plural(all, 'Installing 1 extension', 'Installing extensions: {done} of {n}', {'done': done}), small: true, control: const SizedBox.shrink()),
+        ])
+      else if (s.extensions.notHere case final l when l.isNotEmpty)
+        Section(children: [
+          _row(context, Icons.extension_off_outlined, plural(l.length, '1 extension isn’t on this device', '{n} extensions aren’t on this device'), () => _showNotHere(context), help: listed([for (final x in l) x.name])),
+        ]),
       Section(title: tr('Devices'), children: [
         _name(context, Icons.check_circle_outline, s.name, [tr('This device'), ..._here.take(1), if (left != null) tr('sent {when}', {'when': timeAgo(left)})].join(' · ')),
         for (final d in s.devices)
@@ -128,14 +139,35 @@ class _SyncPageState extends State<SyncPage> {
   static Widget _notice(Icon icon, String title, String help) =>
       Section(children: [FieldRow(leading: icon, title: title, help: help, helpLines: 4, small: true, control: const SizedBox.shrink())]);
 
-  Widget _asks(BuildContext context, LinkedDevice d, int n) => Section(children: [
+  static Future<void> _showNotHere(BuildContext context) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const NotHereScreen()));
+
+  Widget _uninstalled(({String id, String name}) x) => Section(children: [
+        FieldRow(
+          key: ValueKey(x.id),
+          leading: const Icon(Icons.extension_off_outlined),
+          title: tr('{name} was uninstalled on another device', {'name': x.name}),
+          help: tr('You’re signed in to it here.'),
+          control: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, alignment: WrapAlignment.end, children: [
+            OutlinedButton(onPressed: () => app.sync.extensions.answer(x.id, uninstall: true), child: Text(tr('Uninstall here too'))),
+            FilledButton(onPressed: () => app.sync.extensions.answer(x.id, uninstall: false), child: Text(tr('Keep it'))),
+          ]),
+        ),
+      ]);
+
+  static String _removed(Removes r) => listed([
+        if (r.titles > 0) plural(r.titles, '1 title', '{n} titles'),
+        if (r.rules > 0) plural(r.rules, '1 filter rule', '{n} filter rules'),
+        if (r.extensions > 0) plural(r.extensions, '1 extension', '{n} extensions'),
+      ]);
+
+  Widget _asks(BuildContext context, LinkedDevice d, Removes r) => Section(children: [
         FieldRow(
           leading: Icon(Icons.warning_amber, color: StatusColors.warn(context)),
-          title: plural(n, '{name} removed 1 title', '{name} removed {n} titles', {'name': d.name}),
+          title: tr('{name} removed {what}', {'name': d.name, 'what': _removed(r)}),
           help: tr('Remove them here too, or keep them on every device?'),
           control: Wrap(spacing: Gaps.min, runSpacing: Gaps.min, alignment: WrapAlignment.end, children: [
             OutlinedButton(onPressed: () => app.sync.answer(d.public, remove: true), child: Text(tr('Remove here too'))),
-            FilledButton(onPressed: () => app.sync.answer(d.public, remove: false), child: Text(tr('Keep the titles'))),
+            FilledButton(onPressed: () => app.sync.answer(d.public, remove: false), child: Text(tr('Keep everything'))),
           ]),
         ),
       ]);
@@ -150,6 +182,38 @@ class _SyncPageState extends State<SyncPage> {
       if (context.mounted) toast(context, linkProblem(e));
     }
   }
+}
+
+/// Extensions of the other devices that couldn't be installed here, and why.
+class NotHereScreen extends StatelessWidget {
+  const NotHereScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) => SettingsLook(
+        child: ListenableBuilder(
+          listenable: app.sync.extensions,
+          builder: (context, _) {
+            final x = app.sync.extensions, side = isDesktop(context) ? 28.0 : 16.0;
+            return Pane(
+              title: tr('Not on this device'),
+              onBack: () => Navigator.of(context).maybePop(),
+              body: x.installing != null
+                  ? const Center(child: Spinner())
+                  : x.notHere.isEmpty
+                      ? EmptyState(Icons.extension_outlined, tr('All your extensions are here'))
+                      : SectionList(padding: withBarRoom(context, EdgeInsets.all(side)), maxWidth: 820, parts: [
+                          LazySection(
+                            title: tr('Not installed'),
+                            trailing: TextButton(onPressed: () => x.run(retry: true), child: Text(tr('Try again'))),
+                            rows: x.notHere.length,
+                            row: (context, i) => FieldRow(
+                                key: ValueKey(x.notHere[i].id), leading: const Icon(Icons.extension_off_outlined), title: x.notHere[i].name, help: x.notHere[i].why, helpLines: 3, control: const SizedBox.shrink(), small: true),
+                          ),
+                        ]),
+            );
+          },
+        ),
+      );
 }
 
 String linkProblem(Object e) => switch (e) {
@@ -184,7 +248,7 @@ Future<void> enterCode(BuildContext context) async {
 /// A code opened as a link. A web page can hold one too, so the user is asked first.
 Future<void> linkFrom(BuildContext context, LinkCode code, [List<String> at = const []]) async {
   if (app.sync.linked) return toast(context, tr('This device is already linked'));
-  if (!await confirm(context, tr('Link this device?'), tr('Only if you’re looking at this code on another device of yours: it gets your library and what you read.'), ok: tr('Link'))) return;
+  if (!await confirm(context, tr('Link this device?'), tr('Only if you’re looking at this code on another device of yours: it gets your library, what you read, filters, searches and extensions.'), ok: tr('Link'))) return;
   if (context.mounted) await _join(context, code, at);
 }
 
@@ -323,7 +387,7 @@ class _ShowCodeScreenState extends State<ShowCodeScreen> {
     try {
       final guest = await o.guest;
       if (!mounted) return;
-      final yes = await confirm(context, tr('Link “{name}”?', {'name': guest.name}), tr('Only if you just scanned or entered the code on it: it gets your library and what you read.'), ok: tr('Link'));
+      final yes = await confirm(context, tr('Link “{name}”?', {'name': guest.name}), tr('Only if you just scanned or entered the code on it: it gets your library, what you read, filters, searches and extensions.'), ok: tr('Link'));
       if (!mounted) return;
       setState(() => _linking = true);
       if (!yes) {

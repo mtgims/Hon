@@ -922,7 +922,7 @@ class TabsPage extends StatelessWidget {
     final tabs = app.settings.tabs;
     Future<void> edit(int i) async {
       final r = await editQuery(context, tabs[i], withName: true);
-      if (r != null) app.settings.tabs = [...tabs]..[i] = r;
+      if (r != null) app.settings.editTabs(tabs, [...tabs]..[i] = r);
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -947,7 +947,7 @@ class TabsPage extends StatelessWidget {
             onReorderItem: (a, b) {
               final l = [...tabs];
               l.insert(b, l.removeAt(a));
-              app.settings.tabs = l;
+              app.settings.editTabs(tabs, l);
             },
             children: [
               for (final (i, t) in tabs.indexed)
@@ -960,7 +960,7 @@ class TabsPage extends StatelessWidget {
                   onTap: () => edit(i),
                   actions: [
                     IconButton(tooltip: tr('Edit'), icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => edit(i)),
-                    IconButton(tooltip: tr('Remove'), icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => removeFeed(context, i)),
+                    IconButton(tooltip: tr('Remove'), icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => removeFeed(context, tabs, i)),
                   ],
                 ),
             ],

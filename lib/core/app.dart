@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:extension_engine/extension_engine.dart' show FileStorage, MemoryStorage;
 
 import '../extensions/extensions.dart';
+import '../extensions/synced.dart';
 import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'blacklist.dart' show BlAction;
@@ -367,7 +368,7 @@ class App {
         dir: persist ? Directory(p.join(data, 'before-restore')) : null, version: () => a.updates.current);
     a.catalogueCovers = CatalogueCovers(() => a.catalogue, images, shelf, settings, a.largeCovers, jf('covers.json'));
     await a.catalogueCovers.load();
-    a.sync = DeviceSync(shelf: shelf, history: history, settings: settings, secrets: sec, net: net, backups: a.backups, file: jf('sync.json'));
+    a.sync = DeviceSync(shelf: shelf, history: history, settings: settings, secrets: sec, net: net, backups: a.backups, file: jf('sync.json'), extensions: SyncedExtensionsOf(extensions, settings));
     history.onCleared = () => unawaited(a.backups.forgetHistory().then((_) {}, onError: (Object _) {}));
     if (bringIn) {
       a.bringingIn.value = true;

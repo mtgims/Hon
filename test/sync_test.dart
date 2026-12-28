@@ -4,13 +4,16 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/db.dart';
 import 'package:hon/core/hon_db.dart';
 import 'package:hon/core/history.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/query.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/core/sync.dart';
+import 'package:hon/core/sync_extensions.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -66,7 +69,7 @@ void main() {
     await swap(a, b);
     a.shelf.remove('site:x');
     final t = await b.from(a);
-    expect(t.removed, 1);
+    expect(t.removes.titles, 1);
     expect(b.shelf.entries.keys, ['site:y']);
     a.shelf.remove('site:y');
     await a.db.flush();
@@ -190,7 +193,7 @@ void main() {
     tablet.history.record(ch(x, 1), 9);
     await tablet.sync.start();
     final t = await tablet.from(group, joining: true);
-    expect(t.removed, 0);
+    expect(t.removes.titles, 0);
     await group.from(tablet);
     for (final d in [group, tablet]) {
       expect(d.shelf.entries.keys.toSet(), {'site:x', 'site:y'});
@@ -216,7 +219,7 @@ void main() {
     await b.from(a);
     final now = await b.state();
     final t = await b.sync.take(old);
-    expect((t.added, t.removed, t.readings), (0, 0, 0));
+    expect((t.added, t.removes.titles, t.readings), (0, 0, 0));
     expect(await b.state(), now);
   });
 
@@ -239,10 +242,26 @@ void main() {
     a.shelf.add(x);
     final before = await b.state();
     var t = await b.from(a, removals: false);
-    expect((t.refused, t.removed), (true, 11));
+    expect((t.refused, t.removes.titles), (true, 11));
     expect(await b.state(), before);
     t = await b.from(a);
-    expect((t.refused, t.removed, b.shelf.entries.length), (false, 11, 20));
+    expect((t.refused, t.removes.titles, b.shelf.entries.length), (false, 11, 20));
+  });
+
+  test('titles kept when another device removed them come back there in their categories', () async {
+    final a = await Device.make(), b = await Device.make();
+    final c = a.shelf.addCategory('Weekly');
+    a.shelf.addAll([for (var i = 0; i < 20; i++) title('t$i')]);
+    a.shelf.setCategories([...a.shelf.entries.keys], [c.id]);
+    await swap(a, b);
+    for (var i = 0; i < 20; i++) {
+      b.shelf.remove('site:t$i');
+    }
+    await a.sync.take((await b.sync.changes()).bytes, keep: true);
+    await b.from(a);
+    expect(b.shelf.entries, hasLength(20));
+    expect({for (final e in b.shelf.entries.values) e.categories.join()}, {c.id});
+    expect(await b.state(), await a.state());
   });
 
   test("a category's layout, downloads and favorites stay the device's own", () async {
@@ -351,7 +370,8 @@ void main() {
   // Whatever is done where, and in whatever order it's passed on, all end the same.
   for (var seed = firstSeed; seed < firstSeed + seeds; seed++) {
     test('three devices agree after random changes passed on at random ($seed)', () async {
-      final r = Random(seed), all = [for (var i = 0; i < 3; i++) await Device.make()];
+      final r = Random(seed), ext = [for (var i = 0; i < 3; i++) FakeExtensions()], all = [for (final x in ext) await Device.make(more: [x])];
+      final jobs = [for (final (i, d) in all.indexed) ExtensionSync(d.sync, ext[i])];
       all[1].off = const Duration(hours: -3);
       all[2]
         ..off = const Duration(minutes: 40)
@@ -361,7 +381,9 @@ void main() {
       final titles = [for (var i = 0; i < 4; i++) title('t$i')];
       for (var i = 0; i < 120; i++) {
         final d = one(all), t = one(titles), c = ch(t, 1 + r.nextInt(3));
-        switch (r.nextInt(13)) {
+        final s = d.settings;
+        final x = ext[all.indexOf(d)], id = 'e${r.nextInt(4)}';
+        switch (r.nextInt(25)) {
           case 0 || 1: d.shelf.add(t);
           case 2: d.shelf.remove(t.seriesKey);
           case 3 || 4 || 5: d.history.record(c, r.nextInt(10));
@@ -372,7 +394,17 @@ void main() {
           case 10 when d.shelf.categories.isNotEmpty: d.shelf.deleteCategory(one(d.shelf.categories).id);
           case 11 when d.shelf.categories.isNotEmpty && d.shelf.entries.isNotEmpty:
             d.shelf.setCategories([one(d.shelf.entries.keys)], [one(d.shelf.categories).id]);
+          case 13 || 14: s.rules = [...s.rules, BlRule(pattern: 'r${r.nextInt(5)}')];
+          case 15 when s.rules.isNotEmpty: s.rules = [...s.rules]..remove(one(s.rules));
+          case 16 when s.rules.isNotEmpty: s.rules = [...s.rules]..[r.nextInt(s.rules.length)] = BlRule(pattern: 'r${r.nextInt(9)}');
+          case 17: s.saved = [...s.saved, FeedTab('s$i', 'all', SearchQuery(text: '${r.nextInt(3)}'))]..shuffle(r);
+          case 18: s.disabledLists = {...s.disabledLists, 'l${r.nextInt(3)}'}..remove('l${r.nextInt(3)}');
+          case 19: s.set('bl.adultTags', r.nextBool() ? null : 'a, ${r.nextInt(3)}');
           case 12: await d.from(one(all.where((o) => o != d)));
+          case 20 || 21: x.install(id, '${r.nextInt(3)}');
+          case 22: x.remove(id);
+          case 23: x.change(() => r.nextBool() ? x.repos['r$id'] = {'name': id} : x.repos.remove('r$id'));
+          case 24: await jobs[all.indexOf(d)].run();
         }
         if (r.nextInt(3) == 0) await d.history.flush();
       }
@@ -381,13 +413,16 @@ void main() {
           for (final b in all) {
             if (a != b) await a.from(b);
           }
+          await jobs[all.indexOf(a)].run();
         }
       }
       expect(await all[1].state(), await all[0].state());
       expect(await all[2].state(), await all[0].state());
+      String of(FakeExtensions x) => jsonEncode([for (final m in x.things.values) [for (final k in (m as Map).keys.toList()..sort()) [k, m[k]]]]);
+      expect([of(ext[1]), of(ext[2])], [of(ext[0]), of(ext[0])]);
       // Nothing is left to say: another round moves nothing.
       final quiet = await all[0].from(all[1]);
-      expect((quiet.added, quiet.removed, quiet.readings), (0, 0, 0));
+      expect((quiet.added, quiet.removes.titles, quiet.readings), (0, 0, 0));
       // What's in memory is what's in the file.
       final shown = await all[0].state();
       await all[0].shelf.reload();

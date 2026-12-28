@@ -67,7 +67,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Window size.** On computers Hon opens at the size you left it, maximized or not.
 - **Sharper large covers.** The Library's big covers and the title page use a larger picture when the source has one, or else MangaBaka's. Settings › Title page › Large cover pictures keeps to the source's.
 - **Reading progress on covers.** The line under a title says how many chapters are left.
-- **Sync between devices.** Link your phone, tablet and computer in Settings › Sync with a QR code or 12 characters, no account needed. Your library, categories and reading progress stay the same on all of them, encrypted. On the same Wi-Fi it needs no internet.
+- **Sync between devices.** Link them in Settings › Sync with a QR code, no account needed. Your library, reading progress, filters, searches and extensions stay the same on all, encrypted. Sign-ins stay on each. On the same Wi-Fi it needs no internet.
 - **Full backup.** Settings › Backup and reset saves your library, history, settings, filters and extensions in one file, without sign-ins. Import it on another device: add it to what's there, or replace it and go back if you change your mind.
 - **Automatic backups.** Hon can save a full backup every day or week to a folder you pick, and keeps the last five. It's off until you turn it on in Settings › Backup and reset.
 - **Import your library from Mihon.** Settings › Backup and reset › Import from Mihon reads a backup made there: titles, categories and read chapters. Hon then finds each title on your sources. For 7 days, Undo takes it all back.

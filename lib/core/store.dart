@@ -90,6 +90,10 @@ class JsonFile extends ChangeNotifier implements Saved {
   // A file read as it was is copied to `.bak` before this run first writes over it.
   bool _readOk = false, _backedUp = false;
 
+  /// Whether [read] found the file as it was last written; true for one that isn't kept.
+  bool get whole => !persist || _whole;
+  var _whole = false;
+
   File get _bak => File('${file.path}.bak');
 
   Future<dynamic> read() => readAs(_same);
@@ -102,7 +106,7 @@ class JsonFile extends ChangeNotifier implements Saved {
     final r = await _decode(file, parse);
     switch (r) {
       case _Read(:final value):
-        _readOk = true;
+        _readOk = _whole = true;
         return value;
       case _Missing():
         return null;

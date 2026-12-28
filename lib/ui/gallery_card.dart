@@ -89,20 +89,20 @@ void queueDownloads(BuildContext context, Iterable<Gallery> gs) {
 
 void hideGalleries(BuildContext context, Iterable<Gallery> gs) {
   final before = app.settings.rules;
-  app.settings.rules = [
+  final after = app.settings.rules = [
     ...before,
     for (final g in gs) BlRule(field: BlField.id, pattern: g.id, sources: {g.source}, list: tr('Hidden galleries')),
   ];
   toast(context, plural(gs.length, 'Gallery hidden', '{n} galleries hidden'),
-      undo: () => app.settings.rules = before);
+      undo: () => app.settings.editRules(after, before));
 }
 
 /// Search it, or add it to a blacklist.
 Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at}) {
   void quick(BlAction a) {
     final before = app.settings.rules;
-    app.settings.rules = [...before, BlRule(pattern: t.key, action: a)];
-    toast(context, tr('“{tag}” added to your filters ({action})', {'tag': t.key, 'action': tr(a.name, const {}, 'action')}), undo: () => app.settings.rules = before);
+    final after = app.settings.rules = [...before, BlRule(pattern: t.key, action: a)];
+    toast(context, tr('“{tag}” added to your filters ({action})', {'tag': t.key, 'action': tr(a.name, const {}, 'action')}), undo: () => app.settings.editRules(after, before));
   }
 
   return showActions(context, at: at, [

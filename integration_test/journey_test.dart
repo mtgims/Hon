@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart' show Axis, FilledButton, NavigationBar, NavigationDestination, PageView, ScrollPosition, Scrollable, ScrollableState, SizedBox, Slider, StatefulElement, Text, TextField, Tooltip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/models.dart';
@@ -82,7 +83,7 @@ void main() {
   }
 
   for (final direct in [false, true]) {
-    testWidgets('another device links with the code on the screen once Link is tapped, and each gets the other’s library${direct ? ', with no relay' : ''}', (t) async {
+    testWidgets('another device links with the code on the screen once Link is tapped, and each gets the other’s library, a filter and an extension${direct ? ', with no relay' : ''}', (t) async {
       final relay = await FakeRelay.start();
       addTearDown(relay.close);
       if (direct) Nearby.home = () async => const ['127.0.0.1'];
@@ -93,6 +94,7 @@ void main() {
         ..set('sync.relays', relay.url)
         ..set('sync.through', through);
       a.shelf.add(Gallery(source: 'site', id: 'here', title: 'Here first', kind: 'series'));
+      a.settings.rules = [BlRule(pattern: 'rain')];
       final other = await App.create(dataDir: p.join(dir.path, 'other'), libraryDir: p.join(dir.path, 'other', 'Library'), secrets: Secrets(null));
       addTearDown(() async {
         await other.flush();
@@ -104,6 +106,9 @@ void main() {
         ..set('sync.through', through)
         ..set('sync.name', 'Tablet');
       other.shelf.add(Gallery(source: 'site', id: 'there', title: 'There first', kind: 'series'));
+      final repo = await other.extensions.preview(site.repoUrl);
+      other.extensions.addRepo(repo);
+      await other.extensions.install(repo.extensions.single, repo);
 
       await section(t, tr('Settings'));
       await tapOn(t, find.text(tr('Sync')));
@@ -118,8 +123,12 @@ void main() {
       await seen(t, find.text('Tablet'));
       if (direct) await seen(t, find.textContaining('127.0.0.1'));
       await until(t, () => 'both libraries', () => a.shelf.entries.length == 2 && other.shelf.entries.length == 2);
+      await until(t, () => 'the filter there', () => other.settings.rules.singleOrNull?.pattern == 'rain');
+      await until(t, () => 'the extension here', () => a.extensions.installed.containsKey(FakeSite.extensionId));
       await section(t, tr('Library'));
       await seen(t, find.text('There first'));
+      await search(t, 'Moonlit');
+      await seen(t, find.text('Moonlit Garden'));
       expect(relay.connections, direct ? 0 : greaterThan(0));
       a.sync.dispose();
       await quit(t, a);

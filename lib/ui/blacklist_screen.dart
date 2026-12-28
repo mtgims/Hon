@@ -119,26 +119,24 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
   }
 
   void _menu(BuildContext context, BlRule r, Offset? at, {VoidCallback? edit}) {
-    final s = app.settings;
+    final s = app.settings, before = s.rules;
     showActions(context, at: at, [
       MenuAct.header(r.pattern),
       if (edit != null) MenuAct(tr('Edit…'), edit, icon: Icons.edit_outlined),
-      MenuAct(tr('Duplicate'), () => s.rules = [...s.rules, r.copy()], icon: Icons.control_point_duplicate),
+      MenuAct(tr('Duplicate'), () => s.editRules(before, [...before, r.copy()]), icon: Icons.control_point_duplicate),
       const MenuAct.divider(),
       for (final a in BlAction.values)
-        MenuAct(actionLabels[a]!, () {
-          r.action = a;
-          s.rules = [...s.rules];
-        }, icon: actionIcons[a], checked: r.action == a),
+        MenuAct(actionLabels[a]!, () => s.editRules(before, [for (final x in before) x == r ? (x.copy()..action = a) : x]), icon: actionIcons[a], checked: r.action == a),
       const MenuAct.divider(),
-      MenuAct(tr('Delete'), () => _remove([r]), icon: Icons.delete_outline, danger: true),
+      MenuAct(tr('Delete'), () => _remove([r], before), icon: Icons.delete_outline, danger: true),
     ]);
   }
 
-  void _remove(List<BlRule> gone) {
-    final before = app.settings.rules;
-    app.settings.rules = [for (final r in before) if (!gone.contains(r)) r];
-    toast(context, plural(gone.length, 'Rule deleted', '{n} rules deleted'), undo: () => app.settings.rules = before);
+  /// [from]: the rules when a menu opened, which [gone] are of.
+  void _remove(List<BlRule> gone, [List<BlRule>? from]) {
+    final before = from ?? app.settings.rules, left = [for (final r in before) if (!gone.contains(r)) r];
+    app.settings.editRules(before, left);
+    toast(context, plural(gone.length, 'Rule deleted', '{n} rules deleted'), undo: () => app.settings.editRules(left, before));
   }
 
   Widget _listControls(BuildContext context, String n) {

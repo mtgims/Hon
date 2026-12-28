@@ -4,15 +4,20 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'gunzip.dart';
 import 'history.dart';
 import 'hon_db.dart';
 import 'l10n.dart';
+import 'list_edit.dart';
 import 'models.dart';
 import 'shelf.dart';
 import 'telemetry.dart';
+import 'work.dart';
+
+part 'sync_things.dart';
 
 /// Another device's changes were made at a time that hasn't come yet: its clock, or this one's, is
 /// wrong, and "the latest wins" would go by it.
@@ -21,9 +26,9 @@ class WrongClock implements Exception {
   String toString() => tr('The clock of one of the devices is wrong');
 }
 
-/// What taking another device's changes did. With [refused], nothing: it would have removed
-/// [removed] titles, which the user is asked about first.
-typedef Taken = ({int added, int removed, int readings, bool refused, bool cleared, Set<String> series, Set<String> titles});
+/// What taking another device's changes did. With [refused], nothing: it would have taken away
+/// [removes], which the user is asked about first.
+typedef Taken = ({int added, Removes removes, int readings, bool refused, bool cleared, Set<String> series, Set<String> titles});
 
 /// Keeps the library and what was read the same on the user's devices. While it's on, hon.db notes
 /// when each title, category and reading last changed and on which device, by triggers, so no write
@@ -32,21 +37,128 @@ typedef Taken = ({int added, int removed, int readings, bool refused, bool clear
 ///
 /// The latest change wins, apart for each of: a title being in the library, its categories, a
 /// category, where a chapter was left, whether it's read, and whether History lists it.
+///
+/// What the user has in other files ([stores]) is compared with what was last noted of it instead,
+/// before anything is said to another device and when a device's changes came in.
 class Sync {
-  Sync(this.shelf, this.history);
+  Sync(this.shelf, this.history, [this.stores = const []]);
   final Shelf shelf;
   final History history;
+  final List<SyncedStore> stores;
 
   Future<bool> get on async => await shelf.db.read(_device, null) != null;
 
-  /// Starts noting changes, with everything there is as the first.
+  /// Starts noting changes, with everything there is as the first; goes on if it was on.
   Future<void> start() async {
-    await _written();
+    await history.settled();
+    await shelf.db.flush();
     await shelf.db.change(_start, _newDevice());
+    _going = true;
+    await follow();
+  }
+
+  // ---------------------------------------------------------------- what's in other files
+
+  /// Told once others' changes may be waiting in a store that takes its time ([waiting]).
+  void Function()? onWaiting;
+
+  /// Whether something in [stores] may have changed since it was noted.
+  bool get unnoted => _going && stores.any((s) => _noted[s] != s.stamp);
+
+  final _noted = <SyncedStore, Object>{};
+  final _oneNote = Pool(1);
+
+  /// Being followed now ([followThing]): half done, it would be noted as the user's own change.
+  final _held = <({String kind, String id})>{};
+  var _going = false;
+
+  /// Notes what changed in [stores]. False when one couldn't be saved, and so wasn't noted.
+  Future<bool> note() => _oneNote.run(() async {
+        var all = true;
+        for (final s in stores) {
+          while (_going && _noted[s] != s.stamp) {
+            final stamp = s.stamp;
+            final things = s.things, off = s.off, held = {..._held};
+            if (!await s.save()) {
+              all = false;
+              break;
+            }
+            // Only the first look tells a file that was lost from one the user emptied.
+            await shelf.db.change(_noteThings, (things: things, off: off, held: held, whole: s.whole || _noted.containsKey(s)));
+            _noted[s] = stamp;
+          }
+        }
+        return all;
+      });
+
+  /// Has [stores] follow what other devices changed, those that can [SyncedStore.atOnce].
+  Future<void> follow() async {
+    if (!_going) return;
+    await _follow();
+    onWaiting?.call();
+  }
+
+  Future<void> _follow() async {
+    // Once to put it there and once to see that it is; more when the user was at it meanwhile.
+    for (var i = 0; i < 5; i++) {
+      if (!await note()) return;
+      var moved = false;
+      for (final s in stores.where((s) => s.atOnce)) {
+        final stamp = _noted[s], kinds = {for (final e in s.things.entries) e.key: e.value is List};
+        final want = await shelf.db.read(_wantedThings, kinds);
+        if (want.isEmpty) continue;
+        moved = true;
+        if (stamp == s.stamp) s.put(want);
+      }
+      if (!moved) return;
+    }
+  }
+
+  /// What the others changed in a store that needs time to follow, until [followThing].
+  Future<List<Waiting>> waiting(SyncedStore s) async {
+    if (!_going) return const [];
+    await note();
+    if (!_going) return const [];
+    return shelf.db.read(_waitingThings, s.things.keys.toSet());
+  }
+
+  /// Follows [w] in [s] with [how], which gives why it couldn't, or null; so does this. What [s] has
+  /// of it afterwards is what this device has, as far as it follows.
+  Future<String?> followThing(SyncedStore s, Waiting w, Future<String?> Function() how) async {
+    final id = (kind: w.kind, id: w.id);
+    _held.add(id);
+    try {
+      if (await how() case final why?) return why;
+      // Now: whatever the user does to it from here on is a change of theirs.
+      final here = (s.things[w.kind] as Map?)?[w.id];
+      // Among the notes, so that none that looked before this lands after it. In its file first: one
+      // noted as here and then missing would look removed by the user.
+      await _oneNote.run(() async {
+        if (!_going || !await s.save()) return;
+        await shelf.db.change(_followedThing, (was: w, here: here));
+      });
+      return null;
+    } finally {
+      _held.remove(id);
+    }
+  }
+
+  /// What the others removed stays here, and comes back there.
+  Future<void> keepThing(Waiting w) async {
+    if (_going) await shelf.db.change(_keepThing, (kind: w.kind, id: w.id));
   }
 
   /// Forgets every note, with what was removed.
-  Future<void> stop() => shelf.db.change(_stop, null);
+  Future<void> stop() {
+    _going = false;
+    return _oneNote.run(() async {
+      _noted.clear();
+      await shelf.db.change(_stop, null);
+    });
+  }
+
+  /// Goes up when more is carried than before: what others said earlier is read again then.
+  static const carries = 2;
 
   /// This file's own name, and what [changes] would give as where to go on from.
   Future<({String device, int last})> place() async {
@@ -76,6 +188,7 @@ class Sync {
       history.onCleared?.call();
       await history.reload();
     }
+    if (!taken.refused) await follow();
     return taken;
   }
 
@@ -86,6 +199,7 @@ class Sync {
   Future<void> _written() async {
     await history.settled();
     await shelf.db.flush();
+    await note();
   }
 }
 
@@ -217,6 +331,7 @@ String? _device(Database db, Object? _) => db.select("SELECT 1 FROM sqlite_maste
     : db.select('SELECT device FROM sync_state').first.columnAt(0) as String;
 
 void _start(Database db, String device) {
+  _thingsTables.forEach(db.execute);
   if (_device(db, null) != null) return;
   _tables.forEach(db.execute);
   db.execute('INSERT INTO sync_state (device) VALUES (?)', [device]);
@@ -238,7 +353,7 @@ void _stop(Database db, Object? _) {
   for (final t in _triggers) {
     db.execute('DROP TRIGGER IF EXISTS $t');
   }
-  for (final t in const ['state', 'readings', 'titles', 'categories']) {
+  for (final t in const ['state', 'readings', 'titles', 'categories', 'things']) {
     db.execute('DROP TABLE IF EXISTS sync_$t');
   }
 }
@@ -251,9 +366,11 @@ void _stop(Database db, Object? _) {
 ///  "readings": [{"series", "chapter", "at", "by", "done": [yes, at, by], "hid": [yes, at, by],
 ///                "row": {…}}], "details": {series: {…}},
 ///  "titles": [{"key", "at", "by", "cats": [[ids], at, by], "added", "gallery"}],
-///  "categories": [{"id", "at", "by", "value": …}]}
+///  "categories": [{"id", "at", "by", "value": …}],
+///  "things": [{"kind", "id", "at", "by", "value": …}]}
 /// ```
-/// A reading without `row`, a title without `gallery` and a category without `value` were removed.
+/// A reading without `row`, a title without `gallery` and a category or thing
+/// without `value` were removed.
 /// The user's own files (source `local`) are only on their device, and stay out.
 const _format = 'hon-sync', _version = 1;
 
@@ -307,6 +424,7 @@ Map<String, dynamic> _changes(Database db, int since) {
         for (final r in db.select('SELECT * FROM sync_categories WHERE seq > ? ORDER BY seq', [since]))
           {'id': r['id'], 'at': r['at'], 'by': r['by'], if (r['gone'] == 0) 'value': jsonDecode(r['value'] as String)},
       ],
+      'things': _thingsSince(db, since),
     };
   } finally {
     details.close();
@@ -322,6 +440,10 @@ class _Stamp implements Comparable<_Stamp> {
 
   bool operator >(_Stamp o) => compareTo(o) > 0;
   @override
+  bool operator ==(Object o) => o is _Stamp && o.at == at && o.by == by;
+  @override
+  int get hashCode => Object.hash(at, by);
+  @override
   int compareTo(_Stamp o) => at != o.at ? at.compareTo(o.at) : by.compareTo(o.by);
 }
 
@@ -332,12 +454,13 @@ typedef _Category = ({String id, _Stamp when, Object? value});
 
 /// Another device's changes, all of it read and checked before anything here changes.
 class _Pack {
-  _Pack(this.cleared, this.readings, this.details, this.titles, this.categories, this.latest);
+  _Pack(this.cleared, this.readings, this.details, this.titles, this.categories, this.things, this.latest);
   final _Stamp cleared;
   final List<_Reading> readings;
   final Map<String, String> details;
   final List<_Title> titles;
   final List<_Category> categories;
+  final List<_Thing> things;
   final int latest;
 
   Set<String> get series => {for (final r in readings) r.series};
@@ -382,6 +505,7 @@ class _Pack {
         [
           for (final c in (j['categories'] as List).cast<Map>()) _checked((id: c['id'] as String, when: stamp(c['at'], c['by']), value: c['value'])),
         ],
+        [for (final t in (j['things'] as List? ?? const []).cast<Map>()) _readThing(t, stamp)],
         latest,
       );
     } on TypeError {
@@ -411,22 +535,26 @@ class _Pack {
   }
 }
 
-// More than this many titles at once, and more than a quarter of the library, is asked about first.
-const _manyTitles = 10;
+// More than this many titles, rules or extensions at once, and more than a quarter of them, is asked
+// about first.
+const _many = 10;
 
 typedef _Job = ({Uint8List theirs, DateTime at, bool joining, bool removals, bool keep, bool readings});
 
 Taken _take(Database db, _Job job) {
   final pack = _Pack.read(job.theirs, job.at);
   final t = _Taking(db, job, pack)..titles();
-  if (t.refused) return (added: 0, removed: t.removed, readings: 0, refused: true, cleared: false, series: const {}, titles: const {});
+  final things = _TakingThings(db, job, pack.things);
+  final removes = (titles: t.removed, rules: things.removed('rules'), extensions: things.removed('extensions'));
+  if (t.many || (things.many && !job.removals && !job.keep)) return (added: 0, removes: removes, readings: 0, refused: true, cleared: false, series: const {}, titles: const {});
   db.execute('UPDATE sync_state SET quiet = 1, seen = max(seen, ?)', [pack.latest]);
   t.write();
+  things.write();
   final cleared = t.clear();
   if (job.readings) t.readings();
   t.categories();
   db.execute('UPDATE sync_state SET quiet = 0');
-  return (added: t.added, removed: t.removed, readings: t.read, refused: false, cleared: cleared, series: t.series, titles: t.changed);
+  return (added: t.added, removes: removes, readings: t.read, refused: false, cleared: cleared, series: t.series, titles: t.changed);
 }
 
 class _Taking {
@@ -439,17 +567,12 @@ class _Taking {
   final changed = <String>{}, series = <String>{};
   final _writes = <void Function()>[];
 
-  late final String device = db.select('SELECT device FROM sync_state').first.columnAt(0) as String;
-
   /// Now, by this device: later than anything it has seen, and than what it had there ([had]).
-  _Stamp now(_Stamp had) => _Stamp(max(had.at + 1, db.select('SELECT $_now FROM sync_state').first.columnAt(0) as int), device);
+  _Stamp now(_Stamp had) => _nowOn(db, had);
 
-  int seq() {
-    db.execute(_next);
-    return db.select('SELECT last FROM sync_state').first.columnAt(0) as int;
-  }
+  int seq() => _nextSeq(db);
 
-  bool get refused => !job.removals && removed > _manyTitles && removed * 4 > (db.select('SELECT count(*) FROM titles').first.columnAt(0) as int);
+  bool get many => !job.removals && removed > _many && removed * 4 > (db.select('SELECT count(*) FROM titles').first.columnAt(0) as int);
 
   /// Works out what becomes of each title; [write] does it.
   void titles() {
@@ -486,9 +609,10 @@ class _Taking {
           db.execute('DELETE FROM titles WHERE key = ?', [t.key]);
         } else {
           if (!here) runOps(db, [insertTitle(entry!)]);
-          if (newerCats) _setCats(t.key, t.cats);
+          // Its categories went with it here, whatever is noted of when they changed.
+          if (newerCats || !here) _setCats(t.key, t.cats);
         }
-        _note(t.key, gone: gone, when: newer ? t.when : at, cats: newerCats ? t.catsWhen : catsAt);
+        _note(t.key, gone: gone, when: newer ? t.when : at, cats: newerCats || gone || here || t.catsWhen == catsAt ? (newerCats ? t.catsWhen : catsAt) : now(catsAt));
       });
     }
   }

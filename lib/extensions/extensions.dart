@@ -592,13 +592,22 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
           if (i.checks.isNotEmpty) i.id: i.checksToJson(),
       });
 
-  void _save() => file.schedule(() => {
+  /// Goes up with every change of what [file] keeps.
+  int get saves => _saves;
+  var _saves = 0;
+
+  void _save() {
+    _saves++;
+    file.schedule(_written);
+  }
+
+  Map<String, Object?> _written() => {
         'repos': [for (final r in repos) r.toJson()],
         'installed': [for (final i in installed.values) i.toJson()],
         if (themes.isNotEmpty) 'themes': [for (final t in themes.values) t.toJson()],
         if (_gone.isNotEmpty) 'gone': _gone,
         'checked': ?lastChecked?.toIso8601String(),
-      });
+      };
 
   /// The names of extensions uninstalled, by id: titles in the library may still be theirs.
   final _gone = <String, String>{};
@@ -799,7 +808,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
   }
 
   void removeRepo(String url) {
-    repos.removeWhere((r) => r.url == url);
+    repos.removeWhere((r) => address(r.url) == address(url));
     _save();
     notifyListeners();
   }
@@ -1349,53 +1358,88 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
   // --- In a backup
 
   /// An address without a login someone put in it.
-  static String _address(String url) => Uri.tryParse(url)?.replace(userInfo: '').toString() ?? url;
+  static String address(String url) => Uri.tryParse(url)?.replace(userInfo: '').toString() ?? url;
+
+  /// [i] for another device or a backup: what [bring] and [setUp] need.
+  Map<String, Object?> described(Installed i) => {
+        'id': i.id,
+        'name': '${i.manifest['name'] ?? i.id}',
+        'version': i.version,
+        if (i.repo case final r?) 'repo': address(r),
+        'keys': i.keys,
+        'settings': {...i.settings}..removeWhere((k, _) => Extension.secretKeysOf(i.manifest).contains(k)),
+        'append': i.append,
+        'filters': i.filters,
+        'overrides': i.overrides,
+        // A site the user made on a theme: no repo lists it.
+        if (i.repo == null && i.theme != null) ...{
+          'theme': i.theme,
+          'config': i.config,
+          if (themes[i.theme] case final t?) 'themeFrom': {'repo': address(t.repo ?? ''), 'keys': t.keys},
+        },
+      };
 
   @override
   Map<String, Object?> backup() => {
-        'repos': [for (final r in repos) {...r.toJson(), 'url': _address(r.url)}],
-        'installed': [
-          for (final i in installed.values)
-            {
-              'id': i.id,
-              'name': '${i.manifest['name'] ?? i.id}',
-              'version': i.version,
-              if (i.repo case final r?) 'repo': _address(r),
-              'keys': i.keys,
-              'settings': {...i.settings}..removeWhere((k, _) => Extension.secretKeysOf(i.manifest).contains(k)),
-              'append': i.append,
-              'filters': i.filters,
-              'overrides': i.overrides,
-              // A site the user made on a theme: no repo lists it.
-              if (i.repo == null && i.theme != null) ...{'theme': i.theme, 'config': i.config},
-            },
-        ],
-        'themes': [for (final t in themes.values) {'id': t.id, 'name': t.name, 'repo': _address(t.repo ?? ''), 'keys': t.keys}],
+        'repos': [for (final r in repos) {...r.toJson(), 'url': address(r.url)}],
+        'installed': [for (final i in installed.values) described(i)..remove('themeFrom')],
+        'themes': [for (final t in themes.values) {'id': t.id, 'name': t.name, 'repo': address(t.repo ?? ''), 'keys': t.keys}],
         'gone': _gone,
       };
+
+  static Map<String, Object?> _map(Object? m) => m is Map ? m.cast() : const {};
+
+  /// Adds a repo another device had. One already here keeps the keys it was added with.
+  void trust(TrustedRepo r) {
+    if (repos.any((x) => address(x.url) == address(r.url))) return;
+    repos.add(r);
+    _save();
+    notifyListeners();
+  }
+
+  /// Gives an installed extension the settings of [x] ([described]), or with [add] only those not
+  /// set here.
+  void setUp(Map x, {required bool add}) {
+    final i = installed[x['id']]!, append = '${x['append'] ?? ''}';
+    setSettings(i.id, {..._map(x['settings']), if (add) ...i.settings});
+    if (!add || i.append.isEmpty) setAppend(i.id, append);
+    i.filters = {..._map(x['filters']), if (add) ...i.filters};
+    sources[i.id]?.defaultFilters = i.filters;
+    _save();
+  }
+
+  /// Installs [x] ([described]) from the repo it came from, or another its keys signed, as the last
+  /// [updates] read them, and sets it up. Null once it's in, or why it isn't. [failed]: the repos
+  /// that check couldn't read.
+  Future<String?> bring(Map x, {Map? theme, required Map<String, String> failed}) async {
+    final id = x['id'] as String;
+    try {
+      if (!await (x['theme'] is String ? _restoreSite(x, theme ?? _map(x['themeFrom'])) : _restoreListed(x))) {
+        if (x['theme'] is! String && x['repo'] == null) return tr('It came from a file');
+        return failed.isEmpty ? tr('No repo has it') : failed.entries.map((e) => '${e.key}: ${e.value}').join('\n');
+      }
+      setUp(x, add: false);
+      final overrides = _map(x['overrides']);
+      if (overrides.isNotEmpty) await setSiteOverrides(id, overrides);
+      return null;
+    } on RepoException catch (e) {
+      return e.message;
+    } on ExtensionException catch (e) {
+      return e.message;
+    } on Exception catch (e) {
+      return '$e';
+    }
+  }
 
   @override
   Future<List<NotInstalled>> restore(Map<String, dynamic> j, {required bool add, void Function(int done, int all)? progress}) async {
     List<Map> list(String k) => [for (final x in j[k] is List ? j[k] as List : const []) if (x is Map) x];
-    Map<String, Object?> map(Object? m) => m is Map ? m.cast() : const {};
-    for (final r in list('repos').map(TrustedRepo.fromJson)) {
-      if (!repos.any((x) => x.url == r.url)) repos.add(r);
-    }
+    list('repos').map(TrustedRepo.fromJson).forEach(trust);
     final wanted = [for (final x in list('installed')) if (x['id'] is String) x];
     nameMissing({
-      for (final e in map(j['gone']).entries) e.key: '${e.value}',
+      for (final e in _map(j['gone']).entries) e.key: '${e.value}',
       for (final x in wanted) if (!installed.containsKey(x['id'])) x['id'] as String: '${x['name'] ?? x['id']}',
     });
-
-    void setUp(Map x, {required bool add}) {
-      final i = installed[x['id']]!, append = '${x['append'] ?? ''}';
-      setSettings(i.id, {...map(x['settings']), if (add) ...i.settings});
-      if (!add || i.append.isEmpty) setAppend(i.id, append);
-      i.filters = {...map(x['filters']), if (add) ...i.filters};
-      sources[i.id]?.defaultFilters = i.filters;
-      _save();
-    }
-
     for (final x in wanted) {
       // The site's address stays as it is here: a sign-in goes to it.
       if (installed.containsKey(x['id'])) setUp(x, add: add);
@@ -1405,25 +1449,10 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
     progress?.call(0, missing.length);
     final failed = <String, String>{};
     await updates(failed: failed);
-    final why = failed.isEmpty ? tr('No repo has it') : failed.entries.map((e) => '${e.key}: ${e.value}').join('\n');
     final themesWanted = {for (final t in list('themes')) t['id']: t};
     for (final (n, x) in missing.indexed) {
-      final id = x['id'] as String, name = '${x['name'] ?? id}';
-      try {
-        if (!await (x['theme'] is String ? _restoreSite(x, themesWanted[x['theme']]) : _restoreListed(x))) {
-          out.add((name: name, why: x['theme'] is! String && x['repo'] == null ? tr('It came from a file') : why));
-        } else {
-          setUp(x, add: false);
-          final overrides = map(x['overrides']);
-          if (overrides.isNotEmpty) await setSiteOverrides(id, overrides);
-        }
-      } on RepoException catch (e) {
-        out.add((name: name, why: e.message));
-      } on ExtensionException catch (e) {
-        out.add((name: name, why: e.message));
-      } on Exception catch (e) {
-        out.add((name: name, why: '$e'));
-      }
+      final why = await bring(x, theme: themesWanted[x['theme']], failed: failed);
+      if (why != null) out.add((name: '${x['name'] ?? x['id']}', why: why));
       progress?.call(n + 1, missing.length);
     }
     return out;

@@ -618,11 +618,11 @@ class Sidebar extends StatelessWidget {
                       MenuAct(tr('Open'), () => searchFor(t), icon: Icons.open_in_new),
                       MenuAct(tr('Edit…'), () async {
                         final r = await editQuery(context, t, withName: true);
-                        if (r != null) s.saved = [...s.saved]..[i] = r;
+                        if (r != null) s.editSaved(saved, [...saved]..[i] = r);
                       }, icon: Icons.edit_outlined),
                       MenuAct(feedsInBrowse ? tr('Pin to Browse') : tr('Add to Feeds'), () => keepAsFeed(context, t), icon: Icons.dynamic_feed_outlined),
                       const MenuAct.divider(),
-                      MenuAct(tr('Delete'), () => forgetSearch(context, i), icon: Icons.delete_outline, danger: true),
+                      MenuAct(tr('Delete'), () => forgetSearch(context, saved, i), icon: Icons.delete_outline, danger: true),
                     ]),
                   ),
               ],
@@ -1048,7 +1048,7 @@ class _TouchSidebar extends StatelessWidget {
                         menu: () => [
                           MenuAct.header(t.name),
                           MenuAct(feedsInBrowse ? tr('Pin to Browse') : tr('Add to Feeds'), () => keepAsFeed(context, t), icon: Icons.dynamic_feed_outlined),
-                          MenuAct(tr('Delete'), () => forgetSearch(context, i), icon: Icons.delete_outline, danger: true),
+                          MenuAct(tr('Delete'), () => forgetSearch(context, s.saved, i), icon: Icons.delete_outline, danger: true),
                         ],
                       ),
                   ],
@@ -1265,14 +1265,14 @@ class _IosTabBar extends StatelessWidget {
 }
 
 /// Gone at once, with Undo.
-void removeFeed(BuildContext context, int i) {
-  final before = app.settings.tabs;
-  app.settings.tabs = [...before]..removeAt(i);
-  toast(context, tr('Feed removed'), undo: () => app.settings.tabs = before);
+void removeFeed(BuildContext context, List<FeedTab> before, int i) {
+  final after = [...before]..removeAt(i);
+  app.settings.editTabs(before, after);
+  toast(context, tr('Feed removed'), undo: () => app.settings.editTabs(after, before));
 }
 
-void forgetSearch(BuildContext context, int i) {
-  final before = app.settings.saved;
-  app.settings.saved = [...before]..removeAt(i);
-  toast(context, tr('Search deleted'), undo: () => app.settings.saved = before);
+void forgetSearch(BuildContext context, List<FeedTab> before, int i) {
+  final after = [...before]..removeAt(i);
+  app.settings.editSaved(before, after);
+  toast(context, tr('Search deleted'), undo: () => app.settings.editSaved(after, before));
 }

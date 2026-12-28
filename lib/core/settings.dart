@@ -11,6 +11,7 @@ import 'store.dart';
 import 'update_manifest.dart' show defaultUpdateUrl;
 import 'user_agents.dart';
 import 'change.dart';
+import 'list_edit.dart';
 import 'l10n.dart' show languages, tr;
 
 enum SType { toggle, slider, choice, text, color }
@@ -292,6 +293,9 @@ const options = <Opt>[
       choices: {'inline': 'Say so, with a button to open it', 'open': 'Open it right away'}),
   Opt('sync.name', 'Sync', "This device's name", SType.text, '', main: true),
   Opt('sync.through', 'Sync', 'Sync through', SType.choice, 'both', main: true, choices: {'both': 'Wi-Fi and relays', 'wifi': 'Only Wi-Fi', 'relays': 'Only relays'}),
+  Opt('sync.filters', 'What to sync', 'Filters', SType.toggle, true, main: true),
+  Opt('sync.searches', 'What to sync', 'Searches and tabs', SType.toggle, true, main: true),
+  Opt('sync.extensions', 'What to sync', 'Extensions', SType.toggle, true, main: true),
   Opt('sync.relays', 'Sync', 'Nostr relays', SType.text, 'nos.lol relay.primal.net nostr.mom relay.snort.social offchain.pub relay.nostr.net'),
   Opt('net.timeout', 'Network', 'Timeout, seconds', SType.slider, 30.0, min: 5, max: 120, divisions: 23),
   Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, main: true, min: 0, max: 4000, divisions: 40,
@@ -455,6 +459,14 @@ class Settings extends ChangeNotifier with Store {
     _replace(next);
   }
 
+  /// [set], of several at once.
+  void setAll(Map<String, Object?> values) => _replace({
+        for (final e in _v.entries)
+          if (!values.containsKey(e.key)) e.key: e.value,
+        for (final e in values.entries)
+          if (e.value != null && e.value != _byKey[e.key]?.def) e.key: e.value,
+      });
+
   void resetGroup(String g) {
     final next = Map.of(_v);
     for (final o in options.where((o) => o.group == g)) {
@@ -498,7 +510,7 @@ class Settings extends ChangeNotifier with Store {
 
   // Of this device, or of what was already asked on it: a backup's don't replace them.
   static const _ofDevice = {
-    ..._place, 'ui.window', 'ui.renderer', 'net.browser', 'net.drawn', 'backup.every', 'backup.dir', 'backup.last', 'backup.mark', 'sync.name', 'update.skip', 'update.checked', 'about.seen',
+    ..._place, 'ui.window', 'ui.renderer', 'net.browser', 'net.drawn', 'backup.every', 'backup.dir', 'backup.last', 'backup.mark', 'sync.name', 'sync.filters', 'sync.searches', 'sync.extensions', 'update.skip', 'update.checked', 'about.seen',
   };
   static const _asked = {'ui.languageAsked', 'bl.adultAsked', 'lib.downloadsMoved'};
 
@@ -551,6 +563,18 @@ class Settings extends ChangeNotifier with Store {
     ];
   }
   set rules(List<BlRule> r) => set('rules', [for (final x in r) x.toJson()]);
+
+  /// What the user did to a list as it was [before], done to it as it is now: a dialog or an Undo
+  /// may have been open while another device's changes came in.
+  void _edit(String k, List<Object?> before, List<Object?> after, List<Object?> now) {
+    List<String> said(List<Object?> l) => [for (final x in l) jsonEncode(x)];
+    set(k, [for (final s in editedList(said(before), said(after), said(now))) jsonDecode(s)]);
+  }
+
+  void editRules(List<BlRule> before, List<BlRule> after) => _edit('rules', before, after, rules);
+  void editTabs(List<FeedTab> before, List<FeedTab> after) => _edit('tabs', before, after, tabs);
+  void editSaved(List<FeedTab> before, List<FeedTab> after) => _edit('savedSearches', before, after, saved);
+  void editCatalogueTabs(List<CatalogueTab> before, List<CatalogueTab> after) => _edit('catalogue.tabs', before, after, catalogueTabs);
 
   Set<String> get disabledLists => (_r('disabledLists') as List? ?? []).cast<String>().toSet();
   set disabledLists(Set<String> s) => set('disabledLists', s.toList());

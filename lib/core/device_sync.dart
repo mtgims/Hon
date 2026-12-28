@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:extension_engine/extension_engine.dart' show Awake, AwakeTimer;
 import 'package:flutter/foundation.dart';
 
 import 'backup.dart';
@@ -15,14 +16,19 @@ import 'settings.dart';
 import 'shelf.dart';
 import 'store.dart';
 import 'sync.dart';
+import 'sync_extensions.dart';
 import 'sync_keys.dart';
 import 'sync_link.dart';
+import 'synced_settings.dart';
 import 'work.dart';
 
 /// This device and the ones the user linked to it: linking, what each is up to, and stopping.
 class DeviceSync extends ChangeNotifier {
-  DeviceSync({required Shelf shelf, required History history, required this.settings, required this.secrets, required this.net, required this.backups, required this.file})
-      : _sync = Sync(shelf, history);
+  DeviceSync({required Shelf shelf, required History history, required this.settings, required this.secrets, required this.net, required this.backups, required this.file, required SyncedExtensions extensions})
+      : _sync = Sync(shelf, history, [SyncedSettings(settings), extensions]) {
+    this.extensions = ExtensionSync(_sync, extensions)..addListener(notifyListeners);
+    _sync.onWaiting = () => unawaited(this.extensions.run());
+  }
 
   final Settings settings;
   final Secrets secrets;
@@ -30,6 +36,9 @@ class DeviceSync extends ChangeNotifier {
   final Backups backups;
   final JsonFile file;
   final Sync _sync;
+
+  /// Following what was installed and uninstalled on the other devices.
+  late final ExtensionSync extensions;
 
   /// What the system calls this device, for one the user gave no name.
   String systemName = switch (Platform.operatingSystem) {
@@ -84,8 +93,21 @@ class DeviceSync extends ChangeNotifier {
   /// Goes on with the devices linked before, if there are any.
   Future<void> start() async {
     _said = (_name, settings.s('sync.relays'), _through);
-    settings.part('sync.').addListener(_settings);
+    settings
+      ..part('sync.').addListener(_settings)
+      ..addListener(_mine);
+    extensions.store.addListener(_mine);
+    _retries = Awake.periodic(const Duration(hours: 1), () => unawaited(extensions.run(retry: true)));
     if (SyncKeys.of(secrets) case final keys?) await _begin(keys);
+  }
+
+  AwakeTimer? _due, _retries;
+
+  /// Notes what the user changed here, once they pause.
+  void _mine() {
+    if (!_sync.unnoted) return;
+    _due?.cancel();
+    _due = Awake.timer(const Duration(seconds: 1), () => unawaited(_sync.follow().then((_) {}, onError: (Object _) {})));
   }
 
   void _settings() {
@@ -166,6 +188,7 @@ class DeviceSync extends ChangeNotifier {
 
   /// This device goes on by itself, with everything it has.
   Future<void> stop() async {
+    extensions.stop();
     _link?.dispose();
     _link = null;
     await SyncKeys.forget(secrets);
@@ -184,12 +207,21 @@ class DeviceSync extends ChangeNotifier {
 
   /// Connections don't outlive a while in the background, and say so only when used.
   void back() {
-    if (DateTime.now().difference(_paused) > const Duration(seconds: 20)) _link?.enter();
+    if (DateTime.now().difference(_paused) > const Duration(seconds: 20)) {
+      _link?.enter();
+      if (linked) unawaited(extensions.run(retry: true));
+    }
   }
 
   @override
   void dispose() {
-    settings.part('sync.').removeListener(_settings);
+    settings
+      ..part('sync.').removeListener(_settings)
+      ..removeListener(_mine);
+    extensions.store.removeListener(_mine);
+    _due?.cancel();
+    _retries?.cancel();
+    extensions.dispose();
     _link?.dispose();
     super.dispose();
   }

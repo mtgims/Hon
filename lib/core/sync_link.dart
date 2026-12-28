@@ -15,10 +15,10 @@ import 'sync.dart';
 import 'sync_keys.dart';
 import 'work.dart';
 
-/// Another linked device: when it last left something, and with [removes] how many titles its
-/// changes would take away here, which wait for the user ([SyncLink.answer]). [getting]: its first
+/// Another linked device: when it last left something, and with [removes] what its
+/// changes would take away here, which waits for the user ([SyncLink.answer]). [getting]: its first
 /// changes are on their way. [near]: talked to directly right now.
-typedef LinkedDevice = ({String public, String name, DateTime? at, int? removes, bool getting, bool near});
+typedef LinkedDevice = ({String public, String name, DateTime? at, Removes? removes, bool getting, bool near});
 
 /// How long things wait: [quiet] after the last change here before it's left for the others,
 /// [most] when changes keep coming, [echo] after changes that came from another device, [again]
@@ -89,7 +89,7 @@ class SyncLink extends ChangeNotifier {
   final _met = <String, AwakeTimer>{};
   final _notices = <String, _Notice>{};
   final _moves = <String, Map>{};
-  final _refused = <String, ({int upTo, int removes})>{};
+  final _refused = <String, ({int upTo, Removes removes})>{};
   final _answers = <String, bool>{};
 
   /// Which relays kept each thing [_mine] is made of.
@@ -104,7 +104,7 @@ class SyncLink extends ChangeNotifier {
     _read(await _stop.step(file.read()));
     if (joining) _joined = false;
     if (host != null) meet(host);
-    if (!await _stop.step(sync.on)) await _stop.step(sync.start());
+    await _stop.step(sync.start());
     sync.shelf.db.onChange.add(_changed);
     _enter();
     _seeking = Awake.periodic(times.again * 3, () => unawaited(_seek()));
@@ -296,7 +296,7 @@ class SyncLink extends ChangeNotifier {
         }
         _stop.check();
         if (t.refused) {
-          _refused[public] = (upTo: of, removes: t.removed);
+          _refused[public] = (upTo: of, removes: t.removes);
           notifyListeners();
           return false;
         }
@@ -728,13 +728,14 @@ class SyncLink extends ChangeNotifier {
         if (value is List) _keptBy['$key'] = {...value.whereType<String>()};
       }
     }
+    final all = j['carries'] == Sync.carries;
     if (j['others'] case final Map m) {
       for (final MapEntry(:key, :value) in m.entries) {
         if (value case {'name': final String name, 'at': final int at, 'run': final String run, 'upTo': final int upTo}) {
           _others['$key'] = _Other(name)
             ..at = at
             ..run = run
-            ..upTo = upTo
+            ..upTo = all ? upTo : 0
             ..near = value['near'] is String ? value['near'] as String : ''
             ..said = _texts(value['said']);
         }
@@ -744,6 +745,7 @@ class SyncLink extends ChangeNotifier {
 
   void _save() => file.schedule(() => {
         'me': _me,
+        'carries': Sync.carries,
         'joined': _joined,
         'mine': ?_mine?.json,
         'keptBy': {for (final MapEntry(:key, :value) in _keptBy.entries) key: [...value]},

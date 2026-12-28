@@ -122,7 +122,7 @@ class _ImportBackupScreenState extends State<ImportBackupScreen> {
     return [
       Section(title: tr('How it comes in'), children: [
         way(true, Icons.library_add_outlined, tr("Add to what's here"), tr('Nothing you have goes. Chapters open where you read them last.')),
-        way(false, Icons.swap_horiz, tr("Replace what's here"), tr('You can go back in Settings › Backup and reset. Extensions stay installed.')),
+        way(false, Icons.swap_horiz, tr("Replace what's here"), [tr('You can go back in Settings › Backup and reset. Extensions stay installed.'), if (app.sync.linked) tr('It’s replaced on every linked device too.')].join(' ')),
       ]),
       Section(title: tr('What it has'), children: [
         row(Icons.event_outlined, tr('Saved'), '', help: _when(context, l.at)),

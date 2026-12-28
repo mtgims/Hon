@@ -696,7 +696,7 @@ class _SearchScreenState extends State<SearchScreen> {
             if (saved.isNotEmpty)
               Section(title: tr('Saved searches'), children: [
                 for (final (i, t) in saved.indexed)
-                  row(t, Icons.bookmark_outline, title: t.name, remove: () => app.settings.saved = [...saved]..removeAt(i)),
+                  row(t, Icons.bookmark_outline, title: t.name, remove: () => app.settings.editSaved(saved, [...saved]..removeAt(i))),
               ]),
             if (recent.isNotEmpty)
               Section(
