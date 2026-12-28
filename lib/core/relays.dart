@@ -67,6 +67,9 @@ class Room {
 
   /// Relays in use now, and why the last one that failed did.
   Iterable<String> get inUse => _open.keys;
+
+  /// False while a relay is still being tried, which may be in use in a moment.
+  bool get settled => _opening.isEmpty;
   String get lastFailure => _why;
 
   void open() => _fill();
@@ -142,8 +145,9 @@ class Room {
 
   /// Leaves [data] under [name]. A [notice] is heard by the others at once ([onNotice]); anything
   /// else they [fetch] by its name. [keep]: how long relays need it, for those that heed that.
-  /// Done once a relay kept it; the others in use get it too.
-  Future<void> leave(String name, Uint8List data, {bool notice = false, Duration? keep}) async {
+  /// Done once a relay kept it; the others in use get it too. [onKept] hears of each that did,
+  /// also after that.
+  Future<void> leave(String name, Uint8List data, {bool notice = false, Duration? keep, void Function(String url)? onKept}) async {
     if (data.length > mostBytes) throw ArgumentError('${data.length} bytes under one name');
     // Of two with the same second a relay keeps either.
     final at = [DateTime.now().millisecondsSinceEpoch ~/ 1000, (_lastAt[name] ?? 0) + 1, _after + 1].reduce(max);
@@ -162,6 +166,7 @@ class Room {
           unawaited(r.put(id, json).then((why) {
             asking--;
             if (why == null) {
+              onKept?.call(r.url);
               if (!kept.isCompleted) kept.complete();
               return;
             }

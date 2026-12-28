@@ -24,9 +24,10 @@ Future<void> until(FutureOr<bool> Function() test, {String? reason, Duration wit
 
 void main() {
   late FakeRelay relay;
+  late List<FakeRelay> relays;
   late Directory dir;
   setUp(() async {
-    relay = await FakeRelay.start();
+    relays = [relay = await FakeRelay.start()];
     dir = await Directory.systemTemp.createTemp('hon-link');
   });
   tearDown(() async {
@@ -35,7 +36,7 @@ void main() {
   });
 
   Room rooms(SyncKey key, void Function(Left) onNotice, {void Function()? onReady}) =>
-      Room(key, relays: [relay.url], connect: (u) => WebSocket.connect('$u'), onNotice: onNotice, onReady: onReady, again: const Duration(milliseconds: 200));
+      Room(key, relays: [for (final r in relays) r.url], connect: (u) => WebSocket.connect('$u'), onNotice: onNotice, onReady: onReady, again: const Duration(milliseconds: 200));
 
   final shared = SyncKey.random();
   final x = title('x'), y = title('y');
@@ -147,6 +148,46 @@ void main() {
     await until(() => b.shelf.entries.length == 3000, within: const Duration(seconds: 40));
     expect(relay.sent.length, greaterThan(3));
   }, timeout: const Timeout(Duration(minutes: 1)));
+
+  for (final changed in [false, true]) {
+    test('relays that take the place of all the old ones get everything${changed ? ', not only what changed since' : ''}', () async {
+      final a = await Device.make(), b = await Device.make();
+      a.shelf.add(x);
+      final (la, _) = await link(a, 'A');
+      await until(() => la.leftAt != null);
+      await la.now();
+      final next = await FakeRelay.start();
+      addTearDown(next.close);
+      relays = [next];
+      la.enter();
+      if (changed) a.shelf.add(y);
+      await until(() => next.events.length > 1);
+      await relay.close();
+      await link(b, 'B', joining: true);
+      await until(() => b.shelf.entries.length == (changed ? 2 : 1));
+    });
+  }
+
+  test('a relay that has everything still in use, nothing is left again for a new one, also after a restart', () async {
+    final a = await Device.make(), keys = SyncKeys(shared, DeviceKey.random());
+    a.shelf.add(x);
+    final (la, _) = await link(a, 'A', keys: keys);
+    await until(() => la.leftAt != null);
+    await la.now();
+    final next = await FakeRelay.start();
+    addTearDown(next.close);
+    relays = [next, relay];
+    final sent = relay.sent.length;
+    la.enter();
+    await until(() => next.connections == 1 && relay.connections == 2);
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    la.close();
+    await la.file.flush();
+    await link(a, 'A', keys: keys);
+    await until(() => next.connections == 2 && relay.connections == 3);
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    expect((relay.sent.length, next.sent.length), (sent, 0));
+  });
 
   test('a piece every relay lost holds back all it belongs to', () async {
     final a = await Device.make(), b = await Device.make();

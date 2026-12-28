@@ -75,6 +75,9 @@ class SyncLink extends ChangeNotifier {
   final _refused = <String, ({int upTo, int removes})>{};
   final _answers = <String, bool>{};
 
+  /// Which relays kept each thing [_mine] is made of.
+  final _keptBy = <String, Set<String>>{};
+
   late final String _me;
 
   /// Starts. [joining]: this device was just linked, and takes what [host] and the others have
@@ -274,8 +277,10 @@ class SyncLink extends ChangeNotifier {
     return true;
   }
 
+  static List<String> _names(String public, _Part part) => [for (var i = 0; i < part.pieces; i++) '$public/${part.place}/$i'];
+
   Future<Uint8List?> _fetch(String public, _Part part) async {
-    final names = [for (var i = 0; i < part.pieces; i++) '$public/${part.place}/$i'];
+    final names = _names(public, part);
     final found = await _stop.step(_room!.fetch(names));
     if (names.any((n) => !found.containsKey(n))) return null;
     return _stop.step(_run(_joinPieces, ([for (final n in names) found[n]!], part.hash)));
@@ -290,19 +295,37 @@ class SyncLink extends ChangeNotifier {
 
   // ---------------------------------------------------------------- this one's
 
+  /// Whether some of [names] is on none of the relays in use: they aren't those it was left on.
+  bool _gone(Iterable<String> names) {
+    final using = _room!.inUse.toSet();
+    return using.isNotEmpty && names.any((n) => using.intersection(_keptBy[n] ?? const {}).isEmpty);
+  }
+
+  Future<void> _leaveOne(String name, Uint8List data, {bool notice = false}) =>
+      _room!.leave(name, data, notice: notice, onKept: (_keptBy[name] = {}).add);
+
   Future<void> _leaveMine() async {
     final (:device, :last) = await _stop.step(sync.place());
     var m = _mine;
     // Another file than the one it left things from, or an older copy of it: what it counts by
     // starts over, and so must who reads it.
     if (m != null && (m.sync != device || last < m.upTo)) m = null;
-    if (m != null && !m.old && m.upTo == last && m.name == name) return;
+    var gone = false, fullGone = false;
+    if (m != null) {
+      fullGone = _gone(_names(_me, m.full));
+      gone = fullGone || _gone(['is/$_me', if (m.tail case final t?) ..._names(_me, t)]);
+      if (gone && !_room!.settled) {
+        gone = fullGone = false;
+        _leaveIn(times.again);
+      }
+    }
+    if (m != null && !m.old && !gone && m.upTo == last && m.name == name) return;
     final at = DateTime.now().millisecondsSinceEpoch;
     var full = m?.full, tail = m?.tail;
     var upTo = m?.upTo ?? 0;
-    if (m == null || m.old || m.upTo != last) {
+    if (m == null || m.old || gone || m.upTo != last) {
       ({Uint8List bytes, int upTo})? since;
-      if (m != null && !m.old) {
+      if (m != null && !m.old && !fullGone) {
         final some = await _stop.step(sync.changes(since: m.full.upTo));
         if (some.bytes.length <= max(_smallTail, m.full.size ~/ 3)) since = some;
       }
@@ -317,8 +340,10 @@ class SyncLink extends ChangeNotifier {
       }
     }
     final next = _Mine(sync: device, run: m?.run ?? _newRun(), name: name, at: at, upTo: upTo, full: full!, tail: tail, lastTail: tail?.place ?? m?.lastTail ?? '');
-    await _stop.step(_room!.leave('is/$_me', _bytes(next.notice), notice: true));
+    await _stop.step(_leaveOne('is/$_me', _bytes(next.notice), notice: true));
     _mine = next;
+    final names = {'is/$_me', ..._names(_me, full), if (tail != null) ..._names(_me, tail)};
+    _keptBy.removeWhere((n, _) => !names.contains(n));
     _save();
     notifyListeners();
   }
@@ -328,7 +353,7 @@ class SyncLink extends ChangeNotifier {
     if (pieces.length > _mostPieces) throw StateError('${bytes.length} bytes are too many to sync');
     final some = Pool(4);
     await _stop.step(Future.wait([
-      for (final (i, p) in pieces.indexed) some.run(() => _room!.leave('$_me/$place/$i', p), stop: _stop),
+      for (final (i, p) in pieces.indexed) some.run(() => _leaveOne('$_me/$place/$i', p), stop: _stop),
     ]));
     return _Part(place: place, pieces: pieces.length, hash: hash, size: bytes.length, upTo: upTo);
   }
@@ -376,6 +401,7 @@ class SyncLink extends ChangeNotifier {
     _others.removeWhere((k, _) => !keys.containsKey(k));
     _refused.removeWhere((k, _) => !keys.containsKey(k));
     _mine = null;
+    _keptBy.clear();
     _save();
     notifyListeners();
     _enter();
@@ -388,6 +414,11 @@ class SyncLink extends ChangeNotifier {
     if (j is! Map || j['me'] != _me) return;
     _joined = j['joined'] != false;
     _mine = _Mine.of(j['mine']);
+    if (j['keptBy'] case final Map m) {
+      for (final MapEntry(:key, :value) in m.entries) {
+        if (value is List) _keptBy['$key'] = {...value.whereType<String>()};
+      }
+    }
     if (j['others'] case final Map m) {
       for (final MapEntry(:key, :value) in m.entries) {
         if (value case {'name': final String name, 'at': final int at, 'run': final String run, 'upTo': final int upTo}) {
@@ -404,6 +435,7 @@ class SyncLink extends ChangeNotifier {
         'me': _me,
         'joined': _joined,
         'mine': ?_mine?.json,
+        'keptBy': {for (final MapEntry(:key, :value) in _keptBy.entries) key: [...value]},
         'others': {
           for (final MapEntry(:key, :value) in _others.entries) key: {'name': value.name, 'at': value.at, 'run': value.run, 'upTo': value.upTo},
         },
