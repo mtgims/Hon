@@ -52,7 +52,8 @@ class ChapterLists {
   // every title on screen, so a single slot was always someone else's when the page opened.
   final _all = Expando<({List<Chapter> chapters, int count, Object saved, List<ChapterEntry> list})>();
 
-  /// Reading order: what the source lists (or listed when saved), then saved ones it doesn't list.
+  /// Reading order: what the source lists (or listed when saved), with saved ones it doesn't list
+  /// at their numbers.
   List<ChapterEntry> of(Gallery series) {
     final last = _all[series];
     if (last != null &&
@@ -82,14 +83,14 @@ class ChapterLists {
         return n != 0 ? n : order[a.gallery.key]!.compareTo(order[b.gallery.key]!);
       });
     }
-    // Saved chapters the source doesn't list (added by hand) go last.
-    for (final it in saved?.chapters ?? const <LibraryItem>[]) {
-      if (!seen.add(it.gallery.key)) continue;
-      final g = it.gallery;
-      out.add(ChapterEntry(
-          g.chapter.isEmpty ? Chapter(id: it.path, title: g.title, pages: g.pages) : g.asChapter, g, it));
-    }
-    return out;
+    // Those the source doesn't list: it dropped them, or they were added by hand.
+    final others = [
+      for (final it in saved?.chapters ?? const <LibraryItem>[])
+        if (seen.add(it.gallery.key))
+          if (it.gallery case final g)
+            ChapterEntry(g.chapter.isEmpty ? Chapter(id: it.path, title: g.title, pages: g.pages) : g.asChapter, g, it),
+    ];
+    return withOthers(out, others, (e) => e.chapter.number);
   }
 
   final _shown = Expando<({Object settings, Object? read, List<ChapterEntry> list})>();

@@ -42,6 +42,41 @@ void main() {
     expect([for (final e in chapters.of(s)) e.chapter.id], ['c1', 'c2', 'c3']);
   });
 
+  group('saved chapters the site no longer lists', () {
+    LibraryItem saved(Gallery s, Chapter c) => LibraryItem(s.chapterOf(c), '${dir.path}/a/${c.id}', DateTime(2026));
+    void keep(Gallery s, List<Chapter> list) =>
+        library.byKey[s.key] = LibraryItem(s, '${dir.path}/a', DateTime(2026), chapters: [for (final c in list) saved(s, c)]);
+    List<String> ids(Gallery s) => [for (final e in chapters.of(s)) e.chapter.id];
+
+    test('stay at their numbers', () {
+      final s = series('a', [ch('c2', 2), ch('c3', 3), ch('c5', 5)]);
+      keep(s, [ch('c1', 1), ch('c4', 4), ch('c3', 3), ch('c6', 6)]);
+      expect(ids(s), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
+    });
+
+    test('go last without a number', () {
+      final s = series('a', [ch('c2', 2), ch('c3', 3)]);
+      keep(s, [Chapter(id: 'extra', title: 'Extra', pages: 3), ch('c1', 1)]);
+      expect(ids(s), ['c1', 'c2', 'c3', 'extra']);
+    });
+
+    test('keep the order of the files when no site lists any: numbers can start over in a volume', () {
+      final s = series('a', []);
+      keep(s, [ch('v1c1', 1), ch('v1c2', 2), ch('v2c1', 1), ch('v2c2', 2)]);
+      expect(ids(s), ['v1c1', 'v1c2', 'v2c1', 'v2c2']);
+      final items = [...library.byKey[s.key]!.chapters];
+      sortChapters(items, s);
+      expect([for (final i in items) i.gallery.chapter], ['v1c1', 'v1c2', 'v2c1', 'v2c2']);
+    });
+
+    test('are in the same order on disk, for reading without internet', () {
+      final s = series('a', [ch('c2', 2), ch('c3', 3)]);
+      final items = [for (final c in [ch('c3', 3), ch('c1', 1), ch('c2', 2)]) saved(s, c)];
+      sortChapters(items, s);
+      expect([for (final i in items) i.gallery.chapter], ['c1', 'c2', 'c3']);
+    });
+  });
+
   test('the chapter filter decides what shows, and a filter change shows the rest again', () {
     final s = series('a', [ch('en1', 1, lang: 'en'), ch('es1', 1, lang: 'es'), ch('en2', 2, lang: 'en')]);
     settings.setChapterFilter(s.key, ChapterFilter(languages: {'en'}, onePerNumber: false));
