@@ -31,7 +31,7 @@ import 'platform/telemetry_hooks.dart';
 import 'platform/web_views.dart' show DesktopWeb;
 import 'ui/web_login.dart';
 import 'ui/tokens.dart';
-import 'ui/widgets.dart' show Watch;
+import 'ui/widgets.dart' show Watch, confirm;
 import 'ui/navigation.dart';
 import 'ui/page_keys.dart';
 
@@ -393,6 +393,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
       onResume: () => app.sync.back(),
       onExitRequested: () async {
         await app.flush();
+        if (!await _mayQuit()) return AppExitResponse.cancel;
         await Awake.within(app.sync.now(), const Duration(seconds: 3), onTimeout: () {});
         // Once: the banner says what couldn't be saved, and quitting again quits.
         if (app.unsaved && !_quitHeld) {
@@ -404,7 +405,20 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
     );
   }
 
-  bool _quitHeld = false;
+  bool _quitHeld = false, _asking = false, _quits = false;
+
+  /// Asks, when downloads would be cut short.
+  Future<bool> _mayQuit() async {
+    final n = app.downloads.going, c = _navigator.currentContext;
+    if (_quits || n == 0 || c == null || !app.settings.b('dl.askQuit')) return true;
+    if (_asking) return false;
+    _asking = true;
+    _quits = await confirm(c, plural(n, "1 download isn't finished", "{n} downloads aren't finished"),
+        app.settings.b('dl.autoResume') ? tr('They go on when Hon opens again.') : tr('They stay paused until you resume them.'),
+        ok: tr('Quit'), cancel: tr('Keep downloading'));
+    _asking = false;
+    return _quits;
+  }
 
   void _openLink(String link) {
     final c = _navigator.currentContext;

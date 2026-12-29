@@ -275,6 +275,7 @@ const options = <Opt>[
   Opt('dl.autoResume', 'Downloads', 'Resume unfinished downloads on start', SType.toggle, true),
   Opt('dl.syncFavs', 'Downloads', 'Download new favorites on start', SType.toggle, false),
   Opt('dl.syncDeleted', 'Downloads', 'Download deleted favorites again', SType.toggle, false),
+  Opt('dl.askQuit', 'Downloads', 'Ask before quitting during downloads', SType.toggle, true, ui: 'desktop'),
   Opt('net.autoPages', 'Network', 'Pages loaded without scrolling', SType.slider, 5.0, min: 1, max: 20, divisions: 19),
   Opt('net.proxy', 'Network', 'HTTP proxy', SType.text, '', main: true, help: 'host:port'),
   Opt('net.cronet', 'Network', 'Connect through Chrome’s or Apple’s network code (Android, iOS, macOS)', SType.toggle, true),

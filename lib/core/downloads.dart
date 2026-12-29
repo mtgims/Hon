@@ -256,6 +256,9 @@ class Downloads extends ChangeNotifier with Store {
     _changed();
   }
 
+  /// How many quitting would cut short: running, or waiting while the queue isn't paused.
+  int get going => tasks.where((t) => t.status == DlStatus.running || t.status == DlStatus.queued && !paused).length;
+
   /// Drops everything unfinished (waiting, running, paused, failed). Returns how many.
   int cancelUnfinished() {
     final gone = tasks.where((t) => t.status != DlStatus.done).toList();
