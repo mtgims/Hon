@@ -23,8 +23,8 @@ Uint8List frame(List<int> b) => Uint8List.fromList([...(ByteData(4)..setUint32(0
 void main() {
   final key = SyncKey.random();
 
-  (Nearby, Door, List<(NearPeer, int)>, List<(Map, Uint8List?)>) device(String name, {List<SyncKey>? keys, bool listens = true}) {
-    final n = Nearby(listens: listens, listenOn: [0], networks: () async => ['127.0.0.1']), peers = <(NearPeer, int)>[], heard = <(Map, Uint8List?)>[];
+  (Nearby, Door, List<(NearPeer, int)>, List<(Map, Uint8List?)>) device(String name, {List<SyncKey>? keys, bool listens = true, List<int> listenOn = const [0]}) {
+    final n = Nearby(listens: listens, listenOn: listenOn, networks: () async => ['127.0.0.1']), peers = <(NearPeer, int)>[], heard = <(Map, Uint8List?)>[];
     final d = Door(keys: () => keys ?? [key], hello: () async => {'name': name}, onPeer: (p, i) {
       peers.add((p, i));
       p.onMessage = (m, b) => heard.add((m, b));
@@ -204,11 +204,11 @@ void main() {
   });
 
   test('a search tries each address of the home network, and ends once stopped', () async {
-    final (a, da, pa, _) = device('A');
-    final other = Nearby(listens: true, networks: () async => ['127.0.0.77']);
+    final other = Nearby(listens: true, listenOn: [0], networks: () async => ['127.0.0.77']);
     final d = Door(keys: () => [key], hello: () async => {}, onPeer: (_, _) {});
     addTearDown(() => other.leave(d));
     await other.open(d);
+    final (a, da, pa, _) = device('A', listens: false, listenOn: [(await at(other)).port]);
     await a.open(da);
     await a.search(da, Stop(), enough: () => pa.isNotEmpty);
     expect(pa.length, inInclusiveRange(1, 32));

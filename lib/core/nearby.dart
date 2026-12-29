@@ -29,7 +29,8 @@ class Nearby {
   /// only connects.
   final bool listens;
 
-  /// The first that's free is used: another Hon may run beside this one.
+  /// The first that's free is used: another Hon may run beside this one. Others are searched for on
+  /// the same.
   final List<int> listenOn;
   static const ports = [47813, 47814, 47815];
 
@@ -213,8 +214,8 @@ class Nearby {
       ]));
     }
 
-    await knock([...hosts.where(_alive.contains), ...hosts.where((h) => !_alive.contains(h))], ports.first);
-    for (final p in ports.skip(1)) {
+    await knock([...hosts.where(_alive.contains), ...hosts.where((h) => !_alive.contains(h))], listenOn.first);
+    for (final p in listenOn.skip(1)) {
       await knock(hosts.where(_alive.contains).toList(), p);
     }
   }
