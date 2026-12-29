@@ -60,31 +60,36 @@ class FakeRelay {
 
   final _times = <DateTime>[];
 
+  /// What is said to a connection that closed meanwhile is lost, as with a real relay.
+  void _say(WebSocket ws, String what) {
+    if (_open.containsKey(ws) && ws.readyState == WebSocket.open) ws.add(what);
+  }
+
   void _heard(WebSocket ws, Map<String, Map> asks, List m) {
     if (silent) return;
     switch (m) {
       case ['EVENT', final Map e]:
         sent.add(e);
         final why = _refusal(e);
-        ws.add(jsonEncode(['OK', e['id'], why == null, why ?? '']));
+        _say(ws, jsonEncode(['OK', e['id'], why == null, why ?? '']));
         if (why != null) return;
         final at = _place(e), had = events[at];
         if (had != null && ((had['created_at'] as int) > (e['created_at'] as int) || (had['created_at'] == e['created_at'] && '${had['id']}'.compareTo('${e['id']}') <= 0))) return;
         if (!forgets) events[at] = e;
         for (final MapEntry(key: w, value: a) in _open.entries) {
           for (final MapEntry(key: sub, value: f) in a.entries) {
-            if (_picks(f, e)) w.add(jsonEncode(['EVENT', sub, e]));
+            if (_picks(f, e)) _say(w, jsonEncode(['EVENT', sub, e]));
           }
         }
       case ['REQ', final String sub, final Map f]:
         asks[sub] = f;
         for (final x in floods) {
-          ws.add(x is String ? x : jsonEncode(['EVENT', sub, x]));
+          _say(ws, x is String ? x : jsonEncode(['EVENT', sub, x]));
         }
         for (final e in events.values.where((e) => _picks(f, e))) {
-          ws.add(jsonEncode(['EVENT', sub, e]));
+          _say(ws, jsonEncode(['EVENT', sub, e]));
         }
-        ws.add(jsonEncode(['EOSE', sub]));
+        _say(ws, jsonEncode(['EOSE', sub]));
       case ['CLOSE', final String sub]:
         asks.remove(sub);
     }
@@ -114,9 +119,9 @@ class FakeRelay {
 
   /// Everyone connected is cut off.
   Future<void> hangUp() async {
-    for (final ws in [..._open.keys]) {
-      await ws.close();
-    }
+    final all = [..._open.keys];
+    _open.clear();
+    await Future.wait([for (final ws in all) ws.close()]);
   }
 
   Future<void> close() async {
