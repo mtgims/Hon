@@ -99,6 +99,21 @@ class HeldFavSource extends FavSource {
   }
 }
 
+/// Fails every title with [error], or only those in [broken]; null answers.
+class FailingSource extends SeriesSource {
+  @override
+  final String id;
+  Exception? error = SourceException('Connection refused');
+  Set<String>? broken;
+  FailingSource(this.id);
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
+    asked.add(g.id);
+    if (error case final e? when broken?.contains(g.id) ?? true) throw e;
+    return Gallery(source: id, id: g.id, title: g.title, kind: 'series');
+  }
+}
+
 /// A source of its own name whose details take a while; [busy] counts calls in flight.
 class SlowSource extends SeriesSource {
   @override
@@ -710,6 +725,49 @@ void main() {
       expect(s.autoDownloads(s['site:2']!), isFalse);
       s.all.autoDownload = true;
       expect(s.autoDownloads(s['site:2']!), isTrue);
+    });
+
+    test('a check no source answered does not count, and is due again', () async {
+      final s = Shelf(), a = FailingSource('a'), b = FailingSource('b');
+      s.add(Gallery(source: 'a', id: '1', title: 'One', kind: 'series'));
+      s.add(Gallery(source: 'b', id: '1', title: 'Two', kind: 'series'));
+      expect(await s.checkUpdates({'a': a, 'b': b}), 0);
+      expect(s.lastCheck, isNull);
+      expect(s.unanswered, isTrue);
+      expect(s.checkDue('24'), isTrue);
+      expect(s.checkDue('start'), isTrue, reason: 'the check at the start is still to do');
+      expect(s.checkDue('off'), isFalse);
+
+      b.error = null;
+      await s.checkUpdates({'a': a, 'b': b});
+      expect(s.lastCheck, isNotNull);
+      expect(s.unanswered, isFalse);
+      expect(s.checkDue('start'), isFalse);
+    });
+
+    test('a site that says a title is gone did answer', () async {
+      final s = Shelf(), a = FailingSource('a')..error = SourceException('gone', code: 'notFound');
+      s.add(Gallery(source: 'a', id: '1', title: 'One', kind: 'series'));
+      await s.checkUpdates({'a': a});
+      expect(s.lastCheck, isNotNull);
+      expect(s.unanswered, isFalse);
+    });
+
+    test('checking one category is not a check of the library', () async {
+      final s = Shelf(), src = SeriesSource();
+      final c = s.addCategory('A');
+      s.add(series('1', chapters: ['a']), categories: [c.id]);
+      s.add(series('2', chapters: ['a']));
+      src.chapters.addAll({'1': ['a'], '2': ['a']});
+      await s.checkUpdates({'site': src}, only: c);
+      expect(src.asked, ['1']);
+      expect(s.lastCheck, isNull);
+      await s.checkUpdates({'site': src}, only: s.all);
+      expect(s.lastCheck, isNotNull);
+
+      await s.checkUpdates({'site': FailingSource('site')}, only: c);
+      expect(s.unanswered, isTrue);
+      expect(s.checkDue('start'), isFalse);
     });
 
     test('when a check is due', () {

@@ -711,6 +711,7 @@ const es419 = <String, Object>{
   'No series in {category} to check': 'No hay series para revisar en {category}',
   'Already checking for new chapters': 'Ya se están buscando capítulos nuevos',
   'No new chapters': 'No hay capítulos nuevos',
+  'No source answered': 'Ninguna fuente respondió',
   'Nothing saved in {folder}': 'No hay nada guardado en {folder}',
   'Nothing here yet': 'Todavía no hay nada aquí',
   'Filter, sort and display': 'Filtrar, ordenar y ver',

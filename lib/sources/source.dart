@@ -96,6 +96,9 @@ class SourceException implements Exception {
   SourceException(this.message, {this.code, this.source});
 
   bool get needsCheck => code == 'browserCheck';
+
+  /// The site answered, with one of the errors a site that works gives too.
+  bool get siteAnswered => const {'login', 'notFound', 'limit', 'browserCheck'}.contains(code);
   @override
   String toString() => message;
 }

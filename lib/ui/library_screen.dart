@@ -251,6 +251,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         context,
         switch (n) {
           null => tr('Already checking for new chapters'),
+          _ when app.shelf.unanswered => tr('No source answered'),
           0 => tr('No new chapters'),
           _ => plural(n, '1 new chapter', '{n} new chapters'),
         },

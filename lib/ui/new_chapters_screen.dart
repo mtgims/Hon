@@ -53,7 +53,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
   Future<void> _check() async {
     final n = await app.checkUpdates();
     if (!mounted || n == null) return;
-    toast(context, n == 0 ? tr('No new chapters') : plural(n, '1 new chapter', '{n} new chapters'));
+    toast(context, app.shelf.unanswered ? tr('No source answered') : n == 0 ? tr('No new chapters') : plural(n, '1 new chapter', '{n} new chapters'));
   }
 
   @override
@@ -70,6 +70,8 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
           // In the list, not under the title: Updates' title stays the height of every other page's.
           final status = run != null
               ? tr('Checking {at} of {n}…', {'at': run.done, 'n': run.total})
+              : shelf.unanswered
+              ? tr('No source answered')
               : shelf.lastCheck == null
                   ? null
                   : tr('Checked {when}', {'when': timeAgo(shelf.lastCheck!)});

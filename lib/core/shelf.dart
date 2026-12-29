@@ -189,6 +189,12 @@ class Shelf extends ChangeNotifier with Store {
   /// Last check, and last time Updates was opened.
   DateTime? lastCheck, lastSeen;
 
+  /// No source answered the last check, so it doesn't count.
+  bool unanswered = false;
+
+  /// The check of the library at the start got no answer, and is still to do.
+  bool _owed = false;
+
   /// When the running or last check started.
   DateTime? checkStarted;
 
@@ -762,21 +768,23 @@ class Shelf extends ChangeNotifier with Store {
       {Iterable<LibraryItem> downloaded = const [], ShelfCategory? only, int parallel = 12}) async {
     if (checking != null) return null;
     _adopt(sources, downloaded);
-    final bySource = <Source, List<ShelfEntry>>{};
+    final bySource = <Source, List<ShelfEntry>>{}, whole = only == null || only.id == allId;
     for (final e in entries.values) {
       final s = sources[e.gallery.source];
       // A category the user picked: every series in it, even ones not checked on their own.
-      final wanted = only == null || only.id == allId ? checks(e) : e.categories.contains(only.id);
+      final wanted = whole ? checks(e) : e.categories.contains(only.id);
       if (s != null && e.gallery.isSeries && wanted) (bySource[s] ??= []).add(e);
     }
     final total = bySource.values.fold(0, (a, l) => a + l.length);
     var done = 0, found = 0;
     final stop = _check = Stop();
     checkStarted = DateTime.now();
+    var answered = total == 0;
     _progress = (done: 0, total: total);
     Future<void> run(Source s, List<ShelfEntry> l) async {
       final quiet = await stop.step(_unchanged(s, l, stop));
       if (quiet.ids.isNotEmpty) {
+        answered = true;
         for (final e in l) {
           if (quiet.ids.contains(e.key)) e.checked = quiet.at;
         }
@@ -790,6 +798,7 @@ class Shelf extends ChangeNotifier with Store {
         final asked = DateTime.now().millisecondsSinceEpoch;
         try {
           final d = await stop.step(s.latest(e.gallery, stop: stop));
+          answered = true;
           // Removed from the library while the site answered.
           if (identical(entries[e.key], e)) {
             final before = updates.length;
@@ -802,8 +811,9 @@ class Shelf extends ChangeNotifier with Store {
           }
         } on Stopped {
           rethrow;
-        } on Exception {
+        } on Exception catch (x) {
           // Leave it; the next check tries again.
+          if (x is SourceException && x.siteAnswered) answered = true;
         }
         done++;
         _progress = (done: done, total: total);
@@ -816,7 +826,11 @@ class Shelf extends ChangeNotifier with Store {
     } on Stopped {
       // stopCheck: the sources still answering were waited for.
     } finally {
-      if (!stop.stopped) lastCheck = DateTime.now();
+      if (!stop.stopped) {
+        unanswered = !answered;
+        if (whole) _owed = unanswered;
+        if (answered && whole) lastCheck = DateTime.now();
+      }
       _check = null;
       _progress = null;
       _save();
@@ -898,7 +912,7 @@ class Shelf extends ChangeNotifier with Store {
   /// [every] is `off`, `start`, or hours.
   bool checkDue(String every, {bool starting = false}) => switch (every) {
         'off' => false,
-        'start' => starting,
+        'start' => starting || _owed,
         _ => lastCheck == null || DateTime.now().difference(lastCheck!) >= Duration(hours: int.tryParse(every) ?? 24),
       };
 
