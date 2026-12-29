@@ -518,9 +518,10 @@ class App {
   }
 
   /// The library or only [only], plus downloaded series when the user wants those.
-  Future<int?> checkUpdates({ShelfCategory? only}) =>
+  /// [keys]: only these titles.
+  Future<int?> checkUpdates({ShelfCategory? only, Set<String>? keys}) =>
       shelf.checkUpdates(sources,
-          downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only, parallel: Copies.sourcesAtOnce);
+          downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only, keys: keys, parallel: Copies.sourcesAtOnce);
 
   /// The files Hon keeps its state in, each with what it holds in the user's words.
   List<(String, Saved)> get stores => [

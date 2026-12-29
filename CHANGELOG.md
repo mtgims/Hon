@@ -88,6 +88,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Back to where you were.** After you drag the page slider, a button beside it returns to the page you left. A look at the last page no longer marks the chapter as read.
 - **New chapters at the end.** Near the end of the last chapter, Hon asks its site for a new one and reads on into it. If there is none, it says you're up to date. Settings › Reader › Look for new chapters at the end turns this off.
 - **Missing chapters while reading.** When you read on from chapter 12 into 15, the reader says that 13 and 14 are missing.
+- **Titles that couldn't be checked.** Updates says when a check for new chapters got no answer for some titles. Tap it to see which, why and since when, to try again, or to find another source for them.
 
 ### Changed
 - **Cover size.** Three covers across on a phone, four to seven on a tablet or PC. On a phone you can pick 2, 3 or 4 in Settings › Cover grid.

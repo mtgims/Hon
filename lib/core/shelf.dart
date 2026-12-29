@@ -197,9 +197,17 @@ class Shelf extends ChangeNotifier with Store {
   bool unanswered = false;
 
   /// The check of the library at the start got no answer, and is still to do.
+  bool get owed => _owed;
   bool _owed = false;
 
   final _unchecked = <String, Unchecked>{};
+  var _uncheckedDirty = false;
+
+  /// The checked titles whose source didn't answer for them, by key.
+  Map<String, Unchecked> get unchecked => {
+        for (final MapEntry(:key, :value) in _unchecked.entries)
+          if (entries[key] case final e? when e.gallery.isSeries && checks(e)) key: value,
+      };
 
   /// Failures in a row after which a source is left for the next check.
   static const failuresInARow = 3;
@@ -286,7 +294,12 @@ class Shelf extends ChangeNotifier with Store {
   Future<void> reload() async {
     final pending = {for (final k in _dirty) k: entries[k]};
     try {
-      final (j, list, ups) = await _readAll();
+      final (j, list, ups, unchecked) = await _readAll();
+      if (!_uncheckedDirty) {
+        _unchecked
+          ..clear()
+          ..addAll(unchecked);
+      }
       // What was changed here meanwhile goes over what hon.db has; the rest is hon.db's, which
       // may have just come from library.json.
       final mine = _head(), head = _replaced ? mine : mergeHead(_base, mine, j);
@@ -363,7 +376,7 @@ class Shelf extends ChangeNotifier with Store {
     }
   }
 
-  Future<(Map?, List<ShelfEntry>, List<ShelfUpdate>)> _readAll() async {
+  Future<(Map?, List<ShelfEntry>, List<ShelfUpdate>, Map<String, Unchecked>)> _readAll() async {
     try {
       return await Telemetry.span('library.load', () => db.read(_loadLibrary, maxUpdates));
     } on DbDamaged {
@@ -480,6 +493,13 @@ class Shelf extends ChangeNotifier with Store {
       ops.addAll(chapterOps(key, value));
     }
     _chapters.clear();
+    if (_uncheckedDirty) {
+      ops.add(('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [
+        'library.unchecked',
+        jsonEncode({for (final MapEntry(:key, :value) in unchecked.entries) key: [value.since.millisecondsSinceEpoch, value.code, if (value.asked) 1]}),
+      ]));
+      _uncheckedDirty = false;
+    }
     if (_headDirty && (_loaded || _replaced)) {
       ops.add(('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['library', jsonEncode(_head())]));
       _headDirty = false;
@@ -693,7 +713,13 @@ class Shelf extends ChangeNotifier with Store {
   /// Takes in what a source just said about a series in the library. Without [news], chapters it
   /// didn't have aren't told as new ones (the user just imported them).
   Future<void> refresh(Gallery g, {bool news = true}) async {
-    if (entries[g.seriesKey] case final e?) await _absorb(e, g, news: news);
+    if (entries[g.seriesKey] case final e?) {
+      if (_unchecked.remove(e.key) != null) {
+        _uncheckedDirty = true;
+        _save();
+      }
+      await _absorb(e, g, news: news);
+    }
   }
 
   /// Takes [g]'s details and chapter list into [e], recording chapters it didn't have. Whether
@@ -772,18 +798,19 @@ class Shelf extends ChangeNotifier with Store {
   /// doesn't have yet join All first, unless removed with their files kept.
   /// A source that fails [failuresInARow] titles in a row has its others left for the next check,
   /// which asks those first and the ones that failed last.
+  /// [keys]: only these titles.
   /// Returns how many chapters were new, or null if a check was already running.
   /// [parallel] sources at a time: each runs an extension, and all at once is what made search
   /// lag with many installed.
   Future<int?> checkUpdates(Map<String, Source> sources,
-      {Iterable<LibraryItem> downloaded = const [], ShelfCategory? only, int parallel = 12}) async {
+      {Iterable<LibraryItem> downloaded = const [], ShelfCategory? only, Set<String>? keys, int parallel = 12}) async {
     if (checking != null) return null;
     _adopt(sources, downloaded);
-    final bySource = <Source, List<ShelfEntry>>{}, whole = only == null || only.id == allId;
+    final bySource = <Source, List<ShelfEntry>>{}, whole = keys == null && (only == null || only.id == allId);
     for (final e in entries.values) {
       final s = sources[e.gallery.source];
       // A category the user picked: every series in it, even ones not checked on their own.
-      final wanted = whole ? checks(e) : e.categories.contains(only.id);
+      final wanted = whole ? checks(e) : keys?.contains(e.key) ?? e.categories.contains(only!.id);
       if (s != null && e.gallery.isSeries && wanted) (bySource[s] ??= []).add(e);
     }
     final total = bySource.values.fold(0, (a, l) => a + l.length);
@@ -863,6 +890,7 @@ class Shelf extends ChangeNotifier with Store {
           _unchecked
             ..removeWhere((k, _) => whole || asked.contains(k))
             ..addAll(failed);
+          _uncheckedDirty = true;
         }
       }
       _check = null;
@@ -1305,7 +1333,7 @@ ShelfEntry _entryFrom(Row r) => ShelfEntry(
       checked: r['checked'] as int?,
     );
 
-(Map?, List<ShelfEntry>, List<ShelfUpdate>) _loadLibrary(Database db, int maxUpdates) {
+(Map?, List<ShelfEntry>, List<ShelfUpdate>, Map<String, Unchecked>) _loadLibrary(Database db, int maxUpdates) {
   final head = readMeta(db, 'library');
   return (
     head == null ? null : jsonDecode(head) as Map,
@@ -1315,6 +1343,11 @@ ShelfEntry _entryFrom(Row r) => ShelfEntry(
         if (Chapter.fromJson(jsonDecode(r['chapter'] as String)) case final c?)
           ShelfUpdate(r['series'] as String, c, DateTime.fromMicrosecondsSinceEpoch(r['at'] as int)),
     ],
+    {
+      if (readMeta(db, 'library.unchecked') case final j?)
+        for (final MapEntry(:key, :value) in (jsonDecode(j) as Map).cast<String, List>().entries)
+          key: (since: DateTime.fromMillisecondsSinceEpoch(value[0] as int), code: value[1] as String, asked: value.length > 2),
+    },
   );
 }
 

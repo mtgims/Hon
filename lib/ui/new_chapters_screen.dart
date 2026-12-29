@@ -12,6 +12,7 @@ import 'day_table.dart';
 import 'kit/kit.dart';
 import 'gallery_card.dart';
 import 'tokens.dart';
+import 'unchecked_screen.dart';
 import 'widgets.dart';
 import 'navigation.dart';
 
@@ -70,11 +71,15 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
           // In the list, not under the title: Updates' title stays the height of every other page's.
           final status = run != null
               ? tr('Checking {at} of {n}…', {'at': run.done, 'n': run.total})
-              : shelf.unanswered
+              : shelf.owed
               ? tr('No source answered')
               : shelf.lastCheck == null
                   ? null
                   : tr('Checked {when}', {'when': timeAgo(shelf.lastCheck!)});
+          final unchecked = run == null ? shelf.unchecked.length : 0;
+          final more = unchecked == 0
+              ? null
+              : TextButton(onPressed: () => openUnchecked(context), child: Text(plural(unchecked, "1 title couldn't be checked", "{n} titles couldn't be checked")));
           return DayBeside(
             where: 'updates',
             pick: _pick,
@@ -82,6 +87,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
             rows: [for (final n in found) n.row(context)],
             columns: _New.columns,
             status: status,
+            statusMore: more,
             actions: (context, picked) => [
               BarAction(Icons.done_all, tr('Mark read'), () {
                 app.history.markRead([for (final n in _of(found, picked)) n.chapter]);
@@ -115,8 +121,13 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
                             : shelf.entries.values.any((e) => e.gallery.isSeries)
                             ? '${tr('No new chapters yet.\nSeries in your library are checked {when}.', {'when': _every()})}${status == null ? '' : '\n$status.'}'
                             : tr('No series in your library'),
-                        action: run == null && shelf.entries.isNotEmpty ? FilledButton.tonal(onPressed: _check, child: Text(tr('Check now'))) : null)
-                    : _list(context, byDay(found, (n) => n.update.at), status)),
+                        action: run == null && shelf.entries.isNotEmpty
+                            ? Column(mainAxisSize: MainAxisSize.min, spacing: Gaps.min, children: [
+                                FilledButton.tonal(onPressed: _check, child: Text(tr('Check now'))),
+                                ?more,
+                              ])
+                            : null)
+                    : _list(context, byDay(found, (n) => n.update.at), status, more)),
               ),
             ]),
           ),
@@ -129,19 +140,22 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
     return found.where((n) => keys.contains(n.key));
   }
 
-  Widget _list(BuildContext context, List<Object> rows, String? status) => ListView.builder(
-        padding: withBarRoom(context, EdgeInsets.symmetric(horizontal: isDesktop(context) ? 24 : 8, vertical: 8)),
-        itemCount: rows.length + (status == null ? 0 : 1),
-        itemBuilder: (context, i) => switch (status == null ? rows[i] : i == 0 ? status : rows[i - 1]) {
-          final String t => Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
-              child: Text(t, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Palette(context).muted)),
-            ),
-          final DateTime d => DayHeading(d, top: i == 0 ? 4 : (i == 1 && status != null ? 10 : 18)),
-          final _New n => _UpdateRow(n, key: ValueKey(n.key)),
-          _ => const SizedBox.shrink(),
-        },
-      );
+  Widget _list(BuildContext context, List<Object> rows, String? status, Widget? more) {
+    final head = status == null && more == null ? 0 : 1;
+    return ListView.builder(
+      padding: withBarRoom(context, EdgeInsets.symmetric(horizontal: isDesktop(context) ? 24 : 8, vertical: 8)),
+      itemCount: rows.length + head,
+      itemBuilder: (context, i) => switch (i < head ? null : rows[i - head]) {
+        null => Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+            child: StatusLine(status, more: more, style: Theme.of(context).textTheme.bodySmall),
+          ),
+        final DateTime d => DayHeading(d, top: i == 0 ? 4 : (i == head ? 10 : 18)),
+        final _New n => _UpdateRow(n, key: ValueKey(n.key)),
+        _ => const SizedBox.shrink(),
+      },
+    );
+  }
 
   String _every() => switch (app.settings.s('upd.every')) {
         'off' => tr('when you ask (Check now)'),

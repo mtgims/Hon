@@ -860,6 +860,36 @@ Future<void> syncDevices(Audit a) async {
 }
 
 /// A site with [pages].
+/// A source that went away: its titles couldn't be checked for new chapters.
+class Gone extends Pages {
+  Gone(List<Gallery> pages) : super('gone', 'Scans of the Northern Lighthouse', pages);
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => throw SourceException('Connection refused', code: g.id == '2' ? 'notFound' : null);
+}
+
+/// The titles a check for new chapters got no answer for.
+Future<void> unchecked(Audit a) async {
+  final t = a.t, before = {...app.shelf.entries.keys};
+  final titles = [
+    for (final (i, title) in const ['The lighthouse keeper who never slept and the ship that came back', 'Paper boats', 'Second summer'].indexed)
+      Gallery(source: 'gone', id: '${i + 1}', title: title, kind: 'series'),
+  ];
+  app.sources['gone'] = Gone(titles);
+  app.shelf.addAll(titles);
+  await app.checkUpdates(keys: {for (final g in titles) g.seriesKey});
+  await settle(t);
+  await a.check("Updates, with titles that couldn't be checked");
+  await t.tap(find.textContaining(plural(3, "1 title couldn't be checked", "{n} titles couldn't be checked")).hitTestable().first);
+  await settle(t);
+  await a.check("Updates › couldn't be checked");
+  nav.keys['updates']!.currentState!.pop();
+  for (final k in [...app.shelf.entries.keys]) {
+    if (!before.contains(k)) app.shelf.remove(k);
+  }
+  app.sources.remove('gone');
+  await settle(t);
+}
+
 class Pages extends Site {
   Pages(this.id, this.name, this.pages);
   @override
@@ -1112,6 +1142,7 @@ Future<void> tourSections(Audit a) async {
       await settle(t);
       await a.check('Updates, with new chapters');
       await a.menusHere();
+      await unchecked(a);
     }
     if (s == 'search' && !a.touch) {
       final filters = find.byTooltip(tr('Filters')).hitTestable();
