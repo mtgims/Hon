@@ -38,7 +38,7 @@ class UncheckedScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([app.shelf, app.shelf.checkProgress, app.extensions, app.settings.part('ui.')]),
+        listenable: Listenable.merge([app.shelf, app.shelf.checkProgress, app.extensions, app.settings.part('ui.'), app.settings.part('grid.titleLang')]),
         builder: (context, _) {
           final desk = isDesktop(context), all = app.shelf.unchecked, run = app.shelf.checking;
           final by = <String, List<Gallery>>{};
