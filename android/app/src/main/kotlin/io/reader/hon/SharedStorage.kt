@@ -119,6 +119,9 @@ class SharedStorage(private val activity: Activity) {
         return true
     }
 
+    /** Where a picked folder is on the device's storage; null when it's elsewhere, as a cloud drive's is. */
+    fun placeOf(uri: Uri): String? = runCatching { pathOf(uri) }.getOrNull()
+
     /** A picked document on the device's storage, if Hon may read it where it is. */
     fun readable(uri: Uri, folder: Boolean): File? {
         if (!allowed()) return null

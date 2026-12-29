@@ -1,7 +1,7 @@
 import 'chapter_lists.dart';
 import 'l10n.dart';
 import 'library.dart';
-import 'library_folder.dart' show NotConnected;
+import 'library_folder.dart' show FolderClosed, NotConnected;
 import 'local_pages.dart';
 import 'models.dart';
 import 'reading.dart';
@@ -108,10 +108,8 @@ class ReadingOn {
     final List<LocalPage> pages;
     try {
       pages = await library.pages(item);
-    } on NotConnected catch (e) {
-      throw ReaderProblem('$e');
     } catch (e) {
-      throw ReaderProblem(tr('Could not open: {error}', {'error': e}));
+      throw ReaderProblem(e is NotConnected || e is FolderClosed ? '$e' : tr('Could not open: {error}', {'error': e}));
     }
     if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
     return pages;

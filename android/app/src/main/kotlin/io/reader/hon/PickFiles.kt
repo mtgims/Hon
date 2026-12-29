@@ -62,6 +62,7 @@ class PickFiles(private val activity: Activity, private val storage: SharedStora
         val stopped = AtomicBoolean(false)
         stop = stopped
         val mine = waiting
+        if (asked.argument<Boolean>("folder") == true) storage.placeOf(uris.first())?.let { channel?.invokeMethod("place", it) }
         channel?.invokeMethod("copied", 0)
         Thread {
             val answer = runCatching { Copy(asked, stopped).run(uris) }

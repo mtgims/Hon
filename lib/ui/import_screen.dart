@@ -47,6 +47,7 @@ class _Picking {
         folder: folder,
         inbox: () => app.localImport.inbox,
         stop: stop,
+        onPlace: (at) => place = at,
         onBytes: (n) {
           bytes.value = n;
           if (!closed.isCompleted) closed.complete();
@@ -62,6 +63,9 @@ class _Picking {
   final stop = Stop();
   final bytes = ValueNotifier(0), files = ValueNotifier(0);
   bool cancelled = false;
+
+  /// Where a picked folder is, when it could be read there.
+  String? place;
 
   void drop() {
     stop.stop();
@@ -102,13 +106,13 @@ class _ImportScreenState extends State<ImportScreen> {
   Future<void> _look(_Picking p) async {
     try {
       final picked = await p.picked;
-      if (picked == null || !mounted) return;
+      if (picked == null || !mounted || _picked != null) return;
       setState(() => _picked = picked);
       await _lookToCopy();
     } on Stopped {
-      // The page closed.
+      // The page closed, or the copies aren't needed.
     } on Exception catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted && _picked == null) setState(() => _error = '$e');
     }
   }
 
@@ -126,17 +130,24 @@ class _ImportScreenState extends State<ImportScreen> {
     }
   }
 
-  /// A folder on a computer can be read where it is.
-  bool get _canStay => widget._picking!.folder && !Platform.isIOS && !Platform.isAndroid && app.linked.available && _picked?.paths.length == 1;
+  bool get _canStay => widget._picking!.place != null && app.linked.available;
 
-  void _stay(bool stay) {
+  Future<void> _stay(bool stay) async {
     if (stay == (_search != null)) return;
+    final place = widget._picking!.place!, chosen = _plan?.categories;
+    if (stay) {
+      final may = await app.folder.askToOpen(place), there = may && await Directory(place).exists();
+      if (!mounted || _search != null) return;
+      if (!may) return toast(context, tr('Without access to files, Hon can only copy them.'));
+      if (!there) return toast(context, '${const UnusableFolder()}');
+      if (_picked?.paths.single != place) _dropCopies(place);
+    }
     setState(() {
       if (stay) {
         // Two searches at once would keep a hard drive jumping between them.
         if (_plan == null) _looking?.stop();
-        _search = FolderSearch(app.linked, app.shelf, app.library, _picked!.paths.single);
-        _putIn = _plan?.categories ?? app.linked.at(_picked!.paths.single)?.categories ?? [];
+        _search = FolderSearch(app.linked, app.shelf, app.library, place);
+        _putIn = chosen ?? app.linked.at(place)?.categories ?? [];
       } else {
         _search!.dispose();
         _search = null;
@@ -144,6 +155,18 @@ class _ImportScreenState extends State<ImportScreen> {
         _plan?.put(_putIn);
       }
     });
+  }
+
+  /// What a phone copied of the folder, or still copies, isn't needed: from now on it's read in place.
+  void _dropCopies(String place) {
+    widget._picking!
+      ..drop()
+      ..bytes.value = 0;
+    _looking?.stop();
+    _plan?.dispose();
+    _plan = null;
+    _error = null;
+    _picked = (paths: [place], skipped: const []);
   }
 
   Future<void> _add() async {

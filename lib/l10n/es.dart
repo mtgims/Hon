@@ -1441,6 +1441,8 @@ const es419 = <String, Object>{
   "Hon can't use that folder": 'Hon no puede usar esa carpeta',
   "Hon can't open {folder}": 'Hon no puede abrir {folder}',
   "Hon can't write to {folder}: {error}": 'Hon no puede escribir en {folder}: {error}',
+  'No access': 'Sin acceso',
+  'Without access to files, Hon can only copy them.': 'Sin acceso a los archivos, Hon solo puede copiarlos.',
   'Without access to files, only the folder inside the app works.': 'Sin acceso a los archivos, solo funciona la carpeta dentro de la app.',
   'Move {n} titles to {folder}?': ['¿Mover 1 título a {folder}?', '¿Mover {n} títulos a {folder}?'],
   "Titles left where they are don't show in the library.": 'Los títulos que dejes donde están no aparecen en la biblioteca.',

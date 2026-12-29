@@ -55,12 +55,18 @@ Future<Uint8List?> pickFile({XTypeGroup? type, int maxBytes = 128 << 20}) async 
 /// paths to read in place, and so does Android for what's on the device once Hon may use all files.
 /// Otherwise phones only give a document to read once, so the native side (PickFiles.kt,
 /// AppDelegate.swift) copies what Hon can use into [inbox], one file at a time; [onBytes] hears how
-/// much, first with 0 once the picker closed. file_selector's own Android picker reads each file
+/// much, first with 0 once the picker closed. [onPlace] hears where a folder really is, before that,
+/// when it can be read there: on Android only once Hon may use all files. file_selector's own Android picker reads each file
 /// whole into memory, and its folders are paths Hon may not open.
-Future<Picked?> pickWorks({required bool folder, required Directory Function() inbox, required Stop stop, void Function(int bytes)? onBytes}) async {
-  if (testPick case final pick?) return pick(folder);
+Future<Picked?> pickWorks({required bool folder, required Directory Function() inbox, required Stop stop, void Function(int bytes)? onBytes, void Function(String path)? onPlace}) async {
+  if (testPick case final pick?) {
+    final picked = await pick(folder);
+    if (folder && picked != null) onPlace?.call(picked.paths.single);
+    return picked;
+  }
   if (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS) {
     final paths = folder ? [?await getDirectoryPath()] : [for (final f in await openFiles()) f.path];
+    if (folder && paths.isNotEmpty) onPlace?.call(paths.single);
     return paths.isEmpty ? null : (paths: paths, skipped: const <String>[]);
   }
   final to = inbox();
@@ -72,14 +78,14 @@ Future<Picked?> pickWorks({required bool folder, required Directory Function() i
     'take': [for (final e in [...imageExts, ...archiveExts]) e.substring(1)],
     'names': const ['info.json', 'comicinfo.xml', '.incomplete'],
     'report': [for (final e in unsupportedComics) e.substring(1)],
-  }, stop, onBytes);
+  }, stop, onBytes, onPlace);
   if (got == null) return null;
   List<String> list(String k) => [for (final x in got[k] as List? ?? const []) '$x'];
   return (paths: list('paths'), skipped: list('skipped'));
 }
 
 /// The native picker's answer; null when they back out.
-Future<Map<Object?, Object?>?> _pick(Map<String, Object?> what, Stop stop, [void Function(int bytes)? onBytes]) async {
+Future<Map<Object?, Object?>?> _pick(Map<String, Object?> what, Stop stop, [void Function(int bytes)? onBytes, void Function(String path)? onPlace]) async {
   final done = Completer<Map<Object?, Object?>?>();
   AwakeTimer? limit;
   void fail(Object e, [StackTrace? st]) => done.isCompleted ? null : done.completeError(e, st);
@@ -91,7 +97,9 @@ Future<Map<Object?, Object?>?> _pick(Map<String, Object?> what, Stop stop, [void
   }
 
   _files.setMethodCallHandler((c) async {
-    if (c.method != 'copied' || done.isCompleted) return;
+    if (done.isCompleted) return;
+    if (c.method == 'place') return onPlace?.call(c.arguments as String);
+    if (c.method != 'copied') return;
     alive();
     onBytes?.call((c.arguments as num).toInt());
   });

@@ -15,6 +15,7 @@ import 'db.dart';
 import 'folder_walk.dart';
 import 'l10n.dart';
 import 'library.dart';
+import 'library_folder.dart' show FolderClosed, LibraryFolder, NotConnected;
 import 'library_index.dart';
 import 'linked_covers.dart';
 import 'local_import.dart';
@@ -51,6 +52,9 @@ class LinkedFolder {
 
   /// Null until it was looked for.
   bool? there;
+
+  /// The system doesn't let Hon open it: Android then shows it without its files.
+  bool closed = false;
 }
 
 class _Title {
@@ -79,7 +83,7 @@ typedef Choice = ({bool on, String title, bool split});
 /// library's as any other ([Shelf]), with their files in [Library.linked]. Its parts are folders'
 /// ids and titles' keys.
 class LinkedFolders extends ChangeNotifier with Store {
-  LinkedFolders(this._db, this._index, this._shelf, this._library, {this._covers}) {
+  LinkedFolders(this._db, this._index, this._shelf, this._library, {this._covers, this._home}) {
     _library
       ..onOpen = open
       ..linkedAway = _away
@@ -93,6 +97,7 @@ class LinkedFolders extends ChangeNotifier with Store {
   final Shelf _shelf;
   final Library _library;
   final LinkedCovers? _covers;
+  final LibraryFolder? _home;
 
   final folders = <LinkedFolder>[];
   final _titles = <String, _Title>{};
@@ -352,17 +357,30 @@ class LinkedFolders extends ChangeNotifier with Store {
   Future<bool> _lookFor(LinkedFolder f) async {
     final had = _titles.values.any((t) => t.folder == f);
     // A drive that has to wake up takes several seconds; a share that's gone may never answer.
-    final there = await Awake.within(_thereAway(f.path, had), const Duration(seconds: 30), onTimeout: () => false);
-    if (f.there != there) {
-      f.there = there;
+    final (there, closed) = await Awake.within(() async {
+      if (!(await _home?.mayOpen(f.path) ?? true)) return (false, true);
+      return (await _thereAway(f.path, had), false);
+    }(), const Duration(seconds: 30), onTimeout: () => (false, false));
+    if (f.there != there || f.closed != closed) {
+      f
+        ..there = there
+        ..closed = closed;
       changed([f.id]);
     }
     return there;
   }
 
-  Future<String?> _away(String key) async {
+  Future<Exception?> _away(String key) async {
     final f = folderOf(key);
-    return f == null || await _lookFor(f) ? null : f.path;
+    if (f != null) await _lookFor(f);
+    return f == null ? null : whyAway(f);
+  }
+
+  /// Why [f] can't be read now, if it can't.
+  Exception? whyAway(LinkedFolder f) {
+    if (f.there != false) return null;
+    final named = _home?.named(f.path) ?? f.path;
+    return f.closed ? FolderClosed(named) : NotConnected(named);
   }
 
   /// Looks for every folder, and in those that came back for what's new.

@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'change.dart';
-import 'library_folder.dart' show FolderGone, NotConnected;
+import 'library_folder.dart' show FolderGone;
 import 'library_index.dart';
 import 'library_item.dart';
 import 'library_scan.dart';
@@ -267,12 +267,12 @@ class Library extends ChangeNotifier with Store {
 
   /// What to say when a file of [seriesKey] failed with [e].
   Future<Exception> whyUnread(String seriesKey, FileSystemException e) async {
-    if (await linkedAway?.call(seriesKey) case final folder?) return NotConnected(folder);
+    if (await linkedAway?.call(seriesKey) case final why?) return why;
     return e is PathNotFoundException ? FolderGone(e.path ?? '') : e;
   }
 
-  /// The folder a title is read in, if it can't be reached now.
-  Future<String?> Function(String seriesKey)? linkedAway;
+  /// Why the folder a title is read in can't be reached now, if it can't.
+  Future<Exception?> Function(String seriesKey)? linkedAway;
 
   Future<List<LocalPage>> _pages(LibraryItem it) async {
     if (it.isArchive) return _inIsolate(archivePages, it.path);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -16,6 +17,7 @@ import 'package:hon/ui/shell.dart' show Shell;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/fake_storage.dart';
 import 'support/local_files.dart';
 
 void main() {
@@ -41,13 +43,13 @@ void main() {
 
   Future<void> see(WidgetTester t, String text) => until(t, () => find.textContaining(text).evaluate().isNotEmpty);
 
-  Future<void> start(WidgetTester t, String layout) async {
+  Future<void> start(WidgetTester t, String layout, {SharedStorage? storage}) async {
     t.view.physicalSize = layout == 'touch' ? const Size(400, 860) : const Size(1400, 900);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     await t.runAsync(() async {
       dir = await Directory.systemTemp.createTemp('hon-linked-ui');
-      app = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), persist: false);
+      app = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'app', 'Library'), secrets: Secrets(null), persist: false, storage: storage);
     });
     addTearDown(() => dir.deleteSync(recursive: true));
     addTearDown(() => testPick = null);
@@ -87,7 +89,7 @@ void main() {
       await see(t, 'Added 2 titles');
       await until(t, () => titles().length == 2 && !app.linked.checking(app.linked.folders.single));
       expect(titles(), ['Akira', 'Rain']);
-      expect(Directory(p.join(dir.path, 'Library')).existsSync() ? Directory(p.join(dir.path, 'Library')).listSync(recursive: true).whereType<File>() : const <File>[], isEmpty);
+      expect(Directory(p.join(dir.path, 'app', 'Library')).existsSync() ? Directory(p.join(dir.path, 'app', 'Library')).listSync(recursive: true).whereType<File>() : const <File>[], isEmpty);
 
       await t.tap(find.text('Rain').last);
       await see(t, '3 chapters');
@@ -151,6 +153,68 @@ void main() {
       await t.pump(const Duration(seconds: 5));
     });
   }
+
+  // As PickFiles.kt does without access to all files: it says where the folder is, then copies it.
+  testWidgets('a phone asks for access to leave a folder in place, and stops copying it', (t) async {
+    final storage = FakeStorage(Directory.systemTemp)..allows = false;
+    await start(t, 'touch', storage: storage);
+    app.folder.answered();
+    testPick = null;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const files = MethodChannel('hon/files');
+    final messenger = t.binding.defaultBinaryMessenger, copied = Completer<Object?>(), asked = <String>[];
+    Future<void> say(String what, Object with_) => messenger.handlePlatformMessage('hon/files', const StandardMethodCodec().encodeMethodCall(MethodCall(what, with_)), (_) {});
+    messenger.setMockMethodCallHandler(files, (c) async {
+      asked.add(c.method);
+      if (c.method != 'pick') return null;
+      await say('place', p.join(dir.path, 'Manga'));
+      await say('copied', 0);
+      return copied.future;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(files, null));
+
+    await t.tap(find.text('Import a folder…'));
+    await see(t, 'Copy to the library');
+    await t.tap(find.text('Copy to the library'));
+    await still(t);
+    await t.tap(find.text('Leave where they are'));
+    await see(t, 'Without access to files, Hon can only copy them.');
+    expect(storage.asked, 1);
+    expect(asked, ['pick']);
+    expect(find.text('Copy to the library'), findsOneWidget);
+
+    storage.allows = true;
+    await until(t, () => find.textContaining('Without access').evaluate().isEmpty);
+    await t.tap(find.text('Copy to the library'));
+    await still(t);
+    await t.tap(find.text('Leave where they are'));
+    await see(t, 'Add 3 titles');
+    expect(asked, ['pick', 'stopPick']);
+    copied.complete({'paths': [p.join(dir.path, 'copied')], 'skipped': <String>[]});
+    await t.tap(find.text('Add 3 titles'));
+    await until(t, () => titles().length == 3 && !app.linked.checking(app.linked.folders.single));
+    expect(app.linked.folders.single.path, p.join(dir.path, 'Manga'));
+
+    // Taken away in the system's settings: nothing counts as gone.
+    storage.isAllowed = false;
+    final akira = app.shelf.entries.values.firstWhere((e) => e.gallery.title == 'Akira').gallery;
+    unawaited(app.rescan());
+    await until(t, () => app.linked.missing(akira.seriesKey) == Missing.folder);
+    expect('${app.linked.whyAway(app.linked.folders.single)}', "Hon can't open ${p.join(dir.path, 'Manga')}");
+    openSettings('Downloads');
+    await see(t, 'No access · ');
+    await t.ensureVisible(find.text('Manga'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Manga'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Check now'));
+    await see(t, '3 titles · ');
+    expect((storage.asked, app.linked.missing(akira.seriesKey)), (3, null));
+    debugDefaultTargetPlatformOverride = null;
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 5));
+  });
 
   testWidgets('one can go back to copying, with nothing linked', (t) async {
     await start(t, 'desktop');

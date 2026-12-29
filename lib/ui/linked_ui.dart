@@ -26,7 +26,7 @@ class MissingNotice extends StatelessWidget {
               Icon(missingIcon(gone), color: color, size: 20),
               const SizedBox(width: 10),
               Expanded(
-                  child: Text(gone == Missing.files ? tr('Files not found') : '${NotConnected(app.linked.folderOf(g.seriesKey)!.path)}',
+                  child: Text(gone == Missing.files ? tr('Files not found') : '${app.linked.whyAway(app.linked.folderOf(g.seriesKey)!)}',
                       style: TextStyle(color: color))),
             ]),
           );

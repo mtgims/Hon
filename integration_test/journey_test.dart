@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart' show Axis, FilledButton, NavigationBar, NavigationDestination, PageView, ScrollPosition, Scrollable, ScrollableState, SizedBox, Slider, StatefulElement, Text, TextField, Tooltip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -336,11 +337,31 @@ void main() {
   });
 
   testWidgets("a folder read where it is: its chapters are read, all of it is there after a restart without the drive, and a title taken out stays out", (t) async {
-    final own = Directory(p.join(dir.path, 'drive')), away = p.join(dir.path, 'away');
+    var own = Directory(p.join(dir.path, 'drive')), away = p.join(dir.path, 'away');
+    if (Platform.isAndroid) {
+      // The phone's own storage, which Android opens to Hon only when the user says so.
+      debugPrint('adb shell: appops set io.reader.hon.e2e MANAGE_EXTERNAL_STORAGE allow');
+      var allowed = false;
+      for (final end = DateTime.now().add(const Duration(seconds: 30)); !allowed && DateTime.now().isBefore(end);) {
+        await t.pump(const Duration(milliseconds: 100));
+        allowed = await sharedStorage()!.allowed();
+      }
+      expect(allowed, isTrue);
+      own = Directory('/storage/emulated/0/Hon E2E drive');
+      away = '${own.path} away';
+      for (final x in [own, Directory(away)]) {
+        if (x.existsSync()) x.deleteSync(recursive: true);
+        addTearDown(() => x.existsSync() ? x.deleteSync(recursive: true) : null);
+      }
+    }
     for (var i = 1; i <= 2; i++) {
       cbz(p.join(own.path, 'My Series', 'Chapter $i.cbz'), pages: 2);
     }
     cbz(p.join(own.path, 'Alone.cbz'));
+    // Android's shared storage dates a file just written a moment later.
+    for (final f in own.listSync(recursive: true).whereType<File>()) {
+      f.setLastModifiedSync(DateTime(2026));
+    }
     final before = listing(own.path);
     var a = await launch(t);
     await firstStart(t);
@@ -363,7 +384,7 @@ void main() {
     await section(t, tr('Library'));
     await until(t, () => 'not connected', () => a.linked.missing(key) != null);
     await tapOn(t, onSource('My Series'));
-    await seen(t, find.textContaining(tr('Not connected: {folder}', {'folder': own.path})));
+    await seen(t, find.text(tr('Not connected: {folder}', {'folder': a.folder.named(own.path)})));
     await seen(t, find.text('Chapter 1'));
     expect(a.shelf.entries, hasLength(2));
 
@@ -375,8 +396,7 @@ void main() {
     expect([for (final e in a.shelf.entries.values) e.gallery.title], ['Alone']);
     expect(listing(own.path), before);
     await quit(t, a);
-    // On Android the picker gives copies.
-  }, skip: Platform.isAndroid);
+  });
 
   testWidgets("a library from an extension that's gone moves to its best source with its progress, and is there after a restart", (t) async {
     var a = await launch(t);

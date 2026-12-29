@@ -122,6 +122,12 @@ class LibraryFolder {
     }
   }
 
+  /// Whether the system lets Hon open what's in [path].
+  Future<bool> mayOpen(String path) async => storage == null || _isOwn(path) || await storage!.allowed();
+
+  /// Asks for that where it's missing. Whether it may now.
+  Future<bool> askToOpen(String path) async => await mayOpen(path) || await storage!.allow();
+
   bool _isOwn(String x) => p.equals(x, own) || p.isWithin(p.dirname(own), x);
 
   /// [path] as file apps name it.
@@ -208,7 +214,7 @@ class LibraryFolder {
 
   /// Without access a folder looks empty, as if everything had been brought.
   Future<void> _checkOpen(String from) async {
-    if (storage case final s? when !_isOwn(from) && !await s.allowed()) throw FolderClosed(named(from));
+    if (!await mayOpen(from)) throw FolderClosed(named(from));
   }
 
   /// Brings what [rest] holds, telling [progress]. A title that fails doesn't keep
