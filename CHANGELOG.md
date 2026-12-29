@@ -116,6 +116,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 
 ### Fixed
 - A saved chapter that its site no longer lists stays at its number, instead of going after the last chapter.
+- One chapter with a wrong number, like 6235 after 640, no longer makes Hon report thousands of missing chapters.
 - A source that is down no longer keeps the check for new chapters running: after three titles in a row fail, Hon leaves its others for the next check.
 - A check for new chapters without internet no longer counts as done: Updates says that no source answered, and Hon tries again within half an hour. Checking one category no longer puts off the check of the whole library.
 - With thousands of filter rules, Browse, searches and the Library no longer freeze while titles are checked against them, and on phones the Filters page no longer freezes either.

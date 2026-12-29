@@ -648,18 +648,6 @@ VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Se
 List<Chapter> readable(Gallery series, ChapterFilter filter) =>
     pickChapters(series.chapters, filter.copyWith(read: 'all', saved: 'all'), (c) => c, isRead: (_) => false, isSaved: (_) => false);
 
-/// The first of the numbers at the end of [numbers] that a site got wrong: "6235" after 1 to 640.
-/// One is wrong when it jumps further than there are chapters before it and hardly any follow (a
-/// new season that starts at 101 soon has more). Null when none is.
-double? strayFrom(Iterable<double> numbers) {
-  final l = numbers.toSet().toList()..sort();
-  double? stray;
-  for (var i = l.length - 1; i > 0 && (l.length - i) * 50 <= i; i--) {
-    if (l[i] - l[i - 1] > i) stray = l[i];
-  }
-  return stray;
-}
-
 /// [chapters] without those whose number is wrong ([strayFrom]).
 List<Chapter> _numbered(List<Chapter> chapters) {
   final stray = strayFrom([for (final c in chapters) ?c.number]);
