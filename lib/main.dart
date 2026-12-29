@@ -31,6 +31,7 @@ import 'platform/telemetry_hooks.dart';
 import 'platform/web_views.dart' show DesktopWeb;
 import 'ui/web_login.dart';
 import 'ui/tokens.dart';
+import 'ui/start_failed.dart';
 import 'ui/widgets.dart' show Watch, confirm;
 import 'ui/navigation.dart';
 import 'ui/page_keys.dart';
@@ -60,7 +61,27 @@ Future<void> main(List<String> args) async {
       }
     });
   }
-  await startHon(await App.create(platformTransport: platformTransport, folders: systemFolders, storage: sharedStorage()), step: step);
+  await openHon(() => App.create(platformTransport: platformTransport, folders: systemFolders, storage: sharedStorage()),
+      dataDir: () async => App.portableDir(Platform.resolvedExecutable) ?? (await systemFolders()).data, step: step);
+}
+
+/// Hon as [make] reads it, or why it couldn't start, on a page that tries again.
+Future<void> openHon(Future<App> Function() make, {required Future<String> Function() dataDir, void Function(String what)? step}) async {
+  App? made;
+  try {
+    await startHon(made = await make(), step: step);
+  } on Object catch (e, st) {
+    debugPrint('$e\n$st');
+    await made?.history.db.close().then((_) {}, onError: (Object _) {});
+    setLanguage('system', system: systemLanguage());
+    final desktop = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+    runApp(StartFailed(
+      error: e,
+      details: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}\n$e\n$st',
+      folder: desktop ? await dataDir().then<String?>((d) => d, onError: (Object _) => null) : null,
+      again: () => openHon(make, dataDir: dataDir, step: step),
+    ));
+  }
 }
 
 /// Hon from its files read to running, as [main] starts it; end-to-end tests give it an [App] on

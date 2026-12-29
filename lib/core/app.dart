@@ -280,6 +280,25 @@ class App {
       PlatformClient platformTransport = dartClient,
       Future<SystemFolders> Function()? folders,
       SharedStorage? storage}) async {
+    Db? db;
+    try {
+      return await _create((d) => db = d,
+          dataDir: dataDir, libraryDir: libraryDir, secrets: secrets, persist: persist, platformTransport: platformTransport, folders: folders, storage: storage);
+    } on Object {
+      // Nothing holds on to it: Hon can be started again.
+      await db?.close().then((_) {}, onError: (Object _) {});
+      rethrow;
+    }
+  }
+
+  static Future<App> _create(void Function(Db) opened,
+      {required String? dataDir,
+      required String? libraryDir,
+      required Secrets? secrets,
+      required bool persist,
+      required PlatformClient platformTransport,
+      required Future<SystemFolders> Function()? folders,
+      required SharedStorage? storage}) async {
     final portable = dataDir == null ? portableDir(Platform.resolvedExecutable) : null;
     SystemFolders? found;
     Future<SystemFolders> system() async => found ??= await (folders ?? (throw StateError('App.create needs its folders')))();
@@ -327,6 +346,7 @@ class App {
     if (persist) unawaited(Library.dropOldCaches(cache));
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
     final db = persist ? await Db.open(p.join(data, 'hon.db'), honSchema) : Db.memory(honSchema);
+    opened(db);
     final history = History(db, settings, json: p.join(data, 'history.json'));
     final shelf = Shelf(db: db, json: p.join(data, 'library.json'));
     shelf.savedIn = (key) => {for (final c in library.byKey[key]?.chapters ?? const <LibraryItem>[]) c.gallery.chapter};
@@ -441,7 +461,6 @@ class App {
 
   /// The portable Windows build keeps settings, cache and library next to the program. The
   /// installer build is told apart by its uninstaller.
-  @visibleForTesting
   static String? portableDir(String exe, {bool? windows, bool built = updatesBuilt}) {
     if (!(windows ?? Platform.isWindows) || !built) return null;
     final dir = p.dirname(exe);
