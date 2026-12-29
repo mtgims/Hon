@@ -69,6 +69,16 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  /// As Hon quits: what it still writes in its folder is written before that is deleted.
+  Future<void> end(WidgetTester t) async {
+    await until(t, () => !app.linked.folders.any(app.linked.checking));
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 5));
+    var written = false;
+    unawaited(app.flush().then((_) => written = true));
+    await until(t, () => written);
+  }
+
   Future<void> leaveInPlace(WidgetTester t) async {
     await t.tap(find.text('Import a folder…'));
     await see(t, 'Copy to the library');
@@ -116,8 +126,7 @@ void main() {
       await t.tap(find.text('Stop reading'));
       await until(t, () => app.linked.folders.isEmpty && titles().isEmpty);
       expect(listing(at('')), before);
-      await t.pumpWidget(const SizedBox());
-      await t.pump(const Duration(seconds: 5));
+      await end(t);
     });
   }
 
@@ -149,8 +158,7 @@ void main() {
       await see(t, 'Page 40: ');
       await see(t, 'Page 40: $said');
       expect(app.linked.missing(akira.seriesKey), Missing.folder);
-      await t.pumpWidget(const SizedBox());
-      await t.pump(const Duration(seconds: 5));
+      await end(t);
     });
   }
 
@@ -212,8 +220,7 @@ void main() {
     await see(t, '3 titles · ');
     expect((storage.asked, app.linked.missing(akira.seriesKey)), (3, null));
     debugDefaultTargetPlatformOverride = null;
-    await t.pumpWidget(const SizedBox());
-    await t.pump(const Duration(seconds: 5));
+    await end(t);
   });
 
   testWidgets('one can go back to copying, with nothing linked', (t) async {
@@ -224,8 +231,7 @@ void main() {
     await t.tap(find.text('Copy to the library'));
     await see(t, 'Import 3 titles');
     expect(app.linked.folders, isEmpty);
-    await t.pumpWidget(const SizedBox());
-    await t.pump(const Duration(seconds: 5));
+    await end(t);
   });
 
   testWidgets('imported again, a title taken out is there unticked', (t) async {
@@ -251,7 +257,6 @@ void main() {
     await t.pump();
     await t.tap(find.text('Add 1 title'));
     await until(t, () => titles().length == 3 && !app.linked.checking(app.linked.folders.single));
-    await t.pumpWidget(const SizedBox());
-    await t.pump(const Duration(seconds: 5));
+    await end(t);
   });
 }
