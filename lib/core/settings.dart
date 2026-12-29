@@ -84,7 +84,7 @@ const options = <Opt>[
   Opt('side.saved', 'Appearance', 'Show saved searches in the sidebar', SType.toggle, true),
   Opt('side.categories', 'Appearance', 'Show library categories in the sidebar', SType.toggle, true, ui: 'desktop'),
   Opt('side.badges', 'Appearance', 'Show counts in the sidebar', SType.toggle, true),
-  Opt('theme.animations', 'Appearance', 'Animations', SType.toggle, true),
+  Opt('theme.motion', 'Appearance', 'Animations', SType.choice, 'system', choices: {'system': 'Follow system', 'on': 'On|animations', 'off': 'Off|animations'}),
   Opt('theme.scrollbars', 'Appearance', 'Scrollbars', SType.choice, 'off',
       choices: {'off': 'Hidden', 'scrolling': 'While scrolling', 'always': 'Always'}, ui: 'desktop'),
   Opt('theme.predictiveBack', 'Appearance', 'Shrink the page when swiping back', SType.toggle, false, ui: 'touch'),
@@ -383,8 +383,15 @@ class Settings extends ChangeNotifier with Store {
 
   static Map<String, dynamic> _read(Map<String, dynamic> m) => {
         if (m[_version] == null) 'theme.mode': 'dark',
-        for (final e in m.entries)
+        for (final e in _renamed(m).entries)
           if (e.key != _version) e.key: e.value,
+      };
+
+  /// Animations were a switch, on by default, before they could follow the system.
+  static Map<String, dynamic> _renamed(Map<String, dynamic> m) => {
+        if (m['theme.animations'] == false) 'theme.motion': 'off',
+        for (final e in m.entries)
+          if (e.key != 'theme.animations') e.key: e.value,
       };
 
   Map<String, dynamic> get _written => {..._v, _version: 2};
@@ -508,7 +515,7 @@ class Settings extends ChangeNotifier with Store {
   void import(Map<String, dynamic> m) => _replace(_placed(_read(m)..remove('lib.rest')..remove('lib.folderAsked')));
 
   /// Whether [j] is what [export] writes, and not another file of Hon's.
-  static bool isExport(Object? j) => j is Map<String, dynamic> && !j.containsKey('entries') && j.keys.any((k) => _byKey.containsKey(k) || const {'rules', 'nav', 'tabs'}.contains(k));
+  static bool isExport(Object? j) => j is Map<String, dynamic> && !j.containsKey('entries') && _renamed(j).keys.any((k) => _byKey.containsKey(k) || const {'rules', 'nav', 'tabs'}.contains(k));
 
   // Of this device, or of what was already asked on it: a backup's don't replace them.
   static const _ofDevice = {
@@ -520,7 +527,7 @@ class Settings extends ChangeNotifier with Store {
   /// lists and per-title settings joined. [folder]: the library folder of [m] can be used here.
   void fromBackup(Map<String, dynamic> m, {required bool add, bool folder = false}) {
     // What another device left at its default isn't something to add here.
-    m = add ? (Map.of(m)..remove(_version)) : _read(m);
+    m = add ? (_renamed(m)..remove(_version)) : _read(m);
     Object? join(String k, Object? ours, Object? theirs) {
       if (ours is Map && theirs is Map) return {...theirs, ...ours};
       if (ours is! List || theirs is! List || !const {'rules', 'tabs', 'savedSearches', 'catalogue.tabs'}.contains(k)) return ours ?? theirs;

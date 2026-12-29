@@ -34,7 +34,7 @@ void main() {
       before?.call();
       app = await App.create(dataDir: dir.path, libraryDir: p.join(dir.path, 'lib'), secrets: secrets ?? Secrets(null));
       app.settings
-        ..set('theme.animations', false)
+        ..set('theme.motion', 'off')
         ..languageAsked = true
         ..adultAsked = true;
       await app.flush();

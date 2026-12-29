@@ -29,7 +29,7 @@ void main() {
 
   Future<void> show(WidgetTester t, List<String> titles) async {
     await start(t, layout: 'desktop', size: const Size(1400, 860));
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     final white = (await t.runAsync(() {
       final r = ui.PictureRecorder();
       Canvas(r).drawColor(Colors.white, BlendMode.src);

@@ -41,7 +41,7 @@ void main() {
     app.settings
       ..set('ui.layout', layout)
       ..set('ui.style', style)
-      ..set('theme.animations', false);
+      ..set('theme.motion', 'off');
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, (c) async {
       calls.add(c);
       final a = answer?.call(c);

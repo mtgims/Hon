@@ -92,6 +92,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Quitting during downloads.** On computers, Hon asks before it closes while downloads aren't finished. Settings › Downloads › Ask before quitting during downloads turns this off.
 
 ### Changed
+- **Animations follow the system.** When your system is set to reduce motion, Hon does too. Settings › Appearance › Animations can still turn them on or off; if you had them off, they stay off.
 - **Cover size.** Three covers across on a phone, four to seven on a tablet or PC. On a phone you can pick 2, 3 or 4 in Settings › Cover grid.
 - **New title pages.** A large cover on top, colors taken from it, and tabs for chapters, details and similar titles.
 - **Read and unread chapters look different.** Unread ones have a dot, read ones are dimmer, and the page you reached is in color.

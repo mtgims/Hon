@@ -70,7 +70,7 @@ Future<void> start(WidgetTester t, {String layout = 'touch', Size size = const S
   app.settings
     ..set('ui.layout', layout)
     ..set('ui.style', style)
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
   app.sources['plain'] = PlainSource();
 }
 

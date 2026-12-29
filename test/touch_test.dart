@@ -50,7 +50,7 @@ Future<void> start(WidgetTester t, {Size size = const Size(375, 834)}) async {
   });
   app.settings
     ..set('ui.layout', 'touch')
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
   app.settings.tabs = [];
 }
 
@@ -463,7 +463,7 @@ void main() {
   // went back with it and you landed in the library.
   testWidgets("back swipe from a chapter's reader opened in the library returns to the series' page", (t) async {
     await start(t);
-    app.settings.set('theme.animations', true); // predictive back needs the page transitions
+    app.settings.set('theme.motion', 'on'); // predictive back needs the page transitions
     app.sources['ch'] = ChapterSource();
     app.shelf.add(ChapterSource.series);
     await t.pumpWidget(const ReaderApp());
@@ -850,7 +850,7 @@ void main() {
 
   testWidgets('leaving the reader brings the system bars back before the page under it shows', (t) async {
     await start(t);
-    app.settings.set('theme.animations', true); // predictive back and the closing slide
+    app.settings.set('theme.motion', 'on'); // predictive back and the closing slide
     app.settings.set('theme.predictiveBack', true);
     // A gesture-navigation phone.
     t.view.padding = const FakeViewPadding(top: 40, bottom: 48);
@@ -913,7 +913,7 @@ void main() {
   testWidgets('reader: quick taps on the edge turn a page each, even mid-slide', (t) async {
     await start(t);
     app.settings
-      ..set('theme.animations', true)
+      ..set('theme.motion', 'on')
       ..set('reader.pageNumber', true);
     await t.pumpWidget(MaterialApp(
         home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 30),
@@ -1132,7 +1132,7 @@ void main() {
     await start(t, size: const Size(1180, 820));
     app.settings
       ..set('ui.style', 'ios')
-      ..set('theme.animations', true)
+      ..set('theme.motion', 'on')
       ..nav = ['history', 'library', 'settings'];
     for (var i = 0; i < 3; i++) {
       app.history.record(g(i), 2);

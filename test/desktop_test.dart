@@ -201,7 +201,7 @@ void main() {
 
   testWidgets('a right click has the whole menu there at once, and Escape takes it away at once', (t) async {
     await open(t);
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     await t.pumpAndSettle();
     await t.tap(card('Other 29'), buttons: kSecondaryButton, kind: PointerDeviceKind.mouse);
     await t.pump();

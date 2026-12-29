@@ -59,7 +59,7 @@ Future<SlowSource> boot(WidgetTester t) async {
   });
   app.settings
     ..set('ui.layout', 'touch')
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
   final src = app.sources['site'] = SlowSource();
   // As from a card: the series, its chapters not known yet.
   await t.pumpWidget(MaterialApp(home: DetailScreen(Gallery(source: 'site', id: 's', title: 'Slow series', kind: 'series'))));

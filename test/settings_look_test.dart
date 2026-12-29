@@ -21,7 +21,7 @@ Future<void> host(WidgetTester t, String style, Widget child, {String layout = '
   app.settings
     ..set('ui.layout', layout)
     ..set('ui.style', style)
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
   await t.pumpWidget(MaterialApp(
     theme: ThemeData(platform: style == 'ios' ? TargetPlatform.iOS : TargetPlatform.android),
     home: Scaffold(body: SingleChildScrollView(child: child)),

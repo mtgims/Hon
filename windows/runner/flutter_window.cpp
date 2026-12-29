@@ -22,6 +22,13 @@ int IntIn(const flutter::EncodableMap& map, const char* key) {
   return 0;
 }
 
+// Settings › Accessibility › Visual effects › Animation effects, turned off.
+bool MotionReduced() {
+  BOOL animated = TRUE;
+  SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, &animated, 0);
+  return !animated;
+}
+
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -90,6 +97,22 @@ bool FlutterWindow::OnCreate() {
              result) {
         if (call.method_name() == "initial") {
           result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+
+  motion_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "hon/motion",
+          &flutter::StandardMethodCodec::GetInstance());
+  motion_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+         std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+             result) {
+        if (call.method_name() == "reduced") {
+          motion_reduced_ = MotionReduced();
+          result->Success(flutter::EncodableValue(motion_reduced_));
         } else {
           result->NotImplemented();
         }
@@ -186,6 +209,7 @@ void FlutterWindow::TellPlaced() {
 void FlutterWindow::OnDestroy() {
   WebPagesShutdown();
   window_channel_ = nullptr;
+  motion_channel_ = nullptr;
   links_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -211,6 +235,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    case WM_SETTINGCHANGE:
+      if (motion_channel_ && MotionReduced() != motion_reduced_) {
+        motion_reduced_ = !motion_reduced_;
+        motion_channel_->InvokeMethod(
+            "changed",
+            std::make_unique<flutter::EncodableValue>(motion_reduced_));
+      }
       break;
     case WM_GETMINMAXINFO: {
       const double scale = FlutterDesktopGetDpiForHWND(hwnd) / 96.0;

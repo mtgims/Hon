@@ -23,7 +23,7 @@ void main() {
       ..set('ui.layout', 'desktop')
       ..set('ui.languageAsked', true)
       ..set('bl.adultAsked', true)
-      ..set('theme.animations', false);
+      ..set('theme.motion', 'off');
     for (final (i, s) in tasks.indexed) {
       app.downloads.tasks.add(DlTask(Gallery(source: 'gone', id: '$i', title: 'T$i', pages: 3), s));
     }

@@ -104,7 +104,7 @@ void main() {
   testWidgets('iOS segments jump when animations are off', (t) async {
     final v = ValueNotifier('a');
     await host(t, 'ios', segments(v));
-    app.settings.set('theme.animations', false);
+    app.settings.set('theme.motion', 'off');
     await t.tap(find.text('Saved'));
     await t.pump();
     expect(t.widget<AnimatedPositioned>(find.byType(AnimatedPositioned)).duration, Duration.zero);

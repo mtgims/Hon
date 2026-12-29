@@ -566,7 +566,7 @@ Future<Audit> boot(WidgetTester t, Config c) async {
     ..set('ui.layout', c.layout)
     ..set('ui.style', c.style)
     ..set('theme.mode', c.theme)
-    ..set('theme.animations', false)
+    ..set('theme.motion', 'off')
     ..set('theme.font', 'Roboto')
     ..set('theme.uiScale', c.scale)
     ..set('ui.language', c.lang);

@@ -41,7 +41,7 @@ void main() {
       ..languageAsked = true
       ..adultAsked = true
       ..set('ui.layout', 'touch')
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..tabs = [];
     app.settings.nav = ['library', 'history', 'settings'];
     await t.pumpWidget(const ReaderApp());

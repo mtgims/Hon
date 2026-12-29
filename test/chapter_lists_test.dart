@@ -168,7 +168,7 @@ void main() {
   test('a setting that isn\'t about chapters leaves a series\' shown chapters and gaps as worked out', () {
     final s = series('a', [ch('c1', 1), ch('c3', 3)]);
     final shown = chapters.shown(s), gaps = chapters.gaps(s), before = chapters.shownWorkedOut;
-    settings.set('theme.animations', false);
+    settings.set('theme.motion', 'off');
     expect(chapters.shown(s), same(shown));
     expect(chapters.gaps(s), same(gaps));
     expect(chapters.shownWorkedOut, before);
@@ -185,7 +185,7 @@ void main() {
     expect(shelf.versionOf('other'), other);
 
     final chaptersBefore = settings.versionOf(Settings.chapterPart);
-    settings.set('theme.animations', false);
+    settings.set('theme.motion', 'off');
     expect(settings.versionOf(Settings.chapterPart), chaptersBefore);
     settings.set('chapters.languages', 'en');
     expect(settings.versionOf(Settings.chapterPart), isNot(chaptersBefore));

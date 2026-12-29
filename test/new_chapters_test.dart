@@ -52,7 +52,7 @@ Future<SeriesSource> start(WidgetTester t, {String layout = 'touch', Size size =
   app.settings
     ..set('ui.layout', layout)
     ..set('ui.style', style)
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
   return app.sources['site'] = SeriesSource();
 }
 

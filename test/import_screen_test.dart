@@ -43,7 +43,7 @@ void main() {
     addTearDown(() => testPick = null);
     app.settings
       ..set('ui.layout', layout)
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..languageAsked = true;
     await t.pumpWidget(const ReaderApp());
     await t.pump();

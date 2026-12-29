@@ -15,6 +15,12 @@ class HonBinding extends WidgetsFlutterBinding {
     _made = true;
   }
 
+  /// Whether Flutter's own animations are cut short, in the place of the system's answer.
+  static bool Function()? still;
+
+  @override
+  bool get disableAnimations => still?.call() ?? super.disableAnimations;
+
   @override
   ImageCache createImageCache() => HonImageCache();
 

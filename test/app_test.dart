@@ -828,7 +828,7 @@ void main() {
       await t.runAsync(() async => app = await fresh(persist: false));
       final src = GatedPages(server.port);
       app.sources['fake'] = src;
-      app.settings.set('theme.animations', false);
+      app.settings.set('theme.motion', 'off');
       await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'fake', id: '1', title: 'G', pages: 5))));
       for (var i = 0; i < 20 && src.asked.isEmpty; i++) {
         await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
@@ -848,7 +848,7 @@ void main() {
       await t.runAsync(() async => app = await fresh(persist: false));
       final src = ListedPages(server.port);
       app.sources['fake'] = src;
-      app.settings.set('theme.animations', false);
+      app.settings.set('theme.motion', 'off');
       final g = Gallery(source: 'fake', id: 'recheck', title: 'G', pages: 3);
       await t.runAsync(() => app.images.get('${g.key}#0', (_) async => Uri.parse('http://127.0.0.1:${server.port}/recheck/2.png')));
       await t.pumpWidget(MaterialApp(home: ReaderScreen(g)));
@@ -976,7 +976,7 @@ void main() {
       addTearDown(t.view.reset);
       await t.runAsync(() async => app = await fresh(persist: false));
       app.settings.tabs = [];
-      app.settings.set('theme.animations', false);
+      app.settings.set('theme.motion', 'off');
       await t.pumpWidget(const ReaderApp());
       await t.pump();
       for (final n in sections.keys) {
@@ -1264,7 +1264,7 @@ void main() {
     expect(galleryOn(g, exh).url, isEmpty);
 
     app.settings
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..set('reader.double', 'never');
     await t.pumpWidget(MaterialApp(home: ReaderScreen(g, start: 1)));
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
@@ -1304,7 +1304,7 @@ void main() {
   testWidgets('blacklist rule can be added and settings are searchable', (t) async {
     await t.runAsync(() async => app = await fresh(persist: false));
     app.settings
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..nav = ['blacklist', 'settings'];
     await t.pumpWidget(const ReaderApp());
     await t.pump();
@@ -1336,7 +1336,7 @@ void main() {
       files = [for (var i = 0; i < 5; i++) FilePage(await File('${d.path}/$i.png').writeAsBytes(png))];
     });
     app.settings
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..set('reader.pageNumber', true)
       ..set('reader.double', 'never'); // 800x600 touch counts as a tablet in landscape
     await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'x', title: 'X', pages: 5), pages: files)));

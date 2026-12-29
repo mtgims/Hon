@@ -24,7 +24,7 @@ void main() {
     });
     app.settings
       ..set('ui.layout', 'touch')
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..languageAsked = true
       ..adultAsked = true;
     app.sources['site'] = Site();

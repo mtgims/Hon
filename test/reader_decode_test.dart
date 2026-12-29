@@ -22,7 +22,7 @@ Future<List<LocalPage>> pages(WidgetTester t, List<(int, int)> sizes) async {
     ];
   });
   app.settings
-    ..set('theme.animations', false)
+    ..set('theme.motion', 'off')
     ..set('reader.pageNumber', true)
     ..set('reader.double', 'never')
     ..set('reader.modeStrip', 'ltr');
@@ -66,7 +66,7 @@ void main() {
     final files = await pages(t, [for (var i = 0; i < 12; i++) (400, i.isOdd ? 40 : 600)]);
     app.settings
       ..set('reader.preload', 3)
-      ..set('theme.animations', false);
+      ..set('theme.motion', 'off');
     await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'x', title: 'X', pages: 12), pages: files)));
     await load(t);
     for (var i = 0; i < 4; i++) {

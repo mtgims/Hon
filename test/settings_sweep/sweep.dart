@@ -14,7 +14,7 @@ class Sweep extends Audit {
 
   /// Settings that the tour itself depends on (they move its pages around) or that would leave
   /// animations running. The app root watches them.
-  static const skipped = {'ui.layout', 'ui.style', 'ui.language', 'theme.animations'};
+  static const skipped = {'ui.layout', 'ui.style', 'ui.language', 'theme.motion'};
 
   static Object? other(Opt o, Settings s) => switch (o.type) {
         SType.toggle => !s.b(o.key),

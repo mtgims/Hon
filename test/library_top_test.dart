@@ -186,7 +186,7 @@ void main() {
   for (final style in ['material', 'ios']) {
     testWidgets('let go halfway, the covers go to the nearer end; held, they stay with the finger ($style)', (t) async {
       await open(t, 1, style: style);
-      app.settings.set('theme.animations', true);
+      app.settings.set('theme.motion', 'on');
       await t.pumpAndSettle();
       final whole = t.getRect(bigCover).height;
       await dragUp(t, 140);
@@ -211,7 +211,7 @@ void main() {
 
   testWidgets('a tap that stops the covers on their way does not leave them halfway', (t) async {
     await open(t, 1);
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     await t.pumpAndSettle();
     await dragUp(t, 360);
     await t.pump();
@@ -226,7 +226,7 @@ void main() {
 
   testWidgets('without animations they are at the nearer end at once', (t) async {
     await open(t, 1);
-    app.settings.set('theme.animations', false);
+    app.settings.set('theme.motion', 'off');
     await t.pumpAndSettle();
     await dragUp(t, 360);
     await t.pump();
@@ -574,7 +574,7 @@ void main() {
 
   testWidgets('opening the search slides the covers away and closing it brings them back', (t) async {
     await open(t, 3);
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     await t.pumpAndSettle();
     await t.fling(covers, const Offset(-200, 0), 1000);
     await t.pumpAndSettle();
@@ -611,7 +611,7 @@ void main() {
 
   testWidgets('the search opened further down keeps the covers on screen where they are', (t) async {
     await open(t, 3);
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     await t.pumpAndSettle();
     final list = Scrollable.of(t.element(find.byType(PaneHeader))).position;
     list.jumpTo(list.maxScrollExtent - 100);
@@ -677,7 +677,7 @@ void main() {
     for (final n in ['A', 'B']) {
       app.shelf.addCategory(n);
     }
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     await t.pumpAndSettle();
     await t.tap(find.text('B'));
     await t.pump();

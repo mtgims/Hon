@@ -55,7 +55,7 @@ void main() {
     addTearDown(() => testPick = null);
     app.settings
       ..set('ui.layout', layout)
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..languageAsked = true;
     for (var i = 1; i <= 3; i++) {
       cbz(at('Rain/Rain $i.cbz'), pages: 2);

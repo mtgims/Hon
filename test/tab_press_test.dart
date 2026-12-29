@@ -13,7 +13,7 @@ void main() {
       addTearDown(() => d.deleteSync(recursive: true));
       app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
     });
-    app.settings.set('theme.animations', animations);
+    app.settings.set('theme.motion', animations ? 'on' : 'off');
     await t.pumpWidget(MaterialApp(
       theme: buildTheme(Brightness.dark, desktop: false),
       home: const Scaffold(body: DefaultTabController(length: 2, child: TabBar(tabs: [Tab(text: 'One', height: 42), Tab(text: 'Two', height: 42)]))),

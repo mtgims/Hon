@@ -23,7 +23,7 @@ void main() {
       ..set('ui.layout', 'touch')
       ..set('ui.style', 'material')
       ..set('theme.mode', 'dark')
-      ..set('theme.animations', false);
+      ..set('theme.motion', 'off');
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
     expect(SystemChrome.latestStyle?.systemNavigationBarColor, Colors.transparent);

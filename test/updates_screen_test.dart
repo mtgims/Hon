@@ -44,7 +44,7 @@ Future<void> openUpdates(WidgetTester t, String layout, Size size, {required boo
   addTearDown(() => AppInfo.testValue = null);
   app.settings
     ..set('ui.layout', layout)
-    ..set('theme.animations', false)
+    ..set('theme.motion', 'off')
     ..set('update.mode', 'off')
     ..nav = ['settings', 'library'];
   app.updates = Updater(app.net, app.settings, _Target())

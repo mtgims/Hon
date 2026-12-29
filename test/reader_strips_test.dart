@@ -56,7 +56,7 @@ void main() {
       ];
     });
     app.settings
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..set('reader.pageNumber', true)
       ..set('reader.double', 'never');
     await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'x', title: 'X', pages: 4), pages: files)));
@@ -96,7 +96,7 @@ void main() {
       ];
     });
     app.settings
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..set('reader.pageNumber', true)
       ..set('reader.preload', 0)
       ..set('reader.double', 'never');
