@@ -149,7 +149,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<Gallery> _picked() => [for (final r in _rows) if (selection.keys.contains(r.title.gallery.key)) r.title.gallery];
 
   Future<void> _deletePicked() async {
-    final l = [for (final r in _rows) if (selection.keys.contains(r.title.gallery.key)) ?r.title.item];
+    final l = [for (final r in _rows) if (selection.keys.contains(r.title.gallery.key) && !(r.title.item?.linked ?? false)) ?r.title.item];
     if (l.isEmpty) return;
     if (!await confirm(context, tr('Delete {n} from disk?', {'n': l.length}), tr('This cannot be undone.'), ok: tr('Delete'), danger: true)) return;
     for (final i in l) {
@@ -372,7 +372,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     }, icon: Icons.casino_outlined),
                     const MenuAct.divider(),
                     ...importActions(context),
-                    MenuAct(tr('Rescan folder'), app.library.rescan, icon: Icons.refresh),
+                    MenuAct(tr('Rescan folder'), app.rescan, icon: Icons.refresh),
                     if (!saved) ...[
                       if (total > 0) MenuAct(tr('Migrate library'), () => openMigrate(context), icon: Icons.published_with_changes),
                       const MenuAct.divider(),
@@ -448,7 +448,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   selection.clear();
                                   openLibraryMove(b, titles: titles);
                                 }),
-                              if (picked.any((g) => savedFor(g) != null)) BarAction(Icons.delete_outline, tr('Delete'), _deletePicked),
+                              if (picked.any((g) => !(savedFor(g)?.linked ?? true))) BarAction(Icons.delete_outline, tr('Delete'), _deletePicked),
                             ];
                           },
                           // Pull to check for new chapters, like other readers.

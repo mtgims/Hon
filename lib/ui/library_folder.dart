@@ -6,7 +6,9 @@ import 'package:path/path.dart' as p;
 
 import '../core/app.dart';
 import '../core/l10n.dart';
+import '../core/linked_folders.dart';
 import '../core/work.dart';
+import '../platform/pick_files.dart' show pickFolder;
 import 'kit/kit.dart';
 import 'tokens.dart';
 import 'widgets.dart';
@@ -283,4 +285,52 @@ class LibraryFolderRow extends StatelessWidget {
           ]);
         },
       );
+}
+
+/// A folder whose titles are read where they are, under Library folder.
+class LinkedFolderRow extends StatelessWidget {
+  final LinkedFolder f;
+  const LinkedFolderRow(this.f, {super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([app.linked, app.shelf]),
+        builder: (c, _) => FieldRow(
+          title: p.basename(f.path),
+          help: '${_state(f)} · ${f.path}',
+          small: true,
+          onTap: () => showActions(c, _menu(context, f)),
+          control: Icon(moreIcon(c), size: 20, color: Palette(c).muted),
+        ),
+      );
+
+  static String _state(LinkedFolder f) => f.there == false ? tr('Not connected') : plural(app.linked.countIn(f), '1 title', '{n} titles');
+
+  List<MenuAct> _menu(BuildContext context, LinkedFolder f) => [
+        MenuAct.header(p.basename(f.path)),
+        MenuAct(app.linked.checking(f) ? tr('Checking…') : tr('Check now'), app.linked.checking(f) ? null : () => _check(context, f), icon: Icons.refresh),
+        MenuAct(tr('Find folder…'), () => _find(context, f), icon: Icons.folder_open),
+        MenuAct(tr('Stop reading this folder…'), () => _forget(context, f), icon: Icons.link_off, danger: true),
+      ];
+
+  Future<void> _check(BuildContext context, LinkedFolder f) async {
+    await app.linked.check(f);
+    if (context.mounted) toast(context, _state(f));
+  }
+
+  Future<void> _find(BuildContext context, LinkedFolder f) async {
+    final to = await pickFolder();
+    if (to == null) return;
+    try {
+      await app.linked.moved(f, to);
+    } on UnusableLink catch (e) {
+      if (context.mounted) toast(context, e.message);
+    }
+  }
+
+  Future<void> _forget(BuildContext context, LinkedFolder f) async {
+    if (await confirm(context, tr('Stop reading “{name}”?', {'name': p.basename(f.path)}), tr('Its titles leave the library. The files stay.'), ok: tr('Stop reading'), danger: true)) {
+      await app.linked.forget(f);
+    }
+  }
 }

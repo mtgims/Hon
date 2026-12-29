@@ -765,6 +765,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       source: app.sources[c.gallery.source],
       onSize: (info) => _measured(c, i, _fileSize(c, i, info)),
       onRetry: () => setState(() => retryTick[key] = (retryTick[key] ?? 0) + 1),
+      whyUnread: c.pages == null ? null : (e) => app.library.whyUnread(c.gallery.seriesKey, e),
       elsewhere: c.pages == null ? elsewhere(c.gallery, app.sources) : const [],
       onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
           builder: (_) => ReaderScreen(galleryOn(c.gallery, s), start: i, chapters: widget.chapters, ending: widget.ending))),

@@ -50,6 +50,14 @@ class FolderGone implements Exception {
   String toString() => tr("Can't find {folder}", {'folder': path});
 }
 
+/// A folder read where it is, on a drive that isn't connected.
+class NotConnected implements Exception {
+  final String folder;
+  const NotConnected(this.folder);
+  @override
+  String toString() => tr('Not connected: {folder}', {'folder': folder});
+}
+
 /// An old folder Hon isn't allowed into any more. Android shows it without its files.
 class FolderClosed implements Exception {
   final String folder;

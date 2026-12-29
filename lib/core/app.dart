@@ -18,6 +18,8 @@ import 'large_covers.dart';
 import 'library.dart';
 import 'library_folder.dart';
 import 'library_writes.dart';
+import 'linked_covers.dart';
+import 'linked_folders.dart';
 import 'local_import.dart';
 import 'models.dart';
 import 'mihon_backup.dart' show mihonPrefix, mihonUrl;
@@ -103,6 +105,7 @@ class App {
     }
     await history.reload();
     await shelf.reload();
+    await linked.load();
     await summaries.load();
     bringingIn.value = false;
   }
@@ -166,6 +169,9 @@ class App {
   /// The user's own files into the library.
   late final EarlierSettings earlierSettings;
   late final LocalImport localImport;
+
+  /// Folders whose titles are read where they are.
+  late final LinkedFolders linked;
   late final mihonImport = MihonImport(shelf, history, settings, nameSources: extensions.nameMissing);
 
   late final Backups backups;
@@ -362,6 +368,8 @@ class App {
       ..cacheDir = cache;
     a.folder = LibraryFolder(settings, library, own: lib, storage: storage);
     a.localImport = LocalImport(library, shelf, settings, dataDir == null && portable == null ? (await system()).inbox : p.join(cache, 'import'));
+    a.linked = LinkedFolders(db, library.index ?? (cache.isEmpty ? null : LibraryIndex(p.join(cache, 'library-index.db'))), shelf, library,
+        covers: cache.isEmpty ? null : LinkedCovers(Directory(p.join(cache, 'linked-covers'))));
     settings.keepsFolder = storage != null;
     a.summaries = Summaries(db, shelf, history, settings, library);
     a.backups = Backups(shelf, history, a.summaries, settings, extensions,
@@ -374,6 +382,7 @@ class App {
       a.bringingIn.value = true;
       a.broughtIn = a._bringIn();
     } else {
+      await a.linked.load();
       await a.summaries.load();
     }
     if (Platform.isAndroid && persist) {
@@ -389,14 +398,14 @@ class App {
     shelf.onNewChapters = (e, fresh) async {
       if (!shelf.autoDownloads(e)) return;
       final s = e.gallery;
-      await history.loadSeries(s.seriesKey);
+      await a.openSeries(s.seriesKey);
       for (final c in pickChapters(fresh, settings.chapterFilterFor(s.key), (c) => c,
           isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key))) {
         downloads.add(s.chapterOf(c));
       }
     };
     downloads.chaptersToGet = (s) async {
-      await history.loadSeries(s.seriesKey);
+      await a.openSeries(s.seriesKey);
       return pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
           isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
     };
@@ -448,12 +457,19 @@ class App {
     await library.writes.tidy();
     await localImport.emptyInbox();
     await library.scan();
+    unawaited(broughtIn.then((_) => linked.checkAll()).then((_) {}, onError: (Object _) {}));
     if (!settings.downloadsMoved) {
       settings.downloadsMoved = true;
       shelf.movedDownloads = notInLibrary(shelf, library).length;
     }
     await downloads.load();
   }
+
+  /// Reads the library's folder again, and the linked ones.
+  Future<void> rescan() => Future.wait([library.rescan(), linked.checkAll()]);
+
+  /// Done when what's needed to read [seriesKey] is here: its readings, and its files' chapters.
+  Future<void> openSeries(String seriesKey) => Future.wait([history.loadSeries(seriesKey), library.open(seriesKey)]);
 
   /// Deletes [it]'s files. A title of the user's own leaves the library with its last file: no site
   /// has it to download again.

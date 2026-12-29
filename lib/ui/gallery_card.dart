@@ -12,7 +12,6 @@ import '../core/blacklist.dart';
 import '../core/library.dart';
 import '../core/local_pages.dart';
 import '../core/models.dart';
-import '../core/reading_on.dart' show ReaderProblem;
 import '../core/l10n.dart';
 import '../core/settings.dart' show Settings;
 import '../core/summaries.dart' show TitleSummary;
@@ -21,6 +20,7 @@ import '../sources/source.dart';
 import 'rule_editor.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
+import 'linked_ui.dart';
 import 'beside.dart' show Pick;
 import 'detail_screen.dart';
 import 'reader_screen.dart';
@@ -61,16 +61,8 @@ Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, Spo
 /// The reader for [g], once its pages are known.
 Future<Widget> readerFor(Gallery g, {LibraryItem? item, Spot? at}) async {
   if (g.isSeries) return seriesReader(item?.gallery ?? g);
-  List<LocalPage>? pages;
-  if (item != null) {
-    try {
-      pages = await app.library.pages(item);
-    } catch (e) {
-      throw ReaderProblem(tr('Could not open: {error}', {'error': e}));
-    }
-    if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
-  }
-  await app.history.loadSeries(g.seriesKey);
+  final pages = item == null ? null : await app.readingOn.saved(item);
+  await app.openSeries(g.seriesKey);
   final spot = at ?? leftAt(g), saved = app.chapters.savedSeries(g.key);
   return ReaderScreen(g, pages: pages, start: spot.page, within: spot.within, chapters: g.chapter.isNotEmpty || saved != null ? app.readingOn.find : null, ending: app.readingOn.ending);
 }
@@ -210,7 +202,7 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
       const MenuAct.divider(),
       if (!Platform.isAndroid && !Platform.isIOS)
         MenuAct(tr('Open folder'), () => launchUrl(Uri.directory(it.isArchive ? File(it.path).parent.path : it.path)), icon: Icons.folder_open),
-      MenuAct(tr('Delete from disk…'), () async {
+      if (!it.linked) MenuAct(tr('Delete from disk…'), () async {
         await deleteItem(context, it);
         if (ownPage && context.mounted && it.gallery.source == 'local' && !app.shelf.contains(it.gallery)) await Navigator.of(context).maybePop();
       }, icon: Icons.delete_outline, danger: true),
@@ -322,7 +314,8 @@ class GalleryCover extends StatelessWidget {
               initialData: app.library.lastCover(it),
               builder: (_, f) => f.data != null
                   ? img(pageImage(f.data!))
-                  : f.connectionState == ConnectionState.done ? const NoCover() : const SizedBox())
+                  : f.connectionState != ConnectionState.done ? const SizedBox()
+                  : it.linked && g.thumb.isNotEmpty ? img(AppImage.url(g.thumb, source: g.source)) : const NoCover())
           : g.thumb.isEmpty ? const NoCover() : img(AppImage.url(g.thumb, source: g.source)),
     );
     return large ? LargeCover(g, item: it, fit: fit, find: true, child: cover) : cover;
@@ -628,10 +621,14 @@ class _GalleryCardState extends State<GalleryCard> {
     final unread = !counts && s.b('grid.badgeUnread') && g.isSeries && (left ?? 0) > 0;
     final done = g.isSeries && left == 0 && !s.b('grid.badgeDone');
     final badges = <Widget>[
+      if (widget.item?.linked ?? false)
+        ListenableBuilder(
+            listenable: app.linked,
+            builder: (_, _) => switch (app.linked.missing(g.seriesKey)) { final gone? => _badge('', icon: missingIcon(gone)), null => const SizedBox.shrink() }),
       if (unread) _badge('$left', color: p.s.primary, ink: p.s.onPrimary),
       if (s.b('grid.badgeLibrary') && (widget.markKept ?? widget.where != 'library'))
         _InLibrary(g, child: _badge('', icon: Icons.bookmark)),
-      if (s.b('grid.badgeSaved') && saved) _badge('', icon: Icons.download_done),
+      if (s.b('grid.badgeSaved') && saved && !(widget.item?.linked ?? false)) _badge('', icon: Icons.download_done),
       // One chapter count: what's left to read, else the total.
       if (s.b('grid.badgePages') && g.isSeries && (!counts || left == 0) && !unread && !done) _badge(_chapterCount(g))
       else if (s.b('grid.badgePages') && !g.isSeries && !counts && g.pages > 0) _badge('${g.pages}p'),

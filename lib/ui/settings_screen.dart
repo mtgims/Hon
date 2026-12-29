@@ -458,7 +458,15 @@ class _OptListState extends State<OptList> {
   Widget build(BuildContext context) {
     final other = isDesktop(context) ? 'touch' : 'desktop';
     final all = [for (final o in options) if (o.group == widget.group && o.ui != other && _applies(o)) o];
-    Widget section(String? title, Iterable<Opt> shown) => Section(title: title, children: [for (final o in shown) OptTile(o, key: ValueKey(o.key))]);
+    Widget section(String? title, Iterable<Opt> shown) {
+      Widget rows() => Section(title: title, children: [
+            for (final o in shown) ...[
+              OptTile(o, key: ValueKey(o.key)),
+              if (o.key == 'dl.dir') for (final f in app.linked.folders) LinkedFolderRow(f, key: ValueKey(f)),
+            ],
+          ]);
+      return shown.any((o) => o.key == 'dl.dir') ? ListenableBuilder(listenable: app.linked, builder: (_, _) => rows()) : rows();
+    }
     if (!all.any((o) => o.main)) return section(widget.title, all);
     final rest = <String, List<Opt>>{};
     all.removeWhere((o) => widget.except.contains(o.key));

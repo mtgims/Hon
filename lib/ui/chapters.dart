@@ -45,7 +45,7 @@ List<(int, List<(int, int)>)> _gapsBetween(List<ChapterEntry> list, List<(int, i
 List<Widget> chapterActions(BuildContext context, Gallery series, Selection sel) {
   final picked = [for (final e in app.chapters.of(series)) if (sel.keys.contains(e.gallery.key)) e];
   final src = app.sources[series.source];
-  final saved = [for (final e in picked) if (e.item != null) e.item!];
+  final saved = [for (final e in picked) if (e.item case final it? when !it.linked) it];
   final missing = [
     for (final e in picked)
       if (e.item == null && src != null && app.chapters.notQueued(e)) e.gallery,
@@ -115,7 +115,7 @@ Future<void> continueSeries(BuildContext context, Gallery series) {
 /// The reader for the chapter where the series was left off.
 Future<Widget> seriesReader(Gallery series) async {
   var s = await app.shelf.withStoredChapters(series);
-  await app.history.loadSeries(s.seriesKey);
+  await app.openSeries(s.seriesKey);
   final src = app.sources[s.source];
   if (s.chapters.isEmpty && app.chapters.savedSeries(s.key) == null && src != null) {
     s = await app.series.get(src, s);
@@ -333,7 +333,7 @@ class _ChapterRow extends StatelessWidget {
           ? MenuAct(tr('Mark as unread'), () => markChapters(context, [e], read: false), icon: Icons.remove_done)
           : MenuAct(tr('Mark as read'), () => markChapters(context, [e], read: true), icon: Icons.done_all),
       if (earlier.isNotEmpty) MenuAct(tr('Mark earlier ones as read'), () => markChapters(context, earlier, read: true), icon: Icons.playlist_add_check),
-      if (e.item != null) MenuAct(tr('Delete from disk…'), () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
+      if (e.item case final it? when !it.linked) MenuAct(tr('Delete from disk…'), () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
     ]);
   }
 
@@ -354,7 +354,7 @@ class _ChapterRow extends StatelessWidget {
             if (e.chapter.groups.isNotEmpty) e.chapter.groups.join(', '),
             if (e.chapter.language.isNotEmpty) e.chapter.language.toUpperCase(),
             if (reached == null && pages > 0) plural(pages, '1 page', '{n} pages'),
-            if (e.item != null) tr('Saved'),
+            if (e.item case final it? when !it.linked) tr('Saved'),
           ];
           final picking = sel?.active ?? false, picked = sel?.keys.contains(e.gallery.key) ?? false;
           Widget trailing;
@@ -364,7 +364,7 @@ class _ChapterRow extends StatelessWidget {
                 width: 48,
                 height: 48,
                 child: Icon(picked ? Icons.check_circle : Icons.radio_button_unchecked, color: picked ? p.s.primary : p.muted));
-          } else if (e.item != null) {
+          } else if (e.item case final it? when !it.linked) {
             trailing = RowIconButton(
                 tooltip: tr('Saved'),
                 icon: Icon(Icons.download_done, color: p.s.primary),
@@ -390,7 +390,7 @@ class _ChapterRow extends StatelessWidget {
                   if (app.downloads.add(e.gallery)) downloadedToLibrary(context, [e.gallery], tr('Chapter queued'));
                 });
           } else {
-            trailing = const SizedBox(width: 48);
+            trailing = SizedBox(width: 48, height: PlainRows.of(context) ? null : 48);
           }
           final plain = PlainRows.of(context), here = now == e.gallery.key, started = now == null ? h != null && !done : here;
           final under = reached != null || facts.isNotEmpty

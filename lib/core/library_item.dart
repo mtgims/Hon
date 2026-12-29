@@ -21,8 +21,16 @@ class LibraryItem {
 
   /// From a scan: the same as the item already known at [path].
   final bool unchanged;
-  LibraryItem(this.gallery, this.path, this.added, {this.first, this.art, this.chapters = const [], this.stamp = ''})
-      : unchanged = false {
+
+  /// An archive, not a folder.
+  final bool isArchive;
+
+  /// In a folder of the user's that Hon only reads. A series' [chapters] are there once it's opened
+  /// ([Library.open]).
+  final bool linked;
+  LibraryItem(this.gallery, this.path, this.added, {this.first, this.art, this.chapters = const [], this.stamp = '', bool? isArchive, this.linked = false})
+      : unchanged = false,
+        isArchive = isArchive ?? isArchiveFile(path) {
     for (final c in chapters) {
       c.gallery.shareWith(gallery);
     }
@@ -32,8 +40,9 @@ class LibraryItem {
         first = null,
         art = null,
         chapters = const [],
+        linked = false,
+        isArchive = isArchiveFile(path),
         unchanged = true;
-  bool get isArchive => FileSystemEntity.isFileSync(path);
   bool get isSeries => gallery.isSeries;
   bool get managed => gallery.source != 'local';
 }

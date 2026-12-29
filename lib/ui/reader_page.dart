@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show SynchronousFuture;
@@ -249,6 +251,9 @@ class ReaderPageImage extends StatefulWidget {
   final void Function(ImageInfo info) onSize;
   final VoidCallback onRetry;
 
+  /// Finds what to say for a file that couldn't be read.
+  final Future<Object> Function(FileSystemException e)? whyUnread;
+
   /// Sources with the same gallery, offered when this one doesn't have it.
   final List<Source> elsewhere;
   final void Function(Source) onElsewhere;
@@ -263,6 +268,7 @@ class ReaderPageImage extends StatefulWidget {
       this.source,
       required this.onSize,
       required this.onRetry,
+      this.whyUnread,
       this.elsewhere = const [],
       required this.onElsewhere});
   @override
@@ -277,7 +283,15 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
       if (mounted) widget.onSize(i);
       i.dispose();
     });
-  }, onError: (_, _) {});
+  }, onError: (e, _) => unawaited(_failed(e)));
+
+  /// Why its file couldn't be read, once that's known.
+  Object? _why;
+  Future<void> _failed(Object e) async {
+    if (e is! FileSystemException) return;
+    final why = await widget.whyUnread?.call(e);
+    if (mounted) setState(() => _why = why);
+  }
 
   @override
   void didChangeDependencies() {
@@ -327,7 +341,7 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(tr('Page {page}: {error}', {'page': widget.label, 'error': e}), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
+              Text(tr('Page {page}: {error}', {'page': widget.label, 'error': _why ?? e}), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
               const SizedBox(height: 8),
               Wrap(alignment: WrapAlignment.center, spacing: Gaps.min, runSpacing: Gaps.min, children: [
                 if (e is SourceException && e.code == 'notFound')

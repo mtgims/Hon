@@ -335,6 +335,49 @@ void main() {
     await quit(t, a);
   });
 
+  testWidgets("a folder read where it is: its chapters are read, all of it is there after a restart without the drive, and a title taken out stays out", (t) async {
+    final own = Directory(p.join(dir.path, 'drive')), away = p.join(dir.path, 'away');
+    for (var i = 1; i <= 2; i++) {
+      cbz(p.join(own.path, 'My Series', 'Chapter $i.cbz'), pages: 2);
+    }
+    cbz(p.join(own.path, 'Alone.cbz'));
+    final before = listing(own.path);
+    var a = await launch(t);
+    await firstStart(t);
+    await section(t, tr('Library'));
+    testPick = (_) async => (paths: [own.path], skipped: const <String>[]);
+    addTearDown(() => testPick = null);
+    await tapOn(t, find.text(tr('Import a folder…')));
+    await tapOn(t, find.text(tr('Copy to the library')));
+    await tapOn(t, find.text(tr('Leave where they are')).last);
+    await tapOn(t, find.text(plural(2, 'Add 1 title', 'Add {n} titles')));
+    await until(t, () => 'added', () => a.shelf.entries.length == 2 && !a.linked.checking(a.linked.folders.single));
+    await tapOn(t, onSource('My Series'));
+    await tapOn(t, find.text('Chapter 2'));
+    final key = a.shelf.entries.values.firstWhere((e) => e.gallery.isSeries).key;
+    await until(t, () => 'read chapter 2', () => a.library.byKey[key]!.chapters.any((c) => a.history.of(c.gallery) != null));
+    await quit(t, a);
+
+    await own.rename(away);
+    a = await launch(t);
+    await section(t, tr('Library'));
+    await until(t, () => 'not connected', () => a.linked.missing(key) != null);
+    await tapOn(t, onSource('My Series'));
+    await seen(t, find.textContaining(tr('Not connected: {folder}', {'folder': own.path})));
+    await seen(t, find.text('Chapter 1'));
+    expect(a.shelf.entries, hasLength(2));
+
+    await Directory(away).rename(own.path);
+    await a.linked.look();
+    await until(t, () => 'connected', () => a.linked.missing(key) == null && !a.linked.checking(a.linked.folders.single));
+    a.shelf.remove(key);
+    await a.linked.checkAll();
+    expect([for (final e in a.shelf.entries.values) e.gallery.title], ['Alone']);
+    expect(listing(own.path), before);
+    await quit(t, a);
+    // On Android the picker gives copies.
+  }, skip: Platform.isAndroid);
+
   testWidgets("a library from an extension that's gone moves to its best source with its progress, and is there after a restart", (t) async {
     var a = await launch(t);
     await firstStart(t);

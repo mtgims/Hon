@@ -1,6 +1,7 @@
 import 'chapter_lists.dart';
 import 'l10n.dart';
 import 'library.dart';
+import 'library_folder.dart' show NotConnected;
 import 'local_pages.dart';
 import 'models.dart';
 import 'reading.dart';
@@ -32,6 +33,7 @@ class ReadingOn {
   /// The series [chapter] is of, with its chapters: as last seen, the library's, or its site's. Null
   /// when none of them has it.
   Future<Gallery?> seriesOf(Gallery chapter) async {
+    await library.open(chapter.seriesKey);
     final saved = chapters.savedSeries(chapter.key);
     Gallery? found = series.known(chapter.seriesKey) ?? saved?.gallery;
     if (found == null || found.chapters.isEmpty) {
@@ -101,18 +103,23 @@ class ReadingOn {
     return Ending(upToDate: asked && later.isEmpty, posted: list[i].chapter.posted, hidden: later.length);
   }
 
+  /// The pages of a saved copy.
+  Future<List<LocalPage>> saved(LibraryItem item) async {
+    final List<LocalPage> pages;
+    try {
+      pages = await library.pages(item);
+    } on NotConnected catch (e) {
+      throw ReaderProblem('$e');
+    } catch (e) {
+      throw ReaderProblem(tr('Could not open: {error}', {'error': e}));
+    }
+    if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
+    return pages;
+  }
+
   /// A chapter's pages: its saved copy's, or else its source's.
   Future<ChapterPages> pages(Gallery of, ChapterEntry e) async {
-    if (e.item case final item?) {
-      final List<LocalPage> pages;
-      try {
-        pages = await library.pages(item);
-      } catch (err) {
-        throw ReaderProblem(tr('Could not open: {error}', {'error': err}));
-      }
-      if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
-      return (gallery: e.gallery, pages: pages);
-    }
+    if (e.item case final item?) return (gallery: e.gallery, pages: await saved(item));
     final src = sources[of.source];
     if (src == null) throw ReaderProblem(tr('Not saved, and {site} is not installed', {'site': of.source}));
     return (gallery: await src.chapter(of, e.chapter.id), pages: null);

@@ -1294,7 +1294,7 @@ Future<void> tourPages(Audit a) async {
   // The user's own files, found but not imported yet: a series, titles and what can't be read.
   late Directory own;
   await t.runAsync(() async {
-    own = await Directory.systemTemp.createTemp('hon-audit-own');
+    own = await Directory('${(await Directory.systemTemp.createTemp('hon-audit-own')).path}/Manga').create();
     cbz('${own.path}/A long series title that needs two lines/Chapter 1.cbz');
     cbz('${own.path}/A long series title that needs two lines/Chapter 2.cbz');
     cbz('${own.path}/Akira.cbz');
@@ -1309,10 +1309,57 @@ Future<void> tourPages(Audit a) async {
   expect(find.text('Akira'), findsOneWidget);
   await a.check('Library › import');
   await a.menusHere();
+
+  // The same folder, read where it is.
+  await t.tap(find.text(tr('Copy to the library')));
+  await settle(t, 4);
+  await t.tap(find.text(tr('Leave where they are')));
+  await settle(t, 4);
+  for (var i = 0; i < 40 && find.text('Akira').evaluate().isEmpty; i++) {
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await t.pump(const Duration(milliseconds: 100));
+  }
+  await settle(t, 4);
+  await a.check('Library › import, left in place');
+  await a.menusHere();
   testPick = null;
+
+  // In the library, with its drive taken out.
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 100 && !done(); i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(done(), isTrue);
+  }
+
+  await t.tap(find.text(plural(3, 'Add 1 title', 'Add {n} titles')));
+  await until(() => app.linked.folders.isNotEmpty && !app.linked.checking(app.linked.folders.single));
+  final folder = app.linked.folders.single;
+  own.renameSync('${own.path}-away');
+  unawaited(app.linked.look());
+  await until(() => folder.there == false);
+  await t.pump(const Duration(seconds: 5));
+  await settle(t, 6);
+  await a.check('Library › a drive not connected');
+  final series = app.shelf.entries.values.firstWhere((e) => e.gallery.isSeries && app.linked.knows(e.key)).gallery;
+  // The contrast check takes a flat cover for the text's background.
+  app.settings.set('detail.cover', 'none');
+  openDetail(nav.keys['library']!.currentContext!, series);
+  await until(() => app.library.byKey[series.key]!.chapters.length == 2);
+  await settle(t, 4);
+  await a.check('Title › its drive not connected');
   nav.keys['library']!.currentState!.pop();
+  app.settings.set('detail.cover', null);
   await settle(t);
-  own.deleteSync(recursive: true);
+  openSettings('Downloads');
+  await settle(t, 4);
+  await a.check('Settings › Downloads › a folder not connected');
+  await a.menusHere();
+  unawaited(app.linked.forget(folder));
+  await until(() => app.linked.folders.isEmpty && !app.shelf.entries.keys.any(app.linked.knows));
+  await settle(t);
+  own.parent.deleteSync(recursive: true);
 
   await importMihon(a);
 

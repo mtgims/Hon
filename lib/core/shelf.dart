@@ -1209,7 +1209,7 @@ Map<String, LibraryItem> _bySeries(Library disk) {
 /// Titles the user added, with their files when saved.
 List<LibraryTitle> libraryTitles(Shelf shelf, Library disk) {
   final saved = _bySeries(disk);
-  return [for (final e in shelf.entries.values) LibraryTitle(e.key, entry: e, item: saved[e.key])];
+  return [for (final e in shelf.entries.values) LibraryTitle(e.key, entry: e, item: saved[e.key] ?? disk.linked(e.key))];
 }
 
 /// Downloads › Saved: everything on disk, with its library entry if any.

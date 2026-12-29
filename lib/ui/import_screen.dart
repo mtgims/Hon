@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/folder_search.dart';
 import '../core/l10n.dart';
 import '../core/library.dart';
 import '../core/local_import.dart';
@@ -38,7 +40,7 @@ Future<void> importLocal(BuildContext context, {required bool folder}) async {
 
 /// What the user picks, on its way: a phone copies it first.
 class _Picking {
-  _Picking(bool folder) {
+  _Picking(this.folder) {
     final closed = Completer<void>();
     this.closed = closed.future;
     picked = pickWorks(
@@ -54,6 +56,7 @@ class _Picking {
       if (!closed.isCompleted) closed.complete();
     }, onError: (Object e) => closed.isCompleted ? null : closed.completeError(e));
   }
+  final bool folder;
   late final Future<Picked?> picked;
   late final Future<void> closed;
   final stop = Stop();
@@ -83,6 +86,13 @@ class _ImportScreenState extends State<ImportScreen> {
   String? _error;
   bool _started = false;
 
+  Picked? _picked;
+  Stop? _looking;
+
+  /// Its titles read where they are, instead of copied: null while they're to be copied.
+  FolderSearch? _search;
+  List<String> _putIn = [];
+
   @override
   void initState() {
     super.initState();
@@ -93,8 +103,8 @@ class _ImportScreenState extends State<ImportScreen> {
     try {
       final picked = await p.picked;
       if (picked == null || !mounted) return;
-      final plan = await app.localImport.look(picked, stop: p.stop, onFiles: (n) => p.files.value = n);
-      if (mounted) setState(() => _plan = plan);
+      setState(() => _picked = picked);
+      await _lookToCopy();
     } on Stopped {
       // The page closed.
     } on Exception catch (e) {
@@ -102,8 +112,51 @@ class _ImportScreenState extends State<ImportScreen> {
     }
   }
 
+  Future<void> _lookToCopy() async {
+    final stop = _looking = Stop();
+    widget._picking!.files.value = 0;
+    try {
+      final plan = await app.localImport.look(_picked!, stop: stop, onFiles: (n) => stop.stopped ? null : widget._picking!.files.value = n);
+      if (stop.stopped || !mounted) return plan.dispose();
+      setState(() => _plan = plan);
+    } on Stopped {
+      // The page closed, or the files are to stay where they are.
+    } on Exception catch (e) {
+      if (mounted && !stop.stopped) setState(() => _error = '$e');
+    }
+  }
+
+  /// A folder on a computer can be read where it is.
+  bool get _canStay => widget._picking!.folder && !Platform.isIOS && !Platform.isAndroid && app.linked.available && _picked?.paths.length == 1;
+
+  void _stay(bool stay) {
+    if (stay == (_search != null)) return;
+    setState(() {
+      if (stay) {
+        // Two searches at once would keep a hard drive jumping between them.
+        if (_plan == null) _looking?.stop();
+        _search = FolderSearch(app.linked, app.shelf, app.library, _picked!.paths.single);
+        _putIn = _plan?.categories ?? app.linked.at(_picked!.paths.single)?.categories ?? [];
+      } else {
+        _search!.dispose();
+        _search = null;
+        if (_plan == null && _error == null) unawaited(_lookToCopy());
+        _plan?.put(_putIn);
+      }
+    });
+  }
+
+  Future<void> _add() async {
+    final n = await _search!.add(_putIn);
+    if (!mounted) return;
+    toast(context, plural(n, 'Added 1 title', 'Added {n} titles'));
+    if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.of(context).pop();
+  }
+
   @override
   void dispose() {
+    _looking?.stop();
+    _search?.dispose();
     if (!_started) widget._picking?.drop();
     _plan?.dispose();
     super.dispose();
@@ -130,9 +183,12 @@ class _ImportScreenState extends State<ImportScreen> {
   }
 
   Future<void> _categories() async {
-    final ids = await pickCategories(context, initial: _plan!.categories, title: tr('Categories'));
-    if (ids != null) _plan!.put(ids);
+    final ids = await pickCategories(context, initial: _chosen, title: tr('Categories'));
+    if (ids == null || !mounted) return;
+    _search == null ? _plan!.put(ids) : setState(() => _putIn = ids);
   }
+
+  List<String> get _chosen => _search != null ? _putIn : _plan?.categories ?? const [];
 
   Future<void> _into(BuildContext anchor, PlannedWork w) => showActions(anchor, [
         MenuAct.header(tr('Add its chapters to')),
@@ -142,12 +198,13 @@ class _ImportScreenState extends State<ImportScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([_plan, app.localImport]),
+        listenable: Listenable.merge([_plan, _search, app.localImport]),
         builder: (context, _) {
           if (_started || widget._picking == null) return Pane(title: tr('Import'), body: _Running(app.localImport.run));
+          if (_search case final search?) return _inPlace(context, search);
           final plan = _plan;
-          if (_error case final e?) return Pane(title: tr('Import'), body: EmptyState(Icons.error_outline, e));
-          if (plan == null) return Pane(title: tr('Import'), body: _Gathering(widget._picking!));
+          if (_error case final e?) return Pane(title: tr('Import'), body: _under(context, EmptyState(Icons.error_outline, e)));
+          if (plan == null) return Pane(title: tr('Import'), body: _under(context, _Gathering(widget._picking!)));
           final chosen = plan.chosen.toList();
           final joined = [for (final w in chosen) if (ImportPlan.joins(w)) w];
           return Pane(
@@ -162,36 +219,98 @@ class _ImportScreenState extends State<ImportScreen> {
 
   Widget _list(BuildContext context, ImportPlan plan) {
     final works = plan.works, refused = plan.refused;
-    if (works.isEmpty && refused.isEmpty) return EmptyState(Icons.search_off, tr('No comics found'));
-    final side = isDesktop(context) ? 24.0 : 16.0;
-    final names = [for (final c in app.shelf.categories) if (plan.categories.contains(c.id)) c.name];
+    if (works.isEmpty && refused.isEmpty) return _under(context, EmptyState(Icons.search_off, tr('No comics found')));
+    return _titles(context, works.length, (i) => _row(plan, works[i]), refused);
+  }
+
+  static double _side(BuildContext context) => isDesktop(context) ? 24 : 16;
+
+  Widget _choices(BuildContext context, {bool categories = true}) {
+    final names = [for (final c in app.shelf.categories) if (_chosen.contains(c.id)) c.name];
+    return Section(children: [
+      if (_canStay)
+        Builder(
+          builder: (c) => _choice(c, tr('Files'), _search == null ? tr('Copy to the library') : tr('Leave where they are'), () => showActions(c, [
+                MenuAct(tr('Copy to the library'), () => _stay(false), checked: _search == null),
+                MenuAct(tr('Leave where they are'), () => _stay(true), checked: _search != null),
+              ])),
+        ),
+      if (categories) _choice(context, tr('Categories'), names.isEmpty ? tr('None') : names.join(', '), _categories),
+    ]);
+  }
+
+  Widget _choice(BuildContext context, String title, String value, VoidCallback onTap) => FieldRow(
+      title: title,
+      small: true,
+      onTap: onTap,
+      control: Row(mainAxisSize: MainAxisSize.min, children: [
+        ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 180),
+            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette(context).muted))),
+        const SizedBox(width: 4),
+        choiceArrow(context),
+      ]));
+
+  /// [body] while there's no list, under what can be chosen already.
+  Widget _under(BuildContext context, Widget body) => !_canStay
+      ? body
+      : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(padding: EdgeInsets.fromLTRB(_side(context), 16, _side(context), 0), child: _choices(context, categories: false)),
+          Expanded(child: body),
+        ]);
+
+  Widget _inPlace(BuildContext context, FolderSearch search) {
+    final titles = search.titles, n = search.chosen.length;
+    final looked = plural(search.files, 'Looked through 1 file…', 'Looked through {n} files…');
+    return Pane(
+      title: tr('Import'),
+      subtitle: search.over || titles.isEmpty ? null : looked,
+      fab: titles.isEmpty ? null : PaneButton(Icons.add, plural(n, 'Add 1 title', 'Add {n} titles'), n == 0 ? null : _add),
+      body: titles.isEmpty && (search.refused.isEmpty || !search.over || search.error != null)
+          ? _under(
+              context,
+              search.error != null
+                  ? EmptyState(Icons.error_outline, search.error!)
+                  : search.over
+                      ? EmptyState(Icons.search_off, tr('No comics found'))
+                      : _Waiting(search.files == 0 ? tr('Reading the files…') : looked))
+          : _titles(context, titles.length, (i) => _found(search, titles[i]), [if (search.error case final e?) (name: search.path, why: e), ...search.refused]),
+    );
+  }
+
+  Widget _found(FolderSearch search, FoundTitle t) => _title(
+        title: t.title,
+        about: search.has(t)
+            ? tr('Already in the library')
+            : t.work.series ? plural(t.work.parts.length, '1 chapter', '{n} chapters') : plural(t.work.parts.single.pages, '1 page', '{n} pages'),
+        on: t.on,
+        onTap: t.there ? null : () => search.toggle(t),
+        menu: (_) => [
+          MenuAct(tr('Rename…'), t.there || t.work.hon != null || t.work.parts.first.hon != null ? null : () async {
+            final name = await promptText(context, tr('Title'), initial: t.title, ok: tr('Rename'));
+            if (name != null && name.trim().isNotEmpty) search.rename(t, name);
+          }, icon: Icons.edit_outlined),
+          if (!t.there && t.work.series && t.work.hon == null && t.work.parts.length > 1) MenuAct(tr('Import as separate titles'), () => search.split(t), icon: Icons.call_split),
+        ],
+      );
+
+  Widget _titles(BuildContext context, int count, Widget Function(int i) row, List<({String name, String why})> refused) {
+    final side = _side(context);
     return CustomScrollView(slivers: [
       SliverPadding(
         padding: withBarRoom(context, EdgeInsets.fromLTRB(side, 16, side, 88)),
         sliver: SliverMainAxisGroup(slivers: [
-          if (works.isNotEmpty) ...[
+          if (count > 0) ...[
             SliverToBoxAdapter(
-              child: Section(children: [
-                FieldRow(
-                    title: tr('Categories'),
-                    small: true,
-                    onTap: _categories,
-                    control: Row(mainAxisSize: MainAxisSize.min, children: [
-                      ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 180),
-                          child: Text(names.isEmpty ? tr('None') : names.join(', '), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Palette(context).muted))),
-                      const SizedBox(width: 4),
-                      choiceArrow(context),
-                    ])),
-              ]),
+              child: _choices(context),
             ),
             SliverList.builder(
-              itemCount: works.length,
-              itemBuilder: (_, i) => SectionRow(first: i == 0, last: i == works.length - 1, child: _row(plan, works[i])),
+              itemCount: count,
+              itemBuilder: (_, i) => SectionRow(first: i == 0, last: i == count - 1, child: row(i)),
             ),
           ],
           if (refused.isNotEmpty) ...[
-            SliverToBoxAdapter(child: Padding(padding: EdgeInsets.only(top: works.isEmpty ? 0 : 24), child: SectionTitle(tr("Can't be imported")))),
+            SliverToBoxAdapter(child: Padding(padding: EdgeInsets.only(top: count == 0 ? 0 : 24), child: SectionTitle(tr("Can't be imported")))),
             SliverList.builder(
               itemCount: refused.length,
               itemBuilder: (_, i) => SectionRow(first: i == 0, last: i == refused.length - 1, child: ListTile(title: Text(refused[i].name), subtitle: Text(refused[i].why))),
@@ -210,27 +329,34 @@ class _ImportScreenState extends State<ImportScreen> {
     return plural(n, '1 chapter', '{n} chapters');
   }
 
-  Widget _row(ImportPlan plan, PlannedWork w) => Row(children: [
+  Widget _row(ImportPlan plan, PlannedWork w) => _title(
+        title: w.title,
+        about: _about(plan, w),
+        on: w.on,
+        onTap: w.nothingNew ? null : () => plan.toggle(w),
+        menu: (c) => [
+          MenuAct(tr('Rename…'), w.into != null || w.work.hon != null || w.work.parts.first.hon != null ? null : () => _rename(w), icon: Icons.edit_outlined),
+          if (plan.joinsSeries(w)) MenuAct(tr('Add to a series…'), () => _into(c, w), icon: Icons.playlist_add),
+          if (w.work.series && w.work.hon == null && w.count > 1) MenuAct(tr('Import as separate titles'), () => plan.split(w), icon: Icons.call_split),
+        ],
+      );
+
+  Widget _title({required String title, required String about, required bool on, required VoidCallback? onTap, required List<MenuAct> Function(BuildContext) menu}) => Row(children: [
         Expanded(
           child: CheckboxListTile(
             controlAffinity: ListTileControlAffinity.leading,
             contentPadding: const EdgeInsetsDirectional.only(start: 8),
-            value: w.on,
-            title: TitleText(w.title, maxLines: 2),
-            subtitle: Text(_about(plan, w)),
-            onChanged: w.nothingNew ? null : (_) => plan.toggle(w),
+            value: on,
+            title: TitleText(title, maxLines: 2),
+            subtitle: Text(about),
+            onChanged: onTap == null ? null : (_) => onTap(),
           ),
         ),
         Builder(
           builder: (c) => IconButton(
             tooltip: tr('More'),
             icon: Icon(moreIcon(c)),
-            onPressed: () => showActions(c, [
-              MenuAct.header(w.title),
-              MenuAct(tr('Rename…'), w.into != null || w.work.hon != null || w.work.parts.first.hon != null ? null : () => _rename(w), icon: Icons.edit_outlined),
-              if (plan.joinsSeries(w)) MenuAct(tr('Add to a series…'), () => _into(c, w), icon: Icons.playlist_add),
-              if (w.work.series && w.work.hon == null && w.count > 1) MenuAct(tr('Import as separate titles'), () => plan.split(w), icon: Icons.call_split),
-            ]),
+            onPressed: () => showActions(c, [MenuAct.header(title), ...menu(c)]),
           ),
         ),
         const SizedBox(width: 4),
@@ -243,18 +369,22 @@ class _Gathering extends StatelessWidget {
   const _Gathering(this.picking);
 
   @override
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: Listenable.merge([picking.bytes, picking.files]),
+      builder: (_, _) => _Waiting(switch ((picking.files.value, picking.bytes.value)) {
+            (0, 0) => tr('Reading the files…'),
+            (0, final n) => tr('Reading the files… {size}', {'size': _size(n)}),
+            (final n, _) => plural(n, 'Looked through 1 file…', 'Looked through {n} files…'),
+          }));
+}
+
+class _Waiting extends StatelessWidget {
+  final String what;
+  const _Waiting(this.what);
+
+  @override
   Widget build(BuildContext context) => Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Spinner(),
-          const SizedBox(height: 16),
-          ListenableBuilder(
-              listenable: Listenable.merge([picking.bytes, picking.files]),
-              builder: (_, _) => Text(switch ((picking.files.value, picking.bytes.value)) {
-                    (0, 0) => tr('Reading the files…'),
-                    (0, final n) => tr('Reading the files… {size}', {'size': _size(n)}),
-                    (final n, _) => plural(n, 'Looked through 1 file…', 'Looked through {n} files…'),
-                  })),
-        ]),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [const Spinner(), const SizedBox(height: 16), Text(what)]),
       );
 }
 

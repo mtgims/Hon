@@ -387,11 +387,12 @@ class FieldRow extends StatelessWidget {
                   const SizedBox(height: 6),
                   wide ? control : Align(alignment: Alignment.centerRight, child: control),
                 ])
-              : Row(children: [
-                  Expanded(child: label),
-                  const SizedBox(width: 16),
-                  wide ? SizedBox(width: 300, child: control) : control,
-                ]),
+              : wide
+                  ? Row(children: [Expanded(child: label), const SizedBox(width: 16), SizedBox(width: 300, child: control)])
+                  : KeepWords(
+                      main: label,
+                      need: widestWord(context, title, RowText.title(context)) + (leading == null ? 0 : tiled ? 56 : textStart - 16),
+                      side: Padding(padding: const EdgeInsetsDirectional.only(start: 16), child: control)),
         ),
       ),
     );

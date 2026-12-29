@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'touch_test.dart' show start, ChapterSource;
 import 'package:hon/core/work.dart';
+import 'package:hon/ui/kit/kit.dart' show FieldRow;
 import 'package:hon/ui/navigation.dart';
 
 class _Mixed extends ChapterSource {
@@ -95,7 +96,7 @@ void main() {
         await t.pumpAndSettle();
       }
       await inPanel(find.text('Spanish'));
-      final spanish = find.ancestor(of: find.text('Spanish'), matching: find.byType(Row)).first;
+      final spanish = find.ancestor(of: find.text('Spanish'), matching: find.byType(FieldRow)).first;
       await t.tap(find.descendant(of: spanish, matching: find.byType(Switch)));
       await t.pumpAndSettle();
       expect(find.text('Showing 3 of 6'), findsOneWidget);

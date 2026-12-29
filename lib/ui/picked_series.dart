@@ -14,6 +14,7 @@ import 'beside.dart';
 import 'chapters.dart';
 import 'detail_screen.dart' show TagChip;
 import 'gallery_card.dart';
+import 'linked_ui.dart';
 import 'picked_title.dart' show AskingRest;
 import 'shelf_ui.dart';
 import 'title_page.dart' show CoverTheme;
@@ -75,7 +76,9 @@ class _PickedSeriesState extends State<PickedSeries> with AskingRest {
       var s = widget.item?.gallery ?? g;
       try {
         s = await app.shelf.withStoredChapters(s);
-        await app.history.loadSeries(g.seriesKey);
+        await app.openSeries(g.seriesKey);
+        // One read where it is may have been listed only now.
+        s = await app.shelf.withStoredChapters(s);
       } on StateError {
         // hon.db can't be read, which the save banner says.
       }
@@ -128,6 +131,7 @@ class _PickedSeriesState extends State<PickedSeries> with AskingRest {
       list: ValueKey(s != null),
       controller: s == null ? null : (height) => _scroll ??= ScrollController(initialScrollOffset: _start(context, s, height)),
       rest: [
+        if (widget.item?.linked ?? false) SliverToBoxAdapter(child: MissingNotice(g, padding: const EdgeInsets.fromLTRB(20, 8, 20, 8))),
         if (!g.isSeries)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),

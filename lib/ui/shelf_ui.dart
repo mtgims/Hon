@@ -111,7 +111,7 @@ LibraryItem? savedFor(Gallery g) => app.library.byKey[g.seriesKey] ?? app.chapte
 /// Downloaded ones ask whether their files go too; kept files stay in All as downloads.
 /// [context] is the tapped control's, for the menu.
 Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
-  final saved = [for (final g in gs) ?savedFor(g)];
+  final saved = [for (final g in gs) if (savedFor(g) case final it? when !it.linked) it];
   var delete = false;
   if (saved.isNotEmpty) {
     bool? choice;

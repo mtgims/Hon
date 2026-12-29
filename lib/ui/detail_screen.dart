@@ -19,6 +19,7 @@ import '../core/work.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
+import 'linked_ui.dart';
 import 'move_screen.dart' show openLibraryMove;
 import 'gallery_card.dart';
 import 'search_screen.dart';
@@ -65,7 +66,13 @@ class _DetailScreenState extends State<DetailScreen> {
     super.initState();
     nav.refreshSignal.addListener(_onRefresh);
     // What was read in it comes from hon.db beside the chapter list, not after it.
-    unawaited(app.history.loadSeries(widget.gallery.seriesKey));
+    unawaited(app.openSeries(widget.gallery.seriesKey).then((_) async {
+      // Its files are read where they are, and may not be there: the list is the library's.
+      if (item case final it? when it.linked && g.chapters.isEmpty) {
+        final s = await app.shelf.withStoredChapters(it.gallery);
+        if (mounted && g.chapters.isEmpty && s.chapters.isNotEmpty) setState(() => g = s);
+      }
+    }));
     // Saved galleries open offline from their own metadata.
     if (item != null) {
       g = item!.gallery;
@@ -219,7 +226,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: Listenable.merge([app.settings, app.library, app.history]), builder: (context, _) => Telemetry.time('detail.build', () => _build(context), () => {'n': g.chapters.length}));
+      listenable: Listenable.merge([app.settings, app.library, app.linked, app.history]), builder: (context, _) => Telemetry.time('detail.build', () => _build(context), () => {'n': g.chapters.length}));
 
   Widget _build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
@@ -301,7 +308,9 @@ class _DetailScreenState extends State<DetailScreen> {
       ],
       Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: Icon(moreIcon(context)), onPressed: () => showGalleryMenu(c, g, ownPage: true, item: it))),
     ];
-    final notice = loading
+    final notice = app.linked.missing(g.seriesKey) != null && !loading && error == null
+        ? MissingNotice(g, padding: const EdgeInsets.only(bottom: 8))
+        : loading
         ? const Padding(padding: EdgeInsets.only(bottom: 8), child: ProgressBar())
         : error == null && !_refused
             ? null
@@ -411,7 +420,7 @@ class _DetailScreenState extends State<DetailScreen> {
             side: [
               if (it != null && g.isSeries && src != null && !busy && !_allThere)
                 TitleButton(const Icon(Icons.download), _downloadLabel, (_) => queueDownloads(context, [g])),
-              if (it != null)
+              if (it != null && !it.linked)
                 TitleButton(const Icon(Icons.download_done), tr('Saved'), (at) => showActions(at, [
                       MenuAct.header(tr('Saved on this device')),
                       MenuAct(tr('Delete from disk…'), _delete, icon: Icons.delete_outline, danger: true),

@@ -95,15 +95,18 @@ class Summaries extends ChangeNotifier with Store {
 
   // What a summary is worked out from, as it is now in this run.
   Object _now(LibraryTitle t) =>
-      (history.versionOf(t.key), settings.versionOf(Settings.chapterPart), t.item, shelf.chaptersVersion(t.key));
+      (history.versionOf(t.key), settings.versionOf(Settings.chapterPart), _linked(t) ? 'linked' : t.item, shelf.chaptersVersion(t.key));
 
   // The same for hon.db's rows, apart from the history and chapter lists it holds itself.
   String _inputs(LibraryTitle t) {
-    final saved = [for (final c in t.item?.chapters ?? const <LibraryItem>[]) '${c.gallery.chapter}:${c.gallery.pages}']..sort();
+    final saved = _linked(t) ? ['linked'] : [for (final c in t.item?.chapters ?? const <LibraryItem>[]) '${c.gallery.chapter}:${c.gallery.pages}']..sort();
     final single = t.gallery.isSeries ? '' : 'single ${t.gallery.pages}';
     final text = '$_algorithm\n$single\n${jsonEncode(settings.chapterFilterFor(t.key).toJson())}\n${saved.join('\n')}';
     return md5.convert(utf8.encode(text)).toString();
   }
+
+  /// All its listed chapters are on disk, and only read in when it's opened.
+  static bool _linked(LibraryTitle t) => t.item?.linked ?? false;
 
   final _asked = <String, (_Ask, Object)>{};
   // What couldn't be worked out, not asked again while its inputs stay the same.
@@ -123,7 +126,7 @@ class Summaries extends ChangeNotifier with Store {
     final item = t.item;
     _asked[t.key] = (
       _Ask(t.key, settings.chapterFilterFor(t.key), [for (final c in item?.chapters ?? const <LibraryItem>[]) c.gallery.asChapter], _inputs(t),
-          single: t.gallery.isSeries ? null : t.gallery.pages),
+          single: t.gallery.isSeries ? null : t.gallery.pages, linked: _linked(t)),
       now,
     );
     _running ??= Future.microtask(_run);
@@ -171,7 +174,8 @@ class _Ask {
 
   /// For a gallery without chapters, its pages: it's one unread, or none.
   final int? single;
-  const _Ask(this.key, this.filter, this.saved, this.inputs, {this.single});
+  final bool linked;
+  const _Ask(this.key, this.filter, this.saved, this.inputs, {this.single, required this.linked});
 }
 
 List<(String, TitleSummary, String, bool)> _loadSummaries(Database db, Object? _) => [
@@ -198,7 +202,7 @@ Map<String, TitleSummary> _summarize(Database db, List<_Ask> asks) {
           r['chapter'] as String: Progress(a.key, r['chapter'] as String, r['page'] as int, DateTime.fromMicrosecondsSinceEpoch(r['at'] as int),
               pages: r['pages'] as int, marked: r['marked'] != 0, hidden: r['hidden'] != 0, read: r['read'] != 0),
       };
-      final unread = a.single != null ? (History.isFinished(progress[''], a.single!) ? 0 : 1) : countUnread(listed, a.filter, {for (final c in a.saved) c.id},
+      final unread = a.single != null ? (History.isFinished(progress[''], a.single!) ? 0 : 1) : countUnread(listed, a.filter, {for (final c in a.linked ? listed : a.saved) c.id},
           progress.isEmpty ? null : (chapter, pages) => History.isFinished(progress[chapter], pages));
       final languages = {for (final c in stored) if (c.language.isNotEmpty) c.language.toLowerCase()};
       final (done, total) = _howFar(a, listed, progress);
@@ -218,7 +222,7 @@ Map<String, TitleSummary> _summarize(Database db, List<_Ask> asks) {
     return h == null ? (0, n) : (History.isFinished(h, pages) ? n : h.page, n);
   }
   bool read(Chapter c) => History.isFinished(progress[c.id], c.pages);
-  final saved = {for (final c in a.saved) c.id};
+  final saved = {for (final c in a.linked ? listed : a.saved) c.id};
   // Not the filters on what's read or saved: hiding read chapters doesn't unread them.
   final all = pickChapters(listed, a.filter.copyWith(read: 'all', saved: 'all'), (c) => c, isRead: read, isSaved: (c) => saved.contains(c.id));
   return (all.where(read).length, all.length);
