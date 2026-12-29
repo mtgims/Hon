@@ -753,6 +753,51 @@ void main() {
       expect(s.unanswered, isFalse);
     });
 
+    group('a source that fails', () {
+      late Shelf s;
+      late FailingSource a;
+      late Map<String, Source> sources;
+      setUp(() {
+        s = Shelf();
+        a = FailingSource('a');
+        sources = {'a': a, 'b': FailingSource('b')..error = null};
+        for (var i = 1; i <= 6; i++) {
+          s.add(Gallery(source: 'a', id: '$i', title: 'A $i', kind: 'series'));
+        }
+        s.add(Gallery(source: 'b', id: '1', title: 'B 1', kind: 'series'));
+      });
+
+      test('three titles in a row is asked for no more, and the others are checked', () async {
+        final seen = <int>[];
+        s.checkProgress.addListener(() => seen.add(s.checking?.done ?? -1));
+        await s.checkUpdates(sources);
+        expect(a.asked, ['1', '2', '3']);
+        expect((sources['b']! as FailingSource).asked, ['1']);
+        expect(seen, contains(7), reason: 'the ones left count as done');
+        expect(s.lastCheck, isNotNull);
+      });
+
+      test('is asked next time for the titles it never got to, so a few broken ones hold up none', () async {
+        a.broken = {'1', '2', '3'};
+        await s.checkUpdates(sources);
+        a.asked.clear();
+        await s.checkUpdates(sources);
+        expect(a.asked, ['4', '5', '6', '1', '2', '3']);
+      });
+
+      test('now and then, or for titles gone from it, is still asked for all', () async {
+        a.broken = {'1', '2', '4', '5'};
+        await s.checkUpdates(sources);
+        expect(a.asked, hasLength(6), reason: 'the third answered in between');
+        a
+          ..asked.clear()
+          ..broken = null
+          ..error = SourceException('gone', code: 'notFound');
+        await s.checkUpdates(sources);
+        expect(a.asked, hasLength(6));
+      });
+    });
+
     test('checking one category is not a check of the library', () async {
       final s = Shelf(), src = SeriesSource();
       final c = s.addCategory('A');

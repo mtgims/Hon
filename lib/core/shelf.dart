@@ -145,6 +145,10 @@ class LibraryTitle {
   List<String> get categories => entry?.categories ?? const [];
 }
 
+/// A title whose source failed the last check, since when, and the error's [SourceException.code].
+/// Not [asked]: its source had failed too many before it.
+typedef Unchecked = ({DateTime since, String code, bool asked});
+
 /// The user's own list of titles, separate from site accounts and downloads, kept in hon.db.
 /// Titles are in memory without their chapter lists: [chaptersOf] reads one. Its parts are
 /// category ids (their own settings), [categorySettings] and [checkProgress].
@@ -194,6 +198,11 @@ class Shelf extends ChangeNotifier with Store {
 
   /// The check of the library at the start got no answer, and is still to do.
   bool _owed = false;
+
+  final _unchecked = <String, Unchecked>{};
+
+  /// Failures in a row after which a source is left for the next check.
+  static const failuresInARow = 3;
 
   /// When the running or last check started.
   DateTime? checkStarted;
@@ -761,6 +770,8 @@ class Shelf extends ChangeNotifier with Store {
   /// Asks each source again for the checked series and records new chapters. One source's titles
   /// go one at a time (site limits), sources in parallel. Series in [downloaded] the library
   /// doesn't have yet join All first, unless removed with their files kept.
+  /// A source that fails [failuresInARow] titles in a row has its others left for the next check,
+  /// which asks those first and the ones that failed last.
   /// Returns how many chapters were new, or null if a check was already running.
   /// [parallel] sources at a time: each runs an extension, and all at once is what made search
   /// lag with many installed.
@@ -780,6 +791,9 @@ class Shelf extends ChangeNotifier with Store {
     final stop = _check = Stop();
     checkStarted = DateTime.now();
     var answered = total == 0;
+    final failed = <String, Unchecked>{}, asked = {for (final l in bySource.values) for (final e in l) e.key};
+    void fail(ShelfEntry e, String code, {bool asked = true}) =>
+        failed[e.key] = (since: _unchecked[e.key]?.since ?? checkStarted!, code: code, asked: asked);
     _progress = (done: 0, total: total);
     Future<void> run(Source s, List<ShelfEntry> l) async {
       final quiet = await stop.step(_unchanged(s, l, stop));
@@ -793,17 +807,21 @@ class Shelf extends ChangeNotifier with Store {
         _progress = (done: done, total: total);
         db.schedule();
       }
-      for (final e in l) {
-        if (quiet.ids.contains(e.key)) continue;
-        final asked = DateTime.now().millisecondsSinceEpoch;
+      int turn(ShelfEntry e) => switch (_unchecked[e.key]) { null => 1, final u => u.asked ? 2 : 0 };
+      final left = [for (final (i, e) in l.indexed) if (!quiet.ids.contains(e.key)) (i, e)]
+        ..sort((a, b) => turn(a.$2) == turn(b.$2) ? a.$1 - b.$1 : turn(a.$2) - turn(b.$2));
+      var missed = 0;
+      for (final (n, (_, e)) in left.indexed) {
+        final at = DateTime.now().millisecondsSinceEpoch;
         try {
           final d = await stop.step(s.latest(e.gallery, stop: stop));
           answered = true;
+          missed = 0;
           // Removed from the library while the site answered.
           if (identical(entries[e.key], e)) {
             final before = updates.length;
             await _absorb(e, d);
-            e.checked = asked;
+            e.checked = at;
             // Nothing a page shows changed with the check time alone.
             _dirty.add(e.key);
             db.schedule();
@@ -812,8 +830,18 @@ class Shelf extends ChangeNotifier with Store {
         } on Stopped {
           rethrow;
         } on Exception catch (x) {
-          // Leave it; the next check tries again.
+          final code = x is SourceException ? x.code ?? '' : '';
           if (x is SourceException && x.siteAnswered) answered = true;
+          fail(e, code);
+          missed = code == 'notFound' ? 0 : missed + 1;
+          if (missed == failuresInARow) {
+            for (final (_, e) in left.skip(n + 1)) {
+              fail(e, code, asked: false);
+            }
+            done += left.length - n;
+            _progress = (done: done, total: total);
+            return;
+          }
         }
         done++;
         _progress = (done: done, total: total);
@@ -830,6 +858,12 @@ class Shelf extends ChangeNotifier with Store {
         unanswered = !answered;
         if (whole) _owed = unanswered;
         if (answered && whole) lastCheck = DateTime.now();
+        // With no answer at all, it's the connection that's down.
+        if (answered) {
+          _unchecked
+            ..removeWhere((k, _) => whole || asked.contains(k))
+            ..addAll(failed);
+        }
       }
       _check = null;
       _progress = null;
