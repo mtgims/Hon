@@ -41,6 +41,7 @@ void main() {
       ..rules = [BlRule(pattern: 'rain')]
       ..set('theme.mode', 'light');
     a.extensions.setAppend(FakeSite.extensionId, 'colour');
+    a.shelf.noteDeleted(['fake:gone']);
     await a.secrets.set('ext.${FakeSite.extensionId}.cookies', '[{"name":"session","value":"hunter2"}]');
     final file = await a.backups.make();
     await h.close(a);
@@ -48,6 +49,7 @@ void main() {
   }
 
   Future<void> hasIt(App a) async {
+    expect(a.shelf.deleted, contains('fake:gone'));
     expect(a.shelf[_garden]?.gallery.title, 'Moonlit Garden');
     expect([for (final c in a.shelf[_garden]!.categories) a.shelf.category(c)?.name], ['Reading']);
     expect([for (final c in await a.shelf.chaptersOf(_garden)) c.id], ['c1', 'c2', 'c3']);
@@ -66,8 +68,10 @@ void main() {
     expect((look.titles, look.readings, look.categories, look.rules), (1, 2, 1, 1));
     expect(look.extensions, [FakeSite.extensionName]);
     var b = await other.open();
+    b.shelf.noteDeleted(['fake:here']);
     expect(await b.restoreBackup(look, add: true), isEmpty);
     await hasIt(b);
+    expect(b.shelf.deleted, {'fake:gone', 'fake:here'});
     expect(b.settings.s('theme.mode'), 'light');
     expect(b.sources.keys, contains(FakeSite.extensionId));
     expect([for (final r in b.extensions.repos) r.url], ['${h.site.repoUrl}index.json']);

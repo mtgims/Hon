@@ -404,6 +404,9 @@ class App {
         downloads.add(s.chapterOf(c));
       }
     };
+    downloads
+      ..deleted = ((key) => !settings.b('dl.syncDeleted') && shelf.deleted.contains(key))
+      ..onWanted = shelf.wanted;
     downloads.chaptersToGet = (s) async {
       await a.openSeries(s.seriesKey);
       return pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
@@ -475,6 +478,7 @@ class App {
   /// has it to download again.
   Future<void> deleteFiles(LibraryItem it) async {
     await library.delete(it);
+    if (sources[it.gallery.source]?.hasFavorites ?? false) shelf.noteDeleted([it.gallery.key, for (final c in it.chapters) c.gallery.key]);
     final key = it.gallery.seriesKey;
     if (it.gallery.source == 'local' && !library.byKey.containsKey(key)) shelf.remove(key);
   }
@@ -512,7 +516,7 @@ class App {
     if (settings.b('dl.syncFavs')) {
       final pool = Pool(Copies.sourcesAtOnce);
       for (final s in sources.values.where((s) => s.signedIn && s.hasFavorites)) {
-        unawaited(pool.run(() => downloads.syncFavorites(s, onQueued: keepDownload)).then((_) {}, onError: (_) {}));
+        unawaited(pool.run(() => downloads.syncFavorites(s, auto: true, onQueued: keepDownload)).then((_) {}, onError: (_) {}));
       }
     }
   }

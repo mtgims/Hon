@@ -32,10 +32,13 @@ class DlTask {
   int done = 0;
   String error = '';
 
+  /// Hon added it by itself, for a favorite: what the user deleted stays deleted.
+  final bool auto;
+
   /// Pages (from 1) the site itself has only in part, saved as they are.
   final cutPages = SplayTreeSet<int>();
   Stop? _run; // the last run's: a stale run can't touch the task once this one is stopped
-  DlTask(this.gallery, [this.status = DlStatus.queued]);
+  DlTask(this.gallery, [this.status = DlStatus.queued, this.auto = false]);
 }
 
 /// One self-contained file: the details go inside as info.json.
@@ -110,22 +113,27 @@ class Downloads extends ChangeNotifier with Store {
   /// Tries a page gets after its first.
   int retries = 3;
 
+  /// Whether the user deleted what [key] is of, and is told when they ask for it again.
+  bool Function(String key) deleted = (_) => false;
+  void Function(String key) onWanted = (_) {};
+
   /// Waits between a page's tries.
   Duration Function(int attempt) retryWait = Retry.doubling;
 
-  static List<(Gallery, Object?)> _parse(Object? j) => j is List
-      ? [for (final t in j) (Gallery.fromJson((t['gallery'] as Map).cast<String, dynamic>()), t['status'])]
+  static List<(Gallery, Object?, bool)> _parse(Object? j) => j is List
+      ? [for (final t in j) (Gallery.fromJson((t['gallery'] as Map).cast<String, dynamic>()), t['status'], t['auto'] == true)]
       : throw const FormatException('Not a list');
 
   Future<void> load() async {
-    for (final (g, status) in await file?.readAs(_parse) ?? const <(Gallery, Object?)>[]) {
+    for (final (g, status, auto) in await file?.readAs(_parse) ?? const <(Gallery, Object?, bool)>[]) {
       tasks.add(DlTask(
           g,
           status == 'failed'
               ? DlStatus.failed
               : settings.b('dl.autoResume') && status != 'paused'
                   ? DlStatus.queued
-                  : DlStatus.paused));
+                  : DlStatus.paused,
+          auto));
     }
     await _sweep();
     _pump();
@@ -157,7 +165,7 @@ class Downloads extends ChangeNotifier with Store {
 
   void _save() => file?.schedule(() => [
         for (final t in tasks)
-          if (t.status != DlStatus.done) {'gallery': t.gallery.toJson(), 'status': t.status.name}
+          if (t.status != DlStatus.done) {'gallery': t.gallery.toJson(), 'status': t.status.name, if (t.auto) 'auto': true}
       ]);
 
   void _changed() {
@@ -191,15 +199,17 @@ class Downloads extends ChangeNotifier with Store {
       tasks.where((t) => t.gallery.key == g.key).firstOrNull;
 
   /// False if already saved or queued. A series queues each chapter not saved yet, so adding it
-  /// again picks up new chapters.
-  bool add(Gallery g) {
+  /// again picks up new chapters. [auto]: Hon does by itself, and what the user deleted stays so.
+  bool add(Gallery g, {bool auto = false}) {
+    if (auto && deleted(g.key)) return false;
+    if (!auto) onWanted(g.key);
     if (!g.isSeries && library.byKey.containsKey(g.key)) return false;
     final t = taskFor(g);
     if (t != null) {
       if (t.status != DlStatus.failed && t.status != DlStatus.done) return false;
       tasks.remove(t);
     }
-    tasks.add(DlTask(g));
+    tasks.add(DlTask(g, DlStatus.queued, auto));
     _changed();
     _pump();
     return true;
@@ -438,7 +448,7 @@ class Downloads extends ChangeNotifier with Store {
     if (series.chapters.isEmpty) throw SourceException(tr('{site} lists no chapters for this series', {'site': src.name}));
     tasks.remove(t);
     for (final c in await stop.step(chaptersToGet(series))) {
-      add(series.chapterOf(c));
+      add(series.chapterOf(c), auto: t.auto);
     }
   }
 
@@ -494,18 +504,19 @@ class Downloads extends ChangeNotifier with Store {
   /// Queues every favorite not saved or queued yet. Returns (seen, queued). The
   /// whole list is read first, so downloads don't compete with it for the site's limits and
   /// stopping while reading queues nothing; a page that comes in after [stop] isn't queued either.
-  /// [onProgress] gets null `queued` while reading.
+  /// [onProgress] gets null `queued` while reading. [auto]: Hon does it by itself ([add]).
   Future<(int, int)> syncFavorites(Source s,
       {String query = '',
       String folder = '',
       void Function(int seen, int? queued)? onProgress,
       Stop? stop,
+      bool auto = false,
       void Function(Gallery g)? onQueued}) async {
     var seen = 0, queued = 0;
     final found = <Gallery>[];
     bool queue(Gallery g) {
       if (settings.b('bl.downloads') && settings.verdict(g, 'downloads').action?.name == 'hide') return false;
-      if (!add(g)) return false;
+      if (!add(g, auto: auto)) return false;
       onQueued?.call(g);
       return true;
     }

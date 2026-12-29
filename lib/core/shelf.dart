@@ -218,6 +218,21 @@ class Shelf extends ChangeNotifier with Store {
   /// Downloaded series removed from the library with their files kept, so checks don't re-add them.
   Set<String> leftOut = {};
 
+  /// Titles and chapters whose files the user deleted, from sources with favorites, so the download
+  /// of new favorites at the start leaves them alone.
+  Set<String> deleted = {};
+
+  void noteDeleted(Iterable<String> keys) {
+    final known = deleted.length;
+    deleted.addAll(keys);
+    if (deleted.length != known) _save();
+  }
+
+  /// The user asked for [key] again.
+  void wanted(String key) {
+    if (deleted.remove(key)) _save();
+  }
+
   /// Titles brought in from another app that Migrate library moved since: from its key to the next,
   /// so bringing them in again finds them.
   final _movedTo = <String, String>{};
@@ -396,7 +411,9 @@ class Shelf extends ChangeNotifier with Store {
       saved = ShelfCategory.fromJson(j['saved']) ?? ShelfCategory(savedId, 'Saved');
       lastCheck = DateTime.tryParse('${j['lastCheck']}');
       lastSeen = DateTime.tryParse('${j['lastSeen']}');
-      leftOut = {for (final k in j['leftOut'] is List ? j['leftOut'] as List : const []) if (k is String) k};
+      Set<String> keys(Object? l) => {for (final k in l is List ? l : const []) if (k is String) k};
+      leftOut = keys(j['leftOut']);
+      deleted = keys(j['deleted']);
       _movedTo
         ..clear()
         ..addAll({for (final MapEntry(:key, :value) in (j['movedTo'] is Map ? j['movedTo'] as Map : const {}).entries) '$key': '$value'});
@@ -525,6 +542,7 @@ class Shelf extends ChangeNotifier with Store {
         if (lastCheck != null) 'lastCheck': lastCheck!.toIso8601String(),
         if (lastSeen != null) 'lastSeen': lastSeen!.toIso8601String(),
         if (leftOut.isNotEmpty) 'leftOut': leftOut.toList(),
+        if (deleted.isNotEmpty) 'deleted': deleted.toList(),
         if (_movedTo.isNotEmpty) 'movedTo': {..._movedTo},
       };
 
@@ -1255,6 +1273,7 @@ void putLibrary(Database db, Map j, {required Map<String, dynamic> head, require
     'version': Shelf.version,
     'categories': [for (final c in categories) c.toJson()],
     'leftOut': {...list(j['leftOut'], (k) => k is String ? k : null), if (add) ...list(head['leftOut'], (k) => k is String ? k : null)}.difference(keys).toList(),
+    'deleted': {...list(j['deleted'], (k) => k is String ? k : null), if (add) ...list(head['deleted'], (k) => k is String ? k : null)}.toList(),
     'movedTo': {...{...map(j['movedTo'])}..removeWhere((k, _) => keys.contains(k)), if (add) ...map(head['movedTo'])},
   };
   db.execute('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['library', jsonEncode(next)]);
@@ -1400,7 +1419,7 @@ Object? _tidy(Database db, Object? _) {
 /// chapter lists win; titles, categories and updates only hon.db has stay. A file that doesn't
 /// read is set aside, and its `.bak` brought in if that one does.
 /// [theirs] (hon.db's library header) with what [mine] changed since [base]: categories by id,
-/// left-out titles one by one, the rest field by field.
+/// left-out and deleted titles one by one, the rest field by field.
 @visibleForTesting
 Map<String, dynamic> mergeHead(Map base, Map mine, Map? theirs) {
   if (theirs == null) return {...mine.cast<String, dynamic>()};
@@ -1422,12 +1441,10 @@ Map<String, dynamic> mergeHead(Map base, Map mine, Map? theirs) {
     for (final MapEntry(:key, :value) in now.entries)
       if (!was.containsKey(key) && !there.containsKey(key)) value,
   ];
-  Set<Object?> left(Map m) => {...?(m['leftOut'] as List?)};
-  final kept = (left(theirs)..addAll(left(mine).difference(left(base))))..removeAll(left(base).difference(left(mine)));
-  if (kept.isEmpty) {
-    out.remove('leftOut');
-  } else {
-    out['leftOut'] = kept.toList();
+  for (final k in const ['leftOut', 'deleted']) {
+    Set<Object?> keys(Map m) => {...?(m[k] as List?)};
+    final kept = (keys(theirs)..addAll(keys(mine).difference(keys(base))))..removeAll(keys(base).difference(keys(mine)));
+    kept.isEmpty ? out.remove(k) : out[k] = kept.toList();
   }
   Map<Object?, Object?> moved(Map m) => {...?(m['movedTo'] as Map?)};
   final at = moved(theirs)

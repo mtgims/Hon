@@ -1484,6 +1484,7 @@ const es419 = <String, Object>{
   'Hide downloads from photo apps': 'Ocultar las descargas en apps de fotos',
   'Resume unfinished downloads on start': 'Reanudar descargas pendientes al iniciar',
   'Download new favorites on start': 'Descargar favoritos nuevos al iniciar',
+  'Download deleted favorites again': 'Volver a descargar los favoritos borrados',
   'Pages loaded without scrolling': 'Páginas cargadas sin desplazarse',
   'HTTP proxy': 'Proxy HTTP',
   'host:port': 'host:puerto',

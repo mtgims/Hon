@@ -272,6 +272,7 @@ void main() {
         {'id': 'b', 'name': 'B'},
       ],
       'leftOut': ['k1'],
+      'deleted': ['d1', 'd2'],
     };
     final mine = {
       'all': {'id': 'all', 'name': 'All', 'sort': 'title'},
@@ -281,6 +282,7 @@ void main() {
       ],
       'lastCheck': '2026-01-02T00:00:00.000',
       'leftOut': ['k2'],
+      'deleted': ['d2', 'd3'],
     };
     final theirs = {
       'all': {'id': 'all', 'name': 'All'},
@@ -292,6 +294,7 @@ void main() {
       ],
       'lastCheck': '2026-01-01T00:00:00.000',
       'leftOut': ['k1', 'k3'],
+      'deleted': ['d1', 'd2', 'd4'],
     };
     expect(mergeHead(base, mine, theirs), {
       'all': {'id': 'all', 'name': 'All', 'sort': 'title'},
@@ -303,6 +306,7 @@ void main() {
       ],
       'lastCheck': '2026-01-02T00:00:00.000',
       'leftOut': unorderedEquals(['k3', 'k2']),
+      'deleted': unorderedEquals(['d2', 'd3', 'd4']),
     });
   });
 
@@ -362,8 +366,11 @@ void main() {
     final s = Shelf();
     s.add(single('1'));
     final other = Shelf()..add(single('2'));
+    other.noteDeleted(['fav:1']);
+    s.noteDeleted(['fav:2']);
     await s.import(await other.exportJson());
     expect(s.entries.keys, ['site:2']);
+    expect(s.deleted, {'fav:1'});
     await expectLater(s.import({'theme.mode': 'dark'}), throwsFormatException);
     await expectLater(s.import({'entries': [{'gallery': 3}, 'x']}), throwsFormatException);
     expect(s.entries.keys, ['site:2']);
