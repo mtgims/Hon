@@ -140,6 +140,18 @@ void main() {
     expect(found, isEmpty, reason: 'a build runs every time it is drawn: sessions are made and started in initState');
   });
 
+  test('searches compare text folded, so accents and case never matter', () {
+    final own = RegExp(r'toLowerCase\(\)\)?\.contains\b');
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+        // Filter rules match letters as the user wrote them.
+        if (f.path != 'lib/core/blacklist.dart')
+          for (final (i, line) in f.readAsLinesSync().indexed)
+            if (own.hasMatch(line)) '${f.path}:${i + 1}: ${line.trim()}',
+    ];
+    expect(found, isEmpty, reason: 'fold (lib/core/fold.dart) on both sides');
+  });
+
   test('hidden web pages are opened only with a limit on every call', () {
     final open = RegExp(r'\.hidden\(');
     final found = [

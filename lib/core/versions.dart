@@ -4,17 +4,13 @@ import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'chapter_filter.dart';
+import 'fold.dart';
 import 'models.dart';
 import 'page_check.dart' show PageProbe;
 import 'telemetry.dart';
 
 /// Copies of one title on several sources, from an all-sources search.
 
-const _accents = {
-  'á': 'a', 'à': 'a', 'ä': 'a', 'â': 'a', 'ã': 'a', 'å': 'a', 'é': 'e', 'è': 'e', 'ë': 'e', 'ê': 'e',
-  'í': 'i', 'ì': 'i', 'ï': 'i', 'î': 'i', 'ó': 'o', 'ò': 'o', 'ö': 'o', 'ô': 'o', 'õ': 'o', 'ø': 'o',
-  'ú': 'u', 'ù': 'u', 'ü': 'u', 'û': 'u', 'ū': 'u', 'ō': 'o', 'ā': 'a', 'ñ': 'n', 'ç': 'c', 'ß': 'ss',
-};
 final _brackets = RegExp(r'\([^)]*\)|\[[^\]]*\]|【[^】]*】');
 final _notWord = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
 /// Between the names in an alternative title: "Na Honjaman Level-Up; 나 혼자만 레벨업".
@@ -27,12 +23,7 @@ const _neutral = {
   'indonesian', 'thai', 'vietnamese', 'manga', 'manhwa', 'manhua', 'complete', 'completed', 'completo', 'finalizado', 'hd', 'scan', 'scans', 'sub',
 };
 
-final _plain = RegExp(r'^[\x00-\x7F]*$');
-
-String _clean(String s) {
-  final low = s.toLowerCase();
-  return (_plain.hasMatch(low) ? low : low.split('').map((c) => _accents[c] ?? c).join()).replaceAll(_notWord, ' ').trim();
-}
+String _clean(String s) => fold(s).replaceAll(_notWord, ' ').trim();
 
 /// "Solo Leveling (Official)" and "solo-leveling" are the same key; "(Doujinshi)" or "[Web Novel]"
 /// stay, since they name another work. Spaces don't count: sites split words their own way

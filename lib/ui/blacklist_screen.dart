@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/blacklist.dart';
+import '../core/fold.dart';
 import '../core/l10n.dart';
 import '../core/settings.dart' show options;
 import '../platform/pick_files.dart';
@@ -264,11 +265,11 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
         listenable: app.settings,
         builder: (context, _) {
           final s = app.settings, rules = s.rules;
-          final f = filter.toLowerCase();
+          final f = fold(filter);
           final count = <String, int>{}, shown = <String, List<BlRule>>{};
           for (final r in rules) {
             count[r.list] = (count[r.list] ?? 0) + 1;
-            if (r.pattern.toLowerCase().contains(f)) (shown[r.list] ??= []).add(r);
+            if (fold(r.pattern).contains(f)) (shown[r.list] ??= []).add(r);
           }
           final names = count.keys.toList()..sort();
           return Pane(

@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/fold.dart';
 import '../core/mihon_undone.dart' show UndoneImport;
 import '../core/app.dart';
 import '../core/backup.dart' show BeforeRestore;
@@ -575,14 +576,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ]);
 
   Widget _results() {
-    final words = filter.trim().toLowerCase().split(RegExp(r'\s+'));
+    final words = fold(filter.trim()).split(RegExp(r'\s+'));
     final hits = [
       for (final o in options)
-        if (_applies(o) && words.every('${o.group} ${o.title} ${o.help} ${o.choices.values.join(' ')} ${tr(o.group)} ${o.label} ${o.hint} ${o.choiceLabels.values.join(' ')}'.toLowerCase().contains)) o
+        if (_applies(o) && words.every(fold('${o.group} ${o.title} ${o.help} ${o.choices.values.join(' ')} ${tr(o.group)} ${o.label} ${o.hint} ${o.choiceLabels.values.join(' ')}').contains)) o
     ];
     final pages = [
       for (final c in _all)
-        if (c.page != null && words.every('${c.name} ${c.help} ${tr(c.name)} ${tr(c.help)}'.toLowerCase().contains)) c
+        if (c.page != null && words.every(fold('${c.name} ${c.help} ${tr(c.name)} ${tr(c.help)}').contains)) c
     ];
     if (hits.isEmpty && pages.isEmpty) return EmptyState(Icons.search_off, tr('No settings found'));
     final groups = <String, List<Opt>>{};

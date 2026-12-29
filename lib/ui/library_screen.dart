@@ -477,7 +477,7 @@ Future<void> showLibraryOptions(BuildContext context, ShelfCategory c) {
   // (nor in the one that shows the sheet).
   WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(inSlices(app.libraryRows.titlesFor(c), (t) {
         app.libraryRows.unreadOf(t);
-        lowTitle(t.gallery);
+        foldedTitle(t.gallery);
       })));
   final w = _LibraryOptions(c);
   return isDesktop(context)

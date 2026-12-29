@@ -115,6 +115,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- Searches in the Library, History, Settings, Filters and your lists of sources and extensions no longer need accents: “pagina” finds “Página”. The Library sorts “Águila” under A.
 - A saved chapter that its site no longer lists stays at its number, instead of going after the last chapter.
 - One chapter with a wrong number, like 6235 after 640, no longer makes Hon report thousands of missing chapters.
 - A source that is down no longer keeps the check for new chapters running: after three titles in a row fail, Hon leaves its others for the next check.

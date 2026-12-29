@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/fold.dart';
 import '../core/license_text.dart';
 import '../core/l10n.dart';
 import 'kit/kit.dart';
@@ -64,8 +65,8 @@ class _LicensesPageState extends State<LicensesPage> {
                   child: snap.hasError ? Text(tr('The licenses could not be read: {error}', {'error': snap.error})) : const Spinner()),
             );
           }
-          final q = filter.trim().toLowerCase();
-          final shown = [for (final pk in all) if (q.isEmpty || pk.name.toLowerCase().contains(q)) pk];
+          final q = fold(filter.trim());
+          final shown = [for (final pk in all) if (q.isEmpty || fold(pk.name).contains(q)) pk];
           final search = SearchBox(tr('Search packages'), width: 600, onChanged: (v) => setState(() => filter = v));
           final current = all.where((pk) => pk.name == open).firstOrNull;
 

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/catalogue.dart' show CatalogueQuery, CatalogueSort, catalogueSource;
+import '../core/fold.dart';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
@@ -593,7 +594,7 @@ class _SearchScreenState extends State<SearchScreen> {
     final p = Palette(context), v = text.text.trim();
     final past = [
       for (final t in [...app.settings.saved, ...app.settings.recent])
-        if ('${t.name} ${describe(t)}'.toLowerCase().contains(v.toLowerCase())) t
+        if (fold('${t.name} ${describe(t)}').contains(fold(v))) t
     ];
     return Material(
       color: p.page,
@@ -604,7 +605,7 @@ class _SearchScreenState extends State<SearchScreen> {
             onTap: _go),
         // Browse's search also finds the sources themselves.
         if (!catalogue && tab.source == allSources)
-          for (final src in sortedSources().where((x) => x.name.toLowerCase().contains(v.toLowerCase())).take(3))
+          for (final src in sortedSources().where((x) => fold(x.name).contains(fold(v))).take(3))
             ListTile(
               leading: sourceIcon(src, size: 28),
               title: Text(tr('Open {site}', {'site': src.name}), maxLines: 1, overflow: TextOverflow.ellipsis),

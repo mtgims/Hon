@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../sources/source.dart';
 import 'blacklist.dart';
+import 'fold.dart';
 import 'history.dart';
 import 'library.dart';
 import 'query.dart';
@@ -77,10 +78,10 @@ class LibraryRows {
     Comparable<Object> key(LibraryRow r) {
       final g = r.title.gallery;
       return switch (c.sort) {
-        'title' => lowTitle(g),
+        'title' => foldedTitle(g),
         'artist' => g.tagsIn('artist').join().toLowerCase(),
         // By source, then by title.
-        'source' => '${(sources[g.source]?.name ?? g.source).toLowerCase()}\u0000${lowTitle(g)}',
+        'source' => '${fold(sources[g.source]?.name ?? g.source)}\u0000${foldedTitle(g)}',
         'read' => history.lastReadIn(r.title.key) ?? never,
         'unread' => r.unread ?? 0,
         _ => r.title.added,

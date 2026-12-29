@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app.dart';
+import '../core/fold.dart';
 import '../core/links.dart';
 import '../core/sync_keys.dart' show LinkCode;
 import '../core/query.dart';
@@ -268,8 +269,8 @@ class _ExtensionsPageState extends State<ExtensionsPage> {
                     ),
               ],
             );
-          final beside = isDesktop(context) && width >= 1040, search = beside && list.length > 8, find = search ? _find.toLowerCase() : '';
-          final found = find.isEmpty ? list : [for (final i in list) if ('${_name(i)} ${siteOf(i.manifest)?.host ?? ''}'.toLowerCase().contains(find)) i];
+          final beside = isDesktop(context) && width >= 1040, search = beside && list.length > 8, find = search ? fold(_find) : '';
+          final found = find.isEmpty ? list : [for (final i in list) if (fold('${_name(i)} ${siteOf(i.manifest)?.host ?? ''}').contains(find)) i];
           // Rows one by one: there can be hundreds.
           final installed = LazySection(
               title: tr('Installed'),

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/catalogue.dart' show catalogueSource;
+import '../core/fold.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/l10n.dart';
@@ -178,10 +179,10 @@ class _SourcesViewState extends State<SourcesView> {
           final spelled = {for (final s in app.sources.values) for (final l in s.languages) _code(l): l};
           final langs = spelled.keys.toList()..sort((a, b) => languageName(spelled[a]!).compareTo(languageName(spelled[b]!)));
           final mine = {for (final l in set.browseLanguages) if (langs.contains(l)) l};
-          final typed = nav.browseTyped.value.trim().toLowerCase();
+          final typed = fold(nav.browseTyped.value.trim());
           bool wanted(Source s) =>
               (mine.isEmpty || s.languages.isEmpty || s.languages.any((l) => mine.contains(_code(l)))) &&
-              (typed.isEmpty || s.name.toLowerCase().contains(typed));
+              (typed.isEmpty || fold(s.name).contains(typed));
 
           final byName = [for (final s in app.sources.values) if (wanted(s)) s]
             ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));

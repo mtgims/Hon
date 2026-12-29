@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/blacklist.dart';
+import '../core/fold.dart';
 import '../core/l10n.dart';
 import 'beside.dart';
 import 'kit/kit.dart';
@@ -64,11 +65,11 @@ class RuleTableState extends ChangeNotifier {
   }
 
   List<(BlRule, String)> rows(String filter) {
-    final rules = app.settings.rules, f = filter.toLowerCase(), lists = {for (final r in rules) r.list}.toList()..sort();
+    final rules = app.settings.rules, f = fold(filter), lists = {for (final r in rules) r.list}.toList()..sort();
     return [
       for (final l in lists)
         for (final (i, r) in rules.indexed)
-          if (r.list == l && r.pattern.toLowerCase().contains(f)) (r, keys[i]),
+          if (r.list == l && fold(r.pattern).contains(f)) (r, keys[i]),
     ];
   }
 

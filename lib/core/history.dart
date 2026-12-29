@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'change.dart';
 import 'chapter_filter.dart';
 import 'db.dart';
+import 'fold.dart';
 import 'hon_db.dart';
 import 'models.dart';
 import 'settings.dart';
@@ -410,7 +411,7 @@ class History extends ChangeNotifier with Store {
     if (from >= l.length) return (const <HistoryEntry>[], null);
     // What's still to be written is written first, so every row is there.
     await db.flush().then((_) {}, onError: (Object _) {});
-    final (rows, next) = await db.read(_page, (keys: [for (final p in l.skip(from)) (p.seriesKey, p.chapter)], count: count, query: query.trim().toLowerCase()));
+    final (rows, next) = await db.read(_page, (keys: [for (final p in l.skip(from)) (p.seriesKey, p.chapter)], count: count, query: fold(query.trim())));
     return (
       [
         for (final (i, g) in rows)
@@ -851,7 +852,7 @@ Map<String, Progress> _allOf(Database db, Object? _) => {
       if (out.length >= a.count) return (out, i);
       final g = _gallery(row, ser, details, series, chapter);
       if (g == null) continue;
-      if (a.query.isNotEmpty && !'${g.title} ${g.titleAlt}'.toLowerCase().contains(a.query)) continue;
+      if (a.query.isNotEmpty && !fold('${g.title} ${g.titleAlt}').contains(a.query)) continue;
       out.add((i, g));
     }
   } finally {
