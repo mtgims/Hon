@@ -162,6 +162,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - After moving a title to another source, Continue no longer opens a chapter you had finished.
 - On Android, files another app has just saved can be imported; some were read as empty.
 - Choosing the wrong file in Import settings no longer resets your settings.
+- Hon no longer freezes while it waits for a slow drive, such as an external one that has to wake up first.
 
 ### Security
 - On Android, the page an extension uses while you're signed in to its site keeps its cookies to itself, so no other extension can read them.
@@ -200,6 +201,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - `Source.heldBack` tells how long a source's own rate limits held Hon's requests back, and `Stop.within(held:)` leaves that out of a limit, up to as long again: Hon's queue isn't the site's slowness. Checkup reports mark a checkup that isn't over as `unfinished`.
 - `MihonBackup` (`lib/core/mihon_backup.dart`) reads a `.tachibk`, and `App.importMihon` adds it in one transaction with a record in `hon.db`'s `meta` that its undo reads, also after a restart or once titles moved on. The schema stays at 4.
 - `pickFile` (`lib/platform/pick_files.dart`) is the one way to pick a single file: on Android it reads to the end, since the size other apps state can be 0.
+- Files are read and written through `lib/core/disk.dart` or async calls: `readIntoSync`, `writeFromSync` and what is built on them stop every isolate while they wait for the disk. `test/architecture_test.dart` refuses them.
 
 ## [1.4.1] - 2026-12-17
 

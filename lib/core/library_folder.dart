@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'disk.dart';
 import 'l10n.dart';
 import 'library.dart';
 import 'local_pages.dart';
@@ -416,7 +417,7 @@ Iterable<String> _names(String to) sync* {
 String _placeFor(String from, String to) {
   String? series(String dir) {
     try {
-      final g = Gallery.decode(File(p.join(dir, 'info.json')).readAsStringSync());
+      final g = Gallery.decode(readText(File(p.join(dir, 'info.json'))));
       return g != null && g.isSeries ? g.key : null;
     } on FileSystemException {
       return null;
@@ -446,13 +447,13 @@ String _placeFor(String from, String to) {
 
 /// The new folders with the dates they should have, and the first that failed. A full disk ends
 /// it: every other one would fail too.
-(Map<String, DateTime>, NotMoved?) _bringAll(List<MoveUnit> units, String root) {
+Future<(Map<String, DateTime>, NotMoved?)> _bringAll(List<MoveUnit> units, String root) async {
   final dates = <String, DateTime>{};
   NotMoved? failed;
   for (final u in units) {
     final String at;
     try {
-      at = bringUnit(u);
+      at = await bringUnit(u);
     } on Exception catch (e) {
       if (e is FileSystemException && const {28, 112}.contains(e.osError?.errorCode)) rethrow;
       failed ??= NotMoved(u.from, e);
@@ -490,22 +491,22 @@ void _remove(File f) {
 /// disk and reads the same. Another title by its name keeps it, and [u] gets the next free one.
 /// Without [rename] it's copied, as it is to another storage.
 @visibleForTesting
-String bringUnit(MoveUnit u, {bool rename = true}) {
+Future<String> bringUnit(MoveUnit u, {bool rename = true}) async {
   if (FileSystemEntity.typeSync(u.to) != FileSystemEntityType.notFound && FileSystemEntity.identicalSync(u.from, u.to)) return u.from;
   return switch (u.kind) {
-    MoveKind.pages => _bringPages(u, rename),
+    MoveKind.pages => await _bringPages(u, rename),
     MoveKind.archive => _bringArchive(u, rename),
     MoveKind.seriesFirst || MoveKind.series => _bringSeries(u),
   };
 }
 
-String _bringPages(MoveUnit u, bool rename) {
+Future<String> _bringPages(MoveUnit u, bool rename) async {
   final from = Directory(u.from), mark = 'moved from ${u.from}';
   if (!from.existsSync()) return u.to;
   for (final to in _names(u.to)) {
     if (FileSystemEntity.isFileSync(to)) continue;
     final dir = Directory(to), marker = File(p.join(to, '.incomplete'));
-    final mine = marker.existsSync() && marker.readAsStringSync() == mark;
+    final mine = marker.existsSync() && readText(marker) == mark;
     if (!mine && dir.existsSync()) {
       // A download still going on hides its folder, whatever is in it.
       if (marker.existsSync() && !u.files.contains('.incomplete')) continue;
@@ -523,7 +524,7 @@ String _bringPages(MoveUnit u, bool rename) {
       }
       // The scan passes over a folder with this mark, so half a title never shows.
       dir.createSync(recursive: true);
-      marker.writeAsStringSync(mark, flush: true);
+      await marker.writeAsString(mark, flush: true);
       for (final n in u.files) {
         // Under its own name at once: the mark hides it until it's whole, and on shared storage
         // Android's media index makes each rename cost more than the copy.

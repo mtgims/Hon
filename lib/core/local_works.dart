@@ -8,6 +8,7 @@ import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
 import 'comic_info.dart';
+import 'disk.dart';
 import 'l10n.dart';
 import 'local_pages.dart';
 import 'models.dart';
@@ -303,7 +304,7 @@ class _Finder {
   static String? _text(String? path) {
     if (path == null || _size(path) > 8 << 20) return null;
     try {
-      return File(path).readAsStringSync();
+      return readText(File(path));
     } on FileSystemException {
       return null;
     }

@@ -86,7 +86,7 @@ void main() {
         final before = filesIn(h.libraryDir);
         await app.folder.use(home, bring: true);
         for (final u in planMove(h.libraryDir, home).take(part)) {
-          bringUnit(u, rename: false);
+          await bringUnit(u, rename: false);
         }
 
         await h.close(app);
@@ -108,7 +108,7 @@ void main() {
     final before = filesIn(h.libraryDir);
     await app.folder.use(home, bring: true);
     final plan = planMove(h.libraryDir, home), u = plan.firstWhere((u) => u.kind == MoveKind.pages);
-    bringUnit(plan.firstWhere((u) => u.kind == MoveKind.seriesFirst));
+    await bringUnit(plan.firstWhere((u) => u.kind == MoveKind.seriesFirst));
     // As the copy leaves it: the mark, a page, and one half written.
     void put(String name, List<int> bytes) => File(p.join(u.to, name))
       ..parent.createSync(recursive: true)
@@ -386,7 +386,9 @@ void main() {
     await app.folder.use(link.path, bring: true);
     expect(app.folder.rest, isEmpty);
     // Even if a move started: each title is its own copy.
-    planMove(h.libraryDir, link.path).forEach(bringUnit);
+    for (final u in planMove(h.libraryDir, link.path)) {
+      await bringUnit(u);
+    }
     expect(File(p.join(h.libraryDir, 'A', '001.png')).readAsStringSync(), 'x');
   });
 
@@ -396,7 +398,7 @@ void main() {
       ..writeAsBytesSync(List.generate(3 << 20, (i) => i % 251))
       ..setLastModifiedSync(DateTime.utc(2023, 5, 6));
     final bytes = from.readAsBytesSync(), to = p.join(home, 'sub', 'a.cbz');
-    bringUnit(MoveUnit(MoveKind.archive, from.path, to, const [''], bytes.length, DateTime.now()), rename: false);
+    await bringUnit(MoveUnit(MoveKind.archive, from.path, to, const [''], bytes.length, DateTime.now()), rename: false);
     expect(File(to).readAsBytesSync(), bytes);
     expect(File(to).lastModifiedSync().toUtc(), DateTime.utc(2023, 5, 6));
     expect(from.existsSync(), isFalse);

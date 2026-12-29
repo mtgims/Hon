@@ -72,10 +72,10 @@ Set<String> _contents(Iterable<String> roots) => {
           for (final f in Directory(d).listSync(recursive: true).whereType<File>()) f.readAsStringSync(),
     };
 
-void _move((String, String, bool) a) {
+Future<void> _move((String, String, bool) a) async {
   for (final u in planMove(a.$1, a.$2)) {
     try {
-      bringUnit(u, rename: a.$3);
+      await bringUnit(u, rename: a.$3);
     } on FileSystemException {
       // What a killed run left is tried by the next.
     }

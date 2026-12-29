@@ -10,6 +10,7 @@ import '../sources/source.dart';
 import 'chapter_filter.dart';
 import 'change.dart';
 import 'db.dart';
+import 'disk.dart';
 import 'history.dart' show ReadingWriter;
 import 'hon_db.dart';
 import 'library.dart';
@@ -1365,7 +1366,7 @@ Object? _importLibrary(Database db, (String, String) a) {
   for (final f in [File(path), File('$path.bak')]) {
     if (!f.existsSync()) continue;
     try {
-      final x = jsonDecode(f.readAsStringSync());
+      final x = jsonDecode(readText(f));
       if (x is Map) {
         j = x;
         break;

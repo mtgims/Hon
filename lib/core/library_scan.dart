@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'disk.dart';
 import 'library_item.dart';
 import 'local_pages.dart';
 import 'models.dart';
@@ -277,7 +278,7 @@ bool _settled(Iterable<FileStat> all) {
 
 String? _text(File f) {
   try {
-    return f.readAsStringSync();
+    return readText(f);
   } on FileSystemException {
     return null;
   }
@@ -373,11 +374,11 @@ void _tidy(String src, Gallery inside, ZipPage? first) {
   try {
     final json = File('$src.json');
     if (json.existsSync()) {
-      if (Gallery.decode(json.readAsStringSync())?.key == inside.key) json.deleteSync();
+      if (Gallery.decode(readText(json))?.key == inside.key) json.deleteSync();
     }
     final cover = File('$src.cover');
     if (first != null && cover.existsSync() && cover.lengthSync() == first.size) {
-      if (listEquals(readZipPage(first), cover.readAsBytesSync())) cover.deleteSync();
+      if (listEquals(readZipPage(first), readFile(cover))) cover.deleteSync();
     }
   } on Object {
     // Leave anything that can't be checked.

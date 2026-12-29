@@ -172,6 +172,18 @@ void main() {
     expect(found, isEmpty, reason: 'lib/core/library_writes.dart: writes there take turns with each other and with a change of the folder');
   });
 
+  test('files are read and written only in ways that hold up no other isolate', () {
+    final blocking = RegExp(r'\.(readIntoSync|readAs(Bytes|String|Lines)Sync|writeFromSync|writeStringSync|writeAs(Bytes|String)Sync)\(|\b(InputFileStream|OutputFileStream|FileHandle)\(|\bZipFileEncoder\(\)\.\.create\(');
+    expect([
+      for (final root in ['lib', for (final d in Directory('packages').listSync().whereType<Directory>()) '${d.path}/lib'])
+        if (Directory(root).existsSync())
+          for (final f in Directory(root).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart')))
+            for (final (i, line) in f.readAsLinesSync().indexed)
+              if (!line.trimLeft().startsWith('//') && blocking.hasMatch(line))
+                '${f.path}:${i + 1}: while it waits for a slow disk the whole app freezes, from an isolate too. Use lib/core/disk.dart, or an async call',
+    ], isEmpty);
+  });
+
   test('SQLite files are opened only by Db and the library index', () {
     final found = [
       for (final f in Directory('lib').listSync(recursive: true).whereType<File>())

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
 
+import 'disk.dart';
 import 'l10n.dart';
 import 'local_pages.dart';
 import 'work.dart';
@@ -137,16 +138,10 @@ Uint8List _tail(List<int> info, _Directory dir) {
   return out.takeBytes();
 }
 
-Future<void> _repack(String src, String to, String info) => Isolate.run(() {
-      final enc = ZipFileEncoder()..create(to);
-      try {
-        for (final z in archivePages(src)) {
-          final b = readZipPage(z);
-          enc.addArchiveFile(ArchiveFile.noCompress(z.name, b.length, b));
-        }
-        final json = utf8.encode(info);
-        enc.addArchiveFile(ArchiveFile.noCompress('info.json', json.length, json));
-      } finally {
-        enc.closeSync();
+Future<void> _repack(String src, String to, String info) => Isolate.run(() => writeArchive(to, (add) async {
+      for (final z in archivePages(src)) {
+        final b = readZipPage(z);
+        await add(ArchiveFile.bytes(z.name, b));
       }
-    });
+      await add(ArchiveFile.bytes('info.json', utf8.encode(info)));
+    }));

@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../sources/source.dart';
+import 'disk.dart';
 import 'image_size.dart';
 import 'library.dart';
 import 'local_pages.dart';
@@ -38,14 +39,17 @@ class DlTask {
 }
 
 /// One self-contained file: the details go inside as info.json.
-void _pack(String src, String to) {
+Future<void> _pack(String src, String to) async {
   final files = Directory(src).listSync().whereType<File>().where((f) => isImage(f.path) || p.basename(f.path) == 'info.json').toList()
     ..sort((a, b) => naturalCompare(a.path, b.path));
-  final enc = ZipFileEncoder()..create(to);
-  for (final f in files) {
-    enc.addFileSync(f, p.basename(f.path), ZipFileEncoder.store);
-  }
-  enc.closeSync();
+  await writeArchive(to, (add) async {
+    for (final f in files) {
+      final stat = f.statSync();
+      await add(ArchiveFile.bytes(p.basename(f.path), readFile(f))
+        ..lastModTime = stat.modified.millisecondsSinceEpoch ~/ 1000
+        ..mode = stat.mode);
+    }
+  });
 }
 
 Future<void> _packAway(String src, String to) => Isolate.run(() => _pack(src, to));

@@ -50,7 +50,12 @@ class ExtensionPackage {
     var total = 0;
     for (final f in dir.listSync(recursive: true).whereType<File>()) {
       final name = f.absolute.path.substring(root.length + 1).replaceAll(r'\', '/');
-      entries[name] = f.readAsBytesSync();
+      final file = f.openSync();
+      try {
+        entries[name] = file.readSync(file.lengthSync());
+      } finally {
+        file.closeSync();
+      }
       total += entries[name]!.length;
       if (entries.length > maxFiles || total > maxSize) throw _bad('${dir.path} holds more than a package may');
     }

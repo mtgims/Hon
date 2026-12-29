@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
+import 'disk.dart';
 import 'l10n.dart';
 import 'telemetry.dart';
 
@@ -270,7 +271,7 @@ Future<_Result<T>> _decode<T>(File f, T Function(Object? json) parse) async {
   try {
     if (await f.length() > 1 << 20) {
       final path = f.path;
-      return _Read(await Isolate.run(() => parse(jsonDecode(File(path).readAsStringSync()))));
+      return _Read(await Isolate.run(() => parse(jsonDecode(readText(File(path))))));
     }
     return _Read(parse(jsonDecode(await f.readAsString())));
   } on PathNotFoundException {
@@ -327,31 +328,33 @@ Object? _same(Object? j) => j;
 
 // Big files are written a piece at a time, never as one string or one byte array: allocating
 // tens of megabytes at once makes the collector stop every isolate, the UI one included.
-void _writeInChunks(String path, Object? data) {
-  final f = File(path).openSync(mode: FileMode.write);
+Future<void> _writeInChunks(String path, Object? data) async {
+  final pieces = _Pieces();
+  JsonUtf8Encoder(null, null, _Pieces.size).startChunkedConversion(pieces)
+    ..add(data)
+    ..close();
+  final f = await File(path).open(mode: FileMode.write);
   try {
-    final out = _ChunkSink(f);
-    JsonUtf8Encoder(null, null, _ChunkSink.size).startChunkedConversion(out)
-      ..add(data)
-      ..close();
-    f.flushSync();
+    for (final b in pieces.all) {
+      await f.writeFrom(b);
+    }
+    await f.flush();
   } finally {
-    f.closeSync();
+    await f.close();
   }
 }
 
-class _ChunkSink implements Sink<List<int>> {
+class _Pieces implements Sink<List<int>> {
   static const size = 1 << 16;
-  final RandomAccessFile f;
+  final all = <Uint8List>[];
   final _buf = BytesBuilder(copy: false);
-  _ChunkSink(this.f);
 
   @override
   void add(List<int> bytes) {
     _buf.add(bytes);
-    if (_buf.length >= size) f.writeFromSync(_buf.takeBytes());
+    if (_buf.length >= size) all.add(_buf.takeBytes());
   }
 
   @override
-  void close() => f.writeFromSync(_buf.takeBytes());
+  void close() => all.add(_buf.takeBytes());
 }
