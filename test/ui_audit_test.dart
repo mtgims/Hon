@@ -852,6 +852,8 @@ Future<void> syncDevices(Audit a) async {
   app.sync.extensions.show();
   app.sync.show(null);
   app.secrets.dismissProblem();
+  // The relays asked for a code give up.
+  await t.pump(const Duration(seconds: 20));
   nav.settingsCategory.value = null;
   nav.go('library');
   await settle(t);
@@ -995,6 +997,8 @@ Future<void> versions(Audit a) async {
 /// Opens every section, then every settings page, then a series page.
 Future<void> tour(Audit a) async {
   await tourSections(a);
+  await tourSettings(a);
+  await tourBackups(a);
   await tourPages(a);
 }
 
@@ -1131,14 +1135,17 @@ Future<void> tourSections(Audit a) async {
   }
 }
 
-/// The settings pages, a title's, the reader and what opens over them.
-Future<void> tourPages(Audit a) async {
+/// What Settings › Backup and reset can go back to.
+Future<void> _earlier(Audit a) => a.t.runAsync(() async {
+      await app.earlierSettings.import(app.settings.snapshot());
+      await app.shelf.import(await app.shelf.exportJson());
+    });
+
+/// The settings pages, and an import from Mihon.
+Future<void> tourSettings(Audit a) async {
   final t = a.t;
   nav.go('settings');
-  await t.runAsync(() async {
-    await app.earlierSettings.import(app.settings.snapshot());
-    await app.shelf.import(await app.shelf.exportJson());
-  });
+  await _earlier(a);
   for (final cat in settingsPages.where((p) => p.ui != (a.touch ? 'desktop' : 'touch')).map((p) => p.name)) {
     nav.settingsCategory.value = cat;
     await settle(t);
@@ -1155,6 +1162,20 @@ Future<void> tourPages(Audit a) async {
     }
   }
   nav.settingsCategory.value = null;
+  await importMihon(a);
+}
+
+/// Full backups, automatic ones and linked devices.
+Future<void> tourBackups(Audit a) async {
+  nav.go('settings');
+  await _earlier(a);
+  await fullBackup(a);
+  await syncDevices(a);
+}
+
+/// The first start, a title's pages, the reader and what opens over them.
+Future<void> tourPages(Audit a) async {
+  final t = a.t;
   nav.go('library');
   await settle(t);
   final before = app.settings.s('ui.language');
@@ -1358,13 +1379,10 @@ Future<void> tourPages(Audit a) async {
   await a.menusHere();
   unawaited(app.linked.forget(folder));
   await until(() => app.linked.folders.isEmpty && !app.shelf.entries.keys.any(app.linked.knows));
-  await settle(t);
   own.parent.deleteSync(recursive: true);
-
-  await importMihon(a);
-
-  await fullBackup(a);
-  await syncDevices(a);
+  nav.settingsCategory.value = null;
+  nav.go('library');
+  await settle(t);
 
   await moveLibrary(a);
 
