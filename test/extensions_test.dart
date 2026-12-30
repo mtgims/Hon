@@ -466,10 +466,17 @@ var extension = {
     });
     tearDown(() => dir.delete(recursive: true));
 
+    // Its files are saved a moment after a change, which would land in the folder being deleted.
+    Future<void> finish(Extensions m) async {
+      await m.flush();
+      await m.file.flush();
+      m.dispose();
+    }
+
     Extensions manager() {
       final m = Extensions(Directory('${dir.path}/extensions'), secrets, settings, sources,
           file: JsonFile('${dir.path}/extensions.json'), checksFile: JsonFile('${dir.path}/browser-checks.json'), storage: MemoryStorage());
-      addTearDown(m.dispose);
+      addTearDown(() => finish(m));
       return m;
     }
 
@@ -891,7 +898,7 @@ var theme = {
 
         final again = Extensions(Directory('${dir.path}/extensions'), secrets, settings, sources = {},
             file: JsonFile('${dir.path}/extensions.json'), storage: MemoryStorage());
-        addTearDown(again.dispose);
+        addTearDown(() => finish(again));
         await again.load();
         expect(await listed(again, 'com.alpha'), 'https://alpha.com|manga|1.1.0');
       });
