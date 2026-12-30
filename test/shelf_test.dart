@@ -533,6 +533,36 @@ void main() {
       expect(s.updates.first.chapter.id, 'last');
     });
 
+    test('an update knows the other copies of its chapter that the filter shows, as they come and after a restart', () async {
+      Chapter c(String id, double? n, {String l = 'en'}) => Chapter(id: id, title: '', number: n, language: l, pages: 5);
+      Gallery of(List<Chapter> l) => series('1')..chapters = l;
+      final had = [c('a1', 1), c('a2', 2), c('a3', 3), c('extra', null)];
+      List<String> copies(Shelf s, String id) => [for (final x in s.otherCopiesOf(s.updates.firstWhere((u) => u.chapter.id == id))) x.id];
+      var s = await opened();
+      s.filterOf = (_) => const ChapterFilter(onePerNumber: true, languages: {'en'});
+      await s.load();
+      s.add(of([had.first]));
+      await s.refresh(of(had));
+      expect(copies(s, 'a2'), isEmpty);
+      await s.refresh(of([...had, c('b1', 1), c('b2', 2), c('s2', 2, l: 'es'), c('s3', 3, l: 'es'), c('extra2', null)]));
+      Future<void> check() async {
+        expect([for (final id in ['a2', 'a3', 'extra']) copies(s, id)], [['b2'], <String>[], <String>[]]);
+        s.filterOf = (_) => const ChapterFilter(onePerNumber: true);
+        s.refilter();
+        expect(copies(s, 'a2'), ['b2', 's2']);
+        s.filterOf = (_) => const ChapterFilter();
+        s.refilter();
+        expect(copies(s, 'a2'), isEmpty, reason: 'each copy on its own');
+      }
+
+      await check();
+      await s.db.flush();
+      s = await opened();
+      s.filterOf = (_) => const ChapterFilter(onePerNumber: true, languages: {'en'});
+      await s.load();
+      await check();
+    });
+
     test('extra copies recorded before leave the list once, there and in hon.db', () async {
       Chapter c(String id, double n) => Chapter(id: id, title: '', number: n, pages: 5);
       Gallery of(List<Chapter> l) => series('1')..chapters = l;

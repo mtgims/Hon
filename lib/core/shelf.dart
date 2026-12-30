@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -193,6 +194,27 @@ class Shelf extends ChangeNotifier with Store {
   List<ShelfUpdate> updates = [];
   static const maxUpdates = 2000;
 
+  // The listed chapters with the numbers of [updates], by series: only where a number has several.
+  Map<String, List<Chapter>> _copies = {};
+
+  /// The other copies of [u]'s chapter that the user reads as one with it.
+  List<Chapter> otherCopiesOf(ShelfUpdate u) => (_others ??= _otherCopies())[u] ?? const [];
+
+  // Kept until something changes: Updates asks for every row each time it's drawn.
+  Map<ShelfUpdate, List<Chapter>>? _others;
+
+  Map<ShelfUpdate, List<Chapter>> _otherCopies() {
+    final byTitle = {
+      for (final MapEntry(:key, value: listed) in _copies.entries)
+        if (copiesByNumber(listed, filterOf(key)) case final m when m.isNotEmpty) key: m,
+    };
+    return HashMap.identity()
+      ..addAll({
+        for (final u in updates)
+          if (byTitle[u.key]?[u.chapter.number] case final l?) u: [for (final c in l) if (c.id != u.chapter.id) c],
+      });
+  }
+
   /// Last check, and last time Updates was opened.
   DateTime? lastCheck, lastSeen;
 
@@ -312,7 +334,8 @@ class Shelf extends ChangeNotifier with Store {
   Future<void> reload() async {
     final pending = {for (final k in _dirty) k: entries[k]};
     try {
-      final (j, list, ups, unchecked) = await _readAll();
+      final (j, list, ups, unchecked, copies) = await _readAll();
+      _copies = copies;
       if (!_uncheckedDirty) {
         _unchecked
           ..clear()
@@ -408,7 +431,7 @@ class Shelf extends ChangeNotifier with Store {
     }
   }
 
-  Future<(Map?, List<ShelfEntry>, List<ShelfUpdate>, Map<String, Unchecked>)> _readAll() async {
+  Future<(Map?, List<ShelfEntry>, List<ShelfUpdate>, Map<String, Unchecked>, Map<String, List<Chapter>>)> _readAll() async {
     try {
       return await Telemetry.span('library.load', () => db.read(_loadLibrary, maxUpdates));
     } on DbDamaged {
@@ -796,6 +819,9 @@ class Shelf extends ChangeNotifier with Store {
       _shownUpdates = null;
       onNewChapters?.call(e, fresh);
     }
+    final numbers = {for (final u in updates) if (u.key == e.key) ?u.chapter.number};
+    final listed = [for (final c in g.chapters) if (numbers.contains(c.number)) c];
+    hasCopies(listed, (c) => c) ? _copies[e.key] = listed : _copies.remove(e.key);
     _save();
     return told;
   }
@@ -826,7 +852,7 @@ class Shelf extends ChangeNotifier with Store {
 
   @override
   void notifyListeners() {
-    _shownUpdates = null;
+    _shownUpdates = _others = null;
     super.notifyListeners();
   }
 
@@ -1388,7 +1414,7 @@ ShelfEntry _entryFrom(Row r) => ShelfEntry(
       checked: r['checked'] as int?,
     );
 
-(Map?, List<ShelfEntry>, List<ShelfUpdate>, Map<String, Unchecked>) _loadLibrary(Database db, int maxUpdates) {
+(Map?, List<ShelfEntry>, List<ShelfUpdate>, Map<String, Unchecked>, Map<String, List<Chapter>>) _loadLibrary(Database db, int maxUpdates) {
   final head = readMeta(db, 'library');
   return (
     head == null ? null : jsonDecode(head) as Map,
@@ -1403,7 +1429,18 @@ ShelfEntry _entryFrom(Row r) => ShelfEntry(
         for (final MapEntry(:key, :value) in (jsonDecode(j) as Map).cast<String, List>().entries)
           key: (since: DateTime.fromMillisecondsSinceEpoch(value[0] as int), code: value[1] as String, asked: value.length > 2),
     },
+    _updatesCopies(db),
   );
+}
+
+Map<String, List<Chapter>> _updatesCopies(Database db) {
+  final listed = <String, List<Chapter>>{};
+  for (final r in db.select('''SELECT series, id, title, number, posted, pages, language, groups FROM chapters
+      WHERE series IN (SELECT series FROM updates)
+        AND (series, number) IN (SELECT series, json_extract(chapter, '\$.number') FROM updates) ORDER BY series, pos''')) {
+    (listed[r['series'] as String] ??= []).add(chapterFrom(r));
+  }
+  return listed..removeWhere((_, l) => !hasCopies(l, (c) => c));
 }
 
 (Map?, List<ShelfEntry>) _headAndTitles(Database db, List<String> keys) {

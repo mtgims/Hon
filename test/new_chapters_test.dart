@@ -161,6 +161,53 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a chapter read in another copy is read in Updates, opens there and is marked with it', (t) async {
+    final src = await start(t);
+    Chapter c(String id, int n, {String l = 'en'}) => Chapter(id: id, title: '', number: n.toDouble(), language: l, pages: 4);
+    final had = [c('a1', 1), c('a2', 2), c('a3', 3)];
+    final all = series('1', 'Alpha', 1)..chapters = [...had, c('b2', 2), c('b3', 3), c('s3', 3, l: 'es')];
+    app.settings.set('upd.bySeries', false);
+    app.settings.set('chapters.languages', 'en');
+    app.shelf.add(series('1', 'Alpha', 1)..chapters = [had.first]);
+    await app.shelf.refresh(series('1', 'Alpha', 1)..chapters = had);
+    await app.shelf.refresh(all);
+    expect([for (final u in app.shelf.shownUpdates) u.chapter.id], ['a3', 'a2']);
+    await t.pumpWidget(const MaterialApp(home: NewChaptersScreen()));
+    await t.pumpAndSettle();
+    double shade(int n) => t.widget<Opacity>(find.ancestor(of: find.text('Chapter $n'), matching: find.byType(Opacity)).first).opacity;
+
+    app.history
+      ..markRead([all.chapterOf(all.chapters[3])])
+      ..markRead([all.chapterOf(all.chapters[5])]);
+    await t.pumpAndSettle();
+    expect((shade(2), shade(3)), (.5, 1), reason: 'the Spanish copy is not the one they read');
+
+    app.settings.set('upd.unread', true);
+    await t.pumpAndSettle();
+    expect(find.text('Chapter 2'), findsNothing);
+    app.settings.set('upd.unread', false);
+    await t.pumpAndSettle();
+
+    app.history.markRead([all.chapterOf(all.chapters[1])]);
+    await t.pumpAndSettle();
+    await t.longPress(find.text('Chapter 2'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Mark unread'));
+    await t.pumpAndSettle();
+    expect(shade(2), 1);
+    expect([for (final i in [1, 3]) app.history.of(all.chapterOf(all.chapters[i]))], [null, null]);
+
+    app.history.record(all.chapterOf(all.chapters[4]), 1);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Chapter 3'));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(src.opened, ['b3'], reason: 'the copy begun');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 7));
+  });
+
   testWidgets('a language or group hidden later leaves Updates and its count at once', (t) async {
     await start(t);
     Chapter c(int n, String l, [String g = '']) => Chapter(id: '$l$n$g', title: '', number: n.toDouble(), language: l, groups: [if (g.isNotEmpty) g], pages: 4);

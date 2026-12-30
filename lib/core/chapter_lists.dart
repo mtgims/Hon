@@ -110,10 +110,27 @@ class ChapterLists {
     return shown;
   }
 
+  /// Of [listed] and its [others], the one read, opened or saved, as [shown] chooses; [listed] when
+  /// none is.
+  Chapter copyInUse(Gallery series, Chapter listed, List<Chapter> others) {
+    bool read(Chapter c) => history.finished(series.chapterOf(c));
+    bool opened(Chapter c) => history.of(series.chapterOf(c)) != null;
+    bool saved(Chapter c) => library.byKey.containsKey(series.chapterOf(c).key);
+    final all = others.isEmpty ? const <Chapter>[] : [listed, ...others];
+    if (!all.any((c) => opened(c) || saved(c))) return listed;
+    final f = settings.chapterFilterFor(series.key).copyWith(read: 'all', saved: 'all');
+    return pickChapters(all, f, (c) => c, isRead: read, isOpened: opened, isSaved: saved).firstOrNull ?? listed;
+  }
+
   /// Marks chapters of [series] unread, with the other copies of each: one read would keep it read.
   void markUnread(Gallery series, Iterable<ChapterEntry> chapters) {
-    final f = settings.chapterFilterFor(series.key), others = otherCopies(of(series), [for (final e in chapters) e.chapter], f, (e) => e.chapter);
-    history.markUnread([for (final e in chapters) e.gallery, for (final e in others) e.gallery]);
+    final copies = copiesByNumber([for (final e in of(series)) e.chapter], settings.chapterFilterFor(series.key));
+    history.markUnread([
+      for (final e in chapters) ...[
+        e.gallery,
+        for (final c in copies[e.chapter.number] ?? const <Chapter>[]) series.chapterOf(c),
+      ],
+    ]);
   }
 
   final _gaps = Expando<({Object settings, List<(int, int)> gaps})>();

@@ -199,11 +199,14 @@ List<T> pickChapters<T>(List<T> all, ChapterFilter f, Chapter Function(T) chapte
 /// Whether [all] has several chapters of one number.
 bool hasCopies<T>(List<T> all, Chapter Function(T) chapter) => !_eachNumberOnce(all, chapter);
 
-/// Of [all], the other copies of those in [these], as [pickChapters] takes them for one.
-List<T> otherCopies<T>(List<T> all, Iterable<Chapter> these, ChapterFilter f, Chapter Function(T) chapter) {
-  if (!f.onePerNumber) return const [];
-  final ids = {for (final c in these) c.id}, numbers = {for (final c in these) ?c.number};
-  return [for (final e in all) if (chapter(e) case final c when numbers.contains(c.number) && !ids.contains(c.id) && _shown(c, f)) e];
+/// The chapters of [all] that [pickChapters] takes for one, by number: only those with several copies.
+Map<double, List<Chapter>> copiesByNumber(List<Chapter> all, ChapterFilter f) {
+  final out = <double, List<Chapter>>{};
+  if (!f.onePerNumber) return out;
+  for (final c in all) {
+    if (c.number case final n? when _shown(c, f)) (out[n] ??= []).add(c);
+  }
+  return out..removeWhere((_, l) => l.length < 2);
 }
 
 // Sites list chapters in order, and numbers that only go one way can't repeat: no set needed.

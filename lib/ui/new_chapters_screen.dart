@@ -5,6 +5,7 @@ import '../core/downloads.dart';
 import '../core/found_chapters.dart';
 import '../core/models.dart';
 import '../core/settings.dart' show Settings;
+import '../core/shelf.dart' show ShelfUpdate;
 import '../core/l10n.dart';
 import 'beside.dart';
 import 'chapters.dart';
@@ -71,7 +72,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
           final updates = [
             for (final u in shelf.shownUpdates)
               if (shelf[u.key]?.gallery case final g?)
-                if (!unread || !app.history.finished(g.chapterOf(u.chapter))) (u, g),
+                if (!unread || !app.history.finished(g.chapterOf(_New.copy(g, u)))) (u, g),
           ];
           final found = [
             for (final f in app.settings.b('upd.bySeries') ? bySeries(updates) : [for (final (u, g) in updates) FoundChapters(g, [u])]) ...[
@@ -198,16 +199,20 @@ class _New {
   String get key => found.key;
   DateTime get at => under ?? found.at;
   Gallery get series => found.series;
-  late final List<Gallery> chapters = [for (final u in found.found) series.chapterOf(u.chapter)];
+
+  /// The copy of [u]'s chapter the user reads.
+  static Chapter copy(Gallery series, ShelfUpdate u) => app.chapters.copyInUse(series, u.chapter, app.shelf.otherCopiesOf(u));
+  late final List<Chapter> _copies = [for (final u in found.found) copy(series, u)];
+  late final List<Gallery> chapters = [for (final c in _copies) series.chapterOf(c)];
 
   bool get read => chapters.every(app.history.finished);
 
   /// The one a tap reads: the first unread, else the first.
   int get _next => switch (chapters.indexWhere((c) => !app.history.finished(c))) { < 0 => 0, final i => i };
-  Chapter get nextChapter => found.found[_next].chapter;
+  Chapter get nextChapter => _copies[_next];
   ChapterEntry get _entry {
     final i = _next, c = chapters[i];
-    return ChapterEntry(found.found[i].chapter, c, app.library.byKey[c.key]);
+    return ChapterEntry(_copies[i], c, app.library.byKey[c.key]);
   }
 
   static bool downloadable(Gallery c) => app.library.byKey[c.key] == null && app.sources.containsKey(c.source);
@@ -216,7 +221,12 @@ class _New {
 
   void open(BuildContext context) => openChapter(context, series, _entry);
   void details(BuildContext context) => openDetail(context, series, item: app.library.byKey[series.key]);
-  void mark() => read ? app.history.markUnread(chapters) : app.history.markRead(chapters);
+  void mark() => read
+      ? app.history.markUnread([
+          for (final u in found.found)
+            for (final c in [u.chapter, ...app.shelf.otherCopiesOf(u)]) series.chapterOf(c),
+        ])
+      : app.history.markRead(chapters);
   String get foldLabel => unfolded! ? tr('Hide each chapter') : tr('Show each chapter');
 
   void menu(BuildContext context, [Offset? at]) => showActions(context, at: at, [
