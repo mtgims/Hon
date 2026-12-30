@@ -1410,6 +1410,7 @@ const es419 = <String, Object>{
   'Landscape': 'Horizontal',
   'Auto-advance speed, seconds': 'Velocidad del avance automático, segundos',
   'Scroll smoothly in auto-advance': 'Avance automático con desplazamiento suave',
+  'Keep a zoomed strip from moving sideways': 'Evitar que la tira ampliada se mueva de lado',
   'Last opened': 'Última abierta',
   'Most opened': 'Más abiertas',
   'Recently opened sources at the top': 'Fuentes abiertas hace poco arriba',

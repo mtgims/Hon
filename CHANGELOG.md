@@ -184,6 +184,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - The library no longer looks empty when its drive is unplugged: its titles stay, Hon says it isn't connected, and downloads wait and go on once it's back.
 - Long downloads on Android no longer stop after six hours.
 - A connection lost while Hon was in the background shows as a network problem, not as a system error.
+- A zoomed strip no longer drifts sideways while you scroll it.
 
 ### Security
 - On Android, the page an extension uses while you're signed in to its site keeps its cookies to itself, so no other extension can read them.

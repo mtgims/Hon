@@ -173,6 +173,7 @@ const options = <Opt>[
   Opt('reader.tapZone', 'Reader', 'Side tap zone size, %', SType.slider, 30.0, min: 5, max: 50, divisions: 9),
   Opt('reader.tapFlow', 'Reader', 'Side taps follow the reading direction', SType.toggle, true),
   Opt('reader.wholePage', 'Reader', 'See the whole page before turning it', SType.toggle, true),
+  Opt('reader.stripSteady', 'Reader', 'Keep a zoomed strip from moving sideways', SType.toggle, true),
   Opt('reader.keepZoom', 'Reader', 'Keep the zoom on the next page', SType.toggle, true),
   Opt('reader.fullscreen', 'Reader', 'Hide system bars while reading', SType.toggle, true),
   Opt('reader.pageNumber', 'Reader', 'Always show page number', SType.toggle, false),

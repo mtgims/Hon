@@ -784,6 +784,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     // Perhaps a double-tap's second: what it turns out to be decides.
     if (_tapOpen && _nearTap(e.localPosition)) _tapWait?.cancel();
     fingers[e.pointer] = e.localPosition;
+    stripFingerStart();
     // Two fingers never scroll or turn pages.
     if (fingers.length == 2) setState(() {});
   }
@@ -792,6 +793,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     // Not a tap, or it would be over: a scroll or a pinch came after the last one.
     if (_tapOpen && !(_tapWait?.isActive ?? false)) _tapWait = Timer(Duration.zero, _finishTap);
     if (fingers.remove(e.pointer) == null || fingers.length != 1) return;
+    stripFingerStart();
     if (webtoon && (wz - 1).abs() < .06) stripZoomTo(1, Offset(viewW / 2, viewH / 2));
     setState(() {});
   }

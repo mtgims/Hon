@@ -168,11 +168,29 @@ mixin _StripView on _ReaderBase {
     scroll.jumpTo(math.min(end, scroll.offset + viewH * .85 / app.settings.i('reader.autoSeconds') * seconds));
   }
 
+  /// One finger's way since it is alone on the strip, and whether it moves the strip sideways too:
+  /// null until its first bit tells.
+  Offset _way = Offset.zero;
+  bool? _sideways;
+
+  void stripFingerStart() {
+    _way = Offset.zero;
+    _sideways = app.settings.b('reader.stripSteady') ? null : true;
+  }
+
   void stripFingerMove(PointerMoveEvent e) {
     final old = fingers[e.pointer]!;
     if (fingers.length == 1) {
       fingers[e.pointer] = e.localPosition;
-      if (wz > 1) setState(() => wx = (wx + e.localPosition.dx - old.dx).clamp(viewW - viewW * wz, 0));
+      if (wz <= 1) return;
+      var by = e.localPosition.dx - old.dx;
+      _way += e.localPosition - old;
+      if (_sideways == null) {
+        if (_way.distance < kTouchSlop / 2) return;
+        _sideways = _way.dx.abs() > _way.dy.abs() / 2;
+        by = _way.dx;
+      }
+      if (_sideways!) setState(() => wx = (wx + by).clamp(viewW - viewW * wz, 0));
       return;
     }
     final other = fingers.entries.firstWhere((f) => f.key != e.pointer).value;

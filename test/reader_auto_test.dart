@@ -1,4 +1,4 @@
-// Auto-advance in continuous mode, and the reader's settings on computers.
+// Auto-advance in continuous mode, a finger on a zoomed strip, and the reader's settings on computers.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +9,7 @@ import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/widgets.dart' show fileSizes;
 import 'package:material_ui/material_ui.dart';
 
-import 'reader_double_tap_test.dart' show calm;
+import 'reader_double_tap_test.dart' show calm, doubleTap, middle;
 import 'reading_mode_test.dart' show start;
 
 /// Six pages as wide as the screen and one and a half times as tall. [slow] hasn't come yet.
@@ -136,6 +136,39 @@ void main() {
       expect(strip(t).pixels, 0);
       await frames(t, 1.5);
       expect(strip(t).pixels, 680);
+      await close(t);
+    });
+  }
+
+  for (final steady in [true, false]) {
+    testWidgets('a zoomed strip ${steady ? 'stays put sideways' : 'follows every wobble'} while a finger scrolls it', (t) async {
+      await open(t, set: {'reader.stripSteady': steady});
+      await doubleTap(t, middle);
+      await calm(t);
+      await t.pump(const Duration(seconds: 1));
+      final page = find.byWidgetPredicate((w) => w.key is ValueKey<String> && RegExp(r'#\d-0$').hasMatch((w.key! as ValueKey<String>).value));
+      double left() => t.getRect(page.first).left;
+      Future<void> drag(Offset by) async {
+        final f = await t.startGesture(const Offset(200, 600));
+        for (var i = 0; i < 10; i++) {
+          await f.moveBy(by / 10);
+          await t.pump(const Duration(milliseconds: 16));
+        }
+        await f.up();
+        await t.pump(const Duration(seconds: 2));
+      }
+
+      var at = left();
+      final down = strip(t).pixels;
+      await drag(const Offset(50, -500));
+      expect(left() - at, closeTo(steady ? 0 : 50, .01));
+      expect(strip(t).pixels, greaterThan(down + 400));
+      at = left();
+      await drag(const Offset(-200, -200));
+      expect(left() - at, closeTo(-200, .01), reason: 'a diagonal drag');
+      at = left();
+      await drag(const Offset(100, 0));
+      expect(left() - at, closeTo(100, .01), reason: 'a drag sideways');
       await close(t);
     });
   }
