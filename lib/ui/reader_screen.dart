@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderMetaData;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app.dart';
 import '../core/library.dart';
 import '../core/local_pages.dart';
+import '../core/naming.dart';
 import '../core/models.dart';
 import '../core/page_glow.dart';
 import '../core/reader_session.dart';
@@ -16,6 +18,8 @@ import '../core/reading.dart';
 import '../core/reading_mode.dart';
 import '../core/settings.dart';
 import '../core/l10n.dart';
+import '../core/work.dart';
+import '../platform/save_file.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
 import 'gallery_card.dart' show coverKey, displayTitle, leftAt;
@@ -30,6 +34,7 @@ import 'reader_page.dart';
 part 'reader_strip.dart';
 part 'reader_pager.dart';
 part 'reader_bars.dart';
+part 'reader_menu.dart';
 
 Map<String, String> get modeNames => {'ltr': tr('Left to right'), 'rtl': tr('Right to left'), 'vertical': tr('Vertical pages'), 'webtoon': tr('Continuous')};
 
@@ -183,6 +188,9 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   Future<void> _pickChapter();
   void _stopAuto();
 
+  /// [page] is loaded anew.
+  void forgetPage(AppImage page);
+
   /// Whether the page can be read: loaded, or failed for good.
   bool _pageThere(ReadChapter c, int i);
   Future<void> _fullscreen();
@@ -193,7 +201,7 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   Widget _gapView(GapSlot g) => ChapterGap(reading, g, background: background);
 }
 
-class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _ReaderBars {
+class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _ReaderBars, _PageMenu {
   bool madeFullscreen = false;
   DateTime lastWheel = DateTime(0);
   bool? _sysBars;
@@ -600,6 +608,8 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         unawaited(_skipChapter(1));
       case 'prevChapter':
         unawaited(_skipChapter(-1));
+      case 'pageMenu':
+        _pageMenu();
       case 'menu':
         _setMenu(!menu);
       case 'auto':
@@ -871,9 +881,21 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   @override
+  void forgetPage(AppImage page) {
+    _ahead.removeWhere((provider, held) {
+      if (provider is! BoxImage || provider.image != page) return false;
+      held.$1.removeListener(held.$2);
+      return true;
+    });
+    BoxImage.forget(page);
+    _broken.remove(page.key);
+    setState(() => retryTick[page.key] = (retryTick[page.key] ?? 0) + 1);
+  }
+
+  @override
   Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false}) {
     final key = '${c.gallery.key}#$i';
-    return ReaderPageImage(
+    return MetaData(metaData: _PageMark(c, i), child: ReaderPageImage(
       key: ValueKey('$key-${retryTick[key] ?? 0}'),
       provider: _decoded(c, i, full: full),
       fit: fit,
@@ -886,7 +908,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       elsewhere: c.pages == null ? elsewhere(c.gallery, app.sources) : const [],
       onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
           builder: (_) => ReaderScreen(galleryOn(c.gallery, s), start: i, chapters: widget.chapters, ending: widget.ending))),
-    );
+    ));
   }
 
   Widget _content() {
@@ -955,7 +977,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                     label: tr('Page {page} of {pages}', {'page': page + 1, 'pages': count}),
                     onTapHint: menu ? tr('Hide the controls') : tr('Show the controls'),
                     onTap: () => act('menu'),
-                    child: _content(),
+                    onLongPressHint: tr('Page menu'),
+                    onLongPress: _pageMenu,
+                    child: pageHold(child: _content()),
                   ),
                 ),
               ),

@@ -108,6 +108,14 @@ String expandFile(String template, Gallery g, int index) {
   return _segment(t, {'page': '${index + 1}'.padLeft(w, '0'), 'id': g.shortId, 'title': g.title}, const {'page', 'id'}, maxBytes: 200);
 }
 
+/// A page saved on its own: title, chapter and page number, and what kind of picture it is.
+String pageFileName(Gallery g, int index, List<int> bytes) {
+  final ext = imageExt(bytes, ''), w = '${g.pages}'.length.clamp(3, 6);
+  final name = _segment(g.chapter.isEmpty ? '{title} - {page}' : '{title} - {chapter} - {page}',
+      {'title': g.title, 'chapter': g.chapterTitle, 'page': '${index + 1}'.padLeft(w, '0')}, const {'page'});
+  return ext.isEmpty ? name : '$name.$ext';
+}
+
 String imageExt(List<int> b, String url) {
   bool at(int o, List<int> sig) {
     if (b.length < o + sig.length) return false;

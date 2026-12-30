@@ -1603,6 +1603,17 @@ Future<void> tourPages(Audit a) async {
   root.pop();
   await settle(t);
 
+  root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.series.chapterOf(Site.series.chapters[4]), pages: pages)));
+  await settle(t, 6);
+  await t.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+  await settle(t, 6);
+  expect(find.text(tr('Save page…')), findsOneWidget);
+  await a.check('Reader › page menu');
+  root.pop();
+  await settle(t);
+  root.pop();
+  await settle(t);
+
   // Past a chapter's last page, where reading waits at the gap: what ended and what comes next.
   app.settings.set('reader.runOn', false);
   final chapter = Site.series.chapterOf(Site.series.chapters[1]);

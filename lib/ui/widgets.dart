@@ -200,6 +200,9 @@ class AppImage extends ImageProvider<AppImage> {
   @override
   ImageStreamCompleter loadImage(AppImage key, ImageDecoderCallback decode) => loadAs(this, decode);
 
+  /// The picture's file as the site sent it, kept already or fetched.
+  Future<Uint8List> bytes() => app.images.get(key, url, fix: fix, stop: stop, check: check, source: source);
+
   /// Pages on their way, by the image cache's key.
   static final _loads = <Object, SharedStop>{};
 
@@ -488,6 +491,13 @@ class BoxImage extends ImageProvider<BoxImageKey> {
       if (best == null || b.width * b.height > best.width * best.height) best = b;
     }
     return best;
+  }
+
+  /// Every size of [image] out of the image cache, so the next one shown loads it anew.
+  static void forget(ImageProvider image) {
+    for (final b in _sizes.remove(image) ?? const <BoxImage>[]) {
+      unawaited(b.evict());
+    }
   }
 
   void _asked() {

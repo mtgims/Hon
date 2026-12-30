@@ -1136,7 +1136,7 @@ class NavPage extends StatelessWidget {
 
 Map<String, String> get readerActions => {
   'next': tr('Next page'), 'prev': tr('Previous page'), 'first': tr('First page'), 'last': tr('Last page'),
-  'nextChapter': tr('Next chapter'), 'prevChapter': tr('Previous chapter'),
+  'pageMenu': tr('Page menu'), 'nextChapter': tr('Next chapter'), 'prevChapter': tr('Previous chapter'),
   'menu': tr('Show or hide the bars'), 'auto': tr('Auto-advance'), 'mode': tr('Change reading mode'),
   'fullscreen': tr('Full screen'), 'close': tr('Close reader'),
   'zoomIn': tr('Zoom in'), 'zoomOut': tr('Zoom out'), 'zoomReset': tr('Reset zoom'),
