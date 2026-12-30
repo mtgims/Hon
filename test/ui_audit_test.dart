@@ -42,6 +42,7 @@ import 'package:hon/ui/first_start.dart';
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/core/reading.dart';
 import 'package:hon/core/reading_on.dart' show ReaderProblem;
+import 'package:hon/ui/reader_chapters.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
 import 'package:image/image.dart' as img;
@@ -1587,6 +1588,20 @@ Future<void> tourPages(Audit a) async {
     await settle(t);
     app.settings.set('reader.chapters', false);
   }
+
+  root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.series.chapterOf(Site.series.chapters[4]), pages: pages, chapters: (_, _) async => null)));
+  await settle(t, 6);
+  if (!ReaderChapters.fits(t.element(find.byType(ReaderScreen)))) {
+    await t.tapAt(t.getCenter(find.byType(PageView)));
+    await settle(t, 4);
+    await t.tap(find.byTooltip(tr('Chapters')).hitTestable());
+    await settle(t, 6);
+    await a.check('Reader › chapters over the page');
+    root.pop();
+    await settle(t);
+  }
+  root.pop();
+  await settle(t);
 
   // Past a chapter's last page, where reading waits at the gap: what ended and what comes next.
   app.settings.set('reader.runOn', false);

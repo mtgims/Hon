@@ -251,15 +251,17 @@ class ChapterList extends StatelessWidget {
   }
 }
 
+double _plainLeast(BuildContext context) => isDesktop(context) ? 40 : 48;
+
 /// How tall a chapter's row is in [PlainRows].
-double _plainHeight(BuildContext context) => math.max(40, measureText(context, 'Ag', Theme.of(context).textTheme.bodyLarge).height + 12);
+double _plainHeight(BuildContext context) => math.max(_plainLeast(context), measureText(context, 'Ag', Theme.of(context).textTheme.bodyLarge).height + 12);
 
 /// How far down a [ChapterList] in [PlainRows] [e]'s row is.
 double chapterOffset(BuildContext context, Gallery series, ChapterEntry e) {
   final list = _inOrder(series), at = list.indexWhere((x) => x.gallery.key == e.gallery.key);
   final gaps = app.settings.b('chapters.gaps') ? app.chapters.gaps(series) : const <(int, int)>[];
   final before = _gapsBetween(list, gaps).where((g) => g.$1 < at).length;
-  return 40 + (at + before) * _plainHeight(context);
+  return _plainLeast(context) + (at + before) * _plainHeight(context);
 }
 
 class UnreadDot extends StatelessWidget {

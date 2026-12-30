@@ -42,6 +42,15 @@ mixin _ReaderBars on _ReaderBase {
           ),
       ];
 
+  /// Beside the page where there's room, else in a panel over it.
+  Widget _chaptersButton(BuildContext context) => ReaderChapters.fits(context)
+      ? IconButton(
+          tooltip: tr('Chapters'),
+          isSelected: _besideOn,
+          icon: const Icon(Icons.list),
+          onPressed: () => app.settings.set('reader.chapters', !_besideOn))
+      : IconButton(tooltip: tr('Chapters'), icon: const Icon(Icons.list), onPressed: () => unawaited(_pickChapter()));
+
   List<Widget> touchBars(BuildContext context) {
     final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme;
     final bg = p.s.surface.withValues(alpha: .95);
@@ -163,7 +172,7 @@ mixin _ReaderBars on _ReaderBase {
                       ),
                     ),
                   ),
-                  GlassGroup([IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet)]),
+                  GlassGroup([if (_ofSeries) _chaptersButton(context), IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet)]),
                 ]),
               ),
               Positioned(
@@ -215,6 +224,7 @@ mixin _ReaderBars on _ReaderBase {
                 Expanded(
                     child: Text(displayName, maxLines: 2, overflow: TextOverflow.ellipsis,
                         style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.25))),
+                if (_ofSeries) _chaptersButton(context),
                 IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet),
                 const SizedBox(width: 4),
               ]),
@@ -266,12 +276,7 @@ mixin _ReaderBars on _ReaderBase {
           bottom: false,
           child: Row(children: [
             const BackButton(),
-            if (_ofSeries && ReaderChapters.fits(context))
-              IconButton(
-                  tooltip: tr('Chapters'),
-                  isSelected: _besideOn,
-                  icon: const Icon(Icons.list),
-                  onPressed: () => app.settings.set('reader.chapters', !_besideOn)),
+            if (_ofSeries) _chaptersButton(context),
             Expanded(child: Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
             MenuButton(Icons.auto_stories_outlined, tr('Reading mode'), label: !named ? null : modeNames[mode], () => [
                   for (final e in modeNames.entries) MenuAct(e.value, () => _setMode(e.key), checked: mode == e.key),

@@ -179,6 +179,7 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   void _setMode(String m);
   void _toggleAuto();
   void _showSettings(bool on);
+  Future<void> _pickChapter();
   void _stopAuto();
 
   /// Whether the page can be read: loaded, or failed for good.
@@ -451,18 +452,56 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     });
   }
 
-  ChapterEntry? _wanted;
+  /// What was asked for last: a chapter that comes after another was, or after the list was closed,
+  /// isn't shown.
+  Object? _wanted;
 
-  /// Another chapter of the series, picked beside the page. The last one picked wins.
+  @override
+  Future<void> _pickChapter() async {
+    final mine = _wanted = Object();
+    await showPanel<void>(
+      context,
+      handle: true,
+      builder: (panel) => ListenableBuilder(
+        listenable: reading,
+        builder: (_, _) => ReaderChapterList(chapter.gallery, onRead: _readChapter, onShown: () {
+          Navigator.pop(panel);
+          _setMenu(false);
+        }),
+      ),
+    );
+    if (mounted && (identical(_wanted, mine) || _wanted is ChapterEntry)) _wanted = null;
+  }
+
+  /// To the chapter after ([d] 1) or before (-1), without reading this one to its end.
+  Future<void> _skipChapter(int d) async {
+    final find = widget.chapters, mine = _wanted = Object();
+    if (find == null) return;
+    final from = chapter.gallery;
+    try {
+      final next = await find(from, d);
+      if (!mounted || !identical(_wanted, mine)) return;
+      if (next == null) return toast(context, d > 0 ? tr('No next chapter') : tr('No previous chapter'));
+      final c = await next.load();
+      if (mounted && identical(_wanted, mine)) _show(c, next.label, leftAt(c.gallery));
+    } on Exception catch (e) {
+      if (mounted && identical(_wanted, mine)) toast(context, '$e');
+    }
+  }
+
+  /// Another chapter of the series, picked from its list. The last one picked wins.
   Future<void> _readChapter(Gallery series, ChapterEntry e, Spot? at) async {
     _wanted = e;
     if (e.gallery.key == chapter.gallery.key) return at == chapterStart ? jumpTo(0) : null;
     final c = await app.readingOn.pages(series, e);
     if (!mounted || !identical(_wanted, e)) return;
-    final spot = at ?? leftAt(e.gallery);
+    _show(c, e.chapter.label, at ?? leftAt(e.gallery));
+  }
+
+  void _show(ChapterPages c, String label, Spot spot) {
     pageZoom.forget();
     setState(() => zoomed = sharp = false);
-    reading.goTo(c, label: e.chapter.label, start: spot.page, within: spot.within);
+    reading.goTo(c, label: label, start: spot.page, within: spot.within);
   }
 
   /// Pages decoded before they show, held until the reader moves away from them: the image cache
@@ -556,6 +595,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         jumpTo(0);
       case 'last':
         jumpTo(count - 1);
+      case 'nextChapter':
+        unawaited(_skipChapter(1));
+      case 'prevChapter':
+        unawaited(_skipChapter(-1));
       case 'menu':
         _setMenu(!menu);
       case 'auto':

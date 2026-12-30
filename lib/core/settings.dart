@@ -341,6 +341,8 @@ const defaultKeys = <String, List<String>>{
   'prev': ['Arrow Left', 'Page Up', 'A'],
   'first': ['Home'],
   'last': ['End'],
+  'nextChapter': ['N'],
+  'prevChapter': ['Shift+N'],
   'menu': ['M', 'Enter'],
   'auto': ['P'],
   'mode': ['R'],

@@ -1044,6 +1044,8 @@ const es419 = <String, Object>{
   'First page': 'Primera página',
   'Back to page {page}': 'Volver a la página {page}',
   'Last page': 'Última página',
+  'Next chapter': 'Capítulo siguiente',
+  'Previous chapter': 'Capítulo anterior',
   'Show or hide the bars': 'Mostrar u ocultar las barras',
   'Auto-advance': 'Avance automático',
   'Change reading mode': 'Cambiar el modo de lectura',

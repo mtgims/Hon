@@ -61,8 +61,9 @@ void main() {
   Future<void> bars(WidgetTester t) async {
     final m = await t.createGesture(kind: PointerDeviceKind.mouse);
     addTearDown(m.removePointer);
-    await m.addPointer(location: const Offset(700, 400));
-    await m.moveTo(const Offset(700, 5));
+    final x = t.view.physicalSize.width / t.view.devicePixelRatio / 2;
+    await m.addPointer(location: Offset(x, 400));
+    await m.moveTo(Offset(x, 5));
     await settle(t);
   }
 
@@ -158,6 +159,114 @@ void main() {
     await t.tapAt(const Offset(ReaderChapters.width + 60, 430));
     await settle(t);
     expect(app.history.of(chapter(30))?.page, 1);
+  });
+
+  final list = find.byType(ReaderChapterList);
+  Finder over(int n) => find.descendant(of: list, matching: find.text('Chapter $n'));
+
+  for (final (name, layout, style, size) in [
+    ('a phone', 'touch', 'material', const Size(390, 844)),
+    ('an iPhone', 'touch', 'ios', const Size(390, 844)),
+    ('a tablet', 'touch', 'material', const Size(1180, 820)),
+    ('a narrow window', 'desktop', 'material', const Size(640, 800)),
+  ]) {
+    Future<void> pick(WidgetTester t) async {
+      if (layout == 'desktop') {
+        await bars(t);
+      } else {
+        await t.tapAt(Offset(size.width / 2, size.height / 2));
+        await settle(t);
+      }
+      await t.tap(find.byTooltip('Chapters').hitTestable());
+      await settle(t);
+    }
+
+    testWidgets('on $name the button lists the chapters over the page, and one picked is read, those between left unread', (t) async {
+      await open(t, layout: layout, size: size);
+      app.settings.set('theme.style', style);
+      await settle(t);
+      await pick(t);
+      expect(over(30), findsOneWidget);
+      await t.tap(over(33));
+      await settle(t);
+      expect(list, findsNothing);
+      expect(app.history.of(chapter(33))?.page, 0);
+      expect(app.history.finished(chapter(31)), isFalse);
+      expect(app.history.finished(chapter(32)), isFalse);
+    });
+
+    testWidgets('on $name a chapter that cannot be read says so in the list, and Retry reads it', (t) async {
+      await open(t, layout: layout, size: size);
+      app.settings.set('theme.style', style);
+      await settle(t);
+      await pick(t);
+      site.fails = SourceException('Site is down', source: 'plain');
+      await t.tap(over(31));
+      await settle(t);
+      expect(find.descendant(of: list, matching: find.textContaining('Site is down')), findsOneWidget);
+      site.fails = null;
+      await t.tap(find.text('Retry'));
+      await settle(t);
+      expect(list, findsNothing);
+      expect(app.history.of(chapter(31))?.page, 0);
+    });
+  }
+
+  testWidgets('rows are tall enough for a finger, and the list opens on the chapter being read', (t) async {
+    await open(t, layout: 'touch', size: const Size(390, 844), at: 50);
+    await t.tapAt(const Offset(195, 422));
+    await settle(t);
+    await t.tap(find.byTooltip('Chapters').hitTestable());
+    await settle(t);
+    expect(over(50).hitTestable(), findsOneWidget);
+    expect(t.getTopLeft(over(50)).dy - t.getTopLeft(over(51)).dy, anyOf(48, -48));
+  });
+
+  testWidgets('a list whose chapter shows at its top opens there', (t) async {
+    await open(t, layout: 'touch', size: const Size(390, 844), at: 55);
+    await t.tapAt(const Offset(195, 422));
+    await settle(t);
+    await t.tap(find.byTooltip('Chapters').hitTestable());
+    await settle(t);
+    expect(over(55).hitTestable(), findsOneWidget);
+    expect(t.state<ScrollableState>(find.descendant(of: list, matching: find.byType(Scrollable)).first).position.pixels, 0);
+  });
+
+  testWidgets('a chapter still on its way when the list is closed is not shown', (t) async {
+    await open(t, layout: 'touch', size: const Size(390, 844));
+    await t.tapAt(const Offset(195, 422));
+    await settle(t);
+    await t.tap(find.byTooltip('Chapters').hitTestable());
+    await settle(t);
+    site.waits['31'] = Completer();
+    await t.tap(over(31));
+    await settle(t);
+    Navigator.of(t.element(list), rootNavigator: true).pop();
+    await settle(t);
+    site.waits['31']!.complete();
+    await settle(t);
+    expect(app.history.of(chapter(31)), isNull);
+  });
+
+  testWidgets('N and Shift+N go to the next and the previous chapter, leaving this one unread', (t) async {
+    await open(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await settle(t);
+    expect(reading(t).chapter, '31');
+    expect(app.history.finished(chapter(30)), isFalse);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await settle(t);
+    expect(reading(t).chapter, '30');
+  });
+
+  testWidgets('past the last chapter the key says there is none', (t) async {
+    await open(t, at: 60);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await settle(t);
+    expect(reading(t).chapter, '60');
+    expect(find.text('No next chapter'), findsOneWidget);
   });
 
   testWidgets('no chapters beside a page on a phone, in a narrow window, or for a single book', (t) async {
