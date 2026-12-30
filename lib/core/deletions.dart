@@ -33,6 +33,8 @@ class Deletions {
     return d;
   }
 
+  bool get pending => _waiting != null || _running.isNotEmpty;
+
   /// Deletes what still waits. Null when nothing does.
   Future<void>? now() {
     unawaited(_waiting?.now());

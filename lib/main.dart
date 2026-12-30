@@ -425,7 +425,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
       onExitRequested: () async {
         await app.flush();
         if (!await _mayQuit()) return AppExitResponse.cancel;
-        await app.leave();
+        if (app.library.deletions.pending) await app.leave();
         await Awake.within(app.sync.now(), const Duration(seconds: 3), onTimeout: () {});
         // Once: the banner says what couldn't be saved, and quitting again quits.
         if (app.unsaved && !_quitHeld) {

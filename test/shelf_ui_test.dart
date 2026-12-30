@@ -326,6 +326,12 @@ void main() {
     }
     expect(find.byType(DetailScreen), findsNothing);
     expect(app.shelf.entries, isEmpty);
+    app.library.deletions.now();
+    for (var i = 0; i < 100 && app.library.deletions.pending; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await t.pump();
+    }
+    expect(File('${dir.path}/lib/Own/1.png').existsSync(), isFalse);
     await t.pumpWidget(const SizedBox());
   });
 }
