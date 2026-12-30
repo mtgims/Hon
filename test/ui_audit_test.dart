@@ -1057,6 +1057,7 @@ Future<void> tourSections(Audit a) async {
         DlTask(of(2), DlStatus.paused)..done = 3,
         DlTask(of(3), DlStatus.failed)..error = tr('The site took too long to answer. Try again in a few minutes.'),
         DlTask(of(4), DlStatus.done),
+        DlTask(Gallery(source: Site.series.source, id: 'later', title: 'Waits too', pages: 12)),
         DlTask(Gallery(source: Site.series.source, id: 'whole', title: 'A whole series with a long name, asked for its chapters', kind: 'series'), DlStatus.running),
       ]);
       nav.downloadsView.value = 'queue';

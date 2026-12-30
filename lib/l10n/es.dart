@@ -819,6 +819,8 @@ const es419 = <String, Object>{
   'Pause': 'Pausar',
   'Resume': 'Reanudar',
   'Remove from list': 'Quitar de la lista',
+  'Download first': 'Descargar primero',
+  'Download last': 'Descargar al final',
   'Cancel {n} downloads?': ['¿Cancelar 1 descarga?', '¿Cancelar {n} descargas?'],
   'pages {pages} are cut off on the site': ['la página {pages} está cortada en el sitio', 'las páginas {pages} están cortadas en el sitio'],
   '{n} pages saved': ['1 página guardada', '{n} páginas guardadas'],

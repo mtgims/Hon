@@ -733,6 +733,43 @@ void main() {
       expect(hits, 0);
     });
 
+    test('waiting downloads go first or last, a series with its chapters, and keep that after a restart', () async {
+      final a = await fresh();
+      final src = a.sources['fake'] = HeldSeriesSource(server.port);
+      a.settings.set('dl.galleries', 1.0);
+      a.downloads.setPaused(true);
+      Gallery one(String id) => Gallery(source: 'fake', id: id, title: id, pages: 1);
+      for (final id in ['a', 'b', 'c']) {
+        a.downloads.add(one(id));
+      }
+      a.downloads.add(Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series'));
+      List<String> order(Downloads d) => [for (final t in d.tasks) t.gallery.chapter.isEmpty ? t.gallery.id : t.gallery.chapter];
+      DlTask task(String id) => a.downloads.tasks.singleWhere((t) => t.gallery.id == id);
+
+      await a.flush();
+      a.downloads.move([task('s1'), task('b')], first: true);
+      expect(order(a.downloads), ['b', 's1', 'a', 'c'], reason: 'moved together they keep their order');
+      a.downloads.move([task('b')], first: false);
+      expect(order(a.downloads), ['s1', 'a', 'c', 'b']);
+      await a.flush();
+      final next = Downloads(a.net, a.settings, a.library, {}, JsonFile(a.downloads.file!.file.path))..paused = true;
+      await next.load();
+      expect(order(next), ['s1', 'a', 'c', 'b']);
+
+      a.downloads.setPaused(false);
+      await Future.delayed(const Duration(milliseconds: 50));
+      a.downloads.move([task('c')], first: true);
+      expect(order(a.downloads), ['s1', 'c', 'a', 'b'], reason: 'the running one stays on top');
+      a.downloads.move([task('s1')], first: false);
+      expect(order(a.downloads), ['s1', 'c', 'a', 'b'], reason: 'it no longer waits');
+      a.settings.set('dl.galleries', 0.0);
+      src.gate.complete();
+      await Future.delayed(const Duration(milliseconds: 100));
+      expect(order(a.downloads), ['c1', 'c2', 'c', 'a', 'b']);
+      a.downloads.cancelUnfinished();
+      await a.flush();
+    });
+
     test('a series cancelled while the site makes it wait queues none of its chapters', () async {
       final a = await fresh();
       final src = HeldSeriesSource(server.port);

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -74,6 +75,38 @@ void main() {
     expect(task('Stopped').status, DlStatus.queued);
     expect(task('Broken').status, DlStatus.queued);
     expect(row('Ready'), findsNothing);
+  });
+
+  testWidgets('a waiting one goes first or last from its menu, several from the bar', (t) async {
+    await open(t);
+    app.downloads.tasks.add(DlTask(Gallery(source: 'plain', id: 'l', title: 'Later', pages: 10)));
+    app.downloads.add(Gallery(source: 'plain', id: 'z', title: 'Latest', pages: 10));
+    await t.pumpAndSettle();
+    List<String> waiting() => [for (final t in app.downloads.tasks) if (t.status == DlStatus.queued) t.gallery.title];
+    Future<void> menu(String title, String? pick) async {
+      await t.tap(row(title), buttons: kSecondaryButton);
+      await t.pumpAndSettle();
+      if (pick == null) {
+        expect(find.text('Download first'), findsNothing);
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      } else {
+        await t.tap(find.text(pick));
+      }
+      await t.pumpAndSettle();
+    }
+
+    expect(waiting(), ['Waits', 'Later', 'Latest']);
+    await menu('Latest', 'Download first');
+    expect(waiting(), ['Latest', 'Waits', 'Later']);
+    await menu('Latest', 'Download last');
+    expect(waiting(), ['Waits', 'Later', 'Latest']);
+    await menu('Broken', null);
+
+    await hold(t, ['Later', 'Latest', 'Broken']);
+    await t.tap(find.text('Download first'));
+    await t.pumpAndSettle();
+    expect(waiting(), ['Later', 'Latest', 'Waits']);
+    expect(find.textContaining('selected'), findsNothing);
   });
 
   testWidgets('a click picks a row, and a double click opens its page', (t) async {

@@ -10,7 +10,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 - Add your change under "## [Unreleased]", in the section that fits:
     ### Added       something new
     ### Changed     something works or looks different
-    ### Fixed       a bug is gone
+    ### Fixed - A series waiting in Downloads keeps its place when its chapters are listed, instead of sending them to the end.
+      a bug is gone
     ### Removed     something is gone
     ### Deprecated  something will go away in a later version
     ### Security    a security fix
@@ -60,6 +61,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Updates and History on computers.** Both are tables by day, with the picked title and its chapters beside them. Double-click a row to read. Ctrl+click several to mark, download or remove them together. Updates can show unread chapters only.
 - **Save a page.** Hold a page in the reader, or right-click it, to save the picture as the site made it. Load again fetches a page that came broken.
 - **Not reading now.** Hold a big cover at the top of the Library to take that title off. Your place stays, and the title comes back when you read it again.
+- **Choose what downloads next.** Hold a waiting download, or right-click it, and pick Download first or Download last. On computers it works for several selected too. The order stays after a restart.
 - **The pointer gets out of the way.** On computers, the mouse pointer hides while you read and comes back when you move it. Turn it off in Settings › Reader.
 - **Chapters in the reader.** The list button shows the series' chapters: next to the page on computers, over it on phones. Pick one to read it. N and Shift+N go to the next and previous chapter; change the keys in Settings › Shortcuts.
 - **Downloads on computers.** The queue is a table with each download's progress. Ctrl+click several to pause, resume or remove them together. Saved shows the picked title beside the covers.

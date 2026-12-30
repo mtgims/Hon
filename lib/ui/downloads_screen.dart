@@ -234,6 +234,14 @@ String _state(BuildContext context, DlTask t) {
   };
 }
 
+/// Which of the waiting ones is next.
+List<MenuAct> _order(DlTask t) => [
+      if (app.downloads.canMove(t)) ...[
+        MenuAct(tr('Download first'), () => app.downloads.move([t], first: true), icon: Icons.vertical_align_top),
+        MenuAct(tr('Download last'), () => app.downloads.move([t], first: false), icon: Icons.vertical_align_bottom),
+      ],
+    ];
+
 LibraryItem? _saved(DlTask t) => t.status == DlStatus.done ? app.library.byKey[t.gallery.key] : null;
 
 /// Pause, resume or read, and out of the list.
@@ -280,9 +288,9 @@ class _Row extends StatelessWidget {
                 onTap: () => openDetail(context, t.gallery),
                 onLongPress: () {
                   haptic();
-                  showGalleryMenu(context, t.gallery);
+                  showGalleryMenu(context, t.gallery, extra: _order(t));
                 },
-                onSecondaryTapUp: (e) => showGalleryMenu(context, t.gallery, at: e.globalPosition),
+                onSecondaryTapUp: (e) => showGalleryMenu(context, t.gallery, at: e.globalPosition, extra: _order(t)),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
                   child: KeepWords(
@@ -344,6 +352,7 @@ class _Table extends StatelessWidget {
   void _menu(BuildContext context, DlTask t, Offset? at) {
     final d = app.downloads;
     showGalleryMenu(context, t.gallery, at: at, extra: [
+      ..._order(t),
       if (t.status == DlStatus.running || t.status == DlStatus.queued) MenuAct(tr('Pause'), () => d.pause(t), icon: Icons.pause),
       if (t.status == DlStatus.paused) MenuAct(tr('Resume'), () => d.resume(t), icon: Icons.play_arrow),
       if (t.status == DlStatus.failed) MenuAct(tr('Retry'), () => d.resume(t), icon: Icons.replay),
@@ -355,6 +364,12 @@ class _Table extends StatelessWidget {
     final d = app.downloads, l = [for (final t in tasks) if (selection.keys.contains(t.gallery.key)) t];
     final going = [for (final t in l) if (t.status == DlStatus.running || t.status == DlStatus.queued) t];
     final stopped = [for (final t in l) if (t.status == DlStatus.paused || t.status == DlStatus.failed) t];
+    final waiting = [for (final t in going) if (d.canMove(t)) t];
+    void move({required bool first}) {
+      selection.clear();
+      d.move(waiting, first: first);
+    }
+
     void each(List<DlTask> l, void Function(DlTask) run) {
       selection.clear();
       l.forEach(run);
@@ -363,6 +378,10 @@ class _Table extends StatelessWidget {
     return [
       if (going.isNotEmpty) BarAction(Icons.pause, tr('Pause'), () => each(going, d.pause)),
       if (stopped.isNotEmpty) BarAction(Icons.play_arrow, tr('Resume'), () => each(stopped, d.resume)),
+      if (waiting.isNotEmpty) ...[
+        BarAction(Icons.vertical_align_top, tr('Download first'), () => move(first: true)),
+        BarAction(Icons.vertical_align_bottom, tr('Download last'), () => move(first: false)),
+      ],
       BarAction(Icons.close, tr('Remove from list'), () async {
         if (l.any((t) => t.status != DlStatus.done) && !await _sureToCancel(context, l)) return;
         each(l, d.remove);

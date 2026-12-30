@@ -207,7 +207,10 @@ class Downloads extends ChangeNotifier with Store {
 
   /// False if already saved or queued. A series queues each chapter not saved yet, so adding it
   /// again picks up new chapters. [auto]: Hon does by itself, and what the user deleted stays so.
-  bool add(Gallery g, {bool auto = false}) {
+  bool add(Gallery g, {bool auto = false}) => _add(g, auto: auto);
+
+  /// [before]: the task whose place it takes, instead of the end.
+  bool _add(Gallery g, {bool auto = false, DlTask? before}) {
     if (auto && deleted(g.key)) return false;
     if (!auto) onWanted(g.key);
     if (!g.isSeries && library.byKey.containsKey(g.key)) return false;
@@ -216,10 +219,25 @@ class Downloads extends ChangeNotifier with Store {
       if (t.status != DlStatus.failed && t.status != DlStatus.done) return false;
       tasks.remove(t);
     }
-    tasks.add(DlTask(g, DlStatus.queued, auto));
+    final at = before == null ? -1 : tasks.indexOf(before);
+    tasks.insert(at < 0 ? tasks.length : at, DlTask(g, DlStatus.queued, auto));
     _changed();
     _pump();
     return true;
+  }
+
+  /// Whether another download waits, so [t], waiting, can go before or after it.
+  bool canMove(DlTask t) => t.status == DlStatus.queued && tasks.any((o) => o != t && o.status == DlStatus.queued);
+
+  /// Puts the waiting ones of [which] ahead of all that wait, or after them, in the order they have.
+  void move(Iterable<DlTask> which, {required bool first}) {
+    final asked = which.toSet(), moved = [for (final t in tasks) if (t.status == DlStatus.queued && asked.contains(t)) t];
+    if (moved.isEmpty) return;
+    // Nothing that waits is above the first one, so what's moved doesn't change this place.
+    final at = tasks.indexWhere((t) => t.status == DlStatus.queued);
+    tasks.removeWhere(moved.contains);
+    tasks.insertAll(first ? at : tasks.length, moved);
+    _changed();
   }
 
   void pause(DlTask t) {
@@ -491,14 +509,14 @@ class Downloads extends ChangeNotifier with Store {
   /// Only what the series' chapter filter shows.
   Future<List<Chapter>> Function(Gallery series) chaptersToGet = (s) async => s.chapters;
 
-  /// Replaces a queued series with its chapters not saved or queued yet.
+  /// Puts a queued series' chapters not saved or queued yet in its place.
   Future<void> _expand(Source src, DlTask t, Stop stop) async {
     final series = await stop.step(src.detail(t.gallery, stop: stop));
     if (series.chapters.isEmpty) throw SourceException(tr('{site} lists no chapters for this series', {'site': src.name}));
-    tasks.remove(t);
     for (final c in await stop.step(chaptersToGet(series))) {
-      add(series.chapterOf(c), auto: t.auto);
+      _add(series.chapterOf(c), auto: t.auto, before: t);
     }
+    tasks.remove(t);
   }
 
   /// [retries] more tries after the first, each one request, and each asking the source for
