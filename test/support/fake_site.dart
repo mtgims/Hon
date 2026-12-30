@@ -92,6 +92,9 @@ class FakeSite {
   /// Chapters listed after the series' own.
   int more = 0;
 
+  /// Other uploads of the series' own chapters: ends of their ids, each with its language and group.
+  final uploads = <String, ({String language, String group})>{};
+
   final _images = <String, Uint8List>{};
 
   FakeSite._(this._server) : base = Uri.parse('http://127.0.0.1:${_server.port}');
@@ -136,7 +139,7 @@ var extension = {
   async item(id) {
     var s = await api('series', { id: id });
     var item = toItem(s);
-    item.chapters = s.chapters.map(function (c) { return { id: c.id, title: c.title, number: c.number, pages: c.pages, language: 'en' }; });
+    item.chapters = s.chapters.map(function (c) { return { id: c.id, title: c.title, number: c.number, pages: c.pages, language: c.language, groups: c.groups }; });
     return item;
   },
   async page(req) {
@@ -207,7 +210,10 @@ var extension = {
           _json(res, {
             ..._series(s),
             'chapters': [
-              for (var c = 1; c <= s.chapters + more; c++) {'id': 'c$c$idEnd', 'title': 'Chapter $c', 'number': c, 'pages': s.pages}
+              for (var c = 1; c <= s.chapters + more; c++) {'id': 'c$c$idEnd', 'title': 'Chapter $c', 'number': c, 'pages': s.pages, 'language': 'en'},
+              for (final MapEntry(:key, value: u) in uploads.entries)
+                for (var c = 1; c <= s.chapters; c++)
+                  {'id': 'c$c$key', 'title': 'Chapter $c', 'number': c, 'pages': s.pages, 'language': u.language, 'groups': [u.group]},
             ],
           });
         case ['mb', 'v1', 'series', 'search']:

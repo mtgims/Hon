@@ -94,6 +94,31 @@ Map<String, Chapter> relisted(List<Chapter> old, List<Chapter> now) {
   return out;
 }
 
+/// The chapters of the list [now] that are news to someone who had [old] and reads through [f]: not
+/// those it hides, nor with one copy of each chapter another upload of one they had. What's read or
+/// [saved] hides none. The only place that decides this: Updates, its count, the notices and
+/// automatic downloads all go by it.
+List<Chapter> newChapters(List<Chapter> old, List<Chapter> now, ChapterFilter f, {Set<String> saved = const {}}) {
+  final known = {for (final c in old) c.id};
+  final had = {if (f.onePerNumber) for (final c in old) if (_shown(c, f)) ?c.number};
+  return [
+    for (final c in pickChapters(now, f.copyWith(read: 'all', saved: 'all'), (c) => c, isRead: (_) => false, isSaved: (c) => saved.contains(c.id)))
+      if (!known.contains(c.id) && !had.contains(c.number)) c,
+  ];
+}
+
+/// Of the chapters [found] by earlier checks, by when, the ones that were only another upload of a
+/// chapter the list [now] had by then.
+Set<String> extraCopies(Map<String, int> found, List<Chapter> now, ChapterFilter f, {Set<String> saved = const {}}) {
+  final out = <String>{};
+  for (final at in {...found.values}) {
+    final before = [for (final c in now) if ((found[c.id] ?? at - 1) < at) c], then = [for (final c in now) if ((found[c.id] ?? at) <= at) c];
+    final news = {for (final c in newChapters(before, then, f, saved: saved)) c.id};
+    out.addAll([for (final c in then) if (found[c.id] == at && _shown(c, f) && !news.contains(c.id)) c.id]);
+  }
+  return out;
+}
+
 /// As shown in lists and stored in [ChapterFilter.hiddenGroups].
 String groupKey(Chapter c) => c.groups.join(', ');
 

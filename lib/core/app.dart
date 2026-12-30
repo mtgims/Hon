@@ -353,7 +353,8 @@ class App {
     shelf.savedIn = (key) => {for (final c in library.byKey[key]?.chapters ?? const <LibraryItem>[]) c.gallery.chapter};
     shelf.onRelisted = history.reread;
     shelf.hides = (g) => settings.verdict(g, 'updates').action == BlAction.hide;
-    Listenable.merge([for (final k in Settings.filterParts) settings.part(k)]).addListener(shelf.refilter);
+    shelf.filterOf = settings.chapterFilterFor;
+    Listenable.merge([for (final k in const [...Settings.filterParts, Settings.chapterPart]) settings.part(k)]).addListener(shelf.refilter);
     // The first start after hon.db came in (or after an older Hon wrote the JSON files): the app
     // opens meanwhile, empty, and fills in when they're in.
     final bringIn = await history.toBringIn() || await shelf.toBringIn();

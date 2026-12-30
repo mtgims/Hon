@@ -523,6 +523,34 @@ void main() {
       expect(s.unseen, 0);
     });
 
+    test('with the list of updates full, a check still says how many it found', () async {
+      final s = Shelf(), src = SeriesSource();
+      s.add(series('1', chapters: ['a']));
+      await s.refresh(series('1', chapters: ['a', for (var i = 0; i < Shelf.maxUpdates; i++) 'n$i']));
+      src.chapters['1'] = ['a', for (var i = 0; i < Shelf.maxUpdates; i++) 'n$i', 'last'];
+      expect(await s.checkUpdates({'site': src}), 1);
+      expect(s.updates, hasLength(Shelf.maxUpdates));
+      expect(s.updates.first.chapter.id, 'last');
+    });
+
+    test('extra copies recorded before leave the list once, there and in hon.db', () async {
+      Chapter c(String id, double n) => Chapter(id: id, title: '', number: n, pages: 5);
+      Gallery of(List<Chapter> l) => series('1')..chapters = l;
+      var s = await opened();
+      await s.load();
+      s.add(of([c('a1', 1), c('a2', 2)]));
+      await s.refresh(of([c('a1', 1), c('a2', 2), c('b1', 1), c('b2', 2), c('b3', 3)]));
+      expect(s.updates, hasLength(3), reason: 'every copy, with nothing chosen');
+      await s.db.change((db, _) => db.execute("DELETE FROM meta WHERE key = 'library.updates.withoutExtras'"), null);
+      for (var i = 0; i < 2; i++) {
+        s = await opened();
+        s.filterOf = (_) => const ChapterFilter(onePerNumber: true);
+        await s.load();
+        await s.db.change((_, _) => null, null);
+        expect(s.updates.map((u) => u.chapter.id), ['b3'], reason: 'start ${i + 1}');
+      }
+    });
+
     test('a check asks for the series of checked categories only, and records what is new', () async {
       final s = Shelf(), src = SeriesSource();
       final on = s.addCategory('On'), off = s.addCategory('Off')..check = false;

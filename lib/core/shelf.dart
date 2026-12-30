@@ -163,6 +163,9 @@ class Shelf extends ChangeNotifier with Store {
   /// The chapters of a title saved on disk, by id.
   Set<String> Function(String key) savedIn = (_) => const {};
 
+  /// What the user reads of a title's chapters; [refilter] once it changes.
+  ChapterFilter Function(String key) filterOf = (_) => const ChapterFilter();
+
   /// Told when the readings of a title went along to its chapters' new ids.
   Future<void> Function(String key)? onRelisted;
 
@@ -246,7 +249,7 @@ class Shelf extends ChangeNotifier with Store {
     return key;
   }
 
-  /// For auto-download.
+  /// For auto-download: [fresh] is what [newChapters] says.
   void Function(ShelfEntry e, List<Chapter> fresh)? onNewChapters;
 
   /// Downloads that left the library when it stopped listing everything on disk. Shown to the user
@@ -335,7 +338,21 @@ class Shelf extends ChangeNotifier with Store {
       }
     }
     unawaited(db.change(_tidy, null).then((_) {}, onError: (Object _) {}));
+    unawaited(_dropExtras());
     notifyListeners();
+  }
+
+  /// Takes out what checks recorded before they went by [newChapters]: once, and again after such a
+  /// list is brought in.
+  Future<void> _dropExtras() async {
+    try {
+      final dropped = await db.change(_withoutExtras, {for (final u in updates) u.key: (filterOf(u.key), savedIn(u.key))});
+      if (dropped.isEmpty) return;
+      updates.removeWhere((u) => dropped[u.key]?.contains(u.chapter.id) ?? false);
+      notifyListeners();
+    } on Object {
+      // Left for the next start.
+    }
   }
 
   /// [f] writes the library where the database is, given its header as it is now, and what's here
@@ -740,58 +757,78 @@ class Shelf extends ChangeNotifier with Store {
     }
   }
 
-  /// Takes [g]'s details and chapter list into [e], recording chapters it didn't have. Whether
-  /// anything changed.
-  Future<bool> _absorb(ShelfEntry e, Gallery g, {bool news = true}) async {
-    if (g.chapter.isNotEmpty) return false;
+  /// Takes [g]'s details and chapter list into [e] and records its [newChapters]. How many there were.
+  Future<int> _absorb(ShelfEntry e, Gallery g, {bool news = true}) async {
+    if (g.chapter.isNotEmpty) return 0;
     final next = _details(g, keep: e.gallery);
-    var changed = false;
     if (!_same(next, e.gallery)) {
       if (next.thumb != e.gallery.thumb) onCover?.call(e.gallery.thumb, next.thumb);
       e.gallery = next;
-      changed = true;
       _save([e.key]);
     }
-    if (g.chapters.isEmpty) return changed;
-    List<Chapter>? fresh;
+    if (g.chapters.isEmpty) return 0;
+    var fresh = const <Chapter>[];
     try {
-      // Where the list is: what it didn't have before is told there, with the new one written.
-      final put = await db.change(_putChapters, (e.key, [...g.chapters], savedIn(e.key)));
-      if (put != null && put.moved) await onRelisted?.call(e.key);
-      fresh = put?.fresh;
+      // Where the list is: what's new is worked out there, with the list written.
+      final put = await db.change(_putChapters, (e.key, [...g.chapters], savedIn(e.key), filterOf(e.key)));
+      if (put == null) return 0;
+      if (put.relisted.isNotEmpty) {
+        for (final l in [updates, _newUpdates]) {
+          for (final (i, u) in l.indexed) {
+            if (put.relisted[u.chapter.id] case final to? when u.key == e.key) l[i] = ShelfUpdate(u.key, to, u.at);
+          }
+        }
+        await onRelisted?.call(e.key);
+      }
+      fresh = put.fresh;
     } on Object {
       _chapters[e.key] = [...g.chapters];
-      fresh = const [];
       db.schedule();
     }
-    if (fresh == null) return changed;
     _chaptersChanged(e.key);
-    if (news && fresh.isNotEmpty && identical(entries[e.key], e)) {
+    final told = news && identical(entries[e.key], e) ? fresh.length : 0;
+    if (told > 0) {
       final now = DateTime.now();
       final found = [for (final c in fresh.reversed) ShelfUpdate(e.key, c, now)];
       updates.insertAll(0, found);
       _newUpdates.addAll(found.reversed);
       if (updates.length > maxUpdates) updates.removeRange(maxUpdates, updates.length);
+      _shownUpdates = null;
       onNewChapters?.call(e, fresh);
     }
     _save();
-    return true;
+    return told;
   }
 
   /// Whether the user's filters hide a title from Updates; [refilter] once they change.
   bool Function(Gallery g) hides = (_) => false;
-  var _hidden = Expando<bool>();
 
   void refilter() {
-    _hidden = Expando();
     if (updates.isNotEmpty) notifyListeners();
   }
 
-  /// [updates] without those of titles the user's filters hide.
-  Iterable<ShelfUpdate> get shownUpdates => updates.where((u) {
-        final g = entries[u.key]?.gallery;
-        return g == null || !(_hidden[g] ??= hides(g));
-      });
+  /// [updates] through the user's filters, for titles and for each one's chapters.
+  List<ShelfUpdate> get shownUpdates => _shownUpdates ??= _throughFilters();
+  List<ShelfUpdate>? _shownUpdates;
+
+  List<ShelfUpdate> _throughFilters() {
+    final byTitle = <String, List<ShelfUpdate>>{};
+    for (final u in updates) {
+      (byTitle[u.key] ??= []).add(u);
+    }
+    final shown = Set<ShelfUpdate>.identity();
+    for (final MapEntry(:key, value: found) in byTitle.entries) {
+      if (entries[key]?.gallery case final g? when hides(g)) continue;
+      shown.addAll(pickChapters(found, filterOf(key).copyWith(read: 'all', saved: 'all'), (u) => u.chapter, isRead: (_) => false, isSaved: (_) => false));
+    }
+    return List.unmodifiable(updates.where(shown.contains));
+  }
+
+  @override
+  void notifyListeners() {
+    _shownUpdates = null;
+    super.notifyListeners();
+  }
 
   /// Chapters found since Updates was last opened.
   int get unseen {
@@ -864,13 +901,11 @@ class Shelf extends ChangeNotifier with Store {
           missed = 0;
           // Removed from the library while the site answered.
           if (identical(entries[e.key], e)) {
-            final before = updates.length;
-            await _absorb(e, d);
+            found += await _absorb(e, d);
             e.checked = at;
             // Nothing a page shows changed with the check time alone.
             _dirty.add(e.key);
             db.schedule();
-            found += updates.length - before;
           }
         } on Stopped {
           rethrow;
@@ -1263,6 +1298,7 @@ void putLibrary(Database db, Map j, {required Map<String, dynamic> head, require
   updates.sort((a, b) => a.at.compareTo(b.at));
   runOps(db, [
     ('DELETE FROM updates', const []),
+    _checkExtras,
     for (final u in updates.skip(max(0, updates.length - Shelf.maxUpdates)))
       ('INSERT INTO updates (series, chapter, at) VALUES (?, ?, ?)', [u.key, jsonEncode(u.chapter.toJson()), u.at.microsecondsSinceEpoch]),
   ]);
@@ -1385,16 +1421,16 @@ Map<String, List<Chapter>> _allChapters(Database db, Object? _) {
   return out;
 }
 
-/// The chapters of the new list [a] the old one didn't have (none when there was no old one), or
-/// null when the list is the same. One the site only lists under a new id isn't new, and keeps its
-/// reading: `moved` says whether there were any.
-({List<Chapter> fresh, bool moved})? _putChapters(Database db, (String, List<Chapter>, Set<String>) a) {
-  final (series, list, saved) = a;
+/// Writes a title's new list and says which of it are [newChapters] (none when there was no old
+/// one), or null when the list is the same. One the site only lists under a new id isn't new, and
+/// its reading and its place in Updates go along: `relisted`, by the old id.
+({List<Chapter> fresh, Map<String, Chapter> relisted})? _putChapters(Database db, (String, List<Chapter>, Set<String>, ChapterFilter) a) {
+  final (series, list, saved, filter) = a;
   final old = readChapters(db, series);
   String flat(Chapter c) => jsonEncode(c.toJson());
   if (old.length == list.length && Iterable.generate(old.length).every((i) => flat(old[i]) == flat(list[i]))) return null;
   runOps(db, chapterOps(series, list));
-  if (old.isEmpty) return (fresh: const [], moved: false);
+  if (old.isEmpty) return (fresh: const [], relisted: const {});
   final again = relisted(old, list);
   if (again.isNotEmpty) {
     final w = ReadingWriter(db);
@@ -1403,9 +1439,37 @@ Map<String, List<Chapter>> _allChapters(Database db, Object? _) {
     } finally {
       w.close();
     }
+    for (final r in db.select('SELECT rowid, chapter FROM updates WHERE series = ?', [series])) {
+      if (again[jsonDecode(r['chapter'] as String)['id']] case final to?) {
+        db.execute('UPDATE updates SET chapter = ? WHERE rowid = ?', [jsonEncode(to.toJson()), r['rowid']]);
+      }
+    }
   }
-  final known = {for (final c in old) c.id, for (final c in again.values) c.id};
-  return (fresh: [for (final c in list) if (!known.contains(c.id)) c], moved: again.isNotEmpty);
+  return (fresh: newChapters([for (final c in old) again[c.id] ?? c], list, filter, saved: saved), relisted: again);
+}
+
+const _withoutExtrasKey = 'library.updates.withoutExtras';
+const Op _checkExtras = ('DELETE FROM meta WHERE key = ?', [_withoutExtrasKey]);
+
+/// The updates dropped as [extraCopies], by title.
+Map<String, Set<String>> _withoutExtras(Database db, Map<String, (ChapterFilter, Set<String>)> titles) {
+  if (readMeta(db, _withoutExtrasKey) != null) return const {};
+  final rows = <String, Map<int, (String, int)>>{};
+  for (final r in db.select('SELECT rowid, series, chapter, at FROM updates')) {
+    (rows[r['series'] as String] ??= {})[r['rowid'] as int] = ('${jsonDecode(r['chapter'] as String)['id']}', r['at'] as int);
+  }
+  final out = <String, Set<String>>{};
+  for (final MapEntry(key: series, value: (filter, saved)) in titles.entries) {
+    final found = rows[series] ?? const {};
+    final extra = extraCopies({for (final (id, at) in found.values) id: at}, readChapters(db, series), filter, saved: saved);
+    if (extra.isEmpty) continue;
+    out[series] = extra;
+    for (final MapEntry(key: row, value: (id, _)) in found.entries) {
+      if (extra.contains(id)) db.execute('DELETE FROM updates WHERE rowid = ?', [row]);
+    }
+  }
+  db.execute('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [_withoutExtrasKey, '1']);
+  return out;
 }
 
 /// Chapter lists and summaries of titles no longer in the library: kept until now for an undo.
@@ -1518,7 +1582,7 @@ Object? _importLibrary(Database db, (String, String) a) {
       if (known.contains('${u.key}\n${u.chapter.id}')) continue;
       ops.add(('INSERT INTO updates (series, chapter, at) VALUES (?, ?, ?)', [u.key, jsonEncode(u.chapter.toJson()), u.at.microsecondsSinceEpoch]));
     }
-    ops.add((staleAll, const []));
+    ops.addAll(const [(staleAll, []), _checkExtras]);
     runOps(db, ops);
   }
   db.execute('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['library.json', mark]);

@@ -25,6 +25,45 @@ class _Mixed extends ChapterSource {
 }
 
 void main() {
+  group('what is new', () {
+    Chapter c(String id, double? n, {String l = 'en', String g = ''}) => Chapter(id: id, title: '', number: n, language: l, groups: [if (g.isNotEmpty) g], pages: 5);
+    List<String> news(List<Chapter> old, List<Chapter> now, ChapterFilter f) => [for (final x in newChapters(old, now, f)) x.id];
+    final had = [c('a1', 1), c('a2', 2)];
+    const one = ChapterFilter(onePerNumber: true);
+
+    test('another upload of a chapter there was is news only to someone who reads every copy', () {
+      final now = [...had, c('b1', 1, g: 'B'), c('b2', 2, g: 'B'), c('b3', 3, g: 'B')];
+      expect(news(had, now, one), ['b3']);
+      expect(news(had, now, const ChapterFilter()), ['b1', 'b2', 'b3']);
+      expect(news(had, [c('b1', 1, g: 'B'), c('b2', 2, g: 'B')], one), isEmpty, reason: 'also when the site dropped the first ones');
+    });
+
+    test('a chapter that comes in several copies at once is one', () {
+      expect(news(had, [...had, c('x3', 3, g: 'X'), c('y3', 3, g: 'Y'), c('z3', 3, g: 'Z')], one), hasLength(1));
+      expect(news(had, [...had, c('x3', 3, g: 'X'), c('y3', 3, g: 'Y')], one.copyWith(preferred: {'X'})), ['x3']);
+    });
+
+    test('a language or group the user hides is never news, and one they read is, though another had it first', () {
+      const english = ChapterFilter(languages: {'en'}, onePerNumber: true);
+      expect(news(had, [...had, c('s3', 3, l: 'es')], english), isEmpty);
+      expect(news([...had, c('s3', 3, l: 'es')], [...had, c('s3', 3, l: 'es'), c('a3', 3)], english), ['a3']);
+      expect(news(had, [...had, c('b3', 3, g: 'B')], const ChapterFilter(hiddenGroups: {'B'})), isEmpty);
+    });
+
+    test('hiding what is read or saved hides nothing new, and chapters without a number all count', () {
+      expect(news(had, [...had, c('a3', 3)], const ChapterFilter(read: 'read', saved: 'saved')), ['a3']);
+      expect(news([...had, c('e1', null)], [...had, c('e1', null), c('e2', null)], one), ['e2']);
+    });
+
+    test('of what checks found before, only copies of a chapter there was by then are extra', () {
+      final now = [...had, c('a3', 3), c('b1', 1, g: 'B'), c('b3', 3, g: 'B'), c('x4', 4, g: 'X'), c('y4', 4, g: 'Y'), c('s5', 5, l: 'es')];
+      const english = ChapterFilter(languages: {'en'}, onePerNumber: true, preferred: {'X'});
+      expect(extraCopies({'a3': 10, 'b1': 20, 'b3': 20, 'x4': 20, 'y4': 20, 's5': 20, 'gone': 5}, now, english), {'b1', 'b3', 'y4'});
+      expect(extraCopies({'a3': 10, 'b3': 20}, now, one.copyWith(preferred: {'B'})), {'b3'}, reason: 'found later, though the one read now');
+      expect(extraCopies({'a3': 10, 'b1': 20, 'b3': 20}, now, const ChapterFilter()), isEmpty);
+    });
+  });
+
   test('a chapter is the same under a new id when its number, language and groups say so, and only when just one could be', () {
     Chapter c(String id, double? n, {String lang = 'en', List<String> by = const [], String title = ''}) =>
         Chapter(id: id, title: title, number: n, language: lang, groups: by);

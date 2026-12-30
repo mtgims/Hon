@@ -160,6 +160,8 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - A look back at a chapter you had already read no longer changes where Continue goes.
 - Comics you import that are marked right to left in their file open that way.
 - Chapters you read stay read when a site lists them again under new addresses, and they no longer count as new.
+- Updates no longer lists a whole series as new when its site adds another upload or language of chapters it already had. The list, its count, the notices and automatic downloads all follow each title's chapter filter, and the copies listed before are taken out.
+- A check says how many new chapters it found also when Updates is full, instead of “No new chapters”.
 - Loading a very thin page no longer squeezes text over the pages around it.
 - Searching all sources no longer stutters as results come in.
 - Hon opens much sooner with many extensions installed.

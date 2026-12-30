@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
@@ -157,6 +158,27 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Chapter 4'), findsOneWidget);
     expect(find.text("1 title couldn't be checked"), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a language or group hidden later leaves Updates and its count at once', (t) async {
+    await start(t);
+    Chapter c(int n, String l, [String g = '']) => Chapter(id: '$l$n$g', title: '', number: n.toDouble(), language: l, groups: [if (g.isNotEmpty) g], pages: 4);
+    Gallery alpha(List<Chapter> l) => series('1', 'Alpha', 1)..chapters = l;
+    app.shelf.add(alpha([c(1, 'en')]));
+    await app.shelf.refresh(alpha([c(1, 'en'), c(2, 'en'), c(3, 'es'), c(4, 'en', 'Late Scans')]));
+    app.settings.set('upd.bySeries', false);
+    await t.pumpWidget(const MaterialApp(home: NewChaptersScreen()));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Chapter 3'), findsOneWidget);
+    expect(app.shelf.unseen, 3);
+
+    app.settings.setChapterFilter('site:1', const ChapterFilter(languages: {'en'}, hiddenGroups: {'Late Scans'}));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Chapter 2'), findsOneWidget);
+    expect(find.textContaining('Chapter 3'), findsNothing);
+    expect(find.textContaining('Chapter 4'), findsNothing);
+    expect(app.shelf.unseen, 1);
     await t.pumpWidget(const SizedBox());
   });
 
