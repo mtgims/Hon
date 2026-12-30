@@ -332,6 +332,8 @@ class _ChapterRow extends StatelessWidget {
     ]);
   }
 
+  static double _wide(BuildContext context, Text t) => measureText(context, t.data ?? t.textSpan!.toPlainText(), t.style, maxLines: 1).width;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.downloads, app.downloads.part(e.gallery.key)]),
@@ -431,11 +433,22 @@ class _ChapterRow extends StatelessWidget {
                         ),
                 ),
                 if (plain) ...[
-                  Expanded(flex: 3, child: name),
-                  if (under != null) ...[
-                    const SizedBox(width: 16),
-                    // In a narrow column it's a few words, which the name makes room for.
-                    if (PlainRows.shortOf(context)) under else Expanded(flex: 2, child: Align(alignment: AlignmentDirectional.centerEnd, child: under)),
+                  if (PlainRows.shortOf(context) && under != null)
+                    // The name makes room for how far it's read; the page count goes when the name needs its room.
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, box) => Row(children: [
+                          Expanded(child: name),
+                          if (reached != null || _wide(context, name) + 16 + _wide(context, under) <= box.maxWidth) ...[const SizedBox(width: 16), under],
+                        ]),
+                      ),
+                    )
+                  else ...[
+                    Expanded(flex: 3, child: name),
+                    if (under != null) ...[
+                      const SizedBox(width: 16),
+                      Expanded(flex: 2, child: Align(alignment: AlignmentDirectional.centerEnd, child: under)),
+                    ],
                   ],
                   const SizedBox(width: 8),
                 ] else

@@ -954,7 +954,8 @@ class _Tabs extends StatelessWidget {
       label: Text(badge),
       child: Icon(on ? _filled[n] : sections[n]!.$2, size: 22, color: fg),
     );
-    final label = Text(sections[n]!.$1, maxLines: 1, style: style.copyWith(color: fg));
+    // As in [_IosTabBar]: the accent on its tint is too faint for text this size.
+    final label = Text(sections[n]!.$1, maxLines: 1, style: style.copyWith(color: p.s.onSurface));
     return Builder(
       builder: (c) {
         void menu([Offset? at]) {

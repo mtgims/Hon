@@ -64,7 +64,7 @@ class _NewChaptersScreenState extends State<NewChaptersScreen> {
 
   @override
   Widget build(BuildContext context) => Watch(
-        on: [app.shelf, app.shelf.checkProgress, app.history, app.downloads, app.library, for (final k in const ['upd.', 'ui.layout', ...Settings.filterParts]) app.settings.part(k)],
+        on: [app.shelf, app.shelf.checkProgress, app.history, app.downloads, app.library, for (final k in const ['upd.', 'ui.layout', ...Settings.filterParts, Settings.chapterPart]) app.settings.part(k)],
         builder: (context, _) {
           final shelf = app.shelf, run = shelf.checking;
           final unread = app.settings.b('upd.unread');
@@ -377,11 +377,11 @@ class _UpdateRow extends StatelessWidget {
                 const SizedBox(width: 14),
                 Expanded(
                   child: under
-                      ? Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium)
+                      ? Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.bodyMedium)
                       : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyLarge?.copyWith(fontWeight: FontWeight.w600)),
                           const SizedBox(height: 2),
-                          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
+                          Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: p.muted)),
                         ]),
                 ),
                 download,

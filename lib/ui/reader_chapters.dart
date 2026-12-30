@@ -12,6 +12,7 @@ import 'gallery_card.dart' show GalleryCover, displayTitle;
 import 'kit/kit.dart';
 import 'picked_series.dart' show CoverAccent;
 import 'tokens.dart';
+import 'widgets.dart' show Watch;
 
 /// Beside the page on a desktop: the series being read, its chapters from [chapter] on, and a
 /// click to read another.
@@ -153,7 +154,12 @@ class _ReaderChapterListState extends State<ReaderChapterList> {
                     child: SizedBox(width: 56, height: 80, child: GalleryCover(s, item: item, width: 56)),
                   ),
                   const SizedBox(width: 12),
-                  Expanded(child: TitleText(displayTitle(s), maxLines: 3, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
+                  Expanded(
+                    child: Watch(
+                      on: [app.settings.part('grid.titleLang')],
+                      builder: (context, _) => TitleText(displayTitle(s), maxLines: 3, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                    ),
+                  ),
                 ]),
               ),
               if (_error case final e?)
