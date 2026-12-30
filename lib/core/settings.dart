@@ -340,7 +340,7 @@ const defaultNav = ['library', 'updates', 'home', 'history', 'downloads', 'black
 const _newSections = {'extensions': 2, 'updates': 3, 'feeds': 4};
 const _navVersion = 4;
 
-/// As chords: `Ctrl+Shift+B`, `F5`, `D`.
+/// As chords: `Ctrl+Shift+B`, `F5`, `D`, in English whatever the language.
 const defaultKeys = <String, List<String>>{
   'next': ['Arrow Right', 'Space', 'Page Down', 'D'],
   'prev': ['Arrow Left', 'Page Up', 'A'],
@@ -397,12 +397,18 @@ class Settings extends ChangeNotifier with Store {
       };
 
   /// Animations were a switch, on by default, before they could follow the system. A Reading mode
-  /// picked before manga had its own was picked for manga too.
+  /// picked before manga had its own was picked for manga too. Keys added in Spanish were kept in it.
   static Map<String, dynamic> _renamed(Map<String, dynamic> m) => {
         if (m['reader.mode'] case final String mode when mode != 'ltr' && mode != 'rtl' && !(m[_version] is num && m[_version] as num >= 3)) 'reader.modeManga': mode,
         if (m['theme.animations'] == false) 'theme.motion': 'off',
         for (final e in m.entries)
-          if (e.key != 'theme.animations') e.key: e.value,
+          if (e.key == 'keys' && e.value is Map)
+            'keys': {
+              for (final MapEntry(:key, :value) in (e.value as Map).entries)
+                key: value is List ? [for (final k in value) k is String ? k.replaceFirst('Mayús+', 'Shift+').replaceFirst(RegExp(r'Espacio$'), 'Space') : k] : value,
+            }
+          else if (e.key != 'theme.animations')
+            e.key: e.value,
       };
 
   Map<String, dynamic> get _written => {..._v, _version: 3};

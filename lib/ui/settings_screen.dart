@@ -1174,7 +1174,7 @@ class KeysPage extends StatelessWidget {
               control: Wrap(alignment: WrapAlignment.end, spacing: Gaps.min, runSpacing: Gaps.min, children: [
                 for (final k in app.settings.keysFor(a.key))
                   InputChip(
-                      label: Text(k),
+                      label: Text(chordLabel(k)),
                       onDeleted: () => app.settings.setKeys(a.key, [...app.settings.keysFor(a.key)]..remove(k))),
                 ActionChip(
                   label: Text(tr('+ Add')),

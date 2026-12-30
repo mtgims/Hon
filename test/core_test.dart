@@ -272,6 +272,9 @@ void main() {
     s.set('grid.width', width.toInt()); // an int equal to the double default
     expect(s.isDefault('theme.mode'), isTrue);
     expect(s.isDefault('grid.width'), isTrue);
+    final spanish = Settings()..import({'keys': {'next': ['Espacio', 'Ctrl+Mayús+J'], 'app.back': ['Alt+Espacio']}});
+    expect(spanish.keysFor('next'), ['Space', 'Ctrl+Shift+J'], reason: 'added in Spanish before keys were kept in English');
+    expect(spanish.keysFor('app.back'), ['Alt+Space']);
     s.setKeys('next', ['N']);
     s.setKeys('next', [...defaultKeys['next']!]);
     expect(s.raw('keys'), isNull);

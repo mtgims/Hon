@@ -567,7 +567,7 @@ class Sidebar extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
               child: SearchBox(
-                '${tr('Search')}  ${s.keysFor('app.search').firstOrNull ?? ''}',
+                '${tr('Search')}  ${switch (s.keysFor('app.search').firstOrNull) { final k? => chordLabel(k), _ => '' }}',
                 controller: text,
                 focus: focus,
                 width: 400,

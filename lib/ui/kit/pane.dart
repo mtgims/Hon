@@ -165,7 +165,7 @@ class Pane extends StatelessWidget {
           child: Row(children: [
             if (canPop) ...[
               IconButton(
-                  tooltip: tr('Back ({key})', {'key': app.settings.keysFor('app.back').firstOrNull ?? tr('mouse back button')}),
+                  tooltip: tr('Back ({key})', {'key': switch (app.settings.keysFor('app.back').firstOrNull) { final k? => chordLabel(k), _ => tr('mouse back button') }}),
                   icon: const Icon(Icons.arrow_back),
                   onPressed: () => Navigator.of(context).maybePop()),
               const SizedBox(width: 8),

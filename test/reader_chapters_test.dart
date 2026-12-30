@@ -4,10 +4,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/l10n.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/reading_mode.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
+import 'package:hon/ui/kit/kit.dart' show chordLabel;
 import 'package:hon/ui/reader_chapters.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -259,6 +261,21 @@ void main() {
     await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await settle(t);
     expect(reading(t).chapter, '30');
+  });
+
+  testWidgets('in Spanish the space bar and keys with Shift do what they do in English', (t) async {
+    await open(t);
+    setLanguage('es-419');
+    addTearDown(() => setLanguage('en'));
+    await t.sendKeyEvent(LogicalKeyboardKey.space);
+    await settle(t);
+    expect(find.bySemanticsLabel('Página 2 de 4'), findsOneWidget);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await settle(t);
+    expect(reading(t).chapter, '29');
+    expect([for (final k in ['Shift+N', 'Ctrl++', 'Ctrl+Shift+B', 'Space', 'F5']) chordLabel(k)], ['Mayús+N', 'Ctrl++', 'Ctrl+Mayús+B', 'Espacio', 'F5']);
   });
 
   testWidgets('past the last chapter the key says there is none', (t) async {

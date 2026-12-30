@@ -30,7 +30,7 @@ bool isTablet(BuildContext c) => !isDesktop(c) && MediaQuery.sizeOf(c).shortestS
 bool touchColumns(BuildContext c, double width, {double min = 700}) =>
     !isDesktop(c) && app.settings.b('ui.columns') && width >= min;
 
-String keyName(LogicalKeyboardKey k) => k.keyLabel == ' ' ? tr('Space') : k.keyLabel;
+String keyName(LogicalKeyboardKey k) => k.keyLabel == ' ' ? 'Space' : k.keyLabel;
 
 final _modifiers = {
   LogicalKeyboardKey.controlLeft, LogicalKeyboardKey.controlRight, LogicalKeyboardKey.shiftLeft,
@@ -40,16 +40,30 @@ final _modifiers = {
 
 bool isModifier(LogicalKeyboardKey k) => _modifiers.contains(k);
 
-/// `Ctrl+Shift+B`, `F5`, `D`.
+/// `Ctrl+Shift+B`, `F5`, `D`: the same in every language, as the settings keep it. Shown by
+/// [chordLabel].
 String chordOf(KeyEvent e) {
   final h = HardwareKeyboard.instance;
   return [
-    if (h.isControlPressed) tr('Ctrl'),
-    if (h.isAltPressed) tr('Alt'),
-    if (h.isMetaPressed) tr('Super'),
-    if (h.isShiftPressed) tr('Shift'),
+    if (h.isControlPressed) 'Ctrl',
+    if (h.isAltPressed) 'Alt',
+    if (h.isMetaPressed) 'Super',
+    if (h.isShiftPressed) 'Shift',
     keyName(e.logicalKey),
   ].join('+');
+}
+
+/// A chord in the user's language.
+String chordLabel(String chord) {
+  final words = {'Ctrl': tr('Ctrl'), 'Alt': tr('Alt'), 'Super': tr('Super'), 'Shift': tr('Shift')};
+  final held = <String>[];
+  var key = chord;
+  for (final MapEntry(key: w, value: shown) in words.entries) {
+    if (!key.startsWith('$w+')) continue;
+    held.add(shown);
+    key = key.substring(w.length + 1);
+  }
+  return [...held, key == 'Space' ? tr('Space') : key].join('+');
 }
 
 bool get typingInField =>
