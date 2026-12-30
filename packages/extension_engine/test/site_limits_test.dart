@@ -9,31 +9,59 @@ RateLimit limit(String host, int requests, double seconds, {bool images = false,
 
 Uri at(String host, [String path = '/']) => Uri.parse('https://$host$path');
 
+/// Limits on a clock that only moves when told, so how busy the machine is changes nothing.
+class Stepped {
+  Stepped(List<RateLimit> limits, {bool Function()? signedIn}) {
+    l = SiteLimits(limits, signedIn: signedIn, now: () => _now);
+    addTearDown(l.close);
+  }
+  late final SiteLimits l;
+  var _now = DateTime(2026, 1, 1, 12);
+
+  /// Whether [wait] is over by now.
+  Future<bool> over(Future<void> wait) async {
+    var over = false;
+    unawaited(wait.then((_) => over = true));
+    await Future<void>.delayed(Duration.zero);
+    return over;
+  }
+
+  void pass(int ms) {
+    _now = _now.add(Duration(milliseconds: ms));
+    // Makes it look at its queue now.
+    l.retryAfter('nobody.test', const Duration(milliseconds: 1));
+  }
+}
+
 void main() {
   test('the app\'s requests count only against limits marked images', () async {
-    final l = SiteLimits([limit('pages.test', 1, 0.3), limit('img.test', 1, 0.3, images: true)]);
-    addTearDown(l.close);
-    final sw = Stopwatch()..start();
-    await l.slot(at('pages.test'), app: true);
-    await l.slot(at('pages.test'), app: true);
-    expect(sw.elapsedMilliseconds, lessThan(100));
-    await l.slot(at('img.test'), app: true);
-    await l.slot(at('img.test'), app: true);
-    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(299));
+    final s = Stepped([limit('pages.test', 1, 0.3), limit('img.test', 1, 0.3, images: true)]);
+    expect(await s.over(s.l.slot(at('pages.test'), app: true)), isTrue);
+    expect(await s.over(s.l.slot(at('pages.test'), app: true)), isTrue);
+    expect(await s.over(s.l.slot(at('img.test'), app: true)), isTrue);
+    final second = s.l.slot(at('img.test'), app: true);
+    s.pass(299);
+    expect(await s.over(second), isFalse);
+    s.pass(1);
+    expect(await s.over(second), isTrue);
   });
 
   test('tells how long requests were held back by the limits, however many waited, and not by a Retry-After', () async {
-    final l = SiteLimits([limit('a.test', 1, 0.2)]);
-    addTearDown(l.close);
-    await l.slot(at('a.test'));
-    expect(l.held, Duration.zero);
-    await Future.wait([l.slot(at('a.test')), l.slot(at('a.test'))]);
-    expect(l.held.inMilliseconds, inInclusiveRange(380, 480));
-    final before = l.held;
-    await Future<void>.delayed(const Duration(milliseconds: 250));
-    l.retryAfter('a.test', const Duration(milliseconds: 300));
-    await l.slot(at('a.test'));
-    expect(l.held - before, lessThan(const Duration(milliseconds: 30)));
+    final s = Stepped([limit('a.test', 1, 0.2)]);
+    await s.l.slot(at('a.test'));
+    expect(s.l.held, Duration.zero);
+    final both = Future.wait([s.l.slot(at('a.test')), s.l.slot(at('a.test'))]);
+    s
+      ..pass(200)
+      ..pass(200);
+    expect(await s.over(both), isTrue);
+    expect(s.l.held, const Duration(milliseconds: 400));
+    s.pass(250);
+    s.l.retryAfter('a.test', const Duration(milliseconds: 300));
+    final after = s.l.slot(at('a.test'));
+    s.pass(300);
+    expect(await s.over(after), isTrue);
+    expect(s.l.held, const Duration(milliseconds: 400));
   });
 
   test('a wait of more than five minutes is refused at once, and to those already waiting; a shorter one is waited out', () async {
@@ -77,45 +105,44 @@ void main() {
   });
 
   test('a wait nobody wants any more gives up without taking a slot', () async {
-    final l = SiteLimits([limit('a.test', 1, 0.3, images: true)]);
-    addTearDown(l.close);
-    await l.slot(at('a.test'));
+    final s = Stepped([limit('a.test', 1, 3600, images: true)]);
+    await s.l.slot(at('a.test'));
     var wanted = true;
-    final sw = Stopwatch()..start();
-    final dropped = l.slot(at('a.test'), app: true, wanted: () => wanted);
-    final next = l.slot(at('a.test'), app: true);
+    final dropped = s.l.slot(at('a.test'), app: true, wanted: () => wanted), next = s.l.slot(at('a.test'), app: true);
     Timer(const Duration(milliseconds: 50), () => wanted = false);
     await expectLater(dropped, throwsA(isA<SlotDropped>()));
-    expect(sw.elapsedMilliseconds, lessThan(299), reason: 'it gives up as soon as it is unwanted');
-    await next;
-    expect(sw.elapsedMilliseconds, inInclusiveRange(290, 550), reason: 'the next one gets the slot it left');
+    expect(await s.over(next), isFalse);
+    s.pass(3600000);
+    expect(await s.over(next), isTrue, reason: 'the next one gets the slot it left');
   });
 
   test('a Retry-After holds back the extension\'s and the app\'s requests to that host, limited or not', () async {
-    final l = SiteLimits(const []);
-    addTearDown(l.close);
-    l.retryAfter('busy.test', const Duration(milliseconds: 300));
-    final sw = Stopwatch()..start();
-    await l.slot(at('busy.test'), app: true);
-    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(299));
-    await l.slot(at('busy.test'));
-    await l.slot(at('other.test'), app: true);
-    expect(sw.elapsedMilliseconds, lessThan(400));
+    final s = Stepped(const []);
+    s.l.retryAfter('busy.test', const Duration(milliseconds: 300));
+    final app = s.l.slot(at('busy.test'), app: true), own = s.l.slot(at('busy.test'));
+    expect(await s.over(s.l.slot(at('other.test'), app: true)), isTrue);
+    s.pass(299);
+    expect([await s.over(app), await s.over(own)], [false, false]);
+    s.pass(1);
+    expect([await s.over(app), await s.over(own)], [true, true]);
   });
 
   test('the sign-in at the moment of the request picks the window', () async {
     var signed = false;
-    final l = SiteLimits([limit('a.test', 1, 0.6, signedIn: false), limit('a.test', 1, 0.1, signedIn: true)], signedIn: () => signed);
-    addTearDown(l.close);
-    await l.slot(at('a.test'));
-    final sw = Stopwatch()..start();
-    await l.slot(at('a.test'));
-    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(599));
+    final s = Stepped([limit('a.test', 1, 0.6, signedIn: false), limit('a.test', 1, 0.1, signedIn: true)], signedIn: () => signed);
+    await s.l.slot(at('a.test'));
+    final out = s.l.slot(at('a.test'));
+    s.pass(599);
+    expect(await s.over(out), isFalse);
+    s.pass(1);
+    expect(await s.over(out), isTrue);
     signed = true;
-    await l.slot(at('a.test'));
-    sw.reset();
-    await l.slot(at('a.test'));
-    expect(sw.elapsedMilliseconds, inInclusiveRange(99, 400));
+    expect(await s.over(s.l.slot(at('a.test'))), isTrue);
+    final signedIn = s.l.slot(at('a.test'));
+    s.pass(99);
+    expect(await s.over(signedIn), isFalse);
+    s.pass(1);
+    expect(await s.over(signedIn), isTrue);
   });
 
   test('a stopped worker\'s waits are given up', () async {
