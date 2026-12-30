@@ -1818,6 +1818,8 @@ const es419 = <String, Object>{
   'Saving to your library…': 'Guardando en tu biblioteca…',
   "{n} more aren't in Mihon's library: what you read goes to History": ['1 más no está en la biblioteca de Mihon: lo que leíste va al Historial', '{n} más no están en la biblioteca de Mihon: lo que leíste va al Historial'],
   'Chapters {list}': 'Capítulos {list}',
+  'Not reading now': 'Ahora no lo estoy leyendo',
+  'Back when you read it again': 'Vuelve cuando lo leas otra vez',
   'Show each chapter': 'Mostrar cada capítulo',
   'Hide each chapter': 'Ocultar cada capítulo',
   'Updates shows one row per series': 'Novedades muestra una fila por serie',

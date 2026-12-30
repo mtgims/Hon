@@ -461,7 +461,12 @@ class _BigCover extends StatelessWidget {
     Widget cover = GalleryCover(g, item: t.item, width: look.width, large: !blurred);
     if (blurred) cover = blurredCover(cover);
     if (action == BlAction.dim) cover = Opacity(opacity: s.d('bl.dim'), child: cover);
-    void menu([Offset? at]) => showGalleryMenu(context, g, at: at, item: t.item);
+    void menu([Offset? at]) => showGalleryMenu(context, g, at: at, item: t.item, extra: [
+          MenuAct(tr('Not reading now'), () {
+            app.readingNow.leave(t.key);
+            toast(context, tr('Back when you read it again'), undo: () => app.readingNow.putBack(t.key));
+          }, icon: Icons.bookmark_remove_outlined),
+        ]);
     final radius = BorderRadius.circular(Radii.md);
     final card = RepaintBoundary(
       child: DecoratedBox(

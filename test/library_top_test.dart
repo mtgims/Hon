@@ -62,6 +62,23 @@ void main() {
     }
   });
 
+  testWidgets('a big cover’s menu takes it off, and Undo brings it back', (t) async {
+    await open(t, 3);
+    Finder cover(int n) => find.descendant(of: find.byType(LibraryTop), matching: find.byWidgetPredicate((w) => w is GalleryCover && w.g.title == 'Book $n'));
+    expect(now(t), 'Book 3');
+    await t.longPressAt(t.getCenter(covers));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Not reading now'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Not reading now'));
+    await t.pumpAndSettle();
+    expect(now(t), 'Book 2');
+    expect(cover(3), findsNothing);
+    await t.tap(find.text('Undo'));
+    await t.pumpAndSettle();
+    expect(cover(3), findsWidgets);
+  });
+
   testWidgets('swiping the big covers moves through the books and round again; swiping the grid changes category', (t) async {
     await open(t, 3);
     final other = app.shelf.addCategory('Other');

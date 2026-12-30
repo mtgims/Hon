@@ -49,6 +49,34 @@ void main() {
     expect(await books(), ['A']);
   });
 
+  testWidgets('one taken off stays off, after a restart too, until it is read on', (t) async {
+    await l.start(t);
+    final a = l.series('a', 'A'), b = l.series('b', 'B');
+    app.shelf
+      ..add(a)
+      ..add(b);
+    read(a, 1, minute: 1);
+    read(b, 1, minute: 2);
+    expect(await books(), ['B', 'A']);
+    final rows = app.libraryRows.rows(app.shelf.all, '');
+    List<String> now() => [for (final r in app.readingNow.of(rows)) r.title.gallery.title];
+    expect(now(), ['B', 'A']);
+    app.readingNow.leave(b.key);
+    expect(now(), ['A']);
+    expect(await books(), ['A']);
+    expect(app.history.lastIn(b.key)?.page, 1, reason: 'its place stays');
+    app.readingNow.putBack(b.key);
+    expect(await books(), ['B', 'A']);
+    expect(app.settings.raw('library.notReading'), isNull);
+
+    app.readingNow.leave(b.key);
+    app.settings.import(app.settings.export());
+    expect(await books(), ['A']);
+    read(b, 1, page: 2, minute: 3);
+    expect(await books(), ['B', 'A']);
+    expect(app.settings.raw('library.notReading'), isNull, reason: 'nothing left to remember');
+  });
+
   testWidgets('at most ten', (t) async {
     await l.start(t);
     for (var i = 0; i < 14; i++) {

@@ -35,27 +35,58 @@ class ReadingNow extends ChangeNotifier with Store {
 
   /// Of [rows], those started and not read to their end, the one read last first.
   List<LibraryRow> of(List<LibraryRow> rows) {
-    final now = (history.generation, summaries.generation);
+    final now = _state;
     if (_picked[rows] case (final at, final picked) when at == now) return picked;
     final picked = _pick(rows);
-    _picked[rows] = ((history.generation, summaries.generation), picked);
+    _picked[rows] = (_state, picked);
     return picked;
   }
 
+  Object get _state => (history.generation, summaries.generation, settings.versionOf(_store));
+
+  /// Titles the user took off, and when each was read last then (µs since epoch).
+  static const _store = 'library.notReading';
+  Map<String, int> get _leftOut => {
+        if (settings.raw(_store) case final Map m)
+          for (final MapEntry(:key, :value) in m.entries)
+            if (key is String && value is int) key: value,
+      };
+
+  void _keepOut(Map<String, int> out) => settings.set(_store, out.isEmpty ? null : out);
+
+  /// Takes [key]'s title off until it's read on. Its place and history stay.
+  void leave(String key) {
+    if (history.lastReadIn(key) case final at?) _keepOut({..._leftOut, key: at.microsecondsSinceEpoch});
+  }
+
+  /// Undoes [leave].
+  void putBack(String key) => _keepOut(_leftOut..remove(key));
+
   List<LibraryRow> _pick(List<LibraryRow> rows) {
+    final left = _leftOut, readOn = <String>[];
+    bool out(String key, DateTime at) {
+      final was = left[key];
+      if (was == null) return false;
+      if (at.microsecondsSinceEpoch <= was) return true;
+      readOn.add(key);
+      return false;
+    }
+
     final started = [
       for (final r in rows)
-        if (history.lastReadIn(r.title.key) case final at?) (r, at),
+        if (history.lastReadIn(r.title.key) case final at? when !out(r.title.key, at)) (r, at),
     ]..sort((a, b) => b.$2.compareTo(a.$2));
-    final out = <LibraryRow>[];
+    // After the page that asked is built.
+    if (readOn.isNotEmpty) scheduleMicrotask(() => _keepOut(_leftOut..removeWhere((k, _) => readOn.contains(k))));
+    final picked = <LibraryRow>[];
     for (final (r, _) in started) {
       // Without a summary yet it may be finished: it comes in with the summary.
       final s = r.summary;
       if (s == null || s.unread == 0) continue;
-      out.add(r);
-      if (out.length == most) break;
+      picked.add(r);
+      if (picked.length == most) break;
     }
-    return out;
+    return picked;
   }
 
   // By series, with what it was worked out from.
