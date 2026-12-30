@@ -323,8 +323,7 @@ class Downloads extends ChangeNotifier with Store {
       final g = t.gallery;
       final Directory dir;
       if (series != null) {
-        final home = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), series)]));
-        await step(_claimSeries(home, series));
+        final home = await step(_homeOf(series));
         final at = series.chapters.indexWhere((c) => c.id == g.chapter).clamp(0, 1 << 20);
         String named({bool withId = false}) => p.join(home.path, expandChapter(settings.s('dl.chapter'), g, at, withId: withId));
         // Same number and title (another group's release): add the id too.
@@ -440,12 +439,28 @@ class Downloads extends ChangeNotifier with Store {
         (await marker.exists() && await marker.readAsString() != key);
   }
 
-  /// A series folder may only hold that series.
-  Future<void> _claimSeries(Directory home, Gallery series) async {
-    final info = File(p.join(home.path, 'info.json'));
-    if (!await info.exists()) return;
+  /// The folder [series]' chapters go in: the one its name and the template give now, or, when that
+  /// isn't its own yet, the one it's in since its site named it otherwise or the template changed.
+  Future<Directory> _homeOf(Gallery series) async {
+    final named = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), series)]));
+    final there = await _seriesIn(named);
+    if (there == series.key) return named;
+    final saved = library.byKey[series.key];
+    if (saved != null && saved.isSeries && !saved.linked) {
+      final home = Directory(library.placeOf(saved.path));
+      // Still in an old library folder, it comes to this place too, unless another title has it.
+      if ([null, series.key].contains(await _seriesIn(home))) return home;
+    }
+    if (there != null) throw _taken();
+    return named;
+  }
+
+  /// The key of the series that has [folder]; empty when something else has it, null when nothing does.
+  Future<String?> _seriesIn(Directory folder) async {
+    final info = File(p.join(folder.path, 'info.json'));
+    if (!await info.exists()) return null;
     final there = Gallery.decode(await info.readAsString());
-    if (there == null || !there.isSeries || there.key != series.key) throw _taken();
+    return there != null && there.isSeries ? there.key : '';
   }
 
   /// Only what the series' chapter filter shows.

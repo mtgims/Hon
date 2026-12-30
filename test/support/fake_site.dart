@@ -82,6 +82,9 @@ class FakeSite {
   /// Ends each chapter's id: a new one lists the same chapters under new addresses.
   String idEnd = '';
 
+  /// Series the site names otherwise now, by id.
+  final renamed = <String, String>{};
+
   /// Chapters listed after the series' own.
   int more = 0;
 
@@ -271,7 +274,7 @@ var extension = {
   }
 
   Map<String, Object?> _series(FakeSeries s) =>
-      {'id': s.id, 'title': s.title, 'tags': s.tags, 'description': 'A made-up series called ${s.title}.'};
+      {'id': s.id, 'title': renamed[s.id] ?? s.title, 'tags': s.tags, 'description': 'A made-up series called ${s.title}.'};
 
   static void _json(HttpResponse res, Object body) {
     res.headers.contentType = ContentType.json;

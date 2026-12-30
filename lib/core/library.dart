@@ -324,6 +324,12 @@ class Library extends ChangeNotifier with Store {
   /// Whether [path] is in the library's folder, the only place anything is written or deleted.
   bool _own(String path) => _roots.any((r) => p.isWithin(r, path));
 
+  /// Where [path] is in [root]: itself, or for one in a folder of [rest], where it goes when it's brought.
+  String placeOf(String path) {
+    final from = [root(), ...rest()].where((r) => p.isWithin(r, path)).fold<String?>(null, (a, b) => a == null || b.length > a.length ? b : a);
+    return from == null ? path : p.join(root(), p.relative(path, from: from));
+  }
+
   Future<void> delete(LibraryItem it) => writes.title((_) async {
         // It may have moved, or its series got chapters, while this waited its turn.
         final now = _at(it.path) ?? byKey[it.gallery.key];
