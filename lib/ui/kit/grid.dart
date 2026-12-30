@@ -404,16 +404,19 @@ class _SelectionScopeState extends State<SelectionScope> {
                   data: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: p.s.onSurface).merge(Theme.of(context).textButtonTheme.style)),
                   child: Padding(
                     padding: const EdgeInsets.only(left: 16, right: 6),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Text(_count, style: const TextStyle(fontWeight: FontWeight.w600)),
-                      line(),
-                      Flexible(
-                        child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(mainAxisSize: MainAxisSize.min, children: widget.actions(context))),
-                      ),
-                      line(),
-                      TextButton(onPressed: sel.all, child: Text(tr('Select all'))),
-                      IconButton(tooltip: tr('Clear (Esc)'), icon: const Icon(Icons.close, size: 18), onPressed: sel.clear),
-                    ]),
+                    child: LayoutBuilder(builder: (context, box) {
+                      final all = TextButton(onPressed: sel.all, child: Text(tr('Select all'))), narrow = box.maxWidth < 420;
+                      return Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text(narrow ? '${sel.keys.length}' : _count, semanticsLabel: _count, style: const TextStyle(fontWeight: FontWeight.w600)),
+                        line(),
+                        Flexible(
+                          child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal, child: Row(mainAxisSize: MainAxisSize.min, children: [...widget.actions(context), if (narrow) all])),
+                        ),
+                        if (!narrow) ...[line(), all],
+                        IconButton(tooltip: tr('Clear (Esc)'), icon: const Icon(Icons.close, size: 18), onPressed: sel.clear),
+                      ]);
+                    }),
                   ),
                 ),
               ),

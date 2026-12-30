@@ -337,7 +337,7 @@ class _SearchScreenState extends State<SearchScreen> {
     return BrowseBeside(
       view: catalogue ? _catalogueView : _sourcesView,
       on: _showing || docked,
-      instead: docked ? _panel(context) : null,
+      instead: docked ? _panel(context, line: false) : null,
       onPicked: docked ? () => s.set('search.panel', false) : null,
       builder: (context, beside, width) {
         final boxed = widget.initial == null && SidebarSearch.of(context), words = _showing ? (catalogue ? looked! : shown.query.text) : '';
@@ -630,7 +630,8 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _panel(BuildContext context) => SidePanel(
+  Widget _panel(BuildContext context, {bool line = true}) => SidePanel(
+        line: line,
         title: tr('Filters'),
         onClose: () => app.settings.set('search.panel', false),
         actions: [

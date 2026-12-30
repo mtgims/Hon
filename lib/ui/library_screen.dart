@@ -91,7 +91,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   final _swipe = CategorySwipe(), _categories = GlobalKey<_SwipeCategoriesState>();
   final _scroll = ScrollController();
-  final _pick = Pick();
+  late final _pick = Pick(onClick: () => _showOptions(false));
+
+  /// Filter, sort and display beside the list, in the picked title's place.
+  bool _options = false, _onScreen = false;
 
   /// How each category's covers were drawn before it became a list, to go back to.
   final _covers = <String, String>{};
@@ -103,7 +106,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<LibraryRow> _rows = const [];
 
   @override
+  void initState() {
+    super.initState();
+    nav.escapes.add(_escape);
+  }
+
+  @override
   void dispose() {
+    nav.escapes.remove(_escape);
     selection.dispose();
     _swipe.dispose();
     _pick.dispose();
@@ -111,6 +121,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _search.dispose();
     _text.dispose();
     super.dispose();
+  }
+
+  void _showOptions(bool on) => on == _options ? null : setState(() => _options = on);
+
+  bool _escape() {
+    if (!mounted || !_options || !_onScreen || !isDesktop(context) || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    _showOptions(false);
+    return true;
   }
 
   // The same card widget while nothing it shows changed, so Flutter skips it when typing in search.
@@ -255,7 +273,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => WidthBuilder(builder: (context, width) => _build(context, width, isDesktop(context) && Beside.fits(width)));
+  Widget build(BuildContext context) {
+    _onScreen = TickerMode.valuesOf(context).enabled;
+    return WidthBuilder(builder: (context, width) => _build(context, width, isDesktop(context) && Beside.fits(width)));
+  }
 
   Widget _build(BuildContext context, double width, bool roomy) => ListenableBuilder(
         listenable: Listenable.merge([app.library, app.shelf, app.shelf.categorySettings, app.settings, app.history, app.summaries, app.localImport.active, app.libraryMove, nav.libraryTab]),
@@ -320,10 +341,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
               : query.isNotEmpty || filters > 0
                   ? tr('No matches')
                   : tr('Nothing in {category} yet', {'category': c.name});
-          final own = beside ? width - Beside.panelOf(width) : width;
+          final docks = desk && width > 440, docked = docks && _options;
+          final own = beside || docked ? width - Beside.panelOf(width) : width;
           final filtersLabel = tr('Filters: {n}', {'n': filters});
           final others = 3 * 48 + (filters == 0 || inBar ? 0.0 : 16 + measureText(context, filtersLabel, Theme.of(context).textTheme.labelLarge).width);
-          void openOptions() => showLibraryOptions(context, c);
+          void openOptions() => docks ? _showOptions(!_options) : showLibraryOptions(context, c);
           // Beside the switch there's no room for its name.
           final options = inBar && filters > 0
               ? IconButton(tooltip: filtersLabel, icon: Badge(label: Text('$filters'), child: const Icon(Icons.filter_list, size: 20)), onPressed: openOptions)
@@ -452,7 +474,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
             }),
           );
           if (!desk) return page;
-          return Beside(on: beside, follow: _pick, shown: (_) => pickedInLibrary(_pick, _allRows(c), books), child: page);
+          return Beside(
+              on: beside || docked,
+              follow: _pick,
+              shown: (_) => beside ? pickedInLibrary(_pick, _allRows(c), books) : null,
+              instead: docked ? _OptionsPanel(c, onClose: () => _showOptions(false)) : null,
+              child: page);
         },
       );
 }
@@ -464,15 +491,19 @@ void setAll(ShelfCategory c) {
 
 /// Filter, sort and display in one sheet, like Mihon. Changes apply right away.
 Future<void> showLibraryOptions(BuildContext context, ShelfCategory c) {
+  _workOutAhead(c);
+  final w = _LibraryOptions(c);
+  return showPanel<void>(context, heightFactor: .7, handle: true, window: const Size(520, 560), builder: (_) => w);
+}
+
+void _workOutAhead(ShelfCategory c) {
   // Most unread and the Unread filter need every title's count, and Title and Source its title in
-  // lower case: worked out a little at a time while the sheet opens, not all in the frame that sorts
-  // (nor in the one that shows the sheet).
+  // lower case: worked out a little at a time while the options open, not all in the frame that sorts
+  // (nor in the one that shows them).
   WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(inSlices(app.libraryRows.titlesFor(c), (t) {
         app.libraryRows.unreadOf(t);
         foldedTitle(t.gallery);
       })));
-  final w = _LibraryOptions(c);
-  return showPanel<void>(context, heightFactor: .7, handle: true, window: const Size(520, 560), builder: (_) => w);
 }
 
 /// Material's tabs, or Apple's segmented control in the iOS style, over the same pages.
@@ -498,32 +529,174 @@ class _OptionTabs extends StatelessWidget {
   }
 }
 
-class _LibraryOptions extends StatelessWidget {
+/// What a category's list can be filtered, sorted and shown by.
+class _Options {
+  const _Options(this.c);
   final ShelfCategory c;
-  const _LibraryOptions(this.c);
+
+  static Listenable get changes => Listenable.merge([app.shelf, app.shelf.categorySettings, app.settings]);
+
+  bool get _saved => c.id == Shelf.savedId;
 
   void _set(String k, Object? v) {
     v == null ? c.filter.remove(k) : c.filter[k] = v;
     app.shelf.categoryChanged(c);
   }
 
+  static Widget _pick(BuildContext context, String title, bool on, VoidCallback tap, {IconData? icon}) => FieldRow(
+      title: title,
+      leading: icon == null ? null : Icon(icon, size: 20),
+      small: true,
+      onTap: tap,
+      selected: on,
+      control: SizedBox(width: 40, child: on ? Icon(Icons.check, color: Palette(context).s.primary) : null));
+
+  static Widget _switch(String title, bool on, ValueChanged<bool> set) =>
+      FieldRow(title: title, small: true, onTap: () => set(!on), control: AppSwitch(value: on, onChanged: set));
+
+  List<Widget> have(BuildContext context) {
+    final f = c.filter;
+    final (key, yes, no) = _saved ? ('library', tr('In the library'), tr('Not in the library')) : ('downloaded', tr('Downloaded'), tr('Not downloaded'));
+    return [
+      _switch(tr('Unread'), f['unread'] == true, (v) => _set('unread', v ? true : null)),
+      for (final (title, v) in [(yes, 'yes'), (no, 'no')]) _pick(context, title, f[key] == v, () => _set(key, f[key] == v ? null : v)),
+    ];
+  }
+
+  /// Each filter that picks one of several: its name, its key and what there is.
+  List<(String, String, Map<String, String>)> get lists {
+    final all = app.libraryRows.titlesFor(c);
+    final sources = {for (final t in all) t.gallery.source}.toList()..sort();
+    return [
+      (tr('Source'), 'source', {for (final s in sources) s: s == 'local' ? tr('Local') : sourceNameOf(s)}),
+      (tr('Language'), 'language', {for (final l in app.libraryRows.languagesIn(c, all)) l: l}),
+    ].where((l) => l.$3.length > 1).toList();
+  }
+
+  List<Widget> rowsOf(BuildContext context, (String, String, Map<String, String>) list) {
+    final (_, key, choices) = list;
+    return [for (final e in choices.entries) _pick(context, e.value, c.filter[key] == e.key, () => _set(key, c.filter[key] == e.key ? null : e.key))];
+  }
+
+  /// [list] as one row that opens its choices.
+  Widget menuOf((String, String, Map<String, String>) list) {
+    final (title, key, choices) = list;
+    final now = c.filter[key];
+    return Builder(
+      builder: (context) => FieldRow(
+        title: title,
+        small: true,
+        control: Row(mainAxisSize: MainAxisSize.min, children: [
+          Flexible(
+              child: Text(choices[now] ?? tr('Any'),
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: now == null ? Palette(context).muted : Palette(context).s.primary))),
+          choiceArrow(context),
+        ]),
+        onTap: () => showActions(context, [
+          MenuAct.header(title),
+          MenuAct(tr('Any'), () => _set(key, null), checked: now == null),
+          for (final e in choices.entries) MenuAct(e.value, () => _set(key, e.key), checked: now == e.key),
+        ]),
+      ),
+    );
+  }
+
+  List<Widget> sorts(BuildContext context) => [
+        for (final e in librarySorts.entries)
+          _pick(context, e.value, c.sort == e.key, () {
+            c.sort = e.key;
+            app.shelf.categoryChanged(c);
+          }),
+      ];
+
+  List<Widget> covers(BuildContext context) {
+    void show(String layout) {
+      c.display = layout;
+      app.shelf.categoryChanged(c);
+    }
+
+    return [
+      _pick(context, tr('Same as everywhere ({layout})', {'layout': gridLayouts[app.settings.s('grid.layout')]?.$1.toLowerCase()}), c.display.isEmpty,
+          () => show(''), icon: Icons.settings_outlined),
+      for (final e in gridLayouts.entries) _pick(context, e.value.$1, c.display == e.key, () => show(e.key), icon: e.value.$2),
+      if (coversPerRow(context))
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [Text(tr('Covers per row'), style: RowText.title(context)), const CoversPerRow()]),
+        )
+      else
+        FieldRow(
+          title: tr('Cover size'),
+          wide: true,
+          control: AppSlider(value: coverWidth(context).clamp(90, 420), min: 90, max: 420, onChanged: (v) => app.settings.set('grid.width', v)),
+        ),
+    ];
+  }
+
+  List<Widget> get tabs => _saved
+      ? const []
+      : [
+          Section(title: tr('Tabs'), children: [
+            _switch(tr('Show how many titles each tab holds'), app.settings.b('lib.tabCounts'), (v) => app.settings.set('lib.tabCounts', v)),
+          ]),
+        ];
+}
+
+/// The options beside the list on computers, which shows each change as it's made.
+class _OptionsPanel extends StatefulWidget {
+  const _OptionsPanel(this.c, {required this.onClose});
+  final ShelfCategory c;
+  final VoidCallback onClose;
+  @override
+  State<_OptionsPanel> createState() => _OptionsPanelState();
+}
+
+class _OptionsPanelState extends State<_OptionsPanel> {
+  @override
+  void initState() {
+    super.initState();
+    _workOutAhead(widget.c);
+  }
+
+  @override
+  void didUpdateWidget(_OptionsPanel old) {
+    super.didUpdateWidget(old);
+    if (old.c.id != widget.c.id) _workOutAhead(widget.c);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: _Options.changes,
+        builder: (context, _) {
+          final c = widget.c, o = _Options(c);
+          return SidePanel(
+            title: c.name,
+            line: false,
+            onClose: widget.onClose,
+            actions: [if (c.filter.isNotEmpty) TextButton(onPressed: () => setAll(c), child: Text(tr('Clear filters')))],
+            child: ListView(primary: false, padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
+              Section(title: tr('Filter'), children: [...o.have(context), for (final l in o.lists) o.menuOf(l)]),
+              Section(title: tr('Sort'), children: o.sorts(context)),
+              Section(title: tr('Display'), children: o.covers(context)),
+              ...o.tabs,
+            ]),
+          );
+        },
+      );
+}
+
+class _LibraryOptions extends StatelessWidget {
+  final ShelfCategory c;
+  const _LibraryOptions(this.c);
+
   @override
   Widget build(BuildContext context) => DefaultTabController(
         length: 3,
         child: ListenableBuilder(
-          listenable: Listenable.merge([app.shelf, app.shelf.categorySettings, app.settings]),
+          listenable: _Options.changes,
           builder: (context, _) {
-            final p = Palette(context);
-            Widget mark(bool on) => SizedBox(width: 40, child: on ? Icon(Icons.check, color: p.s.primary) : null);
-            Widget pick(String title, bool on, VoidCallback tap, {IconData? icon}) =>
-                FieldRow(title: title, leading: icon == null ? null : Icon(icon, size: 20), small: true, onTap: tap, selected: on, control: mark(on));
             Widget page(List<Widget> children) => ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 24), children: children);
-            final f = c.filter, saved = c.id == Shelf.savedId;
-            final all = app.libraryRows.titlesFor(c);
-            final sources = {for (final t in all) t.gallery.source}.toList()..sort();
-            final langs = app.libraryRows.languagesIn(c, all);
-            String sourceName(String s) => s == 'local' ? tr('Local') : sourceNameOf(s);
-            final (key, yes, no) = saved ? ('library', tr('In the library'), tr('Not in the library')) : ('downloaded', tr('Downloaded'), tr('Not downloaded'));
+            final f = c.filter, o = _Options(c);
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
@@ -537,68 +710,11 @@ class _LibraryOptions extends StatelessWidget {
               Expanded(
                 child: TabBarView(children: [
                   page([
-                    Section(children: [
-                      FieldRow(
-                          title: tr('Unread'),
-                          small: true,
-                          onTap: () => _set('unread', f['unread'] == true ? null : true),
-                          control: AppSwitch(value: f['unread'] == true, onChanged: (v) => _set('unread', v ? true : null))),
-                      pick(yes, f[key] == 'yes', () => _set(key, f[key] == 'yes' ? null : 'yes')),
-                      pick(no, f[key] == 'no', () => _set(key, f[key] == 'no' ? null : 'no')),
-                    ]),
-                    if (sources.length > 1)
-                      Section(title: tr('Source'), children: [
-                        for (final s in sources) pick(sourceName(s), f['source'] == s, () => _set('source', f['source'] == s ? null : s)),
-                      ]),
-                    if (langs.length > 1)
-                      Section(title: tr('Language'), children: [
-                        for (final l in langs) pick(l, f['language'] == l, () => _set('language', f['language'] == l ? null : l)),
-                      ]),
+                    Section(children: o.have(context)),
+                    for (final l in o.lists) Section(title: l.$1, children: o.rowsOf(context, l)),
                   ]),
-                  page([
-                    Section(children: [
-                      for (final e in librarySorts.entries)
-                        pick(e.value, c.sort == e.key, () {
-                          c.sort = e.key;
-                          app.shelf.categoryChanged(c);
-                        }),
-                    ]),
-                  ]),
-                  page([
-                    Section(title: tr('Covers'), children: [
-                      pick(tr('Same as everywhere ({layout})', {'layout': gridLayouts[app.settings.s('grid.layout')]?.$1.toLowerCase()}), c.display.isEmpty, () {
-                        c.display = '';
-                        app.shelf.categoryChanged(c);
-                      }, icon: Icons.settings_outlined),
-                      for (final e in gridLayouts.entries)
-                        pick(e.value.$1, c.display == e.key, () {
-                          c.display = e.key;
-                          app.shelf.categoryChanged(c);
-                        }, icon: e.value.$2),
-                      if (coversPerRow(context)) Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 8, children: [Text(tr('Covers per row'), style: RowText.title(context)), const CoversPerRow()]),
-                      ) else FieldRow(
-                        title: tr('Cover size'),
-                        small: true,
-                        control: SizedBox(
-                          width: 180,
-                          child: AppSlider(
-                              value: coverWidth(context).clamp(90, 420),
-                              min: 90,
-                              max: 420,
-                              onChanged: (v) => app.settings.set('grid.width', v)),
-                        ),
-                      ),
-                    ]),
-                    if (!saved)
-                      Section(title: tr('Tabs'), children: [
-                        FieldRow(
-                            title: tr('Show how many titles each tab holds'),
-                            small: true,
-                            control: AppSwitch(value: app.settings.b('lib.tabCounts'), onChanged: (v) => app.settings.set('lib.tabCounts', v))),
-                      ]),
-                  ]),
+                  page([Section(children: o.sorts(context))]),
+                  page([Section(title: tr('Covers'), children: o.covers(context)), ...o.tabs]),
                 ]),
               ),
             ]);

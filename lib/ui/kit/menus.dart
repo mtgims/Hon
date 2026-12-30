@@ -430,11 +430,14 @@ Future<T?> showPanel<T>(BuildContext context,
 
 /// Beside what it changes, at the window's end: on computers, where a sheet would hide it.
 class SidePanel extends StatelessWidget {
-  const SidePanel({super.key, required this.title, required this.onClose, this.actions = const [], this.footer, required this.child});
+  const SidePanel({super.key, required this.title, required this.onClose, this.actions = const [], this.footer, this.line = true, required this.child});
   final String title;
   final VoidCallback onClose;
   final List<Widget> actions;
   final Widget? footer;
+
+  /// At its edge, where nothing else draws one.
+  final bool line;
 
   /// Scrolls by itself.
   final Widget child;
@@ -445,7 +448,7 @@ class SidePanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette(context);
     return Container(
-      decoration: BoxDecoration(color: p.sidebar, border: Border(left: BorderSide(color: p.border))),
+      decoration: BoxDecoration(color: p.sidebar, border: line ? Border(left: BorderSide(color: p.border)) : null),
       child: Material(type: MaterialType.transparency, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),

@@ -536,7 +536,6 @@ void main() {
     expect(find.text('2 left'), findsOneWidget);
     expect(find.text('Finished'), findsOneWidget);
 
-    // One sheet for filter, sort and display, as Mihon has; changes apply as they are made.
     Future<void> sheet([String tab = '']) async {
       await t.tap(find.byIcon(Icons.filter_list).first);
       await t.pumpAndSettle();
@@ -547,7 +546,7 @@ void main() {
     }
 
     Future<void> close() async {
-      await t.tapAt(const Offset(5, 5));
+      await t.tap(find.byTooltip('Close'));
       await t.pumpAndSettle();
     }
 
@@ -576,6 +575,8 @@ void main() {
 
     await category(t, 'Reading');
     await sheet('Display');
+    await t.ensureVisible(find.text('Detailed list'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Detailed list'));
     await t.pumpAndSettle();
     await close();
@@ -633,7 +634,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Not in the library'));
       await t.pumpAndSettle();
-      await t.tapAt(const Offset(5, 5));
+      layout == 'desktop' ? await t.tap(find.byTooltip('Close')) : await t.tapAt(const Offset(5, 5));
       await t.pumpAndSettle();
       expect(shown(), ['Delta']);
 

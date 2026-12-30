@@ -15,6 +15,11 @@ import 'widgets.dart' show CoverSettled, Watch;
 /// The title a wide desktop page shows beside its list. Cards tell it what's clicked and follow it
 /// for their outline, like a [Selection].
 class Pick extends ChangeNotifier {
+  Pick({this.onClick});
+
+  /// Any title was clicked, also the one shown already.
+  final VoidCallback? onClick;
+
   String? _wanted, _key;
   Object? _item;
   String? get key => _key;
@@ -46,6 +51,7 @@ class Pick extends ChangeNotifier {
 
   /// Shows [key]; true for the second click of a double one.
   bool click(String key, [Object? item]) {
+    onClick?.call();
     final twice = _last == key && (_once?.isActive ?? false);
     _once?.cancel();
     _last = key;
@@ -118,7 +124,7 @@ class Beside extends StatelessWidget {
   static bool fits(double width) => width >= 960;
 
   /// The title's own width, of a page [width] wide.
-  static double panelOf(double width) => (width * .32).clamp(330.0, 400.0);
+  static double panelOf(double width) => math.min((width * .32).clamp(330.0, 400.0), width / 2);
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(

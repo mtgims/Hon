@@ -1364,7 +1364,8 @@ Future<void> tourPages(Audit a) async {
   await t.tap(find.byTooltip(tr('Filter, sort and display')).hitTestable().first);
   await settle(t, 3);
   await a.check('Library › filter, sort and display');
-  await t.tap(find.text(tr('Display')).hitTestable().first);
+  await t.ensureVisible(find.text(tr('Display')).first);
+  await t.tap(find.text(tr('Display')).first);
   await settle(t, 2);
   await a.check('Library › filter, sort and display › Display');
   await a.close();
