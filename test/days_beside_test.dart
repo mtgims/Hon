@@ -101,8 +101,29 @@ void main() {
     expect(find.byType(GalleryCard), findsNWidgets(2));
   });
 
+  testWidgets('a selected row of several chapters marks each once, also with its own rows selected', (t) async {
+    await start(t, layout: 'desktop', size: const Size(1400, 860));
+    app.shelf.add(series('1', 'Alpha', 1));
+    app.shelf.refresh(series('1', 'Alpha', 4));
+    await open(t, const NewChaptersScreen());
+    expect(inPanel('Read: Chapter 2'), findsOneWidget);
+    await t.tap(find.byTooltip('Show each chapter'));
+    await t.pumpAndSettle();
+    expect(find.byType(GalleryCard), findsNWidgets(4));
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.tap(row('Chapters 2–4'));
+    await t.tap(row('Chapter 3'));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await t.pumpAndSettle();
+    app.downloads.setPaused(true);
+    await t.tap(find.descendant(of: find.byType(SelectionScope), matching: find.text('Download')));
+    await t.pump();
+    expect([for (final k in app.downloads.tasks) k.gallery.chapter], ['2', '3', '4']);
+  });
+
   testWidgets('Ctrl+click picks several chapters, two of one series too, to mark together', (t) async {
     await start(t, layout: 'desktop', size: const Size(1400, 860));
+    app.settings.set('upd.bySeries', false);
     app.shelf.add(series('1', 'Alpha', 2));
     app.shelf.refresh(series('1', 'Alpha', 4));
     await open(t, const NewChaptersScreen());

@@ -96,6 +96,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Reader settings on computers.** A button in the reader's bar opens them beside the page, so you see each change as you make it.
 
 ### Changed
+- **One row per series in Updates.** New chapters of a series found the same day share a row: “Chapters 91–100”. Tap it to read the first unread one, or the arrow to see each. Turn it off in Settings › Library.
 - **Manga opens right to left.** Hon goes by the title's kind. If you had changed Reading mode, manga keeps it. Change it for one title in the reader, or for all in Settings › Reader › Reading mode for manga.
 - **Wide drawings at full width.** In continuous scroll with narrower pages, a drawing across two pages now fills the screen's width. Turn it off in Settings › Reader › Wide drawings use the full width.
 - **Page fit and Two pages for each title.** What you pick in the reader stays with that title, as Reading mode does. Settings › Reader holds what the others open with. In continuous scroll, where neither does anything, both buttons are gone.

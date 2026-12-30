@@ -16,6 +16,15 @@ class SeriesSource extends Source {
   SeriesSource([this.id = 'site']);
   var count = 3;
   Exception? error;
+
+  /// The chapters asked for, to read them.
+  final opened = <String>[];
+  @override
+  Future<Gallery> chapter(Gallery series, String id, {Object? stop}) async {
+    opened.add(id);
+    throw SourceException('Site is down', source: 'site');
+  }
+
   @override
   final String id;
   @override
@@ -79,9 +88,21 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Today'), findsOneWidget);
       Finder listed(String chapter) => find.descendant(of: find.byType(ListView), matching: find.text(chapter));
+      expect(listed('Chapters 4–5'), findsOneWidget);
+      expect(listed('Chapter 5'), findsNothing);
+      await t.tap(find.byTooltip('Show each chapter'));
+      await t.pumpAndSettle();
       expect(listed('Chapter 5'), findsOneWidget);
       expect(listed('Chapter 4'), findsOneWidget);
       expect(listed('Chapter 3'), findsNothing);
+      await t.tap(find.byTooltip('Hide each chapter'));
+      await t.pumpAndSettle();
+      expect(listed('Chapter 5'), findsNothing);
+      app.settings.set('upd.bySeries', false);
+      await t.pumpAndSettle();
+      expect(listed('Chapter 5'), findsOneWidget);
+      expect(listed('Chapter 4'), findsOneWidget);
+      expect(listed('Chapters 4–5'), findsNothing);
       expect(find.text('2 new chapters'), findsOneWidget);
       // The last check is the list's first line, not a subtitle that makes the title taller.
       final checked = find.textContaining('Checked ');
@@ -186,6 +207,51 @@ void main() {
     expect(app.downloads.taskFor(a.chapterOf(const Chapter(id: '2', title: ''))), isNotNull);
     expect(find.byTooltip('Cancel download'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a row of several chapters downloads and marks them all, and reads the first unread', (t) async {
+    final src = await start(t);
+    final a = series('1', 'Alpha', 5);
+    Gallery chapter(int n) => a.chapterOf(a.chapters[n - 1]);
+    app.shelf.add(series('1', 'Alpha', 1));
+    app.shelf.refresh(a);
+    app.downloads.setPaused(true);
+    app.history.markRead([chapter(2)]);
+    src.count = 5;
+    await t.pumpWidget(const MaterialApp(home: NewChaptersScreen()));
+    await t.pumpAndSettle();
+    expect(find.text('Chapters 2–5'), findsOneWidget);
+    double shade() => t.widget<Opacity>(find.ancestor(of: find.text('Chapters 2–5'), matching: find.byType(Opacity)).first).opacity;
+    expect(shade(), 1, reason: 'half read');
+
+    await t.tap(find.byTooltip('Download'));
+    await t.pump();
+    expect([for (final k in app.downloads.tasks) k.gallery.chapter], ['2', '3', '4', '5']);
+    await t.tap(find.byTooltip('Cancel download'));
+    await t.pumpAndSettle();
+    expect(app.downloads.tasks, isEmpty);
+
+    await t.tap(find.text('Alpha'));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(src.opened, ['3'], reason: '2 was read');
+    Navigator.of(t.element(find.byType(NewChaptersScreen, skipOffstage: false))).popUntil((r) => r.isFirst);
+    await t.pumpAndSettle();
+
+    await t.longPress(find.text('Chapters 2–5'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Mark read'));
+    await t.pumpAndSettle();
+    expect([for (var n = 1; n <= 5; n++) if (app.history.finished(chapter(n))) n], [2, 3, 4, 5]);
+    expect(shade(), .5);
+
+    app.history.markUnread([chapter(4), chapter(5)]);
+    app.settings.set('upd.unread', true);
+    await t.pumpAndSettle();
+    expect(find.text('Chapters 4–5'), findsOneWidget, reason: 'the read ones are left out');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 7));
   });
 
   testWidgets('the bar shows Updates second with its count, which clears once Updates is open', (t) async {

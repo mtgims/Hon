@@ -1155,6 +1155,11 @@ Future<void> tourSections(Audit a) async {
       await settle(t);
       await a.check('Updates, with new chapters');
       await a.menusHere();
+      await t.tap(find.byTooltip(tr('Show each chapter')).hitTestable().first);
+      await settle(t);
+      await a.check('Updates, each chapter of a row');
+      await t.tap(find.byTooltip(tr('Hide each chapter')).hitTestable().first);
+      await settle(t);
       await unchecked(a);
     }
     if (s == 'search' && !a.touch) {

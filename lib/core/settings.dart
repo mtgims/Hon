@@ -224,6 +224,7 @@ const options = <Opt>[
   }),
   Opt('upd.notify', 'Library', 'Notify about new chapters', SType.toggle, false, main: true),
   Opt('upd.unread', 'Library', 'Updates shows unread chapters only', SType.toggle, false),
+  Opt('upd.bySeries', 'Library', 'Updates shows one row per series', SType.toggle, true),
   Opt('upd.downloaded', 'Library', 'Check downloaded series too', SType.toggle, false),
   Opt('lib.count', 'Library', 'Show how many titles there are', SType.toggle, false),
   Opt('lib.tabCounts', 'Library', 'Show how many titles each tab holds', SType.toggle, false),
