@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
@@ -36,6 +37,13 @@ TransportResponse ok(String body) => TransportResponse(200, const {}, Stream.val
 Matcher fails(String code) => throwsA(isA<TransportException>().having((e) => e.code, 'code', code));
 
 void main() {
+  test('a connection the system closed is a network failure', () async {
+    // As HttpClient.openUrl throws it on Android, once Hon was out of sight for a while.
+    final t = HttpOverrides.runZoned(DartTransport.new, createHttpClient: (_) => _Closed());
+    await expectLater(t.send('GET', Uri.parse('https://site.test/a'), {}, null, const Duration(seconds: 5)),
+        throwsA(isA<TransportException>().having((e) => (e.code, e.message), 'code and message', ('network', 'Could not reach site.test: Connection reset by peer'))));
+  });
+
   test('a body nobody wants is let go of when it never ends, or is long', () async {
     var listening = false;
     await endless((on) => listening = on).drain(within: const Duration(milliseconds: 100)).timeout(const Duration(seconds: 3));
@@ -161,4 +169,11 @@ void main() {
       await expectLater(trickle.arriving(stall: stall).drain<void>(), fails('timeout'));
     });
   });
+}
+
+class _Closed implements HttpClient {
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async => throw const OSError('Connection reset by peer', 104);
+  @override
+  dynamic noSuchMethod(Invocation i) => null;
 }

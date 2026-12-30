@@ -231,6 +231,9 @@ class DartTransport implements Transport {
       throw TransportException('timeout', '${uri.host} did not answer in ${timeout.inSeconds} s');
     } on SocketException catch (e) {
       throw TransportException('network', 'Could not reach ${uri.host}: ${e.osError?.message ?? e.message}');
+    } on OSError catch (e) {
+      // HttpClient lets some through as they are: a connection the system closed while it was away.
+      throw TransportException('network', 'Could not reach ${uri.host}: ${e.message}');
     } on HandshakeException catch (e) {
       // The OS error says why: untrusted or expired certificate, name mismatch.
       final why = e.osError?.message.trim().replaceFirst(RegExp(r'\s*\([^()]*\.cc:\d+\)$'), '');
