@@ -76,7 +76,9 @@ Changes that go against these aren't accepted.
   (`lib/core/store.dart`). Both keep a failed write, retry it and show it in the app, so don't
   write those files any other way. A breaking change to one of these formats is listed in the
   CHANGELOG's header comment, and comes with a test that the old format still reads.
-- A new dependency needs a reason and a licence compatible with GPL-3.0.
+- A new dependency needs a reason and a licence compatible with GPL-3.0. When a `pubspec.lock` or
+  `Cargo.lock` changes, `tool/check_packages.sh` (Linux) looks its packages up in the public list
+  of known security holes; CI does too, and each week. One with a hole is updated or replaced.
 - A line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), written for the people who
   use the app: a short headline and a sentence, no technical words (the comment at the top of
   that file explains how, and the sections and versions).
@@ -90,6 +92,8 @@ Changes that go against these aren't accepted.
   fine: people expect it. A whole feature, or anything nobody would look for on that item,
   needs a visible home. Never add a button, a menu or an extra tap to a common action only to
   make something else easier to find. Before adding an entry, look for the feature's existing ones, and move or merge them.
+- No action by gesture alone: what's behind a hold or a swipe can also be reached by right-click,
+  a key or a button, and has a name for screen readers (WCAG 2.2 AA).
 - New screens are checked at 1400, 940 and 640 px wide, in the touch layout, on a tablet and
   with Settings › Appearance › Style set to iOS. `test/ui_audit_test.dart` tours every screen
   for overflow, cut-off labels, touch targets and contrast; a new screen gets a step there.

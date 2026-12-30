@@ -1,0 +1,24 @@
+# Known security holes in the packages Hon uses: each week, since new ones are found in versions
+# already here, and whenever a lock file changes.
+name: Known holes
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  push:
+    branches: [main]
+    paths: ['**/pubspec.lock', '**/Cargo.lock', tool/check_packages.sh, .github/workflows/packages.yml]
+  pull_request:
+    paths: ['**/pubspec.lock', '**/Cargo.lock', tool/check_packages.sh, .github/workflows/packages.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tool/check_packages.sh
