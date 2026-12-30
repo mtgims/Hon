@@ -800,7 +800,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('on a small phone with large text, every button of an empty Library can be reached', (t) async {
+  testWidgets('on a small phone with large text, everything in an empty Library can be reached', (t) async {
     await start(t, layout: 'touch', size: const Size(360, 560), style: 'material');
     t.platformDispatcher.textScaleFactorTestValue = 1.3;
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
@@ -809,7 +809,7 @@ void main() {
     nav.go('library');
     await t.pumpAndSettle();
     expect(t.takeException(), isNull);
-    final last = find.widgetWithText(OutlinedButton, 'Import a full backup…');
+    final last = find.widgetWithText(FieldRow, 'Import a full backup…');
     await t.drag(find.text('Nothing here yet'), const Offset(0, -900));
     await t.pumpAndSettle();
     expect(t.getRect(last).bottom, lessThanOrEqualTo(t.getRect(find.byType(NavigationBar)).top));

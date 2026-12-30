@@ -37,6 +37,7 @@ import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/extensions/extensions.dart' show Installed, NeedsOk, PreviousVersion;
+import 'package:hon/ui/empty_library.dart';
 import 'package:hon/ui/first_start.dart';
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/core/reading.dart';
@@ -1235,6 +1236,11 @@ Future<void> tourPages(Audit a) async {
     await settle(t, 6);
     await a.check('First start › library folder');
   }
+  root.pop();
+  await settle(t, 6);
+  root.push(MaterialPageRoute<void>(builder: (_) => Scaffold(body: SafeArea(child: EmptyLibrary(tr('Nothing here yet'))))));
+  await settle(t, 6);
+  await a.check('Library, empty');
   root.pop();
   await settle(t, 6);
   app.settings

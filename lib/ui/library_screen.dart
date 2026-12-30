@@ -18,10 +18,9 @@ import 'library_folder.dart';
 import 'library_top.dart';
 import 'move_screen.dart';
 import 'downloads_screen.dart';
+import 'empty_library.dart';
 import 'gallery_card.dart';
 import 'import_screen.dart';
-import 'backup_screen.dart';
-import 'mihon_screen.dart';
 import 'settings_screen.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
@@ -414,17 +413,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           ? withHeader(EmptyState(Icons.sync, tr('Updating your library…')))
                           : app.library.scanning
                           ? withHeader(const Center(child: Spinner()))
-                          : withHeader(EmptyState(Icons.collections_bookmark_outlined, empty,
-                              page: true,
-                              action: filters > 0
-                                  ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters')))
-                                  : total == 0
-                                      ? Wrap(alignment: WrapAlignment.center, spacing: Gaps.min, runSpacing: Gaps.min, children: [
-                                          if (!saved) FilledButton.icon(onPressed: () => nav.go('home'), icon: const Icon(Icons.explore_outlined, size: 18), label: Text(tr('Browse'))),
-                                          for (final a in [...importActions(context), MenuAct(tr('Import from Mihon…'), () => openMihonImport(context), icon: Icons.move_to_inbox_outlined), MenuAct(tr('Import a full backup…'), () => importBackup(context), icon: Icons.settings_backup_restore)])
-                                            OutlinedButton.icon(onPressed: a.run, icon: Icon(a.icon, size: 18), label: Text(a.label)),
-                                        ])
-                                      : null)))
+                          : withHeader(total == 0 && filters == 0
+                              ? EmptyLibrary(empty, browse: !saved)
+                              : EmptyState(Icons.collections_bookmark_outlined, empty,
+                                  page: true, action: filters > 0 ? OutlinedButton(onPressed: () => setAll(c), child: Text(tr('Clear filters'))) : null)))
                       : SelectionScope(
                           selection: selection,
                           actions: (b) {
