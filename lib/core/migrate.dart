@@ -34,7 +34,7 @@ class Migration {
 }
 
 /// Moves [titles]: same categories and date added, progress by chapter number, and the chapter
-/// filter and reading mode copied unless the new one has its own. The library, the settings and
+/// filter and what the reader remembers copied unless the new one has its own. The library, the settings and
 /// the history each change once, however many titles there are.
 Future<Migration> migrate(List<Move> titles, {required History history, required Shelf shelf, required Settings settings}) async {
   final s = settings;
@@ -42,21 +42,21 @@ Future<Migration> migrate(List<Move> titles, {required History history, required
   final along = {for (final m in titles) m.from.seriesKey: filterAlong(s, m.from, m.to, m.language)};
   final readings = await history.copyReadings([for (final m in titles) (from: m.from, to: m.to, filter: along[m.from.seriesKey]!)]);
   final replaced = shelf.replace([for (final m in titles) (from: m.from.seriesKey, to: m.to, filesKept: m.filesKept)]);
-  final filters = <String, ChapterFilter>{}, modes = <String, String>{};
+  final filters = <String, ChapterFilter>{}, picked = {for (final c in SeriesChoice.values) c: <String, String>{}};
   for (final (:from, :to, old: _, there: _, wasLeftOut: _, toLeftOut: _) in replaced) {
     final filter = along[from]!;
     if ((s.hasChapterFilter(from) || filter.languages.length != s.chapterFilterFor(from).languages.length) && !s.hasChapterFilter(to)) filters.putIfAbsent(to, () => filter);
-    if (s.seriesMode(from) case final mode? when s.seriesMode(to) == null) modes.putIfAbsent(to, () => mode);
+    for (final MapEntry(key: c, value: choices) in picked.entries) {
+      if (s.seriesChoice(c, from) case final own? when s.seriesChoice(c, to) == null) choices.putIfAbsent(to, () => own);
+    }
   }
-  s
-    ..setChapterFilters(filters)
-    ..setSeriesModes(modes);
+  s.setChapterFilters(filters);
+  picked.forEach(s.setSeriesChoices);
 
   return Migration._(readings, {for (final r in replaced) if (r.there == null) r.from: r.to}, () async {
     shelf.undoReplace(replaced);
-    s
-      ..setChapterFilters({for (final k in filters.keys) k: null})
-      ..setSeriesModes({for (final k in modes.keys) k: null});
+    s.setChapterFilters({for (final k in filters.keys) k: null});
+    picked.forEach((c, choices) => s.setSeriesChoices(c, {for (final k in choices.keys) k: null}));
     await history.takeBack(readings);
   });
 }

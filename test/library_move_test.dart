@@ -238,7 +238,7 @@ void main() {
     }
     app.settings
       ..setChapterFilter('a:title-7', const ChapterFilter(languages: {'en'}))
-      ..setSeriesMode('a:title-8', 'rtl');
+      ..setSeriesChoices(SeriesChoice.mode, {'a:title-8': 'rtl'});
     final m = await looked(titles, [site]);
     expect(m.chosen, 120);
     m.toggle('a:title-3');
@@ -256,7 +256,7 @@ void main() {
     expect(app.shelf.entries.keys.where((k) => k.startsWith('a:')), ['a:title-3']);
     expect([app.shelf['b:title-7']!.categories, app.shelf['b:title-7']!.added], [[cat.id], added]);
     expect(app.settings.chapterFilterFor('b:title-7').languages, {'en'});
-    expect(app.settings.seriesMode('b:title-8'), 'rtl');
+    expect(app.settings.seriesChoice(SeriesChoice.mode, 'b:title-8'), 'rtl');
     await app.history.loadSeries('b:title-7');
     expect(app.history.finished(site.pages[7].chapterOf(site.pages[7].chapters[1])), isTrue);
     expect(app.history.lastReadIn('b:title-7'), isNotNull);
@@ -267,7 +267,7 @@ void main() {
     expect(app.shelf.entries.length, 120);
     expect((await app.history.everything()).keys.where((k) => k.startsWith('b:')), isEmpty);
     expect(app.history.anyIn('b:title-7'), isFalse);
-    expect((app.settings.hasChapterFilter('b:title-7'), app.settings.seriesMode('b:title-8')), (false, null));
+    expect((app.settings.hasChapterFilter('b:title-7'), app.settings.seriesChoice(SeriesChoice.mode, 'b:title-8')), (false, null));
     expect((m.chosen, m.canUndo), (119, false));
   });
 

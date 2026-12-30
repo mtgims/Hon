@@ -155,7 +155,7 @@ class LocalImport extends ChangeNotifier {
       if (it == null) continue;
       add.add(it.gallery);
       final series = it.gallery.seriesKey;
-      if (work.into == null && (work.work.comic?.rightToLeft ?? false) && _settings.seriesMode(series) == null) _settings.setSeriesMode(series, 'rtl');
+      if (work.into == null && (work.work.comic?.rightToLeft ?? false) && _settings.seriesChoice(SeriesChoice.mode, series) == null) _settings.setSeriesChoices(SeriesChoice.mode, {series: 'rtl'});
       if (work.into != null && _shelf.contains(it.gallery)) await _shelf.refresh(it.gallery, news: false);
     }
     if (add.isNotEmpty) _shelf.addAll(add, categories: categories);

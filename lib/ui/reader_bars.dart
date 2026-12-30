@@ -56,12 +56,10 @@ mixin _ReaderBars on _ReaderBase {
     final bg = p.s.surface.withValues(alpha: .95);
     final shown = _shownPage;
     // f gets the button's context so its menu opens next to it.
-    Widget tool(IconData i, String label, void Function(BuildContext)? f, {bool on = false}) => Expanded(
+    Widget tool(IconData i, String label, void Function(BuildContext) f, {bool on = false}) => Expanded(
           child: Builder(builder: (c) => InkWell(
-            onTap: f == null ? null : () => f(c),
-            child: Opacity(
-              opacity: f == null ? .35 : 1,
-              child: Padding(
+            onTap: () => f(c),
+            child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(i, size: 23, color: on ? p.s.primary : p.s.onSurface),
@@ -73,35 +71,32 @@ mixin _ReaderBars on _ReaderBase {
                 ),
               ]),
             ),
-            ),
           )),
         );
-    void choose(BuildContext at, String key, {void Function(String)? set}) {
-      final o = opt(key);
-      final now = key == 'reader.mode' ? mode : s.s(key);
-      showActions(at, [
-        MenuAct.header(o.label),
-        for (final e in o.choiceLabels.entries)
-          MenuAct(e.value, () => (set ?? (v) => s.set(key, v))(e.key), checked: now == e.key),
-      ]);
-    }
+    void choose(BuildContext at, String key, String now, void Function(String) set) => showActions(at, [
+          MenuAct.header(opt(key).label),
+          for (final e in opt(key).choiceLabels.entries) MenuAct(e.value, () => set(e.key), checked: now == e.key),
+        ]);
 
-    final tools = <(IconData, String, String, void Function(BuildContext)?, bool)>[
-      (Icons.auto_stories_outlined, tr('Reading mode'), modeShortNames[mode]!, (c) => choose(c, 'reader.mode', set: _setMode), false),
-      (
-        Icons.fit_screen_outlined,
-        tr('Page fit'),
-        webtoon ? tr('Fit') : opt('reader.fit').choiceLabels[s.s('reader.fit')]!,
-        webtoon ? null : (c) => choose(c, 'reader.fit'),
-        false
-      ),
-      (
-        Icons.menu_book_outlined,
-        tr('Pages'),
-        _two(MediaQuery.sizeOf(context)) ? tr('Two pages') : tr('One page'),
-        webtoon ? null : (c) => choose(c, 'reader.double'),
-        false
-      ),
+    final tools = <(IconData, String, String, void Function(BuildContext), bool)>[
+      (Icons.auto_stories_outlined, tr('Reading mode'), modeShortNames[mode]!, (c) => choose(c, 'reader.mode', mode, _setMode), false),
+      // A strip has neither.
+      if (!webtoon) ...[
+        (
+          Icons.fit_screen_outlined,
+          tr('Page fit'),
+          opt('reader.fit').choiceLabels[fit]!,
+          (c) => choose(c, 'reader.fit', fit, (v) => s.pickFit(widget.gallery, v)),
+          false
+        ),
+        (
+          Icons.menu_book_outlined,
+          tr('Pages'),
+          _two(MediaQuery.sizeOf(context)) ? tr('Two pages') : tr('One page'),
+          (c) => choose(c, 'reader.double', s.pagesFor(widget.gallery), (v) => s.pickPages(widget.gallery, v)),
+          false
+        ),
+      ],
       (
         switch (s.s('reader.orientation')) {
           'portrait' => Icons.stay_current_portrait,
@@ -110,7 +105,7 @@ mixin _ReaderBars on _ReaderBase {
         },
         tr('Rotation'),
         tr('Rotation'),
-        (c) => choose(c, 'reader.orientation'),
+        (c) => choose(c, 'reader.orientation', s.s('reader.orientation'), (v) => s.set('reader.orientation', v)),
         s.s('reader.orientation') != 'auto'
       ),
       (
@@ -129,12 +124,12 @@ mixin _ReaderBars on _ReaderBase {
       final pad = MediaQuery.paddingOf(context);
       Widget island(Widget child, {EdgeInsets? padding}) => glass(context, const StadiumBorder(),
           height: Glass.toolbar, padding: padding, shadow: .12, child: Material(type: MaterialType.transparency, child: child));
-      Widget toolButton((IconData, String, String, void Function(BuildContext)?, bool) t) {
+      Widget toolButton((IconData, String, String, void Function(BuildContext), bool) t) {
         final (icon, name, value, f, on) = t;
         return Builder(
           builder: (c) => Semantics(
             value: value == name ? null : value,
-            child: IconButton(tooltip: name, icon: Icon(icon, color: on ? p.s.primary : null), onPressed: f == null ? null : () => f(c)),
+            child: IconButton(tooltip: name, icon: Icon(icon, color: on ? p.s.primary : null), onPressed: () => f(c)),
           ),
         );
       }
@@ -281,14 +276,16 @@ mixin _ReaderBars on _ReaderBase {
             MenuButton(Icons.auto_stories_outlined, tr('Reading mode'), label: !named ? null : modeNames[mode], () => [
                   for (final e in modeNames.entries) MenuAct(e.value, () => _setMode(e.key), checked: mode == e.key),
                 ]),
-            MenuButton(Icons.fit_screen_outlined, tr('Page fit'), label: !named ? null : tr('Fit'), () => [
-                  for (final e in opt('reader.fit').choiceLabels.entries)
-                    MenuAct(e.value, () => app.settings.set('reader.fit', e.key), checked: app.settings.s('reader.fit') == e.key),
-                ]),
-            MenuButton(Icons.chrome_reader_mode_outlined, tr('Two pages'), label: !named ? null : tr('Pages'), () => [
-                  for (final e in opt('reader.double').choiceLabels.entries)
-                    MenuAct(e.value, () => app.settings.set('reader.double', e.key), checked: app.settings.s('reader.double') == e.key),
-                ]),
+            if (!webtoon) ...[
+              MenuButton(Icons.fit_screen_outlined, tr('Page fit'), label: !named ? null : tr('Fit'), () => [
+                    for (final e in opt('reader.fit').choiceLabels.entries)
+                      MenuAct(e.value, () => app.settings.pickFit(widget.gallery, e.key), checked: fit == e.key),
+                  ]),
+              MenuButton(Icons.chrome_reader_mode_outlined, tr('Two pages'), label: !named ? null : tr('Pages'), () => [
+                    for (final e in opt('reader.double').choiceLabels.entries)
+                      MenuAct(e.value, () => app.settings.pickPages(widget.gallery, e.key), checked: app.settings.pagesFor(widget.gallery) == e.key),
+                  ]),
+            ],
             if (app.settings.b('reader.zoomButtons')) ...[
               IconButton(tooltip: tr('Zoom out'), icon: const Icon(Icons.zoom_out), onPressed: () => act('zoomOut')),
               IconButton(tooltip: tr('Zoom in'), icon: const Icon(Icons.zoom_in), onPressed: () => act('zoomIn')),

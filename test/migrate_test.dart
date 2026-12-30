@@ -40,7 +40,10 @@ void main() {
         ..record(ch(from, 4), 2); // chapter 5: not on b
       app.settings
         ..setChapterFilter(from.seriesKey, const ChapterFilter(languages: {'en'}))
-        ..setSeriesMode(from.seriesKey, 'rtl');
+        ..setSeriesChoices(SeriesChoice.mode, {from.seriesKey: 'rtl'})
+        ..setSeriesChoices(SeriesChoice.fit, {from.seriesKey: 'width'})
+        ..setSeriesChoices(SeriesChoice.pages, {from.seriesKey: 'always'});
+      List<String?> reads(Gallery s) => [for (final c in SeriesChoice.values) app.settings.seriesChoice(c, s.seriesKey)];
 
       final m = await migrate([(from: from, to: to, filesKept: false, language: '')], history: app.history, shelf: app.shelf, settings: app.settings);
       expect((m.readings.single.moved, m.readings.single.unmatched), (2, 1));
@@ -54,7 +57,7 @@ void main() {
       expect(h['a:solo-leveling#c1.0'], isNotNull, reason: 'the old progress stays');
       expect([for (final e in app.history.latest) e.seriesKey], [to.seriesKey], reason: 'History lists the copy in the library, not both');
       expect(app.settings.chapterFilterFor(to.seriesKey).languages, {'en'});
-      expect(app.settings.seriesMode(to.seriesKey), 'rtl');
+      expect(reads(to), ['rtl', 'width', 'always']);
 
       await m.undo();
       expect(app.shelf.entries.keys, [from.seriesKey]);
@@ -62,7 +65,8 @@ void main() {
       expect((await app.history.everything()).keys.where((k) => k.startsWith('b:')), isEmpty);
       expect([for (final e in app.history.latest) e.seriesKey], [from.seriesKey]);
       expect(app.settings.hasChapterFilter(to.seriesKey), isFalse);
-      expect(app.settings.seriesMode(to.seriesKey), isNull);
+      expect(reads(to), [null, null, null]);
+      expect(reads(from), ['rtl', 'width', 'always']);
     });
 
     test('a chapter read before and being read again moves as read, still on History\'s list', () async {
@@ -113,14 +117,14 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 5));
       app.history.record(to.chapterOf(to.chapters[0]), 7);
       app.settings
-        ..setSeriesMode(from.seriesKey, 'rtl')
-        ..setSeriesMode(to.seriesKey, 'webtoon');
+        ..setSeriesChoices(SeriesChoice.mode, {from.seriesKey: 'rtl'})
+        ..setSeriesChoices(SeriesChoice.mode, {to.seriesKey: 'webtoon'});
       final m = await migrate([(from: from, to: to, filesKept: false, language: '')], history: app.history, shelf: app.shelf, settings: app.settings);
       expect((await app.history.everything())['b:t#c1.0']!.page, 7);
-      expect(app.settings.seriesMode(to.seriesKey), 'webtoon');
+      expect(app.settings.seriesChoice(SeriesChoice.mode, to.seriesKey), 'webtoon');
       await m.undo();
       expect((await app.history.everything())['b:t#c1.0']!.page, 7);
-      expect(app.settings.seriesMode(to.seriesKey), 'webtoon');
+      expect(app.settings.seriesChoice(SeriesChoice.mode, to.seriesKey), 'webtoon');
     });
   });
 

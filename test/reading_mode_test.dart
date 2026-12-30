@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:hon/core/app.dart';
@@ -156,6 +157,71 @@ void main() {
     s.pickMode(a, 'rtl');
     expect(s.raw('seriesModes'), isNull);
   });
+
+  test('page fit and two pages are kept for each series, through a restart, an export and a backup', () {
+    final s = Settings(), a = series('a'), b = series('b');
+    s
+      ..pickFit(a, 'width')
+      ..pickPages(b.chapterOf(b.chapters.first), 'always');
+    void kept(Settings s, String after) {
+      expect((s.fitFor(a), s.fitFor(b)), ('width', 'contain'), reason: after);
+      expect((s.pagesFor(a), s.pagesFor(b)), ('tablet', 'always'), reason: after);
+    }
+
+    kept(s, 'picked');
+    kept(Settings()..import(s.export()), 'an import');
+    kept(Settings()..fromBackup(s.export(), add: true), 'a backup added');
+    kept(Settings()..fromBackup(s.export(), add: false), 'a backup in place');
+    s.set('reader.fit', 'height');
+    expect((s.fitFor(a), s.fitFor(b)), ('width', 'height'), reason: 'the setting is for the others');
+    s.pickFit(a, 'height');
+    expect(s.raw('seriesFits'), isNull);
+  });
+
+  test('a choice Hon does not know is not used', () {
+    final s = Settings()..import({'seriesFits': {'none:a': 'stretch'}, 'seriesPages': 'x', 'seriesModes': {'none:a': 3}});
+    final a = series('a');
+    expect((s.fitFor(a), s.pagesFor(a), s.modeFor(a)), ('contain', 'tablet', 'ltr'));
+    s.pickPages(a, 'never');
+    expect(s.pagesFor(a), 'never');
+  });
+
+  for (final layout in ['touch', 'desktop']) {
+    testWidgets('the reader’s Page fit is for that series only, and a strip has neither it nor Pages ($layout)', (t) async {
+      await start(t);
+      t.view.physicalSize = layout == 'touch' ? const Size(375, 834) : const Size(1200, 800);
+      app.settings.set('ui.layout', layout);
+      final a = series('a'), b = series('b'), strip = series('c', category: 'Manhwa');
+      final two = layout == 'touch' ? 'Pages' : 'Two pages';
+      Future<void> bars() async {
+        if (layout == 'touch') {
+          await t.tapAt(const Offset(187, 417));
+        } else {
+          await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+        }
+        await t.pump(const Duration(milliseconds: 400));
+      }
+
+      Finder tool(String name, String phone) => layout == 'touch' ? find.text(phone) : find.byTooltip(name);
+      await read(t, a.chapterOf(a.chapters.first));
+      await bars();
+      await t.tap(tool('Page fit', 'Whole page'));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.text('Fit width').last);
+      await t.pump(const Duration(milliseconds: 400));
+      expect((app.settings.fitFor(a), app.settings.fitFor(b), app.settings.s('reader.fit')), ('width', 'contain', 'contain'));
+
+      await t.pumpWidget(const SizedBox());
+      await read(t, strip.chapterOf(strip.chapters.first));
+      await bars();
+      expect(layout == 'touch' ? find.text('Rotation') : find.byTooltip('Reading mode'), findsOneWidget, reason: 'the bars are up');
+      expect(find.byTooltip('Page fit'), findsNothing);
+      expect(find.byTooltip(two), findsNothing);
+      expect(find.text('Fit'), findsNothing);
+      expect(find.text('One page'), findsNothing);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 
   test('a Reading mode picked before manga had its own stays for manga', () {
     final manga = series('a', category: 'Manga');

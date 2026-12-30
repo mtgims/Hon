@@ -153,6 +153,7 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   String? _mode;
   String get mode => _mode ??= app.settings.modeFor(widget.gallery, tall: chapter.session.tall);
   bool get webtoon => mode == 'webtoon';
+  String get fit => app.settings.fitFor(widget.gallery);
 
   Color get background => Color(app.settings.i('reader.background'));
 
@@ -281,7 +282,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   /// reader's box for the mode, as the page is never drawn bigger than that. In full when zoomed
   /// in and at Original size.
   ImageProvider _decoded(ReadChapter c, int i, {bool full = false}) {
-    final fit = app.settings.s('reader.fit');
+    final fit = this.fit;
     const any = 1 << 20;
     if (full || viewW == 0 || (!webtoon && fit == 'none')) return BoxImage(image(c, i), width: any, height: any, fit: BoxFit.contain, page: true);
     // In steps, so resizing a window doesn't decode again for every pixel.
@@ -876,7 +877,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       key: ValueKey('$key-${retryTick[key] ?? 0}'),
       provider: _decoded(c, i, full: full),
       fit: fit,
-      ready: !webtoon && app.settings.s('reader.fit') == 'contain' || c.session.heights.containsKey(i),
+      ready: !webtoon && this.fit == 'contain' || c.session.heights.containsKey(i),
       label: '${i + 1}',
       source: app.sources[c.gallery.source],
       onSize: (info) => _measured(c, i, _fileSize(c, i, info)),

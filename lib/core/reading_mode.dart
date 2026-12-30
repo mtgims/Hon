@@ -1,7 +1,18 @@
 import 'models.dart';
 import 'settings.dart';
 
-const _known = {'ltr', 'rtl', 'vertical', 'webtoon'};
+/// What the reader remembers for a series, apart from the setting that holds the default.
+enum SeriesChoice {
+  mode('seriesModes', 'reader.mode'),
+  fit('seriesFits', 'reader.fit'),
+  pages('seriesPages', 'reader.double');
+
+  const SeriesChoice(this.store, this.option);
+  final String store, option;
+
+  static final _known = {for (final c in values) c: options.firstWhere((o) => o.key == c.option).choices.keys.toSet()};
+  bool knows(Object? v) => _known[this]!.contains(v);
+}
 
 /// Strip pages are far taller than wide; manga pages about 1.4.
 const tallPage = 1.8;
@@ -11,8 +22,6 @@ const tallPage = 1.8;
 /// tall (sources call strips "OEL", "Comic" or "Manga" too), else Reading mode for manga when it
 /// has one from Read as manga, else Reading mode.
 extension ReadingModes on Settings {
-  Map get _modes => raw('seriesModes') is Map ? raw('seriesModes') as Map : const {};
-
   bool readsAsStrip(Gallery g) => _hasKind(g, 'reader.stripKinds');
 
   bool _hasKind(Gallery g, String key) {
@@ -21,11 +30,30 @@ extension ReadingModes on Settings {
     return kinds.any((k) => words.any(k.contains));
   }
 
-  /// The mode picked in the reader for [g]'s series, if any.
-  String? ownMode(Gallery g) {
-    final own = _modes[g.seriesKey];
-    return own is String && _known.contains(own) ? own : null;
+  /// What was picked in the reader for [seriesKey]'s series, if anything.
+  String? seriesChoice(SeriesChoice c, String seriesKey) => switch (raw(c.store)) {
+        final Map all when c.knows(all[seriesKey]) => all[seriesKey] as String,
+        _ => null,
+      };
+
+  void setSeriesChoices(SeriesChoice c, Map<String, String?> picked) {
+    if (picked.isEmpty) return;
+    final all = {if (raw(c.store) case final Map had) ...had.cast<String, dynamic>()};
+    for (final MapEntry(:key, :value) in picked.entries) {
+      value == null ? all.remove(key) : all[key] = value;
+    }
+    set(c.store, all.isEmpty ? null : all);
   }
+
+  /// Picked in the reader: a series keeps it, a single gallery changes the default in [option],
+  /// unless it has a choice of its own (from its file).
+  /// Picking the default forgets the series' own.
+  void _pick(SeriesChoice c, Gallery g, String option, String v) {
+    if (!g.isSeries && g.chapter.isEmpty && seriesChoice(c, g.seriesKey) == null) return set(option, v);
+    setSeriesChoices(c, {g.seriesKey: v == s(option) ? null : v});
+  }
+
+  String? ownMode(Gallery g) => seriesChoice(SeriesChoice.mode, g.seriesKey);
 
   /// The setting that holds [g]'s default; [tall] says what its pages look like.
   String modeKey(Gallery g, {bool? tall}) => tall == true || readsAsStrip(g)
@@ -36,25 +64,13 @@ extension ReadingModes on Settings {
 
   String modeFor(Gallery g, {bool? tall}) => ownMode(g) ?? s(modeKey(g, tall: tall));
 
-  /// Picked in the reader: a series keeps it, a single gallery changes the default for its kind,
-  /// unless it has a mode of its own (from its file).
-  /// Picking the default forgets the series' own.
-  void pickMode(Gallery g, String mode, {bool? tall}) {
-    if (!g.isSeries && g.chapter.isEmpty && ownMode(g) == null) return set(modeKey(g, tall: tall), mode);
-    setSeriesMode(g.seriesKey, mode == s(modeKey(g, tall: tall)) ? null : mode);
-  }
+  void pickMode(Gallery g, String mode, {bool? tall}) => _pick(SeriesChoice.mode, g, modeKey(g, tall: tall), mode);
 
-  /// What the reader keeps for [seriesKey]'s series, if anything.
-  String? seriesMode(String seriesKey) => _modes[seriesKey] is String ? _modes[seriesKey] as String : null;
+  /// Page fit for [g].
+  String fitFor(Gallery g) => seriesChoice(SeriesChoice.fit, g.seriesKey) ?? s('reader.fit');
+  void pickFit(Gallery g, String fit) => _pick(SeriesChoice.fit, g, 'reader.fit', fit);
 
-  void setSeriesMode(String seriesKey, String? mode) => setSeriesModes({seriesKey: mode});
-
-  void setSeriesModes(Map<String, String?> modes) {
-    if (modes.isEmpty) return;
-    final all = Map<String, dynamic>.from(_modes);
-    for (final MapEntry(:key, :value) in modes.entries) {
-      value == null ? all.remove(key) : all[key] = value;
-    }
-    set('seriesModes', all.isEmpty ? null : all);
-  }
+  /// When [g] shows two pages side by side.
+  String pagesFor(Gallery g) => seriesChoice(SeriesChoice.pages, g.seriesKey) ?? s('reader.double');
+  void pickPages(Gallery g, String pages) => _pick(SeriesChoice.pages, g, 'reader.double', pages);
 }

@@ -46,7 +46,7 @@ mixin _PagerView on _ReaderBase {
 
   /// The empty room at each side of the page shown.
   double get _beside {
-    final fit = app.settings.s('reader.fit');
+    final fit = this.fit;
     if (reading.slots[reading.at] case PageSlot(:final chapter, :final pages)) {
       final groups = chapter.session.groupsOf(pages, joinStrips: app.settings.b('reader.joinStrips'));
       if (!pages.every(chapter.session.heights.containsKey)) return 0;
@@ -166,7 +166,7 @@ mixin _PagerView on _ReaderBase {
   }
 
   Widget _spread(ReadChapter c, List<int> s, {bool active = false, bool fromEnd = false}) {
-    final fit = app.settings.s('reader.fit'), full = active && sharp;
+    final fit = this.fit, full = active && sharp;
     final groups = c.session.groupsOf(s, joinStrips: app.settings.b('reader.joinStrips'));
     final order = mode == 'rtl' ? groups.reversed.toList() : groups;
     Size? content;
@@ -216,10 +216,10 @@ mixin _PagerView on _ReaderBase {
 
   bool get _overflows =>
       reading.gap == null &&
-      chapter.session.overflows(fit: app.settings.s('reader.fit'), mode: mode, view: Size(viewW, viewH), joinStrips: app.settings.b('reader.joinStrips'));
+      chapter.session.overflows(fit: fit, mode: mode, view: Size(viewW, viewH), joinStrips: app.settings.b('reader.joinStrips'));
 
   @override
-  bool _two(Size view) => switch (app.settings.s('reader.double')) {
+  bool _two(Size view) => switch (app.settings.pagesFor(widget.gallery)) {
         'always' => true,
         'landscape' => view.width > view.height,
         'tablet' => view.width > view.height && isTablet(context),
