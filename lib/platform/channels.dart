@@ -14,11 +14,12 @@ import '../core/shelf.dart';
 /// section with [open].
 class AndroidBackground {
   static const _channel = MethodChannel('hon/background');
+  static KeepRunning? _keep;
 
   static void start(Downloads downloads, Settings settings, Shelf shelf,
       {required Future<int?> Function() check, required Future<void> Function() flush, required void Function(String section) open}) {
     if (!Platform.isAndroid) return;
-    KeepRunning(downloads, settings, (text) => unawaited(_channel.invokeMethod('show', {'text': text, 'channel': tr('Downloads')})));
+    _keep = KeepRunning(downloads, settings, (text) => unawaited(_channel.invokeMethod('show', {'text': text, 'channel': tr('Downloads')})));
     final checks = ScheduledChecks(shelf, settings,
         check: check,
         flush: flush,
@@ -37,6 +38,9 @@ class AndroidBackground {
       return null;
     });
   }
+
+  /// Hon is in front again.
+  static void inFront() => _keep?.again();
 
   /// The library is read: a scheduled check waiting for it can go on.
   static void ready() {

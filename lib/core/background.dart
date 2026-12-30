@@ -12,16 +12,22 @@ final otherWork = ValueNotifier<String?>(null);
 
 /// Asks the system to keep Hon running while downloads are left or [otherWork] runs: [show] gets
 /// the text for its notice, or null once nothing is left (paused, done, or `dl.background` off).
-/// On Android this is a foreground service, without which Android stops Hon soon after the screen
-/// goes off.
+/// On Android this is a job or a foreground service, without which Android stops Hon soon after the
+/// screen goes off.
 class KeepRunning {
   final Downloads downloads;
   final Settings settings;
   final void Function(String? text) show;
   String? _shown;
+  final DateTime Function() clock;
+  late DateTime _at;
 
-  KeepRunning(this.downloads, this.settings, this.show) {
+  /// How long the system may hold on for without hearing that downloads move on.
+  static const _every = Duration(minutes: 10);
+
+  KeepRunning(this.downloads, this.settings, this.show, {this.clock = DateTime.now}) {
     downloads.addListener(_update);
+    downloads.progressPart.addListener(_moved);
     settings.addListener(_update);
     otherWork.addListener(_update);
     _update();
@@ -35,11 +41,26 @@ class KeepRunning {
     final shown = text.isEmpty ? null : text;
     if (shown == _shown) return;
     _shown = shown;
-    show(shown);
+    _show();
+  }
+
+  void _show() {
+    _at = clock();
+    show(_shown);
+  }
+
+  void _moved() {
+    if (_shown != null && clock().difference(_at) >= _every) _show();
+  }
+
+  /// Once Hon is in front: Android refuses it in the background, and may have ended it there.
+  void again() {
+    if (_shown != null) _show();
   }
 
   void dispose() {
     downloads.removeListener(_update);
+    downloads.progressPart.removeListener(_moved);
     settings.removeListener(_update);
     otherWork.removeListener(_update);
   }

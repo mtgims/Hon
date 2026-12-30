@@ -6,9 +6,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-    <!-- Downloads go on with the screen off (KeepRunning.kt, lib/core/background.dart). -->
+    <!-- Downloads go on with the screen off (lib/core/background.dart): a job from Android 14 on
+         (DownloadJob.kt), before it a service (KeepRunning.kt). -->
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <!-- Notices: downloads left, and new chapters from the scheduled check (ChapterCheck.kt),
          which also comes back after a restart. -->
@@ -70,7 +71,12 @@
         <service
             android:name=".KeepRunning"
             android:exported="false"
-            android:foregroundServiceType="dataSync"/>
+            android:foregroundServiceType="dataSync"
+            tools:ignore="ForegroundServicePermission"/>
+        <service
+            android:name=".DownloadJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"/>
         <!-- Pages nobody sees, in a process of their own (WebService.kt). -->
         <service
             android:name=".WebService"

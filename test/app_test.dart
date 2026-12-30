@@ -824,6 +824,27 @@ void main() {
       expect(shown.last, isNull);
     });
 
+    test('it asks again in front, and every ten minutes while pages come', () async {
+      final a = await fresh();
+      final src = HeldSeriesSource(server.port);
+      a.sources['fake'] = src;
+      final shown = <String?>[];
+      var now = DateTime(2026);
+      final keep = KeepRunning(a.downloads, a.settings, shown.add, clock: () => now);
+      addTearDown(keep.dispose);
+      keep.again();
+      expect(shown, isEmpty);
+      final series = Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series', chapters: [...src.chapters]);
+      a.downloads.add(series.chapterOf(src.chapters.first));
+      expect(shown, ['1 download left']);
+      keep.again();
+      expect(shown, ['1 download left', '1 download left']);
+      now = now.add(const Duration(minutes: 11));
+      src.gate.complete();
+      await settle(a);
+      expect(shown, ['1 download left', '1 download left', '1 download left', null]);
+    });
+
     testWidgets('pages the reader asked for are not fetched once it closes', (t) async {
       await t.runAsync(() async => app = await fresh(persist: false));
       final src = GatedPages(server.port);

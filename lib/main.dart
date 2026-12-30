@@ -418,7 +418,10 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
         unawaited(app.leave());
         app.sync.away();
       },
-      onResume: () => app.sync.back(),
+      onResume: () {
+        app.sync.back();
+        AndroidBackground.inFront();
+      },
       onExitRequested: () async {
         await app.flush();
         if (!await _mayQuit()) return AppExitResponse.cancel;

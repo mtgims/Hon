@@ -50,7 +50,7 @@ object HonEngine {
     }
 
     /** Runs [then] once Dart is ready, starting Hon first if it isn't running. */
-    private fun whenReady(context: Context, then: () -> Unit) {
+    fun whenReady(context: Context, then: () -> Unit) {
         get(context)
         if (ready) then() else waiting.add(then)
     }

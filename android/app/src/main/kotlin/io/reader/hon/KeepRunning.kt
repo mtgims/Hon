@@ -13,9 +13,9 @@ import android.os.IBinder
 import android.os.PowerManager
 
 /**
- * Keeps Hon's process running while downloads are left (lib/core/background.dart): without a
- * foreground service Android freezes it soon after the screen goes off. Dart decides when; this
- * only holds the notice and a CPU wake lock.
+ * Keeps Hon's process running while downloads are left (lib/core/background.dart): without
+ * something in the foreground Android freezes it soon after the screen goes off. Dart decides
+ * when; this only holds the notice and a CPU wake lock. From Android 14 on it's DownloadJob.
  *
  * Android requires startForeground() after startForegroundService(), even when the downloads
  * ended meanwhile, so a stop that comes before the service started is left to onStartCommand.
@@ -33,21 +33,22 @@ class KeepRunning : Service() {
             startForeground(ID, n)
         }
         starting = false
-        running = true
+        running = this
         if (text == null) {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (lock == null) {
-            lock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hon:downloads")
-                .apply { acquire(MAX_HOLD) }
-        }
+        hold()
         return START_NOT_STICKY
     }
 
-    // Android 15 limits data sync services to six hours a day.
-    override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
+    private fun hold() {
+        val held = lock ?: (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hon:downloads")
+            .apply { setReferenceCounted(false) }
+            .also { lock = it }
+        held.acquire(HOLD)
+    }
 
     // Swiped away from recents: the Flutter engine is gone with the activity, nothing downloads.
     override fun onTaskRemoved(rootIntent: Intent?) = stopSelf()
@@ -55,45 +56,54 @@ class KeepRunning : Service() {
     override fun onDestroy() {
         lock?.let { if (it.isHeld) it.release() }
         lock = null
-        running = false
+        if (running == this) running = null
         super.onDestroy()
     }
 
     companion object {
-        private const val ID = 1
+        const val ID = 1
         private const val CHANNEL = "downloads"
-        private const val MAX_HOLD = 6 * 60 * 60 * 1000L
+
+        // Dart shows the notice again every few minutes while downloads move on (KeepRunning.again):
+        // one that got stuck lets the phone sleep.
+        private const val HOLD = 60 * 60 * 1000L
 
         // Touched only on the main thread (method channel and service callbacks).
-        private var text: String? = null
+        var text: String? = null
+            private set
         private var channelName = ""
         private var starting = false
-        private var running = false
+        private var running: KeepRunning? = null
 
         /** [newText] null: nothing is left. */
         fun show(context: Context, newText: String?, newChannelName: String) {
             text = newText
             channelName = newChannelName
+            if (Build.VERSION.SDK_INT >= 34) return DownloadJob.show(context)
             val intent = Intent(context, KeepRunning::class.java)
             when {
-                newText == null -> if (running) {
+                newText == null -> if (running != null) {
                     // Now, so downloads queued before onDestroy start a new one.
-                    running = false
+                    running = null
                     context.stopService(intent)
                 }
-                running -> context.getSystemService(NotificationManager::class.java).notify(ID, notice(context))
+                running != null -> {
+                    context.getSystemService(NotificationManager::class.java).notify(ID, notice(context))
+                    running?.hold()
+                }
                 !starting -> try {
                     starting = true
                     if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
                 } catch (e: Exception) {
                     // Android 12+ refuses it while Hon is in the background (downloads queued by
-                    // a check for new chapters): they go on for as long as Android lets Hon run.
+                    // a check for new chapters): they go on for as long as Android lets Hon run,
+                    // and Dart asks again once it's in front.
                     starting = false
                 }
             }
         }
 
-        private fun notice(context: Context): Notification {
+        fun notice(context: Context): Notification {
             val builder = if (Build.VERSION.SDK_INT >= 26) {
                 val manager = context.getSystemService(NotificationManager::class.java)
                 manager.createNotificationChannel(NotificationChannel(CHANNEL, channelName, NotificationManager.IMPORTANCE_LOW))
