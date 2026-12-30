@@ -28,13 +28,18 @@ void main() {
     final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), storage: sharedStorage());
     await startHon(a);
     await t.pump();
+    // Five chapters of four pages: two minutes, with no answer that takes long.
+    site
+      ..more = 2
+      ..pace = const Duration(seconds: 6);
     final repo = await a.extensions.preview(site.repoUrl);
     a.extensions.addRepo(repo);
     await a.extensions.install(repo.extensions.single, repo);
     final src = a.sources[FakeSite.extensionId]!;
     final garden = await src.detail((await src.search(SearchQuery(text: 'garden'))).items.single);
 
-    final hold = site.holdPages = Completer<void>(), away = Completer<void>(), back = Completer<void>();
+    a.settings.set('dl.galleries', 1.0);
+    final away = Completer<void>(), back = Completer<void>();
     DateTime? left, ended, returned;
     final life = AppLifecycleListener(onHide: () {
       left ??= DateTime.now();
@@ -44,19 +49,20 @@ void main() {
       returned = DateTime.now();
       back.complete();
     });
-    a.downloads
-      ..add(garden.chapterOf(garden.chapters.first))
-      ..addListener(() {
-        if (a.downloads.tasks.single.status == DlStatus.done) ended ??= DateTime.now();
-      });
-    debugPrint('adb shell: device_config put activity_manager data_sync_fgs_timeout_duration 20000; sleep 3; input keyevent 3; input keyevent 223; sleep 90; '
+    debugPrint('adb shell: device_config put activity_manager data_sync_fgs_timeout_duration 20000; sleep 8; input keyevent 3; input keyevent 223; sleep 140; '
         'device_config delete activity_manager data_sync_fgs_timeout_duration; input keyevent 224; wm dismiss-keyguard; am start -n $_hon');
+    // Android gives a service its limit when it starts, so the shorter one has to be there first.
+    // It spares an app for a minute after it was left, and freezes it ten seconds later.
+    await Future<void>.delayed(const Duration(seconds: 4));
+    [for (final c in garden.chapters) garden.chapterOf(c)].forEach(a.downloads.add);
+    a.downloads.addListener(() {
+      if (a.downloads.tasks.every((d) => d.status == DlStatus.done)) ended ??= DateTime.now();
+    });
     await away.future;
-    Timer(const Duration(seconds: 60), hold.complete);
     await back.future;
-    expect(returned!.difference(left!), greaterThan(const Duration(seconds: 80)), reason: 'it was away long enough');
-    expect(ended, isNotNull, reason: 'nothing was downloaded while Hon was away');
-    expect(ended!.difference(left!).inSeconds, inInclusiveRange(59, 80));
+    expect(returned!.difference(left!), greaterThan(const Duration(seconds: 130)), reason: 'it was away long enough');
+    expect(ended, isNotNull, reason: 'it didn\'t end while Hon was away');
+    expect(ended!.difference(left!).inSeconds, inInclusiveRange(100, 135));
 
     life.dispose();
     await t.pumpWidget(const SizedBox());

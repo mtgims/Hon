@@ -64,6 +64,10 @@ class FakeSite {
   /// While set, page images wait for it before answering.
   Completer<void>? holdPages;
 
+  /// While set, page images go out one by one, this long apart.
+  Duration? pace;
+  Future<void> _paced = Future.value();
+
   /// The extension's version, in the repo and in its code.
   String version = '1.0.0';
 
@@ -256,6 +260,7 @@ var extension = {
             return;
           }
           if (holdPages case final hold?) await hold.future;
+          if (pace case final apart?) await (_paced = _paced.then((_) => Future<void>.delayed(apart)));
           final key = '$id/$chapter/$page', left = cut[path] ?? 0;
           if (left > 0) {
             cut[path] = left - 1;
