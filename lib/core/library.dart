@@ -65,8 +65,7 @@ class Library extends ChangeNotifier with Store {
   Library(this.root, {this.rest = _none, LibraryWrites? writes, this._index}) : writes = writes ?? LibraryWrites() {
     this.writes.settle = () => deletions.now();
     this.writes.check = () async {
-      // Never one begun before: the drive may have gone since.
-      if (!await _look()) throw whyAway()!;
+      if (!await look()) throw whyAway()!;
     };
   }
 
@@ -203,12 +202,8 @@ class Library extends ChangeNotifier with Store {
     changed({_awayPart, for (final i in items) ...partsOf(i)});
   }
 
-  /// Looks whether [root] is there; what changed while it was away is read once it's back. Covers
-  /// that fail together look once.
-  Future<bool> look() => _looking ??= _look().whenComplete(() => _looking = null);
-  Future<bool>? _looking;
-
-  Future<bool> _look() async {
+  /// Looks whether [root] is there; what changed while it was away is read once it's back.
+  Future<bool> look() async {
     final r = root();
     final Away? now;
     if (!(await mayOpen?.call(r) ?? true)) {
@@ -219,7 +214,7 @@ class Library extends ChangeNotifier with Store {
       // A drive that has to wake up takes several seconds; a share that's gone may never answer.
       now = Away.of(await Awake.within(folderAway(r), const Duration(seconds: 30), onTimeout: () => FolderAway.drive));
     }
-    if (r != root()) return _look();
+    if (r != root()) return look();
     _looks++;
     final back = now == null && _away != null;
     _setAway(now, r);
@@ -431,7 +426,8 @@ class Library extends ChangeNotifier with Store {
     if (it.linked) return linkedCover?.call(it);
     if (it.art case final art?) return FilePage(art);
     if (it.isSeries) return it.chapters.isEmpty ? null : cover(it.chapters.first);
-    if (!it.isArchive) return (await pages(it)).firstOrNull;
+    // A card has no place for why it failed, so nobody looks for the reason.
+    if (!it.isArchive) return (await _pages(it)).firstOrNull;
     final old = File('${it.path}.cover');
     if (await old.exists()) return FilePage(old);
     return it.first;

@@ -149,17 +149,16 @@ void main() {
     expect([app.library.items, app.library.away], [isEmpty, null]);
   });
 
-  test('covers that fail together look for the folder once', () async {
+  test("covers that can't be read don't each go looking for the folder", () async {
     Directory(h.libraryDir).renameSync('${h.libraryDir}-out');
     var looks = 0;
     app.library.mayOpen = (_) async {
       looks++;
       return true;
     };
-    final chapter = app.library.items.single.chapters.first;
-    await Future.wait([for (var i = 0; i < 20; i++) app.library.whyUnread(chapter.gallery.seriesKey, PathNotFoundException(chapter.path, const OSError()))]);
-    expect(looks, 1);
-    expect(app.library.away, isNotNull);
+    final pages = Directory('${h.libraryDir}/Loose');
+    await expectLater(app.library.cover(LibraryItem(Gallery(source: 'local', id: 'loose', title: 'Loose'), pages.path, DateTime(2026))), throwsA(isA<FileSystemException>()));
+    expect(looks, 0);
   });
 
   test('an old folder whose drive is out still waits to be brought', () async {
