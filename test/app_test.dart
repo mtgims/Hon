@@ -264,7 +264,7 @@ void main() {
       a = await fresh();
       a.sources['fav'] = src;
       a.downloads.paused = true;
-      await a.deleteFiles(await saved(Gallery(source: 'fav', id: '10', title: 'read', pages: 3)));
+      await a.deleteFiles([await saved(Gallery(source: 'fav', id: '10', title: 'read', pages: 3))]).now();
     });
 
     test('is left alone by the download at the start, and fetched when the user asks', () async {
@@ -302,7 +302,7 @@ void main() {
 
     test('of a source without favorites is not kept track of', () async {
       a.sources['plain'] = FakeSource(0);
-      await a.deleteFiles(await saved(Gallery(source: 'plain', id: '1', title: 'x', pages: 3)));
+      await a.deleteFiles([await saved(Gallery(source: 'plain', id: '1', title: 'x', pages: 3))]).now();
       expect(a.shelf.deleted, {'fav:10'});
       await a.flush();
     });
@@ -470,12 +470,12 @@ void main() {
       }
       expect(a.shelf.entries, hasLength(3));
 
-      await a.deleteFiles(of('Own'));
-      await a.deleteFiles(of('Site'));
+      await a.deleteFiles([of('Own')]).now();
+      await a.deleteFiles([of('Site')]).now();
       final chapters = [...of('Series').chapters];
-      await a.deleteFiles(chapters.first);
+      await a.deleteFiles([chapters.first]).now();
       expect({for (final e in a.shelf.entries.values) e.gallery.title}, {'Site', 'Series'});
-      await a.deleteFiles(chapters.last);
+      await a.deleteFiles([chapters.last]).now();
       expect({for (final e in a.shelf.entries.values) e.gallery.title}, {'Site'});
     });
 

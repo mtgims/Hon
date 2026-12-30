@@ -23,6 +23,9 @@ class LibraryWrites {
   /// Told when the folder can be written to again.
   void Function()? onOpen;
 
+  /// Deletes what waits to be, before the folder changes. Null when nothing does.
+  Future<void>? Function()? settle;
+
   Completer<void>? _shut;
   final _running = <TitleWrite, Future<void>>{};
   final _turns = <String, Completer<void>>{};
@@ -64,6 +67,7 @@ class LibraryWrites {
 
   /// Changes the folder itself in [f], once nothing else writes there.
   Future<T> whole<T>(Future<T> Function() f) async {
+    if (settle?.call() case final gone?) await gone;
     final before = _wholes, done = Completer<void>();
     _wholes = done.future;
     _shut ??= Completer();

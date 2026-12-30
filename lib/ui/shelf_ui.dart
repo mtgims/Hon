@@ -125,19 +125,9 @@ Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
   }
   final kept = {for (final it in saved) if (!delete) it.gallery.seriesKey};
   final removed = [for (final g in gs) ?app.shelf.remove(g.seriesKey, filesKept: kept.contains(g.seriesKey))];
-  if (delete) {
-    for (final it in saved) {
-      try {
-        await app.deleteFiles(it);
-      } catch (err) {
-        if (context.mounted) toast(context, tr('Could not delete {title}: {error}', {'title': it.gallery.title, 'error': err}));
-        return;
-      }
-    }
-  }
   if (!context.mounted) return;
   if (delete) {
-    toast(context, tr('Removed and deleted'));
+    deleteNow(context, saved, removed: removed);
   } else if (removed.isNotEmpty) {
     toast(context, plural(removed.length, 'Removed from library', 'Removed {n} from library'), undo: () {
       for (final e in removed) {

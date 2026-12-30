@@ -14,6 +14,7 @@ import '../core/local_pages.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
 import '../core/settings.dart' show Settings;
+import '../core/shelf.dart' show ShelfEntry;
 import '../core/summaries.dart' show TitleSummary;
 import '../core/work.dart' show Stop;
 import '../sources/source.dart';
@@ -116,11 +117,24 @@ Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at
 
 Future<void> deleteItem(BuildContext context, LibraryItem it) async {
   if (!await confirm(context, tr('Delete from disk?'), displayTitle(it.gallery), ok: tr('Delete'), danger: true)) return;
-  try {
-    await app.deleteFiles(it);
-  } catch (e) {
-    if (context.mounted) toast(context, tr('Could not delete: {error}', {'error': e}));
-  }
+  if (context.mounted) deleteNow(context, [it]);
+}
+
+/// Deletes the files of [items], and offers to undo it for a moment. [removed]: taken out of the
+/// library with them.
+void deleteNow(BuildContext context, List<LibraryItem> items, {List<ShelfEntry> removed = const []}) {
+  final to = ScaffoldMessenger.of(context), d = app.deleteFiles(items, removed: removed);
+  final said = removed.isNotEmpty
+      ? tr('Removed and deleted')
+      : items.every((i) => i.gallery.chapter.isNotEmpty)
+          ? plural(items.length, 'Deleted 1 chapter', 'Deleted {n} chapters')
+          : plural(items.length, 'Deleted 1 title', 'Deleted {n} titles');
+  showToast(to, said, const Duration(seconds: 6), action: (tr('Undo'), () => d.undo() ? null : showToast(to, tr('Already deleted'), const Duration(seconds: 3))));
+  unawaited(d.done.then((failed) {
+    if (failed.isEmpty || !to.mounted) return;
+    final (it, e) = failed.first;
+    showToast(to, tr('Could not delete {title}: {error}', {'title': displayTitle(it.gallery), 'error': e}), const Duration(seconds: 6));
+  }));
 }
 
 /// Empty lets the site pick; null means cancelled.

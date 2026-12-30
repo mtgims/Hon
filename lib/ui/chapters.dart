@@ -78,14 +78,7 @@ Future<void> deleteChapters(BuildContext context, List<LibraryItem> items, {Sele
     return;
   }
   sel?.clear();
-  for (final it in items) {
-    try {
-      await app.deleteFiles(it);
-    } catch (e) {
-      if (context.mounted) toast(context, tr('Could not delete: {error}', {'error': e}));
-      return;
-    }
-  }
+  if (context.mounted) deleteNow(context, items);
 }
 
 /// The saved copy if there is one, else from the source.

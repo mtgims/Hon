@@ -90,6 +90,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Missing chapters while reading.** When you read on from chapter 12 into 15, the reader says that 13 and 14 are missing.
 - **Titles that couldn't be checked.** Updates says when a check for new chapters got no answer for some titles. Tap it to see which, why and since when, to try again, or to find another source for them.
 - **Quitting during downloads.** On computers, Hon asks before it closes while downloads aren't finished. Settings › Downloads › Ask before quitting during downloads turns this off.
+- **Undo after deleting.** Saved titles and chapters you delete can be brought back for a few seconds.
 
 ### Changed
 - **Animations follow the system.** When your system is set to reduce motion, Hon does too. Settings › Appearance › Animations can still turn them on or off; if you had them off, they stay off.

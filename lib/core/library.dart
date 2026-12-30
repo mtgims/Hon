@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'change.dart';
+import 'deletions.dart';
 import 'library_folder.dart' show FolderClosed, FolderGone, NotConnected;
 import 'library_index.dart';
 import 'library_item.dart';
@@ -62,6 +63,7 @@ class Library extends ChangeNotifier with Store {
   /// brought from them (lib/core/library_folder.dart).
   final List<String> Function() rest;
   Library(this.root, {this.rest = _none, LibraryWrites? writes, this._index}) : writes = writes ?? LibraryWrites() {
+    this.writes.settle = () => deletions.now();
     this.writes.check = () async {
       if (!await look()) throw whyAway()!;
     };
@@ -82,6 +84,37 @@ class Library extends ChangeNotifier with Store {
   }
 
   List<LibraryItem> items = [];
+
+  /// Paths of titles and chapters being deleted, which [items] leaves out, and [items] with them.
+  final _hidden = <String>{};
+  List<LibraryItem>? _whole;
+  List<LibraryItem> get _known => _whole ?? items;
+
+  late final deletions = Deletions(this);
+
+  /// Leaves [its] out of the library, though their files are there.
+  void hide(Iterable<LibraryItem> its) {
+    final all = _known;
+    _hidden.addAll([for (final i in its) i.path]);
+    _put(all);
+  }
+
+  void unhide(Iterable<LibraryItem> its) {
+    final all = _known;
+    _hidden.removeAll([for (final i in its) i.path]);
+    _put(all);
+  }
+
+  /// [it] without [gone], and null when nothing is left. A new item, not the old one changed: work
+  /// cached per item must see the difference.
+  static LibraryItem? _without(LibraryItem it, bool Function(String path) gone) {
+    if (gone(it.path)) return null;
+    if (!it.chapters.any((c) => gone(c.path))) return it;
+    final left = [for (final c in it.chapters) if (!gone(c.path)) c];
+    if (left.isEmpty) return null;
+    final added = left.map((c) => c.added).reduce((a, b) => a.isAfter(b) ? a : b);
+    return LibraryItem(it.gallery, it.path, added, art: it.art, chapters: left, stamp: it.stamp);
+  }
   Map<String, LibraryItem> byKey = {};
 
   /// The saved series that holds the chapter [key], if any. Indexed once per change: it's asked
@@ -171,7 +204,7 @@ class Library extends ChangeNotifier with Store {
     final Away? now;
     if (!(await mayOpen?.call(r) ?? true)) {
       now = Away.closed;
-    } else if (!items.any((i) => p.isWithin(r, i.path))) {
+    } else if (!_known.any((i) => p.isWithin(r, i.path))) {
       now = null;
     } else {
       // A drive that has to wake up takes several seconds; a share that's gone may never answer.
@@ -263,9 +296,9 @@ class Library extends ChangeNotifier with Store {
   /// What the last run knew, shown while the folder is compared with it.
   Future<void> _fromIndex() async {
     final index = _index;
-    if (index == null || items.isNotEmpty) return;
+    if (index == null || _known.isNotEmpty) return;
     final last = await Telemetry.span('scan.index', () => index.load(_roots));
-    if (last.isNotEmpty && items.isEmpty) _put(last..sort(_newest));
+    if (last.isNotEmpty && _known.isEmpty) _put(last..sort(_newest));
   }
 
   static int _newest(LibraryItem a, LibraryItem b) {
@@ -284,7 +317,7 @@ class Library extends ChangeNotifier with Store {
       known[it.path] = (stamp: it.stamp, series: series, chapters: it.isSeries ? it.chapters.length : -1);
     }
 
-    for (final i in items) {
+    for (final i in _known) {
       know(i, '');
       for (final c in i.chapters) {
         know(c, i.path);
@@ -304,7 +337,7 @@ class Library extends ChangeNotifier with Store {
       unawaited(look());
     } else if (own == root()) {
       // Its last title may have been deleted meanwhile.
-      _setAway(items.any((i) => p.isWithin(own, i.path)) ? Away.of(found.away) : null);
+      _setAway(_known.any((i) => p.isWithin(own, i.path)) ? Away.of(found.away) : null);
     }
     unawaited(_index?.save(found.read, found.lost));
     // What didn't change stays the same object, so work cached per item (unread counts, covers)
@@ -317,17 +350,19 @@ class Library extends ChangeNotifier with Store {
     }
 
     _scan = false;
-    if (found.changed.isEmpty && !items.any((i) => found.gone.contains(i.path))) return;
+    if (found.changed.isEmpty && !_known.any((i) => found.gone.contains(i.path))) return;
     Telemetry.time('scan.merge', () {
       final again = {...found.gone, for (final i in found.changed) i.path};
       _put([
         for (final i in found.changed) keep(i),
-        for (final i in items) if (!again.contains(i.path)) i,
+        for (final i in _known) if (!again.contains(i.path)) i,
       ]..sort(_newest));
     }, () => {'items': found.changed.length});
   }
 
-  void _put(List<LibraryItem> now) {
+  void _put(List<LibraryItem> all) {
+    _whole = _hidden.isEmpty ? null : all;
+    final now = _hidden.isEmpty ? all : [for (final i in all) ?_without(i, _hidden.contains)];
     final before = {for (final i in items) i.path: i}, paths = {for (final i in now) i.path};
     final moved = {
       for (final i in now)
@@ -429,7 +464,7 @@ class Library extends ChangeNotifier with Store {
       }, series: it.gallery.seriesKey);
 
   LibraryItem? _at(String path) {
-    for (final i in items) {
+    for (final i in _known) {
       if (i.path == path) return i;
       for (final c in i.chapters) {
         if (c.path == path) return c;
@@ -439,25 +474,14 @@ class Library extends ChangeNotifier with Store {
   }
 
   Future<void> _delete(LibraryItem it) async {
-    final parent = items.where((s) => s.chapters.contains(it)).firstOrNull;
+    final parent = _known.where((s) => s.chapters.contains(it)).firstOrNull;
     // Deleting the last chapter deletes the series.
     if (parent != null && parent.chapters.length == 1) return _delete(parent);
     await _deleteFiles(it);
-    // A new series item, not the old one changed: work cached per item must see the difference.
-    if (parent != null) {
-      final left = [for (final c in parent.chapters) if (c != it) c];
-      final added = left.map((c) => c.added).reduce((a, b) => a.isAfter(b) ? a : b);
-      final now = LibraryItem(parent.gallery, parent.path, added, art: parent.art, chapters: left, stamp: parent.stamp);
-      items[items.indexOf(parent)] = now;
-      byKey[parent.gallery.key] = now;
-    }
-    items.remove(it);
-    for (final key in [it.gallery.key, for (final c in it.chapters) c.gallery.key]) {
-      byKey.remove(key);
-      if (_linked[key] case final other?) byKey[key] = other;
-    }
-    unawaited(_index?.save(const [], {it.path, for (final c in it.chapters) c.path}));
-    changed({...partsOf(it), if (parent != null) ...partsOf(parent)});
+    final gone = {it.path, for (final c in it.chapters) c.path}, all = _known;
+    _hidden.removeAll(gone);
+    unawaited(_index?.save(const [], gone));
+    _put([for (final i in all) ?_without(i, gone.contains)]);
   }
 
   Future<void> _deleteFiles(LibraryItem it) async {

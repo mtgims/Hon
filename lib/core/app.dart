@@ -4,13 +4,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:extension_engine/extension_engine.dart' show FileStorage, MemoryStorage;
+import 'package:extension_engine/extension_engine.dart' show Awake, FileStorage, MemoryStorage;
 
 import '../extensions/extensions.dart';
 import '../extensions/synced.dart';
 import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'blacklist.dart' show BlAction;
+import 'deletions.dart' show Deletion;
 import 'device_sync.dart';
 import 'downloads.dart';
 import 'earlier_settings.dart';
@@ -496,13 +497,37 @@ class App {
   /// Done when what's needed to read [seriesKey] is here: its readings, and its files' chapters.
   Future<void> openSeries(String seriesKey) => Future.wait([history.loadSeries(seriesKey), library.open(seriesKey)]);
 
-  /// Deletes [it]'s files. A title of the user's own leaves the library with its last file: no site
-  /// has it to download again.
-  Future<void> deleteFiles(LibraryItem it) async {
-    await library.delete(it);
-    if (sources[it.gallery.source]?.hasFavorites ?? false) shelf.noteDeleted([it.gallery.key, for (final c in it.chapters) c.gallery.key]);
-    final key = it.gallery.seriesKey;
-    if (it.gallery.source == 'local' && !library.byKey.containsKey(key)) shelf.remove(key);
+  /// Deletes the files of [items], which can be undone for a moment. A title of the user's own
+  /// leaves the library with its last file: no site has it to download again. [removed]: taken out
+  /// of the library with them, and back with them.
+  Deletion deleteFiles(Iterable<LibraryItem> items, {List<ShelfEntry> removed = const []}) {
+    final left = {for (final e in removed) e.key: e};
+    final d = library.deletions.start(items, onDeleted: (it) {
+      if (!(sources[it.gallery.source]?.hasFavorites ?? false)) return;
+      // Asked for again meanwhile, it isn't one the user did away with.
+      bool wanted(Gallery g) => switch (downloads.taskFor(g)?.status) { null || DlStatus.done => false, _ => true };
+      shelf.noteDeleted([for (final g in [it.gallery, for (final c in it.chapters) c.gallery]) if (!wanted(g)) g.key]);
+    }, onBack: (its) {
+      for (final key in {for (final it in its) it.gallery.seriesKey}) {
+        if (left.remove(key) case final e? when !shelf.entries.containsKey(key)) shelf.restore(e);
+      }
+    });
+    for (final it in d.items) {
+      final key = it.gallery.seriesKey;
+      if (it.gallery.source == 'local' && !library.byKey.containsKey(key)) {
+        if (shelf.remove(key) case final e?) left[key] = e;
+      }
+    }
+    return d;
+  }
+
+  /// Before Hon may be closed: what the user deleted is deleted, and everything is saved.
+  Future<void> leave() async {
+    final deleted = library.deletions.now();
+    await flush();
+    if (deleted == null) return;
+    await Awake.within(deleted, const Duration(seconds: 10), onTimeout: () {});
+    await flush();
   }
 
   /// Downloads nobody was asked about (favorites sync) only join the library when the user

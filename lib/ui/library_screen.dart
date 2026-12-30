@@ -154,15 +154,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _deletePicked() async {
     final l = [for (final r in _rows) if (selection.keys.contains(r.title.gallery.key) && !(r.title.item?.linked ?? false)) ?r.title.item];
     if (l.isEmpty) return;
-    if (!await confirm(context, tr('Delete {n} from disk?', {'n': l.length}), tr('This cannot be undone.'), ok: tr('Delete'), danger: true)) return;
-    for (final i in l) {
-      try {
-        await app.deleteFiles(i);
-      } catch (e) {
-        if (mounted) toast(context, tr('Could not delete {title}: {error}', {'title': i.gallery.title, 'error': e}));
-      }
-    }
+    if (!await confirm(context, tr('Delete {n} from disk?', {'n': l.length}), tr('Reading positions stay.'), ok: tr('Delete'), danger: true)) return;
     selection.clear();
+    if (mounted) deleteNow(context, l);
   }
 
   void _sort(ShelfCategory c, String by) {

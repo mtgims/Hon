@@ -290,6 +290,11 @@ class Downloads extends ChangeNotifier with Store {
     _changed();
   }
 
+  Future<void> _write(DlTask t, Stop stop) async {
+    await library.deletions.settle(t.gallery);
+    await library.writes.title((w) => _run(t, stop, w), giveWay: () => stop.stop(StopReason.paused));
+  }
+
   void _pump() {
     while (!held && library.writes.open && _active.length < settings.i('dl.galleries')) {
       // A paused task may still be finishing a page; never start it twice.
@@ -302,7 +307,7 @@ class Downloads extends ChangeNotifier with Store {
       _active.add(key);
       final stop = t._run = Stop();
       // While the library's folder changes, it waits its turn again like a paused one.
-      unawaited(library.writes.title((w) => _run(t, stop, w), giveWay: () => stop.stop(StopReason.paused)).catchError((Object e) => _failed(t, e)).whenComplete(() {
+      unawaited(_write(t, stop).catchError((Object e) => _failed(t, e)).whenComplete(() {
         _active.remove(key);
         _forget(key);
         _changed();

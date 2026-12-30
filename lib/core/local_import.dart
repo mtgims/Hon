@@ -119,6 +119,7 @@ class LocalImport extends ChangeNotifier {
         notifyListeners();
         final before = run.copied;
         try {
+          if (w.into case final into?) await _library.deletions.settleSeries(into);
           made.add(await _library.writes.title((t) => _bring(w, plan, t, run.stop), series: w.into, stop: run.stop));
         } on Stopped {
           rethrow;

@@ -246,6 +246,16 @@ void main() {
     expect(found, isEmpty, reason: "a drawn one can come back with an earlier picture's pixels: coverPixels in lib/ui/widgets.dart");
   });
 
+  test('files of the library are deleted through App.deleteFiles, which can be undone', () {
+    final found = [
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart') && !f.path.endsWith('core/deletions.dart')))
+        if (RegExp(r'\blibrary\.delete\(').hasMatch(f.readAsStringSync())) f.path,
+      for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart') && !f.path.endsWith('gallery_card.dart')))
+        if (f.readAsStringSync().contains('.deleteFiles(')) f.path,
+    ];
+    expect(found, isEmpty, reason: 'deleteNow in lib/ui/gallery_card.dart deletes and offers Undo');
+  });
+
   test('where the user is and what screens ask of each other lives in Navigation, not in globals', () {
     final global = RegExp(r'^(final|var|late final) \w+ = (\w+Notifier|\w+State)\b');
     final found = [

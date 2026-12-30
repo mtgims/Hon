@@ -364,7 +364,7 @@ void main() {
     final plan = await look(['S']);
     Future<void>? deleting;
     a.localImport.addListener(() {
-      if ((a.localImport.run?.copied ?? 0) > 0) deleting ??= a.deleteFiles(item('S'));
+      if ((a.localImport.run?.copied ?? 0) > 0) deleting ??= a.deleteFiles([item('S')]).now();
     });
     await a.localImport.start(plan);
     expect(deleting, isNotNull);
@@ -379,7 +379,7 @@ void main() {
     await a.localImport.start(await look(['S']));
     cbz(mine('S/Chapter 2.cbz'));
     final plan = await look(['S']);
-    await a.deleteFiles(item('S'));
+    a.deleteFiles([item('S')]);
     expect((await a.localImport.start(plan)).failed, isEmpty);
     expect([for (final c in item('S').chapters) c.gallery.chapter], ['Chapter 1', 'Chapter 2']);
   });
