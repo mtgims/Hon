@@ -141,6 +141,8 @@ Future<App> fresh({bool persist = true}) async {
   final a = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: persist);
   addTearDown(() async {
     await a.library.indexed;
+    // Or its daily backup starts a minute later, in a folder that's gone.
+    await a.history.db.close();
     if (d.existsSync()) d.deleteSync(recursive: true);
   });
   return a;
@@ -291,6 +293,7 @@ void main() {
       await a.flush();
       final d = Directory(a.settings.file!.parent.path);
       final b = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null));
+      addTearDown(b.history.db.close);
       b.sources['fake'] = SeriesSource(0);
       b.downloads.addListener(() => b.downloads.tasks.any((t) => !t.gallery.isSeries) && !b.downloads.paused ? b.downloads.setPaused(true) : null);
       await b.downloads.load();

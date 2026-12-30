@@ -40,6 +40,14 @@ Future<void> load(WidgetTester t) async {
   }
 }
 
+/// Pumps until [test] holds, however long the files take to read; what's expected is checked after it.
+Future<void> until(WidgetTester t, bool Function() test) async {
+  for (var i = 0; i < 500 && !test(); i++) {
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await t.pump(const Duration(milliseconds: 20));
+  }
+}
+
 /// How strongly [text] shows.
 double shownAt(WidgetTester t, String text) =>
     t.widget<FadeTransition>(find.ancestor(of: find.text(text), matching: find.byType(FadeTransition)).first).opacity.value;
@@ -147,8 +155,7 @@ void main() {
     expect(glow, findsNothing);
     expect(shownAt(t, 'Chapter 0'), 1, reason: 'the name stays');
     await t.drag(find.byType(PageView), const Offset(-300, 0));
-    await load(t);
-    await t.pump(const Duration(milliseconds: 700));
+    await until(t, () => shownAt(t, 'Chapter 0') == 0);
     expect(shownAt(t, 'Chapter 0'), 0);
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());

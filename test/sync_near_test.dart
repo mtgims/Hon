@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -190,7 +191,10 @@ void main() {
 
   test('cut off halfway, nothing of it is taken, and the next time all of it is', () async {
     final a = await Device.make(), b = await Device.make();
-    a.shelf.addAll([for (var i = 0; i < 3000; i++) Gallery(source: 'site', id: '$i', title: SyncKey.random().relay.public, kind: 'series')]);
+    // Titles that don't compress, so it's cut off with much still to come.
+    final random = Random(1);
+    String title() => [for (var i = 0; i < 32; i++) random.nextInt(256).toRadixString(16)].join();
+    a.shelf.addAll([for (var i = 0; i < 3000; i++) Gallery(source: 'site', id: '$i', title: title(), kind: 'series')]);
     final la = await link(a, 'A'), lb = await link(b, 'B', listens: false);
     final tap = await Tap.on((await at(la.near)).port);
     tap.cutAfter = 80000;
