@@ -94,6 +94,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Reader settings on computers.** A button in the reader's bar opens them beside the page, so you see each change as you make it.
 
 ### Changed
+- **Manga opens right to left.** Hon goes by the title's kind. If you had changed Reading mode, manga keeps it. Change it for one title in the reader, or for all in Settings › Reader › Reading mode for manga.
 - **Library filters beside your covers.** On computers, filter, sort and display open in a panel at the side, so you see the covers change as you pick. Clicking a cover brings the title back.
 - **Animations follow the system.** When your system is set to reduce motion, Hon does too. Settings › Appearance › Animations can still turn them on or off; if you had them off, they stay off.
 - **Cover size.** Three covers across on a phone, four to seven on a tablet or PC. On a phone you can pick 2, 3 or 4 in Settings › Cover grid.

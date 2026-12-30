@@ -127,7 +127,9 @@ keep them stable.
 word from Settings › Reader › Read as manhwa (manhwa, manhua, webtoon, webcomic, long strip) in
 the user's mode for those, continuous scroll unless they changed it. A site whose titles are all
 strips can say so with `format:webtoon`. Otherwise a tall first page (strips) also opens that
-way.
+way. Any other title whose kind has a word from Read as manga (manga, doujinshi) opens right to
+left, unless they changed Reading mode for manga: a site that calls its left-to-right comics
+manga turns them the wrong way.
 
 `blacklisted` reports the user's own account blacklist on the site. Hon shows it, and hides
 or blurs it only if the user chose that (Settings › Blacklist behavior).

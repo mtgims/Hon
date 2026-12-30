@@ -8,12 +8,15 @@ const tallPage = 1.8;
 
 /// Which mode a title opens in: the one picked in the reader for that series, else Reading mode
 /// for manhwa when its kind or format has a word from Read as manhwa or its pages are [tallPage]
-/// tall (sources call strips "OEL" or "Comic" too), else Reading mode.
+/// tall (sources call strips "OEL", "Comic" or "Manga" too), else Reading mode for manga when it
+/// has one from Read as manga, else Reading mode.
 extension ReadingModes on Settings {
   Map get _modes => raw('seriesModes') is Map ? raw('seriesModes') as Map : const {};
 
-  bool readsAsStrip(Gallery g) {
-    final words = [for (final w in s('reader.stripKinds').toLowerCase().split(RegExp(r'\s*[,;]\s*'))) if (w.trim().isNotEmpty) w.trim()];
+  bool readsAsStrip(Gallery g) => _hasKind(g, 'reader.stripKinds');
+
+  bool _hasKind(Gallery g, String key) {
+    final words = [for (final w in s(key).toLowerCase().split(RegExp(r'\s*[,;]\s*'))) if (w.trim().isNotEmpty) w.trim()];
     final kinds = [g.category, ...g.tagsIn('type'), ...g.tagsIn('format')].map((k) => k.toLowerCase());
     return kinds.any((k) => words.any(k.contains));
   }
@@ -25,7 +28,11 @@ extension ReadingModes on Settings {
   }
 
   /// The setting that holds [g]'s default; [tall] says what its pages look like.
-  String modeKey(Gallery g, {bool? tall}) => tall == true || readsAsStrip(g) ? 'reader.modeStrip' : 'reader.mode';
+  String modeKey(Gallery g, {bool? tall}) => tall == true || readsAsStrip(g)
+      ? 'reader.modeStrip'
+      : _hasKind(g, 'reader.mangaKinds')
+          ? 'reader.modeManga'
+          : 'reader.mode';
 
   String modeFor(Gallery g, {bool? tall}) => ownMode(g) ?? s(modeKey(g, tall: tall));
 

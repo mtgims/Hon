@@ -151,9 +151,13 @@ const options = <Opt>[
   Opt('reader.mode', 'Reader', 'Reading mode', SType.choice, 'ltr', main: true, choices: {
     'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous scroll',
   }),
+  Opt('reader.modeManga', 'Reader', 'Reading mode for manga', SType.choice, 'rtl', main: true, choices: {
+    'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous scroll',
+  }),
   Opt('reader.modeStrip', 'Reader', 'Reading mode for manhwa', SType.choice, 'webtoon', main: true, choices: {
     'ltr': 'Left to right', 'rtl': 'Right to left', 'vertical': 'Vertical pages', 'webtoon': 'Continuous scroll',
   }),
+  Opt('reader.mangaKinds', 'Reader', 'Read as manga', SType.text, 'manga, doujinshi'),
   Opt('reader.stripKinds', 'Reader', 'Read as manhwa', SType.text, 'manhwa, manhua, webtoon, webcomic, long strip'),
   Opt('reader.double', 'Reader', 'Two pages side by side', SType.choice, 'tablet', main: true,
       choices: {'never': 'Never', 'tablet': 'Tablets in landscape', 'landscape': 'In landscape', 'always': 'Always'}),
@@ -382,7 +386,7 @@ class Settings extends ChangeNotifier with Store {
   }
 
   /// Which defaults a file was written with. Before 2 the theme's was Dark, and one left there
-  /// isn't in the file.
+  /// isn't in the file. Before 3 manga opened in Reading mode.
   static const _version = 'settings.version';
 
   static Map<String, dynamic> _read(Map<String, dynamic> m) => {
@@ -391,14 +395,16 @@ class Settings extends ChangeNotifier with Store {
           if (e.key != _version) e.key: e.value,
       };
 
-  /// Animations were a switch, on by default, before they could follow the system.
+  /// Animations were a switch, on by default, before they could follow the system. A Reading mode
+  /// picked before manga had its own was picked for manga too.
   static Map<String, dynamic> _renamed(Map<String, dynamic> m) => {
+        if (m['reader.mode'] case final String mode when mode != 'ltr' && mode != 'rtl' && !(m[_version] is num && m[_version] as num >= 3)) 'reader.modeManga': mode,
         if (m['theme.animations'] == false) 'theme.motion': 'off',
         for (final e in m.entries)
           if (e.key != 'theme.animations') e.key: e.value,
       };
 
-  Map<String, dynamic> get _written => {..._v, _version: 2};
+  Map<String, dynamic> get _written => {..._v, _version: 3};
 
   Future<void> flush() async => _file?.flush();
 

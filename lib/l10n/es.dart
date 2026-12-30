@@ -1358,6 +1358,8 @@ const es419 = <String, Object>{
   'Above the tags': 'Sobre las etiquetas',
   'Beside the tags': 'Junto a las etiquetas',
   'Continuous scroll': 'Desplazamiento continuo',
+  'Reading mode for manga': 'Modo de lectura para manga',
+  'Read as manga': 'Leer como manga',
   'Reading mode for manhwa': 'Modo de lectura para manhwa',
   'Read as manhwa': 'Leer como manhwa',
   'Two pages side by side': 'Dos páginas lado a lado',

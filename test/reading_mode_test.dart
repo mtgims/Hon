@@ -7,6 +7,7 @@ import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/reading_mode.dart';
 import 'package:hon/core/secrets.dart';
+import 'package:hon/core/settings.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,9 +62,10 @@ void main() {
     final manhwa = series('a', category: 'Manhwa'), manga = series('b', category: 'Manga');
     app.settings
       ..set('reader.modeStrip', 'vertical')
+      ..set('reader.modeManga', 'ltr')
       ..set('reader.mode', 'rtl');
     expect(app.settings.modeFor(manhwa), 'vertical');
-    expect(app.settings.modeFor(manga), 'rtl');
+    expect(app.settings.modeFor(manga), 'ltr');
     app.settings.set('reader.stripKinds', 'manga');
     expect(app.settings.modeFor(manga), 'vertical');
     expect(app.settings.modeFor(manhwa), 'rtl');
@@ -129,8 +131,50 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  test('manga opens right to left by its kind, strips keep their own mode, and anything else goes left to right', () {
+    final s = Settings();
+    for (final (g, tall, mode) in [
+      (series('a', category: 'Manga'), null, 'rtl'),
+      (series('b', tags: [Tag('type', 'manga')]), false, 'rtl'),
+      (series('c', category: 'Doujinshi'), false, 'rtl'),
+      (series('d', category: 'Manga'), true, 'webtoon'),
+      (series('e', category: 'Manga', tags: [Tag('type', 'manhwa')]), null, 'webtoon'),
+      (series('f', category: 'Comic'), false, 'ltr'),
+      (series('g'), false, 'ltr'),
+    ]) {
+      expect(s.modeFor(g, tall: tall), mode, reason: '${g.category} ${g.tags} $tall');
+    }
+    s.set('reader.mangaKinds', 'comic');
+    expect(s.modeFor(series('f', category: 'Comic')), 'rtl');
+    expect(s.modeFor(series('a', category: 'Manga')), 'ltr');
+  });
+
+  test('a mode picked for one manga is its own, also left to right', () {
+    final s = Settings(), a = series('a', category: 'Manga'), b = series('b', category: 'Manga');
+    s.pickMode(a, 'ltr');
+    expect((s.modeFor(a), s.modeFor(b)), ('ltr', 'rtl'));
+    s.pickMode(a, 'rtl');
+    expect(s.raw('seriesModes'), isNull);
+  });
+
+  test('a Reading mode picked before manga had its own stays for manga', () {
+    final manga = series('a', category: 'Manga');
+    String after(Map<String, dynamic> file) => (Settings()..import(file)).modeFor(manga);
+    expect(after({'reader.mode': 'vertical', 'settings.version': 2}), 'vertical');
+    expect(after({'reader.mode': 'vertical'}), 'vertical');
+    expect(after({'reader.mode': 'vertical', 'settings.version': 3}), 'rtl');
+    expect(after({'settings.version': 2, 'reader.gap': 4.0}), 'rtl');
+    final kept = Settings()..import({'reader.mode': 'vertical', 'settings.version': 2});
+    kept.set('reader.modeManga', 'rtl');
+    expect((Settings()..import(kept.export())).modeFor(manga), 'rtl', reason: 'chosen since');
+  });
+
   testWidgets('a single gallery’s pick changes the default for its kind', (t) async {
     await start(t);
+    final m = Gallery(source: 'none', id: 'm', title: 'Manga one shot', pages: 4, category: 'Manga');
+    app.settings.pickMode(m, 'ltr');
+    expect((app.settings.s('reader.modeManga'), app.settings.s('reader.mode')), ('ltr', 'ltr'));
+    app.settings.set('reader.modeManga', null);
     final g = Gallery(source: 'none', id: 'x', title: 'One shot', pages: 4);
     app.settings.pickMode(g, 'rtl');
     expect(app.settings.s('reader.mode'), 'rtl');
