@@ -2,9 +2,10 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math show pow;
 import 'dart:math' show max;
-import 'dart:ui' show PointerDeviceKind, Tristate;
+import 'dart:ui' show PointerDeviceKind, SemanticsAction, Tristate;
 
 import 'package:extension_engine/extension_engine.dart' show SiteWait;
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -194,6 +195,50 @@ Future<void> moreOptions(WidgetTester t) async {
 }
 
 void main() {
+  for (final (name, settings, size) in const <(String, Map<String, Object>, Size)>[
+    ('phone', {}, Size(375, 834)),
+    ('phone, iOS', {'ui.style': 'ios'}, Size(375, 834)),
+    ('tabs on top', {'nav.style': 'top'}, Size(1180, 820)),
+    ('tablet sidebar', {'nav.style': 'sidebar'}, Size(1180, 820)),
+    ('rail', {'nav.style': 'rail'}, Size(1180, 820)),
+    ('computer', {'ui.layout': 'desktop'}, Size(1400, 860)),
+  ]) {
+    testWidgets('a screen reader finds the sections and the page ($name)', (t) async {
+      final handle = t.ensureSemantics();
+      await start(t, size: size);
+      settings.forEach(app.settings.set);
+      await t.pumpWidget(const ReaderApp());
+      await t.pumpAndSettle();
+      bool has(String s) => find.semantics.byPredicate((n) => [n.label, n.tooltip].any((x) => x.split('\n').contains(s))).evaluate().isNotEmpty;
+      expect([has('Library'), has('Updates')], [true, true]);
+      expect(has('Import a full backup…'), isTrue, reason: 'the page beside them');
+      handle.dispose();
+    });
+  }
+
+  for (final (style, size) in const [('ios', Size(375, 834)), ('android', Size(1180, 820))]) {
+    testWidgets('a section’s menu opens by a hold, a right-click and a screen reader ($style, ${size.width})', (t) async {
+      final handle = t.ensureSemantics();
+      await start(t, size: size);
+      app.settings.set('ui.style', style);
+      await t.pumpWidget(const ReaderApp());
+      await t.pumpAndSettle();
+      final library = find.byWidgetPredicate((w) => w is Semantics && w.properties.button == true && w.properties.label == 'Library');
+      Future<void> shows(String how, Future<void> Function() open) async {
+        await open();
+        await t.pumpAndSettle();
+        expect(find.text('Customize navigation…'), findsOneWidget, reason: how);
+        Navigator.of(t.element(find.text('Customize navigation…'))).pop();
+        await t.pumpAndSettle();
+      }
+
+      await shows('hold', () => t.longPress(library));
+      await shows('right-click', () => t.tap(library, buttons: kSecondaryButton, kind: PointerDeviceKind.mouse));
+      await shows('screen reader', () async => t.semantics.longPress(find.semantics.byPredicate((n) => n.label == 'Library' && n.getSemanticsData().hasAction(SemanticsAction.longPress))));
+      handle.dispose();
+    });
+  }
+
   testWidgets('App size scales everything and taps still land', (t) async {
     await start(t, size: const Size(400, 800));
     app.settings.set('theme.uiScale', 1.25);

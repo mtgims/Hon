@@ -11,7 +11,9 @@ How to write an entry (the app and the tests read this file, so keep the shape):
     ### Added       something new
     ### Changed - **Automatic downloads wait for Wi-Fi on Android.** New chapters and favorites Hon downloads by itself wait while you're on mobile data. Download now in their menu starts one anyway, and Settings › Downloads can let them all use mobile data.
     something works or looks different
-    ### Fixed - A series waiting in Downloads keeps its place when its chapters are listed, instead of sending them to the end.
+    ### Fixed - Screen readers find the list of sections on tablets and computers.
+- The menu of a section, and of a tab in Browse, opens with a right-click on tablets too, not only by holding it.
+- A series waiting in Downloads keeps its place when its chapters are listed, instead of sending them to the end.
       a bug is gone
     ### Removed     something is gone
     ### Deprecated  something will go away in a later version

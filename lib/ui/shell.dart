@@ -250,7 +250,9 @@ class _ShellState extends State<Shell> {
         _ => MediaQuery.sizeOf(c).width < 900,
       };
 
-  Widget _body() => SaveBanner(child: _sectionsStack());
+  /// A route hides from screen readers what was painted before it, as far as this boundary: the
+  /// sections beside it stay.
+  Widget _body() => Semantics(container: true, explicitChildNodes: true, child: SaveBanner(child: _sectionsStack()));
 
   Widget _sectionsStack() => IndexedStack(
         index: sections.keys.toList().indexOf(nav.current),
@@ -953,33 +955,40 @@ class _Tabs extends StatelessWidget {
       child: Icon(on ? _filled[n] : sections[n]!.$2, size: 22, color: fg),
     );
     final label = Text(sections[n]!.$1, maxLines: 1, style: style.copyWith(color: fg));
-    return Semantics(
-      selected: on,
-      button: true,
-      label: sections[n]!.$1,
-      excludeSemantics: true,
-      child: Builder(
-        builder: (c) => InkWell(
-          customBorder: const StadiumBorder(),
+    return Builder(
+      builder: (c) {
+        void menu([Offset? at]) {
+          if (at == null) haptic();
+          showActions(c, at: at, sectionMenu(n, app.settings.nav));
+        }
+
+        return Semantics(
+          selected: on,
+          button: true,
+          label: sections[n]!.$1,
+          excludeSemantics: true,
           onTap: () => nav.go(n),
-          onLongPress: () {
-            haptic();
-            showActions(c, sectionMenu(n, app.settings.nav));
-          },
-          child: AnimatedContainer(
-            duration: Motion.of(Motion.medium),
-            curve: Curves.easeOut,
-            constraints: BoxConstraints(minHeight: beside || !labels ? 44 : 52, minWidth: 56),
-            padding: EdgeInsets.symmetric(horizontal: beside ? 16 : 11),
-            decoration: ShapeDecoration(color: on ? p.s.primary.withValues(alpha: .16) : Colors.transparent, shape: const StadiumBorder()),
-            child: !labels
-                ? Center(widthFactor: 1, child: icon)
-                : beside
-                    ? Row(mainAxisSize: MainAxisSize.min, children: [icon, const SizedBox(width: 8), label])
-                    : Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [icon, const SizedBox(height: 2), label]),
+          onLongPress: menu,
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: () => nav.go(n),
+            onLongPress: menu,
+            onSecondaryTapUp: (d) => menu(d.globalPosition),
+            child: AnimatedContainer(
+              duration: Motion.of(Motion.medium),
+              curve: Curves.easeOut,
+              constraints: BoxConstraints(minHeight: beside || !labels ? 44 : 52, minWidth: 56),
+              padding: EdgeInsets.symmetric(horizontal: beside ? 16 : 11),
+              decoration: ShapeDecoration(color: on ? p.s.primary.withValues(alpha: .16) : Colors.transparent, shape: const StadiumBorder()),
+              child: !labels
+                  ? Center(widthFactor: 1, child: icon)
+                  : beside
+                      ? Row(mainAxisSize: MainAxisSize.min, children: [icon, const SizedBox(width: 8), label])
+                      : Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [icon, const SizedBox(height: 2), label]),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -1087,6 +1096,7 @@ class _SidebarRow extends StatelessWidget {
                 haptic();
                 showActions(c, menu());
               },
+              onSecondaryTapUp: (d) => showActions(c, at: d.globalPosition, menu()),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: 48),
                 child: Padding(
@@ -1156,7 +1166,7 @@ class _IosTabBar extends StatelessWidget {
         int share(double w) => (w * 10).round();
         final current = nav.current;
         final inRest = rest.contains(current);
-        Widget item(String label, IconData icon, bool on, VoidCallback tap, {VoidCallback? hold, String badge = ''}) {
+        Widget item(String label, IconData icon, bool on, VoidCallback tap, {void Function([Offset? at])? hold, String badge = ''}) {
           final fg = on ? p.s.primary : p.s.onSurface;
           final i = Badge(isLabelVisible: badge.isNotEmpty, label: Text(badge), child: Icon(icon, size: flat ? 20 : 24, color: fg));
           // The label stays in the text colour: the accent on its tint is too faint to read at this size.
@@ -1167,10 +1177,13 @@ class _IosTabBar extends StatelessWidget {
             button: true,
             label: label,
             excludeSemantics: true,
+            onTap: tap,
+            onLongPress: hold,
             child: InkWell(
               customBorder: const StadiumBorder(),
               onTap: tap,
               onLongPress: hold,
+              onSecondaryTapUp: hold == null ? null : (d) => hold(d.globalPosition),
               child: AnimatedContainer(
                 duration: Motion.of(Motion.medium),
                 curve: Curves.easeOut,
@@ -1189,9 +1202,9 @@ class _IosTabBar extends StatelessWidget {
 
         Widget tab(String n) => Builder(
               builder: (c) => item(sections[n]!.$1, current == n ? _filled[n]! : sections[n]!.$2, current == n, () => nav.go(n),
-                  hold: () {
-                    haptic();
-                    showActions(c, sectionMenu(n, s.nav));
+                  hold: ([at]) {
+                    if (at == null) haptic();
+                    showActions(c, at: at, sectionMenu(n, s.nav));
                   },
                   badge: s.b('nav.badges') && _counted.contains(n) ? sectionBadge(n) : ''),
             );

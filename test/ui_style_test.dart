@@ -159,6 +159,26 @@ void main() {
     expect(lines(RegExp(r'Text\(c\.help')), isEmpty, reason: 'settings categories have no subtitles');
   });
 
+  test('what a hold does, a right-click does too', () {
+    final alone = <String>[];
+    for (final f in Directory('lib/ui').listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart'))) {
+      final l = f.readAsLinesSync();
+      for (final (i, line) in l.indexed) {
+        final hold = RegExp(r'^( *)onLongPress: ').firstMatch(line);
+        // The widget's other arguments are as far in, above and below.
+        if (hold == null) continue;
+        final by = hold[1]!, within = <String>[];
+        for (final step in const [-1, 1]) {
+          for (var k = i + step; k >= 0 && k < l.length && (l[k].startsWith(by) || l[k].isEmpty); k += step) {
+            within.add(l[k]);
+          }
+        }
+        if (!within.any((x) => x.startsWith('${by}onSecondaryTap') || x.startsWith('${by}excludeSemantics: true') || x.startsWith('${by}onLongPressHint'))) alone.add('${f.path}:${i + 1}');
+      }
+    }
+    expect(alone, isEmpty, reason: 'a hold needs an onSecondaryTapUp beside it');
+  });
+
   test('settings are titled, helped and offered alike', () {
     final bad = <String>[];
     final titles = <String, String>{};

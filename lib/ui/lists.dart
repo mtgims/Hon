@@ -330,17 +330,22 @@ class _TouchHomeState extends State<_TouchHome> with SingleTickerProviderStateMi
           if (i == Navigation.sourcesTab)
             Tab(text: tr('Sources'), height: 42)
           else
-            Builder(builder: (c) => GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onLongPress: () {
-                haptic();
-                showActions(c, switch (Navigation.catalogueIndex(i)) {
+            Builder(builder: (c) {
+              void menu([Offset? tap]) {
+                if (tap == null) haptic();
+                showActions(c, at: tap, switch (Navigation.catalogueIndex(i)) {
                   final ci? => catalogueTabActions(context, ci),
                   null => feedActions(context, i, at),
                 });
-              },
-              child: Tab(text: browseTabName(i), height: 42),
-            )),
+              }
+
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onLongPress: menu,
+                onSecondaryTapUp: (d) => menu(d.globalPosition),
+                child: Tab(text: browseTabName(i), height: 42),
+              );
+            }),
       ],
     );
     return Scaffold(
