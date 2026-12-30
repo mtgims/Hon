@@ -148,6 +148,7 @@ object HiddenWeb {
                 }
                 // "a=1; b=2" for that URL, HttpOnly ones included.
                 "cookies" -> ask(WebService.COOKIES, Bundle().apply {
+                    putInt("id", args["id"] as Int? ?: 0)
                     putString("url", args["url"] as String)
                     putString("profile", args["profile"] as String?)
                 }) { b -> answer(b) { it.getString("value") } }

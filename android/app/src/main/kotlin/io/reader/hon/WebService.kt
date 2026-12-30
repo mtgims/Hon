@@ -143,7 +143,7 @@ class WebService : Service() {
                     w.run()
                 }
                 APART -> reply { putBoolean("value", profiles) }
-                COOKIES -> reply { putString("value", jar(profile(data.getString("profile"))).getCookie(data.getString("url")) ?: "") }
+                COOKIES -> reply { putString("value", (jars[data.getInt("id")] ?: jar(profile(data.getString("profile")))).getCookie(data.getString("url")) ?: "") }
                 AGENT -> reply { putString("value", pages[data.getInt("id")]?.settings?.userAgentString) }
                 CLOSE -> {
                     drop(data.getInt("id"))
@@ -170,7 +170,9 @@ class WebService : Service() {
         val id = next++
         val url = data.getString("url")!!
         val check = data.getBoolean("check")
-        val own = profile(data.getString("profile"))
+        // A check starts clean: with the pass of one just before, the site shows no check and sets
+        // no new pass, and Hon would wait for it until its limit.
+        val own = if (check && profiles) "check-$id" else profile(data.getString("profile"))
         val jar = jar(own)
         jar.setAcceptCookie(true)
         data.getStringArrayList("cookies")?.forEach { jar.setCookie(url, it) }

@@ -67,7 +67,7 @@ class _AndroidHidden implements HiddenPage {
 
   @override
   Future<List<PageCookie>> cookies(Uri url) async =>
-      _AndroidWeb.parseCookies(await _ch.invokeMethod<String>('cookies', {'url': '$url', 'profile': owner}) ?? '', url);
+      _AndroidWeb.parseCookies(await _ch.invokeMethod<String>('cookies', {'id': _id, 'url': '$url', 'profile': owner}) ?? '', url);
 
   @override
   Future<String?> userAgent() => _ch.invokeMethod<String>('userAgent', {'id': _id});

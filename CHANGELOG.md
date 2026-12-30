@@ -124,6 +124,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 
 ### Fixed
 - When a site's browser check wants a person, Hon says so within seconds instead of after half a minute.
+- On Android, a site's browser check no longer fails when Hon passed one on the same site a moment before.
 - On Android, the reader no longer stutters while tall pages in the AVIF format load.
 - When Hon can't start, it says why instead of staying blank, with buttons to try again, open its data folder or copy the details.
 - A favorite whose files you deleted no longer comes back by itself with “Download new favorites on start”. To get those again, turn on Download deleted favorites again in Settings › Downloads.

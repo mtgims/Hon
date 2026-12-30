@@ -65,6 +65,24 @@ void main() {
     }
   });
 
+  testWidgets('a check right after one that passed starts without its pass, where the WebView has profiles', (t) async {
+    if (await const MethodChannel('hon/hidden-web').invokeMethod<bool>('apart') != true) {
+      markTestSkipped('This WebView has no profiles: every hidden page shares one cookie store');
+      return;
+    }
+    Future<(String?, String)> look(String html) async {
+      final page = hiddenPage(check: true);
+      await page.open(_site, html);
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final seen = (await page.eval('JSON.stringify(document.cookie)'), (await page.cookies(_site)).map((c) => '${c.name}=${c.value}').join('; '));
+      await page.close();
+      return seen;
+    }
+
+    expect(await look('<script>document.cookie = "pass=1; path=/; secure"</script>'), ('"pass=1"', 'pass=1'));
+    expect(await look('<p>'), ('""', ''));
+  });
+
   testWidgets('html and answers bigger than one message between processes go across whole', (t) async {
     final filler = 'x' * (3 << 20);
     final got = await _run('<div id="big">$filler</div><script>window.done = true</script>',
