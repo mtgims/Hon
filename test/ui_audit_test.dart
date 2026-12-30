@@ -81,6 +81,10 @@ import 'support/fake_storage.dart';
 import 'support/mihon_file.dart';
 
 final shots = Platform.environment['AUDIT_SHOTS'];
+
+/// Checks only the pages whose name matches; the tour still goes through all of them, on the way.
+/// For tool/ui_check.sh, while a screen is being changed.
+final only = switch (Platform.environment['AUDIT_ONLY']) { final p? => RegExp(p, caseSensitive: false), _ => null };
 final _flutter = File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.parent.path;
 final rootKey = GlobalKey();
 
@@ -233,6 +237,8 @@ class Audit {
   Audit(this.t, this.c);
 
   bool get touch => c.layout == 'touch';
+  bool get _wanted => only?.hasMatch(page) ?? true;
+  int checked = 0;
 
   void add(String what) {
     final p = '[${c.name}] $page: $what';
@@ -246,7 +252,7 @@ class Audit {
   }
 
   Future<void> shot(String name) async {
-    if (shots == null) return;
+    if (shots == null || !(only?.hasMatch(name) ?? true)) return;
     await t.runAsync(() async {
       final ro = rootKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
       final img = await ro.toImage(pixelRatio: c.dpr);
@@ -265,6 +271,8 @@ class Audit {
     page = name;
     await settle(t, 2);
     errors();
+    if (!_wanted) return;
+    checked++;
     if (!touch && find.byType(BottomSheet).evaluate().isNotEmpty) add("a phone's sheet on a computer");
     await shot(name);
     _texts();
@@ -417,7 +425,7 @@ class Audit {
         if (lines >= 3 && words <= lines * 1.2) add('squeezed to a word per line: "$s"');
       }
       if (r.textSize.height > r.size.height + 1 && s.trim().isNotEmpty) add('cut off at its top or bottom: "$s"');
-      if (_brokenWord(r) case final w?) add('a word broken across lines: "$w" in "$s"');
+      if (_brokenWord(r, e) case final w?) add('a word broken across lines: "$w" in "$s"');
       if (!r.didExceedMaxLines || s.length > 32) continue;
       // Titles of galleries and of pages in the top bar may be cut; labels may not. The name of a
       // feed or a saved search is the user's, and its tooltip has all of it.
@@ -430,14 +438,10 @@ class Audit {
 
   /// A word of a label split across two lines, as when its box was sized by text measured
   /// without what the screen draws it with. Scripts written without spaces are left out.
-  String? _brokenWord(RenderParagraph r) {
+  String? _brokenWord(RenderParagraph r, Element e) {
     final s = r.text.toPlainText();
     if (s.length > 80 || !s.contains(_letter)) return null;
-    final e = find.byElementPredicate((x) => x.renderObject == r).evaluate();
-    if (e.isEmpty ||
-        find.ancestor(of: find.byElementPredicate((x) => x == e.first), matching: find.byType(NavigationToolbar)).evaluate().isNotEmpty) {
-      return null;
-    }
+    if (e.findAncestorWidgetOfExactType<NavigationToolbar>() != null) return null;
     final painter = TextPainter(
         text: r.text, textDirection: r.textDirection, textScaler: r.textScaler, maxLines: r.maxLines, locale: r.locale, strutStyle: r.strutStyle, textWidthBasis: r.textWidthBasis, textHeightBehavior: r.textHeightBehavior)
       ..layout(maxWidth: r.size.width);
@@ -498,6 +502,7 @@ class Audit {
 
   /// Opens each menu button on the page, checks the menu and closes it again.
   Future<void> menusHere() async {
+    if (!_wanted) return;
     final owner = page;
     final buttons = find.byType(MenuButton).hitTestable().evaluate().toList();
     for (var i = 0; i < buttons.length; i++) {
@@ -1727,19 +1732,27 @@ void main() {
     expect(menuProblems([MenuAct('Delete files', () {})]), contains(contains('red')));
   });
 
-  for (final c in configs) {
-    testWidgets('UI audit: ${c.name}', (t) async {
-      final a = await boot(t, c);
-      await tour(a);
-      final free = {for (final s in sections.values) s.$2};
-      a.problems.addAll([for (final p in iconProblems(a.menus, free: free)) '[${c.name}] $p']);
-      if (a.problems.isNotEmpty) {
-        // ignore: avoid_print
-        print(a.problems.join('\n'));
-      }
-      expect(a.problems, isEmpty, reason: '${a.problems.length} UI problems in ${c.name}');
-      await t.pumpWidget(const SizedBox());
-      await settle(t, 1);
-    }, timeout: const Timeout(Duration(minutes: 6)));
-  }
+  test('every layout has its file', () {
+    expect({for (final c in configs) 'test/ui_audit/${c.name.replaceAll('-', '_').toLowerCase()}_test.dart'},
+        {for (final f in Directory('test/ui_audit').listSync()) f.path.replaceAll(r'\', '/')});
+  });
+}
+
+/// The whole tour in the layout named [config].
+void audit(String config) {
+  final c = configs.firstWhere((c) => c.name == config);
+  testWidgets('UI audit: ${c.name}', (t) async {
+    final a = await boot(t, c);
+    await tour(a);
+    if (only != null) expect(a.checked, isNot(0), reason: 'no page is named “${only!.pattern}”');
+    final free = {for (final s in sections.values) s.$2};
+    a.problems.addAll([for (final p in iconProblems(a.menus, free: free)) '[${c.name}] $p']);
+    if (a.problems.isNotEmpty) {
+      // ignore: avoid_print
+      print(a.problems.join('\n'));
+    }
+    expect(a.problems, isEmpty, reason: '${a.problems.length} UI problems in ${c.name}');
+    await t.pumpWidget(const SizedBox());
+    await settle(t, 1);
+  }, timeout: const Timeout(Duration(minutes: 6)));
 }

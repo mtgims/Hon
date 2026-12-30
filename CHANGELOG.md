@@ -228,6 +228,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - `MihonBackup` (`lib/core/mihon_backup.dart`) reads a `.tachibk`, and `App.importMihon` adds it in one transaction with a record in `hon.db`'s `meta` that its undo reads, also after a restart or once titles moved on. The schema stays at 4.
 - `pickFile` (`lib/platform/pick_files.dart`) is the one way to pick a single file: on Android it reads to the end, since the size other apps state can be 0.
 - Files are read and written through `lib/core/disk.dart` or async calls: `readIntoSync`, `writeFromSync` and what is built on them stop every isolate while they wait for the disk. `test/architecture_test.dart` refuses them.
+- The UI audit has a file per layout (`test/ui_audit/`), so layouts run side by side, and `tool/ui_check.sh` audits a few pages in four layouts while a screen is being changed.
 
 ## [1.4.1] - 2026-12-17
 

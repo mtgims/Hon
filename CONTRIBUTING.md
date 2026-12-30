@@ -93,6 +93,7 @@ Changes that go against these aren't accepted.
 - New screens are checked at 1400, 940 and 640 px wide, in the touch layout, on a tablet and
   with Settings › Appearance › Style set to iOS. `test/ui_audit_test.dart` tours every screen
   for overflow, cut-off labels, touch targets and contrast; a new screen gets a step there.
+  `tool/ui_check.sh 'First start'` audits only the pages so named, in four layouts, while you work.
 - Corners, motion, text sizes and status colours come from `lib/ui/tokens.dart`, never raw
   numbers. Dialog buttons name their action (“Delete”, not “OK”). Rows are a title and a
   control: help text only for live state, a field's format or a real consequence, not to

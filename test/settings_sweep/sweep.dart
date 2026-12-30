@@ -132,4 +132,4 @@ void sweep(String config, String part, Future<void> Function(Audit) tour) => tes
       await tour(s);
       expect(s.problems, isEmpty, reason: s.problems.join('\n'));
       await t.pumpWidget(const SizedBox());
-    }, timeout: const Timeout(Duration(minutes: 8)));
+    }, timeout: const Timeout(Duration(minutes: 8)), semanticsEnabled: false);
