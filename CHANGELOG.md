@@ -123,6 +123,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- On Android, the reader no longer stutters while tall pages in the AVIF format load.
 - When Hon can't start, it says why instead of staying blank, with buttons to try again, open its data folder or copy the details.
 - A favorite whose files you deleted no longer comes back by itself with “Download new favorites on start”. To get those again, turn on Download deleted favorites again in Settings › Downloads.
 - Searches in the Library, History, Settings, Filters and your lists of sources and extensions no longer need accents: “pagina” finds “Página”. The Library sorts “Águila” under A.

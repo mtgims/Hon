@@ -66,9 +66,9 @@ HON_EXPORT int hon_avif_decode(const uint8_t *data, size_t size, uint32_t max_pi
 
 /* A file that lives in memory, for Flutter to read by path: Flutter copies a buffer made from
    bytes on its UI thread, but one made from a file on a worker thread, and a tall page is tens
-   of MB. Linux and Android: an anonymous memfd, by number because bionic declares memfd_create
-   only from API 30 (1 is MFD_CLOEXEC). Apple has no memfd: a file in dir, unlinked at once and
-   opened again through /dev/fd. Windows: a temporary file in dir (UTF-8), deleted when its last
+   of MB. Linux: an anonymous memfd. Apple has none, and Android's SELinux policy doesn't let an
+   app open one by path: a file in dir, unlinked at once and opened again through its descriptor.
+   Windows: a temporary file in dir (UTF-8), deleted when its last
    handle closes, crashes included; Flutter opens files sharing delete. */
 static int file_open(const char *dir, intptr_t *file, char *path, size_t path_size) {
 #if defined(_WIN32)
@@ -87,14 +87,18 @@ static int file_open(const char *dir, intptr_t *file, char *path, size_t path_si
     if (GetLastError() != ERROR_FILE_EXISTS) return -1;
   }
   return -1;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__ANDROID__)
   int n = snprintf(path, path_size, "%s/hon_avif_pixels_XXXXXX", dir);
   if (n < 0 || (size_t)n >= path_size) return -1;
   int fd = mkstemp(path);
   if (fd < 0) return -1;
   unlink(path);
   fcntl(fd, F_SETFD, FD_CLOEXEC);
+#if defined(__ANDROID__)
+  n = snprintf(path, path_size, "/proc/self/fd/%d", fd);
+#else
   n = snprintf(path, path_size, "/dev/fd/%d", fd);
+#endif
   if (n < 0 || (size_t)n >= path_size) {
     close(fd);
     return -1;
@@ -179,6 +183,11 @@ HON_EXPORT int hon_avif_decode_file(const uint8_t *data, size_t size, uint32_t m
   if (r != AVIF_RESULT_OK) hon_avif_close(*file);
   avifDecoderDestroy(dec);
   return (int)r;
+}
+
+/* Such a file, empty, for pixels made elsewhere; closed with hon_avif_close. */
+HON_EXPORT int hon_avif_file(const char *dir, intptr_t *file, char *path, size_t path_size) {
+  return file_open(dir, file, path, path_size);
 }
 
 HON_EXPORT void hon_avif_free(uint8_t *pixels) { avifFree(pixels); }
