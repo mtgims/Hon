@@ -281,6 +281,7 @@ const options = <Opt>[
   Opt('dl.seriesCover', 'Downloads', "Save a series' cover", SType.toggle, true),
   Opt('dl.nomedia', 'Downloads', 'Hide downloads from photo apps', SType.toggle, true, main: true),
   Opt('dl.background', 'Downloads', 'Keep downloading in the background', SType.toggle, true, main: true),
+  Opt('dl.autoMetered', 'Downloads', 'Automatic downloads on mobile data', SType.toggle, false),
   Opt('dl.autoResume', 'Downloads', 'Resume unfinished downloads on start', SType.toggle, true),
   Opt('dl.syncFavs', 'Downloads', 'Download new favorites on start', SType.toggle, false),
   Opt('dl.syncDeleted', 'Downloads', 'Download deleted favorites again', SType.toggle, false),

@@ -109,6 +109,21 @@ void main() {
     expect(find.textContaining('selected'), findsNothing);
   });
 
+  testWidgets('one waiting for Wi-Fi says so, and its menu starts it now', (t) async {
+    await open(t);
+    app.downloads.metered = true;
+    app.downloads.add(Gallery(source: 'plain', id: 'n', title: 'New chapter', pages: 10), auto: true);
+    await t.pumpAndSettle();
+    expect(inRow('New chapter', find.text('Waiting for Wi-Fi')), findsOneWidget);
+    expect(inRow('Waits', find.text('Waiting')), findsOneWidget);
+    await t.tap(row('New chapter'), buttons: kSecondaryButton);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Download now'));
+    await t.pumpAndSettle();
+    expect(inRow('New chapter', find.text('Waiting')), findsOneWidget);
+    expect(task('New chapter').auto, isFalse);
+  });
+
   testWidgets('a click picks a row, and a double click opens its page', (t) async {
     await open(t);
     await t.tap(row('Waits'));

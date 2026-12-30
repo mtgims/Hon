@@ -34,8 +34,9 @@ class DlTask {
   int done = 0;
   String error = '';
 
-  /// Hon added it by itself, for a favorite: what the user deleted stays deleted.
-  final bool auto;
+  /// Hon added it by itself, for a favorite or a category: what the user deleted stays deleted, and
+  /// it can wait for Wi-Fi ([Downloads.waitsForWifi]).
+  bool auto;
 
   /// Pages (from 1) the site itself has only in part, saved as they are.
   final cutPages = SplayTreeSet<int>();
@@ -73,7 +74,10 @@ class Downloads extends ChangeNotifier with Store {
       notifyListeners();
       _pump();
     });
+    settings.part(_onMobile).addListener(_networkMoved);
   }
+
+  static const _onMobile = 'dl.autoMetered';
 
   final tasks = <DlTask>[];
   final _active = <String>{}; // keys with live workers
@@ -112,6 +116,37 @@ class Downloads extends ChangeNotifier with Store {
       _changed();
       _pump();
     });
+  }
+
+  /// Whether the network is one paid by use, as the system tells. Only Android does.
+  bool get metered => _metered;
+  bool _metered = false;
+  set metered(bool v) {
+    if (v == _metered) return;
+    _metered = v;
+    _networkMoved();
+  }
+
+  bool get _autoWait => _metered && !settings.b(_onMobile);
+
+  /// Whether [t], queued, waits because Hon added it by itself and there is no Wi-Fi.
+  bool waitsForWifi(DlTask t) => t.auto && t.status == DlStatus.queued && _autoWait;
+
+  void _networkMoved() {
+    if (_autoWait) {
+      for (final t in tasks.where((t) => t.auto && t.status == DlStatus.running)) {
+        t._run?.stop(StopReason.paused);
+      }
+    }
+    notifyListeners();
+    _pump();
+  }
+
+  /// [t] waits for Wi-Fi no longer, as if the user had added it.
+  void now(DlTask t) {
+    t.auto = false;
+    _changed();
+    _pump();
   }
 
   int pagesAtOnce = 3;
@@ -205,7 +240,7 @@ class Downloads extends ChangeNotifier with Store {
   DlTask? taskFor(Gallery g) =>
       tasks.where((t) => t.gallery.key == g.key).firstOrNull;
 
-  /// False if already saved or queued. A series queues each chapter not saved yet, so adding it
+  /// False if already saved or queued, unless it waited for Wi-Fi and the user asks for it now. A series queues each chapter not saved yet, so adding it
   /// again picks up new chapters. [auto]: Hon does by itself, and what the user deleted stays so.
   bool add(Gallery g, {bool auto = false}) => _add(g, auto: auto);
 
@@ -216,7 +251,12 @@ class Downloads extends ChangeNotifier with Store {
     if (!g.isSeries && library.byKey.containsKey(g.key)) return false;
     final t = taskFor(g);
     if (t != null) {
-      if (t.status != DlStatus.failed && t.status != DlStatus.done) return false;
+      if (t.status != DlStatus.failed && t.status != DlStatus.done) {
+        if (auto || !t.auto) return false;
+        final waited = waitsForWifi(t);
+        now(t);
+        return waited;
+      }
       tasks.remove(t);
     }
     final at = before == null ? -1 : tasks.indexOf(before);
@@ -319,7 +359,7 @@ class Downloads extends ChangeNotifier with Store {
     while (!held && library.writes.open && _active.length < settings.i('dl.galleries')) {
       // A paused task may still be finishing a page; never start it twice.
       final t = tasks
-          .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key) && waitsUntil(t) == null)
+          .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key) && waitsUntil(t) == null && !waitsForWifi(t))
           .firstOrNull;
       if (t == null) return;
       t.status = DlStatus.running;

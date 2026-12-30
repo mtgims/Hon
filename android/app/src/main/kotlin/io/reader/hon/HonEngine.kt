@@ -31,6 +31,7 @@ object HonEngine {
                 when (call.method) {
                     "show" -> KeepRunning.show(app, call.argument<String>("text"), call.argument<String>("channel") ?: "")
                     "schedule" -> ChapterCheck.schedule(app, call.arguments as Int)
+                    "watchNetwork" -> Network.watch(app) { channel.invokeMethod("metered", it) }
                     "ready" -> {
                         ready = true
                         waiting.toList().forEach { it() }

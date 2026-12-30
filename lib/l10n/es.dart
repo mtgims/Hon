@@ -819,6 +819,8 @@ const es419 = <String, Object>{
   'Pause': 'Pausar',
   'Resume': 'Reanudar',
   'Remove from list': 'Quitar de la lista',
+  'Waiting for Wi-Fi': 'Esperando wifi',
+  'Automatic downloads on mobile data': 'Descargas automáticas con datos móviles',
   'Download first': 'Descargar primero',
   'Download last': 'Descargar al final',
   'Cancel {n} downloads?': ['¿Cancelar 1 descarga?', '¿Cancelar {n} descargas?'],

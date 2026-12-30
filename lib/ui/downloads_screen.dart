@@ -221,6 +221,7 @@ String _state(BuildContext context, DlTask t) {
   return switch (t.status) {
     // A series is asked for its chapters first.
     DlStatus.running => total == 0 ? tr('Starting…') : tr('{done} of {n} pages', {'done': t.done, 'n': total}),
+    DlStatus.queued when app.downloads.waitsForWifi(t) => tr('Waiting for Wi-Fi'),
     DlStatus.queued => switch (app.downloads.waitsUntil(t)) {
         final u? => tr('The site asks to wait until {time}', {'time': TimeOfDay.fromDateTime(u).format(context)}),
         null => tr('Waiting'),
@@ -234,8 +235,9 @@ String _state(BuildContext context, DlTask t) {
   };
 }
 
-/// Which of the waiting ones is next.
-List<MenuAct> _order(DlTask t) => [
+/// What a waiting one can do.
+List<MenuAct> _waiting(DlTask t) => [
+      if (app.downloads.waitsForWifi(t)) MenuAct(tr('Download now'), () => app.downloads.now(t), icon: Icons.download),
       if (app.downloads.canMove(t)) ...[
         MenuAct(tr('Download first'), () => app.downloads.move([t], first: true), icon: Icons.vertical_align_top),
         MenuAct(tr('Download last'), () => app.downloads.move([t], first: false), icon: Icons.vertical_align_bottom),
@@ -267,7 +269,7 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Watch(
         // Pages done tell only their task: its row is built again, not the list.
-        on: [app.downloads.part(t.gallery.key), app.settings.part('grid.titleLang'), app.settings.part('theme.borders')],
+        on: [app.downloads.part(t.gallery.key), app.settings.part('dl.autoMetered'), app.settings.part('grid.titleLang'), app.settings.part('theme.borders')],
         builder: (context, _) {
           final p = Palette(context), text = Theme.of(context).textTheme, total = t.gallery.pages, small = text.bodySmall;
           final source = app.sources[t.gallery.source]?.name ?? '', state = _state(context, t);
@@ -288,9 +290,9 @@ class _Row extends StatelessWidget {
                 onTap: () => openDetail(context, t.gallery),
                 onLongPress: () {
                   haptic();
-                  showGalleryMenu(context, t.gallery, extra: _order(t));
+                  showGalleryMenu(context, t.gallery, extra: _waiting(t));
                 },
-                onSecondaryTapUp: (e) => showGalleryMenu(context, t.gallery, at: e.globalPosition, extra: _order(t)),
+                onSecondaryTapUp: (e) => showGalleryMenu(context, t.gallery, at: e.globalPosition, extra: _waiting(t)),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
                   child: KeepWords(
@@ -352,7 +354,7 @@ class _Table extends StatelessWidget {
   void _menu(BuildContext context, DlTask t, Offset? at) {
     final d = app.downloads;
     showGalleryMenu(context, t.gallery, at: at, extra: [
-      ..._order(t),
+      ..._waiting(t),
       if (t.status == DlStatus.running || t.status == DlStatus.queued) MenuAct(tr('Pause'), () => d.pause(t), icon: Icons.pause),
       if (t.status == DlStatus.paused) MenuAct(tr('Resume'), () => d.resume(t), icon: Icons.play_arrow),
       if (t.status == DlStatus.failed) MenuAct(tr('Retry'), () => d.resume(t), icon: Icons.replay),

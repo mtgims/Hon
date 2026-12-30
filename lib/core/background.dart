@@ -36,7 +36,7 @@ class KeepRunning {
   void _update() {
     final left = !settings.b('dl.background') || downloads.held
         ? 0
-        : downloads.tasks.where((t) => t.status == DlStatus.queued && downloads.waitsUntil(t) == null || t.status == DlStatus.running).length;
+        : downloads.tasks.where((t) => t.status == DlStatus.queued && downloads.waitsUntil(t) == null && !downloads.waitsForWifi(t) || t.status == DlStatus.running).length;
     final text = [if (left > 0) plural(left, '{n} download left', '{n} downloads left'), ?otherWork.value].join(' · ');
     final shown = text.isEmpty ? null : text;
     if (shown == _shown) return;

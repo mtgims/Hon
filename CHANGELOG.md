@@ -9,7 +9,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 - Add your change under "## [Unreleased]", in the section that fits:
     ### Added       something new
-    ### Changed     something works or looks different
+    ### Changed - **Automatic downloads wait for Wi-Fi on Android.** New chapters and favorites Hon downloads by itself wait while you're on mobile data. Download now in their menu starts one anyway, and Settings › Downloads can let them all use mobile data.
+    something works or looks different
     ### Fixed - A series waiting in Downloads keeps its place when its chapters are listed, instead of sending them to the end.
       a bug is gone
     ### Removed     something is gone

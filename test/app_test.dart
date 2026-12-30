@@ -770,6 +770,83 @@ void main() {
       await a.flush();
     });
 
+    test('downloads Hon adds by itself wait for Wi-Fi, and no notice keeps Hon running for them', () async {
+      final a = await fresh(), shown = <String?>[];
+      a.sources['fake'] = FakeSource(server.port);
+      final keep = KeepRunning(a.downloads, a.settings, shown.add);
+      addTearDown(keep.dispose);
+      Gallery one(String id) => Gallery(source: 'fake', id: id, title: id, pages: 1);
+      DlTask task(String id) => a.downloads.tasks.singleWhere((t) => t.gallery.id == id);
+      Future<void> done(List<String> ids) async {
+        for (var i = 0; i < 200 && !ids.every((id) => task(id).status == DlStatus.done); i++) {
+          await Future.delayed(const Duration(milliseconds: 20));
+        }
+        expect({for (final id in ids) id: task(id).status}, {for (final id in ids) id: DlStatus.done});
+      }
+
+      a.downloads.metered = true;
+      for (final id in ['a', 'b', 'c']) {
+        expect(a.downloads.add(one(id), auto: true), isTrue);
+      }
+      await Future.delayed(const Duration(milliseconds: 50));
+      expect(hits, 0);
+      expect([for (final t in a.downloads.tasks) a.downloads.waitsForWifi(t)], [true, true, true]);
+      expect(shown, isEmpty);
+
+      a.downloads.add(one('mine'));
+      await done(['mine']);
+      a.downloads.now(task('a'));
+      expect(a.downloads.add(one('b')), isTrue, reason: 'asked for, it no longer waits');
+      await done(['a', 'b']);
+      expect([task('c').status, a.downloads.waitsForWifi(task('c')), hits], [DlStatus.queued, true, 3]);
+      a.downloads.metered = false;
+      await done(['c']);
+
+      a.downloads.metered = true;
+      a.downloads.add(one('d'), auto: true);
+      await Future.delayed(const Duration(milliseconds: 50));
+      expect(hits, 4);
+      a.settings.set('dl.autoMetered', true);
+      await done(['d']);
+      await a.flush();
+    });
+
+    test('one going when Wi-Fi is lost waits, and goes on from the pages it has', () async {
+      final a = await fresh();
+      a.sources['fake'] = FakeSource(server.port);
+      a.downloads.pagesAtOnce = 1;
+      final gate = pageGate = Completer<void>();
+      a.downloads.add(Gallery(source: 'fake', id: 'auto', title: 'Auto', pages: 3), auto: true);
+      final t = a.downloads.tasks.single;
+      for (var i = 0; i < 200 && hits < 2; i++) {
+        await Future.delayed(const Duration(milliseconds: 10));
+      }
+      expect(t.done, 1);
+      a.downloads.metered = true;
+      gate.complete();
+      await Future.delayed(const Duration(milliseconds: 200));
+      expect((t.status, a.downloads.waitsForWifi(t), hits), (DlStatus.queued, true, 2));
+      a.downloads.metered = false;
+      await settle(a);
+      expect(t.status, DlStatus.done);
+      expect(hits, lessThanOrEqualTo(4), reason: 'only the page under way may be asked for again');
+    });
+
+    test('new chapters a category downloads count as added by Hon', () async {
+      final a = await fresh();
+      a.downloads.setPaused(true);
+      final src = SeriesSource(server.port);
+      a.sources['fake'] = src;
+      final s = Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series', chapters: [...src.chapters]);
+      a.shelf.add(s);
+      a.shelf.all.autoDownload = true;
+      src.chapters.add(const Chapter(id: 'c3', title: '', number: 3, pages: 1));
+      expect(await a.checkUpdates(), 1);
+      await Future.delayed(const Duration(milliseconds: 50));
+      expect([for (final t in a.downloads.tasks) (t.gallery.chapter, t.auto)], [('c3', true)]);
+      await a.flush();
+    });
+
     test('a series cancelled while the site makes it wait queues none of its chapters', () async {
       final a = await fresh();
       final src = HeldSeriesSource(server.port);

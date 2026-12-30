@@ -10,7 +10,8 @@ import '../core/settings.dart';
 import '../core/shelf.dart';
 
 /// Android's side of background work: KeepRunning.kt keeps downloads going with the screen off,
-/// ChapterCheck.kt runs [ScheduledChecks] and shows what they found, and a notice's tap opens a
+/// ChapterCheck.kt runs [ScheduledChecks] and shows what they found, Network.kt says whether the
+/// network is paid by use, and a notice's tap opens a
 /// section with [open].
 class AndroidBackground {
   static const _channel = MethodChannel('hon/background');
@@ -34,9 +35,14 @@ class AndroidBackground {
           shelf.stopCheck();
         case 'open':
           open('${c.arguments}');
+        case 'metered':
+          downloads.metered = c.arguments as bool;
       }
       return null;
     });
+    // Until Android says which network it is.
+    downloads.metered = true;
+    unawaited(_channel.invokeMethod('watchNetwork'));
   }
 
   /// Hon is in front again.

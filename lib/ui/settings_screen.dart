@@ -90,7 +90,7 @@ Iterable<({String name, IconData icon, String ui})> get settingsPages =>
 /// Hides options that mean nothing on this system or build.
 bool _applies(Opt o) => switch (o.group) {
       _ when o.key == 'ui.renderer' => Platform.isLinux,
-      _ when const {'dl.nomedia', 'dl.background', 'upd.notify'}.contains(o.key) => Platform.isAndroid,
+      _ when const {'dl.nomedia', 'dl.background', 'dl.autoMetered', 'upd.notify'}.contains(o.key) => Platform.isAndroid,
       'Hon updates' => app.updates.supported && updateOptApplies(o),
       _ => true,
     };

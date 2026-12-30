@@ -31,7 +31,7 @@ jobs:
       matrix:
         include:
           - name: screens
-            tests: integration_test/journey_test.dart integration_test/hidden_pages_android_test.dart integration_test/buttons_android_test.dart integration_test/picture_files_android_test.dart
+            tests: integration_test/journey_test.dart integration_test/hidden_pages_android_test.dart integration_test/buttons_android_test.dart integration_test/picture_files_android_test.dart integration_test/mobile_data_android_test.dart
           - name: screen off
             tests: integration_test/screen_off_android_test.dart
     name: emulator (${{ matrix.name }})

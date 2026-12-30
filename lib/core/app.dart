@@ -425,7 +425,7 @@ class App {
       await a.openSeries(s.seriesKey);
       for (final c in pickChapters(fresh, settings.chapterFilterFor(s.key), (c) => c,
           isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key))) {
-        downloads.add(s.chapterOf(c));
+        downloads.add(s.chapterOf(c), auto: true);
       }
     };
     downloads
