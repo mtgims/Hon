@@ -169,6 +169,7 @@ const options = <Opt>[
   Opt('reader.background', 'Reader', 'Background', SType.color, 0xFF000000, main: true),
   Opt('reader.gap', 'Reader', 'Gap between pages (continuous)', SType.slider, 0.0, min: 0, max: 64, divisions: 32),
   Opt('reader.maxWidth', 'Reader', 'Max page width, % (continuous)', SType.slider, 100.0, min: 20, max: 100, divisions: 16),
+  Opt('reader.wideFull', 'Reader', 'Wide drawings use the full width (continuous)', SType.toggle, true),
   Opt('reader.preload', 'Reader', 'Pages to preload', SType.slider, 3.0, min: 0, max: 12, divisions: 12),
   Opt('reader.doubleTapZoom', 'Reader', 'Double-tap zoom level', SType.slider, 2.5, min: 1, max: 6, divisions: 20),
   Opt('reader.tapLeft', 'Reader', 'Tap left side', SType.choice, 'prev', choices: tapChoices),

@@ -30,10 +30,13 @@ mixin _StripView on _ReaderBase {
   /// the pages load and get their real heights.
   bool _held = false;
 
-  StripLayout get _strip => (viewWidth: viewW, maxWidth: app.settings.d('reader.maxWidth'), gap: app.settings.d('reader.gap'), zoom: wz);
+  StripLayout get _strip => (viewWidth: viewW, maxWidth: app.settings.d('reader.maxWidth'), wideFull: app.settings.b('reader.wideFull'), gap: app.settings.d('reader.gap'), zoom: wz);
 
   /// Room for a gap between chapters: enough to read, short of a screen.
   double get _gapHeight => math.max(220.0, viewH * .45);
+
+  /// A page's width on the strip, before zooming.
+  double stripWidth(ReadChapter c, int i) => c.session.widthOn(i, _strip);
 
   double stripExtent(int slot) => reading.extentOf(slot, _strip, _gapHeight);
 
@@ -46,7 +49,7 @@ mixin _StripView on _ReaderBase {
   /// The light between chapters, behind the pages.
   void _paintGlows(Canvas canvas, Size size) {
     if (!scroll.hasClients) return;
-    final page = viewW * app.settings.d('reader.maxWidth') / 100 * wz, h = _gapHeight;
+    final h = _gapHeight;
     for (final (k, c) in reading.chapters.indexed.skip(1)) {
       final top = reading.offsetOf(reading.slotOf(c, 0) - 1, _strip, h) - scroll.offset;
       if (top + 1.5 * h < 0 || top - h / 2 > size.height) continue;
@@ -54,10 +57,15 @@ mixin _StripView on _ReaderBase {
       if (g == null) continue;
       drawGlow(canvas, g.images[0], Rect.fromLTWH(0, top - h / 2, size.width, h * 2), g.fade.value);
       // Each page's edge, running out over most of the way to the other.
-      final tall = h * .8, wide = page * (1 + 2 * edgeSides), left = (size.width - wide) / 2;
+      final tall = h * .8, last = reading.chapters[k - 1].session;
+      Rect edge(ReaderSession s, int page, double top) {
+        final wide = s.widthOn(page, _strip) * wz * (1 + 2 * edgeSides);
+        return Rect.fromLTWH((size.width - wide) / 2, top, wide, tall);
+      }
+
       final above = top - app.settings.d('reader.gap') * wz;
-      drawGlow(canvas, g.images[1], Rect.fromLTWH(left, above - tall * edgeBehind, wide, tall), g.fade.value);
-      drawGlow(canvas, g.images[2], Rect.fromLTWH(left, top + h - tall * (1 - edgeBehind), wide, tall), g.fade.value);
+      drawGlow(canvas, g.images[1], edge(last, last.count - 1, above - tall * edgeBehind), g.fade.value);
+      drawGlow(canvas, g.images[2], edge(c.session, 0, top + h - tall * (1 - edgeBehind)), g.fade.value);
     }
   }
 
@@ -114,13 +122,18 @@ mixin _StripView on _ReaderBase {
     _placing = false;
   }
 
-  /// [slot] got its real height, [by] more than it had: what's being read stays where it was.
-  void stripResized(int slot, double by) {
-    if (!scroll.hasClients) return;
-    if (_held && slot <= reading.at) {
+  /// Where the slot being read starts and how high it is.
+  (double, double) get stripPlace => (reading.offsetOf(reading.at, _strip, _gapHeight), stripExtent(reading.at));
+
+  /// Pages got their real heights; the slot being read was at [before]. What's being read stays
+  /// where it was.
+  void stripResized((double, double) before) {
+    final now = stripPlace;
+    if (!scroll.hasClients || now == before) return;
+    if (_held) {
       scroll.position.correctPixels(_toRead);
-    } else if (slot < reading.at) {
-      scroll.position.correctBy(by);
+    } else {
+      scroll.position.correctBy(now.$1 - before.$1);
     }
   }
 
@@ -241,7 +254,7 @@ mixin _StripView on _ReaderBase {
 
   Widget stripView() {
     final s = app.settings, slots = reading.slots;
-    final w = viewW * s.d('reader.maxWidth') / 100 * wz;
+    final layout = _strip;
     final strip = ListView.builder(
       controller: scroll,
       // Ctrl + wheel zooms.
@@ -251,7 +264,7 @@ mixin _StripView on _ReaderBase {
       itemBuilder: (_, i) => switch (slots[i]) {
         PageSlot(:final chapter, :final pages) => Align(
             alignment: Alignment.topCenter,
-            child: SizedBox(width: w, height: stripExtent(i) - s.d('reader.gap') * wz, child: _img(chapter, pages.first, BoxFit.fill, full: sharp)),
+            child: SizedBox(width: chapter.session.widthOn(pages.first, layout) * wz, height: stripExtent(i) - s.d('reader.gap') * wz, child: _img(chapter, pages.first, BoxFit.fill, full: sharp)),
           ),
         final GapSlot g => SizedBox(width: viewW, child: g.before != null && g.after != null ? _passing(i, _gapView(g)) : _gapView(g)),
       },

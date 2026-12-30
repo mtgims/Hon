@@ -287,7 +287,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (full || viewW == 0 || (!webtoon && fit == 'none')) return BoxImage(image(c, i), width: any, height: any, fit: BoxFit.contain, page: true);
     // In steps, so resizing a window doesn't decode again for every pixel.
     int px(double v) => (v * _dpr / 128).ceil() * 128;
-    final w = webtoon ? viewW * app.settings.d('reader.maxWidth') / 100 : viewW;
+    final w = webtoon ? stripWidth(c, i) : viewW;
     return BoxImage(image(c, i),
         width: !webtoon && fit == 'height' ? any : px(w), height: webtoon || fit == 'width' ? any : px(viewH), fit: BoxFit.contain, page: true);
   }
@@ -554,10 +554,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   void _measured(ReadChapter c, int i, Size size) {
     if (!mounted || !reading.chapters.contains(c)) return;
-    final slot = reading.slotOf(c, i), before = webtoon ? stripExtent(slot) : 0.0;
+    final before = webtoon ? stripPlace : null;
     if (!reading.measured(c, i, size)) return;
     setState(() {});
-    if (webtoon) stripResized(slot, stripExtent(slot) - before);
+    if (before != null) stripResized(before);
   }
 
   @override

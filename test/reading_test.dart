@@ -60,7 +60,7 @@ String describe(Reading r) => [
     ].join(' ');
 
 void main() {
-  const l = (viewWidth: 100.0, maxWidth: 100.0, gap: 0.0, zoom: 1.0);
+  const l = (viewWidth: 100.0, maxWidth: 100.0, wideFull: true, gap: 0.0, zoom: 1.0);
 
   test('one gallery alone has its pages and no gaps', () {
     final g = Gallery(source: 'none', id: 'g', title: 'G', pages: 3);
@@ -334,7 +334,7 @@ void main() {
     expect(s.spots, [(1, 0.5)]);
     expect(r.offsetToRead(200, l, 50), 650);
     // The same spot on a screen twice as wide.
-    expect(r.offsetToRead(200, (viewWidth: 200.0, maxWidth: 100.0, gap: 0.0, zoom: 1.0), 50), 1350);
+    expect(r.offsetToRead(200, (viewWidth: 200.0, maxWidth: 100.0, wideFull: true, gap: 0.0, zoom: 1.0), 50), 1350);
     r.turnTo(1);
     expect(r.offsetToRead(200, l, 50), 250, reason: 'asked for the page, at its top');
   });

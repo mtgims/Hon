@@ -49,9 +49,33 @@ Set<int> stripsOf(Map<int, Size> sizes, int n) {
   return out;
 }
 
-/// Continuous mode's measures: the view's width, the strip's width in percent of it, the gap
-/// between pages and the zoom.
-typedef StripLayout = ({double viewWidth, double maxWidth, double gap, double zoom});
+/// Drawings wider than the chapter's pages: wider than tall, and 1.3 times as wide as the pages
+/// around them. Pages cut into short pieces are all as wide as each other.
+Set<int> wideOf(Map<int, Size> sizes, int n) {
+  double? around(int i) {
+    final near = <double>[];
+    for (final step in const [-1, 1]) {
+      for (var k = i + step, found = 0; k >= 0 && k < n && found < 3; k += step) {
+        if (sizes[k] case final s?) {
+          near.add(s.width);
+          found++;
+        }
+      }
+    }
+    near.sort();
+    return near.isEmpty ? null : near[(near.length - 1) ~/ 2];
+  }
+
+  return {
+    for (final MapEntry(key: i, value: s) in sizes.entries)
+      if (s.width > s.height)
+        if (around(i) case final w? when s.width >= w * 1.3) i,
+  };
+}
+
+/// Continuous mode's measures: the view's width, the strip's width in percent of it, whether wide
+/// drawings use all of it, the gap between pages and the zoom.
+typedef StripLayout = ({double viewWidth, double maxWidth, bool wideFull, double gap, double zoom});
 
 /// What the reader shows of a chapter, apart from drawing it: which page it's on, the pages'
 /// sizes as they load, which thin strips join the page above, how pages pair into spreads, where
@@ -102,10 +126,14 @@ class ReaderSession {
 
   Set<int> strips = {};
 
+  /// See [wideOf].
+  Set<int> drawings = {};
+
   /// Takes the [sizes] filled in before the chapter shows.
   void sizesKnown() {
     sizes.forEach((i, s) => heights[i] = s.height / s.width);
     strips = stripsOf(sizes, count);
+    drawings = wideOf(sizes, count);
   }
 
   /// Notes a page's size in the file. False when it was known already.
@@ -114,6 +142,7 @@ class ReaderSession {
     heights[i] = size.height / size.width;
     sizes[i] = size;
     strips = stripsOf(sizes, count);
+    drawings = wideOf(sizes, count);
     return true;
   }
 
@@ -185,9 +214,12 @@ class ReaderSession {
     return mode == 'vertical' ? c.height > view.height + 1 : c.width > view.width + 1;
   }
 
+  /// Continuous mode: page [i]'s width on the strip, before zooming.
+  double widthOn(int i, StripLayout l) => l.wideFull && drawings.contains(i) ? l.viewWidth : l.viewWidth * (l.maxWidth / 100);
+
   /// Continuous mode: page [i]'s height on the strip with its gap. Before it loads, a page is
   /// taken as A4.
-  double extent(int i, StripLayout l) => (l.viewWidth * (l.maxWidth / 100) * (heights[i] ?? 1.414) + l.gap) * l.zoom;
+  double extent(int i, StripLayout l) => (widthOn(i, l) * (heights[i] ?? 1.414) + l.gap) * l.zoom;
 
   /// The [n] pages after this one, to load before they show.
   Iterable<int> ahead(int n) sync* {

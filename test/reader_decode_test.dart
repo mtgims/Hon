@@ -39,6 +39,46 @@ Future<void> load(WidgetTester t) async {
 int shownWidth(WidgetTester t) => t.widget<RawImage>(find.byType(RawImage).first).image!.width;
 
 void main() {
+  group('a wide drawing in continuous scroll, the pages at half the screen’s width', () {
+    // On 1000 × 800: a page is 500 × 750, the drawing 1000 × 500.
+    Future<void> open(WidgetTester t, {int start = 0}) async {
+      t.view
+        ..physicalSize = const Size(1000, 800)
+        ..devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final files = await pages(t, [(600, 900), (600, 900), (600, 900), (1600, 800), (600, 900), (600, 900), (600, 900)]);
+      app.settings
+        ..set('reader.mode', 'webtoon')
+        ..set('reader.maxWidth', 50.0);
+      await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'wide$start', title: 'X', pages: 7), pages: files, start: start)));
+      await load(t);
+    }
+
+    Rect page(WidgetTester t, int i) => t.getRect(find.byKey(ValueKey('local:wide${t.widget<ReaderScreen>(find.byType(ReaderScreen)).start}#$i-0'), skipOffstage: false));
+
+    testWidgets('fills the width, and is decoded for it', (t) async {
+      await open(t, start: 3);
+      final r = page(t, 3);
+      expect((r.left, r.width, r.height), (0, 1000, 500));
+      expect(page(t, 4).width, 500);
+      // Its neighbours' sizes say it's wide; the bigger picture comes after the small one.
+      await load(t);
+      final drawn = t.widget<RawImage>(find.descendant(of: find.byKey(const ValueKey('local:wide3#3-0')), matching: find.byType(RawImage)));
+      expect(drawn.image!.width, greaterThanOrEqualTo(1000));
+      app.settings.set('reader.wideFull', false);
+      await load(t);
+      expect(page(t, 3).width, 500);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('leaves the page being read where it was as the sizes arrive', (t) async {
+      await open(t, start: 4);
+      expect(page(t, 4).top, 0);
+      expect(page(t, 3), const Rect.fromLTWH(0, -500, 1000, 500));
+      await t.pumpWidget(const SizedBox());
+    });
+  });
+
   testWidgets('pages preloaded ahead stay decoded when the image cache is emptied', (t) async {
     t.view
       ..physicalSize = const Size(400, 800)

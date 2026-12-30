@@ -1375,6 +1375,7 @@ const es419 = <String, Object>{
   'Original size': 'Tamaño original',
   'Background': 'Fondo',
   'Gap between pages (continuous)': 'Espacio entre páginas (continuo)',
+  'Wide drawings use the full width (continuous)': 'Los dibujos anchos usan todo el ancho (continuo)',
   'Max page width, % (continuous)': 'Ancho máximo de página, % (continuo)',
   'Pages to preload': 'Páginas a precargar',
   'Double-tap zoom level': 'Zoom al tocar dos veces',

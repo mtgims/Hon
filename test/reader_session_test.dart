@@ -61,12 +61,37 @@ void main() {
 
   test('continuous mode lays pages out by their shape, A4 until they load', () {
     final s = ReaderSession(seriesKey: 'a', count: 3)..measured(0, const Size(800, 2400));
-    const l = (viewWidth: 400.0, maxWidth: 100.0, gap: 10.0, zoom: 1.0);
+    const l = (viewWidth: 400.0, maxWidth: 100.0, wideFull: true, gap: 10.0, zoom: 1.0);
     // Page 0: 400 * 3 + 10 = 1210. Page 1 (A4): 400 * 1.414 + 10 = 575.6.
     expect(s.extent(0, l), 1210);
     expect(s.extent(1, l), closeTo(575.6, .001));
-    const half = (viewWidth: 400.0, maxWidth: 50.0, gap: 10.0, zoom: 2.0);
+    const half = (viewWidth: 400.0, maxWidth: 50.0, wideFull: true, gap: 10.0, zoom: 2.0);
     expect(s.extent(0, half), 1220, reason: '(200 * 3 + 10) * 2');
+  });
+
+  test('a drawing wider than the pages around it is wide; pages cut short or all wide are not', () {
+    const page = Size(800, 1200), drawing = Size(1600, 1200);
+    Set<int> wide(List<Size> s) => wideOf(s.asMap(), s.length);
+    expect(wide([page, page, drawing, page]), {2});
+    expect(wide([page, page, page, drawing, drawing, page, page, page]), {3, 4}, reason: 'two in a row');
+    expect(wide([drawing, page, page]), {0});
+    expect(wide([page, const Size(1040, 700), page]), {1}, reason: '1.3 times as wide');
+    expect(wide([page, const Size(1039, 700), page]), isEmpty);
+    expect(wide([for (var i = 0; i < 5; i++) const Size(800, 400)]), isEmpty, reason: 'a strip cut short');
+    expect(wide([page, const Size(1600, 2400), page]), isEmpty, reason: 'a bigger scan, not wider than tall');
+    expect(wide([drawing, drawing, drawing]), isEmpty);
+    expect(wideOf({3: drawing}, 6), isEmpty, reason: 'the pages around it are not known yet');
+  });
+
+  test('continuous mode gives a wide drawing the full width, unless turned off', () {
+    final s = ReaderSession(seriesKey: 'a', count: 3)
+      ..measured(0, const Size(800, 1200))
+      ..measured(1, const Size(1600, 800))
+      ..measured(2, const Size(800, 1200));
+    const on = (viewWidth: 1000.0, maxWidth: 50.0, wideFull: true, gap: 10.0, zoom: 1.0);
+    const off = (viewWidth: 1000.0, maxWidth: 50.0, wideFull: false, gap: 10.0, zoom: 1.0);
+    expect([for (var i = 0; i < 3; i++) s.extent(i, on)], [760, 510, 760]);
+    expect([for (var i = 0; i < 3; i++) s.extent(i, off)], [760, 260, 760]);
   });
 
   test('pages ahead are loaded and measured once each', () {
