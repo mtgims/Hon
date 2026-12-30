@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 import 'disk.dart';
 import 'l10n.dart';
 import 'library.dart';
-import 'library_scan.dart' show folderAway;
+import 'library_scan.dart' show FolderAway, folderAway;
 import 'local_pages.dart';
 import 'models.dart';
 import 'settings.dart';
@@ -233,8 +233,13 @@ class LibraryFolder {
       for (final from in rest) {
         stop.check();
         await _checkOpen(from);
-        // With its drive out there would be nothing to bring, and the folder would be forgotten.
-        if (_library.items.any((i) => p.isWithin(from, i.path)) && await folderAway(from) != null) throw NotConnected(named(from));
+        // With its drive out there would be nothing to bring, and the folder would be forgotten. A
+        // move that was cut off may have emptied it too: then each title's place in the new one is taken.
+        final known = [for (final i in _library.items) if (p.isWithin(from, i.path)) p.join(to, p.relative(i.path, from: from))];
+        if (known.isNotEmpty) {
+          final how = await folderAway(from);
+          if (how == FolderAway.drive || how != null && !await _allThere(known)) throw NotConnected(named(from));
+        }
         final steps = await stop.step(_plan(from, to));
         final total = [for (final s in steps) ...s].fold(0, (n, b) => n + _weight(b));
         // A title is over with the last of its chapters.
@@ -289,6 +294,8 @@ class LibraryFolder {
   static int _weight(List<MoveUnit> batch) => batch.fold(0, (n, u) => n + u.size + u.files.length * (256 << 10));
 
   // Static, so what goes to the isolate can't hold on to this.
+  static Future<bool> _allThere(List<String> paths) =>
+      Isolate.run(() => paths.every((x) => FileSystemEntity.typeSync(x) != FileSystemEntityType.notFound));
   static Future<List<List<List<MoveUnit>>>> _plan(String from, String to) => Isolate.run(() => _steps(planMove(from, to)));
   static Future<(Map<String, DateTime>, NotMoved?)> _bring(List<MoveUnit> b, String from) => Isolate.run(() => _bringAll(b, from));
   static Future<bool> _leave(String from, String to) => Isolate.run(() => _leaveFolder(from, to));

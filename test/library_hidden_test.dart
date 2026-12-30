@@ -15,7 +15,7 @@ void main() {
     await settle(t);
     expect(app.library.items, isNotEmpty);
     // The made-up titles have no files.
-    await t.runAsync(() => app.library.scan());
+    await t.runAsync(() => app.library.startEmpty());
     await settle(t);
     expect(app.library.items, isEmpty);
     expect(t.takeException(), isNull);

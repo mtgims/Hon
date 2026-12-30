@@ -65,7 +65,8 @@ class Library extends ChangeNotifier with Store {
   Library(this.root, {this.rest = _none, LibraryWrites? writes, this._index}) : writes = writes ?? LibraryWrites() {
     this.writes.settle = () => deletions.now();
     this.writes.check = () async {
-      if (!await look()) throw whyAway()!;
+      // Never one begun before: the drive may have gone since.
+      if (!await _look()) throw whyAway()!;
     };
   }
 
@@ -173,6 +174,9 @@ class Library extends ChangeNotifier with Store {
   /// it can.
   Away? get away => _away;
   Away? _away;
+
+  /// The folder that was looked at when it couldn't be reached.
+  String _awayAt = '';
   int _looks = 0;
   static const _awayPart = 'away';
   Part get awayPart => part(_awayPart);
@@ -185,21 +189,26 @@ class Library extends ChangeNotifier with Store {
   /// What to say while [root] is [away].
   Exception? whyAway() => switch (away) {
         null => null,
-        Away.closed => FolderClosed(named(root())),
-        _ => NotConnected(named(root())),
+        Away.closed => FolderClosed(named(_awayAt)),
+        _ => NotConnected(named(_awayAt)),
       };
 
   /// Whether [it] can't be opened for that.
-  bool isAway(LibraryItem it) => away != null && !it.linked && p.isWithin(root(), it.path);
+  bool isAway(LibraryItem it) => away != null && !it.linked && p.isWithin(_awayAt, it.path);
 
-  void _setAway(Away? now) {
-    if (now == _away) return;
+  void _setAway(Away? now, String at) {
+    if (now == _away && (now == null || at == _awayAt)) return;
     _away = now;
+    _awayAt = at;
     changed({_awayPart, for (final i in items) ...partsOf(i)});
   }
 
-  /// Looks whether [root] is there; what changed while it was away is read once it's back.
-  Future<bool> look() async {
+  /// Looks whether [root] is there; what changed while it was away is read once it's back. Covers
+  /// that fail together look once.
+  Future<bool> look() => _looking ??= _look().whenComplete(() => _looking = null);
+  Future<bool>? _looking;
+
+  Future<bool> _look() async {
     final r = root();
     final Away? now;
     if (!(await mayOpen?.call(r) ?? true)) {
@@ -210,10 +219,10 @@ class Library extends ChangeNotifier with Store {
       // A drive that has to wake up takes several seconds; a share that's gone may never answer.
       now = Away.of(await Awake.within(folderAway(r), const Duration(seconds: 30), onTimeout: () => FolderAway.drive));
     }
-    if (r != root()) return look();
+    if (r != root()) return _look();
     _looks++;
     final back = now == null && _away != null;
-    _setAway(now);
+    _setAway(now, r);
     if (back) unawaited(scan());
     return now == null;
   }
@@ -310,7 +319,7 @@ class Library extends ChangeNotifier with Store {
     final fresh = _fresh, emptied = _emptied, own = root(), looks = _looks;
     _fresh = _emptied = false;
     // Android lists a folder it closed to Hon without its files.
-    if (!(await mayOpen?.call(own) ?? true)) return _setAway(Away.closed);
+    if (!(await mayOpen?.call(own) ?? true)) return _setAway(Away.closed, own);
     final old = <String, LibraryItem>{}, known = <String, Known>{};
     void know(LibraryItem it, String series) {
       old[it.path] = it;
@@ -337,7 +346,7 @@ class Library extends ChangeNotifier with Store {
       unawaited(look());
     } else if (own == root()) {
       // Its last title may have been deleted meanwhile.
-      _setAway(_known.any((i) => p.isWithin(own, i.path)) ? Away.of(found.away) : null);
+      _setAway(_known.any((i) => p.isWithin(own, i.path)) ? Away.of(found.away) : null, own);
     }
     unawaited(_index?.save(found.read, found.lost));
     // What didn't change stays the same object, so work cached per item (unread counts, covers)

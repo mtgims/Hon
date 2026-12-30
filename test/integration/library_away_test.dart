@@ -149,6 +149,19 @@ void main() {
     expect([app.library.items, app.library.away], [isEmpty, null]);
   });
 
+  test('covers that fail together look for the folder once', () async {
+    Directory(h.libraryDir).renameSync('${h.libraryDir}-out');
+    var looks = 0;
+    app.library.mayOpen = (_) async {
+      looks++;
+      return true;
+    };
+    final chapter = app.library.items.single.chapters.first;
+    await Future.wait([for (var i = 0; i < 20; i++) app.library.whyUnread(chapter.gallery.seriesKey, PathNotFoundException(chapter.path, const OSError()))]);
+    expect(looks, 1);
+    expect(app.library.away, isNotNull);
+  });
+
   test('an old folder whose drive is out still waits to be brought', () async {
     final drive = Directory('${h.libraryDir}-drive')..createSync(), old = '${drive.path}/Hon', now = '${h.libraryDir}-now';
     await app.folder.use(old, bring: true);
@@ -159,6 +172,21 @@ void main() {
     await expectLater(app.folder.bringRest(Stop()), throwsA(isA<NotConnected>()));
     expect([app.folder.rest, app.library.items.length], [[old], 1]);
     Directory('${drive.path}-out').renameSync(drive.path);
+    await app.folder.bringRest(Stop());
+    expect([app.folder.rest, app.library.items.single.path.startsWith(now)], [isEmpty, true]);
+  });
+
+  test('an old folder that lies empty with its titles nowhere else still waits too', () async {
+    final old = '${h.libraryDir}-old', now = '${h.libraryDir}-now';
+    await app.folder.use(old, bring: true);
+    await app.folder.bringRest(Stop());
+    await app.folder.use(now, bring: true);
+    Directory(old).renameSync('$old-out');
+    Directory(old).createSync();
+    await expectLater(app.folder.bringRest(Stop()), throwsA(isA<NotConnected>()));
+    expect(app.folder.rest, [old]);
+    Directory(old).deleteSync();
+    Directory('$old-out').renameSync(old);
     await app.folder.bringRest(Stop());
     expect([app.folder.rest, app.library.items.single.path.startsWith(now)], [isEmpty, true]);
   });

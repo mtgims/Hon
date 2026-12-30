@@ -157,6 +157,7 @@ void main() {
 
   testWidgets('Settings offers what a stopped move left', (t) async {
     await start(t, titles: ['One']);
+    phone.isAllowed = true;
     app.settings.folderAsked = true;
     await t.runAsync(() => app.folder.use(p.join(phone.dir.path, 'Hon'), bring: true));
     await t.pumpWidget(MaterialApp(home: Scaffold(body: OptTile(options.firstWhere((o) => o.key == 'dl.dir')))));
