@@ -32,6 +32,19 @@ void main() {
       expect(page.closed, isTrue);
     });
 
+    test('a check that asks for a person ends at once, with no second try', () async {
+      final pages = FakeWebPages(next: ({required check, required cookie}) => FakeHiddenPage(state: 'person'));
+      final slow = BrowserChecks(pages, tries: const [Duration(seconds: 20), Duration(seconds: 20)], checkEvery: const Duration(milliseconds: 5));
+      for (final cookies in [const <String>[], const ['pass']]) {
+        pages.pages.clear();
+        final took = Stopwatch()..start();
+        await expectLater(slow.pass('Site', url, cookies, show: false, openWhenNeeded: false),
+            throwsA(isA<StateError>().having((e) => e.message, 'message', 'site.test wants a person to pass its browser check. Open it to answer it')));
+        expect(took.elapsed, lessThan(const Duration(seconds: 5)));
+        expect(pages.pages.single.closed, isTrue);
+      }
+    });
+
     test("without a cookie asked for, a page that loads with no challenge is a pass; a blank one isn't", () async {
       expect(await checks(showing(FakeHiddenPage())).hidden(url, timeout: const Duration(seconds: 1)), isNotNull);
       expect(await checks(showing(FakeHiddenPage(state: 'blank'))).hidden(url, timeout: const Duration(milliseconds: 100)), isNull);
@@ -108,7 +121,7 @@ void main() {
       final page = FakeHiddenPage(reports: reports.stream);
       final passing = checks(showing(page)).hidden(url, timeout: const Duration(seconds: 5));
       await pumpEventQueue();
-      expect(page.watched, [(pageStateJs, url)]);
+      expect(page.watched, [(hiddenCheckJs, url)]);
       reports.add((value: 'check', cookies: const []));
       reports.add((value: 'check', cookies: const [clearance]));
       final pass = await passing;

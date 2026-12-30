@@ -37,7 +37,15 @@ const pageStateJs = '(function(){var d=document,b=d.body,h=d.documentElement?d.d
     'var e=b.querySelectorAll("iframe,img,canvas,video,svg,input,button,textarea,select");'
     'for(var i=0;i<e.length;i++){var r=e[i].getBoundingClientRect();if(r.width>4&&r.height>4)return "page"}return "blank"})()';
 
-/// [pageStateJs]'s answer: web views return it as JSON text or as the bare string.
+/// [pageStateJs] for a page nobody sees, or `person` once Cloudflare's check wants one: its frame
+/// tells the page so (the same signal Mihon listens for), and never passes by itself after.
+const hiddenCheckJs = '(function(){var k=Symbol.for("hon.check");'
+    'if(!window[k]){Object.defineProperty(window,k,{value:{person:false}});'
+    'addEventListener("message",function(e){var d=e.data;'
+    'if(d&&d.source==="cloudflare-challenge"&&d.event==="interactiveBegin")window[k].person=true})}'
+    'return window[k].person?"person":$pageStateJs})()';
+
+/// [pageStateJs]'s or [hiddenCheckJs]'s answer: web views return it as JSON text or as the bare string.
 String? readPageState(Object? v) {
   if (v is! String) return null;
   try {
@@ -46,7 +54,7 @@ String? readPageState(Object? v) {
   } on FormatException {
     // the bare string
   }
-  return const {'check', 'blank', 'page'}.contains(v) ? v : null;
+  return const {'check', 'blank', 'page', 'person'}.contains(v) ? v : null;
 }
 
 /// What a watched page shows: the expression's value as JSON text (or null), and its cookies.
@@ -140,7 +148,7 @@ class BrowserChecks {
   /// Tries the check in a page the user doesn't see, like Mihon: most checks only want a real
   /// browser to run their script. Done once a check cookie is newly set, or, with [cookies]
   /// empty (a check Hon ran into itself), once the page loads with no challenge, since sites
-  /// often let browsers straight through. Null after [timeout], when it usually wants a person.
+  /// often let browsers straight through. Null once it asks for a person, or after [timeout].
   Future<BrowserCheckPass?> hidden(Uri url,
       {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) async {
     final needed = cookies.isEmpty ? passCookies : cookies;
@@ -162,15 +170,16 @@ class BrowserChecks {
     }
 
     final until = Awake.timer(timeout, () => finish(null));
-    final watching = _seen(page, pageStateJs, url, checkEvery).listen((seen) {
+    final watching = _seen(page, hiddenCheckJs, url, checkEvery).listen((seen) {
       latest = seen.cookies;
       final state = readPageState(seen.value);
-      if (state == 'check' && !sawCheck) {
+      if ((state == 'check' || state == 'person') && !sawCheck) {
         sawCheck = true;
         sawChallenge?.call();
       }
       settled?.cancel();
       if (seen.cookies.any((c) => needed.contains(c.name) && before[c.name] != c.value)) return finish(seen.cookies);
+      if (state == 'person') return finish(null);
       // A page that stays a page, with no challenge coming up on it.
       if (cookies.isEmpty && !sawCheck && state == 'page') settled = Awake.timer(checkEvery * 2, () => finish(latest));
     }, onError: (Object e, StackTrace s) {

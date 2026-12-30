@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass;
 import 'package:hon/extensions/web_pages.dart';
 
-/// A hidden page as a web engine runs one: what [pageStateJs] finds on it, and the cookies the
+/// A hidden page as a web engine runs one: what [hiddenCheckJs] finds on it, and the cookies the
 /// site has set once it's open. Android and Apple pages share the app's cookies, so [before]
 /// is what was there already.
 class FakeHiddenPage implements HiddenPage {
@@ -54,7 +54,7 @@ class FakeHiddenPage implements HiddenPage {
   Future<String?> eval(String js) async {
     evals++;
     await _answer('eval');
-    return js == pageStateJs ? state : answer?.call(js);
+    return js == hiddenCheckJs ? state : answer?.call(js);
   }
 
   @override
