@@ -21,7 +21,7 @@ import 'extensions/checkup_run.dart';
 import 'ui/about_screen.dart' show AppInfo;
 import 'ui/kit/kit.dart';
 import 'ui/extensions_screen.dart' show openLink;
-import 'ui/shell.dart';
+import 'ui/first_start.dart';
 import 'platform/binding.dart';
 import 'platform/channels.dart';
 import 'platform/cronet.dart' show platformTransport;
@@ -454,7 +454,8 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
 
   void _openLink(String link) {
     final c = _navigator.currentContext;
-    if (c == null) return WidgetsBinding.instance.addPostFrameCallback((_) => _openLink(link));
+    // The first start's questions come first.
+    if (c == null || nav.current.isEmpty) return WidgetsBinding.instance.addPostFrameCallback((_) => _openLink(link));
     unawaited(openLink(c, link));
   }
 
@@ -524,7 +525,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
             ),
             navigatorKey: _navigator,
             navigatorObservers: [nav.popups, if (Telemetry.on) TelemetryHooks.pagesFor('root')],
-            home: const Shell(),
+            home: const FirstStart(),
           );
         },
       );

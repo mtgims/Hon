@@ -115,6 +115,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **The More tab keeps its name.** It no longer turns into Settings or Downloads while you're there.
 - **Browse from an empty Library.** With nothing in it yet, a button leads to Browse, above the ones for importing.
 - **Smooth auto-advance.** In continuous mode the reader scrolls steadily instead of jumping. Settings › Reader › More options brings the jumps back.
+- **New first start.** Language, adult content and the library's folder are asked one after another in the whole window, and Back returns to the question before. Changing the library's folder looks the same.
 
 ### Removed
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.

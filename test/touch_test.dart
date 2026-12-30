@@ -251,10 +251,13 @@ void main() {
     expect(find.text('Contenido para adultos'), findsOneWidget);
     FilledButton go() => t.widget(find.widgetWithText(FilledButton, 'Continuar'));
     expect(go().onPressed, isNull, reason: 'neither answer is picked beforehand');
+    expect(find.byType(Shell), findsNothing, reason: "nothing behind the questions isn't set up yet");
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
-    expect(find.text('Contenido para adultos'), findsOneWidget);
+    expect(find.text('Idioma'), findsOneWidget, reason: 'back goes to the question before');
     expect(app.settings.adultAsked, isFalse);
+    await t.tap(find.text('Continuar'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Ocultar'));
     await t.pumpAndSettle();
     await t.tap(find.text('Continuar'));

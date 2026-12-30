@@ -14,7 +14,6 @@ import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/shelf.dart';
 import '../core/l10n.dart';
-import '../core/locale.dart';
 import '../platform/pick_files.dart';
 import '../platform/save_file.dart';
 import 'about_screen.dart';
@@ -106,82 +105,6 @@ Map<String, String> choicesOf(Opt o) {
     for (final s in app.sources.values) s.id: s.name,
     if (!o.choices.containsKey(v) && !app.sources.containsKey(v)) v: tr('{name} (not installed)', {'name': v}),
   };
-}
-
-/// The first start asks for a language; a pick shows at once. Picking the system's own keeps
-/// following the system. True when the user has Hon on another device to link with.
-Future<bool> askLanguage(BuildContext context) async {
-  final s = app.settings, system = systemLanguage();
-  var picked = languages.containsKey(s.s('ui.language')) ? s.s('ui.language') : system;
-  void pick(String l) {
-    picked = l;
-    s.set('ui.language', l == system ? 'system' : l);
-  }
-
-  pick(picked);
-  final link = await showDialog<bool>(
-    context: context,
-    barrierDismissible: false,
-    animationStyle: Motion.popup,
-    builder: (c) => StatefulBuilder(
-      builder: (c, set) => AlertDialog(
-        title: Text(tr('Language')),
-        contentPadding: const EdgeInsets.symmetric(vertical: 12),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          for (final e in languages.entries)
-            ListTile(
-              title: Text(e.value),
-              trailing: e.key == picked ? Icon(Icons.check, color: Palette(c).s.primary) : null,
-              selected: e.key == picked,
-              onTap: () => set(() => pick(e.key)),
-            ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('I use Hon on another device'))),
-          FilledButton(onPressed: () => Navigator.pop(c), child: Text(tr('Continue'))),
-        ],
-      ),
-    ),
-  );
-  s.languageAsked = true;
-  return link ?? false;
-}
-
-/// A new install asks about adult content. Neither answer is picked beforehand.
-Future<void> askAdult(BuildContext context) async {
-  final s = app.settings;
-  String? picked;
-  await showDialog<void>(
-    context: context,
-    barrierDismissible: false,
-    animationStyle: Motion.popup,
-    builder: (_) => PopScope(
-      canPop: false,
-      child: StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          title: Text(tr('Adult content')),
-          contentPadding: const EdgeInsets.symmetric(vertical: 12),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            for (final (value, label, help) in [
-              ('show', tr('Show'), ''),
-              ('hide', tr('Hide'), tr("Titles a site doesn't mark as adult still show")),
-            ])
-              ListTile(
-                title: Text(label),
-                subtitle: help.isEmpty ? null : Text(help),
-                trailing: value == picked ? Icon(Icons.check, color: Palette(c).s.primary) : const SizedBox(width: 24),
-                selected: value == picked,
-                onTap: () => set(() => picked = value),
-              ),
-          ]),
-          actions: [FilledButton(onPressed: picked == null ? null : () => Navigator.pop(c), child: Text(tr('Continue')))],
-        ),
-      ),
-    ),
-  );
-  if (picked == null) return;
-  s.set('bl.adult', picked);
-  s.adultAsked = true;
 }
 
 /// Value, control and reset button.

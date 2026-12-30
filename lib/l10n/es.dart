@@ -389,6 +389,7 @@ const es419 = <String, Object>{
   'Layout': 'Diseño',
   'Cover size (Ctrl + wheel)': 'Tamaño de portadas (Ctrl + rueda)',
   'Clear (Esc)': 'Borrar (Esc)',
+  'Back': 'Atrás',
   'Continue': 'Continuar',
   'Continue, page {page}': 'Continuar, página {page}',
   'Continue from page {page}': 'Continuar desde la página {page}',

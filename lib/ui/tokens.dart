@@ -6,6 +6,12 @@ import '../core/app.dart';
 // numbers of their own, so the same kind of thing looks and moves the same everywhere;
 // test/ui_style_test.dart keeps it that way.
 
+/// Hon's own mark, as in docs/logo.
+abstract final class MarkColors {
+  static const cover = Color(0xFFE0436B);
+  static const page = Color(0xFFF28AA5);
+}
+
 /// Corner radii, smallest to largest.
 abstract final class Radii {
   /// Badges, progress bars, scrollbars.

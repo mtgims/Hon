@@ -37,6 +37,7 @@ import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/extensions/extensions.dart' show Installed, NeedsOk, PreviousVersion;
+import 'package:hon/ui/first_start.dart';
 import 'package:hon/ui/extensions_screen.dart';
 import 'package:hon/core/reading.dart';
 import 'package:hon/core/reading_on.dart' show ReaderProblem;
@@ -1211,33 +1212,42 @@ Future<void> tourPages(Audit a) async {
   nav.go('library');
   await settle(t);
   final before = app.settings.s('ui.language');
-  unawaited(askLanguage(nav.keys['library']!.currentContext!));
-  await settle(t);
+  final seen = app.settings.raw('about.seen');
+  app.persist = true;
+  app.settings
+    ..languageAsked = false
+    ..adultAsked = false
+    ..set('about.seen', null);
+  app.folder.storage == null ? null : app.settings.folderAsked = false;
+  final root = t.state<NavigatorState>(find.byType(Navigator).first);
+  root.push(MaterialPageRoute<void>(builder: (_) => const FirstStart()));
+  await settle(t, 6);
+  app.persist = false;
   await a.check('First start › language');
-  await t.tap(find.byType(FilledButton).last);
-  await settle(t);
-  unawaited(askAdult(nav.keys['library']!.currentContext!));
-  await settle(t);
+  await t.tap(find.text(tr('Continue')));
+  await settle(t, 6);
+  await a.check('First start › adult content, not answered');
   await t.tap(find.text(tr('Hide')).last);
   await settle(t);
   await a.check('First start › adult content');
-  await t.tap(find.byType(FilledButton).last);
-  await settle(t);
-  app.settings.set('bl.adult', null);
   if (app.folder.storage != null) {
-    final at = nav.keys['library']!.currentContext!;
-    unawaited(askLibraryFolder(at, first: true));
-    await settle(t);
+    await t.tap(find.text(tr('Continue')));
+    await settle(t, 6);
     await a.check('First start › library folder');
-    Navigator.of(t.element(find.byType(AlertDialog).last)).pop();
-    await settle(t);
+  }
+  root.pop();
+  await settle(t, 6);
+  app.settings
+    ..set('bl.adult', null)
+    ..set('about.seen', seen);
+  if (app.folder.storage != null) {
     app.settings.set('dl.dir', '/storage/1A2B-3C4D/Manga');
-    unawaited(askLibraryFolder(at, lost: true));
-    await settle(t);
+    unawaited(askLibraryFolder(nav.keys['library']!.currentContext!, lost: true));
+    await settle(t, 6);
     await a.check('The library folder is gone');
-    Navigator.of(t.element(find.byType(AlertDialog).last)).pop();
+    root.pop();
     app.settings.set('dl.dir', null);
-    await settle(t);
+    await settle(t, 6);
   }
   app.settings.set('ui.language', before);
   await settle(t);
@@ -1535,7 +1545,6 @@ Future<void> tourPages(Audit a) async {
   nav.go('library');
   await settle(t);
   // Over everything, as openReader does.
-  final root = t.state<NavigatorState>(find.byType(Navigator).first);
   root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.single(1), pages: pages)));
   await settle(t, 6);
   await a.check('Reader');

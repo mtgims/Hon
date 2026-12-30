@@ -10,15 +10,15 @@ import '../core/linked_folders.dart';
 import '../core/work.dart';
 import '../platform/pick_files.dart' show pickFolder;
 import 'kit/kit.dart';
+import 'setup.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
-/// At the start, where Hon asks for the library's folder: which one, the first time or when it
-/// can't be opened any more, and whether to go on with a move that was cut off.
+/// At the start: asks for the library's folder when it can't be opened any more, and whether to
+/// go on with a move that was cut off.
 Future<void> checkLibraryFolder(BuildContext context) async {
   final f = app.folder;
   if (f.storage == null) return;
-  if (f.mustAsk) return askLibraryFolder(context, first: true);
   if (!await f.reachable()) {
     if (context.mounted) await askLibraryFolder(context, lost: true);
   } else if (f.rest.isNotEmpty && context.mounted) {
@@ -30,33 +30,34 @@ Future<void> checkLibraryFolder(BuildContext context) async {
 
 String _old(String Function(String) name) => app.folder.rest.map(name).join(', ');
 
-/// Which folder the library goes in. [first]: an answer is needed. [lost]: the one it's in
-/// can't be opened.
-Future<void> askLibraryFolder(BuildContext context, {bool first = false, bool lost = false}) async {
-  final home = await app.folder.storage!.home();
-  if (!context.mounted) return;
-  final bring = await showDialog<bool>(
-    context: context,
-    barrierDismissible: !first,
-    animationStyle: Motion.popup,
-    builder: (_) => _FolderDialog(home: home, first: first, lost: lost),
-  );
+/// Which folder the library goes in. [lost]: the one it's in can't be opened.
+Future<void> askLibraryFolder(BuildContext context, {bool lost = false}) async {
+  final bring = await Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<bool>(
+    fullscreenDialog: true,
+    builder: (c) => LibraryFolderPage(lost: lost, onBack: () => Navigator.pop(c), onDone: (bring) => Navigator.pop(c, bring)),
+  ));
   if ((bring ?? false) && context.mounted) await bringTitles(context);
 }
 
 enum _Place { home, picked, own }
 
-class _FolderDialog extends StatefulWidget {
-  final String home;
+/// [first]: an answer is needed.
+class LibraryFolderPage extends StatefulWidget {
+  const LibraryFolderPage({super.key, this.first = false, this.lost = false, this.step = 0, this.steps = 1, this.onBack, required this.onDone});
   final bool first, lost;
-  const _FolderDialog({required this.home, required this.first, required this.lost});
+  final int step, steps;
+  final VoidCallback? onBack;
+
+  /// Whether the titles in the old folder come along.
+  final void Function(bool bring) onDone;
   @override
-  State<_FolderDialog> createState() => _FolderDialogState();
+  State<LibraryFolderPage> createState() => _LibraryFolderPageState();
 }
 
-class _FolderDialogState extends State<_FolderDialog> {
+class _LibraryFolderPageState extends State<LibraryFolderPage> {
   final _folder = app.folder, _storage = app.folder.storage!;
-  late _Place _place;
+  String? _home;
+  var _place = _Place.home;
   String? _picked;
   late String _note = widget.lost ? tr("Hon can't open {folder}", {'folder': _folder.named(_folder.path)}) : '';
   var _busy = false;
@@ -64,8 +65,15 @@ class _FolderDialogState extends State<_FolderDialog> {
   @override
   void initState() {
     super.initState();
+    unawaited(_storage.home().then((home) {
+      if (mounted) setState(() => _start(home));
+    }));
+  }
+
+  void _start(String home) {
+    _home = home;
     final now = _folder.path;
-    if (widget.first && p.equals(now, _folder.own) || p.equals(now, widget.home)) {
+    if (widget.first && p.equals(now, _folder.own) || p.equals(now, home)) {
       _place = _Place.home;
     } else if (p.equals(now, _folder.own)) {
       _place = _Place.own;
@@ -92,7 +100,7 @@ class _FolderDialogState extends State<_FolderDialog> {
   }
 
   Future<void> _use() async {
-    final to = switch (_place) { _Place.home => widget.home, _Place.picked => _picked!, _Place.own => _folder.own };
+    final to = switch (_place) { _Place.home => _home!, _Place.picked => _picked!, _Place.own => _folder.own };
     setState(() => _busy = true);
     try {
       if (_place != _Place.own && !await _storage.allowed() && !await _storage.allow()) {
@@ -106,7 +114,7 @@ class _FolderDialogState extends State<_FolderDialog> {
       final bring = n == 0 ? false : await _askBring(n, to);
       if (bring == null) return;
       await _folder.use(to, bring: bring);
-      if (mounted) Navigator.pop(context, bring);
+      if (mounted) widget.onDone(bring);
     } on FileSystemException catch (e) {
       _note = tr("Hon can't write to {folder}: {error}", {'folder': _folder.named(to), 'error': whyFile(e)});
     } finally {
@@ -130,46 +138,32 @@ class _FolderDialogState extends State<_FolderDialog> {
 
   @override
   Widget build(BuildContext context) {
-    Widget option(_Place place, String title, String help, VoidCallback onTap) => ListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-          title: Text(title),
-          subtitle: Text(help),
-          trailing: place == _place ? Icon(Icons.check, color: Palette(context).s.primary) : null,
-          selected: place == _place,
-          onTap: _busy ? null : onTap,
-        );
+    final home = _home;
+    if (home == null) return Scaffold(backgroundColor: Palette(context).page);
+    Widget option(_Place place, IconData icon, String title, String help, VoidCallback onTap) =>
+        SetupChoice(icon: icon, title: title, help: help, selected: place == _place, onTap: _busy ? null : onTap);
     void choose(_Place x) => setState(() {
           _place = x;
           _note = '';
         });
-    return PopScope(
-      canPop: !widget.first && !_busy,
-      child: AlertDialog(
-        title: Text(widget.first ? tr('Where should Hon keep your library?') : tr('Library folder')),
-        contentPadding: const EdgeInsets.symmetric(vertical: 12),
-        scrollable: true,
-        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return SetupPage(
+        title: widget.first ? tr('Where should Hon keep your library?') : tr('Library folder'),
+        step: widget.step,
+        steps: widget.steps,
+        onBack: widget.onBack,
+        back: widget.first ? null : tr('Cancel'),
+        busy: _busy,
+        next: _use,
+        children: [
           if (_note.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text(_note, style: TextStyle(color: Palette(context).s.error)),
-            ),
-          option(_Place.home, tr('{name} folder', {'name': p.basename(widget.home)}), _folder.shown(widget.home), () => choose(_Place.home)),
-          option(_Place.picked, tr('Choose a folder…'), _picked == null ? tr('Anywhere, or on an SD card') : _folder.shown(_picked!), _pick),
-          option(_Place.own, tr('Inside the app'), tr('Hidden from file apps, and deleted with Hon'), () => choose(_Place.own)),
-        ]),
-        actions: [
-          if (!widget.first) TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: Text(tr('Cancel'))),
-          FilledButton(
-            onPressed: _busy ? null : _use,
-            // Over the label, which keeps the button's size.
-            child: Stack(alignment: Alignment.center, children: [
-              Opacity(opacity: _busy ? 0 : 1, child: Text(tr('Continue'))),
-              if (_busy) const Spinner(size: 18),
-            ]),
-          ),
+            Padding(padding: const EdgeInsets.only(bottom: 16), child: Text(_note, style: TextStyle(color: Palette(context).s.error))),
+          SetupChoices([
+            option(_Place.home, Icons.folder_outlined, tr('{name} folder', {'name': p.basename(home)}), _folder.shown(home), () => choose(_Place.home)),
+            option(_Place.picked, Icons.drive_folder_upload_outlined, tr('Choose a folder…'),
+                _picked == null ? tr('Anywhere, or on an SD card') : _folder.shown(_picked!), _pick),
+            option(_Place.own, Icons.phone_android, tr('Inside the app'), tr('Hidden from file apps, and deleted with Hon'), () => choose(_Place.own)),
+          ]),
         ],
-      ),
     );
   }
 }
